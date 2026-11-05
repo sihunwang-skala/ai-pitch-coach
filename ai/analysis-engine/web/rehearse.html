@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>리허설</title>
+<link rel="stylesheet" href="css/app.css">
+<style>
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .stage { grid-template-columns: 1fr; } }
+  .screen { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; }
+  .screen video, .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .screen.mirror video, .screen.mirror canvas { transform: scaleX(-1); }
+  .screen .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #bbb; font-size: 14px; text-align: center; padding: 16px; }
+  .toast {
+    position: absolute; left: 50%; top: 18px; transform: translateX(-50%) translateY(-10px); opacity: 0;
+    background: var(--warn-soft); color: var(--ink); border: 1px solid var(--warn); border-radius: 10px;
+    padding: 10px 18px; font-weight: 700; font-size: 18px; transition: .25s; pointer-events: none; z-index: 3;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .rec { position: absolute; left: 14px; bottom: 12px; color: #fff; font-weight: 600; font-size: 14px; text-shadow: 0 1px 3px #000; z-index: 3; }
+  .meter { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .meter:last-child { border-bottom: 0; }
+  .meter .k { font-size: 13px; color: var(--ink-2); display: flex; justify-content: space-between; }
+  .meter .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .meter .bar { height: 6px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; overflow: hidden; }
+  .meter .bar .ok { position: absolute; top: 0; bottom: 0; background: var(--band); border-left: 1px solid var(--good); border-right: 1px solid var(--good); }
+  .meter .bar .dot { position: absolute; top: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); transform: translateX(-4px); }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+  .log { max-height: 180px; overflow: auto; font-size: 13px; }
+  .log div { padding: 3px 0; border-bottom: 1px dashed var(--line); }
+  .steps { font-size: 14px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 14px; }
+  details.script summary { cursor: pointer; font-weight: 600; }
+  details.script textarea { width: 100%; min-height: 150px; font: 14px/1.5 inherit; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); box-sizing: border-box; }
+  .caps { max-height: 160px; overflow: auto; font-size: 14px; line-height: 1.6; }
+  .caps mark { background: var(--warn-soft); color: inherit; border-radius: 3px; }
+  .tags { font-size: 13px; }
+  .tags div { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .tags .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">발표 코칭 분석 엔진</a>
+  <nav><a href="index.html">리허설 이력</a><a href="project.html">발표 건</a><a class="on" href="rehearse.html">리허설 하기</a><a href="qa.html">질의응답 연습</a><a href="rate.html">독립 채점</a><a href="verify.html">검증 결과</a><a href="models.html">모델 비교</a></nav>
+</header>
+<main>
+  <h1>리허설</h1>
+  <p class="muted small">카메라 앞에서 연습하면 기준표(rubric.json v<span id="rv"></span>)대로 실시간 알림이 뜨고, 끝나면 리포트가 만들어집니다. 이미 찍은 영상 파일을 올리면 재생하지 않고 빠르게 감지만 합니다(실시간 알림 없음). 영상은 이 컴퓨터의 로컬 서버에만 저장됩니다.</p>
+
+  <div class="controls">
+    <input id="title" type="text" placeholder="발표 제목 (같은 제목끼리 회차 비교)" size="30">
+    <select id="mode">
+      <option value="camera">카메라로 연습</option>
+      <option value="file">영상 파일 올리기</option>
+    </select>
+    <input id="file" type="file" accept="video/*" hidden>
+    <button id="start" class="primary" disabled>준비 중…</button>
+    <button id="slide" hidden title="키보드 → 또는 PageDown (발표 리모컨), ← / PageUp은 이전">다음 슬라이드 ▶</button>
+    <button id="stop" class="danger" hidden>끝내고 분석하기</button>
+    <span id="status" class="muted small"></span>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="optHands" checked> 손 모양 인식 (손바닥 펼침·검지 들기)</label>
+    <label><input type="checkbox" id="optCaps" checked> 실시간 자막 (로컬 Whisper)</label>
+    <label><input type="checkbox" id="optSmile"> 미소 연습 알림</label>
+  </div>
+  <div class="card" style="margin:12px 0;padding:12px 14px">
+    <div class="row"><label class="small"><b>발표 건</b> <select id="project"><option value="">없음 (일반 발표)</option></select></label>
+      <a class="small" href="project.html" id="projLink">발표 건 만들기·고치기</a></div>
+    <div class="small muted" id="projInfo" style="margin-top:4px">발표 건을 고르면 꼭 전달할 메시지·제한 시간·RFP를 함께 봅니다.</div>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="optRestart" checked> "잠깐, 다시" 구간은 점수에서 빼기 (리포트에서 바꿀 수 있음)</label>
+  </div>
+  <div class="opts" id="ctxRow">
+    <span class="small muted">이 발표에 해당하는 게 있으면 고르세요 (없으면 그냥 시작):</span>
+    <label><input type="checkbox" class="ctx" value="request"> 결정·승인·예산을 요청한다</label>
+    <label><input type="checkbox" class="ctx" value="apology"> 사과나 해명이 들어간다</label>
+  </div>
+  <div class="card" style="margin:12px 0;padding:10px 14px;border-color:var(--warn)">
+    <label class="small"><input type="checkbox" id="consent"> <b>촬영 동의</b>: 얼굴과 목소리가 담긴 영상을 이 컴퓨터의 로컬 서버에 저장하는 데 동의합니다.
+      영상은 <b id="keepDays">30</b>일 뒤 자동으로 지워지고(점수·전사문은 남음), 리포트에서 언제든 지울 수 있습니다.</label>
+  </div>
+  <details class="script card" style="margin:12px 0">
+    <summary>대본 (선택) <span class="muted small" id="scriptInfo">— 넣으면 [손 들기] 같은 태그를 그 대사에서 제때 했는지 봅니다</span></summary>
+    <div class="small muted" style="margin-top:6px">한 줄에 대사 하나, 동작할 줄 앞에 태그: [손 들기] [양손 펼치기] [팔 뻗기] [손바닥 펼침] [검지 들기]. [슬라이드 N] 줄과 /, // 표시는 무시합니다.</div>
+    <textarea id="script" placeholder="[손 들기] 결론부터 말씀드리겠습니다."></textarea>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+      <button id="loadExample" type="button">예시 대본 (한빛시 제안)</button>
+      <button id="loadTxt" type="button">TXT 파일 불러오기</button>
+      <input id="txt" type="file" accept=".txt,.md,text/plain" hidden>
+    </div>
+  </details>
+
+  <div class="stage">
+    <div>
+      <div class="screen mirror" id="screen">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="empty" id="empty">카메라 또는 영상을 고르면 여기 보입니다</div>
+        <div class="toast" id="toast"></div>
+        <div class="rec" id="rec" hidden></div>
+      </div>
+      <div class="card" style="margin-top:14px" id="capsCard">
+        <b>실시간 자막</b> <span class="muted small" id="capsState">— 말을 잠깐 멈추거나 10초마다 전사합니다. 최종 리포트는 전체 영상을 다시 전사합니다</span>
+        <div class="caps" id="caps"><span class="muted">아직 없음</span></div>
+      </div>
+      <div class="card" style="margin-top:14px" id="tagsCard" hidden>
+        <b>대본 태그</b> <span class="muted small">— 진행 중 판정은 잠정이며, 리포트에서 확정합니다</span>
+        <div class="tags" id="tags"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <b>알림 기록</b> <span class="muted small">— 리포트의 시간축에도 표시됩니다</span>
+        <div class="log" id="log"><div class="muted">아직 없음</div></div>
+      </div>
+      <div class="card steps" id="progress" hidden style="margin-top:14px"></div>
+    </div>
+    <div class="card" style="padding:0">
+      <div class="meter"><div class="k"><span>말 속도 (추정)</span><span id="spmT">음절/분</span></div><div class="v" id="spm">–</div>
+        <div class="bar"><div class="ok" id="spmOk"></div><div class="dot" id="spmDot"></div></div></div>
+      <div class="meter"><div class="k"><span>시선</span><span id="gazeT"></span></div><div class="v" id="gaze">–</div></div>
+      <div class="meter"><div class="k"><span>목소리 크기</span><span id="dbT">평소 음량 재는 중</span></div><div class="v" id="db">–</div></div>
+      <div class="meter"><div class="k"><span>손</span><span id="handT"></span></div><div class="v" id="hand">–</div></div>
+      <div class="meter"><div class="k"><span>군말 (최근 30초, 자막 기준)</span><span></span></div><div class="v" id="fill">–</div></div>
+      <div class="meter"><div class="k"><span>경과</span><span id="fps"></span></div><div class="v" id="elapsed">0:00</div></div>
+      <div class="meter" id="leftBox" hidden><div class="k"><span>남은 시간</span><span id="limitT"></span></div><div class="v" id="left">–</div></div>
+      <div class="meter" id="slideBox" hidden><div class="k"><span>슬라이드</span><span class="small">→ / PageDown</span></div><div class="v" id="slideN">1</div></div>
+    </div>
+  </div>
+</main>
+<script type="module" src="js/rehearse.js?v=0.5.1"></script>
+</body>
+</html>

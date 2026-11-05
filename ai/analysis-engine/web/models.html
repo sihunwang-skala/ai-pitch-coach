@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모델 비교</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">발표 코칭 분석 엔진</a>
+  <nav><a href="index.html">리허설 이력</a><a href="project.html">발표 건</a><a href="rehearse.html">리허설 하기</a><a href="qa.html">질의응답 연습</a><a href="rate.html">독립 채점</a><a href="verify.html">검증 결과</a><a class="on" href="models.html">모델 비교</a></nav>
+</header>
+<main>
+  <h1>모델 비교</h1>
+  <p class="muted small">선택 이유와 상용 API 조사는 문서에 있습니다: <a href="/docs-files/모델비교.md" target="_blank">모델비교.md</a> · <a href="/docs-files/상용모델_조사.md" target="_blank">상용모델_조사.md</a></p>
+
+  <h2>음성 인식 — 직접 측정</h2>
+  <div class="card">
+    <div class="muted small">예시 음성(TTS, 87초)을 이 컴퓨터 CPU로 전사. 실제 녹음에서는 오류율이 더 높게 나옵니다. 다시 재려면 <code>.venv/bin/python tools/compare_stt.py</code></div>
+    <div id="stt" style="margin-top:8px"></div>
+  </div>
+
+  <h2>영상 감지 — 이 컴퓨터에서 속도 재기</h2>
+  <div class="card">
+    <div class="muted small">카메라나 영상 한 장면으로 후보 모델을 40회씩 돌려 1회 처리 시간을 잽니다. 실시간에는 10Hz(100ms)마다 얼굴과 자세 모델을 둘 다 돌리므로, 둘을 합쳐 50ms 아래여야 여유가 있습니다.</div>
+    <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap">
+      <button id="cam">카메라로 측정</button>
+      <label class="btn">영상 파일로 측정<input id="file" type="file" accept="video/*" hidden></label>
+      <span id="st" class="muted small"></span>
+    </div>
+    <video id="v" playsinline muted style="max-width:320px;border-radius:8px;display:none"></video>
+    <div id="bench"></div>
+  </div>
+</main>
+<script type="module">
+import { benchmark } from "./js/detect.js";
+const rows = await (await fetch("/docs-files/stt_compare.json")).json().catch(() => []);
+const best = Math.min(...rows.map((r) => r.cer));
+document.getElementById("stt").innerHTML = `<table><tr><th>모델</th><th>군말 유도 문장</th><th>글자 오류율</th><th>처리시간/음성길이</th><th>처리 시간</th><th>군말 보존</th></tr>${
+  rows.map((r) => `<tr><td>${r.model}</td><td>${r.filler_prompt ? "사용" : "-"}</td><td class="num">${r.cer === best ? "<b>" : ""}${(r.cer * 100).toFixed(1)}%${r.cer === best ? "</b>" : ""}</td><td class="num">${r.rtf}</td><td class="num">${r.sec}초</td><td class="num">${r.fillers}</td></tr>`).join("")}</table>`;
+
+const v = document.getElementById("v"), st = (s) => (document.getElementById("st").textContent = s);
+async function run() {
+  v.style.display = "block";
+  await new Promise((r) => (v.readyState >= 2 ? r() : (v.onloadeddata = r)));
+  const res = await benchmark(v, ["face", "pose_lite", "pose_full", "pose_heavy", "hand", "gesture"], 40, st);
+  st("완료");
+  const NAME = { face: "Face Landmarker", pose_lite: "Pose lite", pose_full: "Pose full", pose_heavy: "Pose heavy", hand: "Hand Landmarker", gesture: "Gesture Recognizer" };
+  document.getElementById("bench").innerHTML = `<table><tr><th>모델</th><th>실행</th><th>1회 처리</th><th>감지 성공</th></tr>${
+    res.map((r) => `<tr><td>${NAME[r.kind]}</td><td>${r.delegate}</td><td class="num">${r.error ? "실패" : r.ms + "ms"}</td><td class="num">${r.error ? r.error.slice(0, 60) : Math.round(r.found * 100) + "%"}</td></tr>`).join("")}</table>
+    <div class="muted small" style="margin-top:6px">감지 성공이 0%면 화면에 사람이 없는 것입니다. 사람이 나온 장면으로 다시 재 주세요.</div>`;
+}
+document.getElementById("cam").onclick = async () => {
+  v.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
+  await v.play();
+  run();
+};
+document.getElementById("file").onchange = async (e) => {
+  v.src = URL.createObjectURL(e.target.files[0]);
+  v.currentTime = 1;
+  await v.play(); v.pause();
+  run();
+};
+</script>
+</body>
+</html>

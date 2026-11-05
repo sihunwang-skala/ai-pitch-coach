@@ -1,0 +1,13 @@
+# 분석 엔진 로컬 실행 산출물 (리허설 영상·리포트·채점 등 개인정보 포함)
+data/
+server.log
+
+# 같은 와이파이 공유용 인증서·접속 정보 (tools/serve_lan.py가 생성)
+.lan/
+lan-share/
+
+# 외부에서 받는 MediaPipe 모델·wasm (tools/fetch_mediapipe.sh로 받음)
+web/vendor/
+
+# 예시 음성 (tools/make_sample.py로 다시 생성)
+samples/*/audio.wav

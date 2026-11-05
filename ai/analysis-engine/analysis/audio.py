@@ -1,0 +1,280 @@
+"""음성 쪽 감지와 측정: 전사(STT) + 음량·높낮이 + 전사문 기반 지표."""
+import os
+import re
+import subprocess
+import tempfile
+import threading
+from functools import lru_cache
+from pathlib import Path
+
+import librosa
+import numpy as np
+import soundfile as sf
+
+SR = 16000
+# docs/모델비교.md: large-v3-turbo가 오류율 최저, 3분 발표 약 1분 (M5 CPU)
+STT_MODEL = os.environ.get("STT_MODEL", "large-v3-turbo")
+# 군말을 지우지 않도록 군말이 들어간 문장을 앞에 깔아 둔다 (tools/compare_stt.py에서 효과 확인)
+FILLER_PROMPT = "음, 어, 그러니까 발표를 시작하겠습니다."
+FILLERS = {"음", "어", "아", "에", "으", "흠", "음음", "어어"}
+SENT_END = re.compile(r"[.?!]$")
+# Whisper가 침묵·잡음에서 지어내는 대표 문장 (자막 데이터로 학습된 흔적)
+HALLUCINATION = re.compile(r"자막|시청해 주셔서|구독|좋아요|MBC|KBS|뉴스")
+# 분석 작업과 실시간 자막(/api/live/transcribe)이 같은 Whisper 모델을 동시에 쓰지 않게 한다
+STT_LOCK = threading.Lock()
+
+
+def load_audio(media: Path) -> np.ndarray:
+    """영상·음성 파일을 16kHz 모노 float32로 읽는다 (ffmpeg로 변환)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = Path(tmp) / "a.wav"
+        subprocess.run(["ffmpeg", "-y", "-i", str(media), "-vn", "-ar", str(SR), "-ac", "1", str(wav)],
+                       check=True, capture_output=True)
+        audio, _ = sf.read(wav, dtype="float32")
+    return audio
+
+
+@lru_cache(maxsize=2)
+def _model(name):
+    from faster_whisper import WhisperModel
+    return WhisperModel(name, device="cpu", compute_type="int8")
+
+
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0):
+    # Silero VAD로 말소리 없는 구간을 빼고 전사한다 (침묵에서 문장을 지어내는 것 방지).
+    # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
+    with STT_LOCK:
+        segs, _ = _model(model_name).transcribe(
+            audio, language="ko", word_timestamps=True, initial_prompt=FILLER_PROMPT,
+            vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
+        segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
+    words = []
+    for s in segs:
+        if HALLUCINATION.search(s.text) or (s.no_speech_prob > 0.6 and s.avg_logprob < -1.0):
+            continue
+        for w in s.words or []:
+            text = w.word.strip()
+            if text:
+                words.append({"start": round(offset + w.start, 2), "end": round(offset + w.end, 2),
+                              "word": text, "prob": round(w.probability, 3)})
+    return words
+
+
+def syllables(text):
+    return len(re.findall(r"[가-힣]", text))
+
+
+def is_filler(word):
+    return re.sub(r"[^가-힣]", "", word) in FILLERS
+
+
+def frame_db(audio, hop=0.01, win=0.025):
+    """10ms 간격 RMS 음량(dBFS)."""
+    rms = librosa.feature.rms(y=audio, frame_length=int(SR * win), hop_length=int(SR * hop))[0]
+    return 20 * np.log10(np.maximum(rms, 1e-6))
+
+
+def pitch_track(audio):
+    """20ms 간격 기본 주파수(Hz). 목소리가 없는 곳은 nan."""
+    f0, voiced, _ = librosa.pyin(audio, fmin=70, fmax=400, sr=SR, frame_length=1024, hop_length=320)
+    f0[~voiced] = np.nan
+    return f0
+
+
+def sentences(words, gap=0.7):
+    """문장부호나 0.7초 이상 멈춤으로 문장을 나눈다."""
+    out, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        if nxt is None or SENT_END.search(w["word"]) or nxt["start"] - w["end"] >= gap:
+            out.append(cur)
+            cur = []
+    return out
+
+
+def silences(voiced, min_sec, start, end):
+    """start~end 사이에서 min_sec 이상 이어진 무음 구간 (10ms 프레임 기준)."""
+    out, s0 = [], None
+    for i in range(int(start * 100), min(int(end * 100), len(voiced))):
+        if not voiced[i] and s0 is None:
+            s0 = i
+        elif voiced[i] and s0 is not None:
+            if (i - s0) / 100 >= min_sec:
+                out.append((s0 / 100, i / 100))
+            s0 = None
+    return out
+
+
+def voiced_mask(audio):
+    """10ms 프레임마다 목소리가 있는지. 조용한 바닥보다 12dB 위, 큰 소리보다 40dB 아래까지를 목소리로 본다."""
+    db = frame_db(audio)
+    thr = max(np.percentile(db, 10) + 12, np.percentile(db, 95) - 40)
+    return db, db > thr
+
+
+def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
+    """첫 단어~마지막 단어 사이에서 1초 이상 멈춤을 뺀 시간.
+    voiced(10ms 목소리 여부)를 주면 멈춤을 음량으로 찾는다. 주지 않으면 단어 사이 간격으로 찾는다.
+    Whisper 단어 시각은 들쭉날쭉해서(침묵을 앞 단어에 붙이기도, 소리가 이어지는데 간격을 두기도 함)
+    음량 쪽이 실제 소리와 맞고 머뭇거림 감지와도 같은 기준이다 (구현기록 25)."""
+    ws = [w for w in words if (start is None or w["start"] >= start) and (end is None or w["start"] < end)]
+    if not ws:
+        return 0.0, ws
+    a, b = ws[0]["start"], ws[-1]["end"]
+    total = b - a
+    if voiced is not None:
+        total -= sum(e - s for s, e in silences(voiced, pause, a, b))
+    else:
+        for x, y in zip(ws, ws[1:]):
+            g = y["start"] - x["end"]
+            if g >= pause:
+                total -= g
+    return max(total, 0.0), ws
+
+
+def quiet_sentences(words, db, voiced, thr_db):
+    """문장 평균 음량(목소리 프레임만)이 문장들의 중앙값보다 thr_db 이상 작은 문장.
+    기준 6dB는 실제 영상에서 "작게 말하기"를 하나도 못 잡아 3.5dB로 낮췄다 (구현기록 28)."""
+    def mean_db(a, b):
+        sl = slice(int(a * 100), max(int(b * 100), int(a * 100) + 1))
+        x = db[sl][voiced[sl]]
+        return float(np.mean(x)) if len(x) >= 5 else np.nan
+    sdb = [(s, mean_db(s[0]["start"], s[-1]["end"])) for s in sentences(words)]
+    sdb = [(s, v) for s, v in sdb if not np.isnan(v)]
+    if len(sdb) < 3:
+        return [], None
+    med = float(np.median([v for _, v in sdb]))
+    quiet = [{"start": s[0]["start"], "end": s[-1]["end"], "below": round(med - v, 1)}
+             for s, v in sdb if med - v >= thr_db]
+    return quiet, len(quiet) / len(sdb)
+
+
+def analyze_audio(audio, words, rules):
+    dur = len(audio) / SR
+    db, voiced = voiced_mask(audio)
+    f0 = pitch_track(audio)
+    seg = rules["segments"]
+
+    def mean_db(a, b):
+        sl = slice(int(a * 100), max(int(b * 100), int(a * 100) + 1))
+        x = db[sl][voiced[sl]]
+        return float(np.mean(x)) if len(x) >= 5 else np.nan
+
+    m, series, events = {}, {}, {"hesitations": [], "fillers": []}
+    if words:
+        st, _ = speaking_time(words, voiced=voiced)
+        syl = sum(syllables(w["word"]) for w in words if not is_filler(w["word"]))
+        m["spm"] = syl / st * 60 if st > 0 else None
+
+        # 10초 창별 속도
+        win = seg["window_sec"]
+        windows = []
+        for a in np.arange(0, dur, win):
+            st_w, ws = speaking_time(words, a, a + win, voiced=voiced)
+            if st_w >= 3:
+                s = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
+                windows.append({"start": float(a), "end": float(min(a + win, dur)), "spm": s / st_w * 60})
+        m["fast_ratio"] = (sum(w["spm"] > seg["fast_spm"] for w in windows) / len(windows)) if windows else None
+        events["rate_windows"] = windows
+
+        fl = [w for w in words if is_filler(w["word"])]
+        events["fillers"] = [{"t": w["start"], "word": w["word"]} for w in fl]
+        minutes = dur / 60
+        m["filler_per_min"] = len(fl) / minutes
+
+        # 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
+        hes = []
+        for s0, s1 in silences(voiced, seg["hesitation_pause_sec"], words[0]["start"], words[-1]["end"]):
+            prev = [w for w in words if w["start"] < s0]
+            if prev and (not SENT_END.search(prev[-1]["word"]) or is_filler(prev[-1]["word"])):
+                hes.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
+        events["hesitations"] = hes
+        m["hesitation_per_min"] = len(hes) / minutes
+
+        # 사람이 고친 SRT 자막을 쓰면 인식 신뢰도가 없으므로 명료도는 측정 불가
+        probs = [w["prob"] for w in words if w.get("prob") is not None and not is_filler(w["word"])]
+        m["clarity"] = float(np.mean(probs)) if probs else None
+
+        sents = sentences(words)  # 아래 말끝 음량에서도 씀
+        events["quiet"], m["quiet_ratio"] = quiet_sentences(words, db, voiced, seg["quiet_db"])
+
+        drops = []
+        for s in sents:
+            if len(s) < 4:
+                continue
+            body = mean_db(s[0]["start"], s[-1]["end"] - 0.6)
+            tail = mean_db(max(s[-1]["end"] - 0.6, s[0]["start"]), s[-1]["end"])
+            if not np.isnan(body) and not np.isnan(tail):
+                drops.append({"t": s[-1]["end"], "drop": body - tail})
+        events["trailing"] = drops
+        m["trailing_drop_db"] = float(np.mean([d["drop"] for d in drops])) if drops else None
+    else:
+        for k in ("spm", "fast_ratio", "filler_per_min", "hesitation_per_min", "clarity",
+                  "quiet_ratio", "trailing_drop_db"):
+            m[k] = None
+
+    v = f0[~np.isnan(f0)]
+    if len(v) > 50:
+        st = 12 * np.log2(v / np.median(v))
+        m["pitch_std_st"] = float(np.std(st))
+    else:
+        m["pitch_std_st"] = None
+
+    # 1초 간격 그래프용 시계열
+    n = int(np.ceil(dur))
+    # 1초 안에서 목소리 있는 프레임만 평균 (침묵은 빈칸)
+    series["db"] = []
+    for i in range(n):
+        x = db[i * 100:(i + 1) * 100][voiced[i * 100:(i + 1) * 100]]
+        series["db"].append(round(float(np.mean(x)), 1) if len(x) >= 10 else None)
+    series["pitch"] = []
+    for i in range(n):
+        x = f0[i * 50:(i + 1) * 50]
+        x = x[~np.isnan(x)]
+        series["pitch"].append(round(float(np.median(x)), 1) if len(x) >= 5 else None)
+    series["spm"] = []
+    for i in range(n):
+        st_w, ws = speaking_time(words, i - 3, i + 3, voiced=voiced)
+        s = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
+        series["spm"].append(round(s / st_w * 60) if st_w >= 1.5 else None)
+    return m, series, events, dur
+
+
+def _stamp(t):
+    ms = round(t * 1000)
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def to_srt(sents):
+    return "\n".join(f"{i + 1}\n{_stamp(s['start'])} --> {_stamp(s['end'])}\n{s['text']}\n" for i, s in enumerate(sents))
+
+
+def srt_to_words(text):
+    """사람이 고친 SRT 자막 → 단어 목록. 자막 한 줄의 시간을 음절 수 비율로 단어에 나눠 준다.
+    (방식 출처: gesture-script-demo(Cue)의 SRT 가져오기. 단어 시각은 Whisper보다 거칠다)"""
+    def sec(s):
+        h, m, x = s.replace(",", ".").split(":")
+        return int(h) * 3600 + int(m) * 60 + float(x)
+    words, last = [], -1
+    for block in re.split(r"\n\s*\n", text.replace("\r", "").strip()):
+        lines = block.split("\n")
+        i = next((k for k, l in enumerate(lines) if "-->" in l), None)
+        m = i is not None and re.search(r"(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})", lines[i])
+        if not m:
+            continue
+        a, b = sec(m.group(1)), sec(m.group(2))
+        toks = " ".join(lines[i + 1:]).split()
+        if a < last or not toks:
+            raise ValueError("시간순으로 정렬된 올바른 SRT 자막이 아닙니다")
+        b = max(b, a + 0.1)  # Whisper가 길이 0으로 낸 짧은 군말 줄도 받는다
+        last = a
+        w = [max(syllables(t), 1) for t in toks]
+        t = a
+        for tok, n in zip(toks, w):
+            d = (b - a) * n / sum(w)
+            words.append({"start": round(t, 2), "end": round(t + d, 2), "word": tok, "prob": None})
+            t += d
+    if not words:
+        raise ValueError("SRT 자막에서 문장을 찾지 못했습니다")
+    return words

@@ -1,0 +1,813 @@
+"""로컬 서버: 화면(web/) 제공 + 분석 작업 접수 + 리포트 저장.
+
+실행: .venv/bin/uvicorn server:app --port 8000   →  http://localhost:8000
+"""
+import hashlib
+import hmac
+import json
+import os
+import queue
+import re
+import shutil
+import threading
+import time
+import traceback
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from analysis import audio as A
+from analysis import compare as C
+from analysis import llm, qa, strategy
+from analysis.pipeline import RUBRIC_PATH, analyze, rescore
+from analysis.scoring import CONTEXTS
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data" / "sessions"
+PROJECTS = ROOT / "data" / "projects"
+QA = ROOT / "data" / "qa"
+for d in (DATA, PROJECTS, QA):
+    d.mkdir(parents=True, exist_ok=True)
+# 영상 보관 기간(일). 지나면 영상만 지우고 수치·전사문은 남긴다 (과제 설명서 진행 가이드: 촬영 동의·보관·삭제)
+RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
+
+app = FastAPI()
+jobs: dict[str, dict] = {}
+lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
+
+
+def _run(sid, media, timeline, title):
+    job = jobs[sid]
+    srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
+    try:
+        project = load_project(timeline.get("project_id"))
+        with lock:
+            # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
+            prev = previous(sid, timeline.get("project_id"), title, job["created"])
+            rep = analyze(media, timeline, title, log=lambda s: job.update(step=s),
+                          words=json.loads(srt.read_text()) if srt.exists() else None, project=project, prev=prev)
+        rep["id"] = sid
+        rep["created"] = job["created"]  # 회차 순서는 분석이 끝난 시각이 아니라 접수 시각
+        rep["media"] = media.name
+        rep["sample"] = timeline.get("sample", False)
+        (DATA / sid / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
+        job.update(status="done", step="완료")
+    except Exception as e:
+        traceback.print_exc()
+        job.update(status="error", step=str(e))
+
+
+def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str):
+    sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    d = DATA / sid
+    d.mkdir()
+    if upload is not None:
+        ext = Path(upload.filename or "media.webm").suffix or ".webm"
+        media = d / f"media{ext}"
+        with media.open("wb") as f:
+            shutil.copyfileobj(upload.file, f)
+    else:
+        media = d / f"media{media_src.suffix}"
+        shutil.copy(media_src, media)
+    (d / "timeline.json").write_text(json.dumps(timeline))
+    created = datetime.now().isoformat(timespec="seconds")
+    (d / "meta.json").write_text(json.dumps({"title": title, "created": created, "project_id": timeline.get("project_id"),
+                                             "consent": timeline.get("consent")}, ensure_ascii=False))
+    _start(sid, media, timeline, title, created)
+    return sid
+
+
+# 분석 작업은 접수 순서대로 하나씩 한다. 작업마다 스레드를 띄우면 lock을 먼저 잡는 순서가 정해지지 않아,
+# 2회차가 1회차보다 먼저 분석되면 "지난 회차"를 찾지 못한다 (구현기록 15)
+work_q: "queue.Queue" = queue.Queue()
+
+
+def _worker():
+    while True:
+        args = work_q.get()
+        try:
+            _run(*args)
+        finally:
+            work_q.task_done()
+
+
+threading.Thread(target=_worker, daemon=True).start()
+
+
+def _start(sid, media, timeline, title, created):
+    jobs[sid] = {"status": "running", "step": "대기 중", "created": created}
+    work_q.put((sid, media, timeline, title))
+
+
+def _resume_unfinished():
+    """서버가 분석 도중 꺼졌던 세션을 다시 분석한다 (영상이 0바이트면 건너뜀)."""
+    for d in sorted(DATA.iterdir()):
+        media = next(d.glob("media.*"), None)
+        if (d / "report.json").exists() or not media or media.stat().st_size == 0:
+            continue
+        meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
+        sid = d.name
+        created = meta.get("created") or datetime.strptime(sid[:15], "%Y%m%d-%H%M%S").isoformat()
+        _start(sid, media, json.loads((d / "timeline.json").read_text()), meta.get("title", "제목 없음"), created)
+
+
+# ── 발표 건 ─────────────────────────────────────────────────
+def load_project(pid):
+    if not pid or not re.fullmatch(r"[0-9a-f]{8}", str(pid)):
+        return None
+    p = PROJECTS / f"{pid}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def save_project(pr):
+    pr["updated"] = datetime.now().isoformat(timespec="seconds")
+    (PROJECTS / f"{pr['id']}.json").write_text(json.dumps(pr, ensure_ascii=False, indent=1))
+
+
+def _meta(d):
+    m = d / "meta.json"
+    return json.loads(m.read_text()) if m.exists() else {}
+
+
+def previous(sid, project_id, title, created):
+    """같은 발표 건(없으면 같은 제목)의 바로 앞 회차 리포트와 그 회차의 채점."""
+    best = None
+    for d in DATA.iterdir():
+        p = d / "report.json"
+        if d.name == sid or not p.exists():
+            continue
+        r = json.loads(p.read_text())
+        same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
+        if same and r["created"] < created and (best is None or r["created"] > best["created"]):
+            best = r
+    if not best:
+        return None
+    rd = DATA / best["id"] / "ratings"
+    ratings = [json.loads(f.read_text()) for f in sorted(rd.glob("*.json"))] if rd.exists() else []
+    return {"report": best, "ratings": ratings}
+
+
+def purge_old_media():
+    """보관 기간이 지난 영상을 지운다. 리포트(수치·전사문)는 남는다."""
+    if RETENTION_DAYS <= 0:
+        return
+    now = datetime.now()
+    for d in DATA.iterdir():
+        created = _meta(d).get("created")
+        media = next(d.glob("media.*"), None)
+        if media and created and (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS and (d / "report.json").exists():
+            _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
+
+
+def _delete_media(d, why):
+    for m in d.glob("media.*"):
+        m.unlink()
+    p = d / "report.json"
+    if p.exists():
+        r = json.loads(p.read_text())
+        r["media_deleted"] = {"at": datetime.now().isoformat(timespec="seconds"), "why": why}
+        p.write_text(json.dumps(r, ensure_ascii=False))
+
+
+_resume_unfinished()
+purge_old_media()
+
+
+# ── 같은 와이파이의 팀원 접속 (tools/serve_lan.py가 LAN_PASSWORD를 넣고 HTTPS로 띄울 때만 켜짐) ──
+# 방식 출처: gesture-script-demo(Cue)의 팀 테스트 모드 (접속 암호, Host·Origin 확인)
+LAN_PASSWORD = os.environ.get("LAN_PASSWORD")
+LAN_HOSTS = set(filter(None, os.environ.get("LAN_HOSTS", "").split(",")))
+_cookie = hashlib.sha256(f"cue-lan:{LAN_PASSWORD}".encode()).hexdigest() if LAN_PASSWORD else None
+LOGIN = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>접속 암호</title><body style="font-family:sans-serif;max-width:360px;margin:15vh auto;padding:0 16px">
+<h2>발표 코칭 분석 엔진</h2><p>진행자에게 받은 접속 암호를 넣으세요.</p>
+<form method=post action=/lan-login><input name=password type=password autofocus style="width:100%;padding:8px">
+<button style="margin-top:10px;padding:8px 16px">들어가기</button></form>{msg}</body>"""
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    host = request.headers.get("host", "").split(":")[0]
+    if LAN_HOSTS and host not in LAN_HOSTS:
+        return JSONResponse({"detail": "허용되지 않은 주소"}, 403)
+    # 다른 사이트가 이 서버로 요청을 보내지 못하게, 바꾸는 요청은 같은 출처만 받는다
+    origin = request.headers.get("origin")
+    if request.method not in ("GET", "HEAD") and origin and origin.split("//")[-1] != request.headers.get("host"):
+        return JSONResponse({"detail": "허용되지 않은 출처"}, 403)
+    if _cookie and request.url.path != "/lan-login" and not hmac.compare_digest(request.cookies.get("cue_lan", ""), _cookie):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": "접속 암호 필요"}, 401)
+        return HTMLResponse(LOGIN.format(msg=""), 401)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/web/"):
+        # 화면 파일은 매번 바뀌었는지 확인한다 (고친 뒤에도 예전 스크립트가 캐시에서 돌던 일이 있었음, 구현기록 17)
+        response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.post("/lan-login")
+async def lan_login(request: Request):
+    form = await request.form()
+    if not LAN_PASSWORD or not hmac.compare_digest(str(form.get("password", "")), LAN_PASSWORD):
+        return HTMLResponse(LOGIN.format(msg="<p style=color:#c00>암호가 맞지 않습니다</p>"), 401)
+    r = RedirectResponse("/", 303)
+    r.set_cookie("cue_lan", _cookie, httponly=True, secure=True, samesite="strict")
+    return r
+
+
+@app.get("/")
+def home():
+    return RedirectResponse("/web/index.html")
+
+
+@app.get("/api/rubric")
+def rubric():
+    return json.loads(RUBRIC_PATH.read_text())
+
+
+@app.post("/api/analyze")
+async def analyze_upload(request: Request):
+    # timeline(10Hz 감지 결과)은 파일이 아닌 글자 칸이라 Starlette 기본 한도 1MB에 걸린다.
+    # 4분 넘는 영상이면 넘으므로 한도를 올린다 (구현기록 26)
+    form = await request.form(max_part_size=64 * 1024 * 1024)
+    file = form.get("file")
+    if not hasattr(file, "file"):
+        raise HTTPException(400, "영상 파일이 없음")
+    title = str(form.get("title") or "").strip() or "제목 없음"
+    timeline = json.loads(str(form.get("timeline") or "{}"))
+    from starlette.concurrency import run_in_threadpool
+    return {"id": await run_in_threadpool(_queue, None, file, timeline, title)}
+
+
+EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"
+
+
+def example_project():
+    """예시 발표 건 (web/samples/hanbit_*.txt). 이미 있으면 그것을 쓴다."""
+    for p in PROJECTS.glob("*.json"):
+        pr = json.loads(p.read_text())
+        if pr.get("title") == EXAMPLE_TITLE:
+            return pr
+    rd = lambda f: (ROOT / "web" / "samples" / f).read_text()
+    pr = {"id": uuid.uuid4().hex[:8], "created": datetime.now().isoformat(timespec="seconds"), "messages": []}
+    _apply_project(pr, {
+        "title": EXAMPLE_TITLE, "bid_type": "조달청", "domain": "공공", "time_limit_min": 3.5,
+        "rfp_text": rd("hanbit_rfp.txt"), "company_text": rd("hanbit_company.txt"),
+        "competitor_text": rd("hanbit_competitor.txt"), "proposal_text": rd("hanbit_proposal.txt"),
+        "terms": "한빛시 AI 민원 안내 서비스",
+        "messages": [{"text": t, "source": "예시"} for t in (
+            "여섯 달 안에 반복 민원 문의를 24시간 바로 답하는 서비스로 바꾼다",
+            "모든 답에 조례·안내문 근거를 붙이고, 근거가 없으면 상담사에게 연결한다",
+            "개인정보는 한빛시 전산실 밖으로 보내지 않는다",
+            "시범 운영 부서 한 곳과 상담사 두 명의 매주 두 시간 검토를 요청한다")]})
+    save_project(pr)
+    return pr
+
+
+@app.post("/api/projects/example")
+def make_example_project():
+    return example_project()
+
+
+@app.post("/api/samples")
+def analyze_samples(kind: str = ""):
+    """예시 데이터(tools/make_sample.py로 만든 1·2회차)를 분석 작업으로 넣는다.
+    kind=hanbit: 한빛시 예시 발표 건과 함께 (메시지 전달·숫자 점검·다시 하기·시간·목표·회차 비교를 시연)."""
+    ids = []
+    names = ("sample_hanbit_first", "sample_hanbit_second") if kind == "hanbit" else ("sample_first", "sample_second")
+    pr = example_project() if kind == "hanbit" else None
+    for name in names:
+        d = ROOT / "samples" / name
+        if not (d / "audio.wav").exists():
+            raise HTTPException(404, f"{d} 없음: tools/make_sample.py --variant {name[7:]}를 먼저 실행")
+    for i, name in enumerate(names):
+        if i:
+            time.sleep(1.1)  # 접수 시각(회차 순서)이 겹치지 않게
+        d = ROOT / "samples" / name
+        tl = json.loads((d / "timeline.json").read_text())
+        tl.update(sample=True, vision="합성 모션(예시 데이터)")
+        if pr:
+            tl.update(project_id=pr["id"], exclude_restarts=True,
+                      slides=[{"n": k + 2, "t": t} for k, t in enumerate((20, 60, 100, 140, 175))])
+        ids.append(_queue(d / "audio.wav", None, tl, pr["title"] if pr else "[예시] 회의록 자동화 제안"))
+    return {"ids": ids}
+
+
+@app.get("/api/jobs/{sid}")
+def job(sid: str):
+    if sid in jobs:
+        return jobs[sid]
+    if (DATA / sid / "report.json").exists():
+        return {"status": "done", "step": "완료"}
+    raise HTTPException(404)
+
+
+@app.get("/api/reports")
+def reports():
+    out = []
+    for d in sorted(DATA.iterdir()):
+        p = d / "report.json"
+        if p.exists():
+            r = json.loads(p.read_text())
+            m = r.get("messages") or {}
+            gr = r.get("goal_results") or []
+            out.append({"id": r["id"], "title": r["title"], "created": r["created"],
+                        "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
+                        "project_id": r.get("project_id"), "split": _meta(d).get("split"),
+                        "messages": [m["delivered"], m["total"]] if m else None,
+                        "goals": [sum(g["status"] == "달성" for g in gr), len(gr)] if gr else None,
+                        "media_deleted": bool(r.get("media_deleted")),
+                        "items": {k: v["score"] for k, v in r["items"].items()}})
+        elif d.name in jobs and jobs[d.name]["status"] == "running":
+            out.append({"id": d.name, "running": True, "step": jobs[d.name]["step"]})
+    return out
+
+
+@app.get("/api/reports/{sid}")
+def report(sid: str):
+    p = DATA / sid / "report.json"
+    if not p.exists():
+        raise HTTPException(404)
+    return json.loads(p.read_text())
+
+
+@app.post("/api/live/transcribe")
+async def live_transcribe(request: Request, offset: float = 0.0):
+    """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~12초)을 받아 단어 시각을 돌려준다.
+    음성은 파일로 저장하지 않는다. (방식 출처: Cue의 /api/live/transcriptions)"""
+    body = await request.body()
+    if len(body) < 6400 or len(body) > 12 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
+        raise HTTPException(400, "0.2~12초 PCM16 음성만 받음")
+    audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
+    t0 = time.time()
+    from starlette.concurrency import run_in_threadpool
+    words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
+    return {"words": words, "ms": round((time.time() - t0) * 1000)}
+
+
+def _report(sid):
+    p = DATA / sid / "report.json"
+    if not p.exists():
+        raise HTTPException(404)
+    return json.loads(p.read_text())
+
+
+@app.get("/api/reports/{sid}/srt")
+def report_srt(sid: str):
+    r = _report(sid)
+    return PlainTextResponse(A.to_srt(r["transcript"]), headers={
+        "Content-Disposition": f'attachment; filename="{sid}.srt"'})
+
+
+@app.post("/api/reports/{sid}/srt")
+def upload_srt(sid: str, body: dict = Body(...)):
+    """사람이 고친 SRT 자막으로 다시 분석한다 (전사만 바꾸고 나머지는 처음부터)."""
+    r = _report(sid)
+    try:
+        words = A.srt_to_words(body.get("srt", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    d = DATA / sid
+    (d / "srt_words.json").write_text(json.dumps(words, ensure_ascii=False))
+    _start(sid, next(d.glob("media.*")), json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
+    return {"ok": True}
+
+
+@app.get("/api/reports/{sid}/script")
+def get_script(sid: str):
+    _report(sid)
+    tl = json.loads((DATA / sid / "timeline.json").read_text())
+    return {"script": tl.get("script", ""), "context": tl.get("context", [])}
+
+
+@app.post("/api/reports/{sid}/script")
+def update_script(sid: str, body: dict = Body(...)):
+    """대본·상황을 바꿔 태그 판정과 점수를 다시 계산한다 (전사·코칭 생략, 새 구성 체크만 LLM)."""
+    r = _report(sid)
+    d = DATA / sid
+    tl = json.loads((d / "timeline.json").read_text())
+    if "script" in body:
+        tl["script"] = str(body["script"])[:20000]
+    if "context" in body:
+        tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
+    if "exclude_restarts" in body:
+        tl["exclude_restarts"] = bool(body["exclude_restarts"])
+    (d / "timeline.json").write_text(json.dumps(tl))
+    with lock:  # 구성 체크에서 LLM을 쓸 수 있어 분석 작업과 겹치지 않게
+        r = rescore(r, tl, project=load_project(r.get("project_id")))
+    (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
+    return {"ok": True}
+
+
+@app.get("/api/media/{sid}")
+def media(sid: str):
+    m = next((DATA / sid).glob("media.*"), None)
+    if not m:
+        raise HTTPException(404, "영상이 지워졌거나 없음")
+    return FileResponse(m)
+
+
+def _sid_dir(sid):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", sid) or not (DATA / sid).is_dir():
+        raise HTTPException(404)
+    return DATA / sid
+
+
+@app.delete("/api/reports/{sid}/media")
+def delete_media(sid: str):
+    """영상만 지운다. 점수·전사문·그래프는 남는다."""
+    _delete_media(_sid_dir(sid), "사용자가 삭제")
+    return {"ok": True}
+
+
+@app.delete("/api/reports/{sid}")
+def delete_session(sid: str):
+    """리허설 하나를 통째로 지운다 (영상, 리포트, 채점)."""
+    d = _sid_dir(sid)
+    if jobs.get(sid, {}).get("status") == "running":
+        raise HTTPException(409, "분석 중에는 지울 수 없음")
+    shutil.rmtree(d)
+    jobs.pop(sid, None)
+    return {"ok": True}
+
+
+@app.get("/api/reports/{sid}/ratings")
+def report_ratings(sid: str):
+    """리포트 화면용: 이 리허설의 전문가(팀원) 채점. 채점 화면(rate.html)은 이 API를 쓰지 않는다."""
+    d = _sid_dir(sid) / "ratings"
+    return [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))] if d.exists() else []
+
+
+@app.post("/api/sessions/{sid}/split")
+def set_split(sid: str, body: dict = Body(...)):
+    """검증 화면: 리허설을 기준표 보정용 / 검증용으로 나눈다."""
+    d = _sid_dir(sid)
+    m = _meta(d)
+    split = body.get("split")
+    m["split"] = split if split in ("보정", "검증") else None
+    (d / "meta.json").write_text(json.dumps(m, ensure_ascii=False))
+    return {"ok": True}
+
+
+@app.get("/api/compare")
+def compare(a: str, b: str):
+    return C.align(_report(a), _report(b))
+
+
+@app.get("/api/rubrics")
+def rubrics():
+    return sorted(p.name for p in ROOT.glob("rubric*.json"))
+
+
+@app.get("/api/verify")
+def verify(rubric: str = ""):
+    """검증 결과 화면(기능 5): tools/agreement.py와 같은 계산을 JSON으로."""
+    from tools import agreement
+    new = None
+    if rubric:
+        if rubric not in rubrics():
+            raise HTTPException(400, "모르는 기준표 파일")
+        new = json.loads((ROOT / rubric).read_text())
+    sessions, ratings = agreement.load(DATA, None)
+    splits = {d.name: _meta(d).get("split") for d in DATA.iterdir()}
+    return agreement.compute(sessions, ratings, new, splits)
+
+
+# ── 발표 건 API ──────────────────────────────────────────────
+PROJECT_FIELDS = ("title", "bid_type", "domain", "time_limit_min", "rfp_text", "company_text", "competitor_text",
+                  "proposal_text", "terms", "slide_titles", "messages")
+
+
+@app.get("/api/projects")
+def projects():
+    out = []
+    for p in sorted(PROJECTS.glob("*.json")):
+        pr = json.loads(p.read_text())
+        out.append({k: pr.get(k) for k in ("id", "title", "created", "updated", "bid_type", "time_limit_min",
+                                           "strategy_status")} | {"messages": len(pr.get("messages", []))})
+    return out
+
+
+@app.post("/api/projects")
+def create_project(body: dict = Body(...)):
+    pr = {"id": uuid.uuid4().hex[:8], "created": datetime.now().isoformat(timespec="seconds"),
+          "title": "새 발표", "bid_type": "모름", "messages": []}
+    _apply_project(pr, body)
+    save_project(pr)
+    return pr
+
+
+def _apply_project(pr, body):
+    for k in PROJECT_FIELDS:
+        if k not in body:
+            continue
+        v = body[k]
+        if k == "messages":
+            v = [{"id": f"M{i + 1}", "text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
+                  "why": m.get("why", "")} for i, m in enumerate(v or []) if str(m.get("text", "")).strip()][:10]
+        elif k == "time_limit_min":
+            v = float(v) if v not in (None, "") else None
+        elif k == "bid_type":
+            v = v if v in qa.load_personas()["bid_types"] else "모름"
+        elif k == "domain":
+            v = v if v in qa.load_personas().get("domains", {}) else None
+        else:
+            v = str(v or "")[:200000]
+        pr[k] = v
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    pr = load_project(pid)
+    if not pr:
+        raise HTTPException(404)
+    return pr
+
+
+@app.put("/api/projects/{pid}")
+def update_project(pid: str, body: dict = Body(...)):
+    pr = get_project(pid)
+    _apply_project(pr, body)
+    save_project(pr)
+    return pr
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    get_project(pid)
+    (PROJECTS / f"{pid}.json").unlink()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/strategy")
+def make_strategy(pid: str):
+    """발표 전략을 만든다 (LLM, 수십 초~몇 분). 상태는 GET /api/projects/{pid}의 strategy_status."""
+    pr = get_project(pid)
+    if pr.get("strategy_status") == "running":
+        raise HTTPException(409, "이미 만드는 중")
+    pr["strategy_status"] = "running"
+    save_project(pr)
+
+    def work():
+        warn = []
+        try:
+            with lock:
+                st = strategy.build(pr.get("rfp_text", ""), pr.get("company_text", ""),
+                                    pr.get("competitor_text", ""), pr.get("proposal_text", ""), warn)
+            cur = load_project(pid)
+            cur.update(strategy=st, strategy_status="done", strategy_error="")
+        except Exception as e:
+            traceback.print_exc()
+            cur = load_project(pid)
+            cur.update(strategy_status="error", strategy_error=f"{e}" + (f" ({'; '.join(warn)})" if warn else ""))
+        save_project(cur)
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True}
+
+
+def pdf_text(reader):
+    """PDF 글자 뽑기. 띄어쓰기를 제어 문자(\\x01)로 넣은 PDF는 pypdf가 그 문자를 버려 띄어쓰기가 사라진다
+    (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다."""
+    out = []
+    for page in reader.pages:
+        t = page.extract_text() or ""
+        body = re.sub(r"\s", "", t)
+        if body and t.count(" ") / len(body) < 0.05 and re.search(r"[가-힣]", t):
+            parts, last_y = [], None
+
+            def visit(text, cm, tm, fd, fs):
+                nonlocal last_y
+                y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 1)
+                if last_y is not None and abs(y - last_y) > 1:
+                    parts.append("\n")
+                last_y = y
+                parts.append(re.sub(r"[\x00-\x08\x0b-\x1f]", " ", text))
+            page.extract_text(visitor_text=visit)
+            t = re.sub(r"[ \t]+", " ", "".join(parts))
+            t = re.sub(r" *\n *", "\n", t)
+        out.append(re.sub(r"\n{3,}", "\n\n", t).strip())
+    return "\n\n".join(out).strip()
+
+
+@app.post("/api/extract")
+async def extract_text(file: UploadFile = File(...)):
+    """RFP·제안서 파일(PDF, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다."""
+    data = await file.read()
+    name = (file.filename or "").lower()
+    if len(data) > 80 * 1024 * 1024:
+        raise HTTPException(400, "80MB 넘는 파일은 받지 않음")
+    if name.endswith(".pdf"):
+        import io
+        from pypdf import PdfReader
+        try:
+            reader = PdfReader(io.BytesIO(data))
+            text, pages = pdf_text(reader), len(reader.pages)
+        except Exception as e:
+            raise HTTPException(400, f"PDF를 읽지 못함: {e}")
+        if len(text) < 20 * max(1, pages):
+            raise HTTPException(400, f"{pages}쪽 PDF에서 글자를 거의 찾지 못함 (스캔한 이미지 PDF일 수 있음)")
+        ok = len(re.findall(r"[가-힣A-Za-z0-9.,%()\-:/·]", text)) / max(1, len(re.sub(r"\s", "", text)))
+        if ok < 0.7:
+            raise HTTPException(400, f"PDF 글자가 깨져서 나옴 (정상 글자 {ok:.0%}). 글꼴 정보가 없는 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 글을 복사해 붙여 넣으세요")
+        return {"text": text, "pages": pages, "chars": len(text)}
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("cp949", errors="replace")  # 한글 윈도우 텍스트 파일
+    return {"text": text, "pages": None, "chars": len(text)}
+
+
+@app.get("/api/personas")
+def personas():
+    return qa.load_personas()
+
+
+@app.get("/api/llm")
+def llm_info():
+    return {"provider": llm.PROVIDER, "model": llm.LLM_MODEL, "ctx": llm.CTX_TOKENS, "votes": llm.VOTES,
+            "retention_days": RETENTION_DAYS}
+
+
+# ── 질의응답 연습 ────────────────────────────────────────────
+def _qa_path(qid):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", qid):
+        raise HTTPException(404)
+    p = QA / qid / "session.json"
+    if not p.exists():
+        raise HTTPException(404)
+    return p
+
+
+def _latest_report(pid):
+    best = None
+    for d in DATA.iterdir():
+        p = d / "report.json"
+        if p.exists():
+            r = json.loads(p.read_text())
+            if r.get("project_id") == pid and (best is None or r["created"] > best["created"]):
+                best = r
+    return best
+
+
+@app.get("/api/qa")
+def qa_list(project_id: str = ""):
+    out = []
+    for p in sorted(QA.glob("*/session.json")):
+        s = json.loads(p.read_text())
+        if project_id and s.get("project_id") != project_id:
+            continue
+        out.append({"id": s["id"], "project_id": s.get("project_id"), "title": s.get("title"), "created": s["created"],
+                    "done": s.get("done", False), "turns": len(s.get("turns", [])),
+                    "overall": (s.get("summary") or {}).get("overall")})
+    return out
+
+
+@app.post("/api/qa")
+def qa_start(body: dict = Body(...)):
+    """질문 목록을 만들고 연습을 시작한다 (LLM, 수십 초)."""
+    pr = get_project(body.get("project_id", ""))
+    n = max(3, min(10, int(body.get("n", 6))))
+    last = _latest_report(pr["id"])
+    warn = []
+    with lock:
+        made = qa.make_questions(pr, last, n, warn)
+    if not made["questions"]:
+        raise HTTPException(500, "질문을 만들지 못함: " + "; ".join(warn))
+    qid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    (QA / qid).mkdir()
+    s = {"id": qid, "project_id": pr["id"], "title": pr["title"], "created": datetime.now().isoformat(timespec="seconds"),
+         "from_report": (last or {}).get("id"), **made, "turns": [], "done": False}
+    (QA / qid / "session.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    return s
+
+
+@app.get("/api/qa/{qid}")
+def qa_get(qid: str):
+    return json.loads(_qa_path(qid).read_text())
+
+
+@app.post("/api/qa/{qid}/answer")
+async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str = ""):
+    """대답 녹음(브라우저가 질문 읽기를 마친 순간부터 녹음)을 받아 받아쓰고 평가한다. 꼬리 질문이 있으면 함께 돌려준다."""
+    p = _qa_path(qid)
+    s = json.loads(p.read_text())
+    question = next((x for x in s["questions"] if x["i"] == qi), None)
+    if question is None or not 0 <= depth <= qa.MAX_DEPTH:
+        raise HTTPException(400, "질문 번호가 잘못됨")
+    asked = q.strip()[:500] or question["q"]
+    body = await request.body()
+    if len(body) < 2000 or len(body) > 60 * 1024 * 1024:
+        raise HTTPException(400, "녹음이 너무 짧거나 김")
+    n = len(s["turns"])
+    media = QA / qid / f"answer_{n:02d}.webm"
+    media.write_bytes(body)
+    from starlette.concurrency import run_in_threadpool
+
+    def work():
+        wav = A.load_audio(media)
+        words = A.transcribe(wav)
+        history = [{"q": t["q"], "answer": t["eval"]["answer"]} for t in s["turns"] if t["qi"] == qi]
+        warn = []
+        with lock:
+            ev = qa.evaluate({**question, "q": asked}, words, get_project(s["project_id"]), depth, history, warn, audio=wav)
+        return words, ev, warn, len(wav) / A.SR
+    words, ev, warn, dur = await run_in_threadpool(work)
+    turn = {"n": n, "qi": qi, "depth": depth, "q": asked, "persona": question["persona_name"],
+            "media": media.name, "duration": round(dur, 1), "words": words, "eval": ev, "warnings": warn}
+    s = json.loads(p.read_text())  # 그동안 바뀌었을 수 있으니 다시 읽는다
+    s["turns"].append(turn)
+    p.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    return turn
+
+
+@app.post("/api/qa/{qid}/finish")
+def qa_finish(qid: str):
+    p = _qa_path(qid)
+    s = json.loads(p.read_text())
+    s["summary"] = qa.summarize(s)
+    s["done"] = True
+    p.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    return s
+
+
+@app.get("/api/qa/{qid}/media/{name}")
+def qa_media(qid: str, name: str):
+    if not re.fullmatch(r"answer_\d{2}\.webm", name):
+        raise HTTPException(404)
+    f = _qa_path(qid).parent / name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
+@app.delete("/api/qa/{qid}")
+def qa_delete(qid: str):
+    shutil.rmtree(_qa_path(qid).parent)
+    return {"ok": True}
+
+
+# ── 전문가(팀원) 독립 채점 ──────────────────────────────────────────
+# 이 API들은 AI 점수를 절대 돌려주지 않는다. 채점 화면은 report.json을 읽지 않는다.
+def item_ids():
+    return tuple(json.loads(RUBRIC_PATH.read_text())["items"])
+
+
+def _rater_file(sid: str, rater: str) -> Path:
+    name = re.sub(r"[^0-9A-Za-z가-힣_-]", "", rater)[:30]
+    if not name or not (DATA / sid).is_dir():
+        raise HTTPException(400, "채점자 이름 또는 세션이 잘못됨")
+    return DATA / sid / "ratings" / f"{name}.json"
+
+
+@app.get("/api/sessions")
+def sessions(rater: str = ""):
+    """채점할 세션 목록: 제목·길이·누가 채점했는지만 (점수 없음)."""
+    out = []
+    for d in sorted(DATA.iterdir()):
+        p = d / "report.json"
+        if not p.exists():
+            continue
+        r = json.loads(p.read_text())
+        raters = sorted(f.stem for f in (d / "ratings").glob("*.json")) if (d / "ratings").exists() else []
+        out.append({"id": d.name, "title": r["title"], "created": r["created"], "duration": r["duration"],
+                    "sample": r.get("sample", False), "raters": raters,
+                    "mine": bool(rater) and _rater_file(d.name, rater).exists()})
+    return out
+
+
+@app.get("/api/ratings/{sid}/{rater}")
+def my_rating(sid: str, rater: str):
+    f = _rater_file(sid, rater)
+    if not f.exists():
+        raise HTTPException(404)
+    return json.loads(f.read_text())
+
+
+@app.post("/api/ratings/{sid}")
+def submit_rating(sid: str, body: dict = Body(...)):
+    f = _rater_file(sid, body.get("rater", ""))
+    if f.exists():
+        raise HTTPException(409, "이미 제출함 (제출하면 잠김)")
+    scores = body.get("scores", {})
+    ids = item_ids()
+    if set(scores) != set(ids) or not all(isinstance(v, int) and 1 <= v <= 5 for v in scores.values()):
+        raise HTTPException(400, f"{len(ids)}개 항목 모두 1~5 정수로")
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(json.dumps({
+        "rater": body["rater"], "scores": scores, "reasons": body.get("reasons", {}),
+        "notes": body.get("notes", []), "submitted": datetime.now().isoformat(timespec="seconds"),
+        "rubric_version": json.loads(RUBRIC_PATH.read_text())["version"],
+    }, ensure_ascii=False, indent=1))
+    return {"ok": True}
+
+
+app.mount("/docs-files", StaticFiles(directory=ROOT / "docs"), name="docs")
+app.mount("/web", StaticFiles(directory=ROOT / "web", html=True), name="web")
