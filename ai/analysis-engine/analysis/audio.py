@@ -1,4 +1,11 @@
-"""음성 쪽 감지와 측정: 전사(STT) + 음량·높낮이 + 전사문 기반 지표."""
+"""음성 쪽 감지와 측정: 전사(STT) + 음량·높낮이 + 전사문 기반 지표.
+
+순서: load_audio(영상 → 16kHz 소리) → transcribe(Whisper로 받아 적기, 단어마다 시각)
+      → analyze_audio(말 속도·빠른 구간·군말·머뭇거림·명료도·작은 목소리·말끝·억양 + 1초 그래프)
+모델: Whisper large-v3-turbo(faster-whisper, CPU int8) + Silero VAD(말소리 구간). 음량·높낮이는 모델이 아니라 librosa 신호 처리.
+"멈춤"은 Whisper 단어 시각이 아니라 음량(10ms마다 목소리 있음/없음) 하나로 잰다 (결정기록 10, 구현기록 25).
+기준값은 rubric.json의 segments에 있다.
+"""
 import os
 import re
 import subprocess
@@ -36,11 +43,24 @@ def load_audio(media: Path) -> np.ndarray:
 
 @lru_cache(maxsize=2)
 def _model(name):
+    """Whisper 모델을 한 번만 읽어 두고 다시 쓴다(읽는 데 수 초 걸림). CPU, int8 압축."""
     from faster_whisper import WhisperModel
     return WhisperModel(name, device="cpu", compute_type="int8")
 
 
 def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0):
+    """소리를 한국어로 받아 적어 단어 목록을 만든다.
+
+    입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
+    출력: [{start, end(초), word, prob(인식 확신도 0~1)}]
+    안전장치:
+      - Silero VAD로 말소리 없는 구간을 뺀다: 침묵에서 문장을 지어내는 것 방지
+      - 자막 학습 흔적 문장("시청해 주셔서…" 등, HALLUCINATION)과
+        "말소리 아닐 확률 > 0.6 이면서 평균 확신도 < -1.0"인 문장은 버린다
+      - 군말 문장을 앞에 깔아(FILLER_PROMPT) Whisper가 "음·어"를 덜 지우게 한다(tools/compare_stt.py에서 효과 확인)
+    기준값: VAD 침묵 1.5초(min_silence_duration_ms 1500)·앞뒤 여유 0.3초, 버리는 기준 0.6·-1.0 — 근거 기록 없음(설계값)
+    모델 선택 근거: docs/모델비교.md(4개 직접 비교, large-v3-turbo 글자 오류 0.9%), 결정기록 2
+    """
     # Silero VAD로 말소리 없는 구간을 빼고 전사한다 (침묵에서 문장을 지어내는 것 방지).
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
@@ -61,28 +81,37 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0):
 
 
 def syllables(text):
+    """한글 음절(글자) 수. 말 속도(음절/분)를 셀 때 쓴다. 영어·숫자는 세지 않는다."""
     return len(re.findall(r"[가-힣]", text))
 
 
 def is_filler(word):
+    """단어가 군말("음·어·아" 등, FILLERS)인지. 문장부호는 떼고 본다."""
     return re.sub(r"[^가-힣]", "", word) in FILLERS
 
 
 def frame_db(audio, hop=0.01, win=0.025):
-    """10ms 간격 RMS 음량(dBFS)."""
+    """10ms 간격 RMS 음량(dBFS). 입력: 16kHz 소리. 출력: 프레임마다 dB 값 배열(가장 작아도 -120dB)."""
     rms = librosa.feature.rms(y=audio, frame_length=int(SR * win), hop_length=int(SR * hop))[0]
     return 20 * np.log10(np.maximum(rms, 1e-6))
 
 
 def pitch_track(audio):
-    """20ms 간격 기본 주파수(Hz). 목소리가 없는 곳은 nan."""
+    """20ms 간격 기본 주파수(목소리 높이, Hz). 목소리가 없는 곳은 nan.
+
+    pYIN 알고리즘(librosa), 찾는 범위 70~400Hz(성인 남녀 말소리 범위로 정한 값, 근거 기록 없음).
+    """
     f0, voiced, _ = librosa.pyin(audio, fmin=70, fmax=400, sr=SR, frame_length=1024, hop_length=320)
     f0[~voiced] = np.nan
     return f0
 
 
 def sentences(words, gap=0.7):
-    """문장부호나 0.7초 이상 멈춤으로 문장을 나눈다."""
+    """단어 목록을 문장으로 나눈다: 문장부호(. ? !)나 gap초 이상 멈춤에서 끊는다.
+
+    입력: words = transcribe 결과, gap = 문장으로 끊을 단어 사이 간격(초, 기본 0.7 — 근거 기록 없음)
+    출력: [[단어, …], …] 문장마다 단어 목록
+    """
     out, cur = [], []
     for i, w in enumerate(words):
         cur.append(w)
@@ -94,7 +123,11 @@ def sentences(words, gap=0.7):
 
 
 def silences(voiced, min_sec, start, end):
-    """start~end 사이에서 min_sec 이상 이어진 무음 구간 (10ms 프레임 기준)."""
+    """start~end(초) 사이에서 min_sec초 이상 이어진 무음 구간 (10ms 프레임 기준).
+
+    입력: voiced = voiced_mask의 목소리 여부 배열(10ms마다 참/거짓)
+    출력: [(시작 초, 끝 초), …]
+    """
     out, s0 = [], None
     for i in range(int(start * 100), min(int(end * 100), len(voiced))):
         if not voiced[i] and s0 is None:
@@ -107,7 +140,12 @@ def silences(voiced, min_sec, start, end):
 
 
 def voiced_mask(audio):
-    """10ms 프레임마다 목소리가 있는지. 조용한 바닥보다 12dB 위, 큰 소리보다 40dB 아래까지를 목소리로 본다."""
+    """10ms 프레임마다 목소리가 있는지. 조용한 바닥보다 12dB 위, 큰 소리보다 40dB 아래까지를 목소리로 본다.
+
+    출력: (dB 배열, 목소리 여부 배열). 기준 = max(하위 10% + 12dB, 상위 5% - 40dB)
+    기준값: 12dB·40dB — 설계값, 근거 기록 없음. 녹음마다 바닥 소음이 달라 절대 dB 대신 그 녹음 안의 백분위로 정한다.
+    관련 기록: 결정기록 10, 구현기록 25 ("멈춤"을 이 기준 하나로 통일)
+    """
     db = frame_db(audio)
     thr = max(np.percentile(db, 10) + 12, np.percentile(db, 95) - 40)
     return db, db > thr
@@ -117,7 +155,12 @@ def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
     """첫 단어~마지막 단어 사이에서 1초 이상 멈춤을 뺀 시간.
     voiced(10ms 목소리 여부)를 주면 멈춤을 음량으로 찾는다. 주지 않으면 단어 사이 간격으로 찾는다.
     Whisper 단어 시각은 들쭉날쭉해서(침묵을 앞 단어에 붙이기도, 소리가 이어지는데 간격을 두기도 함)
-    음량 쪽이 실제 소리와 맞고 머뭇거림 감지와도 같은 기준이다 (구현기록 25)."""
+    음량 쪽이 실제 소리와 맞고 머뭇거림 감지와도 같은 기준이다 (구현기록 25).
+
+    입력: words, start/end = 이 구간의 단어만(초, None이면 전체), pause = 뺄 멈춤 길이(초), voiced = 10ms 목소리 여부
+    출력: (말한 시간 초, 그 구간의 단어 목록)
+    기준값: 1초 이상 멈춤을 뺀다 — 근거 기록 없음(설계값). 말 속도 = 음절 수 / 이 시간.
+    """
     ws = [w for w in words if (start is None or w["start"] >= start) and (end is None or w["start"] < end)]
     if not ws:
         return 0.0, ws
@@ -135,8 +178,14 @@ def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
 
 def quiet_sentences(words, db, voiced, thr_db):
     """문장 평균 음량(목소리 프레임만)이 문장들의 중앙값보다 thr_db 이상 작은 문장.
-    기준 6dB는 실제 영상에서 "작게 말하기"를 하나도 못 잡아 3.5dB로 낮췄다 (구현기록 28)."""
+    기준 6dB는 실제 영상에서 "작게 말하기"를 하나도 못 잡아 3.5dB로 낮췄다 (구현기록 28).
+
+    입력: words, db·voiced = voiced_mask 결과, thr_db = 기준(rubric segments.quiet_db = 3.5)
+    출력: (작은 문장 [{start, end, below(중앙값보다 몇 dB 작은지)}], 작은 문장 비율 0~1) — 문장이 3개 미만이면 ([], None)
+    기준값: 3.5dB [실영상] 기준표 v0.5에서 6/3.5/2.5dB 비교 후 고름(결정기록 11: 잡음 2/3, 오탐 2)
+    """
     def mean_db(a, b):
+        """a~b초 사이 목소리 프레임만의 평균 dB. 목소리 프레임이 5개(50ms) 미만이면 nan."""
         sl = slice(int(a * 100), max(int(b * 100), int(a * 100) + 1))
         x = db[sl][voiced[sl]]
         return float(np.mean(x)) if len(x) >= 5 else np.nan
@@ -151,23 +200,49 @@ def quiet_sentences(words, db, voiced, thr_db):
 
 
 def analyze_audio(audio, words, rules):
+    """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
+
+    입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
+    출력: (지표 m, 그래프 series, 사건 events, 길이 dur초)
+      지표 m (잴 수 없으면 None):
+        spm = 평균 말 속도(음절/분, 군말 빼고, 1초+ 멈춤 뺀 시간 기준)
+        fast_ratio = 10초 창 중 fast_spm(380)을 넘은 창 비율
+        filler_per_min = 분당 군말, hesitation_per_min = 분당 문장 중간 긴 멈춤
+        clarity = 평균 인식 확신도(명료도 대용), quiet_ratio = 작게 말한 문장 비율
+        trailing_drop_db = 문장 끝 0.6초가 몸통보다 작아진 dB 평균, pitch_std_st = 억양 변화(반음 표준편차)
+      그래프 series: db(음량), pitch(높이 Hz), spm(앞뒤 3초 말 속도) — 1초마다 값 하나, 없으면 None
+      사건 events: rate_windows(10초 창 속도), fillers[{t, word}], hesitations[{start, end, after}],
+                   quiet(작은 문장), trailing[{t, drop}](문장별 말끝 감소)
+    기준값(rubric.json segments):
+      - window_sec 10초: 구간 지적 단위, 근거 기록 없음(설계값)
+      - fast_spm 380: [연구에서 계산] 청년층 평균 327음절/분(Lee 외 2017)의 약 1.16배, 2024 연구의 "빠름" 조건(1.2배)과 비슷(평가기준_근거조사.md).
+        10초 창 "말이 빨라요" 지적은 v0.5부터 본인 기준(scoring.find_segments), 이 비율 지표는 그대로 380
+      - hesitation_pause_sec 1.5초: [연구] Campione & Véronis 2002(긴 휴지 중심 약 1.6초), 유승미·이석재 2022(한국어 자유발화)
+      - 문장 중간 멈춤만 머뭇거림: 멈춤 앞 단어가 문장 끝(. ? !)이 아니거나 군말이면 — 문장 사이 쉼은 정상으로 본다
+      - 말끝 = 문장 마지막 0.6초, 단어 4개 미만 문장은 뺌: 근거 기록 없음
+      - 10초 창 속도는 말한 시간 3초 이상일 때만, 1초 그래프 속도는 앞뒤 3초에서 1.5초 이상 말했을 때만: 설계값
+      - 억양은 목소리 프레임 50개(1초) 이상일 때만, 반음 = 12·log2(높이 / 중앙값): 설계값
+    관련 기록: 결정기록 10·11, 구현기록 25·28
+    """
     dur = len(audio) / SR
     db, voiced = voiced_mask(audio)
     f0 = pitch_track(audio)
     seg = rules["segments"]
 
     def mean_db(a, b):
+        """a~b초 사이 목소리 프레임만의 평균 dB. 목소리 프레임이 5개(50ms) 미만이면 nan."""
         sl = slice(int(a * 100), max(int(b * 100), int(a * 100) + 1))
         x = db[sl][voiced[sl]]
         return float(np.mean(x)) if len(x) >= 5 else np.nan
 
     m, series, events = {}, {}, {"hesitations": [], "fillers": []}
     if words:
+        # ── 1) 평균 말 속도: 군말을 뺀 음절 수 / 말한 시간(1초+ 멈춤 뺌)
         st, _ = speaking_time(words, voiced=voiced)
         syl = sum(syllables(w["word"]) for w in words if not is_filler(w["word"]))
         m["spm"] = syl / st * 60 if st > 0 else None
 
-        # 10초 창별 속도
+        # ── 2) 10초 창별 속도 → 빠른 구간 비율 (창 안에서 3초 이상 말했을 때만)
         win = seg["window_sec"]
         windows = []
         for a in np.arange(0, dur, win):
@@ -178,12 +253,13 @@ def analyze_audio(audio, words, rules):
         m["fast_ratio"] = (sum(w["spm"] > seg["fast_spm"] for w in windows) / len(windows)) if windows else None
         events["rate_windows"] = windows
 
+        # ── 3) 군말: 분당 횟수
         fl = [w for w in words if is_filler(w["word"])]
         events["fillers"] = [{"t": w["start"], "word": w["word"]} for w in fl]
         minutes = dur / 60
         m["filler_per_min"] = len(fl) / minutes
 
-        # 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
+        # ── 4) 머뭇거림 = 문장 중간 긴 멈춤. 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
         hes = []
         for s0, s1 in silences(voiced, seg["hesitation_pause_sec"], words[0]["start"], words[-1]["end"]):
             prev = [w for w in words if w["start"] < s0]
@@ -192,13 +268,16 @@ def analyze_audio(audio, words, rules):
         events["hesitations"] = hes
         m["hesitation_per_min"] = len(hes) / minutes
 
+        # ── 5) 명료도 = 군말 뺀 단어의 평균 인식 확신도(대용 지표, 근거 없음 — 평가기준_근거조사.md)
         # 사람이 고친 SRT 자막을 쓰면 인식 신뢰도가 없으므로 명료도는 측정 불가
         probs = [w["prob"] for w in words if w.get("prob") is not None and not is_filler(w["word"])]
         m["clarity"] = float(np.mean(probs)) if probs else None
 
+        # ── 6) 작게 말한 문장 (quiet_sentences)
         sents = sentences(words)  # 아래 말끝 음량에서도 씀
         events["quiet"], m["quiet_ratio"] = quiet_sentences(words, db, voiced, seg["quiet_db"])
 
+        # ── 7) 말끝 음량: 문장 몸통 평균 dB - 마지막 0.6초 평균 dB
         drops = []
         for s in sents:
             if len(s) < 4:
@@ -214,6 +293,7 @@ def analyze_audio(audio, words, rules):
                   "quiet_ratio", "trailing_drop_db"):
             m[k] = None
 
+    # ── 8) 억양 변화: 목소리 높이를 반음으로 바꾼 표준편차 (반음이라 남녀 목소리 높이 차이가 없어진다)
     v = f0[~np.isnan(f0)]
     if len(v) > 50:
         st = 12 * np.log2(v / np.median(v))
@@ -221,7 +301,7 @@ def analyze_audio(audio, words, rules):
     else:
         m["pitch_std_st"] = None
 
-    # 1초 간격 그래프용 시계열
+    # ── 9) 1초 간격 그래프용 시계열
     n = int(np.ceil(dur))
     # 1초 안에서 목소리 있는 프레임만 평균 (침묵은 빈칸)
     series["db"] = []
@@ -242,18 +322,25 @@ def analyze_audio(audio, words, rules):
 
 
 def _stamp(t):
+    """초 → SRT 시각 문자열 "시:분:초,밀리초"."""
     ms = round(t * 1000)
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
 def to_srt(sents):
+    """문장 목록 [{start, end, text}] → SRT 자막 글자(사람이 받아 적기를 고칠 때 내려받는 파일)."""
     return "\n".join(f"{i + 1}\n{_stamp(s['start'])} --> {_stamp(s['end'])}\n{s['text']}\n" for i, s in enumerate(sents))
 
 
 def srt_to_words(text):
     """사람이 고친 SRT 자막 → 단어 목록. 자막 한 줄의 시간을 음절 수 비율로 단어에 나눠 준다.
-    (방식 출처: gesture-script-demo(Cue)의 SRT 가져오기. 단어 시각은 Whisper보다 거칠다)"""
+    (방식 출처: gesture-script-demo(Cue)의 SRT 가져오기. 단어 시각은 Whisper보다 거칠다)
+
+    입력: SRT 글자. 출력: transcribe와 같은 형식의 단어 목록(prob는 None → 명료도는 측정 불가)
+    오류: 시간순이 아니거나 문장이 없으면 ValueError
+    """
     def sec(s):
+        """SRT 시각 "시:분:초,밀리초" → 초."""
         h, m, x = s.replace(",", ".").split(":")
         return int(h) * 3600 + int(m) * 60 + float(x)
     words, last = [], -1

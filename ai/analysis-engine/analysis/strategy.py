@@ -9,12 +9,17 @@ RFP 요구사항 식별 → 어떤 강점으로 제시할지 → 실적으로 �
 두 단계로 묻는다.
 1. RFP만 읽고 요구사항·배점·공식 용어를 뽑는다. RFP가 길면 묶음으로 나눠 묻고 합친다. 요구사항마다 RFP 원문 인용을 내게 하고 코드가 확인한다.
 2. 1단계 요구사항 + 회사·경쟁사 정보로 전략을 짠다. 회사 정보에 없는 실적을 지어내지 않게, 근거는 회사 정보 인용으로 내게 하고 확인한다.
+
+알려진 한계: 근거 인용은 "회사 정보에 그 구절이 있음"까지만 확인한다. 요구사항과 관련 있는지는 사람이 봐야 한다 (구현기록 16).
+범위 (11/6, 결정기록 13): 지금 발표 코칭의 입력은 발표 영상·자료·스크립트이고 메시지는 messages.py가 자동 추출한다.
+이 전략 만들기는 RFP가 있을 때 쓰는 선택 기능이다.
 """
 import re
 
 from . import llm
 from .retrieve import pick
 
+# 1단계 답 형식: 요구사항(문장·배점·RFP 인용), 공식 용어, 평가 방법(낙찰 방법·기술/가격 배점·발표 평가·평가위원)
 REQ_SCHEMA = {"type": "object", "properties": {
     "requirements": {"type": "array", "items": {"type": "object", "properties": {
         "text": {"type": "string"}, "points": {"type": "number"}, "quote": {"type": "string"}},
@@ -34,6 +39,7 @@ REQ_SYSTEM = """너는 공공·기업 사업 제안 전문가다. RFP(제안요�
   method 예: "협상에 의한 계약". tech_points·price_points는 적힌 숫자, 없으면 0. quote는 평가 방법이 적힌 구절 그대로(10~60자).
 RFP에 없는 요구를 지어내지 마라. 한국어로 답한다."""
 
+# 2단계 답 형식: 충족 방법(+회사 정보 인용), 차별점, 추가 제안, 위험한 곳, 꼭 전달할 메시지, 발표 순서
 PLAN_SCHEMA = {"type": "object", "properties": {
     "plans": {"type": "array", "items": {"type": "object", "properties": {
         "req": {"type": "integer"}, "how": {"type": "string"}, "evidence": {"type": "string"}},
@@ -60,6 +66,7 @@ PLAN_SYSTEM = """너는 사업 제안 발표 전략가다. RFP 요구사항 목�
 
 
 def _split_doc(text, max_tokens):
+    """긴 RFP를 줄 단위로 이어 붙여 max_tokens 안의 묶음들로 나눈다(묶음 사이 겹침 없음). 출력: [글, ...]"""
     paras, out, cur = [p for p in re.split(r"\n\s*\n|\n", text) if p.strip()], [], ""
     for p in paras:
         if cur and llm.est_tokens(cur + p) > max_tokens:
@@ -72,10 +79,24 @@ def _split_doc(text, max_tokens):
 
 
 def build(rfp, company="", competitor="", proposal="", warn=None):
+    """RFP·회사 정보·경쟁사 정보·제안서로 발표 전략을 만든다.
+
+    입력: RFP 글(필수, 비면 ValueError), 회사 정보, 경쟁사 정보, 제안서(모두 선택), warn
+    출력: {requirements: [{n, text, points, quote, verified}], terms, evaluation, plans: [{req, how, evidence, evidence_ok}],
+           differentiators, extras, risks, messages: [{id: M1…, text, why, source="전략"}], flow, warnings, model}
+
+    AI 호출: 1단계는 RFP 묶음마다 한 번(temperature 0), 2단계는 한 번(temperature 0.2). 다수결 아님.
+    코드가 확인하는 것
+    - 요구사항: RFP 인용이 원문에 있어야 남김(6글자 이상). 같은 문장은 하나만. 배점 큰 순으로 번호를 다시 매김
+    - 공식 용어: RFP에 실제로 있는 것만, 최대 6개 / 평가 방법: 인용이 RFP에 있는 첫 묶음 것만
+    - 충족 방법: 요구사항 번호가 맞아야 남김. 근거 인용이 회사 정보에 없으면 evidence_ok=False이고 "위험한 곳"에도 자동으로 올림
+    - 차별점은 경쟁사 정보가 있을 때만, 메시지는 최대 7개, 발표 순서는 최대 10개
+    실패하면: call_llm 예외가 그대로 올라간다(서버가 strategy_status를 실패로 둔다).
+    """
     warn = warn if warn is not None else []
     if not (rfp or "").strip():
         raise ValueError("RFP 내용이 없습니다")
-    # 1단계: 요구사항
+    # ── 1단계: 요구사항 (RFP가 길면 묶음마다 묻고 합친다)
     room = llm.budget(2048, REQ_SYSTEM) - 100
     parts = _split_doc(rfp, max(room, 800))
     if len(parts) > 1:
@@ -95,6 +116,7 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
             reqs.append({"text": r["text"], "points": r.get("points") or 0, "quote": r.get("quote", ""),
                          "verified": ok})
         terms += [t for t in out.get("terms", []) if t and llm.in_text(t, rfp, 2) and t not in terms]
+    # RFP 원문에서 인용을 못 찾은 요구사항은 지어냈을 수 있어 뺀다
     dropped = [r for r in reqs if not r["verified"]]
     reqs = [r for r in reqs if r["verified"]]
     if dropped:
@@ -103,7 +125,7 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
     for i, r in enumerate(reqs):
         r["n"] = i + 1
 
-    # 2단계: 전략
+    # ── 2단계: 전략 (요구사항 목록 + 평가 방법 + 관련 문단만 고른 회사·경쟁사·제안서)
     req_txt = "\n".join(f"{r['n']}. {r['text']}" + (f" (배점 {r['points']:g})" if r["points"] else "") for r in reqs)
     ev_txt = ""
     if evaluation:
@@ -123,6 +145,7 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
     user = (f"RFP 요구사항:\n{req_txt}{ev_txt}\n\n우리 회사 정보:\n{comp or '(없음)'}\n\n경쟁사 정보:\n{rival or '(없음)'}"
             + (f"\n\n제안서:\n{prop}" if prop else ""))
     out = llm.call_llm(PLAN_SYSTEM, user, PLAN_SCHEMA, temperature=0.2, out_tokens=3000, warn=warn)
+    # ── 3단계: 답 확인 (요구사항 번호가 맞나, 근거가 회사 정보에 있나)
     valid = lambda n: isinstance(n, int) and 1 <= n <= len(reqs)
     plans = []
     for p in out.get("plans", []):

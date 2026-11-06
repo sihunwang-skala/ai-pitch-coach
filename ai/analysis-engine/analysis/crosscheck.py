@@ -5,6 +5,10 @@
    - RFP와 다름 → "질문 나올 수 있음" (발주처 요구와 다름: 일부러 다르게 제안했을 수도 있으니 근거를 준비)
    규칙 코드로만 한다: 단위가 같고, 숫자 주변 낱말이 겹치는 문서 문장을 같은 항목으로 본다. 같은 값이 하나라도 있으면 맞는 것으로 친다.
 2. 용어 점검 (검토 E4): RFP의 공식 용어를 발표에서 썼는지, 같은 대상을 다른 이름으로 불렀는지 (LLM + 인용 대조).
+
+"우리 문서"(proposal_text 자리): 제안서가 없으면 pipeline이 발표 자료 글자 + 스크립트를 넘긴다 (구현기록 31).
+관련 기록: 구현기록 5(한국어 숫자 읽기), 7(엉뚱한 문장과 짝짓기), 9(용어 점검 시간 초과), 10·10-2(받아쓰기 오타를 다른 이름으로 잡음)
+알려진 한계: 영어 용어를 소리대로 받아 적으면("Security Lake" → "시큐리티 레이크") 다른 이름으로 잡힌다 (실영상테스트 10절)
 """
 import re
 
@@ -25,6 +29,8 @@ NATIVE_RE = "|".join(sorted(NATIVE, key=len, reverse=True))
 
 
 def sino_value(s):
+    """한자어 수 글자를 숫자로 바꾼다. 예: "천이백" → 1200, "육십이" → 62, "삼만" → 30000.
+    십·백·천은 앞 숫자가 없으면 1로 본다("십" = 10)."""
     total, section, num = 0, 0, 0
     for ch in s:
         if ch in SINO:
@@ -39,12 +45,15 @@ def sino_value(s):
 
 
 def native_value(s):
+    """고유어 수를 숫자로 바꾼다. 예: "여섯" → 6, "스물셋" → 23. 표에 없는 말이면 None."""
     m = re.match(rf"({NATIVE_RE})({NATIVE_RE})?$", s)
     if not m:
         return None
     return NATIVE[m.group(1)] + (NATIVE[m.group(2)] if m.group(2) else 0)
 
 
+# '숫자 + 단위' 찾기: ① 아라비아 숫자(1,200·3.5, 뒤에 만·억·천 가능) ② 한자어 수(삼 점 오 처럼 소수 가능) ③ 고유어 수
+# 단위가 붙은 숫자만 잡는다(단위 없는 숫자는 무엇을 센 것인지 몰라 비교할 수 없음)
 NUM_RE = re.compile(
     rf"(?P<dig>\d[\d,]*(?:\.\d+)?)\s*(?P<big>[만억천]?)\s*(?P<u1>{UNIT_RE})"
     rf"|(?P<sino>{SINO_RE})(?:\s*점\s*(?P<frac>[영공일이삼사오육칠팔구]+))?\s*(?P<u2>{UNIT_RE})"
@@ -52,7 +61,14 @@ NUM_RE = re.compile(
 
 
 def numbers_in(text):
-    """문장 속 '숫자 + 단위' 목록: [(값, 단위, 원문 조각)]."""
+    """문장 속 '숫자 + 단위' 목록: [(값, 단위, 원문 조각)].
+
+    예: "하루 평균 천이백 통" → [(1200.0, "통", "천이백 통")], "6개월" → [(6.0, "개월", "6개월")]
+    단위는 UNITS 표로 통일한다(퍼센트·프로 → %, 달 → 개월, 번 → 회)
+    규칙 (구현기록 5·7):
+    - 한 글자 한자어 수(영·공·이·사·오·일·구)는 건너뛴다. '운영 시간'의 '영', '이 분야'를 숫자로 읽지 않으려고. 대신 진짜 "이 분"(2분)도 놓친다
+    - 고유어 수 + "분"은 사람("두 분")으로 본다
+    """
     out = []
     for m in NUM_RE.finditer(text):
         if m.group("dig"):
@@ -78,11 +94,15 @@ def numbers_in(text):
     return out
 
 
+# 낱말 끝 조사(은·는·을·를…)를 떼서 같은 낱말끼리 비교한다. STOP은 겹쳐도 같은 항목의 증거가 아닌 흔한 말
 JOSA = re.compile(r"(으로|에서|에게|까지|부터|이나|이라|입니다|합니다|은|는|이|가|을|를|의|에|로|과|와|도|만|을)$")
 STOP = {"그리고", "그래서", "저희", "우리", "있습니다", "합니다", "하겠습니다", "있는", "하는", "됩니다", "약", "평균"}
 
 
 def stems(text):
+    """문장의 낱말 앞 2글자 집합 (숫자·조사·흔한 말·단위 낱말 빼고). "같은 항목을 말하나"를 볼 때 쓴다.
+    예: "하루 평균 천이백 통을 처리합니다" → {"하루", "처리"}
+    llm.py의 메시지 전달 낱말 겹침(30%)도 이 함수로 잰다 (구현기록 8)."""
     toks = re.findall(r"[가-힣A-Za-z]{2,}", re.sub(NUM_RE, " ", text))
     out = set()
     for t in toks:
@@ -93,16 +113,32 @@ def stems(text):
 
 
 def doc_sentences(text, source):
+    """문서를 문장(마침표·줄바꿈 기준)으로 나누고, 숫자+단위가 있는 문장만 남긴다.
+    출력: [{"text": 문장, "source": "제안서"/"RFP"}]"""
     parts = re.split(r"(?<=[.!?。])\s+|\n+", text or "")
     return [{"text": p.strip(), "source": source} for p in parts if p.strip() and numbers_in(p)]
 
 
 def check_numbers(sentences, proposal_text="", rfp_text=""):
+    """발표에서 말한 숫자를 우리 문서·RFP의 같은 항목 숫자와 맞댄다. LLM을 쓰지 않아 빠르고 매번 같다.
+
+    입력: sentences 받아 적은 문장 [{"start", "text"}], proposal_text 우리 문서(제안서, 없으면 발표 자료+스크립트), rfp_text RFP
+    출력: {"mismatches": [{t 말한 시각, said 말한 조각, said_value, unit, sentence, source, doc 문서 문장,
+                           doc_value, doc_frag, kind "틀림"(우리 문서와 다름)/"질문 나올 수 있음"(RFP와 다름), overlap 겹친 낱말 수}],
+          "matched": 맞은 숫자 수, "docs": 숫자가 있는 문서 문장 수}. 문서가 없으면 None
+    같은 항목 찾기 규칙 (구현기록 5·7):
+    - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
+    - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
+    - 다르면 문서마다 가장 많이 겹친 문장 하나와 비교해 낸다. 겹치는 후보가 없으면 판정하지 않는다
+    - 낱말이 우연히 겹쳐 엉뚱한 문장과 짝지을 수 있어서, 화면에는 두 문장을 나란히 보여 준다
+    """
+    # ── 1) 문서 문장마다 숫자와 낱말을 미리 뽑아 둔다
     docs = doc_sentences(proposal_text, "제안서") + doc_sentences(rfp_text, "RFP")
     if not docs:
         return None
     for d in docs:
         d["nums"], d["stems"] = numbers_in(d["text"]), stems(d["text"])
+    # ── 2) 말한 숫자마다 같은 항목 후보를 찾고, 같은 값이 있는지 본다
     found, ok = [], 0
     for s in sentences:
         nums = numbers_in(s["text"])
@@ -116,6 +152,7 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
             if not cands or any(abs(dv - v) < 1e-6 for _, d in cands for dv, du, _ in d["nums"] if du == unit):
                 ok += bool(cands)
                 continue
+            # ── 3) 같은 값이 없으면 문서마다 가장 많이 겹친 문장의 (같은 단위) 첫 숫자와 비교해 남긴다
             for src in ("제안서", "RFP"):
                 sc = [(o, d) for o, d in cands if d["source"] == src]
                 if not sc:
@@ -137,6 +174,7 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
 
 
 # ── 용어 ───────────────────────────────────────────────────
+# ── 용어 점검에 쓰는 LLM 답 형식과 지시문 (용어마다 다른 이름 최대 3개: 구현기록 9)
 TERMS_SCHEMA = {"type": "object", "properties": {"terms": {"type": "array", "items": {"type": "object", "properties": {
     "term": {"type": "string"}, "variants": {"type": "array", "items": {"type": "object", "properties": {
         "name": {"type": "string"}, "quote": {"type": "string"}}, "required": ["name", "quote"]}}},
@@ -149,6 +187,7 @@ TERMS_SYSTEM = """너는 발표 용어를 점검한다. 공식 용어 목록과 
 
 
 def _jamo(ch):
+    """한글 한 글자를 (첫소리, 모음, 받침) 번호로 나눈다. 한글이 아니면 None."""
     c = ord(ch) - 0xAC00
     return (c // 588, (c % 588) // 28, c % 28) if 0 <= c < 11172 else None
 
@@ -191,6 +230,15 @@ def _used(term, sentences):
 
 
 def check_terms(sentences, terms, warn=None):
+    """공식 용어를 발표에서 썼는지, 같은 대상을 다른 이름으로 불렀는지 본다.
+
+    입력: sentences 받아 적은 문장, terms 공식 용어 목록(발표 건 용어 + 전략의 용어), warn 경고를 쌓을 리스트
+    출력: {"terms": [{"term", "used": 그대로 썼나, "variants": [{"name": 다른 이름, "quote": 말한 구절, "t": 시각}]}], "model"}
+          용어나 문장이 없으면 None
+    순서: ① 썼나는 코드가 본다(받아쓰기 오타 정도면 쓴 것으로) ② 다른 이름은 LLM이 후보와 인용을 낸다(1번만 물음)
+          ③ 코드가 걸러낸다 — 인용이 전사문에 없거나, 이름이 인용 안에 없거나, 공식 용어의 일부·오타 정도면 버림
+    관련 기록: 구현기록 9·10·10-2
+    """
     terms = [t.strip() for t in terms or [] if t and t.strip()]
     if not terms or not sentences:
         return None

@@ -8,6 +8,14 @@
   코드가 그 구절이 실제로 있는지 확인하고, 없으면 버린다 (만들어 낸 메시지 방지).
 - 슬라이드 번호가 근거와 맞는지도 본다 (근거가 그 슬라이드나 그 슬라이드 대본에 있어야 함).
 - 비슷한 메시지가 두 번 나오면 하나만 남긴다.
+- 메시지 하나는 슬라이드 하나 내용만: 메시지 낱말의 70% 이상이 근거 슬라이드(글자+대본)에 있어야 남긴다.
+  두 슬라이드를 섞은 메시지 때문에 전남 영상 6개가 모두 "빠뜨림"으로 잘못 나온 일이 있다 (구현기록 32·33).
+- 남은 메시지가 3개보다 적으면 버린 이유를 알려 주고 한 번 더 묻는다.
+
+같은 자료로 다시 뽑으면 다른 문장이 나온다(LLM 흔들림). 그래서 발표 건마다 한 번 뽑아 저장해 두고 쓴다 (구현기록 31).
+
+흐름: load_slides(파일) → [{n, text}] → extract(슬라이드, 스크립트) → {messages, dropped}
+      서버 POST /api/projects/{id}/messages/auto 가 extract를 부르고 발표 건에 M1, M2…로 저장한다.
 """
 import re
 import zipfile
@@ -15,6 +23,7 @@ from pathlib import Path
 
 from . import llm
 
+# LLM 답 형식: 메시지마다 text(주장 한 문장), slide(번호), quote(근거 구절 그대로 복사), why(고른 이유)
 SCHEMA = {"type": "object", "properties": {"messages": {"type": "array", "items": {"type": "object", "properties": {
     "text": {"type": "string"}, "slide": {"type": "integer"}, "quote": {"type": "string"}, "why": {"type": "string"}},
     "required": ["text", "slide", "quote", "why"]}}}, "required": ["messages"]}
@@ -30,12 +39,19 @@ SYSTEM = """너는 제안 발표 코치다. 발표 자료(슬라이드별 글자
 메시지 하나는 슬라이드 하나의 내용만으로 쓴다. 다른 슬라이드 내용을 섞지 않는다(예: 7번의 '3개월 안에 MVP 시연'과 8번의 '매일 쓰는 플랫폼'을 한 문장에 섞지 말 것). text의 핵심 낱말은 그 슬라이드 글자나 대본에 있는 낱말을 그대로 쓴다. 한국어로 답한다."""
 
 MIN_SUPPORT = 0.7  # 메시지 낱말 중 근거 슬라이드(글자+대본)에 있는 비율. 이보다 낮으면 여러 슬라이드를 섞은 문장으로 본다
+# 0.7 근거: 섞인 예전 M1 0.6(버려야 함), 정상 메시지 0.71~1.0(남겨야 함) 사이에서 고름 (구현기록 33). 실제 발표 2건으로 정한 값
+# support()에서 세지 않는 흔한 낱말(허사). 처음엔 '있는·수·바로'까지 세어 정상 메시지가 0.67로 버려졌다 (구현기록 33)
 STOP = {"한다", "합니다", "있다", "있습니다", "있는", "있게", "제공", "제공한다", "제공합니다", "통해", "위해", "그리고", "모든",
         "하는", "된다", "됩니다", "바로", "함께", "실제로", "가능하다", "가능합니다"}
 
 
 def support(text, slide_text):
-    """메시지 낱말이 슬라이드(글자+대본)에 얼마나 들어 있나. 한국어 조사를 대충 떼려고 3글자 이상 낱말은 앞 2글자로 본다."""
+    """메시지 낱말이 슬라이드(글자+대본)에 얼마나 들어 있나. 한국어 조사를 대충 떼려고 3글자 이상 낱말은 앞 2글자로 본다.
+
+    입력: 메시지 문장, 근거 슬라이드의 글자+그 슬라이드 대본 / 출력: 0~1 비율 (낱말이 없으면 0)
+    한 글자 낱말과 STOP(허사)은 세지 않는다. 비율이 MIN_SUPPORT(0.7)보다 낮으면 _check가 메시지를 버린다.
+    예: "착수 3개월 안에 전남 기업이 매일 쓰는 AI 플랫폼을 시연한다" vs 슬라이드 7 → 0.6 (8번 내용이 섞임) (구현기록 33)
+    """
     words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", text) if w not in STOP and len(w) >= 2]  # '새'·'수' 같은 한 글자는 뺀다
     if not words:
         return 0.0
@@ -45,7 +61,11 @@ def support(text, slide_text):
 
 
 def pptx_slides(path):
-    """pptx를 풀어 슬라이드별 글자를 꺼낸다 (python-pptx 없이 XML에서 a:t)."""
+    """pptx를 풀어 슬라이드별 글자를 꺼낸다 (python-pptx 없이 XML에서 a:t).
+
+    입력: pptx 파일 경로 / 출력: [{n: 슬라이드 번호(1부터), text: 문단마다 줄바꿈한 글자}]
+    pptx는 zip 파일이고 슬라이드마다 ppt/slides/slideN.xml이 있다. 문단(<a:p>) 안의 글자 조각(<a:t>)을 이어 붙인다.
+    """
     z = zipfile.ZipFile(path)
     names = sorted((n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)),
                    key=lambda n: int(re.findall(r"\d+", n)[0]))
@@ -58,18 +78,25 @@ def pptx_slides(path):
 
 
 def pdf_slides(path):
-    """슬라이드 PDF: 쪽 하나 = 슬라이드 하나."""
+    """슬라이드 PDF: 쪽 하나 = 슬라이드 하나.
+
+    입력: pdf 파일 경로 / 출력: [{n, text}]. pypdf로 쪽마다 글자를 꺼낸다. 스캔(이미지) PDF는 글자가 없다 (구현기록 14).
+    """
     from pypdf import PdfReader
     return [{"n": i, "text": (p.extract_text() or "").strip()} for i, p in enumerate(PdfReader(str(path)).pages, 1)]
 
 
 def load_slides(path):
+    """발표 자료 파일을 읽는다: 확장자가 .pptx면 pptx_slides, 아니면 pdf_slides. 출력 [{n, text}]"""
     p = Path(path)
     return pptx_slides(p) if p.suffix.lower() == ".pptx" else pdf_slides(p)
 
 
 def parse_slides_text(text):
-    """발표 건에 저장한 "[슬라이드 N]\n글자" 묶음 → [{n, text}]"""
+    """발표 건에 저장한 "[슬라이드 N]\n글자" 묶음 → [{n, text}]
+
+    서버가 업로드 받은 슬라이드 글자를 발표 건의 slides_text 한 칸에 이 모양으로 저장해 두고, 쓸 때 다시 나눈다.
+    """
     out = []
     for m in re.finditer(r"\[슬라이드\s*(\d+)\]\n(.*?)(?=\n\[슬라이드\s*\d+\]|\Z)", text or "", re.S):
         out.append({"n": int(m.group(1)), "text": m.group(2).strip()})
@@ -77,7 +104,11 @@ def parse_slides_text(text):
 
 
 def script_by_slide(script):
-    """[슬라이드 N] 줄로 나뉜 스크립트 → {N: 글자}"""
+    """[슬라이드 N] 줄로 나뉜 스크립트 → {N: 글자}
+
+    입력: 발표 스크립트 전체 / 출력: {슬라이드 번호: 그 슬라이드에서 할 대사(한 줄로 이음)}
+    대사 속 [손바닥 펼침] 같은 동작 태그와 "/"(끊어 읽기 표시)는 지운다. 첫 [슬라이드 N] 앞의 줄은 0번에 모인다.
+    """
     out, cur = {}, 0
     for line in (script or "").splitlines():
         m = re.match(r"\s*\[슬라이드\s*(\d+)", line)
@@ -90,7 +121,10 @@ def script_by_slide(script):
 
 
 def slide_titles(slides):
-    """슬라이드 제목 = 첫 줄이 '01 사업 이해' 같은 번호 머리면 둘째 줄."""
+    """슬라이드 제목 = 첫 줄이 '01 사업 이해' 같은 번호 머리면 둘째 줄.
+
+    입력: [{n, text}] / 출력: 제목 목록(최대 40자). 발표 건 화면과 리포트의 슬라이드 표에 쓴다.
+    """
     titles = []
     for s in slides:
         lines = [x for x in s["text"].splitlines() if x.strip()]
@@ -102,6 +136,18 @@ def slide_titles(slides):
 
 
 def extract(slides, script, n=(3, 5), warn=None):
+    """발표 자료·스크립트에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
+
+    입력: 슬라이드 [{n, text}], 스크립트 전체, 개수 범위(기본 3~5), warn
+    출력: {messages: [{text, slide, quote, why, source="자동 추출", support}], dropped: [버린 것 + reason], model}
+
+    AI는 최대 2번 묻는다(다수결 아님).
+    1번째: temperature 0.2. 답을 _check로 확인(근거 구절이 원문에 있나, 앞 메시지와 겹치나, 근거 슬라이드 비율 70% 이상인가)
+    2번째: 남은 메시지가 n[0]개보다 적을 때만. 버린 메시지와 이유, 이미 남은 메시지를 알려 주고 temperature 0.4로 더 고르게 한다
+    그래도 모자라면 모자란 대로 돌려준다(지어낸 메시지로 채우지 않음).
+    실패하면: call_llm 예외가 그대로 올라간다(서버가 오류로 응답).
+    """
+    # ── 1) 슬라이드마다 "글자 + 그 슬라이드 대본"을 묶어 LLM 입력을 만든다
     by = script_by_slide(script)
     parts = []
     for s in slides:
@@ -123,7 +169,12 @@ def extract(slides, script, n=(3, 5), warn=None):
 
 def quote_in(q, text):
     """근거 구절이 원문에 있나. 모델이 슬라이드의 여러 줄을 쉼표·마침표로 이어 붙이는 일이 많아서,
-    통째로 없으면 조각(쉼표·마침표·줄바꿈 기준)마다 확인한다. 조각 하나라도 없으면 지어낸 것으로 본다."""
+    통째로 없으면 조각(쉼표·마침표·줄바꿈 기준)마다 확인한다. 조각 하나라도 없으면 지어낸 것으로 본다.
+
+    입력: 구절, 원문 / 출력: True·False
+    조각이 2개 이상이고 가장 긴 조각이 6글자 이상일 때만 조각 확인을 한다(짧은 조각은 우연히 맞으므로).
+    예: "6개월, 세 단계로 운영합니다. 착수보고 …" → 줄마다 원문에 있어 True / "…12개월 안에 완료" → False (구현기록 33)
+    """
     if llm.in_text(q, text, min_len=6):
         return True
     parts = [x.strip() for x in re.split(r"[.,\n]", q or "") if x.strip()]
@@ -134,6 +185,14 @@ def quote_in(q, text):
 
 
 def _check(cands, slides, by, kept, dropped):
+    """LLM이 낸 메시지 후보를 하나씩 확인해 kept(남김)나 dropped(버림, 이유 포함)에 넣는다. 리스트를 그 자리에서 고친다.
+
+    확인 순서
+    1. 근거 구절이 슬라이드·스크립트 어디에도 없으면 버림 (지어낸 메시지)
+    2. 구절이 LLM이 말한 슬라이드에 없으면 구절이 실제로 있는 슬라이드로 번호를 고침
+    3. 이미 남은 메시지와 거의 같으면 버림 (_similar)
+    4. 메시지 낱말의 근거 슬라이드 비율(support)이 MIN_SUPPORT(0.7) 미만이면 버림 (여러 슬라이드 섞임, 구현기록 33)
+    """
     for m in cands:
         k = m.get("slide")
         here = next((s["text"] for s in slides if s["n"] == k), "") + " " + by.get(k, "")
@@ -157,5 +216,6 @@ def _check(cands, slides, by, kept, dropped):
 
 
 def _similar(a, b):
+    """두 메시지가 거의 같은가: 글자 두 개씩 겹침(Dice 계수)이 0.75 초과. 0.75는 근거 기록 없음(설계값)."""
     from .script import _dice, _norm
     return _dice(_norm(a), _norm(b)) > 0.75

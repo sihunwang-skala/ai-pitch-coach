@@ -10,6 +10,19 @@
 LLM 공급자 (환경 변수 LLM_PROVIDER)
 - ollama (기본, 온프레미스 모드): 로컬 qwen3:8b. 발표 내용이 이 컴퓨터 밖으로 나가지 않는다.
 - bedrock (클라우드 모드): AWS Bedrock의 Claude. 회사 환경(Bedrock 사설망)과 같다. anthropic 패키지와 AWS 자격 증명이 필요하다.
+  AWS 계정이 없어 Bedrock 호출은 아직 실제로 시험하지 못했다 (구현기록 6).
+
+이 파일의 큰 덩어리
+1. 호출 도구: call_llm(공통 입구), 토큰 어림(est_tokens·budget), Bedrock 스키마 변환(_strict)
+2. 공통 도구: 인용 찾기(locate·in_text), 전사문 묶음 나누기(chunks), 숫자 대조(_known_numbers·_verified)
+3. 코칭(coach): 항목 설명·다음 할 일·종합 평가·예상 질문, 점수 ±1 조정
+4. 판정형 질문(_ask_views + judge_structure·judge_messages): 3번 물어 다수결, 인용은 코드가 확인
+
+기준값 한눈에
+- CTX_TOKENS 8192 (Ollama 기본 입력 한도, 구현기록 2) / Bedrock 200000
+- VOTES 3 (같은 입력에도 판정이 흔들림, 결정기록 4·구현기록 3)
+- MIN_OVERLAP 0.3 (메시지 전달 낱말 겹침, 구현기록 8 — 예시 하나로 정한 값이라 실제 리허설로 다시 맞춰야 함)
+- 호출 시간 제한 180초 (구현기록 9)
 """
 import json
 import os
@@ -31,21 +44,49 @@ LLM_MODEL = OLLAMA_MODEL if PROVIDER == "ollama" else BEDROCK_MODEL
 
 
 class InputTooLong(Exception):
-    """나눠서 물어야 하는 입력 (호출하는 쪽이 잘라서 다시 묻는다)."""
+    """나눠서 물어야 하는 입력 (호출하는 쪽이 잘라서 다시 묻는다).
+
+    call_llm이 보내기 전에 어림한 토큰 수가 CTX_TOKENS를 넘으면 낸다.
+    Ollama는 넘친 입력을 말없이 잘라 버려서, 보내기 전에 막는 것이 안전하다 (구현기록 2).
+    """
 
 
 def est_tokens(text):
-    """토큰 수 어림값. 한글은 글자당 1토큰으로 넉넉히 잡는다 (qwen 토크나이저는 1~1.5자당 1토큰)."""
+    """토큰 수 어림값. 한글은 글자당 1토큰으로 넉넉히 잡는다 (qwen 토크나이저는 1~1.5자당 1토큰).
+
+    입력: 글자열 / 출력: 정수(토큰 수). 한글이 아닌 글자는 3자당 1토큰, 여유로 20을 더한다.
+    실제보다 크게 잡는 쪽이라 한도를 넘기지 않는다. 틀릴 때를 위해 call_llm이 받은 뒤에도 한 번 더 확인한다 (구현기록 2).
+    """
     hangul = len(re.findall(r"[가-힣]", text))
     return hangul + (len(text) - hangul) // 3 + 20
 
 
 def budget(out_tokens=2048, system=""):
-    """한 번에 넣을 수 있는 입력 토큰 수."""
+    """한 번에 넣을 수 있는 입력 토큰 수.
+
+    입력: 출력에 남길 토큰 수, 시스템 프롬프트 / 출력: 사용자 입력에 쓸 수 있는 토큰 수.
+    = 모델 한도 − 출력 몫 − 시스템 프롬프트 − 여유 200. 각 기능이 문서·전사문을 얼마나 넣을지 정할 때 쓴다.
+    """
     return CTX_TOKENS - out_tokens - est_tokens(system) - 200
 
 
 def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
+    """LLM을 한 번 부르고 JSON 답을 돌려준다. 모든 LLM 호출이 이 함수 하나를 지난다.
+
+    입력
+    - system: 역할·규칙 프롬프트 / user: 이번에 볼 내용(전사문·문서 등)
+    - schema: 답의 JSON 형식. 모델이 이 형식으로만 답하게 고정한다(Ollama format, Bedrock json_schema)
+    - temperature: 답의 흔들림. 판정은 0~0.3, 질문 만들기는 0.5
+    - out_tokens: 출력 길이 상한 / warn: 경고를 쌓을 리스트(리포트에 보임)
+    출력: schema 모양의 딕셔너리
+
+    안전장치
+    - 보내기 전: 어림 토큰이 CTX_TOKENS를 넘으면 InputTooLong (호출하는 쪽이 나눠서 다시 묻는다)
+    - 받은 뒤: Ollama가 알려 준 실제 입력 토큰(prompt_eval_count)이 한도에 닿았으면 "잘렸을 수 있음" 경고 (구현기록 2)
+    - num_predict(출력 상한)와 시간 제한 180초: 작은 모델이 목록을 끝없이 늘어놓아 시간 초과가 났다 (구현기록 9)
+    - think=False: qwen3의 생각 과정 출력을 끈다(시간 절약)
+    실패하면: 연결 오류·시간 초과·HTTP 오류는 예외가 그대로 올라간다. 부르는 쪽(pipeline)이 그 카드만 "측정 불가"로 둔다.
+    """
     need = est_tokens(system) + est_tokens(user) + out_tokens
     if need > CTX_TOKENS:
         raise InputTooLong(f"입력 약 {need}토큰 > 한도 {CTX_TOKENS}토큰")
@@ -77,11 +118,17 @@ def _strict(schema):
 
 @lru_cache(maxsize=1)
 def _bedrock_client():
+    """Bedrock 클라이언트를 한 번만 만든다(lru_cache). anthropic 패키지는 클라우드 모드에서만 불러온다."""
     from anthropic import AnthropicBedrockMantle  # 클라우드 모드에서만 필요
     return AnthropicBedrockMantle(aws_region=BEDROCK_REGION)
 
 
 def _bedrock(system, user, schema, out_tokens):
+    """Bedrock(Claude)으로 한 번 묻는다. call_llm이 LLM_PROVIDER=bedrock일 때 부른다.
+
+    스키마는 _strict로 엄격하게 바꿔 보낸다 (구현기록 6). 거절(refusal)이나 길이 끊김(max_tokens)이면 예외.
+    아직 실제 계정으로 시험하지 못했다 (구현기록 6).
+    """
     resp = _bedrock_client().messages.create(
         model=BEDROCK_MODEL, max_tokens=max(16000, out_tokens * 2), system=system,
         messages=[{"role": "user", "content": user}],
@@ -95,15 +142,23 @@ def _bedrock(system, user, schema, out_tokens):
 
 # ── 공통 도구 ─────────────────────────────────────────────
 def _numbers(text):
+    """글 속 아라비아 숫자를 모두 꺼낸다. 예: "평균 336음절, 97%" → [336.0, 97.0]"""
     return [float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)]
 
 
 def norm(t):
+    """비교용으로 한글·영문·숫자만 남긴다(띄어쓰기·문장부호 제거). 인용 확인을 띄어쓰기 차이에 흔들리지 않게 한다."""
     return re.sub(r"[^0-9A-Za-z가-힣]", "", t)
 
 
 def locate(quote, sentences, min_len=4):
-    """인용이 들어 있는 문장의 시작 시각. 없으면 None."""
+    """인용이 들어 있는 문장의 시작 시각. 없으면 None.
+
+    LLM이 "말했다"며 낸 인용이 전사문에 정말 있는지 확인하는 핵심 장치다(지어낸 인용 방지).
+    입력: 인용, 전사문 문장 [{start, text}], 최소 길이(norm 뒤 글자 수, 너무 짧은 인용은 우연히 맞으므로 거부)
+    출력: 그 문장의 시작 초 / None
+    한 문장 안에서 먼저 찾고, 없으면 문장 경계에 걸친 인용도 찾는다(이어 붙인 전사문에서 위치를 거꾸로 계산).
+    """
     q = norm(quote)
     if len(q) < min_len:
         return None
@@ -124,16 +179,25 @@ _locate = locate  # 이전 이름 (다른 모듈 호환)
 
 
 def in_text(quote, text, min_len=4):
+    """인용이 글(문서·슬라이드·대답) 안에 그대로 있는가. 띄어쓰기·문장부호는 무시한다.
+
+    입력: 인용, 찾을 글, 최소 길이 / 출력: True·False. 시각이 필요 없는 문서용 locate.
+    """
     q = norm(quote)
     return len(q) >= min_len and q in norm(text)
 
 
 def fmt_sents(sentences, offset=0):
+    """전사문을 LLM에 넣을 모양으로: "1. (12초) 문장" 줄들. 시각을 같이 보여 줘야 위치 판단을 할 수 있다."""
     return "\n".join(f"{offset + i + 1}. ({s['start']:.0f}초) {s['text']}" for i, s in enumerate(sentences))
 
 
 def chunks(sentences, max_tokens):
-    """전사문 문장을 입력 한도에 맞는 묶음으로 나눈다. 앞 묶음의 끝 2문장을 다음 묶음에 겹쳐 둔다."""
+    """전사문 문장을 입력 한도에 맞는 묶음으로 나눈다. 앞 묶음의 끝 2문장을 다음 묶음에 겹쳐 둔다.
+
+    입력: 문장 목록, 묶음당 토큰 한도 / 출력: [[문장, ...], ...]
+    겹쳐 두는 이유: 묶음 경계에 걸친 말을 놓치지 않으려고 (구현기록 2). 문장마다 번호·시각 몫으로 8토큰을 더 잡는다.
+    """
     out, cur, used = [], [], 0
     for s in sentences:
         t = est_tokens(s["text"]) + 8
@@ -149,6 +213,10 @@ def chunks(sentences, max_tokens):
 
 
 def _known_numbers(items, findings):
+    """코칭 문장에 써도 되는 숫자 모음: 규칙 점수, 지표 값·기준, 구간 지적의 숫자와 시각, 1~5점.
+
+    입력: 항목(score_items 결과), 구간 지적 / 출력: 숫자 집합. _verified가 이 집합과 대조한다.
+    """
     known = set()
     for it in items.values():
         if it["rule_score"] is not None:
@@ -164,6 +232,12 @@ def _known_numbers(items, findings):
 
 
 def _verified(text, known):
+    """글 속 숫자가 모두 실제 측정값인가. LLM이 숫자를 지어내지 않았는지 본다.
+
+    입력: 코칭 문장, _known_numbers 집합 / 출력: (모두 맞나, 맞지 않은 숫자 목록)
+    허용 오차: 값의 6% 또는 0.1 중 큰 쪽(반올림 차이 허용). 근거 기록 없음(설계값).
+    맞지 않으면 리포트에 "확인 안 됨"으로 표시한다(문장은 지우지 않음).
+    """
     bad = [n for n in _numbers(text) if not any(abs(n - k) <= max(0.06 * abs(k), 0.1) for k in known)]
     return not bad, bad
 
@@ -201,11 +275,23 @@ comment에는 점수가 가장 낮은 하위 지표의 이름과 값을 넣고, 
 규칙: 측정값에 없는 숫자를 지어내지 마라. 숫자를 쓰면 주어진 값을 그대로 쓴다. 한국어 존댓말로 짧게 쓴다."""
 
 
+# 지표 이름의 첫 낱말 중 너무 일반적이라 "그 지표를 가리킨다"고 보기 어려운 것 (예: '평균 발화 속도'의 '평균').
+# _names_rule_metric이 이 낱말만으로는 이중 감점이라고 보지 않는다 (구현기록 33)
 GENERIC_HEADS = {"평균", "빠른", "문장", "작게", "청중", "구성", "대본", "발음", "말끝"}
 
 
 def _names_rule_metric(reason, item):
-    """조정 이유가 그 항목의 규칙 지표(예: '손짓한 시간 비율 1%')를 가리키는가."""
+    """조정 이유가 그 항목의 규칙 지표(예: '손짓한 시간 비율 1%')를 가리키는가.
+
+    왜: 지표 값은 이미 규칙 점수에 들어 있다. AI가 같은 값을 이유로 ±1을 더 하면 같은 이유로 두 번 깎는 것이다
+    (영상 5 "손짓 1%"로 톤앤매너 −1, 영상 4 "미소 1%"로 −1 — 구현기록 33).
+    입력: AI가 쓴 조정 이유, 항목(parts: 지표 목록) / 출력: True면 조정을 버린다.
+    판단 방법(셋 중 하나라도 맞으면 True)
+    1. 지표 이름(괄호 뺀 전체 또는 앞 두 낱말, 3글자 이상)이 이유에 나온다
+    2. 지표 이름 첫 낱말의 어간(예: '손짓한' → '손짓')이 나온다. 단 GENERIC_HEADS는 빼고
+    3. 지표 값(예: '1%')과 지표 첫 낱말이 함께 나온다
+    시험: "손짓한 시간 비율이 1%로…", "미소가 거의 없어…" → True / "어투가 지나치게 가볍고…", "강조를 위한 의도적 멈춤…" → False
+    """
     r = norm(reason or "")
     if not r:
         return False
@@ -225,7 +311,12 @@ def _names_rule_metric(reason, item):
 
 
 def _trim_transcript(sentences, findings, max_tokens):
-    """코칭에 넣을 전사문. 길면 앞·뒤와 지적 구간 주변 문장만 남긴다."""
+    """코칭에 넣을 전사문. 길면 앞·뒤와 지적 구간 주변 문장만 남긴다.
+
+    입력: 전사문 문장, 구간 지적, 넣을 수 있는 토큰 수 / 출력: (글, 잘랐는지)
+    남기는 것: 앞 25문장, 뒤 15문장, 구간 지적 시각 ±5초 문장. 빠진 곳은 "(… 중략 …)" (구현기록 2).
+    25·15·5초는 근거 기록 없음(설계값).
+    """
     full = "\n".join(f"  ({s['start']:.0f}초) {s['text']}" for s in sentences)
     if est_tokens(full) <= max_tokens:
         return full, False
@@ -246,8 +337,27 @@ def _trim_transcript(sentences, findings, max_tokens):
 
 
 def coach(items, findings, sentences, title, extra=None, warn=None):
-    """extra: {"materials": [질문 재료 문장], "expert": [이전 회차 전문가 의견 문장], "personas": [평가위원 관점]}"""
+    """코칭: 항목별 설명(comment)·다음 리허설에 할 일(tip)·종합 평가·예상 질문을 쓰고, 항목 점수를 ±1까지 조정한다.
+
+    입력
+    - items: 규칙으로 낸 항목 점수 {id: {label, rule_score, evidence, parts, missing}} (scoring.score_items)
+    - findings: 10초 구간 지적 / sentences: 전사문 문장 / title: 발표 제목
+    - extra: {"materials": [질문 재료 문장], "expert": [이전 회차 전문가 의견 문장], "personas": [평가위원 관점],
+              "expert_items": [항목별 전문가 의견]}
+    - warn: 경고 리스트
+    출력: {summary, questions(최대 5개), number_check(확인 목록), expert_followup, model}
+          그리고 items를 그 자리에서 고친다: score, llm_adjust, adjust_reason, comment, tip, (있으면) adjust_dropped·*_unverified
+
+    AI는 한 번만 묻는다(다수결 아님, temperature 0.2). 코드가 확인·막는 것
+    - 조정은 −1/0/+1만(스키마 enum + 코드로 한 번 더 자름). 구성(structure)은 조정 금지(이미 LLM 체크로 낸 점수)
+    - 조정 이유가 규칙 지표면 조정을 버림(_names_rule_metric, 구현기록 33)
+    - comment·tip 속 숫자가 측정값에 없으면 "확인 안 됨"(_verified)
+    - 평가위원 관점은 목록 안에서만 고르게 스키마를 바꿈(지어낸 '기계공학 전문가' 방지, 구현기록 11)
+    - "나아졌나" 판정 결과(expert_followup)는 번호가 맞는 것만 남긴다. 회차 비교의 최종 판단은 코드가 한다(구현기록 20)
+    실패하면: call_llm 예외가 그대로 올라간다(pipeline이 처리).
+    """
     extra = extra or {}
+    # ── 1) 프롬프트 머리: 항목별 규칙 점수와 근거 지표, 규칙이 찾은 구간, 질문 재료·전문가 의견
     lines = []
     for iid, it in items.items():
         lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']}/5")
@@ -266,6 +376,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         head += "\n\n지난 회차 전문가 의견 (코칭 문장에 참고하라. 전문가가 AI보다 낮게 본 항목은 AI 점수가 후할 수 있다):\n" + "\n".join(f"  - {e}" for e in extra["expert_items"])
     if extra.get("expert"):
         head += "\n\n이전 회차 전문가 의견:\n" + "\n".join(f"  {i + 1}. {e}" for i, e in enumerate(extra["expert"]))
+    # ── 2) 남은 한도만큼 전사문 넣기(길면 앞·뒤·지적 구간 주변만)
     room = budget(3000, SYSTEM) - est_tokens(head)
     script, trimmed = _trim_transcript(sentences, findings, max(room, 500))
     if trimmed and warn is not None:
@@ -276,8 +387,10 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         import copy
         schema = copy.deepcopy(SCHEMA)
         schema["properties"]["questions"]["items"]["properties"]["perspective"] = {"type": "string", "enum": extra["personas"]}
+    # ── 3) AI에 한 번 묻기
     out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn)
 
+    # ── 4) 항목마다 조정 확인(±1, 구성 금지, 이중 감점 버림) → 점수 확정, 문장 속 숫자 대조
     known = _known_numbers(items, findings)
     checks = []
     for x in out.get("items", []):
@@ -301,6 +414,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             if not ok:
                 it[field + "_unverified"] = bad
                 checks.append(f"{it['label']} {field}: 측정값에 없는 숫자 {bad}")
+    # ── 5) 예상 질문(최대 5개, 성향은 우호/중립/공격만)과 전문가 의견 후속(번호가 맞는 것만)
     qs = []
     for q in out.get("questions", [])[:5]:
         q = {k: q.get(k, "") for k in ("perspective", "stance", "q", "direction", "basis")}
@@ -319,7 +433,14 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
 # ── 판정형 질문 (나눠 묻기 + 다수결) ───────────────────────
 def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
     """views: [(key, sentences)] 를 각각 votes번 묻는다. 반환 {key: [응답, ...]}.
-    한 view가 한도를 넘으면 더 잘게 나눠 묻는다."""
+    한 view가 한도를 넘으면 더 잘게 나눠 묻는다.
+
+    판정형 질문(구성 체크·메시지 전달)의 공통 묻기 장치.
+    입력: system·schema, build_user(문장 묶음 → 사용자 입력 글을 만드는 함수), views, warn, votes(묻는 횟수), temperature
+    출력: {key: [(묶음 문장, 응답), ...]} — 묶음 순서대로, 묶음마다 votes개씩 (그래서 i // votes = 묶음 번호, i % votes = 몇 번째 판단)
+    다수결(votes>1)이면 temperature 0.3: 0이면 같은 답만 세 번 나와 다수결의 의미가 없다 (구현기록 3).
+    한 묶음이 그래도 너무 길면(InputTooLong) 그 묶음은 건너뛰고 경고만 남긴다.
+    """
     res = {}
     room = budget(2048, system) - est_tokens(build_user([])) - 50
     for key, sents in views:
@@ -355,12 +476,21 @@ STRUCTURE_SYSTEM = """너는 발표 구성을 확인하는 채점자다. 전사�
 
 
 def _clean_reason(reason):
+    """이유 문장에 일본어·한자가 섞이면 비운다(작은 모델이 가끔 그렇게 답함, 결정기록 4). 판정 결과는 그대로 둔다."""
     return "" if re.search(r"[぀-ヿ一-鿿]", reason or "") else reason  # 작은 모델이 가끔 일본어·한자로 답함
 
 
 def _marker_check(c, sentences):
-    """단어 목록으로 세는 체크 (차례·전환 표지). 문장 앞머리에 나온 것만, 문장당 한 번 센다."""
+    """단어 목록으로 세는 체크 (차례·전환 표지). 문장 앞머리에 나온 것만, 문장당 한 번 센다.
+
+    LLM을 쓰지 않는 구성 체크(S3 근거를 차례로, S4 전환 알림). AI가 전사문에 없는 "첫째/둘째"를 있다고 답해서 규칙으로 바꿨다(결정기록 4).
+    표지를 문장 어디서나 세면 "두 팀에서 먼저 시범 운영"의 '먼저'도 잡혀서 앞머리만 본다(결정기록 4).
+    입력: 체크 {id, label, markers(표지 단어), min_count(최소 몇 곳)}, 전사문 문장
+    출력: judge_structure와 같은 모양의 결과 (method="rule", 표지가 나온 곳과 시각)
+    문장 앞 10글자만 본다. 앞의 "음·어·그" 같은 군말은 떼고 본다.
+    """
     def head(t):  # 문장 앞머리만 본다 ("두 팀에서 먼저 시범 운영"의 '먼저'는 차례 표지가 아님)
+        """문장 앞의 군말(음·어·그·저기·자)을 떼고 앞 10글자를 돌려준다."""
         t = re.sub(r"^(?:\s*(?:음|어|아|그|저기|자)[,.\s]+)+", "", t.strip())
         return t[:10]
     hits = [(s, m) for s in sentences for m in c["markers"] if m.strip() in head(s["text"])]
@@ -378,7 +508,12 @@ def _marker_check(c, sentences):
 
 def _views_for(checks, sentences, room=None):
     """체크별로 볼 전사문 범위. 전사문 전체가 한도 안이면 모든 체크를 한 번에 묻는다 (위치는 코드가 인용 시각으로 확인).
-    넘으면 start=앞 30%, end=끝 25%, any=전체(묶음으로 나눔)로 따로 묻는다."""
+    넘으면 start=앞 30%, end=끝 25%, any=전체(묶음으로 나눔)로 따로 묻는다.
+
+    입력: 체크 목록(where: start/end/any), 전사문, 입력 한도 / 출력: [(범위 이름, 문장들, 그 범위의 체크들)]
+    한 번에 묻게 한 이유: 세 묶음 × 3표 = LLM 9번이라 분석이 15분 걸렸다 (구현기록 9).
+    앞 30%·끝 25%는 구성 체크 규칙(결정기록 4)에서 온 값. 근거 수준은 설계값.
+    """
     if room is None or est_tokens(fmt_sents(sentences)) <= room:
         return [("all", sentences, checks)]
     first, last = sentences[0]["start"], sentences[-1]["end"]
@@ -393,12 +528,26 @@ def _views_for(checks, sentences, room=None):
 
 
 def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
+    """구성 체크(결론 먼저·근거 차례·전환 알림·끝에서 반복 등)를 판정한다. 결과는 구성 점수가 되지만 종합 점수에는 넣지 않는다.
+
+    입력: 전사문 문장, 체크 목록(rubric.json의 구성 항목: id, label, rule, where, method), 발표 길이(초), 제목, warn, votes
+    출력: {checks: [{id, label, pass, quote, t, reason, rejected, votes, unstable, method}], rate(통과 비율), model}
+
+    AI 체크: votes번(기본 3) 물어 다수결. 한 번의 판단마다 코드가 확인한다
+    - 인용이 전사문에 있나(locate) → 없으면 "인용이 전사문에 없음"
+    - 위치: where=start면 인용 시각이 앞 30% 안, where=end면 끝 25% 안 (결정기록 4)
+    - 확인을 통과한 판단만 "통과 1표". 과반이면 통과. 표가 갈리면 unstable(리포트에 "판단 흔들림")
+    - 다수결에서 졌으면 통과 인용을 보여 주지 않고 "다수결 n/m"으로 적는다
+    규칙 체크(method="rule"): _marker_check로 센다(AI 안 씀).
+    응답이 없으면 그 체크는 "응답 없음"으로 불통과.
+    """
     votes = votes or VOTES
     rule_res = {c["id"]: _marker_check(c, sentences) for c in checks if c.get("method") == "rule"}
     llm_checks = [c for c in checks if c.get("method") != "rule"]
     first, last = sentences[0]["start"], sentences[-1]["end"]
     span = max(last - first, 1e-6)
     answers = {c["id"]: [] for c in llm_checks}  # 체크마다 [(묶음 번호, 판단 번호, 응답)]
+    # ── 1) 범위별로 votes번 묻기 (전체가 한도 안이면 한 번에)
     room = budget(2048, STRUCTURE_SYSTEM) - 600
     for where, view, cs in _views_for(llm_checks, sentences, room):
         rules = "\n".join(f"{c['id']}. {c['label']}: {c['rule']}" for c in cs)
@@ -409,6 +558,7 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
             for x in out.get("checks", []):
                 if x.get("id") in answers:
                     answers[x["id"]].append((i // votes, i % votes, x))
+    # ── 2) 체크마다 판단을 하나씩 코드로 확인(인용 있나, 위치 맞나) → 다수결
     res = []
     for c in checks:
         if c["id"] in rule_res:
@@ -458,7 +608,11 @@ MESSAGE_SYSTEM = """너는 발표자가 꼭 전달해야 할 메시지를 실제
 
 
 def _overlap(message, quote, sentences, t):
-    """메시지의 낱말 중 인용(과 그 문장·다음 문장)에 나온 비율. 다른 내용을 인용하는 오판을 거른다 (구현기록 8)."""
+    """메시지의 낱말 중 인용(과 그 문장·다음 문장)에 나온 비율. 다른 내용을 인용하는 오판을 거른다 (구현기록 8).
+
+    왜: 인용 확인은 "그 문장이 있다"만 보장한다. 8B 모델이 '개인정보'라는 같은 주제만 보고 다른 문장을 인용해 "전달함"이라고 한 적이 있다.
+    입력: 메시지, 인용, 전사문, 인용 시각 / 출력: 0~1 비율. 낱말은 앞 2글자 기준(crosscheck.stems).
+    """
     from .crosscheck import stems
     ms = stems(message)
     if not ms:
@@ -468,11 +622,25 @@ def _overlap(message, quote, sentences, t):
     return len(ms & stems(ctx)) / len(ms)
 
 
+# 메시지 전달로 인정하는 최소 낱말 겹침. 예시 하나로 정한 값(빠뜨린 M3 20%, 전달한 M2 38%·M1 83%, 구현기록 8).
+# 실제 리허설로 다시 맞춰야 한다: 자동 추출 메시지가 길면 말했어도 넘기 어렵다(최인서 M3 11%, 구현기록 33)
 MIN_OVERLAP = 0.3
 
 
 def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=False):
-    """messages: [{"id": "M1", "text": ...}] → 메시지마다 전달함/빠뜨림, 인용, 시각."""
+    """messages: [{"id": "M1", "text": ...}] → 메시지마다 전달함/빠뜨림, 인용, 시각.
+
+    입력: 전사문 문장, 꼭 전달할 메시지, 제목, warn, votes(기본 3), _retry(안에서만 씀)
+    출력: {checks: [{id, text, pass, llm_pass, quote, t, reason, rejected, overlap, votes, unstable}], delivered, total, model}
+          (다시 물었으면 retried도). 메시지나 전사문이 없으면 None.
+
+    AI는 votes번(기본 3) 묻는다. 한 번의 판단마다 코드가 확인한다
+    1. 인용이 전사문에 있나(locate, norm 뒤 6글자 이상) → 없으면 "인용이 전사문에 없음"
+    2. 메시지와 인용(+다음 문장)의 낱말 겹침이 MIN_OVERLAP(30%) 이상인가 → 아니면 "낱말이 거의 겹치지 않음"
+    둘 다 통과한 판단만 "전달함 1표". 과반이면 전달함. 표가 갈리면 unstable.
+    다시 묻기: 메시지 절반 이상이 "인용이 전사문에 없음"이면 모델이 메시지 문장을 인용으로 베낀 것으로 보고
+    주의 문구를 붙여 한 번만 더 묻는다(영상 2·3·7이 0/4로 나온 일, 구현기록 33).
+    """
     votes = votes or VOTES
     if not messages or not sentences:
         return None
@@ -481,11 +649,13 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
             if _retry else "")
     build = lambda part: f"발표 제목: {title}\n\n꼭 전달할 메시지:\n{lst}\n\n전사문:\n" + fmt_sents(part) + hint
     got = _ask_views(MESSAGE_SYSTEM, MESSAGE_SCHEMA, build, [("메시지", sentences)], warn, votes)
+    # ── 1) 판단 모으기: i % votes = 몇 번째 판단(묶음이 여럿이면 같은 판단 번호끼리 묶임)
     answers = {m["id"]: [] for m in messages}
     for i, (part, out) in enumerate(got.get("메시지", [])):
         for x in out.get("checks", []):
             if x.get("id") in answers:
                 answers[x["id"]].append((i % votes, x))
+    # ── 2) 메시지마다 판단을 코드로 확인(인용 있나, 낱말 겹침) → 다수결
     res = []
     for m in messages:
         per_vote, best = {}, None

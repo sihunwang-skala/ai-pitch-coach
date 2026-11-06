@@ -6,16 +6,33 @@
 
 
 def make(report, limit=3):
+    """이번 리포트를 보고 다음 리허설 목표를 최대 limit(기본 3)개 정한다. 전부 규칙 코드(LLM 안 씀).
+
+    입력: report 이번 회차 리포트(messages·time·items·duration 사용), limit 최대 개수
+    출력: [{"id", "kind": message/time/metric, "text": 화면에 보일 문장, ...}]
+      - message: 빠뜨린 메시지 하나 (mid = 메시지 id)
+      - time: 제한 시간을 넘겼을 때 (limit_sec)
+      - metric: 점수가 낮은 지표 (item, metric, baseline = 이번 지표 점수, baseline_text = 이번 값)
+    고르는 순서: ① 빠뜨린 메시지 첫 번째 1개 → ② 시간 초과 → ③ 남은 칸을 낮은 지표로 채움
+    기준값:
+    - 지표 후보 = 지표 점수 3.5 미만이고 비중 0.15 이상. 근거 기록 없음
+    - 후보 정렬 = (점수 − 비중)이 작은 순(점수가 낮고 비중이 큰 것 먼저), 항목마다 1개만. 근거 기록 없음
+    - 종합에서 뺀 항목(in_total False, 예: 구성)은 목표로 고르지 않는다
+    관련 기록: 구현기록 12(2회차에 지난 회차 목표가 비어 있던 문제, 원인은 서버 처리 순서)
+    """
     goals = []
+    # ── 1) 빠뜨린 메시지: 첫 번째 것 하나만 목표로
     msg = report.get("messages") or {}
     for c in msg.get("checks", []):
         if not c["pass"] and len(goals) < 1:
             goals.append({"id": f"msg-{c['id']}", "kind": "message", "mid": c["id"],
                           "text": f"메시지 {c['id']} 전달하기: {c['text']}"})
+    # ── 2) 제한 시간을 넘겼으면 시간 목표
     tm = report.get("time") or {}
     if tm.get("limit_sec") and tm.get("over_sec", 0) > 0:
         goals.append({"id": "time", "kind": "time", "limit_sec": tm["limit_sec"],
                       "text": f"제한 시간 {tm['limit_sec'] / 60:g}분 안에 끝내기 (이번 {report['duration'] / 60:.1f}분, {tm['over_sec']:.0f}초 초과)"})
+    # ── 3) 점수가 낮고 비중이 큰 지표를 항목마다 하나씩, 남은 칸만큼
     parts = []
     for iid, it in report["items"].items():
         if it.get("in_total") is False:
@@ -37,7 +54,16 @@ def make(report, limit=3):
 
 
 def evaluate(prev_goals, report):
-    """지난 회차 목표를 이번 리포트로 판정한다: 달성 / 나아짐 / 그대로 / 확인 불가."""
+    """지난 회차 목표를 이번 리포트로 판정한다: 달성 / 나아짐 / 그대로 / 확인 불가.
+
+    입력: prev_goals 지난 리포트의 goals, report 이번 리포트
+    출력: [{"goal": 지난 목표, "status": 판정, "now": 이번 값 설명 문장}]
+    기준값:
+    - 지표 목표: 이번 지표 점수 4 이상이면 달성, 지난번보다 1점 이상 오르면 나아짐, 아니면 그대로. 근거 기록 없음
+    - 메시지 목표: 이번에 전달함이면 달성(말한 문장을 보여 줌)
+    - 시간 목표: 이번 길이가 제한 시간 이하이면 달성
+    - 이번 리포트에 그 지표·메시지가 없으면(예: 얼굴이 안 보여 측정 못 함) 확인 불가
+    """
     out = []
     parts = {p["metric"]: p for it in report["items"].values() for p in it["parts"]}
     msgs = {c["id"]: c for c in (report.get("messages") or {}).get("checks", [])}

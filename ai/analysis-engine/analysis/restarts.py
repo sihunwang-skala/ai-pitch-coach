@@ -6,6 +6,8 @@
 찾는 방법 (규칙 코드)
 1. 다시 말하기: 뒤 문장이 앞 문장(20초 안)과 같은 말로 시작한다. 앞 문장 앞부분 8글자 이상이 같거나, 앞 문장 전체가 뒤 문장의 앞부분이다.
 2. 다시 하겠다는 말: "다시 하겠습니다", "잠깐만요", "죄송합니다 다시" 같은 짧은 문장.
+
+기본으로 점수에서 빼고, 리포트에서 되돌릴 수 있다 (결정기록 8). AI(LLM)는 쓰지 않는다.
 """
 from .llm import norm
 
@@ -14,6 +16,17 @@ NOT_RESTART = ("다시말씀드리면", "다시한번말씀", "다시강조")  #
 
 
 def detect(sentences, window=20.0):
+    """전사문 문장에서 "잠깐, 다시" 구간을 찾는다.
+
+    입력: sentences = [{start, end(초), text}] 문장 목록, window = 다시 말하기로 볼 앞뒤 문장 간격 한도(초)
+    출력: [{start, end, reason}] 시간순, 겹치거나 0.5초 안으로 붙은 구간은 하나로 합침
+    규칙:
+      1) 다시 하겠다는 말: 띄어쓰기 뺀 25글자 이하 문장에 CUES가 있고 NOT_RESTART(강조용 되풀이)가 없으면.
+         구간 = (바로 앞 문장이 3초 안이면 그 앞 문장부터) ~ 다음 문장 시작
+      2) 같은 말로 다시 시작: 다음 1~2문장이 window초 안에 시작하고, 앞 8글자가 같거나 앞 문장 전체가 뒤 문장의 앞부분이면.
+         구간 = 앞 문장 시작 ~ 다시 시작한 문장 시작
+    기준값: 25글자, 8글자, 4글자, 3초, 20초, 0.5초 — 근거 기록 없음(설계값, 멘토링 11/4 "리허설은 중간에 다시 시작한다"에서 출발)
+    """
     out = []
     for i, s in enumerate(sentences):
         n = norm(s["text"])
@@ -48,11 +61,19 @@ def detect(sentences, window=20.0):
 
 
 def _inside(t, ranges):
+    """시각 t(초)가 구간 중 하나 안에 있는지(앞뒤 0.3초 여유)."""
     return any(r["start"] - 0.3 <= t <= r["end"] + 0.3 for r in ranges)
 
 
 def exclude(metrics, events, findings, restarts, duration):
-    """다시 하기 구간의 머뭇거림·군말을 빼고 분당 횟수를 다시 낸다. 바뀐 값과 뺀 개수를 돌려준다."""
+    """다시 하기 구간의 머뭇거림·군말을 빼고 분당 횟수를 다시 낸다. 바뀐 값과 뺀 개수를 돌려준다.
+
+    입력: metrics = 지표, events = 음성 사건(fillers, hesitations), findings = 구간 지적 목록,
+          restarts = detect 결과, duration = 길이(초)
+    출력: (바뀐 지표 사본, "머뭇거림" 지적 중 다시 하기 구간과 겹치는 것을 뺀 지적 목록,
+           {fillers: 뺀 군말 수, hesitations: 뺀 멈춤 수, seconds: 뺀 시간 초})
+    분당 횟수는 다시 하기 구간 시간을 뺀 길이로 나눈다(최소 1초).
+    """
     if not restarts:
         return metrics, findings, {"fillers": 0, "hesitations": 0, "seconds": 0}
     cut = sum(r["end"] - r["start"] for r in restarts)

@@ -1,14 +1,27 @@
-"""기준표(rubric.json)로 측정값을 점수로 바꾸고, 구간별 잘한 점·고칠 점을 뽑는다. 전부 규칙 코드."""
+"""기준표(rubric.json)로 측정값을 점수로 바꾸고, 구간별 잘한 점·고칠 점을 뽑는다. 전부 규칙 코드.
+
+점수 순서: 지표 값 → part_score(지표 점수 1~5) → score_items(비중대로 섞어 항목 점수) → total(항목 평균 = 종합)
+AI(LLM)는 여기서 점수를 내지 않는다. 항목 점수 ±1 조정은 llm.coach가 나중에 한다.
+구간 지적: find_segments가 10초 창마다 규칙에 걸리는 곳을 찾는다.
+기준표 이력: v0.1~v0.5 (rubric.json의 changes, 결정기록 3·11)
+"""
 import copy
 import re
 
 import numpy as np
 
-CONTEXTS = ("request", "apology")
+CONTEXTS = ("request", "apology")  # 발표 상황: 결정·승인·예산 요청 / 사과·해명 (결정기록 5)
 
 
 def apply_context(rubric, context):
-    """발표자가 고른 상황(여러 개 가능)의 조정·구성 체크를 기준표에 더한 사본. 없으면 그대로."""
+    """발표자가 고른 상황(여러 개 가능)의 조정·구성 체크를 기준표에 더한 사본. 없으면 그대로.
+
+    입력: rubric = rubric.json 전체, context = 고른 상황 목록(예: ["request"])
+    출력: 바뀐 기준표 사본(원본은 그대로). applied_context에 적용한 상황을 적는다.
+    하는 일: 상황별 adjust(지표 비중·기준 바꾸기, basis 앞에 "[상황 이름]"), checks(구성 체크 추가),
+             skip_checks(맞지 않는 체크 빼기, 예: 사과에는 "결론 먼저(S2)"를 뺌)
+    상황은 AI가 짐작하지 않고 발표자가 고른다 — 짐작이 틀리면 기준 전체가 틀어지므로 (결정기록 5)
+    """
     ctx = [c for c in CONTEXTS if c in (context or [])]
     if not ctx:
         return rubric
@@ -32,6 +45,14 @@ def apply_context(rubric, context):
 
 
 def part_score(value, p):
+    """지표 값 하나를 1~5점으로 바꾼다(기준표의 지표 설정 p대로). 값이 없으면 None(측정 불가).
+
+    방식(p["type"]):
+      - higher(클수록 좋음): x1이면 1점, x5면 5점, 그 사이는 직선
+      - lower(작을수록 좋음): x5 이하면 5점, x1 이상이면 1점, 그 사이는 직선
+      - range(범위 안이 좋음): ideal 범위 안이면 5점, 벗어난 만큼 tol당 4점씩 깎음(tol은 아래·위 따로 줄 수 있음)
+    출력: 1.0~5.0 사이로 자른 점수(소수 2자리)
+    """
     if value is None:
         return None
     t = p["type"]
@@ -50,6 +71,7 @@ def part_score(value, p):
 
 
 def fmt(rubric, key, v):
+    """지표 값을 리포트에 보일 글자로(예: "336음절/분", "97%"). 값이 없으면 "측정 불가"."""
     if v is None:
         return "측정 불가"
     meta = rubric["metrics"][key]
@@ -59,6 +81,7 @@ def fmt(rubric, key, v):
 
 
 def target_text(rubric, key, p):
+    """지표의 만점 기준을 글자로(예: "기준 260음절/분~350음절/분", "85% 이상이면 만점")."""
     f = lambda v: fmt(rubric, key, v)
     if p["type"] == "range":
         return f"기준 {f(p['ideal'][0])}~{f(p['ideal'][1])}"
@@ -68,6 +91,15 @@ def target_text(rubric, key, p):
 
 
 def score_items(metrics, rubric):
+    """지표 값들로 항목 점수(발화 속도·전달력·자신감·톤앤매너, 구성)를 낸다.
+
+    입력: metrics = {지표 이름: 값}(audio·motion 등에서 모은 것), rubric = 기준표(상황 적용 뒤)
+    출력: {항목 id: {label, desc, rule_score(규칙 점수), score(최종, 처음엔 규칙 점수와 같음), llm_adjust(0),
+                    parts(지표별 값·점수·비중·기준·출처), evidence(근거 문장), missing(못 잰 지표), coverage(잰 비중 합),
+                    in_total(종합에 넣는지), status}}
+    항목 점수 = 잰 지표들의 비중 가중 평균(못 잰 지표는 빼고 남은 비중으로 나눔), 소수 1자리.
+    기준값: 비중 합 0.5 미만만 쟀으면 항목 점수를 내지 않음(남은 지표만으로 만점이 나오는 것 방지) — 근거 기록 없음(설계값)
+    """
     items = {}
     for iid, item in rubric["items"].items():
         parts, wsum, ssum = [], 0, 0
@@ -101,11 +133,31 @@ def total(items, rubric):
 
 
 def _overlap(a0, a1, b0, b1):
+    """두 구간 [a0, a1]과 [b0, b1]이 겹치는 길이(초). 안 겹치면 0."""
     return max(0, min(a1, b1) - max(a0, b0))
 
 
 def find_segments(audio_ev, motion_ev, duration, rubric):
-    """10초 창마다 기준을 벗어난 것을 찾고, 이웃한 같은 문제는 하나로 묶는다."""
+    """10초 창마다 기준을 벗어난 것을 찾고, 이웃한 같은 문제는 하나로 묶는다.
+
+    입력: audio_ev = analyze_audio의 사건, motion_ev = analyze_motion의 사건, duration = 길이(초), rubric = 기준표
+    출력: [{item(어느 항목), type(improve 고칠 점 / good 잘한 점 / hold 판단 보류), start, end(초), text}] 시간순
+    규칙(창 하나에서):
+      - 말이 빨라요: 창 속도 > 본인 평소(10초 창 중앙값) × fast_rel 1.25, 단 450(fast_abs_max)은 늘 넘으면 지적
+        [실영상] 기준표 v0.5, ×1.15/1.20/1.25/1.30 비교 후 고름(결정기록 11: 잡음 3/3, 오탐 14).
+        창이 6개(1분) 미만이면 예전 절대값 fast_spm 380
+      - 말이 느려요: 창 속도 < slow_spm 200 — 근거 기록 없음
+      - 판단 보류: 창의 50% 이상 얼굴이 안 보임 → 시선을 탓하지 않음 (구현기록 27)
+      - 시선이 벗어나 있어요: 창의 gaze_away_ratio 0.5 이상 시선 벗어남 — 근거 기록 없음
+      - 머뭇거림: 문장 중간 긴 멈춤이 있거나 군말 2개 이상 — 2개는 근거 기록 없음
+      - 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음] 사람 채점으로 보정 필요
+      - 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences)
+      - 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작
+      - 잘한 점(손짓): 고칠 점이 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음
+    묶기: 같은 항목·같은 종류·같은 문구가 바로 이어지면 하나로 합치고 "(N초)"·"(손짓 N회)"는 더한다
+          (예전에는 첫 창 값만 남았다, 구현기록 27)
+    관련 기록: 구현기록 27, 28 / 결정기록 11
+    """
     seg = rubric["segments"]
     win = seg["window_sec"]
     found = []
@@ -118,6 +170,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         fast_thr = min(base * seg["fast_rel"], seg.get("fast_abs_max", 1e9))
     else:
         base, fast_thr = None, seg["fast_spm"]
+    # ── 10초 창을 차례로 보며 규칙에 걸리는 것을 모은다: (항목, 종류, 시작, 끝, 문구)
     t = 0.0
     while t < duration:
         a, b = t, min(t + win, duration)
@@ -160,6 +213,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
             found.append(("tone_manner", "good", a, b, f"청중을 보며 손짓을 섞어 설명했어요 (손짓 {len(g)}회)"))
         t += win
 
+    # ── 이웃한 같은 지적을 하나로 묶는다
     merged = []
     for f in found:
         last = next((m for m in reversed(merged) if m["item"] == f[0] and m["type"] == f[1]

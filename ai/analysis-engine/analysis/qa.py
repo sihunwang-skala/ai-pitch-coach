@@ -8,7 +8,12 @@ ProGenie는 예상 질문과 답변 초안까지 만든다. 우리는 그 질문
 
 평가 네 항목 (사내05 과제 설명서의 정확성·논리성·설득력·대응 태도)
 - 정확성·논리성·설득력: LLM이 1~5점과 이유. 정확성은 문서(RFP·제안서·회사 정보)의 구절을 근거로 내게 하고 코드가 확인한다.
-- 대응 태도: LLM이 아니라 잰 값으로 낸다 (답을 시작하기까지 걸린 시간, 군말, 긴 멈춤). 사내05 진행 가이드를 따랐다.
+- 대응 태도: LLM이 아니라 잰 값으로 낸다 (답을 시작하기까지 걸린 시간, 군말, 긴 멈춤). 사내05 진행 가이드를 따랐다 (결정기록 8).
+
+범위 (11/6, 결정기록 13): 꼬리 질문(질의응답)은 다른 팀원 담당이다. 이 파일은 그 전에 만든 시제품이고,
+엔진이 넘기는 질문 재료(빠뜨린 메시지, 문서와 다르게 말한 숫자, 전략의 위험한 곳)를 쓰는 방법의 예로 남겨 둔다.
+
+함수 순서: panel(평가위원) → make_questions(질문) → [발표자 대답] → evaluate(대답 평가 + 꼬리 질문) → summarize(결과)
 """
 import json
 import re
@@ -19,17 +24,23 @@ from . import llm
 from .retrieve import pick
 
 ROOT = Path(__file__).resolve().parent.parent
-STANCES = ["우호", "중립", "공격"]
-SOURCES = ["RFP", "제안서", "회사 정보", "전략", "발표"]
-MAX_DEPTH = 2  # 질문 하나에 꼬리 질문 최대 2번
+STANCES = ["우호", "중립", "공격"]  # 질문 성향. 공격적 질문을 절반 가까이 넣게 한다(Q_SYSTEM)
+SOURCES = ["RFP", "제안서", "회사 정보", "전략", "발표"]  # 질문 근거로 댈 수 있는 문서. verify_basis가 이 순서로 찾는다
+MAX_DEPTH = 2  # 질문 하나에 꼬리 질문 최대 2번 (근거 기록 없음, 설계값)
 
 
 def load_personas():
+    """personas.json(평가위원 유형, 입찰 방식별 구성, 도메인별 추가 위원)을 읽는다."""
     return json.loads((ROOT / "personas.json").read_text())
 
 
 def panel(bid_type, domain=None):
-    """입찰 방식으로 평가위원을 정하고, 도메인을 고르면 도메인 전문가 관점을 바꾸고 도메인별 평가위원을 더한다."""
+    """입찰 방식으로 평가위원을 정하고, 도메인을 고르면 도메인 전문가 관점을 바꾸고 도메인별 평가위원을 더한다.
+
+    입력: 입찰 방식(personas.json의 bid_types 키, 모르면 "모름"), 도메인(선택)
+    출력: (평가위원 목록 [{id, name, perspective, style, …}], 입찰 방식 정보)
+    순서: 입찰 방식의 위원 → 늘 들어가는 위원(always) → 도메인 추가 위원. 중복은 뺀다.
+    """
     p = load_personas()
     bt = p["bid_types"].get(bid_type) or p["bid_types"]["모름"]
     dm = p.get("domains", {}).get(domain or "")
@@ -45,11 +56,13 @@ def panel(bid_type, domain=None):
 
 
 def _docs(project):
+    """발표 건에서 근거 문서 세 가지를 꺼낸다: {"RFP", "제안서", "회사 정보": 글}"""
     return {"RFP": project.get("rfp_text", ""), "제안서": project.get("proposal_text", ""),
             "회사 정보": project.get("company_text", "")}
 
 
 def _strategy_text(st):
+    """발표 전략을 질문 만들기용 글로: [요구사항] / [위험한 곳] / [꼭 전달할 메시지] 목록. 전략이 없으면 빈 글."""
     if not st:
         return ""
     # 번호 이름표를 붙이지 않는다: LLM이 "요구사항 4:"까지 인용에 넣었고, 배점 순 번호가 RFP 번호와 달라 헷갈렸다 (구현기록 21)
@@ -59,11 +72,17 @@ def _strategy_text(st):
     return "\n".join(lines)
 
 
+# 인용 앞에 LLM이 붙이곤 하는 이름표("요구사항 4:", "위험:", "재료1." 등). 떼고 원문과 대조한다 (구현기록 21)
 LABEL = re.compile(r"^\s*(?:요구사항\s*\d*|위험(?:한 곳)?|메시지\s*M?\d*|재료\s*\d*)\s*[:：.)]\s*")
 
 
 def verify_basis(quote, claimed, texts):
-    """인용 앞의 이름표를 떼고, 말한 출처부터 모든 문서에서 찾는다. 찾은 곳을 실제 출처로 돌려준다."""
+    """인용 앞의 이름표를 떼고, 말한 출처부터 모든 문서에서 찾는다. 찾은 곳을 실제 출처로 돌려준다.
+
+    입력: 인용, LLM이 말한 출처, {출처: 글} / 출력: (실제 출처, 이름표 뗀 인용, 찾았나)
+    왜: 이름표까지 인용하거나 출처를 잘못 적어 질문 근거가 모두 "확인 안 됨"으로 나온 적이 있다 (구현기록 21).
+    norm 뒤 6글자 이상이어야 인정한다.
+    """
     q = LABEL.sub("", quote or "")
     for src in [claimed] + [x for x in SOURCES if x != claimed]:
         if llm.in_text(q, texts.get(src, ""), 6):
@@ -85,10 +104,24 @@ Q_SYSTEM = """너는 사업 제안 발표의 평가위원단이다. 평가위원
 
 
 def make_questions(project, last_report=None, n=6, warn=None):
+    """평가위원 관점별 예상 질문을 만든다.
+
+    입력: 발표 건(RFP·제안서·회사 정보·전략·입찰 방식·도메인), 지난 리허설 리포트(선택), 질문 수(기본 6), warn
+    출력: {panel, bid, questions: [{i, persona, persona_name, perspective, stance, q, basis_source, basis_quote, basis_ok}],
+           materials(질문 재료), warnings, model}
+
+    질문 재료: 전략의 위험한 곳 + 지난 리허설에서 빠뜨린 메시지 + 문서와 다르게 말한 숫자.
+    긴 문서는 재료·요구사항·메시지와 낱말이 겹치는 문단만 넣는다 (retrieve.pick, 구현기록 14).
+    AI는 한 번 묻는다(temperature 0.5, 질문은 다양해야 해서 판정보다 높음).
+    코드가 확인하는 것: 평가위원 id가 목록에 없으면 차례대로 배정, 성향은 우호/중립/공격만,
+    근거 구절은 verify_basis로 모든 문서에서 찾아 basis_ok와 실제 출처를 적는다(못 찾아도 질문은 남기고 "확인 안 됨" 표시).
+    질문은 최대 n+2개까지 남긴다.
+    """
     warn = warn if warn is not None else []
     people, bt = panel(project.get("bid_type", "모름"), project.get("domain"))
     st = project.get("strategy") or {}
     docs = _docs(project)
+    # ── 1) 질문 재료 모으기(전략의 위험한 곳, 지난 회차에서 빠뜨린 메시지, 다르게 말한 숫자)
     materials = [f"위험한 곳: {r['text']} — {r.get('why', '')}" for r in st.get("risks", [])]
     if last_report:
         for c in (last_report.get("messages") or {}).get("checks", []):
@@ -103,6 +136,7 @@ def make_questions(project, last_report=None, n=6, warn=None):
     each = max(room // 4, 300)
     picked = {}
     def clip(t, k, name=None):
+        """문서를 k토큰 안으로 고른다(retrieve.pick). 잘랐으면 picked에 표시해 경고를 남긴다."""
         out, cut = pick(t, queries, k)
         if cut:
             picked[name or "전략"] = True
@@ -112,10 +146,12 @@ def make_questions(project, last_report=None, n=6, warn=None):
             f"발표 전략:\n{clip(_strategy_text(st), each) or '(없음)'}\n\n질문 재료:\n" + ("\n".join(f"- {m}" for m in materials) or "(없음)"))
     if picked:
         warn.append(f"질문 만들기: {', '.join(picked)}가 길어 관련 문단만 골라 넣음 (낱말 겹침 기준)")
+    # ── 2) AI에 한 번 묻기
     out = llm.call_llm(Q_SYSTEM, user, Q_SCHEMA, temperature=0.5, out_tokens=3000, warn=warn)
     ids = {p["id"]: p for p in people}
     texts = {**docs, "전략": _strategy_text(st),
              "발표": " ".join(s["text"] for s in (last_report or {}).get("transcript", []))}
+    # ── 3) 질문마다 평가위원·성향·근거 구절 확인
     qs = []
     for q in out.get("questions", []):
         if not q.get("q"):
@@ -154,7 +190,17 @@ E_SYSTEM = """너는 사업 제안 평가위원이다. 질문, 발표자의 대�
 
 def attitude(words, duration, audio=None):
     """대응 태도: 답을 시작하기까지 걸린 시간, 군말, 긴 멈춤 (잰 값, LLM 아님).
-    audio를 주면 말한 시간과 1.5초 이상 멈춤을 음량으로 잰다(리허설 분석과 같은 기준, 구현기록 25)."""
+    audio를 주면 말한 시간과 1.5초 이상 멈춤을 음량으로 잰다(리허설 분석과 같은 기준, 구현기록 25).
+
+    입력: 받아 적은 단어 [{word, start, end}], 대답 길이(지금은 쓰지 않음), 대답 음성(선택)
+    출력: {score(1~5), latency(첫 말까지 초), fillers, fillers_per_min, pauses, speak_sec, parts}
+    점수 = 0.5×답 시작 시간 + 0.25×분당 군말 + 0.25×분당 긴 멈춤. 각각 좋은 값이면 5점, 나쁜 값이면 1점, 사이는 직선
+    - 답 시작: 1.5초 이하 5점 ~ 8초 1점 / 군말: 분당 2회 5점 ~ 12회 1점 / 1.5초+ 멈춤: 분당 0회 5점 ~ 3회 1점
+    군말 2·12회는 리허설 기준표 v0.3과 같은 값(Laske 2024, rubric.json changes·평가기준_근거조사.md),
+    1.5초 멈춤은 리허설의 긴 멈춤 기준과 같다(Campione & Véronis 2002, rubric.json).
+    답 시작 1.5·8초와 멈춤 0·3회, 비중 0.5·0.25·0.25는 근거 기록 없음(설계값).
+    말을 하나도 알아듣지 못하면 1점.
+    """
     real = [w for w in words if not A.is_filler(w["word"])]
     if not real:
         return {"score": 1.0, "latency": None, "fillers_per_min": None, "pauses": 0, "speak_sec": 0,
@@ -176,6 +222,18 @@ def attitude(words, duration, audio=None):
 
 
 def evaluate(question, words, project, depth, history=None, warn=None, audio=None):
+    """발표자의 대답 하나를 평가하고, 약하면 꼬리 질문을 만든다.
+
+    입력: 질문(make_questions의 한 항목), 받아 적은 단어, 발표 건, 꼬리 질문 깊이(0부터), 앞선 주고받기, warn, 대답 음성
+    출력: {answer, accuracy·logic·persuasion(1~5, AI), attitude(잰 값), reasons, doc(근거 문서 구절·확인 여부·어긋남),
+           gap, gap_quote, followup(꼬리 질문, 없으면 ""), followup_basis, better}
+
+    AI는 한 번 묻는다(temperature 0.2). 코드가 확인하는 것
+    - 정확성 근거 구절(doc_quote)이 그 문서에 있나(6글자 이상), 빈틈 구절(gap_quote)이 대답에 있나(4글자 이상)
+    - 꼬리 질문은 네 조건을 모두 채울 때만 잇는다: 세 점수 중 하나라도 3점 이하 / 근거(빈틈 구절이나 문서 구절)가 확인됨 /
+      깊이가 MAX_DEPTH(2) 미만 / 앞서 물은 질문들과 문장 유사도 0.6 미만(되풀이 방지, 구현기록 22)
+    대답이 비었거나 알아듣지 못하면 AI를 부르지 않고 1점과 안내 문장을 돌려준다.
+    """
     warn = warn if warn is not None else []
     answer = " ".join(w["word"] for w in words)
     att = attitude(words, words[-1]["end"] if words else 0, audio)
@@ -183,6 +241,7 @@ def evaluate(question, words, project, depth, history=None, warn=None, audio=Non
         return {"answer": answer, "accuracy": 1, "logic": 1, "persuasion": 1, "attitude": att,
                 "gap": "대답이 없거나 알아듣지 못함", "followup": "", "better": "질문에 먼저 한 문장으로 결론을 말한 뒤 근거를 대세요.",
                 "reasons": {}, "doc": None, "followup_basis": None}
+    # ── 1) 질문·대답과 관련 있는 문서 문단만 골라 AI에 한 번 묻기
     docs = _docs(project)
     room = llm.budget(1500, E_SYSTEM) - llm.est_tokens(answer) - 400
     each = max(room // 3, 200)
@@ -193,6 +252,7 @@ def evaluate(question, words, project, depth, history=None, warn=None, audio=Non
             + f"\n발표자의 대답:\n{answer}\n\nRFP:\n{clip(docs['RFP'])}\n\n제안서 요약:\n{clip(docs['제안서']) or '(없음)'}\n\n"
             f"회사 정보:\n{clip(docs['회사 정보']) or '(없음)'}")
     out = llm.call_llm(E_SYSTEM, user, E_SCHEMA, temperature=0.2, out_tokens=1500, warn=warn)
+    # ── 2) AI 답의 근거 구절 확인
     src = out.get("doc_source")
     doc_ok = src in docs and llm.in_text(out.get("doc_quote", ""), docs[src], 6)
     gap_ok = llm.in_text(out.get("gap_quote", ""), answer, 4)
@@ -204,6 +264,7 @@ def evaluate(question, words, project, depth, history=None, warn=None, audio=Non
             basis = {"kind": "답변 속 빈틈", "quote": out["gap_quote"]}
         elif doc_ok:
             basis = {"kind": src, "quote": out["doc_quote"]}
+    # ── 3) 꼬리 질문을 이을지 정하기
     # 꼬리 질문은 대답이 약하고, 근거(답변 속 빈틈이나 문서 구절)가 확인될 때만 잇는다 (지어낸 꼬리 질문 방지)
     weak = min(scores.values()) <= 3
     from .script import _similarity
@@ -225,7 +286,11 @@ def evaluate(question, words, project, depth, history=None, warn=None, audio=Non
 
 
 def summarize(session):
-    """질문별·항목별 평균과 가장 약한 질문."""
+    """질문별·항목별 평균과 가장 약한 질문.
+
+    입력: 질의응답 세션 {questions, turns: [{qi, eval}]} / 출력: {rows(질문별 평균), overall(항목별 평균), weakest(총점 낮은 2개)}
+    질문 총점 = 정확성·논리성·설득력·대응 태도 네 평균의 평균. 평가가 없는 질문은 뺀다.
+    """
     rows = []
     for q in session["questions"]:
         turns = [t for t in session.get("turns", []) if t["qi"] == q["i"] and t.get("eval")]
