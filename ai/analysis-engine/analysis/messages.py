@@ -26,7 +26,22 @@ SYSTEM = """너는 제안 발표 코치다. 발표 자료(슬라이드별 글자
 - slide: 그 메시지가 나오는 슬라이드 번호
 - quote: 근거 구절. 그 슬라이드의 글자나 스크립트에서 고치지 말고 그대로 복사(10~50자)
 - why: 왜 꼭 전달해야 하는지(평가 관점, 20자 안팎)
-고르는 순서: 발표의 결론·약속(숫자·기한 포함) > 차별점 > 사업 이해. 표지·감사 인사는 고르지 않는다. 한국어로 답한다."""
+고르는 순서: 발표의 결론·약속(숫자·기한 포함) > 차별점 > 사업 이해. 표지·감사 인사는 고르지 않는다.
+메시지 하나는 슬라이드 하나의 내용만으로 쓴다. 다른 슬라이드 내용을 섞지 않는다(예: 7번의 '3개월 안에 MVP 시연'과 8번의 '매일 쓰는 플랫폼'을 한 문장에 섞지 말 것). text의 핵심 낱말은 그 슬라이드 글자나 대본에 있는 낱말을 그대로 쓴다. 한국어로 답한다."""
+
+MIN_SUPPORT = 0.7  # 메시지 낱말 중 근거 슬라이드(글자+대본)에 있는 비율. 이보다 낮으면 여러 슬라이드를 섞은 문장으로 본다
+STOP = {"한다", "합니다", "있다", "있습니다", "있는", "있게", "제공", "제공한다", "제공합니다", "통해", "위해", "그리고", "모든",
+        "하는", "된다", "됩니다", "바로", "함께", "실제로", "가능하다", "가능합니다"}
+
+
+def support(text, slide_text):
+    """메시지 낱말이 슬라이드(글자+대본)에 얼마나 들어 있나. 한국어 조사를 대충 떼려고 3글자 이상 낱말은 앞 2글자로 본다."""
+    words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", text) if w not in STOP and len(w) >= 2]  # '새'·'수' 같은 한 글자는 뺀다
+    if not words:
+        return 0.0
+    hay = llm.norm(slide_text)
+    stems = [llm.norm(w[:2] if re.match(r"[가-힣]", w) and len(w) >= 3 else w) for w in words]
+    return sum(1 for x in stems if x and x in hay) / len(stems)
 
 
 def pptx_slides(path):
@@ -91,24 +106,54 @@ def extract(slides, script, n=(3, 5), warn=None):
     parts = []
     for s in slides:
         parts.append(f"[슬라이드 {s['n']}]\n{s['text']}\n(대본) {by.get(s['n'], '')}")
-    user = f"메시지 개수: {n[0]}~{n[1]}개\n\n" + "\n\n".join(parts)
-    out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2, out_tokens=1200, warn=warn)
+    base = f"메시지 개수: {n[0]}~{n[1]}개\n\n" + "\n\n".join(parts)
     kept, dropped = [], []
-    for m in out.get("messages", []):
+    for attempt in range(2):  # 남은 메시지가 모자라면 버린 이유를 알려 주고 한 번 더 묻는다
+        user = base
+        if attempt:
+            user += "\n\n앞서 낸 것 중 이런 이유로 버린 메시지가 있다. 같은 실수를 하지 말고, 이미 남은 메시지와 다른 것을 더 골라라:\n" + \
+                "\n".join(f"- {d.get('text')} ({d['reason']})" for d in dropped) + \
+                "\n이미 남은 메시지:\n" + "\n".join(f"- {k['text']}" for k in kept)
+        out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn)
+        _check(out.get("messages", []), slides, by, kept, dropped)
+        if len(kept) >= n[0]:
+            break
+    return {"messages": kept[: n[1]], "dropped": dropped, "model": llm.LLM_MODEL}
+
+
+def quote_in(q, text):
+    """근거 구절이 원문에 있나. 모델이 슬라이드의 여러 줄을 쉼표·마침표로 이어 붙이는 일이 많아서,
+    통째로 없으면 조각(쉼표·마침표·줄바꿈 기준)마다 확인한다. 조각 하나라도 없으면 지어낸 것으로 본다."""
+    if llm.in_text(q, text, min_len=6):
+        return True
+    parts = [x.strip() for x in re.split(r"[.,\n]", q or "") if x.strip()]
+    if len(parts) < 2 or max(len(x) for x in parts) < 6:
+        return False
+    hay = llm.norm(text)
+    return all(llm.norm(x) in hay for x in parts)
+
+
+def _check(cands, slides, by, kept, dropped):
+    for m in cands:
         k = m.get("slide")
         here = next((s["text"] for s in slides if s["n"] == k), "") + " " + by.get(k, "")
         anywhere = " ".join(s["text"] for s in slides) + " " + " ".join(by.values())
         q = m.get("quote", "")
-        if not llm.in_text(q, anywhere, min_len=6):
+        if not quote_in(q, anywhere):
             dropped.append({**m, "reason": "근거 구절이 슬라이드·스크립트에 없음"})
             continue
-        if not llm.in_text(q, here, min_len=6):
-            m["slide"] = next((s["n"] for s in slides if llm.in_text(q, s["text"] + " " + by.get(s["n"], ""), 6)), k)
+        if not quote_in(q, here):
+            m["slide"] = next((s["n"] for s in slides if quote_in(q, s["text"] + " " + by.get(s["n"], ""))), k)
         if any(_similar(m["text"], x["text"]) for x in kept):
             dropped.append({**m, "reason": "앞 메시지와 거의 같음"})
             continue
-        kept.append({"text": m["text"].strip(), "slide": m["slide"], "quote": q, "why": m.get("why", ""), "source": "자동 추출"})
-    return {"messages": kept[: n[1]], "dropped": dropped, "model": llm.LLM_MODEL}
+        slide_text = next((s["text"] for s in slides if s["n"] == m["slide"]), "") + " " + by.get(m["slide"], "")
+        sup = support(m["text"], slide_text)
+        if sup < MIN_SUPPORT:
+            dropped.append({**m, "reason": f"메시지 낱말이 근거 슬라이드에 {sup:.0%}만 있음(여러 슬라이드를 섞었을 수 있음)"})
+            continue
+        kept.append({"text": m["text"].strip(), "slide": m["slide"], "quote": q, "why": m.get("why", ""),
+                     "source": "자동 추출", "support": round(sup, 2)})
 
 
 def _similar(a, b):

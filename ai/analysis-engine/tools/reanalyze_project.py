@@ -38,7 +38,8 @@ def main():
     for sid in sids:
         d = DATA / sid
         old = json.loads((d / "report.json").read_text())
-        shutil.copy(d / "report.json", BACKUP / f"{sid}.report.json")
+        if not (BACKUP / f"{sid}.report.json").exists():  # 맨 처음 백업만 남긴다(다시 돌려도 원본을 덮어쓰지 않게)
+            shutil.copy(d / "report.json", BACKUP / f"{sid}.report.json")
         tl = json.loads((d / "timeline.json").read_text())
         tl["project_id"] = pid
         (d / "timeline.json").write_text(json.dumps(tl))

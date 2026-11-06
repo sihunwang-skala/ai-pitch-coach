@@ -194,11 +194,34 @@ SCHEMA = {
 
 SYSTEM = """너는 사내 발표 코치다. 측정값과 규칙 점수는 이미 계산되어 있다. 너의 일은 네 가지다.
 1. 항목별로 측정값을 근거로 한 문장 평가(comment)와 다음 리허설에서 할 구체적 행동 하나(tip)를 쓴다.
-2. 전사문을 읽고 측정값이 놓친 맥락이 있을 때만 점수를 -1 또는 +1 조정한다. 예: 멈춤이 머뭇거림이 아니라 강조를 위한 의도적 멈춤, 어투가 지나치게 가볍거나 단정하지 못함(톤앤매너). 근거가 없으면 0.
+2. 전사문을 읽고 측정값이 놓친 맥락이 있을 때만 점수를 -1 또는 +1 조정한다. 예: 멈춤이 머뭇거림이 아니라 강조를 위한 의도적 멈춤, 어투가 지나치게 가볍거나 단정하지 못함(톤앤매너). 근거가 없으면 0. 그 항목의 측정값(지표)은 이미 규칙 점수에 들어 있으므로 조정 이유가 될 수 없다(같은 이유로 두 번 깎는 것). 조정 이유는 측정값이 보지 못하는 전사문 내용만.
 3. 예상 질문 3~5개를 쓴다. '질문 재료'가 주어지면 그것을 우선 쓴다: 발표 전략의 위험한 곳(RFP와 다르게 제안한 곳, 근거가 얇은 곳), 이번 발표에서 빠뜨린 메시지, RFP와 다르게 말한 숫자. 평가위원 관점(perspective)과 성향(stance: 우호/중립/공격)을 정하고, 공격적 질문을 1개 이상 넣는다. basis에는 질문의 근거(재료 번호 또는 전사문 구절)를 쓴다. q는 평가위원이 소리 내어 묻는 문장이므로 "재료1", "측정값" 같은 내부 표현을 쓰지 말고, 발표에서 말하지 않은 것을 말했다고 하지 마라. direction은 답변 방향이다.
 4. '이전 회차 전문가 의견'(시점 메모)이 주어지면 번호(n)마다 이번 발표의 같은 내용 부분에서 나아졌는지(나아짐/그대로/확인 불가)와 이유를 쓴다. 근거는 전사문과 측정값이며, AI 점수가 높다는 것은 근거가 아니다. 전사문에서 같은 내용을 찾지 못하면 확인 불가. 없으면 빈 목록.
 comment에는 점수가 가장 낮은 하위 지표의 이름과 값을 넣고, tip에는 규칙이 찾은 구간이 있으면 그 시각(예: 30~40초)을 넣어라.
 규칙: 측정값에 없는 숫자를 지어내지 마라. 숫자를 쓰면 주어진 값을 그대로 쓴다. 한국어 존댓말로 짧게 쓴다."""
+
+
+GENERIC_HEADS = {"평균", "빠른", "문장", "작게", "청중", "구성", "대본", "발음", "말끝"}
+
+
+def _names_rule_metric(reason, item):
+    """조정 이유가 그 항목의 규칙 지표(예: '손짓한 시간 비율 1%')를 가리키는가."""
+    r = norm(reason or "")
+    if not r:
+        return False
+    for p in item.get("parts", []):
+        core = re.sub(r"\(.*?\)", "", p.get("label", "")).split()
+        keys = {"".join(core), "".join(core[:2])} if core else set()
+        if any(len(k) >= 3 and norm(k) in r for k in keys):
+            return True
+        # 지표의 핵심 명사(미소, 손짓, 군말, 제스처, 얼굴, 목소리…). 너무 일반적인 첫 낱말은 뺀다
+        head = re.sub(r"(한|된|된다)$", "", core[0]) if core else ""
+        if len(head) >= 2 and head not in GENERIC_HEADS and norm(head) in r:
+            return True
+        v = p.get("value_text")
+        if v and norm(v) in r and len(norm(v)) >= 2 and any(norm(w) in r for w in core[:1]):
+            return True
+    return False
 
 
 def _trim_transcript(sentences, findings, max_tokens):
@@ -263,8 +286,14 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             continue
         # 구성·메시지는 이미 LLM 체크로 정한 점수라 다시 조정하지 않는다
         adj = 0 if x.get("id") == "structure" else max(-1, min(1, int(x.get("adjust", 0))))
+        reason = x.get("adjust_reason", "")
+        # 이중 감점 막기: 이유가 이미 규칙 점수에 들어간 지표를 대면 조정을 버린다 (구현기록 33)
+        if adj and _names_rule_metric(reason, it):
+            it["adjust_dropped"] = {"adjust": adj, "reason": reason}
+            checks.append(f"{it['label']}: 규칙 지표를 이유로 한 조정 {adj:+d}을 버림 — {reason[:60]}")
+            adj = 0
         it["llm_adjust"] = adj
-        it["adjust_reason"] = x.get("adjust_reason", "") if adj else ""
+        it["adjust_reason"] = reason if adj else ""
         it["score"] = round(max(1.0, min(5.0, it["rule_score"] + adj)), 1)
         for field in ("comment", "tip"):
             ok, bad = _verified(x.get(field, ""), known)
@@ -422,6 +451,7 @@ MESSAGE_SYSTEM = """너는 발표자가 꼭 전달해야 할 메시지를 실제
 - pass: 그 메시지의 핵심 내용(주장과 핵심 숫자·대상)을 발표자가 분명히 말했으면 true. 표현이 달라도 뜻이 같으면 true.
   일부만 말했거나, 비슷한 주제를 언급만 했거나, 짐작만 가능하면 false.
 - quote: pass가 true면 그 내용을 말한 전사문 구절을 고치지 말고 그대로 복사한다(10~60자). false면 빈 문자열.
+  메시지 문장을 quote에 베끼지 않는다. 반드시 아래 '전사문:'에 있는 발표자의 말에서 복사한다.
 - reason: 한 문장 이유. 반드시 한국어로만 쓴다.
 전사문은 음성 인식 결과라 오타가 있을 수 있다. 숫자는 '여섯 달'과 '6개월'처럼 표기가 달라도 같은 값이면 같다고 본다.
 전사문이 발표의 일부만 담고 있으면 그 부분만 보고 답한다."""
@@ -441,13 +471,15 @@ def _overlap(message, quote, sentences, t):
 MIN_OVERLAP = 0.3
 
 
-def judge_messages(sentences, messages, title, warn=None, votes=None):
+def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=False):
     """messages: [{"id": "M1", "text": ...}] → 메시지마다 전달함/빠뜨림, 인용, 시각."""
     votes = votes or VOTES
     if not messages or not sentences:
         return None
     lst = "\n".join(f"{m['id']}. {m['text']}" for m in messages)
-    build = lambda part: f"발표 제목: {title}\n\n꼭 전달할 메시지:\n{lst}\n\n전사문:\n" + fmt_sents(part)
+    hint = ("\n\n주의: 앞선 답에서 quote에 메시지 문장을 베껴 썼다. quote는 반드시 위 전사문에서 발표자가 한 말을 그대로 복사한다."
+            if _retry else "")
+    build = lambda part: f"발표 제목: {title}\n\n꼭 전달할 메시지:\n{lst}\n\n전사문:\n" + fmt_sents(part) + hint
     got = _ask_views(MESSAGE_SYSTEM, MESSAGE_SCHEMA, build, [("메시지", sentences)], warn, votes)
     answers = {m["id"]: [] for m in messages}
     for i, (part, out) in enumerate(got.get("메시지", [])):
@@ -477,4 +509,12 @@ def judge_messages(sentences, messages, title, warn=None, votes=None):
             best = {**best, "pass": False, "rejected": f"다수결 {sum(vs)}/{len(vs)}"}
         res.append({"id": m["id"], "text": m["text"], **best, "pass": passed, "votes": vs,
                     "unstable": 0 < sum(vs) < len(vs)})
+    # 메시지 절반 이상이 "인용이 전사문에 없음"이면 모델이 형식을 어긴 것(메시지 문장을 인용으로 베낌) → 한 번 더 묻는다 (구현기록 33)
+    bad = sum(1 for r in res if r.get("rejected") == "인용이 전사문에 없음")
+    if not _retry and bad * 2 >= len(res):
+        if warn is not None:
+            warn.append(f"메시지 판정: 인용이 전사문에 없는 답이 {bad}/{len(res)}개라 다시 물음")
+        again = judge_messages(sentences, messages, title, warn, votes, _retry=True)
+        again["retried"] = f"첫 답에서 {bad}/{len(res)}개가 전사문에 없는 인용이라 다시 물음"
+        return again
     return {"checks": res, "delivered": sum(r["pass"] for r in res), "total": len(res), "model": LLM_MODEL}
