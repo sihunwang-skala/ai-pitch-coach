@@ -190,3 +190,40 @@ def analyze_script(script_text, words, frames, duration):
     }
     invalid = [p["text"] for p in plans if p.get("invalid")]
     return {"plans": len(plans), "tags": len(results), "results": results, "invalid": invalid}, events, metrics
+
+
+def slide_marks(script_text, words):
+    """업로드 영상은 슬라이드를 언제 넘겼는지 모른다. 스크립트의 [슬라이드 N] 구분과 전사 정렬로 추정한다 (결정기록 13).
+    슬라이드 시작 = 그 슬라이드 대사 중 처음 말한 줄의 시각. 대사를 하나도 말하지 않은 슬라이드는 skipped."""
+    slide, line_slide = 0, {}
+    for line in (script_text or "").splitlines():
+        m = re.match(r"\s*\[슬라이드\s*(\d+)", line)
+        if m:
+            slide = int(m.group(1))
+            continue
+        if line.strip():
+            line_slide.setdefault(_norm(re.sub(r"\[[^\]]*\]|/+", " ", line)), slide)
+    if not slide:
+        return None
+    plans = parse_script(script_text)
+    aligned = align_script(plans, words)
+    per = {}
+    for p in aligned:
+        n = line_slide.get(_norm(p["text"]))
+        if n is None or len(_norm(p["text"])) < 4:
+            continue
+        d = per.setdefault(n, {"lines": 0, "spoken": 0, "t": None})
+        d["lines"] += 1
+        if p["match"]:
+            d["spoken"] += 1
+            d["t"] = p["match"]["start"] if d["t"] is None else min(d["t"], p["match"]["start"])
+    out = [{"n": n, "t": d["t"], "lines": d["lines"], "spoken": d["spoken"], "skipped": d["spoken"] == 0}
+           for n, d in sorted(per.items())]
+    # 시각이 앞 슬라이드보다 이르면(대사 순서를 바꿔 말함) 그 슬라이드 시작은 앞 슬라이드 시작으로 맞춘다
+    last = 0.0
+    for o in out:
+        if o["t"] is not None:
+            o["t"] = max(o["t"], last)
+            last = o["t"]
+    return out
+

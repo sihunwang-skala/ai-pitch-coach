@@ -81,10 +81,17 @@ function render() {
     </div>
     <div class="small muted" style="margin-top:4px">${esc(personas.bid_types[cur.bid_type || "모름"]?.note || "")}${cur.domain && personas.domains?.[cur.domain] ? ` · 도메인 전문가 관점: ${esc(personas.domains[cur.domain].style)}` : ""}</div>
   </div>
-  ${field("rfp_text", "RFP (제안요청서)", "요구사항·배점이 들어간 부분을 붙여 넣으세요")}
-  ${field("company_text", "우리 회사 정보", "강점, 개발 실적(숫자 포함), 협력 업체", 6)}
-  ${field("competitor_text", "경쟁사 정보", "공개 정보 수준. 없으면 비워 두세요", 4)}
-  ${field("proposal_text", "제안서 (요약 또는 전체)", "발표에서 말한 숫자를 제안서와 맞대 봅니다. 수백 쪽이어도 됩니다: 질문·전략에는 관련 문단만 골라 씁니다", 6)}
+  <div class="card" style="margin-top:10px" id="slidesCard">
+    <b>발표 자료 (필수)</b> <span class="muted small">pptx·pdf를 올리면 슬라이드별 글자와 제목을 읽습니다 → 꼭 전달할 메시지 자동 추출, 슬라이드 숫자 대조</span>
+    <div class="row small" style="margin-top:6px"><label class="btn" style="cursor:pointer">발표 자료 올리기<input type="file" id="slideFile" accept=".pptx,.pdf" hidden></label>
+      <span class="muted" id="slideMsg">${cur.slides_text ? `슬라이드 ${(cur.slides_text.match(/\[슬라이드 \d+\]/g) || []).length}장 들어 있음` : "아직 없음"}</span></div>
+    ${cur.slide_titles ? `<ol class="small" style="margin:6px 0 0 18px">${cur.slide_titles.split("\n").map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
+  </div>
+  ${field("script_text", "발표 스크립트 (필수)", "[슬라이드 N] 줄로 슬라이드를 나눠 주세요 → 슬라이드별 시간·말하지 않은 슬라이드를 추정합니다", 8)}
+  ${field("rfp_text", "RFP (제안요청서, 선택)", "있으면 RFP와 다르게 말한 숫자·용어를 봅니다")}
+  ${field("company_text", "우리 회사 정보 (선택)", "강점, 개발 실적(숫자 포함), 협력 업체", 6)}
+  ${field("competitor_text", "경쟁사 정보 (선택)", "공개 정보 수준. 없으면 비워 두세요", 4)}
+  ${field("proposal_text", "제안서 (선택, 요약 또는 전체)", "발표에서 말한 숫자를 제안서와 맞대 봅니다. 수백 쪽이어도 됩니다: 질문·전략에는 관련 문단만 골라 씁니다", 6)}
   <div class="card" style="margin-top:10px">
     <label class="f" style="margin-top:0">공식 용어 (쉼표로 구분, 선택)</label>
     <input id="terms" type="text" value="${esc(cur.terms || "")}" style="width:100%" placeholder="예: 한빛시 AI 민원 안내 서비스, 관리 화면">
@@ -100,7 +107,7 @@ function render() {
   <h2>꼭 전달할 메시지 <span class="muted small">리허설 리포트에서 메시지마다 "전달함 / 빠뜨림 / 몇 분 몇 초"를 봅니다 (최대 10개)</span></h2>
   <div class="card">
     <div id="msgs"></div>
-    <div class="row" style="margin-top:10px"><button id="addMsg">메시지 추가</button>
+    <div class="row" style="margin-top:10px"><button id="autoMsg" class="primary">발표 자료·스크립트에서 자동 추출</button><button id="addMsg">메시지 추가</button>
       ${st?.messages?.length ? `<button id="fromSt">전략의 메시지로 바꾸기 (${st.messages.length}개)</button>` : ""}
       <button id="saveMsg" class="primary">메시지 저장</button></div>
   </div>
@@ -121,6 +128,26 @@ function render() {
   $("save").onclick = save;
   $("saveMsg").onclick = save;
   $("addMsg").onclick = () => renderMsgs([...readMsgs(), { text: "", source: "직접 입력" }]);
+  $("slideFile").onchange = async () => {
+    const f = $("slideFile").files[0];
+    if (!f) return;
+    $("slideMsg").textContent = "읽는 중…";
+    const fd = new FormData();
+    fd.append("file", f);
+    const r = await fetch(`/api/projects/${cur.id}/slides`, { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) return ($("slideMsg").textContent = "실패: " + j.detail);
+    open(cur.id);
+  };
+  $("autoMsg").onclick = async () => {
+    await save();
+    $("autoMsg").disabled = true; $("autoMsg").textContent = "뽑는 중… (1분 안팎)";
+    const r = await fetch(`/api/projects/${cur.id}/messages/auto`, { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) { $("autoMsg").disabled = false; $("autoMsg").textContent = "발표 자료·스크립트에서 자동 추출"; return ($("msg").textContent = j.detail); }
+    await open(cur.id);
+    $("msg").textContent = `메시지 ${j.messages.length}개를 뽑았습니다` + (j.dropped.length ? ` (근거가 원문에 없어 ${j.dropped.length}개는 버림)` : "");
+  };
   $("fromSt") && ($("fromSt").onclick = () => renderMsgs(st.messages.map((m) => ({ text: m.text, why: m.why, source: "전략" }))));
   $("mk").onclick = async () => {
     await save();

@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from analysis import audio as A
 from analysis import compare as C
 from analysis import llm, qa, strategy
+from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, analyze, rescore
 from analysis.scoring import CONTEXTS
 
@@ -483,7 +484,7 @@ def verify(rubric: str = ""):
 
 # ── 발표 건 API ──────────────────────────────────────────────
 PROJECT_FIELDS = ("title", "bid_type", "domain", "time_limit_min", "rfp_text", "company_text", "competitor_text",
-                  "proposal_text", "terms", "slide_titles", "messages")
+                  "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text")
 
 
 @app.get("/api/projects")
@@ -538,6 +539,38 @@ def update_project(pid: str, body: dict = Body(...)):
     _apply_project(pr, body)
     save_project(pr)
     return pr
+
+
+@app.post("/api/projects/{pid}/slides")
+def upload_slides(pid: str, file: UploadFile = File(...)):
+    """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13)."""
+    pr = get_project(pid)
+    suffix = Path(file.filename or "slides.pptx").suffix.lower()
+    if suffix not in (".pptx", ".pdf"):
+        raise HTTPException(400, "pptx 또는 pdf만 받음")
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp.flush()
+        slides = M.load_slides(tmp.name)
+    pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
+    pr["slide_titles"] = "\n".join(M.slide_titles(slides))
+    save_project(pr)
+    return {"slides": len(slides), "titles": pr["slide_titles"].splitlines()}
+
+
+@app.post("/api/projects/{pid}/messages/auto")
+def auto_messages(pid: str):
+    """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없으면 버린다."""
+    pr = get_project(pid)
+    slides = M.parse_slides_text(pr.get("slides_text", ""))
+    if not slides and not pr.get("script_text"):
+        raise HTTPException(400, "발표 자료나 스크립트를 먼저 넣으세요")
+    with lock:  # 분석 작업과 LLM을 겹쳐 쓰지 않게
+        r = M.extract(slides, pr.get("script_text", ""))
+    pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+    save_project(pr)
+    return r
 
 
 @app.delete("/api/projects/{pid}")

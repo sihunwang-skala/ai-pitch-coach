@@ -133,7 +133,7 @@ const crossCard = X ? `<div class="card" style="margin-top:14px"><b>말한 숫�
   <span class="muted small">— 같은 항목으로 보이는 숫자 ${X.matched}곳 일치${X.mismatches.length ? `, <b>${X.mismatches.length}곳 다름</b>` : ""}. 규칙으로 짝지었으니 두 문장을 직접 확인하세요</span>
   ${X.mismatches.map((m) => `<div class="finding" data-t="${m.t}"><span class="t">${fmtT(m.t)}</span><span><span class="pill ${m.kind === "틀림" ? "bad" : "warn"}">${m.kind}</span>
     말함 <b>${esc(m.said)}</b> · ${m.source} <b>${esc(m.doc_frag)}</b><div class="small muted">발표: “${esc(m.sentence)}”<br>${m.source}: “${esc(m.doc)}”</div></span></div>`).join("") || '<div class="small muted" style="margin-top:6px">다른 숫자 없음</div>'}
-  <div class="small muted" style="margin-top:6px">제안서와 다름 = 우리 문서와 말이 다름(실수). RFP와 다름 = 발주처 요구와 다름(질문이 나올 수 있으니 근거 준비).</div></div>` : "";
+  <div class="small muted" style="margin-top:6px">${X.ours ? "우리 문서(" + esc(X.ours) + ")" : "제안서"}와 다름 = 우리 문서와 말이 다름(실수). RFP와 다름 = 발주처 요구와 다름(질문이 나올 수 있으니 근거 준비).</div></div>` : "";
 
 const TM = r.terms;
 const termCard = TM ? `<div class="card" style="margin-top:14px"><b>공식 용어</b> <span class="muted small">— RFP 용어를 그대로 썼는지, 같은 대상을 다른 이름으로 불렀는지</span>
@@ -141,10 +141,16 @@ const termCard = TM ? `<div class="card" style="margin-top:14px"><b>공식 용�
     ${t.variants.map((v) => `<span class="finding" data-t="${v.t}" style="display:inline;border:0;padding:0 4px"> · <b>${esc(v.name)}</b> <span class="muted small">${fmtT(v.t)}</span></span>`).join("")}</div>`).join("")}</div>` : "";
 
 const SL = r.slides;
+const slideEst = SL && SL.some((x) => x.estimated);
+const slideSkip = SL ? SL.filter((x) => x.skipped) : [];
 const slideCard = SL ? `<div class="card" style="margin-top:14px"><b>슬라이드별 시간</b>
-  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작</th><th>길이</th><th>전달한 메시지</th><th>고칠 점</th></tr>
-  ${SL.map((x) => `<tr data-t="${x.start}" style="cursor:pointer"><td>${x.n}</td><td>${esc(x.title)}</td><td class="num">${fmtT(x.start)}</td><td class="num">${fmtT(x.dur)}</td>
-    <td>${x.messages.join(", ") || "–"}</td><td class="num">${x.improve || ""}</td></tr>`).join("")}</table></div>` : "";
+  ${slideEst ? '<span class="muted small">— 넘긴 시각 기록이 없어 스크립트의 [슬라이드 N] 대사를 처음 말한 시각으로 추정</span>' : ""}
+  ${slideSkip.length ? `<div style="margin-top:6px"><span class="pill bad">말하지 않은 슬라이드 ${slideSkip.map((x) => x.n).join(", ")}</span> <span class="muted small">스크립트의 그 슬라이드 대사를 하나도 찾지 못함 (빠뜨렸거나 크게 바꿔 말함)</span></div>` : ""}
+  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작</th><th>길이</th>${slideEst ? "<th>대사</th>" : ""}<th>전달한 메시지</th><th>고칠 점</th></tr>
+  ${SL.map((x) => x.skipped
+    ? `<tr><td>${x.n}</td><td>${esc(x.title)}</td><td colspan="2"><span class="pill bad">말하지 않음</span></td>${slideEst ? `<td class="num">0/${x.lines}</td>` : ""}<td>–</td><td></td></tr>`
+    : `<tr data-t="${x.start}" style="cursor:pointer"><td>${x.n}</td><td>${esc(x.title)}</td><td class="num">${fmtT(x.start)}</td><td class="num">${fmtT(x.dur)}</td>
+    ${slideEst ? `<td class="num">${x.spoken}/${x.lines}</td>` : ""}<td>${x.messages.join(", ") || "–"}</td><td class="num">${x.improve || ""}</td></tr>`).join("")}</table></div>` : "";
 
 // 전문가(팀원) 채점 vs AI (기능 4 뒷부분)
 let expertCard = "";
@@ -295,7 +301,7 @@ if ((r.slides || []).length > 1) {
   const box = document.createElement("div");
   box.innerHTML = `<div class="lane-title"><span>슬라이드</span></div>` +
     `<div style="position:relative;height:22px;margin-left:${(44 / 760) * 100}%;margin-right:${(10 / 760) * 100}%;border-bottom:1px solid var(--line)">` +
-    r.slides.map((x) => `<span title="${x.n}번 ${fmtT(x.start)}" data-t="${x.start}" style="position:absolute;left:${(x.start / r.duration) * 100}%;font-size:11px;cursor:pointer;border-left:2px solid var(--s5);padding-left:2px">${x.n}</span>`).join("") + "</div>";
+    r.slides.filter((x) => x.start != null).map((x) => `<span title="${x.n}번 ${fmtT(x.start)}" data-t="${x.start}" style="position:absolute;left:${(x.start / r.duration) * 100}%;font-size:11px;cursor:pointer;border-left:2px solid var(--s5);padding-left:2px">${x.n}</span>`).join("") + "</div>";
   host.appendChild(box);
   box.querySelectorAll("[data-t]").forEach((n) => n.addEventListener("click", () => seek(+n.dataset.t)));
 }

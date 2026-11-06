@@ -61,13 +61,22 @@ def time_info(project, duration, messages):
             "messages_at": at}
 
 
-def slide_info(timeline, duration, messages, findings, project):
+def slide_info(timeline, duration, messages, findings, project, words=None):
     marks = sorted(timeline.get("slides") or [], key=lambda s: s["t"])
+    est = None
+    if not marks and words:
+        # 업로드 영상: 넘긴 시각 기록이 없으니 스크립트 [슬라이드 N]으로 추정한다
+        est = S.slide_marks(timeline.get("script") or (project or {}).get("script_text", ""), words)
+        if est:
+            marks = [{"n": e["n"], "t": e["t"]} for e in est if e["t"] is not None]
     if not marks:
         return None
     titles = [t.strip() for t in ((project or {}).get("slide_titles") or "").splitlines() if t.strip()]
     if marks[0]["t"] > 0.5:
-        marks = [{"n": 1, "t": 0.0}] + marks
+        if marks[0].get("n", 1) == 1:
+            marks = [{**marks[0], "t": 0.0}] + marks[1:]  # 1번 슬라이드는 처음부터 (인사말이 대본과 다를 수 있음)
+        else:
+            marks = [{"n": 1, "t": 0.0}] + marks
     out = []
     for i, m in enumerate(marks):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else duration
@@ -77,6 +86,17 @@ def slide_info(timeline, duration, messages, findings, project):
                     "messages": [c["id"] for c in (messages or {}).get("checks", [])
                                  if c["pass"] and c["t"] is not None and m["t"] <= c["t"] < end],
                     "improve": sum(1 for f in findings if f["type"] == "improve" and m["t"] <= f["start"] < end)})
+    if est:
+        info = {e["n"]: e for e in est}
+        for o in out:
+            o["lines"], o["spoken"], o["estimated"] = info[o["n"]]["lines"], info[o["n"]]["spoken"], True
+        # 대사를 하나도 말하지 않은 슬라이드 = 빠뜨린 슬라이드 의심
+        for e in est:
+            if e["skipped"]:
+                out.append({"n": e["n"], "title": titles[e["n"] - 1] if 0 < e["n"] <= len(titles) else "", "start": None,
+                            "end": None, "dur": 0, "messages": [], "improve": 0, "lines": e["lines"], "spoken": 0,
+                            "estimated": True, "skipped": True})
+        out.sort(key=lambda o: o["n"])
     return out
 
 
@@ -153,17 +173,20 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
 
 
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
-            project=None, prev=None):
+            project=None, prev=None, reuse_words=False):
     """words를 주면(사람이 고친 SRT) 전사를 건너뛴다. timeline["context"]는 발표자가 고른 상황 목록.
     project: 발표 건 (server가 timeline["project_id"]로 읽어 넘김). prev: {"report": 지난 회차, "ratings": [채점]}."""
     context = [c for c in scoring.CONTEXTS if c in (timeline.get("context") or [])]
     rubric = rubric_for(context, project)
+    if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
+        timeline = {**timeline, "script": project["script_text"]}  # 발표 건의 스크립트를 쓴다 (결정기록 13)
     timing = {}
     t0 = time.time()
     log("음성 읽는 중")
     wav = A.load_audio(media)
-    srt = words is not None
-    if not srt:
+    # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
+    srt = words is not None and not reuse_words
+    if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
         words = A.transcribe(wav)
     timing["stt"] = round(time.time() - t0, 1)
@@ -209,8 +232,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     attach_structure(items, structure)
 
     cross = None
-    if project and (project.get("proposal_text") or project.get("rfp_text")):
-        cross = crosscheck.check_numbers(sents, project.get("proposal_text", ""), project.get("rfp_text", ""))
+    # 우리 문서 = 제안서, 없으면 발표 자료 + 스크립트 (말한 숫자가 우리 문서와 다르면 실수)
+    ours = (project or {}).get("proposal_text") or "\n".join(
+        x for x in ((project or {}).get("slides_text", ""), (project or {}).get("script_text", "")) if x)
+    if project and (ours or project.get("rfp_text")):
+        cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""))
+        if cross is not None and not project.get("proposal_text"):
+            cross["ours"] = "발표 자료·스크립트"
     terms = None
     term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
                                    + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
@@ -259,7 +287,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),
-        "slides": slide_info(timeline, dur, messages, findings, project),
+        "slides": slide_info(timeline, dur, messages, findings, project, words),
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": {**timing, "total": round(time.time() - t0, 1)},
     }
