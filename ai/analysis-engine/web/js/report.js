@@ -221,7 +221,7 @@ app.innerHTML = `
       ${r.project_id ? `<div style="margin-top:10px"><a href="qa.html?project=${r.project_id}">이 질문들처럼 실시간으로 답해 보기 →</a></div>` : ""}
     </div>
     <div class="card"><b>리허설 중 뜬 알림</b> <span class="muted small">(실시간 규칙 · rubric.json realtime)</span>
-      ${(r.live_alerts || []).map((a) => `<div class="finding" data-t="${a.t}"><span class="t">${fmtT(a.t)}</span><span>${esc(a.message)} <span class="muted small">${esc(a.id)}=${a.value}</span></span></div>`).join("") || '<div class="muted small" style="margin-top:6px">없음 (예시 데이터는 실시간 단계를 거치지 않음)</div>'}
+      ${(r.live_alerts || []).map((a) => `<div class="finding" data-t="${a.t}"><span class="t">${fmtT(a.t)}</span><span>${esc(a.message)} <span class="muted small">${esc(a.id)}=${a.value}</span></span></div>`).join("") || `<div class="muted small" style="margin-top:6px">없음${r.sample ? " (예시 데이터는 실시간 단계를 거치지 않음)" : (r.warnings || []).some((w) => w.startsWith("영상 파일 빠른 분석")) ? " (영상 파일 올리기는 실시간 알림 없이 분석함)" : ""}</div>`}
     </div>
   </div>
 
