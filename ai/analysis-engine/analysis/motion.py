@@ -210,6 +210,15 @@ def analyze_motion(frames, rules, duration):
         return out
 
     away = runs(lambda f: bool(f.get("face")) and not gaze_front(f, r))
+    # 벗어난 방향: 기준 방향과의 차이(중앙값)가 위아래·좌우 중 큰 쪽. pitch가 기준보다 작으면 아래쪽
+    # (영상 9 대본 보는 구간에서 pitch −20~−27°·코가 화면 아래로 내려감을 확인, 구현기록 35). 좌우 부호는 확인 못 해 "옆쪽"만
+    by, bp = r.get("_base", (0.0, 0.0))
+    for a in away:
+        seg = [f for f in frames if a["start"] <= f["t"] < a["end"] and f.get("face")]
+        if seg:
+            dp = float(np.median([f["pitch"] for f in seg])) - bp
+            dy = float(np.median([f["yaw"] for f in seg])) - by
+            a["dir"] = ("down" if dp < 0 else "up") if abs(dp) >= abs(dy) else "side"
     unobserved = runs(lambda f: not f.get("face"))
     lost = sum(u["end"] - u["start"] for u in unobserved)
     if unobserved and len(face) >= 0.5 * len(frames):  # 얼굴이 절반도 안 보였으면 위 1)에서 이미 경고함

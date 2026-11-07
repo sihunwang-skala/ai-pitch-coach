@@ -58,7 +58,7 @@ async function load() {
 }
 
 async function splitList() {
-  const all = (await (await fetch("/api/reports")).json()).filter((x) => !x.running);
+  const all = (await (await fetch("/api/reports")).json()).filter((x) => !x.running && x.status !== "FAILED");
   $("split").innerHTML = all.length ? `<table class="small"><tr><th>리허설</th><th>일시</th><th>나누기</th></tr>${all.map((x) => `<tr><td><a href="report.html?id=${x.id}">${esc(x.title)}</a></td>
     <td class="num">${x.created.replace("T", " ").slice(0, 16)}</td><td>${["", "보정", "검증"].map((k) => `<label style="margin-right:10px"><input type="radio" name="s-${x.id}" value="${k}" ${(x.split || "") === k ? "checked" : ""}> ${k || "안 나눔"}</label>`).join("")}</td></tr>`).join("")}</table>`
     : '<span class="muted small">리허설 없음</span>';

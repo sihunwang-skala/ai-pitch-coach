@@ -5,8 +5,12 @@ const id = new URLSearchParams(location.search).get("id");
 const app = document.getElementById("app");
 const r = await (await fetch(`/api/reports/${id}`)).json();
 const rubric = await (await fetch("/api/rubric")).json();
-const all = await (await fetch("/api/reports")).json();
+const all = (await (await fetch("/api/reports")).json()).filter((x) => x.status !== "FAILED");
 document.title = `리포트 · ${r.title}`;
+if (r.status === "FAILED") {  // 분석 실패 리포트: 이유만 보여 주고 멈춘다
+  app.innerHTML = `<div class="card"><h2>분석 실패</h2><p>${String(r.error?.message ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])}</p></div>`;
+  throw new Error("분석 실패 리포트");
+}
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const COLORS = { speech_rate: "var(--s1)", delivery: "var(--s2)", confidence: "var(--s3)", tone_manner: "var(--s4)", structure: "var(--s5)" };

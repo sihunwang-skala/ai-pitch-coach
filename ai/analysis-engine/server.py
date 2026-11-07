@@ -25,7 +25,7 @@ from analysis import audio as A
 from analysis import compare as C
 from analysis import llm, qa, strategy
 from analysis import messages as M
-from analysis.pipeline import RUBRIC_PATH, analyze, rescore
+from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
 
 ROOT = Path(__file__).resolve().parent
@@ -61,6 +61,17 @@ def _run(sid, media, timeline, title):
     except Exception as e:
         traceback.print_exc()
         job.update(status="error", step=str(e))
+        # 실패도 파일로 남긴다: 서버를 다시 켜도 백엔드가 실패 이유를 받을 수 있게 (팀 요청 3절, 구현기록 35)
+        # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
+        (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
+
+
+def _failed(sid, title, created, timeline, e):
+    """분석 실패 리포트: report.json과 같은 맨 위 칸 + error. GET /api/reports/{id}가 report.json 대신 돌려준다."""
+    return {"schemaVersion": SCHEMA_VERSION, "status": "FAILED",
+            "error": {"code": type(e).__name__, "message": str(e)[:500]},
+            "attemptId": timeline.get("attempt_id"), "id": sid, "title": title, "created": created,
+            "project_id": timeline.get("project_id")}
 
 
 def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str):
@@ -109,7 +120,7 @@ def _resume_unfinished():
     """서버가 분석 도중 꺼졌던 세션을 다시 분석한다 (영상이 0바이트면 건너뜀)."""
     for d in sorted(DATA.iterdir()):
         media = next(d.glob("media.*"), None)
-        if (d / "report.json").exists() or not media or media.stat().st_size == 0:
+        if (d / "report.json").exists() or (d / "error.json").exists() or not media or media.stat().st_size == 0:
             continue
         meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
         sid = d.name
@@ -244,6 +255,8 @@ async def analyze_upload(request: Request):
         raise HTTPException(400, "영상 파일이 없음")
     title = str(form.get("title") or "").strip() or "제목 없음"
     timeline = json.loads(str(form.get("timeline") or "{}"))
+    if form.get("attempt_id"):  # 백엔드의 연습 ID. 리포트의 attemptId로 그대로 돌려준다 (팀 요청 3절)
+        timeline["attempt_id"] = str(form.get("attempt_id"))[:100]
     from starlette.concurrency import run_in_threadpool
     return {"id": await run_in_threadpool(_queue, None, file, timeline, title)}
 
@@ -308,6 +321,8 @@ def job(sid: str):
         return jobs[sid]
     if (DATA / sid / "report.json").exists():
         return {"status": "done", "step": "완료"}
+    if (DATA / sid / "error.json").exists():
+        return {"status": "error", "step": json.loads((DATA / sid / "error.json").read_text())["error"]["message"]}
     raise HTTPException(404)
 
 
@@ -329,6 +344,9 @@ def reports():
                         "items": {k: v["score"] for k, v in r["items"].items()}})
         elif d.name in jobs and jobs[d.name]["status"] == "running":
             out.append({"id": d.name, "running": True, "step": jobs[d.name]["step"]})
+        elif (d / "error.json").exists():
+            f = json.loads((d / "error.json").read_text())
+            out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")})
     return out
 
 
@@ -336,6 +354,9 @@ def reports():
 def report(sid: str):
     p = DATA / sid / "report.json"
     if not p.exists():
+        e = DATA / sid / "error.json"
+        if e.exists():  # 실패한 분석: status "FAILED"와 error만 든 리포트
+            return json.loads(e.read_text())
         raise HTTPException(404)
     return json.loads(p.read_text())
 

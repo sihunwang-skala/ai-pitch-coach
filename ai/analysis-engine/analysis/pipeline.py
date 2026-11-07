@@ -32,6 +32,10 @@ ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
 
 
+# report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
+# 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
+SCHEMA_VERSION = "1.0"
+
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
     return json.loads(RUBRIC_PATH.read_text())
@@ -358,6 +362,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
 
     # ── ⑩ 리포트로 묶기
     report = {
+        # 맨 위 칸: 백엔드가 비동기로 받아 저장할 때 쓴다 (팀 요청 3절, 구현기록 35). 실패 리포트는 server._run이 따로 쓴다
+        "schemaVersion": SCHEMA_VERSION, "status": "DONE", "error": None, "attemptId": timeline.get("attempt_id"),
         "title": title, "created": datetime.now().isoformat(timespec="seconds"),
         "duration": round(dur, 1), "rubric_version": rubric["version"], "context": context,
         "project_id": (project or {}).get("id"),
@@ -383,6 +389,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": {**timing, "total": round(time.time() - t0, 1)},
     }
+    # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
+    scoring.attach_slides(report["findings"], report["slides"])
+    scoring.attach_slides(report["findings_raw"], report["slides"])
     # 다음 리허설 목표 정하기, 지난 회차 목표 판정
     report["goals"] = goals.make(report)
     report["goal_results"] = goals.evaluate((prev or {}).get("report", {}).get("goals"), report) if prev else []
@@ -488,6 +497,10 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                   metrics=metric_view(metrics, rubric), findings=findings, findings_raw=findings_raw,
                   restarts={"list": rs, "excluded": bool(exclude), "removed": removed})
     report["events"]["gesture_types"] = events
+    scoring.attach_slides(report["findings"], report.get("slides"))
+    scoring.attach_slides(report["findings_raw"], report.get("slides"))
+    for k, v in (("schemaVersion", SCHEMA_VERSION), ("status", "DONE"), ("error", None), ("attemptId", None)):
+        report.setdefault(k, v)
     report["goals"] = goals.make(report)
     return report
 

@@ -271,7 +271,7 @@ SYSTEM = """너는 사내 발표 코치다. 측정값과 규칙 점수는 이미
 2. 전사문을 읽고 측정값이 놓친 맥락이 있을 때만 점수를 -1 또는 +1 조정한다. 예: 멈춤이 머뭇거림이 아니라 강조를 위한 의도적 멈춤, 어투가 지나치게 가볍거나 단정하지 못함(톤앤매너). 근거가 없으면 0. 그 항목의 측정값(지표)은 이미 규칙 점수에 들어 있으므로 조정 이유가 될 수 없다(같은 이유로 두 번 깎는 것). 조정 이유는 측정값이 보지 못하는 전사문 내용만.
 3. 예상 질문 3~5개를 쓴다. '질문 재료'가 주어지면 그것을 우선 쓴다: 발표 전략의 위험한 곳(RFP와 다르게 제안한 곳, 근거가 얇은 곳), 이번 발표에서 빠뜨린 메시지, RFP와 다르게 말한 숫자. 평가위원 관점(perspective)과 성향(stance: 우호/중립/공격)을 정하고, 공격적 질문을 1개 이상 넣는다. basis에는 질문의 근거(재료 번호 또는 전사문 구절)를 쓴다. q는 평가위원이 소리 내어 묻는 문장이므로 "재료1", "측정값" 같은 내부 표현을 쓰지 말고, 발표에서 말하지 않은 것을 말했다고 하지 마라. direction은 답변 방향이다.
 4. '이전 회차 전문가 의견'(시점 메모)이 주어지면 번호(n)마다 이번 발표의 같은 내용 부분에서 나아졌는지(나아짐/그대로/확인 불가)와 이유를 쓴다. 근거는 전사문과 측정값이며, AI 점수가 높다는 것은 근거가 아니다. 전사문에서 같은 내용을 찾지 못하면 확인 불가. 없으면 빈 목록.
-comment에는 점수가 가장 낮은 하위 지표의 이름과 값을 넣고, tip에는 규칙이 찾은 구간이 있으면 그 시각(예: 30~40초)을 넣어라.
+comment와 tip은 그 항목의 '집중 지표'(코드가 고른 가장 약한 지표)만 말한다. comment에는 집중 지표의 이름과 값을, tip에는 그 지표를 고치는 행동 하나와, 같은 항목의 구간이 있으면 그 시각(예: 30~40초)을 넣어라. 다른 항목의 지표는 쓰지 않는다(예: 전달력 tip에서 말 속도 이야기 금지).
 규칙: 측정값에 없는 숫자를 지어내지 마라. 숫자를 쓰면 주어진 값을 그대로 쓴다. 한국어 존댓말로 짧게 쓴다."""
 
 
@@ -336,6 +336,25 @@ def _trim_transcript(sentences, findings, max_tokens):
     return "\n".join(lines), True
 
 
+def _other_item_metric(text, iid, items):
+    """문장이 다른 항목의 지표 이름(괄호 뺀 앞 두 낱말, 3글자 이상)을 말하는가. 출력: 걸린 지표 이름 목록.
+
+    예: 전달력 tip "말 속도를 줄이세요"는 발화 속도의 '평균 발화 속도'와 겹치지 않지만 '빠른 구간 비율' 같은 이름이 나오면 걸린다.
+    자기 항목에도 같은 이름이 있으면 빼서, 같은 말을 쓰는 지표가 두 항목에 있을 때 잘못 걸지 않는다.
+    """
+    t = norm(text or "")
+    own = {norm("".join(re.sub(r"\(.*?\)", "", p["label"]).split()[:2])) for p in items.get(iid, {}).get("parts", [])}
+    hit = []
+    for k, it in items.items():
+        if k == iid:
+            continue
+        for p in it.get("parts", []):
+            key = norm("".join(re.sub(r"\(.*?\)", "", p["label"]).split()[:2]))
+            if len(key) >= 3 and key not in own and key in t:
+                hit.append(p["label"])
+    return hit
+
+
 def coach(items, findings, sentences, title, extra=None, warn=None):
     """코칭: 항목별 설명(comment)·다음 리허설에 할 일(tip)·종합 평가·예상 질문을 쓰고, 항목 점수를 ±1까지 조정한다.
 
@@ -362,6 +381,13 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
     for iid, it in items.items():
         lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']}/5")
         lines += [f"  - {e}" for e in it["evidence"]]
+        # 집중 지표: 점수가 가장 낮은 지표를 코드가 고른다. AI는 이 지표로 문장만 쓴다 (팀 요청 4절 9번, 구현기록 35)
+        scored = [p for p in it.get("parts", []) if p.get("score") is not None]
+        if scored:
+            w = min(scored, key=lambda p: p["score"])
+            it["focus"] = {"metric": w["metric"], "label": w["label"], "value_text": w["value_text"],
+                           "target": w["target"], "score": w["score"]}
+            lines.append(f"  * 집중 지표: {w['label']} {w['value_text']} ({w['target']})")
         if it["missing"]:
             lines.append(f"  - 측정 불가: {', '.join(it['missing'])}")
     seg = [f"  {f['start']:.0f}~{f['end']:.0f}초 [{f['item']}/{'좋음' if f['type'] == 'good' else '고칠 점'}] {f['text']}"
@@ -414,6 +440,10 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             if not ok:
                 it[field + "_unverified"] = bad
                 checks.append(f"{it['label']} {field}: 측정값에 없는 숫자 {bad}")
+            other = _other_item_metric(it[field], x.get("id"), items)
+            if other:  # 다른 항목 지표 이야기가 섞임: 지우지는 않고 표시만 (화면·백엔드가 고를 수 있게)
+                it[field + "_offtopic"] = other
+                checks.append(f"{it['label']} {field}: 다른 항목 지표({', '.join(other)}) 언급")
     # ── 5) 예상 질문(최대 5개, 성향은 우호/중립/공격만)과 전문가 의견 후속(번호가 맞는 것만)
     qs = []
     for q in out.get("questions", [])[:5]:

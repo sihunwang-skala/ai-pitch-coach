@@ -75,18 +75,25 @@ def fmt(rubric, key, v):
     if v is None:
         return "측정 불가"
     meta = rubric["metrics"][key]
+    if meta.get("shoulder"):  # 몸 흔들림: "0.065배" 대신 "어깨너비의 약 6%" (팀 요청 4절 5번)
+        return f"어깨너비의 약 {v * 100:.0f}%"
     if meta.get("pct"):
         return f"{v * 100:.{meta['fmt']}f}%"
     return f"{v:.{meta['fmt']}f}{meta['unit']}"
 
 
 def target_text(rubric, key, p):
-    """지표의 만점 기준을 글자로(예: "기준 260음절/분~350음절/분", "85% 이상이면 만점")."""
+    """지표의 만점 기준을 글자로(예: "기준 260음절/분~350음절/분", "85% 이상이면 만점", "한 번도 없으면 만점")."""
     f = lambda v: fmt(rubric, key, v)
     if p["type"] == "range":
         return f"기준 {f(p['ideal'][0])}~{f(p['ideal'][1])}"
+    # 사용자가 읽는 문장이라 "100% 이상", "0.0회/분 이하" 대신 쉬운 말로 (팀 요청 4절 4번)
     if p["type"] == "higher":
+        if rubric["metrics"][key].get("pct") and p["x5"] >= 1:
+            return "모두 통과하면 만점"
         return f"{f(p['x5'])} 이상이면 만점"
+    if p["x5"] == 0:
+        return "한 번도 없으면 만점"
     return f"{f(p['x5'])} 이하면 만점"
 
 
@@ -137,26 +144,77 @@ def _overlap(a0, a1, b0, b1):
     return max(0, min(a1, b1) - max(a0, b0))
 
 
+# 구간 지적 종류(code)마다 고치는 방법 한 줄. 프런트·백엔드는 문장 대신 code를 본다 (팀 요청 report_json_요청사항_1107, 구현기록 35)
+SEGMENT_TIPS = {
+    "FAST_SPEECH": "문장 끝마다 반 박자 쉬어 보세요",
+    "SLOW_SPEECH": "이 부분은 미리 소리 내어 읽어 보고 문장을 짧게 끊어 말해 보세요",
+    "QUIET_VOICE": "문장 끝까지 같은 크기로, 뒷줄 청중에게 말하듯 해 보세요",
+    "TRAILING_DROP": "문장 마지막 두 글자까지 힘을 빼지 말고 말해 보세요",
+    "FILLER": "'음·어'가 나올 것 같으면 소리 대신 잠깐 멈춰 보세요",
+    "MID_PAUSE": "이 부분 내용을 한 번 더 연습해서 문장 중간에 끊기지 않게 해 보세요",
+    "GAZE_AWAY": "말하는 동안에는 청중 쪽을 보고, 대본은 슬라이드마다 첫 문장만 확인해 보세요",
+    "FACE_TOUCH": "손은 허리 높이에 두고 설명할 때만 움직여 보세요",
+    "FACE_NOT_VISIBLE": "얼굴과 어깨가 화면 안에 들어오게 카메라를 맞춰 보세요",
+    "GOOD_GESTURE": "이 구간처럼 손짓을 섞어 설명하는 방식을 다른 슬라이드에도 써 보세요",
+}
+SEGMENT_ITEM = {"FAST_SPEECH": ("speech_rate", "improve"), "SLOW_SPEECH": ("speech_rate", "improve"),
+                "QUIET_VOICE": ("delivery", "improve"), "TRAILING_DROP": ("delivery", "improve"),
+                "FILLER": ("delivery", "improve"), "MID_PAUSE": ("confidence", "improve"),
+                "GAZE_AWAY": ("confidence", "improve"), "FACE_TOUCH": ("confidence", "improve"),
+                "FACE_NOT_VISIBLE": ("confidence", "hold"), "GOOD_GESTURE": ("tone_manner", "good")}
+GOOD_PER_CODE = 2  # 같은 칭찬은 리포트당 최대 2개 (영상 9에서 17개 중 7개가 같은 칭찬이라 고칠 점이 묻혔음)
+_DIR_TEXT = {"down": "아래쪽을 {s}초 봤어요 (대본을 봤을 수 있어요)", "up": "위쪽을 {s}초 봤어요", "side": "옆쪽을 {s}초 봤어요"}
+
+
+def _segment_text(f):
+    """code·value·baseline으로 보일 문장을 만든다. 합친 뒤에도 같은 함수로 다시 만든다."""
+    c, v, b = f["code"], f["value"], f["baseline"]
+    note = f", 평소 {b:.0f}" if b else ""
+    if c == "FAST_SPEECH":
+        return f"말이 빨라요 (약 {v:.0f}음절/분{note})"
+    if c == "SLOW_SPEECH":
+        return f"말이 느려요 (약 {v:.0f}음절/분{note})"
+    if c == "QUIET_VOICE":
+        return f"목소리가 작아졌어요 (평소보다 {v:.0f}dB 작음)"
+    if c == "TRAILING_DROP":
+        return f"말끝이 작아져요 ({v:.0f}dB 감소)"
+    if c == "FILLER":
+        return f"군말이 {v}번 나왔어요 ({', '.join(f['_words'])})"
+    if c == "MID_PAUSE":
+        return f"문장 중간에 {v:.1f}초 멈췄어요"
+    if c == "GAZE_AWAY":
+        return _DIR_TEXT.get(f.get("direction"), "시선이 청중에게서 벗어나 있어요 ({s}초)").format(s=f"{v:.0f}")
+    if c == "FACE_TOUCH":
+        return "손으로 얼굴을 만졌어요"
+    if c == "FACE_NOT_VISIBLE":
+        return f"얼굴이 화면에 안 보여요 ({v:.0f}초): 이 구간 시선·표정은 판단 보류"
+    return f"청중을 보며 손짓을 섞어 설명했어요 (손짓 {v}회)"
+
+
 def find_segments(audio_ev, motion_ev, duration, rubric):
     """10초 창마다 기준을 벗어난 것을 찾고, 이웃한 같은 문제는 하나로 묶는다.
 
     입력: audio_ev = analyze_audio의 사건, motion_ev = analyze_motion의 사건, duration = 길이(초), rubric = 기준표
-    출력: [{item(어느 항목), type(improve 고칠 점 / good 잘한 점 / hold 판단 보류), start, end(초), text}] 시간순
-    규칙(창 하나에서):
-      - 말이 빨라요: 창 속도 > 본인 평소(10초 창 중앙값) × fast_rel 1.25, 단 450(fast_abs_max)은 늘 넘으면 지적
+    출력: [{item(어느 항목), type(improve 고칠 점 / good 잘한 점 / hold 판단 보류), start, end(초), text,
+            code(종류, SEGMENT_TIPS의 키), value(그 구간에서 잰 값, 없으면 null), baseline(비교 기준, 없으면 null),
+            slide(null — pipeline.attach_slides가 채움), tip(고치는 방법 한 줄), (시선이면) direction}] 시간순
+    규칙(창 하나에서, 한 구간에 문제가 둘이면 지적도 둘):
+      - FAST_SPEECH 말이 빨라요: 창 속도 > 본인 평소(10초 창 중앙값) × fast_rel 1.25, 단 450(fast_abs_max)은 늘 넘으면 지적
         [실영상] 기준표 v0.5, ×1.15/1.20/1.25/1.30 비교 후 고름(결정기록 11: 잡음 3/3, 오탐 14).
-        창이 6개(1분) 미만이면 예전 절대값 fast_spm 380
-      - 말이 느려요: 창 속도 < slow_spm 200 — 근거 기록 없음
-      - 판단 보류: 창의 50% 이상 얼굴이 안 보임 → 시선을 탓하지 않음 (구현기록 27)
-      - 시선이 벗어나 있어요: 창의 gaze_away_ratio 0.5 이상 시선 벗어남 — 근거 기록 없음
-      - 머뭇거림: 문장 중간 긴 멈춤이 있거나 군말 2개 이상 — 2개는 근거 기록 없음
-      - 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음] 사람 채점으로 보정 필요
-      - 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences)
-      - 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작
-      - 잘한 점(손짓): 고칠 점이 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음
-    묶기: 같은 항목·같은 종류·같은 문구가 바로 이어지면 하나로 합치고 "(N초)"·"(손짓 N회)"는 더한다
-          (예전에는 첫 창 값만 남았다, 구현기록 27)
-    관련 기록: 구현기록 27, 28 / 결정기록 11
+        창이 6개(1분) 미만이면 예전 절대값 fast_spm 380. value = 속도, baseline = 평소 속도
+      - SLOW_SPEECH 말이 느려요: 창 속도 < slow_spm 200 — 근거 기록 없음. value = 속도, baseline = 평소 속도
+      - FACE_NOT_VISIBLE 판단 보류: 창의 50% 이상 얼굴이 안 보임 → 시선을 탓하지 않음 (구현기록 27). value = 안 보인 초
+      - GAZE_AWAY 시선: 창의 gaze_away_ratio 0.5 이상 시선 벗어남 — 근거 기록 없음. value = 벗어난 초, direction = down/up/side
+      - MID_PAUSE: 문장 중간 긴 멈춤. value = 가장 긴 멈춤(초)
+      - FILLER: 군말 2개 이상 — 2개는 근거 기록 없음. value = 개수
+        (예전에는 둘을 "머뭇거림" 하나로 섞어 냈다. 고치는 방법이 달라 나눔, 구현기록 35)
+      - TRAILING_DROP 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음]. value = 감소 dB
+      - QUIET_VOICE 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences). value = 평소보다 작은 dB
+      - FACE_TOUCH 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작. value = 횟수
+      - GOOD_GESTURE 잘한 점(손짓): 고칠 점·판단 보류가 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음. value = 손짓 수
+    묶기: 같은 code가 바로 이어지면 하나로. 초·횟수는 더하고, 속도는 빠르면 가장 빠른 값·느리면 가장 느린 값, 멈춤·dB는 가장 큰 값
+    칭찬: 같은 code의 잘한 점은 리포트당 GOOD_PER_CODE(2)개까지, 손짓이 많은 것부터
+    관련 기록: 구현기록 27, 28, 35 / 결정기록 11
     """
     seg = rubric["segments"]
     win = seg["window_sec"]
@@ -170,63 +228,95 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         fast_thr = min(base * seg["fast_rel"], seg.get("fast_abs_max", 1e9))
     else:
         base, fast_thr = None, seg["fast_spm"]
-    # ── 10초 창을 차례로 보며 규칙에 걸리는 것을 모은다: (항목, 종류, 시작, 끝, 문구)
+    baseline = round(base) if base else None
+
+    def add(code, a, b, value, baseline=None, **kw):
+        found.append({"code": code, "start": a, "end": b, "value": value, "baseline": baseline, **kw})
+
+    # ── 10초 창을 차례로 보며 규칙에 걸리는 것을 모은다
     t = 0.0
     while t < duration:
         a, b = t, min(t + win, duration)
         rw = rate.get(round(a))
         if rw and rw["spm"] > fast_thr:
-            note = f", 평소 {base:.0f}" if base else ""
-            found.append(("speech_rate", "improve", a, b, f"말이 빨라요 (약 {rw['spm']:.0f}음절/분{note})"))
+            add("FAST_SPEECH", a, b, round(rw["spm"]), baseline)
         elif rw and rw["spm"] < seg["slow_spm"]:
-            found.append(("speech_rate", "improve", a, b, f"말이 느려요 (약 {rw['spm']:.0f}음절/분)"))
-        away = sum(_overlap(a, b, x["start"], x["end"]) for x in motion_ev.get("gaze_away", []))
+            add("SLOW_SPEECH", a, b, round(rw["spm"]), baseline)
+        runs = [(x, _overlap(a, b, x["start"], x["end"])) for x in motion_ev.get("gaze_away", [])]
+        away = sum(o for _, o in runs)
         lost = sum(_overlap(a, b, x["start"], x["end"]) for x in motion_ev.get("unobserved", []))
         if lost / (b - a) >= 0.5:
-            found.append(("confidence", "hold", a, b, f"얼굴이 화면에 안 보여요 ({lost:.0f}초): 이 구간 시선·표정은 판단 보류"))
+            add("FACE_NOT_VISIBLE", a, b, round(lost, 1))
         elif away / (b - a) >= seg["gaze_away_ratio"]:
-            found.append(("confidence", "improve", a, b, f"시선이 청중에게서 벗어나 있어요 ({away:.0f}초)"))
+            main = max(runs, key=lambda r: r[1])[0]  # 이 창에서 가장 오래 벗어난 구간의 방향
+            add("GAZE_AWAY", a, b, round(away, 1), direction=main.get("dir"), _dir_sec=away)
         hes = [h for h in audio_ev.get("hesitations", []) if a <= h["start"] < b]
         fil = [f for f in audio_ev.get("fillers", []) if a <= f["t"] < b]
-        if hes or len(fil) >= 2:
-            bits = []
-            if hes:
-                bits.append(f"문장 중간에 {max(h['end'] - h['start'] for h in hes):.1f}초 멈춤")
-            if fil:
-                bits.append("군말 " + ", ".join(sorted({f['word'].strip(',. ') for f in fil})))
-            found.append(("confidence", "improve", a, b, "머뭇거림: " + " · ".join(bits)))
-        for d in audio_ev.get("trailing", []):
-            if a <= d["t"] < b and d["drop"] > 8:
-                found.append(("delivery", "improve", a, b, f"말끝이 작아져요 ({d['drop']:.0f}dB 감소)"))
-                break
-        for q in audio_ev.get("quiet", []):
-            if a <= q["start"] < b:
-                found.append(("delivery", "improve", a, b, f"목소리가 작아졌어요 (평소보다 {q['below']:.0f}dB 작음)"))
-                break
-        for x in motion_ev.get("face_touches", []):
-            if a <= x["start"] < b:
-                found.append(("confidence", "improve", a, b, "손으로 얼굴을 만졌어요"))
-                break
+        if hes:
+            add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1))
+        if len(fil) >= 2:
+            add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil}))
+        drops = [d["drop"] for d in audio_ev.get("trailing", []) if a <= d["t"] < b and d["drop"] > 8]
+        if drops:
+            add("TRAILING_DROP", a, b, round(max(drops), 1))
+        q = [x["below"] for x in audio_ev.get("quiet", []) if a <= x["start"] < b]
+        if q:
+            add("QUIET_VOICE", a, b, round(max(q), 1))
+        touch = [x for x in motion_ev.get("face_touches", []) if a <= x["start"] < b]
+        if touch:
+            add("FACE_TOUCH", a, b, len(touch))
         g = [x for x in motion_ev.get("gestures", []) if a <= x["t"] < b]
-        has_issue = any(f[2] == a and f[1] == "improve" for f in found)
+        # 고칠 점이나 판단 보류(얼굴 안 보임)가 있는 창에는 칭찬을 붙이지 않는다 (구현기록 34 의심 2번, 35에서 고침)
+        has_issue = any(f["start"] == a and SEGMENT_ITEM[f["code"]][1] in ("improve", "hold") for f in found)
         if not has_issue and len(g) >= 2 and (not rw or 270 <= rw["spm"] <= 360):
-            found.append(("tone_manner", "good", a, b, f"청중을 보며 손짓을 섞어 설명했어요 (손짓 {len(g)}회)"))
+            add("GOOD_GESTURE", a, b, len(g))
         t += win
 
-    # ── 이웃한 같은 지적을 하나로 묶는다
+    # ── 이웃한 같은 code를 하나로 묶는다
     merged = []
     for f in found:
-        last = next((m for m in reversed(merged) if m["item"] == f[0] and m["type"] == f[1]
-                     and m["text"].split(" (")[0] == f[4].split(" (")[0]), None)
-        if last and abs(last["end"] - f[2]) < 0.01:
-            last["end"] = f[3]
-            m0, m1 = re.search(r"\((\d+)초\)", last["text"]), re.search(r"\((\d+)초\)", f[4])
-            if m0 and m1:  # 이어 붙인 구간은 초를 더한다 (예전에는 첫 10초 창의 값만 남았다)
-                last["text"] = last["text"].replace(m0.group(0), f"({int(m0.group(1)) + int(m1.group(1))}초)")
-            if last["type"] == "good":
-                n0 = int(last["text"].rsplit(" ", 1)[1][:-2]) + int(f[4].rsplit(" ", 1)[1][:-2])
-                last["text"] = f"{last['text'].rsplit('(손짓', 1)[0]}(손짓 {n0}회)"
+        last = next((m for m in reversed(merged) if m["code"] == f["code"]), None)
+        if last and abs(last["end"] - f["start"]) < 0.01:
+            last["end"] = f["end"]
+            c = f["code"]
+            if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE"):
+                last["value"] = max(last["value"], f["value"])
+            elif c == "SLOW_SPEECH":
+                last["value"] = min(last["value"], f["value"])
+            else:  # 초·횟수는 더한다 (예전에는 첫 10초 창의 값만 남았다, 구현기록 27)
+                last["value"] = round(last["value"] + f["value"], 1)
+            if c == "FILLER":
+                last["_words"] = sorted(set(last["_words"]) | set(f["_words"]))
+            if c == "GAZE_AWAY" and f["_dir_sec"] > last["_dir_sec"]:  # 더 오래 본 쪽의 방향을 남긴다
+                last["direction"], last["_dir_sec"] = f["direction"], f["_dir_sec"]
         else:
-            merged.append({"item": f[0], "type": f[1], "start": f[2], "end": f[3], "text": f[4]})
-    merged.sort(key=lambda m: m["start"])
-    return merged
+            merged.append(f)
+    # ── 같은 칭찬은 GOOD_PER_CODE개까지 (손짓이 많은 것부터 남김)
+    goods = sorted((m for m in merged if SEGMENT_ITEM[m["code"]][1] == "good"), key=lambda m: -m["value"])
+    drop = {id(m) for m in goods[GOOD_PER_CODE:]}
+    out = []
+    for m in merged:
+        if id(m) in drop:
+            continue
+        item, typ = SEGMENT_ITEM[m["code"]]
+        row = {"item": item, "type": typ, "start": m["start"], "end": m["end"], "text": _segment_text(m),
+               "code": m["code"], "value": m["value"], "baseline": m["baseline"], "slide": None,
+               "tip": SEGMENT_TIPS[m["code"]]}
+        if m["code"] == "GAZE_AWAY":
+            row["direction"] = m.get("direction")
+        out.append(row)
+    out.sort(key=lambda m: m["start"])
+    return out
+
+
+def attach_slides(findings, slides):
+    """구간 지적마다 그 구간이 시작한 슬라이드 번호를 붙인다. 슬라이드 정보가 없으면 null 그대로.
+
+    입력: findings 구간 지적 목록(직접 바뀜), slides pipeline.slide_info 결과(None 가능, 말하지 않은 슬라이드는 start None)
+    """
+    spans = sorted((s for s in (slides or []) if s.get("start") is not None), key=lambda s: s["start"])
+    for f in findings:
+        f["slide"] = next((s["n"] for s in spans if s["start"] <= f["start"] < s["end"]), None) if spans else None
+        if f["slide"] is None and spans and f["start"] < spans[0]["start"]:
+            f["slide"] = spans[0]["n"]  # 첫 슬라이드 시작(예: 0.3초)보다 앞선 구간은 첫 슬라이드로 (영상 2의 0.0초 지적)
+    return findings

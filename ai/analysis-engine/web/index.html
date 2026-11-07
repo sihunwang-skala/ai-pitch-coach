@@ -29,14 +29,16 @@
 <script type="module">
 import { trendChart } from "./js/charts.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const ITEMS = [["speech_rate", "발화 속도", "var(--s1)"], ["delivery", "전달력", "var(--s2)"], ["confidence", "자신감", "var(--s3)"], ["tone_manner", "톤앤매너", "var(--s4)"], ["structure", "구성·메시지", "var(--s5)"]];
+const ITEMS = [["speech_rate", "발화 속도", "var(--s1)"], ["delivery", "전달력", "var(--s2)"], ["confidence", "시선·안정감", "var(--s3)"], ["tone_manner", "톤앤매너", "var(--s4)"], ["structure", "구성·메시지", "var(--s5)"]];
 
 async function load() {
   const all = await (await fetch("/api/reports")).json();
   const projects = Object.fromEntries((await (await fetch("/api/projects")).json()).map((p) => [p.id, p]));
   const run = all.filter((x) => x.running);
   document.getElementById("running").innerHTML = run.map((x) => `<div class="card" style="margin-top:14px">분석 중: <b>${esc(x.step)}</b> <span class="muted small">${x.id}</span></div>`).join("");
-  const done = all.filter((x) => !x.running);
+  const failed = all.filter((x) => x.status === "FAILED");
+  document.getElementById("running").innerHTML += failed.map((x) => `<div class="card" style="margin-top:14px">분석 실패: <b>${esc(x.title || "")}</b> — ${esc(x.error?.message || "")} <span class="muted small">${x.id}</span></div>`).join("");
+  const done = all.filter((x) => !x.running && x.status !== "FAILED");
   const groups = {};
   // 발표 건이 있으면 발표 건으로, 없으면 제목으로 묶는다 (검토 M7)
   done.forEach((x) => (groups[x.project_id ? `p:${x.project_id}` : `t:${x.title}`] ??= []).push(x));
