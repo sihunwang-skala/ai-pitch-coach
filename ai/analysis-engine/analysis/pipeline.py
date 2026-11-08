@@ -136,10 +136,13 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
     if est:
         info = {e["n"]: e for e in est}
         for o in out:
-            o["lines"], o["spoken"], o["estimated"] = info[o["n"]]["lines"], info[o["n"]]["spoken"], True
-        # 대사를 하나도 말하지 않은 슬라이드 = 빠뜨린 슬라이드 의심
+            # 2)에서 끼워 넣은 1번처럼 스크립트에 없는 슬라이드는 대사 수를 모른다(예전엔 KeyError, 구현기록 45)
+            e = info.get(o["n"], {})
+            o["lines"], o["spoken"], o["estimated"] = e.get("lines", 0), e.get("spoken", 0), True
+        # 대사를 하나도 말하지 않은 슬라이드 = 빠뜨린 슬라이드 의심 (이미 표에 있는 번호는 두 번 넣지 않음)
+        have = {o["n"] for o in out}
         for e in est:
-            if e["skipped"]:
+            if e["skipped"] and e["n"] not in have:
                 out.append({"n": e["n"], "title": titles[e["n"] - 1] if 0 < e["n"] <= len(titles) else "", "start": None,
                             "end": None, "dur": 0, "messages": [], "improve": 0, "lines": e["lines"], "spoken": 0,
                             "estimated": True, "skipped": True})
@@ -211,6 +214,8 @@ def note_followup(note, prev_report, sents):
         best = max(sents, key=lambda x: _similarity(b["text"], x["text"]), default=None)
         if best:
             pairs.append((b, best, _similarity(b["text"], best["text"])))
+    if not pairs:  # 이번 회차 문장이 없으면 맞댈 것이 없다(예전엔 0으로 나누기, 구현기록 45)
+        return {"note": note["text"], "status": "확인 불가", "reason": "이번 회차에 받아 적은 문장이 없음"}
     sim = sum(p[2] for p in pairs) / len(pairs)
     if sim >= 0.9:
         return {"note": note["text"], "status": "그대로", "t": pairs[0][1]["start"],
@@ -425,7 +430,9 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None)
         warnings.append("구성·메시지: 문장이 3개 미만이라 판단하지 않음")
         return None
     cached = cached or {}
-    checks = item["checks"]
+    checks = item.get("checks") or []
+    if not checks:  # 체크가 하나도 없으면 비율을 낼 수 없다(예전엔 0으로 나누기, 구현기록 45)
+        return None
     rule = {c["id"]: llm._marker_check(c, sents) for c in checks if c.get("method") == "rule"}
     ask = [c for c in checks if c.get("method") != "rule" and c["id"] not in cached]
     got = {}

@@ -114,6 +114,8 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
     실패하면: call_llm 예외가 그대로 올라간다(서버가 strategy_status를 실패로 둔다).
     """
     warn = warn if warn is not None else []
+    # 발표 건 JSON에 칸이 null로 저장돼 있으면 None이 들어온다(예전엔 competitor.strip()에서 오류, 구현기록 45)
+    company, competitor, proposal = company or "", competitor or "", proposal or ""
     if not (rfp or "").strip():
         raise ValueError("RFP 내용이 없습니다")
     # ── 1단계: 요구사항 (RFP가 길면 묶음마다 묻고 합친다)

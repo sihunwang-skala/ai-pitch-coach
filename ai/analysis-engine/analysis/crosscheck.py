@@ -129,7 +129,8 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
     같은 항목 찾기 규칙 (구현기록 5·7):
     - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
     - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
-    - 다르면 문서마다 가장 많이 겹친 문장 하나와 비교해 낸다. 겹치는 후보가 없으면 판정하지 않는다
+    - 다르면 문서마다 가장 많이 겹친 문장 하나의 같은 단위 숫자 중 말한 값과 가장 가까운 것과 비교해 낸다.
+      겹치는 후보가 없으면 판정하지 않는다
     - 낱말이 우연히 겹쳐 엉뚱한 문장과 짝지을 수 있어서, 화면에는 두 문장을 나란히 보여 준다
     """
     # ── 1) 문서 문장마다 숫자와 낱말을 미리 뽑아 둔다
@@ -152,16 +153,20 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
             if not cands or any(abs(dv - v) < 1e-6 for _, d in cands for dv, du, _ in d["nums"] if du == unit):
                 ok += bool(cands)
                 continue
-            # ── 3) 같은 값이 없으면 문서마다 가장 많이 겹친 문장의 (같은 단위) 첫 숫자와 비교해 남긴다
+            # ── 3) 같은 값이 없으면 문서마다 가장 많이 겹친 문장과 비교해 남긴다.
+            #     그 문장에 같은 단위 숫자가 여럿이면 말한 값과 가장 가까운 숫자와 비교한다
+            #     (예전엔 첫 숫자만 봐서 "1단계 3개월, 2단계 6개월"에 "2단계 5개월"을 3개월과 비교함, 구현기록 45).
+            #     가장 많이 겹친 문장이 여럿이면 그중 가장 가까운 숫자가 있는 문장을 고른다
             for src in ("제안서", "RFP"):
                 sc = [(o, d) for o, d in cands if d["source"] == src]
                 if not sc:
                     continue
                 best_o = max(o for o, _ in sc)
-                d = next(d for o, d in sc if o == best_o)
-                dv = [x for x in d["nums"] if x[1] == unit]
+                pick = min(((abs(x[0] - v), d, x) for o, d in sc if o == best_o for x in d["nums"] if x[1] == unit),
+                           key=lambda z: z[0])
+                _, d, near = pick
                 found.append({"t": s["start"], "said": frag, "said_value": v, "unit": unit, "sentence": s["text"],
-                              "source": src, "doc": d["text"], "doc_value": dv[0][0], "doc_frag": dv[0][2],
+                              "source": src, "doc": d["text"], "doc_value": near[0], "doc_frag": near[2],
                               "kind": "틀림" if src == "제안서" else "질문 나올 수 있음", "overlap": best_o})
     # 같은 문장·같은 숫자를 제안서와 RFP 둘 다에서 잡으면 제안서 쪽만 남긴다
     seen, uniq = set(), []

@@ -26,7 +26,13 @@ FILLER_PROMPT = "음, 어, 그러니까 발표를 시작하겠습니다."
 FILLERS = {"음", "어", "아", "에", "으", "흠", "음음", "어어"}
 SENT_END = re.compile(r"[.?!]$")
 # Whisper가 침묵·잡음에서 지어내는 대표 문장 (자막 데이터로 학습된 흔적)
-HALLUCINATION = re.compile(r"자막|시청해 주셔서|구독|좋아요|MBC|KBS|뉴스")
+# 예전에는 "좋아요·뉴스·구독·MBC·KBS"가 하나라도 든 문장을 모두 버려서, 실제 발표의
+# "좋아요", "뉴스 기사에 따르면"도 지워졌다(구현기록 34의 1번 → 45). 그래서 둘로 나눈다:
+#   HALLUCINATION: 자막 흔적이 분명한 문구 → 늘 버림
+#   HALLUCINATION_WEAK: 실제 발표에도 나오는 낱말 → 말소리 확신이 낮은 문장일 때만 버림(is_hallucination)
+HALLUCINATION = re.compile(r"시청해\s?주셔서|구독(과|하고|\s)*좋아요|좋아요(와|랑|\s)*구독|자막\s?(제공|by|협찬)|"
+                           r"(MBC|KBS|SBS|YTN)\s?뉴스|다음 영상에서")
+HALLUCINATION_WEAK = re.compile(r"자막|구독|좋아요|MBC|KBS|뉴스")
 # 분석 작업과 실시간 자막(/api/live/transcribe)이 같은 Whisper 모델을 동시에 쓰지 않게 한다
 STT_LOCK = threading.Lock()
 
@@ -123,8 +129,8 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
     출력: [{start, end(초), word, prob(인식 확신도 0~1)}]
     안전장치:
       - Silero VAD로 말소리 없는 구간을 뺀다: 침묵에서 문장을 지어내는 것 방지
-      - 자막 학습 흔적 문장("시청해 주셔서…" 등, HALLUCINATION)과
-        "말소리 아닐 확률 > 0.6 이면서 평균 확신도 < -1.0"인 문장은 버린다
+      - 지어낸 문장은 버린다(is_hallucination): 자막 흔적 문구는 늘, "좋아요·뉴스" 같은 낱말만 든 문장은
+        말소리 확신이 낮을 때만, 그 밖에는 "말소리 아닐 확률 > 0.6 이면서 평균 확신도 < -1.0"
       - 군말 문장을 앞에 깔아(FILLER_PROMPT) Whisper가 "음·어"를 덜 지우게 한다(tools/compare_stt.py에서 효과 확인)
     기준값: VAD 침묵 1.5초(min_silence_duration_ms 1500)·앞뒤 여유 0.3초, 버리는 기준 0.6·-1.0 — 근거 기록 없음(설계값)
     모델 선택 근거: docs/모델비교.md(4개 직접 비교, large-v3-turbo 글자 오류 0.9%), 결정기록 2
@@ -138,7 +144,7 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []
     for s in segs:
-        if HALLUCINATION.search(s.text) or (s.no_speech_prob > 0.6 and s.avg_logprob < -1.0):
+        if is_hallucination(s.text, s.no_speech_prob, s.avg_logprob):
             continue
         for w in s.words or []:
             text = w.word.strip()
@@ -146,6 +152,22 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
                 words.append({"start": round(offset + w.start, 2), "end": round(offset + w.end, 2),
                               "word": text, "prob": round(w.probability, 3)})
     return words
+
+
+def is_hallucination(text, no_speech_prob, avg_logprob):
+    """Whisper가 지어낸 문장으로 보고 버릴지.
+
+    - 자막 흔적이 분명한 문구("시청해 주셔서", "구독과 좋아요", "MBC 뉴스" 등)는 늘 버린다
+    - "좋아요·뉴스·구독·자막·MBC·KBS"만 든 문장은 실제 발표일 수 있어, 말소리 아닐 확률 > 0.3 이거나
+      평균 확신도 < -0.8 일 때만 버린다(지어낸 문장은 대개 침묵·잡음 위라 둘 중 하나가 나쁘다)
+    - 그 밖에는 말소리 아닐 확률 > 0.6 이면서 평균 확신도 < -1.0 이면 버린다(예전과 같음)
+    기준값 0.3·-0.8은 근거 기록 없음(설계값, 구현기록 45). 실제 발표에서 확인 필요
+    """
+    if HALLUCINATION.search(text):
+        return True
+    if HALLUCINATION_WEAK.search(text) and (no_speech_prob > 0.3 or avg_logprob < -0.8):
+        return True
+    return no_speech_prob > 0.6 and avg_logprob < -1.0
 
 
 def syllables(text):

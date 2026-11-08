@@ -572,6 +572,11 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     응답이 없으면 그 체크는 "응답 없음"으로 불통과.
     """
     votes = votes or VOTES
+    if not sentences or not checks:  # 전사문이 비거나 체크가 없으면 판정할 수 없다(예전엔 IndexError·0으로 나누기, 구현기록 45)
+        return {"checks": [{"id": c["id"], "label": c["label"], "pass": False, "quote": "", "t": None,
+                            "reason": "", "rejected": "전사문 없음", "votes": [], "unstable": False,
+                            "method": c.get("method", "llm")} for c in checks],
+                "rate": 0.0 if checks else None, "model": LLM_MODEL}
     rule_res = {c["id"]: _marker_check(c, sentences) for c in checks if c.get("method") == "rule"}
     llm_checks = [c for c in checks if c.get("method") != "rule"]
     first, last = sentences[0]["start"], sentences[-1]["end"]
