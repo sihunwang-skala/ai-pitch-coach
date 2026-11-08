@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>감지 따로 돌리기 시험</title>
-<style>body{font:14px/1.5 -apple-system,sans-serif;margin:20px;background:#fff;color:#1d2330} video{position:fixed;left:-9999px;width:320px;opacity:0} pre{background:#f4f6fa;padding:10px}</style>
+<style>body{font:14px/1.5 -apple-system,sans-serif;margin:20px;background:#fff;color:#1d2330} video{width:120px;height:68px;background:#000} pre{background:#f4f6fa;padding:10px}</style>
 </head>
 <body>
 <h2>감지 따로 돌리기 시험 (개발용)</h2>
@@ -18,7 +18,8 @@ const sid = q.get("sid"), lim = parseFloat(q.get("sec") || "0");
 const out = document.getElementById("out"), video = document.getElementById("v");
 const log = (s) => { out.textContent += "\n" + s; };
 out.textContent = `세션 ${sid}`;
-video.src = `/api/media/${sid}`;
+// 실제 업로드 화면처럼 파일 전체를 받아 내 컴퓨터 안에서 재생한다(서버 주소로 재생하면 위치 옮기기가 멈췄음, 구현기록 43)
+video.src = URL.createObjectURL(await (await fetch(`/api/media/${sid}`)).blob());
 await new Promise((r, j) => { video.onloadeddata = r; video.onerror = () => j(Error("영상을 못 읽음")); });
 const dur = lim ? Math.min(lim, video.duration) : video.duration;
 // 영상 위치 옮기기(seek). 브라우저가 "옮겼다" 신호를 안 보내고 멈추는 일이 있어(11/8 시험 중 영상 2의 18.6초, 영상 9의 8.7초),
