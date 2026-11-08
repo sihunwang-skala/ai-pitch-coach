@@ -23,7 +23,7 @@
 </header>
 <main>
   <h1>질의응답 연습</h1>
-  <p class="muted small">평가위원이 질문을 소리 내어 읽으면, 마이크로 대답하세요. 대답을 받아써서 정확성·논리성·설득력(LLM, 문서 근거 확인)과 대응 태도(답을 시작하기까지 걸린 시간·군말·긴 멈춤, 잰 값)를 봅니다.
+  <p class="muted small">브리핑 업무 지도 4-7 제안 발표 준비의 질의응답 대비 연습입니다(4-7-3 예상 질문 작성 → 4-7-6 제안발표·Demo 수행). RFP가 필요합니다. 평가위원이 질문을 소리 내어 읽으면, 마이크로 대답하세요. 대답을 받아써서 정확성·논리성·설득력(LLM, 문서 근거 확인)과 대응 태도(답을 시작하기까지 걸린 시간·군말·긴 멈춤, 잰 값)를 봅니다.
   대답에 빈틈이 있으면 그 빈틈을 짚는 꼬리 질문이 이어집니다(질문당 최대 2번). 녹음은 이 컴퓨터의 로컬 서버에만 저장됩니다.</p>
   <div class="card" id="setup">
     <div class="row"><label class="small"><b>발표 건</b> <select id="project"><option value="">고르세요</option></select></label>
@@ -66,7 +66,8 @@ async function showProject() {
   const bt = personas.bid_types[p.bid_type || "모름"];
   const ids = [...new Set([...bt.personas, ...Object.entries(personas.personas).filter(([, v]) => v.always).map(([k]) => k)])];
   $("panel").innerHTML = `평가위원 (${esc(bt.label)}, <a href="project.html?id=${id}">발표 건에서 바꾸기</a>): ${ids.map((k) => `<span class="pill info">${esc(personas.personas[k].name)}</span>`).join(" ")}
-    <div style="margin-top:4px">${p.strategy ? "발표 전략의 위험한 곳을 질문 재료로 씁니다." : "발표 전략이 없어 RFP·제안서만으로 질문을 만듭니다."} 최근 리허설에서 빠뜨린 메시지와 RFP와 다르게 말한 숫자도 재료가 됩니다.</div>`;
+    <div style="margin-top:4px">${p.strategy ? "발표 전략의 위험한 곳과, 평가위원마다 맞는 종류의 RFP 요구사항(기술·운영·보안·제약 등)을 질문 재료로 씁니다." : "발표 전략이 없어 RFP·제안서·발표 자료만으로 질문을 만듭니다."} 최근 리허설에서 빠뜨린 메시지와 RFP와 다르게 말한 숫자도 재료가 됩니다.</div>
+    ${(p.rfp_text || "").trim() ? "" : `<div class="small" style="margin-top:6px"><span class="pill warn">RFP 없음</span> 질의응답 연습에는 RFP가 필수입니다. 없으면 "RFP에는 A인데 왜 A'를 제안했나" 같은 RFP 기반 질문이 빠지고 발표 자료·스크립트로만 묻습니다. <a href="project.html?id=${id}">발표 건에서 RFP 넣기</a></div>`}`;
   const past = await (await fetch(`/api/qa?project_id=${id}`)).json();
   $("past").innerHTML = past.length ? "지난 연습: " + past.map((x) => `<a href="?id=${x.id}">${x.created.slice(5, 16).replace("T", " ")}</a>${x.overall ? ` (${Object.values(x.overall).join("/")})` : ""}`).join(" · ") : "";
 }
@@ -162,7 +163,9 @@ function showResult(s) {
     : '<div class="card muted">대답한 질문이 없습니다.</div>'}
     <h2>주고받은 내용</h2><div class="card">${s.turns.map(turnView).join("") || '<span class="muted">없음</span>'}</div>
     ${s.warnings?.length ? `<div class="card small muted" style="margin-top:10px">${s.warnings.map(esc).join("<br>")}</div>` : ""}
-    <div class="row" style="margin-top:12px"><a class="btn" href="qa.html?project=${s.project_id}">다시 연습</a><a class="btn" href="project.html?id=${s.project_id}">발표 건</a></div>`;
+    <div class="row" style="margin-top:12px"><a class="btn" href="qa.html?project=${s.project_id}">다시 연습</a><a class="btn" href="project.html?id=${s.project_id}">발표 건</a>
+      <a class="btn" href="/api/qa/${s.id}/written" title="브리핑 업무 지도 4-8-1 질의 응답(서면 등)">서면 답변서 초안 내려받기 (.md)</a></div>
+    <div class="small muted" style="margin-top:6px">서면 답변서 초안: 발표 뒤 평가위원이 서면으로 보내는 추가 질의(4-8-1 질의 응답)에 쓰도록, 질문·근거·말로 한 답·빈틈·더 나은 대답 방향을 묶고 답변 칸을 비워 둡니다. 답변은 사람이 문서를 확인하며 씁니다.</div>`;
 }
 
 $("go").onclick = async () => {
@@ -176,6 +179,7 @@ $("go").onclick = async () => {
   $("st").textContent = "";
   $("setup").hidden = true;
   $("live").hidden = false;
+  if (S.rfp_missing) $("feedback").insertAdjacentHTML("beforebegin", `<div class="card small" style="margin-top:10px;border-color:var(--warn)">⚠ RFP가 없어 RFP 기반 질문이 빠졌습니다. 발표 자료·스크립트로만 묻습니다.</div>`);
   qi = S.questions[0].i; depth = 0;
   ask(S.questions[0].q);
 };

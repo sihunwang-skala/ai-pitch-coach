@@ -13,7 +13,13 @@ ProGenie는 예상 질문과 답변 초안까지 만든다. 우리는 그 질문
 범위 (11/6, 결정기록 13): 꼬리 질문(질의응답)은 다른 팀원 담당이다. 이 파일은 그 전에 만든 시제품이고,
 엔진이 넘기는 질문 재료(빠뜨린 메시지, 문서와 다르게 말한 숫자, 전략의 위험한 곳)를 쓰는 방법의 예로 남겨 둔다.
 
+브리핑 업무 지도와의 대응 (결정기록 15): "4-7 제안 발표 준비"의 "4-7-3 예상 질문 작성"에서 한 걸음 더 나가
+"4-7-6 제안발표·Demo 수행"의 질의응답을 대비한다. 연습한 질문과 답은 written_answers로 묶어
+"4-8 평가 대응"의 "4-8-1 질의 응답(서면 등)" 답변서 초안으로 이어 쓴다.
+RFP는 꼬리 질문에서 필수다("RFP엔 A인데 왜 A'?" 질문의 근거). 없으면 막지 않고 경고한 뒤 발표 자료·스크립트로만 묻는다.
+
 함수 순서: panel(평가위원) → make_questions(질문) → [발표자 대답] → evaluate(대답 평가 + 꼬리 질문) → summarize(결과)
+          → written_answers(서면 답변서 초안)
 """
 import json
 import re
@@ -25,8 +31,11 @@ from .retrieve import pick
 
 ROOT = Path(__file__).resolve().parent.parent
 STANCES = ["우호", "중립", "공격"]  # 질문 성향. 공격적 질문을 절반 가까이 넣게 한다(Q_SYSTEM)
-SOURCES = ["RFP", "제안서", "회사 정보", "전략", "발표"]  # 질문 근거로 댈 수 있는 문서. verify_basis가 이 순서로 찾는다
+SOURCES = ["RFP", "제안서", "회사 정보", "발표 자료", "전략", "발표"]  # 질문 근거로 댈 수 있는 문서. verify_basis가 이 순서로 찾는다
 MAX_DEPTH = 2  # 질문 하나에 꼬리 질문 최대 2번 (근거 기록 없음, 설계값)
+NO_RFP_WARN = ("RFP가 없어 'RFP에는 A인데 왜 A'를 제안했나' 같은 RFP 기반 질문은 빠집니다. "
+               "꼬리 질문 연습에는 RFP를 넣으세요 (결정기록 15)")
+PER_PERSONA_REQS = 3  # 평가위원마다 붙이는 요구사항 수 (프롬프트 길이 때문에, 설계값)
 
 
 def load_personas():
@@ -56,9 +65,20 @@ def panel(bid_type, domain=None):
 
 
 def _docs(project):
-    """발표 건에서 근거 문서 세 가지를 꺼낸다: {"RFP", "제안서", "회사 정보": 글}"""
+    """발표 건에서 근거 문서 네 가지를 꺼낸다: {"RFP", "제안서", "회사 정보", "발표 자료"(슬라이드 글자 + 스크립트): 글}"""
+    deck = "\n\n".join(x for x in (project.get("slides_text", ""), project.get("script_text", "")) if x.strip())
     return {"RFP": project.get("rfp_text", ""), "제안서": project.get("proposal_text", ""),
-            "회사 정보": project.get("company_text", "")}
+            "회사 정보": project.get("company_text", ""), "발표 자료": deck}
+
+
+def persona_reqs(people, st, k=PER_PERSONA_REQS):
+    """평가위원마다 주로 따질 요구사항을 고른다 ("4-2 RFP 분석"의 종류 → personas.json req_kinds).
+
+    입력: 평가위원 목록, 발표 전략(requirements에 kind가 있어야 함), 위원당 개수
+    출력: {평가위원 id: [요구사항 문장, ...]} — 배점 큰 순(전략이 이미 배점 순으로 번호를 매김). 맞는 종류가 없으면 빈 목록
+    """
+    reqs = (st or {}).get("requirements", [])
+    return {p["id"]: [r["text"] for r in reqs if r.get("kind") in p.get("req_kinds", [])][:k] for p in people}
 
 
 def _strategy_text(st):
@@ -94,9 +114,9 @@ Q_SCHEMA = {"type": "object", "properties": {"questions": {"type": "array", "ite
     "persona": {"type": "string"}, "stance": {"type": "string", "enum": STANCES}, "q": {"type": "string"},
     "basis_source": {"type": "string", "enum": SOURCES}, "basis_quote": {"type": "string"}},
     "required": ["persona", "stance", "q", "basis_source", "basis_quote"]}}}, "required": ["questions"]}
-Q_SYSTEM = """너는 사업 제안 발표의 평가위원단이다. 평가위원 목록, RFP, 제안서 요약, 우리 회사 정보, 발표 전략(위험한 곳 포함), 질문 재료를 받는다.
+Q_SYSTEM = """너는 사업 제안 발표의 평가위원단이다. 평가위원 목록(위원마다 주로 따질 요구사항이 붙어 있을 수 있음), RFP, 제안서 요약, 우리 회사 정보, 발표 자료, 발표 전략(위험한 곳 포함), 질문 재료를 받는다.
 실제 평가장에서 나올 질문을 만든다.
-- persona: 질문하는 평가위원 id (목록에 있는 것만). 평가위원마다 1개 이상, 각자의 관점과 말투로 묻는다.
+- persona: 질문하는 평가위원 id (목록에 있는 것만). 평가위원마다 1개 이상, 각자의 관점과 말투로 묻는다. "주로 따질 요구사항"이 있으면 그 요구사항을 우선해 묻는다.
 - stance: 우호 / 중립 / 공격. 공격적 질문을 절반 가까이 넣는다. 공격적 질문은 "RFP에는 A를 하라고 했는데 왜 A'를 제안했나?"처럼 요구와 다른 곳, 근거가 없는 곳을 바로 짚는다.
 - q: 질문 한두 문장. 평가위원이 소리 내어 읽을 문장이다.
 - basis_source와 basis_quote: 질문의 근거가 된 문서와 그 구절. 구절은 고치지 말고 그대로 복사한다(10~60자).
@@ -121,6 +141,9 @@ def make_questions(project, last_report=None, n=6, warn=None):
     people, bt = panel(project.get("bid_type", "모름"), project.get("domain"))
     st = project.get("strategy") or {}
     docs = _docs(project)
+    no_rfp = not docs["RFP"].strip()
+    if no_rfp:
+        warn.append(NO_RFP_WARN)
     # ── 1) 질문 재료 모으기(전략의 위험한 곳, 지난 회차에서 빠뜨린 메시지, 다르게 말한 숫자)
     materials = [f"위험한 곳: {r['text']} — {r.get('why', '')}" for r in st.get("risks", [])]
     if last_report:
@@ -129,7 +152,10 @@ def make_questions(project, last_report=None, n=6, warn=None):
                 materials.append(f"지난 리허설에서 빠뜨린 메시지: {c['text']}")
         for m in (last_report.get("crosscheck") or {}).get("mismatches", []):
             materials.append(f"발표에서 {m['said']}라고 말했지만 {m['source']}에는 \"{m['doc']}\"")
-    who = "\n".join(f"- {p['id']}: {p['name']} ({p['perspective']}) — {p['style']}" for p in people)
+    focus = persona_reqs(people, st)
+    who = "\n".join(f"- {p['id']}: {p['name']} ({p['perspective']}) — {p['style']}"
+                    + (f"\n  주로 따질 요구사항: " + " / ".join(focus[p["id"]]) if focus.get(p["id"]) else "")
+                    for p in people)
     # 긴 문서는 위험한 곳·요구사항·질문 재료와 낱말이 겹치는 문단만 고른다 (앞부분만 자르면 뒤쪽 내용으로는 질문을 못 만든다)
     queries = materials + [r["text"] for r in st.get("requirements", [])] + [m["text"] for m in st.get("messages", [])]
     room = llm.budget(3000, Q_SYSTEM) - 600
@@ -141,8 +167,11 @@ def make_questions(project, last_report=None, n=6, warn=None):
         if cut:
             picked[name or "전략"] = True
         return out
-    user = (f"평가위원 ({bt['label']}):\n{who}\n\n질문 {n}개를 만든다.\n\nRFP:\n{clip(docs['RFP'], each, 'RFP')}\n\n"
+    user = (f"평가위원 ({bt['label']}):\n{who}\n\n질문 {n}개를 만든다."
+            + ("\nRFP가 없다. RFP를 근거로 대지 말고 발표 자료·회사 정보·전략으로 묻는다." if no_rfp else "")
+            + f"\n\nRFP:\n{clip(docs['RFP'], each, 'RFP') or '(없음)'}\n\n"
             f"제안서:\n{clip(docs['제안서'], each // 2, '제안서') or '(없음)'}\n\n우리 회사 정보:\n{clip(docs['회사 정보'], each // 2, '회사 정보') or '(없음)'}\n\n"
+            f"발표 자료(슬라이드·스크립트):\n{clip(docs['발표 자료'], each if no_rfp else each // 2, '발표 자료') or '(없음)'}\n\n"
             f"발표 전략:\n{clip(_strategy_text(st), each) or '(없음)'}\n\n질문 재료:\n" + ("\n".join(f"- {m}" for m in materials) or "(없음)"))
     if picked:
         warn.append(f"질문 만들기: {', '.join(picked)}가 길어 관련 문단만 골라 넣음 (낱말 겹침 기준)")
@@ -163,7 +192,7 @@ def make_questions(project, last_report=None, n=6, warn=None):
                    "stance": q.get("stance") if q.get("stance") in STANCES else "중립", "q": q["q"],
                    "basis_source": src, "basis_quote": quote, "basis_ok": ok})
     return {"panel": people, "bid": bt, "questions": qs[: n + 2], "materials": materials, "warnings": warn,
-            "model": llm.LLM_MODEL}
+            "rfp_missing": no_rfp, "focus": focus, "model": llm.LLM_MODEL}
 
 
 # ── 답변 평가 ──────────────────────────────────────────────
@@ -171,13 +200,13 @@ E_SCHEMA = {"type": "object", "properties": {
     "accuracy": {"type": "integer", "enum": [1, 2, 3, 4, 5]}, "accuracy_reason": {"type": "string"},
     "logic": {"type": "integer", "enum": [1, 2, 3, 4, 5]}, "logic_reason": {"type": "string"},
     "persuasion": {"type": "integer", "enum": [1, 2, 3, 4, 5]}, "persuasion_reason": {"type": "string"},
-    "doc_source": {"type": "string", "enum": ["RFP", "제안서", "회사 정보", "없음"]}, "doc_quote": {"type": "string"},
+    "doc_source": {"type": "string", "enum": ["RFP", "제안서", "회사 정보", "발표 자료", "없음"]}, "doc_quote": {"type": "string"},
     "contradicts": {"type": "boolean"},
     "gap": {"type": "string"}, "gap_quote": {"type": "string"},
     "followup": {"type": "string"}, "better": {"type": "string"}},
     "required": ["accuracy", "accuracy_reason", "logic", "logic_reason", "persuasion", "persuasion_reason",
                  "doc_source", "doc_quote", "contradicts", "gap", "gap_quote", "followup", "better"]}
-E_SYSTEM = """너는 사업 제안 평가위원이다. 질문, 발표자의 대답(음성 인식 결과), 근거 문서(RFP·제안서·회사 정보)를 받는다.
+E_SYSTEM = """너는 사업 제안 평가위원이다. 질문, 발표자의 대답(음성 인식 결과), 근거 문서(RFP·제안서·회사 정보·발표 자료)를 받는다.
 대답을 평가한다.
 - accuracy(정확성 1~5): 문서와 맞는 사실을 말했나. 문서와 다르게 말하면 낮게. doc_source·doc_quote에 판단 근거가 된 문서 구절을 그대로 복사한다(10~60자). 문서와 어긋나면 contradicts=true.
 - logic(논리성 1~5): 질문에 바로 답했나, 주장과 근거가 이어지나.
@@ -244,13 +273,13 @@ def evaluate(question, words, project, depth, history=None, warn=None, audio=Non
     # ── 1) 질문·대답과 관련 있는 문서 문단만 골라 AI에 한 번 묻기
     docs = _docs(project)
     room = llm.budget(1500, E_SYSTEM) - llm.est_tokens(answer) - 400
-    each = max(room // 3, 200)
+    each = max(room // 4, 200)
     clip = lambda t: pick(t, [question["q"], answer], each)[0]  # 질문·대답과 관련 있는 문단만
     prev = "\n".join(f"Q: {h['q']}\nA: {h['answer']}" for h in history or [])
     user = (f"질문 ({question['persona_name']}, {question['stance']}): {question['q']}\n"
             + (f"\n앞선 주고받기:\n{prev}\n" if prev else "")
             + f"\n발표자의 대답:\n{answer}\n\nRFP:\n{clip(docs['RFP'])}\n\n제안서 요약:\n{clip(docs['제안서']) or '(없음)'}\n\n"
-            f"회사 정보:\n{clip(docs['회사 정보']) or '(없음)'}")
+            f"회사 정보:\n{clip(docs['회사 정보']) or '(없음)'}\n\n발표 자료:\n{clip(docs['발표 자료']) or '(없음)'}")
     out = llm.call_llm(E_SYSTEM, user, E_SCHEMA, temperature=0.2, out_tokens=1500, warn=warn)
     # ── 2) AI 답의 근거 구절 확인
     src = out.get("doc_source")
@@ -306,3 +335,46 @@ def summarize(session):
     overall = {k: round(sum(r[k] for r in rows) / len(rows), 1) for k in keys} if rows else {}
     weakest = sorted(rows, key=lambda r: r["total"])[:2]
     return {"rows": rows, "overall": overall, "weakest": weakest}
+
+
+def written_answers(session):
+    """연습한 질문과 답을 "4-8-1 질의 응답(서면 등)"용 답변서 초안(마크다운)으로 묶는다. LLM을 부르지 않는다.
+
+    입력: 질의응답 세션 {title, created, bid, questions, turns, summary, warnings}
+    출력: 마크다운 글. 질문마다 [질문(평가위원·성향·근거)] → [말로 한 답(받아쓰기)] → [꼬리 질문과 답] →
+          [보완할 점(빈틈, 더 나은 대답 방향)] → [답변 작성 칸]. 답하지 않은 질문도 칸을 남긴다.
+    왜: 발표가 끝나면 평가위원이 서면으로 추가 질의를 보내기도 한다(4-8-1). 말로 연습한 답과 빈틈을 그대로 옮겨
+        답변서를 쓰는 출발점으로 쓴다. 답변 문장 자체는 사람이 쓴다(문서 근거 없는 답을 AI가 지어내지 않게).
+    """
+    lines = [f"# {session.get('title', '')} 서면 질의 답변서 초안",
+             "",
+             f"- 연습 일시: {session.get('created', '').replace('T', ' ')}",
+             f"- 평가위원 구성: {(session.get('bid') or {}).get('label', '')}",
+             "- 쓰는 곳: 브리핑 업무 지도 \"4-8 평가 대응\"의 \"4-8-1 질의 응답(서면 등)\"",
+             "- 주의: \"말로 한 답\"은 음성 인식 결과라 오타가 있을 수 있다. \"답변\" 칸은 사람이 문서 근거를 확인하며 쓴다.",
+             ""]
+    if session.get("rfp_missing"):
+        lines += [f"> ⚠ {NO_RFP_WARN}", ""]
+    turns = session.get("turns", [])
+    for k, q in enumerate(session.get("questions", []), 1):
+        lines += [f"## 질문 {k}. {q['q']}", "",
+                  f"- 평가위원: {q.get('persona_name', '')} ({q.get('perspective', '')}) · 성향: {q.get('stance', '')}",
+                  f"- 질문 근거: {q.get('basis_source', '')} \"{q.get('basis_quote', '')}\""
+                  + ("" if q.get("basis_ok") else " (문서에서 확인 안 됨)"), ""]
+        mine = sorted((t for t in turns if t["qi"] == q["i"] and t.get("eval")), key=lambda t: t["depth"])
+        if not mine:
+            lines += ["(연습에서 답하지 않음)", "", "**답변:**", "", ""]
+            continue
+        for t in mine:
+            e = t["eval"]
+            head = "말로 한 답" if t["depth"] == 0 else f"꼬리 질문 {t['depth']}: {t['q']}\n\n  말로 한 답"
+            lines += [f"- {head}: {e.get('answer') or '(못 알아들음)'}",
+                      f"  - 점수: 정확성 {e['accuracy']} · 논리성 {e['logic']} · 설득력 {e['persuasion']} · 대응 태도 {e['attitude']['score']}"]
+            if e.get("doc") and e["doc"].get("contradicts"):
+                lines.append(f"  - ⚠ 문서와 어긋남: {e['doc']['source']} \"{e['doc']['quote']}\"")
+            if e.get("gap"):
+                lines.append(f"  - 빈틈: {e['gap']}")
+            if e.get("better"):
+                lines.append(f"  - 더 나은 대답 방향: {e['better']}")
+        lines += ["", "**답변:**", "", ""]
+    return "\n".join(lines)

@@ -802,6 +802,16 @@ def qa_media(qid: str, name: str):
     return FileResponse(f)
 
 
+@app.get("/api/qa/{qid}/written")
+def qa_written(qid: str):
+    """연습한 질문·답을 "4-8-1 질의 응답(서면 등)" 답변서 초안(마크다운 파일)으로 내려준다 (결정기록 15)."""
+    from urllib.parse import quote
+    s = json.loads(_qa_path(qid).read_text())
+    name = quote(f"서면답변서_{qid}.md")
+    return PlainTextResponse(qa.written_answers(s), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
+
+
 @app.delete("/api/qa/{qid}")
 def qa_delete(qid: str):
     shutil.rmtree(_qa_path(qid).parent)

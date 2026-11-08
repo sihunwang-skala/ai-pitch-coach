@@ -88,7 +88,7 @@ function render() {
     ${cur.slide_titles ? `<ol class="small" style="margin:6px 0 0 18px">${cur.slide_titles.split("\n").map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
   </div>
   ${field("script_text", "발표 스크립트 (필수)", "[슬라이드 N] 줄로 슬라이드를 나눠 주세요 → 슬라이드별 시간·말하지 않은 슬라이드를 추정합니다", 8)}
-  ${field("rfp_text", "RFP (제안요청서, 선택)", "있으면 RFP와 다르게 말한 숫자·용어를 봅니다")}
+  ${field("rfp_text", "RFP (제안요청서) · 리허설은 선택, 질의응답 연습은 필수", "리허설: RFP와 다르게 말한 숫자·용어를 봅니다. 질의응답 연습: \"RFP에는 A인데 왜 A'?\" 같은 질문의 근거가 됩니다. 발표 전략도 RFP로 만듭니다")}
   ${field("company_text", "우리 회사 정보 (선택)", "강점, 개발 실적(숫자 포함), 협력 업체", 6)}
   ${field("competitor_text", "경쟁사 정보 (선택)", "공개 정보 수준. 없으면 비워 두세요", 4)}
   ${field("proposal_text", "제안서 (선택, 요약 또는 전체)", "발표에서 말한 숫자를 제안서와 맞대 봅니다. 수백 쪽이어도 됩니다: 질문·전략에는 관련 문단만 골라 씁니다", 6)}
@@ -108,7 +108,7 @@ function render() {
   <div class="card">
     <div id="msgs"></div>
     <div class="row" style="margin-top:10px"><button id="autoMsg" class="primary">발표 자료·스크립트에서 자동 추출</button><button id="addMsg">메시지 추가</button>
-      ${st?.messages?.length ? `<button id="fromSt">전략의 메시지로 바꾸기 (${st.messages.length}개)</button>` : ""}
+      ${st?.messages?.length ? `<button id="fromSt" title="4-4-4 메시지 전략">전략의 메시지로 바꾸기 (${st.messages.length}개)</button>` : ""}
       <button id="saveMsg" class="primary">메시지 저장</button></div>
   </div>
   ${st ? strategyView(st) : ""}`;
@@ -183,7 +183,7 @@ async function save() {
 
 function strategyView(st) {
   const req = (n) => st.requirements.find((r) => r.n === n);
-  return `<h2>발표 전략 <span class="muted small">${esc(st.model)} · RFP 원문 인용이 확인된 요구사항만 · 근거 인용은 "회사 정보에 그 구절이 있음"까지만 확인합니다 (관련 있는지는 사람이 보세요)</span></h2>
+  return `<h2>발표 전략 <span class="muted small">브리핑 업무 지도 4-2 RFP 분석 · 4-4 제안 전략 수립 · ${esc(st.model)} · RFP 원문 인용이 확인된 요구사항만 · 근거 인용은 "회사 정보에 그 구절이 있음"까지만 확인합니다 (관련 있는지는 사람이 보세요)</span></h2>
   <div class="st stack">
     ${st.warnings?.length ? `<div class="card" style="border-color:var(--warn)">${st.warnings.map((w) => `<div class="small">⚠ ${esc(w)}</div>`).join("")}</div>` : ""}
     ${st.evaluation ? `<div class="card"><b>평가 방법 (RFP에서 읽음)</b> <span class="muted small">— 메시지는 배점이 큰 항목을 우선합니다</span>
@@ -194,14 +194,17 @@ function strategyView(st) {
       <div class="small muted" style="margin-top:4px">RFP: “${esc(st.evaluation.quote)}”</div>
       ${/조달청/.test(st.evaluation.evaluators || "") && cur.bid_type !== "조달청" ? '<div class="small" style="margin-top:6px"><span class="pill warn">확인</span> RFP에는 조달청 평가위원이라고 적혀 있습니다. 위의 입찰 방식을 "조달청"으로 바꾸면 질의응답 평가위원 구성이 맞춰집니다.</div>' : ""}</div>`
       : '<div class="card small muted">RFP에서 평가 방법(낙찰자 결정 방법, 기술·가격 배점, 평가위원)을 찾지 못했습니다. RFP의 "평가 방법" 부분도 붙여 넣으면 전략이 배점에 맞춰집니다.</div>'}
-    <div class="card"><b>요구사항과 충족 방법</b> <span class="muted small">배점 큰 순서</span>
-      <table style="margin-top:6px"><tr><th>#</th><th>요구사항</th><th>배점</th><th>충족 방법</th><th>근거 (회사 정보)</th></tr>
-      ${st.requirements.map((r) => { const p = st.plans.find((x) => x.req === r.n); return `<tr><td>${r.n}</td><td>${esc(r.text)}</td><td class="num">${r.points || "–"}</td>
+    <div class="card"><b>고객 가치</b> <span class="muted small">4-4-1 고객 가치 정의 · 발주처가 이 사업으로 얻고 싶은 것</span>
+      ${(st.customer_value || []).map((c) => `<div style="margin-top:6px">· ${esc(c.text)}${c.req ? ` <span class="muted small">(요구사항 ${c.req})</span>` : ""}</div>`).join("") || '<div class="muted small">없음 (예전에 만든 전략이면 다시 만들면 채워집니다)</div>'}</div>
+    <div class="card"><b>요구사항과 충족 방법</b> <span class="muted small">4-2 RFP 분석 · 배점 큰 순서 · 종류는 질의응답에서 평가위원별 질문 재료가 됩니다</span>
+      <table style="margin-top:6px"><tr><th>#</th><th>요구사항</th><th>종류</th><th>배점</th><th>충족 방법</th><th>근거 (회사 정보)</th></tr>
+      ${st.requirements.map((r) => { const p = st.plans.find((x) => x.req === r.n); return `<tr><td>${r.n}</td><td>${esc(r.text)}</td><td style="white-space:nowrap">${r.kind ? `<span class="pill info">${esc(r.kind)}</span>` : "–"}</td><td class="num">${r.points || "–"}</td>
         <td>${esc(p?.how || "")}</td><td>${p ? (p.evidence_ok ? `“${esc(p.evidence)}”` : `<span class="pill bad">근거 없음</span> <span class="muted">${esc(p.evidence)}</span>`) : '<span class="pill warn">계획 없음</span>'}</td></tr>`; }).join("")}</table></div>
     <div class="grid g2">
-      <div class="card"><b>경쟁사 대비 차별점</b>${(st.differentiators || []).map((d) => `<div style="margin-top:6px">· ${esc(d.text)} <div class="small muted">vs ${esc(d.vs)}</div></div>`).join("") || '<div class="muted small">경쟁사 정보 없음</div>'}</div>
-      <div class="card"><b>요구사항을 넘는 추가 제안</b>${(st.extras || []).map((e) => `<div style="margin-top:6px">· ${esc(e.text)}${e.req ? ` <span class="muted small">(요구사항 ${e.req})</span>` : ""}</div>`).join("") || '<div class="muted small">없음</div>'}</div>
+      <div class="card"><b>경쟁사 대비 차별점</b> <span class="muted small">4-4-2 차별화 전략</span>${(st.differentiators || []).map((d) => `<div style="margin-top:6px">· ${esc(d.text)} <div class="small muted">vs ${esc(d.vs)}</div></div>`).join("") || '<div class="muted small">경쟁사 정보 없음</div>'}</div>
+      <div class="card"><b>경쟁 대응</b> <span class="muted small">4-4-3 경쟁 대응 전략 · 경쟁사가 강한 곳을 어떻게 넘을지</span>${(st.competitive || []).map((c) => `<div style="margin-top:6px">· ${esc(c.response)} <div class="small muted">경쟁사 강점: ${esc(c.rival_strength)}</div></div>`).join("") || '<div class="muted small">경쟁사 정보 없음</div>'}</div>
     </div>
+    <div class="card"><b>요구사항을 넘는 추가 제안</b>${(st.extras || []).map((e) => `<div style="margin-top:6px">· ${esc(e.text)}${e.req ? ` <span class="muted small">(요구사항 ${e.req})</span>` : ""}</div>`).join("") || '<div class="muted small">없음</div>'}</div>
     <div class="card"><b>위험한 곳</b> <span class="muted small">평가위원이 따질 곳. 질의응답 연습과 리포트의 예상 질문 재료가 됩니다</span>
       ${(st.risks || []).map((r) => `<div style="margin-top:6px"><span class="pill bad">${r.req ? "요구사항 " + r.req : "전체"}</span> ${esc(r.text)} <div class="small muted">${esc(r.why)}${r.req && req(r.req) ? ` · RFP: “${esc(req(r.req).quote)}”` : ""}</div></div>`).join("") || '<div class="muted small">없음</div>'}</div>
     <div class="grid g2">
