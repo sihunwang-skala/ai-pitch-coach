@@ -17,6 +17,7 @@
 흐름: load_slides(파일) → [{n, text}] → extract(슬라이드, 스크립트) → {messages, dropped}
       서버 POST /api/projects/{id}/messages/auto 가 extract를 부르고 발표 건에 M1, M2…로 저장한다.
 """
+import html
 import re
 import zipfile
 from pathlib import Path
@@ -60,21 +61,81 @@ def support(text, slide_text):
     return sum(1 for x in stems if x and x in hay) / len(stems)
 
 
-def pptx_slides(path):
-    """pptx를 풀어 슬라이드별 글자를 꺼낸다 (python-pptx 없이 XML에서 a:t).
+def _paragraphs(xml):
+    """XML 조각에서 문단(<a:p>)마다 글자 조각(<a:t>)을 이어 붙인다. &amp; 같은 XML 글자는 풀어서("R&amp;D" → "R&D")."""
+    paras = ["".join(re.findall(r"<a:t>(.*?)</a:t>", p, re.S)) for p in re.findall(r"<a:p>.*?</a:p>", xml, re.S)]
+    return [html.unescape(x).strip() for x in paras if x.strip()]
 
-    입력: pptx 파일 경로 / 출력: [{n: 슬라이드 번호(1부터), text: 문단마다 줄바꿈한 글자}]
-    pptx는 zip 파일이고 슬라이드마다 ppt/slides/slideN.xml이 있다. 문단(<a:p>) 안의 글자 조각(<a:t>)을 이어 붙인다.
+
+def _rels(z, path):
+    """part의 관계 파일(_rels/…rels)을 {rId: 대상 경로}로. 대상은 zip 안 전체 경로로 바꾼다."""
+    d, f = path.rsplit("/", 1)
+    rp = f"{d}/_rels/{f}.rels"
+    if rp not in z.namelist():
+        return {}
+    out = {}
+    for rel in re.findall(r"<Relationship [^>]*/?>", z.read(rp).decode("utf8")):
+        rid, tgt = re.search(r'Id="([^"]+)"', rel), re.search(r'Target="([^"]+)"', rel)
+        if rid and tgt:
+            parts = (d + "/" + tgt.group(1)).split("/")
+            norm = []
+            for x in parts:  # "ppt/slides/../notesSlides/notesSlide1.xml" → "ppt/notesSlides/notesSlide1.xml"
+                if x == "..":
+                    norm.pop()
+                elif x:
+                    norm.append(x)
+            out[rid.group(1)] = "/".join(norm)
+    return out
+
+
+def pptx_slides(path):
+    """pptx를 풀어 슬라이드별 글자와 발표자 노트를 꺼낸다 (python-pptx 없이 XML에서 a:t).
+
+    입력: pptx 파일 경로
+    출력: [{n: 발표 순서 번호(1부터), text: 슬라이드 글자, notes: 노트 글자(없으면 ""), hidden: 숨긴 슬라이드면 True}]
+    - 순서: ppt/presentation.xml의 슬라이드 목록(sldIdLst) 순서. 파일 이름(slide3.xml) 순서는 슬라이드를 옮기면
+      발표 순서와 달라진다 (구현기록 34의 의심 6번, 38에서 고침). 목록을 못 읽으면 파일 이름 순서
+    - 숨긴 슬라이드: 슬라이드 XML 맨 앞 <p:sld … show="0"> 이면 hidden. n은 숨긴 것도 세는 PowerPoint 번호
+    - 노트: 슬라이드 관계 파일이 가리키는 notesSlide의 본문(placeholder type="body")만. 슬라이드 그림·번호 칸은 뺀다
     """
     z = zipfile.ZipFile(path)
-    names = sorted((n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)),
-                   key=lambda n: int(re.findall(r"\d+", n)[0]))
+    names = set(z.namelist())
+    order = []
+    if "ppt/presentation.xml" in names:
+        rel = _rels(z, "ppt/presentation.xml")
+        ids = re.findall(r"<p:sldId [^>]*r:id=\"([^\"]+)\"", z.read("ppt/presentation.xml").decode("utf8"))
+        order = [rel[r] for r in ids if rel.get(r) in names]
+    if not order:
+        order = sorted((n for n in names if re.match(r"ppt/slides/slide\d+\.xml$", n)),
+                       key=lambda n: int(re.findall(r"\d+", n)[0]))
     out = []
-    for i, n in enumerate(names, 1):
-        x = z.read(n).decode("utf8")
-        paras = ["".join(re.findall(r"<a:t>(.*?)</a:t>", p, re.S)).strip() for p in re.findall(r"<a:p>.*?</a:p>", x, re.S)]
-        out.append({"n": i, "text": "\n".join(p for p in paras if p)})
+    for i, part in enumerate(order, 1):
+        x = z.read(part).decode("utf8")
+        head = re.search(r"<p:sld\b[^>]*>", x)
+        notes = ""
+        for tgt in _rels(z, part).values():
+            if "/notesSlides/" in tgt and tgt in names:
+                nx = z.read(tgt).decode("utf8")
+                body = [sp for sp in re.findall(r"<p:sp>.*?</p:sp>", nx, re.S) if re.search(r'<p:ph [^>]*type="body"', sp)]
+                notes = "\n".join(p for sp in body for p in _paragraphs(sp))
+        out.append({"n": i, "text": "\n".join(_paragraphs(x)), "notes": notes,
+                    "hidden": bool(head and re.search(r'\bshow="(0|false)"', head.group(0)))})
     return out
+
+
+# 노트의 시간 표시("[약 35초]", "[1분]")는 대본 태그로 읽히면 안 된다(줄 앞 [태그]는 동작 태그, script.parse_script)
+TIME_CUE = re.compile(r"\[\s*(약\s*)?\d+(\.\d+)?\s*(초|분)[^\]]*\]\s*")
+
+
+def notes_script(slides):
+    """발표자 노트를 대본 모양("[슬라이드 N]\n대사")으로 만든다. 노트가 하나도 없으면 "".
+
+    입력: pptx_slides 결과(숨긴 슬라이드는 빼고 넘긴다) / 출력: 발표 건 script_text에 그대로 넣을 글
+    시간 표시는 지우고 동작 태그([손 들기] 등)는 남긴다. 노트가 빈 슬라이드는 구분 줄만 남겨 번호가 어긋나지 않게 한다.
+    """
+    if not any(s.get("notes") for s in slides):
+        return ""
+    return "\n\n".join(f"[슬라이드 {s['n']}]\n" + TIME_CUE.sub("", s.get("notes", "")).strip() for s in slides).strip()
 
 
 def pdf_slides(path):
@@ -87,9 +148,16 @@ def pdf_slides(path):
 
 
 def load_slides(path):
-    """발표 자료 파일을 읽는다: 확장자가 .pptx면 pptx_slides, 아니면 pdf_slides. 출력 [{n, text}]"""
+    """발표 자료 파일을 읽는다: 확장자가 .pptx면 pptx_slides, 아니면 pdf_slides.
+
+    출력 [{n, text, (pptx면) notes}]. 숨긴 슬라이드는 발표에서 보이지 않으므로 빼고, 남은 슬라이드를 1부터 다시 번호 매긴다
+    (대본 [슬라이드 N]·리포트 슬라이드 표가 보이는 순서와 맞게). PDF는 숨김 개념이 없어 그대로.
+    """
     p = Path(path)
-    return pptx_slides(p) if p.suffix.lower() == ".pptx" else pdf_slides(p)
+    if p.suffix.lower() != ".pptx":
+        return pdf_slides(p)
+    shown = [s for s in pptx_slides(p) if not s["hidden"]]
+    return [{**s, "n": i} for i, s in enumerate(shown, 1)]
 
 
 def parse_slides_text(text):

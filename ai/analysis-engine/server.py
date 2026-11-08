@@ -563,8 +563,13 @@ def update_project(pid: str, body: dict = Body(...)):
 
 
 @app.post("/api/projects/{pid}/slides")
-def upload_slides(pid: str, file: UploadFile = File(...)):
-    """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13)."""
+def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False):
+    """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
+
+    pptx에 발표자 노트가 있으면 "[슬라이드 N]" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면
+    그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
+    출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept}
+    """
     pr = get_project(pid)
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
     if suffix not in (".pptx", ".pdf"):
@@ -574,10 +579,18 @@ def upload_slides(pid: str, file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, tmp)
         tmp.flush()
         slides = M.load_slides(tmp.name)
+        hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
     pr["slide_titles"] = "\n".join(M.slide_titles(slides))
+    # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
+    notes = M.notes_script(slides)
+    kept = bool(notes) and bool((pr.get("script_text") or "").strip()) and not replace_script
+    if notes and not kept:
+        pr["script_text"] = notes
     save_project(pr)
-    return {"slides": len(slides), "titles": pr["slide_titles"].splitlines()}
+    return {"slides": len(slides), "titles": pr["slide_titles"].splitlines(), "hidden": hidden,
+            "notes_slides": sum(1 for x in slides if x.get("notes")),
+            "script_from_notes": bool(notes) and not kept, "script_kept": kept}
 
 
 @app.post("/api/projects/{pid}/messages/auto")
