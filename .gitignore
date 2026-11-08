@@ -163,3 +163,42 @@ CLAUDE.md
 CLAUDE.local.md
 .mcp.json
 .mcp.local.json
+
+# Rehearsal recordings and audio (may contain personal data)
+# For a small test fixture, add it explicitly with `git add -f`.
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.avi
+*.m4a
+*.mp3
+*.wav
+
+# Additional model weights, caches and serialized data
+*.bin
+*.h5
+*.tflite
+*.task
+*.ckpt
+*.pkl
+*.npz
+
+# Archives (data bundles, exported results)
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+
+# Other AI assistant / browser automation local files
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+.continue/
+.gemini/
+GEMINI.md
+.github/copilot-instructions.md
+.playwright-mcp/
