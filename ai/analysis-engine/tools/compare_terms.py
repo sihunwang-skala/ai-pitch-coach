@@ -7,7 +7,8 @@
   - 대본과의 글자 일치율(difflib, 띄어쓰기·문장부호 뺀 글자 비교. 발표자가 대본과 다르게 말한 부분도 섞임 — 전후 비교용)
   - 군말 수(힌트가 길어져 군말이 더 지워지는지), 단어 수
 새로 받아 적은 단어는 data/sessions/<id>/stt_terms_words.json에 저장(다시 분석할 때 받아 적기를 또 하지 않게).
-사용: python tools/compare_terms.py <세션ID> ...
+사용: python tools/compare_terms.py [--hotwords] <세션ID> ...
+  --hotwords: 힌트를 initial_prompt 대신 hotwords(30초 창마다 다시 넣음)로. 단어는 stt_hot_words.json
 """
 import difflib
 import json
@@ -34,16 +35,19 @@ def text_of(words):
 
 
 def main():
-    for sid in sys.argv[1:]:
+    hot = "--hotwords" in sys.argv
+    for sid in [x for x in sys.argv[1:] if not x.startswith("--")]:
         d = DATA / sid
         r = json.loads((d / "report.json").read_text())
         project = json.loads((ROOT / "data" / "projects" / f"{r['project_id']}.json").read_text())
         prompt = A.stt_prompt(project)
-        out = d / "stt_terms_words.json"
+        out = d / ("stt_hot_words.json" if hot else "stt_terms_words.json")
         if out.exists():
             new = json.loads(out.read_text())
         else:
-            new = A.transcribe(A.load_audio(next(d.glob("media.*"))), prompt=prompt)
+            media = A.load_audio(next(d.glob("media.*")))
+            # hotwords: 처음 힌트는 예전처럼 군말 문장만, 용어+군말 문장은 창마다
+            new = A.transcribe(media, hotwords=prompt) if hot else A.transcribe(media, prompt=prompt)
             out.write_text(json.dumps(new, ensure_ascii=False))
         old = r["words"]
         script = re.sub(r"\[슬라이드 \d+\]", " ", project.get("script_text", ""))

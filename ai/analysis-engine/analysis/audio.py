@@ -98,11 +98,13 @@ def stt_prompt(project, limit=PROMPT_TERMS_CHARS):
     return (f"주요 용어: {', '.join(picked)}. " if picked else "") + FILLER_PROMPT
 
 
-def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None):
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None):
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
           prompt = 받아 적기 힌트(stt_prompt로 만든 것, 없으면 군말 문장만)
+          hotwords = 30초 창마다 다시 넣는 힌트(faster-whisper hotwords). prompt(initial_prompt)는 처음에 한 번만 들어가
+                     1분쯤 뒤엔 밀려나므로 용어는 이쪽으로 넣어야 한다 (구현기록 36)
     출력: [{start, end(초), word, prob(인식 확신도 0~1)}]
     안전장치:
       - Silero VAD로 말소리 없는 구간을 뺀다: 침묵에서 문장을 지어내는 것 방지
@@ -116,7 +118,7 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None)
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
         segs, _ = _model(model_name).transcribe(
-            audio, language="ko", word_timestamps=True, initial_prompt=prompt or FILLER_PROMPT,
+            audio, language="ko", word_timestamps=True, initial_prompt=prompt or FILLER_PROMPT, hotwords=hotwords,
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []
