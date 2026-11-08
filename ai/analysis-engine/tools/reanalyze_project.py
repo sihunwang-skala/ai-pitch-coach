@@ -16,7 +16,8 @@ from analysis.pipeline import analyze  # noqa: E402
 
 DATA = ROOT / "data" / "sessions"
 PROJECTS = ROOT / "data" / "projects"
-BACKUP = ROOT / "docs" / "실영상테스트_1105" / "발표건붙이기전_리포트"
+# 다시 분석하기 전 리포트를 남기는 곳. 이름·전사문이 있어 docs가 아니라 data/(git 밖)에 둔다 (진행기록 89)
+BACKUP = ROOT / "data" / "이전_리포트" / "재분석_직전"
 
 
 def previous(sid, pid, created):
