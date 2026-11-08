@@ -48,10 +48,61 @@ def _model(name):
     return WhisperModel(name, device="cpu", compute_type="int8")
 
 
-def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0):
+# 받아 적기 힌트에 넣을 용어를 고를 때, 조사·어미로 끝나는 낱말은 뺀다(명사 묶음만 남기려고)
+_ENDING = re.compile(r"(니다|습니다|합니다|입니다|하고|에서|으로|로|를|을|는|은|이|가|의|와|과|도|에|며|고|면|게|지|요|다|서|까|만|께|한|할|해|된|되는|하는|있는|없는)$")
+# 용어 힌트를 쓸지. 실영상 9개 비교에서 용어 맞힘 189 → 187/333으로 효과가 없어 기본은 끔 (구현기록 36). STT_TERMS=1로 켬
+STT_TERMS = os.environ.get("STT_TERMS") == "1"
+PROMPT_TERMS_CHARS = 150  # 용어 부분 글자 수 한도. Whisper 힌트는 약 220토큰까지만 쓰고 앞부분부터 버려서 — 근거 기록 없음(설계값)
+
+
+def stt_prompt(project, limit=PROMPT_TERMS_CHARS):
+    """받아 적기 힌트(initial prompt): 발표 건의 용어 + 군말 문장.
+
+    왜: 전문 용어를 소리대로 받아 적는다("MLOps" → "ML옵소", 실영상테스트 7절 8번, 팀 요청 4절 2번).
+        Whisper는 힌트에 있는 낱말을 그대로 쓸 확률이 올라간다.
+    입력: project 발표 건(없으면 군말 문장만) / 출력: 힌트 문장
+    고르는 순서(겹치면 한 번만, 글자 수 limit까지):
+      1. 발표 건 용어 칸(terms, 쉼표로) + 발표 전략의 용어
+      2. 자료·스크립트의 영어 낱말(2번 이상, 많이 나온 순, 두 글자면 대문자만, 이미 고른 용어 안의 낱말은 뺌) — 예: N2SF, SOC
+      3. 자료·스크립트의 한글 두 낱말 묶음(둘 다 조사·어미 없이 2글자 이상, 2번 이상) — 예: 통합 포탈, 자율보안 프레임워크
+    군말 문장(FILLER_PROMPT)은 맨 뒤: 힌트가 길면 Whisper가 앞부분부터 버리므로, 군말 효과가 먼저 사라지지 않게
+    """
+    if not project:
+        return FILLER_PROMPT
+    from collections import Counter
+    picked, seen = [], set()
+
+    def take(t):
+        k = re.sub(r"\s+", "", t).lower()
+        if k and k not in seen and sum(len(x) + 2 for x in picked) + len(t) <= limit:
+            seen.add(k)
+            picked.append(t)
+
+    for t in [x.strip() for x in (project.get("terms") or "").split(",")] + list((project.get("strategy") or {}).get("terms", [])):
+        if t:
+            take(t)
+    txt = re.sub(r"\[슬라이드 \d+\]", " ", (project.get("slides_text") or "") + "\n" + (project.get("script_text") or ""))
+    lat = Counter(m for m in re.findall(r"[A-Za-z][A-Za-z0-9+]*[A-Za-z0-9]", txt))
+    inside = lambda t: any(re.search(rf"(?<![A-Za-z]){re.escape(t)}(?![A-Za-z])", x, re.I) for x in picked)
+    for t, n in lat.most_common():
+        # 이미 고른 용어 안에 있는 낱말("AI 오픈 플랫폼"의 AI)과 두 글자 소문자 낱말("To-Do"의 To)은 뺀다
+        if n >= 2 and not inside(t) and (len(t) >= 3 or t.isupper()):
+            take(t)
+    toks = re.findall(r"[가-힣A-Za-z0-9]+", txt)
+    pairs = Counter(f"{a} {b}" for a, b in zip(toks, toks[1:])
+                    if re.fullmatch(r"[가-힣]{2,}", a) and re.fullmatch(r"[가-힣]{2,}", b)
+                    and not _ENDING.search(a) and not _ENDING.search(b))
+    for t, n in pairs.most_common():
+        if n >= 2:
+            take(t)
+    return (f"주요 용어: {', '.join(picked)}. " if picked else "") + FILLER_PROMPT
+
+
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None):
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
+          prompt = 받아 적기 힌트(stt_prompt로 만든 것, 없으면 군말 문장만)
     출력: [{start, end(초), word, prob(인식 확신도 0~1)}]
     안전장치:
       - Silero VAD로 말소리 없는 구간을 뺀다: 침묵에서 문장을 지어내는 것 방지
@@ -65,7 +116,7 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0):
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
         segs, _ = _model(model_name).transcribe(
-            audio, language="ko", word_timestamps=True, initial_prompt=FILLER_PROMPT,
+            audio, language="ko", word_timestamps=True, initial_prompt=prompt or FILLER_PROMPT,
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []

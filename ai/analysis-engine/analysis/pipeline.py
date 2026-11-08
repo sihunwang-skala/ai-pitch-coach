@@ -274,7 +274,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     srt = words is not None and not reuse_words
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
-        words = A.transcribe(wav)
+        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
     timing["stt"] = round(time.time() - t0, 1)
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
@@ -368,6 +368,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "duration": round(dur, 1), "rubric_version": rubric["version"], "context": context,
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}",
+                   "stt_prompt": None if (srt or reuse_words) else (A.stt_prompt(project) if A.STT_TERMS else A.FILLER_PROMPT),
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),
                    "llm_provider": llm.PROVIDER, "llm_votes": llm.VOTES},
