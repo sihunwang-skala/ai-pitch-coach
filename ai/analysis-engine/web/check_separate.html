@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>감지 따로 돌리기 시험</title>
+<style>body{font:14px/1.5 -apple-system,sans-serif;margin:20px;background:#fff;color:#1d2330} video{position:fixed;left:-9999px;width:320px;opacity:0} pre{background:#f4f6fa;padding:10px}</style>
+</head>
+<body>
+<h2>감지 따로 돌리기 시험 (개발용)</h2>
+<p>같은 영상을 ① 모델 3개 한꺼번에 ② 얼굴 → 자세 → 손을 따로 돌려 0.1초마다 결과를 비교한다. 영상은 화면에 보이지 않는다(숫자만 비교). 구현기록 43.<br>
+사용: <code>check_separate.html?sid=세션ID&amp;sec=60</code> (sec = 앞에서 몇 초까지, 없으면 전체)</p>
+<pre id="out">준비 중…</pre>
+<video id="v" muted playsinline preload="auto"></video>
+<script type="module">
+import { MotionDetector } from "./js/detect.js";
+const q = new URLSearchParams(location.search);
+const sid = q.get("sid"), lim = parseFloat(q.get("sec") || "0");
+const out = document.getElementById("out"), video = document.getElementById("v");
+const log = (s) => { out.textContent += "\n" + s; };
+out.textContent = `세션 ${sid}`;
+video.src = `/api/media/${sid}`;
+await new Promise((r, j) => { video.onloadeddata = r; video.onerror = () => j(Error("영상을 못 읽음")); });
+const dur = lim ? Math.min(lim, video.duration) : video.duration;
+// 영상 위치 옮기기(seek). 브라우저가 "옮겼다" 신호를 안 보내고 멈추는 일이 있어(11/8 시험 중 영상 2의 18.6초, 영상 9의 8.7초),
+// 2초 안에 신호가 없으면 아주 조금(1ms) 옮겨 다시 시도하고, 3번째부터는 영상을 다시 불러온 뒤 옮긴다.
+// 6번 실패하면 그 장면은 건너뛴다(false) — 구현기록 43
+const seekTo = (video, t) => new Promise((resolve) => {
+  let tries = 0, timer;
+  const done = (ok) => { clearTimeout(timer); video.removeEventListener("seeked", onSeeked); resolve(ok); };
+  const onSeeked = () => done(true);
+  const go = async () => {
+    if (tries++ >= 6) return done(false);
+    if (tries >= 3) { // 재생기가 막힌 것으로 보고 같은 영상을 다시 불러온다
+      const src = video.currentSrc || video.src;
+      video.removeEventListener("seeked", onSeeked);
+      video.removeAttribute("src"); video.load(); video.src = src;
+      await new Promise((r) => { video.addEventListener("loadeddata", r, { once: true }); setTimeout(r, 5000); });
+      video.addEventListener("seeked", onSeeked);
+    }
+    timer = setTimeout(go, 2000);
+    video.currentTime = t + (tries > 1 ? 0.001 * tries : 0);
+  };
+  video.addEventListener("seeked", onSeeked);
+  go();
+});
+const seek = (t) => seekTo(video, t);
+const heap = () => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null);
+
+async function scan(only) {
+  const det = new MotionDetector();
+  await det.init(() => {}, { hands: true, only });
+  const t0 = performance.now(), m = new Map(); let maxMs = 0, sumMs = 0, n = 0, peak = heap(), skipped = 0;
+  for (let i = 0; i * 0.1 < dur; i++) {
+    const t = Math.round(i * 10) / 100;
+    if (!(await seek(t))) { skipped++; continue; }
+    const f = await det.detect(video, t);
+    if (!f) continue;
+    const { _landmarks, ...plain } = f;
+    m.set(t, plain); maxMs = Math.max(maxMs, det.ms); sumMs += det.ms; n++;
+    if (i % 50 === 0) peak = Math.max(peak ?? 0, heap() ?? 0);
+  }
+  det.close();
+  return { m, sec: (performance.now() - t0) / 1000, avgMs: sumMs / Math.max(n, 1), maxMs, peak, models: det.models, skipped };
+}
+
+try {
+  const together = await scan(null);
+  log(`① 한꺼번에: ${together.m.size}장, ${together.sec.toFixed(1)}초, 장면당 평균 ${together.avgMs.toFixed(1)}ms · 최대 ${together.maxMs}ms, JS 메모리 최대 ${together.peak}MB, 위치 옮기기 실패 ${together.skipped} (${together.models.join(", ")})`);
+  const parts = {};
+  for (const k of ["face", "pose", "hand"]) {
+    parts[k] = await scan(k);
+    log(`② ${k}만: ${parts[k].m.size}장, ${parts[k].sec.toFixed(1)}초, 장면당 평균 ${parts[k].avgMs.toFixed(1)}ms · 최대 ${parts[k].maxMs}ms, JS 메모리 최대 ${parts[k].peak}MB, 위치 옮기기 실패 ${parts[k].skipped}`);
+  }
+  // 합치고 비교
+  let same = 0, diff = 0, missing = 0; const keyDiff = {}; const examples = [];
+  for (const [t, a] of together.m) {
+    const b = { ...(parts.face.m.get(t) || {}), ...(parts.pose.m.get(t) || {}), ...(parts.hand.m.get(t) || {}) };
+    if (!parts.face.m.has(t) || !parts.pose.m.has(t) || !parts.hand.m.has(t)) { missing++; continue; }
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    let ok = true;
+    for (const k of keys) {
+      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
+        ok = false; keyDiff[k] = (keyDiff[k] || 0) + 1;
+        if (examples.length < 6) examples.push(`t=${t} ${k}: ${JSON.stringify(a[k])} vs ${JSON.stringify(b[k])}`);
+      }
+    }
+    ok ? same++ : diff++;
+  }
+  const sepSec = parts.face.sec + parts.pose.sec + parts.hand.sec;
+  log(`\n비교: 같음 ${same}장, 다름 ${diff}장, 한쪽에만 ${missing}장`);
+  log(`다른 칸: ${JSON.stringify(keyDiff)}`);
+  if (examples.length) log("예:\n  " + examples.join("\n  "));
+  log(`시간: 한꺼번에 ${together.sec.toFixed(1)}초 / 따로 합계 ${sepSec.toFixed(1)}초 (영상 ${dur.toFixed(1)}초)`);
+  window.__result = { same, diff, missing, keyDiff, examples, together: { sec: together.sec, avgMs: together.avgMs, maxMs: together.maxMs, peak: together.peak },
+    parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, { sec: v.sec, avgMs: v.avgMs, maxMs: v.maxMs, peak: v.peak }])), dur };
+  log("끝");
+} catch (e) { log("오류: " + e.message); window.__result = { error: e.message }; }
+</script>
+</body>
+</html>

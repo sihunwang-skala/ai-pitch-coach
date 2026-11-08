@@ -346,6 +346,32 @@ function lockInputs() {
 
 // 영상 파일 빠른 분석 (검토 M4): 재생하지 않고 0.1초 간격으로 장면을 옮겨 가며 감지만 한다.
 // 1배속으로 재생하면 1시간 영상은 1시간을 기다려야 해서 바꿨다. 음성 분석은 서버가 파일에서 한다.
+// 모델을 따로 돌린다(교수님 의견, 결정기록 12, 구현기록 43): 얼굴 → 자세 → (손) 순서로 영상을 모델마다 한 번씩 훑고,
+// 한 번에 모델 하나만 메모리에 둔다. 결과는 같은 0.1초 시각 t로 합친다(분석 코드는 t로 엮으므로 그대로).
+// 예전 방식(장면마다 모델 3개를 한꺼번에)은 주소 끝에 ?together=1
+// 영상 위치 옮기기(seek). 브라우저가 "옮겼다" 신호를 안 보내고 멈추는 일이 있어(11/8 시험 중 영상 2의 18.6초, 영상 9의 8.7초),
+// 2초 안에 신호가 없으면 아주 조금(1ms) 옮겨 다시 시도하고, 3번째부터는 영상을 다시 불러온 뒤 옮긴다.
+// 6번 실패하면 그 장면은 건너뛴다(false) — 구현기록 43
+const seekTo = (video, t) => new Promise((resolve) => {
+  let tries = 0, timer;
+  const done = (ok) => { clearTimeout(timer); video.removeEventListener("seeked", onSeeked); resolve(ok); };
+  const onSeeked = () => done(true);
+  const go = async () => {
+    if (tries++ >= 6) return done(false);
+    if (tries >= 3) { // 재생기가 막힌 것으로 보고 같은 영상을 다시 불러온다
+      const src = video.currentSrc || video.src;
+      video.removeEventListener("seeked", onSeeked);
+      video.removeAttribute("src"); video.load(); video.src = src;
+      await new Promise((r) => { video.addEventListener("loadeddata", r, { once: true }); setTimeout(r, 5000); });
+      video.addEventListener("seeked", onSeeked);
+    }
+    timer = setTimeout(go, 2000);
+    video.currentTime = t + (tries > 1 ? 0.001 * tries : 0);
+  };
+  video.addEventListener("seeked", onSeeked);
+  go();
+});
+const TOGETHER = new URLSearchParams(location.search).get("together") === "1";
 async function analyzeFile() {
   running = true;
   lockInputs();
@@ -359,30 +385,50 @@ async function analyzeFile() {
   if (video.readyState < 1) await new Promise((r) => (video.onloadedmetadata = r));
   const dur = video.duration;
   if (!isFinite(dur) || dur <= 0) { $("status").textContent = "영상 길이를 읽지 못했습니다 (다른 형식으로 바꿔 보세요)"; return; }
-  const frames = [], t0 = performance.now();
   let cancel = false;
   stop = () => { cancel = true; };
-  const seek = (t) => new Promise((r) => { video.addEventListener("seeked", r, { once: true }); video.currentTime = t; });
-  for (let i = 0; i * 0.1 < dur; i++) {
-    if (cancel) { running = false; $("status").textContent = "그만뒀습니다"; return location.reload(); }
-    const t = Math.round(i * 10) / 100;
-    await seek(t);
-    const f = await detector.detect(video, t);
-    if (!f) continue;
-    const { _landmarks, ...plain } = f;
-    frames.push(plain);
-    if (i % 10 === 0) {
-      draw(f, true);
-      const el = (performance.now() - t0) / 1000;
-      $("elapsed").textContent = fmtT(t);
-      $("fps").textContent = `${Math.round((t / dur) * 100)}% · 재생 속도의 ${(t / Math.max(el, 0.01)).toFixed(1)}배`;
-      $("rec").hidden = false;
-      $("rec").textContent = `영상 감지 ${Math.round((t / dur) * 100)}%`;
+  const hands = $("optHands").checked;
+  const passes = TOGETHER ? [null] : ["face", "pose", ...(hands ? ["hand"] : [])];
+  const NAME = { face: "얼굴", pose: "자세", hand: "손" };
+  const byT = new Map(), models = [], t0 = performance.now();
+  if (!TOGETHER) detector?.close(); // 화면을 열 때 올린 모델 3개를 내려놓고 하나씩 다시 올린다
+  for (let k = 0; k < passes.length; k++) {
+    const only = passes[k];
+    let det = detector;
+    if (only) {
+      det = new MotionDetector();
+      await det.init((s) => ($("status").textContent = `${NAME[only]} 모델 ${s}`), { hands, only });
     }
+    models.push(...det.models);
+    const label = only ? `${NAME[only]} ${k + 1}/${passes.length}` : "모두 한꺼번에";
+    for (let i = 0; i * 0.1 < dur; i++) {
+      if (cancel) { running = false; $("status").textContent = "그만뒀습니다"; return location.reload(); }
+      const t = Math.round(i * 10) / 100;
+      if (!(await seekTo(video, t))) continue;
+      const f = await det.detect(video, t);
+      if (!f) continue;
+      const { _landmarks, ...plain } = f;
+      byT.set(t, { ...(byT.get(t) || {}), ...plain });
+      if (i % 10 === 0) {
+        draw(f, true);
+        const el = (performance.now() - t0) / 1000;
+        const done = (k + t / dur) / passes.length;
+        $("elapsed").textContent = fmtT(t);
+        $("fps").textContent = `${label} · ${Math.round(done * 100)}% · 걸린 시간 ${Math.round(el)}초`;
+        $("rec").hidden = false;
+        $("rec").textContent = `영상 감지 ${label} ${Math.round((t / dur) * 100)}%`;
+      }
+    }
+    if (only) det.close();
   }
+  // 모든 모델의 결과가 있는 시각만 남긴다(한 모델이라도 빠진 장면은 예전에도 빠졌음)
+  const frames = [...byT.entries()].sort((a, b) => a[0] - b[0]).map(([, f]) => f)
+    .filter((f) => !TOGETHER ? ("face" in f && "pose" in f && (!hands || "hk" in f)) : true);
   running = false;
   $("rec").hidden = true;
-  await upload(file, frames, [], "", { words: [], failed: 0, skipped: 0 }, { fast_file: true });
+  await upload(file, frames, [], "", { words: [], failed: 0, skipped: 0 },
+               { fast_file: true, detect_mode: TOGETHER ? "together" : "separate", vision_models: models,
+                 detect_sec: Math.round((performance.now() - t0) / 100) / 10 });
 }
 
 let stop = () => {};
@@ -397,7 +443,7 @@ async function upload(blob, frames, alerts, ext, caps, extra = {}) {
     fps: 10, frames, alerts, script: $("script").value,
     context: [...document.querySelectorAll(".ctx:checked")].map((c) => c.value),
     live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped },
-    vision: `MediaPipe ${detector.models.join(", ")} (브라우저 Worker)`,
+    vision: `MediaPipe ${(extra.vision_models || detector.models).join(", ")} (브라우저 Worker${extra.detect_mode === "separate" ? ", 모델별로 따로" : ""})`,
     project_id: project?.id || null, exclude_restarts: $("optRestart").checked,
     consent: { at: new Date().toISOString(), retention_days: info.retention_days }, ...extra,
   }));

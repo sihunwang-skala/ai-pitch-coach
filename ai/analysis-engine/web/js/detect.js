@@ -12,12 +12,13 @@ export const MODELS = {
 };
 
 export class MotionDetector {
-  // options.hands: 손 모양 인식(Gesture Recognizer)까지 돌릴지
-  async init(onStatus = () => {}, { hands = true, pose = "lite" } = {}) {
+  // options.hands: 손 모양 인식(Gesture Recognizer)까지 돌릴지, options.only: 모델 하나만
+  // only: 모델 하나만 올림("face" | "pose" | "hand"). 업로드 영상은 모델마다 따로 훑어 순간 부하를 줄인다 (구현기록 43)
+  async init(onStatus = () => {}, { hands = true, pose = "lite", only = null } = {}) {
     onStatus("영상 모델 불러오는 중");
     this.worker = new Worker(new URL("./vision.worker.js", import.meta.url), { type: "module" });
     this.busy = false;
-    const ready = await this.request({ type: "init", hands, pose });
+    const ready = await this.request({ type: "init", hands, pose, only });
     this.models = ready.models;
     this.ms = 0;
     onStatus("준비됨");

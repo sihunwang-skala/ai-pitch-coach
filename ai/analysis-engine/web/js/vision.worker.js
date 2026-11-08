@@ -54,11 +54,13 @@ function detect(bitmap, t) {
   const ts = Math.max(Math.round(t * 1000) + 1, lastTs + 1);
   lastTs = ts;
   const aspect = bitmap.width / bitmap.height;
-  const f = { t: Math.round(t * 100) / 100, face: false, pose: false };
+  // 올린 모델의 칸만 채운다. 모델을 따로 돌리면(only) 결과를 같은 t로 합친다 (실행순서와_부하.pdf, 구현기록 43)
+  const f = { t: Math.round(t * 100) / 100 };
   const lm = { face: null, pose: null, hands: [] };
 
-  const fr = face.detectForVideo(bitmap, ts);
-  if (fr.faceLandmarks?.length) {
+  const fr = face ? face.detectForVideo(bitmap, ts) : null;
+  if (face) f.face = false;
+  if (fr?.faceLandmarks?.length) {
     const cats = fr.faceBlendshapes?.[0]?.categories || [];
     const g = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
     const [yaw, pitch] = gazeAngles(fr.facialTransformationMatrixes?.[0], g);
@@ -70,8 +72,9 @@ function detect(bitmap, t) {
     lm.face = fr.faceLandmarks[0].filter((_, i) => i % 6 === 0).map((p) => [p.x, p.y]);
   }
 
-  const pr = pose.detectForVideo(bitmap, ts);
-  const pl = pr.landmarks?.[0];
+  const pr = pose ? pose.detectForVideo(bitmap, ts) : null;
+  if (pose) f.pose = false;
+  const pl = pr?.landmarks?.[0];
   if (pl) {
     const p = (i) => [Math.round(pl[i].x * 1e4) / 1e4, Math.round(pl[i].y * 1e4) / 1e4];
     // 화면 밖 좌표는 보이지 않는 것으로 친다
@@ -84,7 +87,7 @@ function detect(bitmap, t) {
       g: c.kind, gObs: c.observable, gQ: Math.round(c.quality * 100) / 100,
     });
     lm.pose = pl.map((q) => [q.x, q.y, q.visibility ?? 0]);
-  } else Object.assign(f, { g: null, gObs: false, gQ: 0 });
+  } else if (pose) Object.assign(f, { g: null, gObs: false, gQ: 0 });
 
   if (hand) {
     const h = hand.recognizeForVideo(bitmap, ts);
@@ -101,13 +104,19 @@ function detect(bitmap, t) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === "init") {
+      // only: 이 Worker가 올릴 모델 하나("face" | "pose" | "hand"). 없으면 예전처럼 모두(카메라 연습은 한꺼번에)
+      const want = (k) => !data.only || data.only === k;
       const used = [];
       let d;
-      [face, d] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
-      used.push(`Face ${d}`);
-      [pose, d] = await make(PoseLandmarker, `pose_landmarker_${data.pose || "lite"}.task`, { numPoses: 1 });
-      used.push(`Pose ${data.pose || "lite"} ${d}`);
-      if (data.hands) {
+      if (want("face")) {
+        [face, d] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+        used.push(`Face ${d}`);
+      }
+      if (want("pose")) {
+        [pose, d] = await make(PoseLandmarker, `pose_landmarker_${data.pose || "lite"}.task`, { numPoses: 1 });
+        used.push(`Pose ${data.pose || "lite"} ${d}`);
+      }
+      if (data.hands && want("hand")) {
         [hand, d] = await make(GestureRecognizer, "gesture_recognizer.task", { numHands: 2 });
         used.push(`Gesture ${d}`);
       }
