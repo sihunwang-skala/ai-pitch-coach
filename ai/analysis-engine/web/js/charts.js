@@ -7,6 +7,8 @@ const el = (tag, attrs = {}, parent) => {
   return e;
 };
 export const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// 정확한 시각(0.1초까지): 구간 지적의 events에 쓴다 (구현기록 46)
+export const fmtP = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 
 function niceTicks(lo, hi, n = 3) {
   const step0 = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(step0 || 1));
@@ -19,7 +21,8 @@ function niceTicks(lo, hi, n = 3) {
 /**
  * 시간축 선 차트.
  * opts: { y: [...] (1초 간격, null 허용), duration, unit, fmt, band: [lo, hi], domain: [lo, hi],
- *         marks: [{start, end, kind}], onSeek(t), height }
+ *         marks: [{start, end, kind, events?: [{t} | {start, end}]}], onSeek(t), height }
+ * events가 있으면 띠 안에 정확한 시각을 진한 선(순간)·진한 막대(구간)로 그린다 (구현기록 46)
  */
 export function timeChart(host, opts) {
   const W = 760, H = opts.height || 120, L = 44, R = 10, T = 8, B = 20;
@@ -39,6 +42,14 @@ export function timeChart(host, opts) {
   for (const m of opts.marks || []) {
     el("rect", { x: x(m.start), y: T, width: Math.max(x(m.end) - x(m.start), 2), height: H - T - B,
       fill: m.kind === "good" ? "var(--good-soft)" : "var(--bad-soft)" }, svg);
+  }
+  const evLayer = [];  // 정확한 시각 표시는 선 그래프 위에 그린다(아래에서 붙임)
+  for (const m of opts.marks || []) {
+    const color = m.kind === "good" ? "var(--good)" : m.kind === "hold" ? "var(--warn, #c98a00)" : "var(--bad)";
+    for (const e of m.events || []) {
+      const a = e.t ?? e.start, b = e.t ?? e.end;
+      evLayer.push(["rect", { x: x(a) - (e.t != null ? 1 : 0), y: H - B - 6, width: Math.max(x(b) - x(a), 2), height: 6, fill: color, rx: 1 }]);
+    }
   }
   if (opts.band) {
     el("rect", { x: L, y: y(opts.band[1]), width: W - L - R, height: y(opts.band[0]) - y(opts.band[1]), fill: "var(--band)" }, svg);
@@ -61,6 +72,7 @@ export function timeChart(host, opts) {
   const cross = el("line", { y1: T, y2: H - B, stroke: "var(--ink-3)", "stroke-width": 1, visibility: "hidden" }, svg);
   const dot = el("circle", { r: 4, fill: opts.color || "var(--s1)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" }, svg);
   const play = el("line", { y1: T, y2: H - B, stroke: "var(--ink)", "stroke-width": 1.5, visibility: "hidden" }, svg);
+  for (const [tag, attrs] of evLayer) el(tag, attrs, svg);
   const hit = el("rect", { x: L, y: 0, width: W - L - R, height: H, fill: "transparent", style: "cursor:pointer" }, svg);
   const tAt = (ev) => {
     const r = svg.getBoundingClientRect();

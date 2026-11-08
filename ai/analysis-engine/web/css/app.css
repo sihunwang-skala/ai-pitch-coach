@@ -106,3 +106,8 @@ label.f { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2)
 .list-row { padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
 .list-row:hover { background: var(--accent-soft); }
 .list-row.on { border-color: var(--accent); background: var(--accent-soft); }
+
+/* 구간 지적 밑 정확한 시각 (findings[].events, 구현기록 46) */
+.evs { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.ev { font-size: 12px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line, #ccc); cursor: pointer; font-variant-numeric: tabular-nums; }
+.ev:hover { background: var(--bad-soft); }

@@ -192,6 +192,11 @@ def _segment_text(f):
     return f"청중을 보며 손짓을 섞어 설명했어요 (손짓 {v}회)"
 
 
+def _span(x):
+    """사건 하나의 정확한 시각 {start, end}(초, 소수 둘째 자리). findings[].events에 쓴다 (구현기록 46)."""
+    return {"start": round(x["start"], 2), "end": round(x["end"], 2)}
+
+
 def find_segments(audio_ev, motion_ev, duration, rubric):
     """10초 창마다 기준을 벗어난 것을 찾고, 이웃한 같은 문제는 하나로 묶는다.
 
@@ -213,6 +218,10 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
       - QUIET_VOICE 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences). value = 평소보다 작은 dB
       - FACE_TOUCH 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작. value = 횟수
       - GOOD_GESTURE 잘한 점(손짓): 고칠 점·판단 보류가 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음. value = 손짓 수
+    events(정확한 시각, 형식 1.0에 추가한 칸 — 구현기록 46): 그 지적의 근거가 된 사건 하나하나의 시각.
+      순간 사건은 {t}, 구간 사건은 {start, end}. FILLER는 word("음·어(소리)"면 소리로 찾은 것), TRAILING_DROP·QUIET_VOICE는
+      value(dB), GAZE_AWAY는 dir. 사건이 창 밖으로 걸쳐 있으면 잘라 내지 않고 원래 시각 그대로.
+      말 속도(FAST/SLOW_SPEECH)는 10초 평균이라 순간 시각이 없어 []
     묶기: 같은 code가 바로 이어지면 하나로. 초·횟수는 더하고, 속도는 빠르면 가장 빠른 값·느리면 가장 느린 값, 멈춤·dB는 가장 큰 값
     칭찬: 같은 code의 잘한 점은 리포트당 GOOD_PER_CODE(2)개까지, 손짓이 많은 것부터
     관련 기록: 구현기록 27, 28, 35 / 결정기록 11
@@ -231,8 +240,9 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         base, fast_thr = None, seg["fast_spm"]
     baseline = round(base) if base else None
 
-    def add(code, a, b, value, baseline=None, **kw):
-        found.append({"code": code, "start": a, "end": b, "value": value, "baseline": baseline, **kw})
+    def add(code, a, b, value, baseline=None, events=None, **kw):
+        found.append({"code": code, "start": a, "end": b, "value": value, "baseline": baseline,
+                      "events": events or [], **kw})
 
     # ── 10초 창을 차례로 보며 규칙에 걸리는 것을 모은다
     t = 0.0
@@ -247,31 +257,37 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         away = sum(o for _, o in runs)
         lost = sum(_overlap(a, b, x["start"], x["end"]) for x in motion_ev.get("unobserved", []))
         if lost / (b - a) >= 0.5:
-            add("FACE_NOT_VISIBLE", a, b, round(lost, 1))
+            add("FACE_NOT_VISIBLE", a, b, round(lost, 1),
+                events=[_span(x) for x in motion_ev.get("unobserved", []) if _overlap(a, b, x["start"], x["end"]) > 0])
         elif away / (b - a) >= seg["gaze_away_ratio"]:
             main = max(runs, key=lambda r: r[1])[0]  # 이 창에서 가장 오래 벗어난 구간의 방향
-            add("GAZE_AWAY", a, b, round(away, 1), direction=main.get("dir"), _dir_sec=away)
+            add("GAZE_AWAY", a, b, round(away, 1), direction=main.get("dir"), _dir_sec=away,
+                events=[{**_span(x), "dir": x.get("dir")} for x, o in runs if o > 0])
         hes = [h for h in audio_ev.get("hesitations", []) if a <= h["start"] < b]
         fil = [f for f in audio_ev.get("fillers", []) if a <= f["t"] < b]
         if hes:
-            add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1))
+            add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1), events=[_span(h) for h in hes])
         if len(fil) >= 2:
             add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil if f.get("source") != "sound"}),
-                _sound=sum(1 for f in fil if f.get("source") == "sound"))
-        drops = [d["drop"] for d in audio_ev.get("trailing", []) if a <= d["t"] < b and d["drop"] > 8]
+                _sound=sum(1 for f in fil if f.get("source") == "sound"),
+                events=[{"t": round(f["t"], 2), "word": f["word"].strip(",. ") if f.get("source") != "sound" else "음·어(소리)"}
+                        for f in fil])
+        drops = [d for d in audio_ev.get("trailing", []) if a <= d["t"] < b and d["drop"] > 8]
         if drops:
-            add("TRAILING_DROP", a, b, round(max(drops), 1))
-        q = [x["below"] for x in audio_ev.get("quiet", []) if a <= x["start"] < b]
-        if q:
-            add("QUIET_VOICE", a, b, round(max(q), 1))
+            add("TRAILING_DROP", a, b, round(max(d["drop"] for d in drops), 1),
+                events=[{"t": round(d["t"], 2), "value": round(d["drop"], 1)} for d in drops])
+        qs = [x for x in audio_ev.get("quiet", []) if a <= x["start"] < b]
+        if qs:
+            add("QUIET_VOICE", a, b, round(max(x["below"] for x in qs), 1),
+                events=[{**_span(x), "value": round(x["below"], 1)} for x in qs])
         touch = [x for x in motion_ev.get("face_touches", []) if a <= x["start"] < b]
         if touch:
-            add("FACE_TOUCH", a, b, len(touch))
+            add("FACE_TOUCH", a, b, len(touch), events=[_span(x) for x in touch])
         g = [x for x in motion_ev.get("gestures", []) if a <= x["t"] < b]
         # 고칠 점이나 판단 보류(얼굴 안 보임)가 있는 창에는 칭찬을 붙이지 않는다 (구현기록 34 의심 2번, 35에서 고침)
         has_issue = any(f["start"] == a and SEGMENT_ITEM[f["code"]][1] in ("improve", "hold") for f in found)
         if not has_issue and len(g) >= 2 and (not rw or 270 <= rw["spm"] <= 360):
-            add("GOOD_GESTURE", a, b, len(g))
+            add("GOOD_GESTURE", a, b, len(g), events=[{"t": round(x["t"], 2)} for x in g])
         t += win
 
     # ── 이웃한 같은 code를 하나로 묶는다
@@ -280,6 +296,8 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         last = next((m for m in reversed(merged) if m["code"] == f["code"]), None)
         if last and abs(last["end"] - f["start"]) < 0.01:
             last["end"] = f["end"]
+            # 정확한 시각은 이어 붙인다. 두 창에 걸친 같은 구간(시선·얼굴 안 보임)은 한 번만
+            last["events"] += [e for e in f["events"] if e not in last["events"]]
             c = f["code"]
             if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE"):
                 last["value"] = max(last["value"], f["value"])
@@ -304,7 +322,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         item, typ = SEGMENT_ITEM[m["code"]]
         row = {"item": item, "type": typ, "start": m["start"], "end": m["end"], "text": _segment_text(m),
                "code": m["code"], "value": m["value"], "baseline": m["baseline"], "slide": None,
-               "tip": SEGMENT_TIPS[m["code"]]}
+               "tip": SEGMENT_TIPS[m["code"]], "events": m["events"]}
         if m["code"] == "GAZE_AWAY":
             row["direction"] = m.get("direction")
         out.append(row)

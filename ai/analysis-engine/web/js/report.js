@@ -1,4 +1,11 @@
-import { timeChart, fmtT } from "./charts.js";
+import { timeChart, fmtT, fmtP } from "./charts.js";
+
+// 구간 지적 밑에 붙이는 정확한 시각 (findings[].events, 구현기록 46). 순간은 0:22.1, 구간은 0:19.6–0:23.3
+const evChips = (f) => (f.events || []).length ? `<div class="evs">${f.events.slice(0, 12).map((e) => {
+  const t = e.t ?? e.start, label = e.t != null ? fmtP(e.t) : `${fmtP(e.start)}–${fmtP(e.end)}`;
+  const extra = e.word ? ` ${esc(e.word)}` : e.value != null ? ` ${e.value}dB` : e.dir ? ` ${{ down: "아래", up: "위", side: "옆" }[e.dir] || ""}` : "";
+  return `<span class="ev" data-t="${t}" title="이 순간부터 재생">${label}${extra}</span>`;
+}).join("")}${f.events.length > 12 ? `<span class="muted small"> 외 ${f.events.length - 12}</span>` : ""}</div>` : "";
 import { GESTURES, STATUS, FACE_COEFFICIENTS } from "./gestures.js";
 
 const id = new URLSearchParams(location.search).get("id");
@@ -212,13 +219,13 @@ app.innerHTML = `
   <div class="player">
     <div class="sticky">
       ${r.media_deleted ? '<audio id="media"></audio><div class="card small muted">영상이 지워져 재생할 수 없습니다</div>' : isVideo ? `<video id="media" src="/api/media/${id}" controls playsinline></video>` : `<audio id="media" src="/api/media/${id}" controls></audio>`}
-      <div class="small muted" style="margin-top:6px">그래프나 구간을 누르면 그 시점부터 재생됩니다. 빨간 띠 = 고칠 구간, 초록 띠 = 잘한 구간.</div>
+      <div class="small muted" style="margin-top:6px">그래프나 구간을 누르면 그 시점부터 재생됩니다. 빨간 띠 = 고칠 구간(10초 단위), 초록 띠 = 잘한 구간. 띠 아래 진한 표시와 구간 밑 시각 = 실제로 일어난 정확한 시각(누르면 그 순간부터).</div>
       <div class="card" style="margin-top:12px;max-height:420px;overflow:auto">
         <b>구간별 잘한 점 · 고칠 점</b>
         ${r.findings.map((f) => `<div class="finding" data-t="${f.start}">
           <span class="t">${fmtT(f.start)}–${fmtT(f.end)}</span>
           <span><span class="pill ${f.type === "good" ? "good" : f.type === "hold" ? "warn" : "bad"}">${f.type === "good" ? "✓ 잘한 점" : f.type === "hold" ? "? 판단 보류" : "! 고칠 점"}</span>
-          <span class="muted small">${esc(ITEM_LABEL[f.item])}</span><br>${esc(f.text)}</span></div>`).join("") || '<div class="muted small">없음</div>'}
+          <span class="muted small">${esc(ITEM_LABEL[f.item])}</span><br>${esc(f.text)}${evChips(f)}</span></div>`).join("") || '<div class="muted small">없음</div>'}
       </div>
     </div>
     <div id="charts"></div>
@@ -264,10 +271,11 @@ app.innerHTML = `
 
 const media = document.getElementById("media");
 const seek = (t) => { media.currentTime = Math.max(0, t - 0.5); media.play(); };
-app.querySelectorAll("[data-t]").forEach((n) => n.addEventListener("click", () => seek(+n.dataset.t)));
+// 구간 안의 정확한 시각(.ev)을 누르면 구간 시작이 아니라 그 순간으로 간다(바깥 구간으로 클릭이 번지지 않게)
+app.querySelectorAll("[data-t]").forEach((n) => n.addEventListener("click", (e) => { e.stopPropagation(); seek(+n.dataset.t); }));
 
 const host = document.getElementById("charts");
-const marksFor = (items) => r.findings.filter((f) => items.includes(f.item)).map((f) => ({ start: f.start, end: f.end, kind: f.type }));
+const marksFor = (items) => r.findings.filter((f) => items.includes(f.item)).map((f) => ({ start: f.start, end: f.end, kind: f.type, events: f.events }));
 const spmPart = rubric.items.speech_rate.parts.find((p) => p.metric === "spm");
 const pct = (v) => `${Math.round(v * 100)}%`;
 const lanes = [

@@ -59,11 +59,15 @@ class Finding(BaseModel):
     slide: Optional[int] = Field(None, description="구간이 시작한 슬라이드 번호 (대본이 없으면 null)")
     tip: str = Field(description="고치는 방법 한 줄")
     direction: Optional[Literal["down", "up", "side"]] = Field(None, description="GAZE_AWAY만: 벗어난 방향")
+    events: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "형식 1.1: 그 지적의 근거가 된 사건 하나하나의 정확한 시각(초). 순간은 {t}, 구간은 {start, end}. "
+        "FILLER는 word, QUIET_VOICE·TRAILING_DROP은 value(dB), GAZE_AWAY는 dir. 말 속도는 10초 평균이라 []"),
+        examples=[[{"t": 22.11, "word": "어"}, {"t": 23.15, "word": "음·어(소리)"}]])
 
 
 class Report(Open):
     """report.json 전체. 여기 적은 것 말고도 칸이 더 있다(형식 1.0, 맨 위 칸 43개)."""
-    schemaVersion: str = Field(description="report.json 모양의 버전", examples=["1.0"])
+    schemaVersion: str = Field(description="report.json 모양의 버전", examples=["1.1"])
     status: Literal["DONE", "FAILED"]
     error: Optional[dict[str, str]] = Field(None, description="실패 시 {code, message}")
     attemptId: Optional[str] = Field(None, description="POST /api/analyze에 넘긴 attempt_id 그대로")
@@ -84,7 +88,7 @@ class Report(Open):
 
 
 class FailedReport(BaseModel):
-    schemaVersion: str = "1.0"
+    schemaVersion: str = "1.1"
     status: Literal["FAILED"] = "FAILED"
     error: dict[str, str] = Field(examples=[{"code": "RuntimeError", "message": "ffmpeg로 소리를 읽지 못함"}])
     attemptId: Optional[str] = None
