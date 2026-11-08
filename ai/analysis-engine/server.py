@@ -37,7 +37,12 @@ for d in (DATA, PROJECTS, QA):
 # 영상 보관 기간(일). 지나면 영상만 지우고 수치·전사문은 남긴다 (과제 설명서 진행 가이드: 촬영 동의·보관·삭제)
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
 
-app = FastAPI()
+import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
+
+app = FastAPI(title="발표 코칭 분석 엔진 API", version="report 형식 1.0", openapi_tags=D.TAGS,
+              description="영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: "
+                          "POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. "
+                          "칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C")
 jobs: dict[str, dict] = {}
 lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
 
@@ -245,7 +250,8 @@ def rubric():
     return json.loads(RUBRIC_PATH.read_text())
 
 
-@app.post("/api/analyze")
+@app.post("/api/analyze", tags=["분석"], summary="영상 분석 접수", responses={200: {"model": D.AnalyzeAccepted}}, openapi_extra=D.ANALYZE_FORM,
+          description="영상과 브라우저 감지 결과(timeline)를 받아 작업 줄에 넣고 세션 id를 돌려준다. 분석은 접수 순서대로 하나씩")
 async def analyze_upload(request: Request):
     # timeline(10Hz 감지 결과)은 파일이 아닌 글자 칸이라 Starlette 기본 한도 1MB에 걸린다.
     # 4분 넘는 영상이면 넘으므로 한도를 올린다 (구현기록 26)
@@ -315,7 +321,8 @@ def analyze_samples(kind: str = ""):
     return {"ids": ids}
 
 
-@app.get("/api/jobs/{sid}")
+@app.get("/api/jobs/{sid}", tags=["분석"], summary="분석 진행 상태", responses={200: {"model": D.Job}},
+         description="done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유")
 def job(sid: str):
     if sid in jobs:
         return jobs[sid]
@@ -326,7 +333,8 @@ def job(sid: str):
     raise HTTPException(404)
 
 
-@app.get("/api/reports")
+@app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
+         description="세션마다 한 줄. 분석 중이면 {id, running, step}, 실패면 {id, title, created, project_id, status: FAILED, error}")
 def reports():
     out = []
     for d in sorted(DATA.iterdir()):
@@ -350,7 +358,9 @@ def reports():
     return out
 
 
-@app.get("/api/reports/{sid}")
+@app.get("/api/reports/{sid}", tags=["리포트"], summary="리포트 전체(report.json)",
+         responses={200: {"model": D.Report | D.FailedReport, "description": "성공이면 report.json 전체(Report), 실패한 분석이면 FailedReport"},
+                    404: {"description": "없는 세션"}})
 def report(sid: str):
     p = DATA / sid / "report.json"
     if not p.exists():
@@ -410,7 +420,7 @@ def get_script(sid: str):
     return {"script": tl.get("script", ""), "context": tl.get("context", [])}
 
 
-@app.post("/api/reports/{sid}/script")
+@app.post("/api/reports/{sid}/script", tags=["리포트"], summary="스크립트·발표 상황 바꿔 다시 채점(받아 적기 재사용)")
 def update_script(sid: str, body: dict = Body(...)):
     """대본·상황을 바꿔 태그 판정과 점수를 다시 계산한다 (전사·코칭 생략, 새 구성 체크만 LLM)."""
     r = _report(sid)
@@ -429,7 +439,7 @@ def update_script(sid: str, body: dict = Body(...)):
     return {"ok": True}
 
 
-@app.get("/api/media/{sid}")
+@app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
 def media(sid: str):
     m = next((DATA / sid).glob("media.*"), None)
     if not m:
@@ -443,14 +453,14 @@ def _sid_dir(sid):
     return DATA / sid
 
 
-@app.delete("/api/reports/{sid}/media")
+@app.delete("/api/reports/{sid}/media", tags=["리포트"], summary="영상만 지우기(점수·전사문은 남김)")
 def delete_media(sid: str):
     """영상만 지운다. 점수·전사문·그래프는 남는다."""
     _delete_media(_sid_dir(sid), "사용자가 삭제")
     return {"ok": True}
 
 
-@app.delete("/api/reports/{sid}")
+@app.delete("/api/reports/{sid}", tags=["리포트"], summary="회차 전체 지우기")
 def delete_session(sid: str):
     """리허설 하나를 통째로 지운다 (영상, 리포트, 채점)."""
     d = _sid_dir(sid)
@@ -508,7 +518,7 @@ PROJECT_FIELDS = ("title", "bid_type", "domain", "time_limit_min", "rfp_text", "
                   "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text")
 
 
-@app.get("/api/projects")
+@app.get("/api/projects", tags=["발표 건"], summary="발표 건 목록")
 def projects():
     out = []
     for p in sorted(PROJECTS.glob("*.json")):
@@ -518,8 +528,8 @@ def projects():
     return out
 
 
-@app.post("/api/projects")
-def create_project(body: dict = Body(...)):
+@app.post("/api/projects", tags=["발표 건"], summary="발표 건 만들기", responses={200: {"model": D.Project}})
+def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
     pr = {"id": uuid.uuid4().hex[:8], "created": datetime.now().isoformat(timespec="seconds"),
           "title": "새 발표", "bid_type": "모름", "messages": []}
     _apply_project(pr, body)
@@ -546,7 +556,7 @@ def _apply_project(pr, body):
         pr[k] = v
 
 
-@app.get("/api/projects/{pid}")
+@app.get("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 조회", responses={200: {"model": D.Project}})
 def get_project(pid: str):
     pr = load_project(pid)
     if not pr:
@@ -554,15 +564,15 @@ def get_project(pid: str):
     return pr
 
 
-@app.put("/api/projects/{pid}")
-def update_project(pid: str, body: dict = Body(...)):
+@app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
+def update_project(pid: str, body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
     pr = get_project(pid)
     _apply_project(pr, body)
     save_project(pr)
     return pr
 
 
-@app.post("/api/projects/{pid}/slides")
+@app.post("/api/projects/{pid}/slides", tags=["발표 건"], summary="발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트", responses={200: {"model": D.SlidesUploaded}})
 def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False):
     """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
 
@@ -593,7 +603,7 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
             "script_from_notes": bool(notes) and not kept, "script_kept": kept}
 
 
-@app.post("/api/projects/{pid}/messages/auto")
+@app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
 def auto_messages(pid: str):
     """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없으면 버린다."""
     pr = get_project(pid)
@@ -607,7 +617,7 @@ def auto_messages(pid: str):
     return r
 
 
-@app.delete("/api/projects/{pid}")
+@app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
 def delete_project(pid: str):
     get_project(pid)
     (PROJECTS / f"{pid}.json").unlink()

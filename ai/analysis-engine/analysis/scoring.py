@@ -178,8 +178,9 @@ def _segment_text(f):
         return f"목소리가 작아졌어요 (평소보다 {v:.0f}dB 작음)"
     if c == "TRAILING_DROP":
         return f"말끝이 작아져요 ({v:.0f}dB 감소)"
-    if c == "FILLER":
-        return f"군말이 {v}번 나왔어요 ({', '.join(f['_words'])})"
+    if c == "FILLER":  # 소리로 찾은 것은 따로 밝힌다 (받아 적기에 없는 "음·어", 구현기록 41)
+        bits = list(f["_words"]) + ([f"소리로 찾은 음·어 {f['_sound']}"] if f.get("_sound") else [])
+        return f"군말이 {v}번 나왔어요 ({', '.join(bits)})"
     if c == "MID_PAUSE":
         return f"문장 중간에 {v:.1f}초 멈췄어요"
     if c == "GAZE_AWAY":
@@ -255,7 +256,8 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         if hes:
             add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1))
         if len(fil) >= 2:
-            add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil}))
+            add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil if f.get("source") != "sound"}),
+                _sound=sum(1 for f in fil if f.get("source") == "sound"))
         drops = [d["drop"] for d in audio_ev.get("trailing", []) if a <= d["t"] < b and d["drop"] > 8]
         if drops:
             add("TRAILING_DROP", a, b, round(max(drops), 1))
@@ -287,6 +289,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
                 last["value"] = round(last["value"] + f["value"], 1)
             if c == "FILLER":
                 last["_words"] = sorted(set(last["_words"]) | set(f["_words"]))
+                last["_sound"] += f["_sound"]
             if c == "GAZE_AWAY" and f["_dir_sec"] > last["_dir_sec"]:  # 더 오래 본 쪽의 방향을 남긴다
                 last["direction"], last["_dir_sec"] = f["direction"], f["_dir_sec"]
         else:

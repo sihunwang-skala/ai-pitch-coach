@@ -279,7 +279,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     log("음성 특징 계산 중")
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric)
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"))
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
     mm, mser, mev, warnings = motion.analyze_motion(timeline.get("frames", []), rubric, dur)

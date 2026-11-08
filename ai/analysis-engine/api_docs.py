@@ -1,0 +1,134 @@
+"""Swagger(OpenAPI) 문서용 모델과 설명. **응답을 거르거나 바꾸지 않는다** — `responses=`로 문서에만 쓴다.
+
+왜: FastAPI가 /docs(Swagger)를 자동으로 만들지만, 이 서버는 입력을 dict·form으로 받고 출력을 dict로 내서 문서에 칸이 안 보였다.
+    Spring(임승민)이 리포트를 가져가 저장할 때 쓰는 API부터 칸·예시를 적었다 (구현기록 42).
+칸 전체 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 C. 서버를 켜고 http://localhost:8000/docs
+"""
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+TAGS = [
+    {"name": "분석", "description": "영상 올리기 → 진행 확인 → 리포트 받기. Spring이 쓰는 기본 흐름"},
+    {"name": "리포트", "description": "리포트 목록·조회·영상·재채점·지우기"},
+    {"name": "발표 건", "description": "발표 자료·스크립트·꼭 전달할 메시지·제한 시간 (회차들의 묶음)"},
+    {"name": "기타", "description": "채점·검증·질의응답(꼬리 질문 시제품)·설정 등 화면용 API"},
+]
+
+
+class Open(BaseModel):
+    """문서에 없는 칸도 그대로 온다(엔진이 결과를 전부 내보냄)."""
+    model_config = ConfigDict(extra="allow")
+
+
+class AnalyzeAccepted(BaseModel):
+    id: str = Field(description="세션(회차) id. 접수 시각 + 무작위 4자리", examples=["20261106-094927-e877"])
+
+
+class Job(BaseModel):
+    status: Literal["running", "done", "error"] = Field(description="running 분석 중 / done 끝남(리포트 있음) / error 실패")
+    step: str = Field(description="지금 단계 문장(예: '전사 중 (Whisper large-v3-turbo)'), 끝나면 '완료', 실패면 이유",
+                      examples=["LLM 코칭 작성 중 (qwen3:8b)"])
+
+
+class ReportRow(Open):
+    id: str
+    title: str
+    created: str = Field(description="접수 시각 (ISO)")
+    duration: Optional[float] = Field(None, description="영상 길이(초)")
+    total: Optional[float] = Field(None, description="종합 점수 1~5")
+    project_id: Optional[str] = None
+    messages: Optional[list[int]] = Field(None, description="[전달한 수, 전체 수]")
+    goals: Optional[list[int]] = Field(None, description="지난 회차 목표 [달성 수, 전체 수]")
+    items: Optional[dict[str, Optional[float]]] = Field(None, description="항목별 점수 {speech_rate, delivery, confidence, tone_manner, structure}. null = 판단 보류")
+    running: Optional[bool] = Field(None, description="분석 중이면 true (이때는 id·step만 옴)")
+    status: Optional[Literal["FAILED"]] = Field(None, description="실패한 분석이면 FAILED (이때는 error가 옴)")
+    error: Optional[dict[str, str]] = None
+
+
+class Finding(BaseModel):
+    item: str = Field(description="항목 id (speech_rate, delivery, confidence, tone_manner)")
+    type: Literal["improve", "good", "hold"] = Field(description="고칠 점 / 잘한 점 / 판단 보류")
+    start: float = Field(description="영상 시작부터 초")
+    end: float
+    text: str = Field(description="보여 줄 문장", examples=["말이 빨라요 (약 369음절/분, 평소 277)"])
+    code: str = Field(description="종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, "
+                                  "GAZE_AWAY, FACE_TOUCH, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
+    value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
+    baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
+    slide: Optional[int] = Field(None, description="구간이 시작한 슬라이드 번호 (대본이 없으면 null)")
+    tip: str = Field(description="고치는 방법 한 줄")
+    direction: Optional[Literal["down", "up", "side"]] = Field(None, description="GAZE_AWAY만: 벗어난 방향")
+
+
+class Report(Open):
+    """report.json 전체. 여기 적은 것 말고도 칸이 더 있다(형식 1.0, 맨 위 칸 43개)."""
+    schemaVersion: str = Field(description="report.json 모양의 버전", examples=["1.0"])
+    status: Literal["DONE", "FAILED"]
+    error: Optional[dict[str, str]] = Field(None, description="실패 시 {code, message}")
+    attemptId: Optional[str] = Field(None, description="POST /api/analyze에 넘긴 attempt_id 그대로")
+    id: str
+    title: str
+    created: str
+    duration: Optional[float] = None
+    project_id: Optional[str] = None
+    prev_id: Optional[str] = Field(None, description="같은 발표 건의 앞 회차 리포트 id")
+    rubric_version: Optional[str] = None
+    total: Optional[float] = None
+    items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, rule_score, llm_adjust, comment, tip, focus, parts[] …}")
+    findings: Optional[list[Finding]] = None
+    messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
+    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}")
+    goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
+    goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
+
+
+class FailedReport(BaseModel):
+    schemaVersion: str = "1.0"
+    status: Literal["FAILED"] = "FAILED"
+    error: dict[str, str] = Field(examples=[{"code": "RuntimeError", "message": "ffmpeg로 소리를 읽지 못함"}])
+    attemptId: Optional[str] = None
+    id: str
+    title: str
+    created: str
+    project_id: Optional[str] = None
+
+
+class SlidesUploaded(BaseModel):
+    slides: int = Field(description="읽은 슬라이드 수 (숨긴 것 뺌)")
+    titles: list[str]
+    hidden: int = Field(description="빼낸 숨긴 슬라이드 수")
+    notes_slides: int = Field(description="발표자 노트가 있는 슬라이드 수")
+    script_from_notes: bool = Field(description="노트로 스크립트를 채웠나")
+    script_kept: bool = Field(description="노트가 있지만 이미 적은 스크립트를 그대로 뒀나")
+
+
+class Project(Open):
+    id: str
+    title: str
+    created: str
+    updated: Optional[str] = None
+    time_limit_min: Optional[float] = Field(None, description="제한 시간(분)")
+    slides_text: Optional[str] = Field(None, description="'[슬라이드 N]\\n글자' 묶음")
+    slide_titles: Optional[str] = Field(None, description="슬라이드 제목, 줄마다 하나")
+    script_text: Optional[str] = Field(None, description="'[슬라이드 N]' 줄로 나눈 발표 스크립트")
+    messages: list[dict[str, Any]] = Field(default=[], description="꼭 전달할 메시지 [{id: M1, text, source, why, quote, slide}]")
+    terms: Optional[str] = Field(None, description="공식 용어, 쉼표로")
+    rfp_text: Optional[str] = None
+    proposal_text: Optional[str] = None
+    bid_type: Optional[str] = None
+    domain: Optional[str] = None
+
+
+PROJECT_BODY_EXAMPLE = {"title": "전남 AI 오픈 플랫폼 제안", "time_limit_min": 4.5, "terms": "AI 오픈 플랫폼, MLOps",
+                        "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"}
+
+ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+    "type": "object", "required": ["file"],
+    "properties": {
+        "file": {"type": "string", "format": "binary", "description": "영상 파일 (mp4, mov, webm)"},
+        "title": {"type": "string", "description": "제목. 없으면 '제목 없음'"},
+        "timeline": {"type": "string", "description": "브라우저 감지 결과 JSON 글자(64MB까지): {fps, frames[], script, context, project_id, "
+                                                       "exclude_restarts, consent, fast_file}. 엔진 화면이 만들어 보냄 (인계 문서 부록 B)"},
+        "attempt_id": {"type": "string", "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"},
+    }}}}}}

@@ -267,10 +267,73 @@ def quiet_sentences(words, db, voiced, thr_db):
     return quiet, len(quiet) / len(sdb)
 
 
-def analyze_audio(audio, words, rules):
+# 대본에 없는데 나온 말버릇 낱말도 군말로 센다. 녹화 가이드가 "음", "어"와 함께 "그러니까"를 군말로 넣게 했다 (구현기록 41)
+FILLER_MARKERS = {"그러니까", "그니까", "자", "저", "뭐", "이제", "막"}
+# 소리로 찾는 "음·어": 0.25초 이상 높낮이(반음 표준편차 0.45 미만)와 음색(MFCC 변화가 그 녹음의 하위 20%)이 거의 변하지 않고,
+# 앞이나 뒤 0.15초 안에 0.1초 이상 조용한 곳이 있는 소리. 받아 적기에 군말이 보인 10초 구간에서만 센다.
+# [실영상] 9개로 고름: 군말 넣은 B 슬라이드 2(정답 8회 이상) 4·1·5 → 7·10·9회, 군말 안 넣은 A·C 6개 영상 0 → 0회 (구현기록 41)
+FILLER_SOUND = {"pitch_std_st": 0.45, "flux_q": 20, "min_sec": 0.25, "max_sec": 1.2, "pause_frames": 10, "near_frames": 15}
+
+
+def filler_marker(word, script_tokens):
+    """말버릇 낱말("그러니까", "자" …)이 대본에 없는데 나왔나. 대본이 없으면(script_tokens None) 세지 않는다(뜻으로 쓴 말일 수 있어서)."""
+    w = re.sub(r"[^가-힣]", "", word)
+    return script_tokens is not None and w in FILLER_MARKERS and script_tokens.get(w, 0) == 0
+
+
+def filler_sounds(audio, voiced, fillers, win=10.0):
+    """받아 적기가 지운 "음·어"를 소리로 찾는다(받아 적기에 군말이 이미 보인 10초 구간에서만).
+
+    왜: Whisper는 "음·어"를 상당수 지운다(B 슬라이드 2에서 8회 이상 넣었는데 1~5회만 적힘, 실영상테스트 2절).
+        initial prompt·hotwords로도 안 됐고(구현기록 36), mlx-whisper는 더 지웠다(구현기록 41).
+    왜 구간을 제한하나: 소리만으로 찾으면 길게 끄는 말끝·단조로운 말도 걸려 군말 없는 영상에서도 분당 1개쯤 나온다.
+        군말이 하나라도 적힌 구간에서만 더하면 오탐이 0이었다(9개 영상)
+    입력: audio 16kHz, voiced 10ms 목소리 여부(voiced_mask), fillers 받아 적은 군말 [{t, end}], win 구간 길이(초)
+    출력: [{t, end, word: "(음·어 소리)", source: "sound"}] — 받아 적은 군말과 0.3초 안에 겹치는 것은 뺀다
+    """
+    gate = {int(f["t"] // win) for f in fillers}
+    if not gate:
+        return []
+    cfg = FILLER_SOUND
+    f0, _, _ = librosa.pyin(audio, fmin=70, fmax=400, sr=SR, frame_length=1024, hop_length=160)
+    mf = librosa.feature.mfcc(y=audio, sr=SR, n_mfcc=13, hop_length=160)
+    n = min(len(voiced), len(f0), mf.shape[1])
+    voiced, f0, mf = voiced[:n], f0[:n], mf[:, :n]
+    flux = np.r_[0, np.mean(np.abs(np.diff(mf[1:], axis=1)), axis=0)]
+    sm = np.convolve(flux, np.ones(15) / 15, mode="same")
+    st = 12 * np.log2(f0 / 100)
+    has = voiced & ~np.isnan(st)
+    if has.sum() < 100:
+        return []
+    thr = np.percentile(sm[has], cfg["flux_q"])
+    W = 25  # 0.25초 창을 밀며 "변하지 않는 소리"를 표시
+    from numpy.lib.stride_tricks import sliding_window_view as sw
+    s, vv, ff = sw(st, W), sw(voiced, W), sw(sm, W)
+    nanr = np.isnan(s).mean(1)
+    std = np.nanstd(np.where(np.isnan(s), np.nanmean(np.where(np.isnan(s), 0, s), 1, keepdims=True), s), 1)
+    good = (nanr < 0.2) & (vv.mean(1) > 0.9) & (std < cfg["pitch_std_st"]) & (ff.mean(1) < thr)
+    ok = np.zeros(n, bool)
+    for i in np.where(good)[0]:
+        ok[i:i + W] = True
+    d = np.diff(np.r_[0, ok.astype(int), 0])
+    out = []
+    for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+        if not (cfg["min_sec"] * 100 <= b - a <= cfg["max_sec"] * 100):
+            continue
+        pre, post = voiced[max(0, a - cfg["near_frames"]):a], voiced[b:b + cfg["near_frames"]]
+        if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
+            continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
+        t0, t1 = a / 100, b / 100
+        if int(t0 // win) in gate and not any(f["t"] - 0.3 <= t0 <= f.get("end", f["t"]) + 0.3 for f in fillers):
+            out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
+    return out
+
+
+def analyze_audio(audio, words, rules, script=None):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
     입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
+          script = 대본(있으면 대본에 없는 말버릇 낱말 "그러니까" 등도 군말로 셈)
     출력: (지표 m, 그래프 series, 사건 events, 길이 dur초)
       지표 m (잴 수 없으면 None):
         spm = 평균 말 속도(음절/분, 군말 빼고, 1초+ 멈춤 뺀 시간 기준)
@@ -279,7 +342,7 @@ def analyze_audio(audio, words, rules):
         clarity = 평균 인식 확신도(명료도 대용), quiet_ratio = 작게 말한 문장 비율
         trailing_drop_db = 문장 끝 0.6초가 몸통보다 작아진 dB 평균, pitch_std_st = 억양 변화(반음 표준편차)
       그래프 series: db(음량), pitch(높이 Hz), spm(앞뒤 3초 말 속도) — 1초마다 값 하나, 없으면 None
-      사건 events: rate_windows(10초 창 속도), fillers[{t, word}], hesitations[{start, end, after}],
+      사건 events: rate_windows(10초 창 속도), fillers[{t, end, word, source: words|sound}], hesitations[{start, end, after}],
                    quiet(작은 문장), trailing[{t, drop}](문장별 말끝 감소)
     기준값(rubric.json segments):
       - window_sec 10초: 구간 지적 단위, 근거 기록 없음(설계값)
@@ -321,11 +384,16 @@ def analyze_audio(audio, words, rules):
         m["fast_ratio"] = (sum(w["spm"] > seg["fast_spm"] for w in windows) / len(windows)) if windows else None
         events["rate_windows"] = windows
 
-        # ── 3) 군말: 분당 횟수
-        fl = [w for w in words if is_filler(w["word"])]
-        events["fillers"] = [{"t": w["start"], "word": w["word"]} for w in fl]
+        # ── 3) 군말: 받아 적은 "음·어" + 대본에 없는 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어" → 분당 횟수 (구현기록 41)
+        tokens = None
+        if script and script.strip():
+            from collections import Counter
+            tokens = Counter(re.sub(r"[^가-힣 ]", " ", re.sub(r"\[[^\]]*\]", " ", script)).split())
+        fl = [w for w in words if is_filler(w["word"]) or filler_marker(w["word"], tokens)]
+        said = [{"t": w["start"], "end": w["end"], "word": w["word"], "source": "words"} for w in fl]
+        events["fillers"] = sorted(said + filler_sounds(audio, voiced, said), key=lambda f: f["t"])
         minutes = dur / 60
-        m["filler_per_min"] = len(fl) / minutes
+        m["filler_per_min"] = len(events["fillers"]) / minutes
 
         # ── 4) 머뭇거림 = 문장 중간 긴 멈춤. 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
         hes = []
