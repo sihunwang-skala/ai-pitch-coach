@@ -368,6 +368,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "duration": round(dur, 1), "rubric_version": rubric["version"], "context": context,
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}",
+                   "stt_device": None if (srt or reuse_words) else "/".join(A.stt_device()),
                    "stt_prompt": None if (srt or reuse_words) else (A.stt_prompt(project) if A.STT_TERMS else A.FILLER_PROMPT),
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),

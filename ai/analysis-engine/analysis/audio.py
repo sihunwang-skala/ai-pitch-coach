@@ -41,11 +41,26 @@ def load_audio(media: Path) -> np.ndarray:
     return audio
 
 
+def stt_device():
+    """받아 적기를 돌릴 장치와 계산 형식: (device, compute_type).
+
+    STT_DEVICE(auto/cuda/cpu, 기본 auto), STT_COMPUTE(기본: cuda면 float16, cpu면 int8)로 바꿀 수 있다.
+    auto = NVIDIA GPU(CUDA)가 보이면 cuda, 아니면 cpu. 예전에는 cpu로 고정이라 GPU 서버에서도 CPU로 돌았다 (구현기록 39).
+    Mac은 faster-whisper(CTranslate2)가 Apple GPU를 지원하지 않아 늘 cpu다.
+    """
+    dev = os.environ.get("STT_DEVICE", "auto")
+    if dev == "auto":
+        import ctranslate2
+        dev = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+    return dev, os.environ.get("STT_COMPUTE") or ("float16" if dev == "cuda" else "int8")
+
+
 @lru_cache(maxsize=2)
 def _model(name):
-    """Whisper 모델을 한 번만 읽어 두고 다시 쓴다(읽는 데 수 초 걸림). CPU, int8 압축."""
+    """Whisper 모델을 한 번만 읽어 두고 다시 쓴다(읽는 데 수 초 걸림). 장치·계산 형식은 stt_device()."""
     from faster_whisper import WhisperModel
-    return WhisperModel(name, device="cpu", compute_type="int8")
+    dev, ct = stt_device()
+    return WhisperModel(name, device=dev, compute_type=ct)
 
 
 # 받아 적기 힌트에 넣을 용어를 고를 때, 조사·어미로 끝나는 낱말은 뺀다(명사 묶음만 남기려고)
