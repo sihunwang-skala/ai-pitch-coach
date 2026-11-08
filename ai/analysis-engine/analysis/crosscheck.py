@@ -12,7 +12,7 @@
 """
 import re
 
-from . import llm
+from . import llm, phonetic
 
 # ── 한국어 숫자 읽기 ─────────────────────────────────────────
 SINO = {"영": 0, "공": 0, "일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "륙": 6, "칠": 7, "팔": 8, "구": 9}
@@ -207,6 +207,10 @@ def _typo_window(w, b):
 def _near(a, b):
     """받아쓰기 오타 정도의 차이인가 ('한빛씨' ↔ '한빛시'). 공식 용어의 일부이거나,
     같은 길이 구간에서 소리가 비슷한 글자 하나만 다르면 같은 말로 본다. '민원봇'처럼 다른 글자가 들어가면 다른 이름."""
+    # 영어 용어를 한글 소리로 적은 것("데이터 옵스" ↔ "DataOps", "AI 에이전트 플랫폼" ⊃ "AI Agent")도 같은 말 (구현기록 40)
+    sa, sb = phonetic.sound(a), phonetic.sound(b)
+    if sa and sb and (phonetic.same(a, b) or (min(len(sa), len(sb)) >= phonetic.SHORT and (sa in sb or sb in sa))):
+        return True
     a, b = llm.norm(a), llm.norm(b)
     if not a or not b:
         return False
@@ -221,12 +225,14 @@ def _near(a, b):
 
 
 def _used(term, sentences):
-    """공식 용어를 썼는가. 받아쓰기 오타('한비씨')는 쓴 것으로 친다."""
+    """공식 용어를 썼는가. 받아쓰기 오타('한비씨')와 한글 소리로 적은 것('데이터 옵스' = DataOps)은 쓴 것으로 친다."""
     t = llm.norm(term)
     whole = "".join(llm.norm(s["text"]) for s in sentences)
     if t in whole:
         return True
-    return any(_typo_window(whole[i:i + len(t)], t) for i in range(0, max(1, len(whole) - len(t) + 1)))
+    if any(_typo_window(whole[i:i + len(t)], t) for i in range(0, max(1, len(whole) - len(t) + 1))):
+        return True
+    return phonetic.find(term, " ".join(s["text"] for s in sentences))[0] > 0
 
 
 def check_terms(sentences, terms, warn=None):

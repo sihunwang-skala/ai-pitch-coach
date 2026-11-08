@@ -644,12 +644,14 @@ def _overlap(message, quote, sentences, t):
     입력: 메시지, 인용, 전사문, 인용 시각 / 출력: 0~1 비율. 낱말은 앞 2글자 기준(crosscheck.stems).
     """
     from .crosscheck import stems
-    ms = stems(message)
+    from .phonetic import read_english
+    # 양쪽 영어 낱말을 한글 소리로 바꿔 센다: 메시지 "AI Agent" ↔ 전사문 "AI 에이전트"가 다른 낱말로 세지지 않게 (구현기록 40)
+    ms = stems(read_english(message))
     if not ms:
         return 1.0
     i = next((k for k, s in enumerate(sentences) if s["start"] == t), None)
     ctx = quote + " " + " ".join(s["text"] for s in sentences[i:i + 2]) if i is not None else quote
-    return len(ms & stems(ctx)) / len(ms)
+    return len(ms & stems(read_english(ctx))) / len(ms)
 
 
 # 메시지 전달로 인정하는 최소 낱말 겹침. 예시 하나로 정한 값(빠뜨린 M3 20%, 전달한 M2 38%·M1 83%, 구현기록 8).
