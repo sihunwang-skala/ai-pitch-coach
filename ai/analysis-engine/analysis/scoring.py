@@ -194,7 +194,7 @@ def _segment_text(f):
 
 def _span(x):
     """사건 하나의 정확한 시각 {start, end}(초, 소수 둘째 자리). findings[].events에 쓴다 (구현기록 46)."""
-    return {"start": round(x["start"], 2), "end": round(x["end"], 2)}
+    return {"start": round(float(x["start"]), 2), "end": round(float(x["end"]), 2)}  # numpy 숫자도 일반 숫자로
 
 
 def find_segments(audio_ev, motion_ev, duration, rubric):
@@ -270,16 +270,16 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         if len(fil) >= 2:
             add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil if f.get("source") != "sound"}),
                 _sound=sum(1 for f in fil if f.get("source") == "sound"),
-                events=[{"t": round(f["t"], 2), "word": f["word"].strip(",. ") if f.get("source") != "sound" else "음·어(소리)"}
+                events=[{"t": round(float(f["t"]), 2), "word": f["word"].strip(",. ") if f.get("source") != "sound" else "음·어(소리)"}
                         for f in fil])
         drops = [d for d in audio_ev.get("trailing", []) if a <= d["t"] < b and d["drop"] > 8]
         if drops:
             add("TRAILING_DROP", a, b, round(max(d["drop"] for d in drops), 1),
-                events=[{"t": round(d["t"], 2), "value": round(d["drop"], 1)} for d in drops])
+                events=[{"t": round(float(d["t"]), 2), "value": round(float(d["drop"]), 1)} for d in drops])
         qs = [x for x in audio_ev.get("quiet", []) if a <= x["start"] < b]
         if qs:
             add("QUIET_VOICE", a, b, round(max(x["below"] for x in qs), 1),
-                events=[{**_span(x), "value": round(x["below"], 1)} for x in qs])
+                events=[{**_span(x), "value": round(float(x["below"]), 1)} for x in qs])
         touch = [x for x in motion_ev.get("face_touches", []) if a <= x["start"] < b]
         if touch:
             add("FACE_TOUCH", a, b, len(touch), events=[_span(x) for x in touch])
@@ -287,7 +287,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         # 고칠 점이나 판단 보류(얼굴 안 보임)가 있는 창에는 칭찬을 붙이지 않는다 (구현기록 34 의심 2번, 35에서 고침)
         has_issue = any(f["start"] == a and SEGMENT_ITEM[f["code"]][1] in ("improve", "hold") for f in found)
         if not has_issue and len(g) >= 2 and (not rw or 270 <= rw["spm"] <= 360):
-            add("GOOD_GESTURE", a, b, len(g), events=[{"t": round(x["t"], 2)} for x in g])
+            add("GOOD_GESTURE", a, b, len(g), events=[{"t": round(float(x["t"]), 2)} for x in g])
         t += win
 
     # ── 이웃한 같은 code를 하나로 묶는다
