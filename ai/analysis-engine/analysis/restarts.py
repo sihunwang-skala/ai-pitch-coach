@@ -83,6 +83,8 @@ def exclude(metrics, events, findings, restarts, duration):
     m = dict(metrics)
     if m.get("filler_per_min") is not None:
         m["filler_per_min"] = len(fil) / minutes
+    if m.get("filler_count") is not None:  # "다시" 구간 군말을 뺀 총횟수 (구현기록 48)
+        m["filler_count"] = len(fil)
     if m.get("hesitation_per_min") is not None:
         m["hesitation_per_min"] = len(hes) / minutes
     # 군말·멈춤 지적만 뺀다. code가 없는 예전 리포트는 문구("머뭇거림")로 알아본다 (구현기록 35)

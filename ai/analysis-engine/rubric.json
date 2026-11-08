@@ -16,6 +16,7 @@
       "fmt": 0,
       "pct": true
     },
+    "filler_count": {"label": "군말 횟수(점수에 쓴 것)", "unit": "회", "source": "전사문+음성", "fmt": 0, "note": "점수에는 안 씀(분당 값 filler_per_min을 씀). 회차 비교용, 구현기록 48"},
     "filler_per_min": {
       "label": "군말",
       "unit": "회/분",

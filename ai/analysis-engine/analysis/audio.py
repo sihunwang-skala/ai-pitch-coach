@@ -459,6 +459,8 @@ def analyze_audio(audio, words, rules, script=None):
         events["fillers"] = sorted(said + filler_sounds(audio, voiced, said), key=lambda f: f["t"])
         minutes = dur / 60
         m["filler_per_min"] = len(events["fillers"]) / minutes
+        # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)
+        m["filler_count"] = len(events["fillers"])
 
         # ── 4) 머뭇거림 = 문장 중간 긴 멈춤. 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
         hes = []
