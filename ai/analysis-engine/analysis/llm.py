@@ -310,6 +310,32 @@ def _names_rule_metric(reason, item):
     return False
 
 
+# 조정 이유가 구간을 가리키는 표현: "20~30초", "0:20", "1분 10초", "구간"
+SEGMENT_REF = re.compile(r"\d+\s*[~∼\-–]\s*\d+\s*초|\d+:\d{2}|\d+\s*분\s*\d+\s*초|구간")
+
+
+def _names_finding(reason, findings):
+    """조정 이유가 10초 구간 지적을 가리키는가.
+
+    왜: 구간 지적은 점수에 넣지 않기로 했다(본인 평소 대비 순간이라 항목 점수와 기준이 다름, 진행기록 79).
+    그런데 AI가 "20~30초 구간에서 아래쪽을 8초 봤어요"처럼 구간 지적을 이유로 −1을 하면 같은 근거로 두 번 깎는다
+    (영상 9 실제 재분석에서 시선·안정감 4.9 → 3.9, 진행기록 109 → 구현기록 47).
+    입력: AI가 쓴 조정 이유, 구간 지적 목록 / 출력: True면 조정을 버린다.
+    판단(둘 중 하나): ① 구간을 가리키는 표현(SEGMENT_REF) ② 구간 지적 문장의 괄호 앞부분(띄어쓰기 빼고 5글자 이상, 예: "말이빨라요")이 그대로 나옴
+    """
+    r = reason or ""
+    if not r:
+        return False
+    if SEGMENT_REF.search(r):
+        return True
+    nr = norm(r)
+    for f in findings or []:
+        head = norm(re.sub(r"\(.*", "", f.get("text", "")))
+        if len(head) >= 5 and head in nr:
+            return True
+    return False
+
+
 def _trim_transcript(sentences, findings, max_tokens):
     """코칭에 넣을 전사문. 길면 앞·뒤와 지적 구간 주변 문장만 남긴다.
 
@@ -369,7 +395,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
 
     AI는 한 번만 묻는다(다수결 아님, temperature 0.2). 코드가 확인·막는 것
     - 조정은 −1/0/+1만(스키마 enum + 코드로 한 번 더 자름). 구성(structure)은 조정 금지(이미 LLM 체크로 낸 점수)
-    - 조정 이유가 규칙 지표면 조정을 버림(_names_rule_metric, 구현기록 33)
+    - 조정 이유가 규칙 지표면 조정을 버림(_names_rule_metric, 구현기록 33), 구간 지적이면 버림(_names_finding, 구현기록 47)
     - comment·tip 속 숫자가 측정값에 없으면 "확인 안 됨"(_verified)
     - 평가위원 관점은 목록 안에서만 고르게 스키마를 바꿈(지어낸 '기계공학 전문가' 방지, 구현기록 11)
     - "나아졌나" 판정 결과(expert_followup)는 번호가 맞는 것만 남긴다. 회차 비교의 최종 판단은 코드가 한다(구현기록 20)
@@ -430,6 +456,11 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         if adj and _names_rule_metric(reason, it):
             it["adjust_dropped"] = {"adjust": adj, "reason": reason}
             checks.append(f"{it['label']}: 규칙 지표를 이유로 한 조정 {adj:+d}을 버림 — {reason[:60]}")
+            adj = 0
+        # 구간 지적을 이유로 한 조정도 버린다 (구간은 점수에 넣지 않음, 구현기록 47)
+        elif adj and _names_finding(reason, findings):
+            it["adjust_dropped"] = {"adjust": adj, "reason": reason}
+            checks.append(f"{it['label']}: 구간 지적을 이유로 한 조정 {adj:+d}을 버림 — {reason[:60]}")
             adj = 0
         it["llm_adjust"] = adj
         it["adjust_reason"] = reason if adj else ""

@@ -41,8 +41,9 @@ class ReportRow(Open):
     messages: Optional[list[int]] = Field(None, description="[전달한 수, 전체 수]")
     goals: Optional[list[int]] = Field(None, description="지난 회차 목표 [달성 수, 전체 수]")
     items: Optional[dict[str, Optional[float]]] = Field(None, description="항목별 점수 {speech_rate, delivery, confidence, tone_manner, structure}. null = 판단 보류")
-    running: Optional[bool] = Field(None, description="분석 중이면 true (이때는 id·step만 옴)")
-    status: Optional[Literal["FAILED"]] = Field(None, description="실패한 분석이면 FAILED (이때는 error가 옴)")
+    running: Optional[bool] = Field(None, description="분석 중이면 true (이때는 id·status·step만 옴)")
+    status: Literal["DONE", "RUNNING", "FAILED"] = Field(description="모든 행에 있음: DONE 성공 / RUNNING 분석 중 / FAILED 실패(이때는 error가 옴)")
+    attemptId: Optional[str] = Field(None, description="성공 행: POST /api/analyze에 넘긴 attempt_id 그대로")
     error: Optional[dict[str, str]] = None
 
 

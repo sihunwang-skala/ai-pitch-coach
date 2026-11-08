@@ -170,9 +170,52 @@ def is_hallucination(text, no_speech_prob, avg_logprob):
     return no_speech_prob > 0.6 and avg_logprob < -1.0
 
 
+def _number_syllables(digits):
+    """숫자를 한자어로 읽을 때의 음절 수. 예: 3 → 1(삼), 30 → 2(삼십), 2026 → 5(이천이십육), 10 → 1(십), 15000 → 3(만오천).
+    "3가지(세 가지)"처럼 고유어로 읽는 경우도 1~2음절이라 차이가 작다. 근거 기록 없음(설계값, 구현기록 47)"""
+    n = int(digits) if digits.isdigit() else 0
+    if n == 0:
+        return len(digits)  # "0", "007" — 영·공을 한 글자씩
+    out, groups = 0, []
+    while n:
+        groups.append(n % 10000)
+        n //= 10000
+    for gi, g in enumerate(groups):
+        if g == 0:
+            continue
+        for pos, d in enumerate(reversed(f"{g:04d}")):
+            d = int(d)
+            if d == 0:
+                continue
+            out += (0 if (d == 1 and pos > 0) else 1) + (1 if pos > 0 else 0)  # "일" 생략(십·백·천), 단위 글자
+        if gi > 0:
+            out += 1 - (1 if g == 1 and gi == 1 else 0)  # 만·억 (만은 "일만" 대신 "만")
+    return out
+
+
 def syllables(text):
-    """한글 음절(글자) 수. 말 속도(음절/분)를 셀 때 쓴다. 영어·숫자는 세지 않는다."""
-    return len(re.findall(r"[가-힣]", text))
+    """말한 음절 수. 말 속도(음절/분)를 셀 때 쓴다.
+
+    한글은 글자 수, 영어는 한글 소리로 바꿔 센다(phonetic.read_word: AI → 에이아이 4, GPU → 지피유 3, MLOps → 엠엘옵스 4),
+    숫자는 읽는 음절 수(_number_syllables: 3 → 1, 2026 → 5, 소수점은 "점" 1).
+    예전에는 한글만 세어 "AI", "3개월"의 영어·숫자가 0이었다 → 기술 용어가 많은 구간이 실제보다 느리게 나옴
+    (영상 9: 단어 471개 중 37개에 영어·숫자, 진행기록 110 → 구현기록 47).
+    모르는 소문자 영어 낱말은 모음 묶음 수로 어림한다(예: "dashboard" → 3).
+    """
+    from .phonetic import read_word
+    n = len(re.findall(r"[가-힣]", text))
+    for m in re.finditer(r"[A-Za-z]+|\d+(?:[.,]\d+)?", text):
+        tok = m.group(0)
+        if tok[0].isdigit():
+            whole, _, frac = tok.replace(",", "").partition(".")
+            n += _number_syllables(whole) + (1 + len(frac) if frac else 0)
+            continue
+        spoken = read_word(tok)
+        k = len(re.findall(r"[가-힣]", spoken))
+        if k == 0:  # 한글로 못 바꾼 낱말: 모음 묶음 수로 어림
+            k = max(1, len(re.findall(r"[aeiouy]+", tok.lower())))
+        n += k
+    return n
 
 
 def is_filler(word):

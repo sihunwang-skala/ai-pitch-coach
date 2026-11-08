@@ -334,7 +334,7 @@ def job(sid: str):
 
 
 @app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
-         description="세션마다 한 줄. 분석 중이면 {id, running, step}, 실패면 {id, title, created, project_id, status: FAILED, error}")
+         description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step만) / FAILED(실패, error). 성공 행에는 attemptId도")
 def reports():
     out = []
     for d in sorted(DATA.iterdir()):
@@ -343,7 +343,9 @@ def reports():
             r = json.loads(p.read_text())
             m = r.get("messages") or {}
             gr = r.get("goal_results") or []
-            out.append({"id": r["id"], "title": r["title"], "created": r["created"],
+            # status는 모든 행에 넣는다(예전엔 성공 행에 없었음 — "없으면 성공"이 헷갈린다는 팀 요청, 구현기록 48)
+            out.append({"id": r["id"], "status": r.get("status") or "DONE", "attemptId": r.get("attemptId"),
+                        "title": r["title"], "created": r["created"],
                         "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
                         "project_id": r.get("project_id"), "split": _meta(d).get("split"),
                         "messages": [m["delivered"], m["total"]] if m else None,
@@ -351,7 +353,7 @@ def reports():
                         "media_deleted": bool(r.get("media_deleted")),
                         "items": {k: v["score"] for k, v in r["items"].items()}})
         elif d.name in jobs and jobs[d.name]["status"] == "running":
-            out.append({"id": d.name, "running": True, "step": jobs[d.name]["step"]})
+            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"]})
         elif (d / "error.json").exists():
             f = json.loads((d / "error.json").read_text())
             out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")})
