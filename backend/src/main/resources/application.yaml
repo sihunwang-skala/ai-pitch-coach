@@ -2,7 +2,7 @@ spring:
   application:
     name: presentation-coach
   datasource:
-    url: jdbc:postgresql://localhost:5432/coach
+    url: jdbc:postgresql://localhost:5433/coach
     username: coach
     password: ${DB_PASSWORD:coach_local}
     hikari:
