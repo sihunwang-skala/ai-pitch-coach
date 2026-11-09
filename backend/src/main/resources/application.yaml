@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: presentation-coach
+  datasource:
+    url: jdbc:postgresql://localhost:5433/coach
+    username: coach
+    password: ${DB_PASSWORD:coach_local}   # env var if set, otherwise local default
+  jpa:
+    hibernate:
+      ddl-auto: update        # create/alter tables from entities (until midterm)
+    show-sql: true            # print SQL to console (for learning/debugging)
+    open-in-view: false       # close DB connection after the service layer finishes
+
+engine:
+  base-url: http://localhost:8000   # 은주's analysis engine
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
