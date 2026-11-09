@@ -92,7 +92,9 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
         raise InputTooLong(f"입력 약 {need}토큰 > 한도 {CTX_TOKENS}토큰")
     if PROVIDER == "bedrock":
         return _bedrock(system, user, schema, out_tokens)
-    r = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=180, json={
+    token = os.environ.get("OLLAMA_API_TOKEN", "").strip()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    r = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=180, headers=headers, json={
         "model": OLLAMA_MODEL, "stream": False, "think": False, "format": schema,
         # num_predict: 출력 길이 상한. 없으면 작은 모델이 목록을 끝없이 늘어놓다 시간 초과가 난다 (구현기록 9)
         "options": {"temperature": temperature, "num_ctx": CTX_TOKENS, "num_predict": out_tokens},
