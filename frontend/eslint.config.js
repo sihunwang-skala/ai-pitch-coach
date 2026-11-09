@@ -9,6 +9,7 @@ import eslintConfigPrettier from 'eslint-config-prettier';
 
 export default defineConfig([
   globalIgnores(['dist']),
+  ...pluginQuery.configs['flat/recommended'], // TanStack Query 규칙
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -21,4 +22,5 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  eslintConfigPrettier, // Prettier와 겹치는 규칙 끄기 (항상 맨 마지막)
 ])
