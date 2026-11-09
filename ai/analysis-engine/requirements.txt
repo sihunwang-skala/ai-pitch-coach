@@ -1,0 +1,16 @@
+# 분석 엔진 서버가 직접 쓰는 패키지 (Python 3.12, 2026-11-09 이 버전으로 시험함)
+# 설치: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+# 같은 버전을 그대로 맞추려면(의존 패키지까지 고정, macOS arm64에서 뽑음): requirements.lock.txt
+fastapi==0.162.0
+uvicorn==0.54.0
+python-multipart==0.0.33
+pydantic==2.14.2
+httpx==0.28.1
+faster-whisper==1.2.1
+numpy==2.5.4
+scipy==1.18.1
+librosa==1.0.0
+soundfile==0.14.0
+pypdf==6.21.4
+# 선택: LLM_PROVIDER=bedrock(AWS Bedrock Claude)로 바꿀 때만. 지금 기본(ollama)에서는 필요 없음
+# anthropic
