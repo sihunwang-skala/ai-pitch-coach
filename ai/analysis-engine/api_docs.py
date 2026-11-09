@@ -67,7 +67,7 @@ class Finding(BaseModel):
 
 
 class Report(Open):
-    """report.json 전체. 여기 적은 것 말고도 칸이 더 있다(형식 1.0, 맨 위 칸 43개)."""
+    """report.json 전체. 여기 적은 것 말고도 칸이 더 있다(형식 1.1, 맨 위 칸 43개)."""
     schemaVersion: str = Field(description="report.json 모양의 버전", examples=["1.1"])
     status: Literal["DONE", "FAILED"]
     error: Optional[dict[str, str]] = Field(None, description="실패 시 {code, message}")

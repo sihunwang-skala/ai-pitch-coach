@@ -39,7 +39,7 @@ RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
 
 import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
 
-app = FastAPI(title="발표 코칭 분석 엔진 API", version="report 형식 1.0", openapi_tags=D.TAGS,
+app = FastAPI(title="발표 코칭 분석 엔진 API", version="report 형식 1.1", openapi_tags=D.TAGS,
               description="영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: "
                           "POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. "
                           "칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C")
