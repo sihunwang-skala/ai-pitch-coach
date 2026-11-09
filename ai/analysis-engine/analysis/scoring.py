@@ -3,7 +3,7 @@
 점수 순서: 지표 값 → part_score(지표 점수 1~5) → score_items(비중대로 섞어 항목 점수) → total(항목 평균 = 종합)
 AI(LLM)는 여기서 점수를 내지 않는다. 항목 점수 ±1 조정은 llm.coach가 나중에 한다.
 구간 지적: find_segments가 10초 창마다 규칙에 걸리는 곳을 찾는다.
-기준표 이력: v0.1~v0.5 (rubric.json의 changes, 결정기록 3·11)
+기준표 이력: v0.1~v0.6 (rubric.json의 changes, 결정기록 3·11)
 """
 import copy
 import re

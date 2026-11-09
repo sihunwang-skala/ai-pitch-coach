@@ -33,6 +33,7 @@ RUBRIC_PATH = ROOT / "rubric.json"
 
 
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
+# rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
 SCHEMA_VERSION = "1.1"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46)
 
