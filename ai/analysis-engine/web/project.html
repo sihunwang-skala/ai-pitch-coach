@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발표 건</title>
+<link rel="stylesheet" href="css/app.css">
+<style>
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .msg { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 8px; align-items: start; margin-top: 6px; }
+  .msg b { padding-top: 8px; }
+  .msg textarea { min-height: 44px; }
+  details.doc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  details.doc textarea { min-height: 160px; margin-top: 6px; }
+  .st table { font-size: 13px; }
+  .st td, .st th { padding: 5px 6px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">발표 코칭 분석 엔진</a>
+  <nav><a href="index.html">리허설 이력</a><a class="on" href="project.html">발표 건</a><a href="rehearse.html">리허설 하기</a><a href="qa.html">질의응답 연습</a><a href="rate.html">독립 채점</a><a href="verify.html">검증 결과</a><a href="models.html">모델 비교</a></nav>
+</header>
+<main>
+  <h1>발표 건</h1>
+  <p class="muted small">발표 하나에 RFP·회사 정보·제한 시간·<b>꼭 전달할 메시지</b>를 묶어 둡니다. 리허설과 질의응답 연습이 이 정보를 함께 씁니다. 같은 발표 건의 리허설끼리 회차를 비교합니다. 내용은 이 컴퓨터의 로컬 서버에만 저장됩니다.</p>
+  <div class="layout" style="margin-top:14px">
+    <div class="card" style="padding:10px">
+      <div class="row" style="margin-bottom:8px"><button id="new" class="primary">새 발표 건</button><button id="example">예시 만들기</button></div>
+      <div id="list" class="small muted">불러오는 중…</div>
+    </div>
+    <div id="edit"><div class="card muted">왼쪽에서 발표 건을 고르거나 새로 만드세요. <b>예시 만들기</b>는 한빛시 AI 민원 안내 제안(예시 대본과 같은 내용)을 만듭니다.</div></div>
+  </div>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const personas = await (await fetch("/api/personas")).json();
+let cur = null, poll = null;
+
+async function list() {
+  const all = await (await fetch("/api/projects")).json();
+  $("list").innerHTML = all.length ? all.map((p) => `<div class="list-row ${cur?.id === p.id ? "on" : ""}" data-id="${p.id}">
+    <b>${esc(p.title)}</b><div class="small muted">메시지 ${p.messages}개 · ${p.time_limit_min ? p.time_limit_min + "분" : "시간 제한 없음"} · ${p.strategy_status === "done" ? "전략 있음" : p.strategy_status === "running" ? "전략 만드는 중" : "전략 없음"}</div></div>`).join("")
+    : '<div class="muted small">아직 없음</div>';
+  $("list").querySelectorAll("[data-id]").forEach((n) => (n.onclick = () => open(n.dataset.id)));
+}
+
+async function open(id) {
+  cur = await (await fetch(`/api/projects/${id}`)).json();
+  history.replaceState(null, "", `?id=${id}`);
+  render();
+  list();
+  clearInterval(poll);
+  if (cur.strategy_status === "running") poll = setInterval(async () => {
+    const p = await (await fetch(`/api/projects/${id}`)).json();
+    if (p.strategy_status !== "running") { clearInterval(poll); cur = p; render(); list(); }
+  }, 3000);
+}
+
+function field(k, label, hint, rows = 8) {
+  return `<details class="doc card" style="margin-top:10px" ${cur[k] ? "" : "open"}><summary>${label} <span class="muted small">${esc(hint)}${cur[k] ? ` · ${cur[k].length}자` : ""}</span></summary>
+    <div class="row small" style="margin-top:6px"><label style="cursor:pointer;text-decoration:underline">파일에서 불러오기 (PDF·TXT)<input type="file" data-load="${k}" accept=".pdf,.txt,.md,text/plain,application/pdf" hidden></label><span class="muted" data-loadmsg="${k}"></span></div>
+    <textarea class="field" data-k="${k}" rows="${rows}">${esc(cur[k] || "")}</textarea></details>`;
+}
+
+function render() {
+  const st = cur.strategy;
+  const bt = Object.entries(personas.bid_types).map(([k, v]) => `<option value="${k}" ${cur.bid_type === k ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+  $("edit").innerHTML = `
+  <div class="card">
+    <div class="row"><input id="title" type="text" value="${esc(cur.title)}" size="40">
+      <a class="btn" href="rehearse.html?project=${cur.id}">이 발표 건으로 리허설</a>
+      <a class="btn" href="qa.html?project=${cur.id}">질의응답 연습</a>
+      <button id="del" class="small">지우기</button></div>
+    <div class="row" style="margin-top:10px">
+      <label class="small">입찰 방식 (질의응답 평가위원 구성) <select id="bid">${bt}</select></label>
+      <label class="small">도메인 <select id="domain"><option value="">고르지 않음</option>${Object.entries(personas.domains || {}).map(([k, v]) => `<option value="${k}" ${cur.domain === k ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select></label>
+      <label class="small">제한 시간 <input id="limit" type="number" min="1" max="180" step="1" value="${cur.time_limit_min ?? ""}"> 분</label>
+    </div>
+    <div class="small muted" style="margin-top:4px">${esc(personas.bid_types[cur.bid_type || "모름"]?.note || "")}${cur.domain && personas.domains?.[cur.domain] ? ` · 도메인 전문가 관점: ${esc(personas.domains[cur.domain].style)}` : ""}</div>
+  </div>
+  <div class="card" style="margin-top:10px" id="slidesCard">
+    <b>발표 자료 (필수)</b> <span class="muted small">pptx·pdf를 올리면 슬라이드별 글자와 제목을 읽습니다 → 꼭 전달할 메시지 자동 추출, 슬라이드 숫자 대조</span>
+    <div class="row small" style="margin-top:6px"><label class="btn" style="cursor:pointer">발표 자료 올리기<input type="file" id="slideFile" accept=".pptx,.pdf" hidden></label>
+      <label class="muted" title="pptx 발표자 노트가 있으면 스크립트를 노트로 바꿉니다"><input type="checkbox" id="replaceScript"> 적어 둔 스크립트를 노트로 바꾸기</label>
+      <span class="muted" id="slideMsg">${cur.slides_text ? `슬라이드 ${(cur.slides_text.match(/\[슬라이드 \d+\]/g) || []).length}장 들어 있음` : "아직 없음"}</span></div>
+    ${cur.slide_titles ? `<ol class="small" style="margin:6px 0 0 18px">${cur.slide_titles.split("\n").map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
+  </div>
+  ${field("script_text", "발표 스크립트 (필수)", "[슬라이드 N] 줄로 슬라이드를 나눠 주세요 → 슬라이드별 시간·말하지 않은 슬라이드를 추정합니다. pptx 발표자 노트가 있으면 자료를 올릴 때 자동으로 채웁니다", 8)}
+  ${field("rfp_text", "RFP (제안요청서) · 리허설은 선택, 질의응답 연습은 필수", "리허설: RFP와 다르게 말한 숫자·용어를 봅니다. 질의응답 연습: \"RFP에는 A인데 왜 A'?\" 같은 질문의 근거가 됩니다. 발표 전략도 RFP로 만듭니다")}
+  ${field("company_text", "우리 회사 정보 (선택)", "강점, 개발 실적(숫자 포함), 협력 업체", 6)}
+  ${field("competitor_text", "경쟁사 정보 (선택)", "공개 정보 수준. 없으면 비워 두세요", 4)}
+  ${field("proposal_text", "제안서 (선택, 요약 또는 전체)", "발표에서 말한 숫자를 제안서와 맞대 봅니다. 수백 쪽이어도 됩니다: 질문·전략에는 관련 문단만 골라 씁니다", 6)}
+  <div class="card" style="margin-top:10px">
+    <label class="f" style="margin-top:0">공식 용어 (쉼표로 구분, 선택)</label>
+    <input id="terms" type="text" value="${esc(cur.terms || "")}" style="width:100%" placeholder="예: 한빛시 AI 민원 안내 서비스, 관리 화면">
+    <label class="f">슬라이드 제목 (한 줄에 하나, 선택)</label>
+    <textarea class="field" id="slides" rows="3">${esc(cur.slide_titles || "")}</textarea>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button id="save" class="primary">저장</button>
+    <button id="mk" ${cur.strategy_status === "running" ? "disabled" : ""}>${cur.strategy_status === "running" ? "전략 만드는 중… (1~3분)" : st ? "발표 전략 다시 만들기" : "발표 전략 만들기"}</button>
+    <span id="msg" class="small muted">${cur.strategy_status === "error" ? "전략 실패: " + esc(cur.strategy_error) : ""}</span>
+  </div>
+
+  <h2>꼭 전달할 메시지 <span class="muted small">리허설 리포트에서 메시지마다 "전달함 / 빠뜨림 / 몇 분 몇 초"를 봅니다 (최대 10개)</span></h2>
+  <div class="card">
+    <div id="msgs"></div>
+    <div class="row" style="margin-top:10px"><button id="autoMsg" class="primary">발표 자료·스크립트에서 자동 추출</button><button id="addMsg">메시지 추가</button>
+      ${st?.messages?.length ? `<button id="fromSt" title="4-4-4 메시지 전략">전략의 메시지로 바꾸기 (${st.messages.length}개)</button>` : ""}
+      <button id="saveMsg" class="primary">메시지 저장</button></div>
+  </div>
+  ${st ? strategyView(st) : ""}`;
+  renderMsgs(cur.messages || []);
+  document.querySelectorAll("input[data-load]").forEach((inp) => (inp.onchange = async () => {
+    const f = inp.files[0], k = inp.dataset.load, msg = document.querySelector(`[data-loadmsg="${k}"]`);
+    if (!f) return;
+    msg.textContent = "읽는 중…";
+    const fd = new FormData();
+    fd.append("file", f);
+    const r = await fetch("/api/extract", { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) return (msg.textContent = "실패: " + j.detail);
+    document.querySelector(`textarea[data-k="${k}"]`).value = j.text;
+    msg.textContent = `${f.name}: ${j.pages ? j.pages + "쪽, " : ""}${j.chars.toLocaleString()}자 불러옴 (저장을 눌러야 남습니다)`;
+  }));
+  $("save").onclick = save;
+  $("saveMsg").onclick = save;
+  $("addMsg").onclick = () => renderMsgs([...readMsgs(), { text: "", source: "직접 입력" }]);
+  $("slideFile").onchange = async () => {
+    const f = $("slideFile").files[0];
+    if (!f) return;
+    $("slideMsg").textContent = "읽는 중…";
+    const fd = new FormData();
+    fd.append("file", f);
+    // 스크립트를 이미 적었는데 노트로 바꿀지 물어본다 (노트가 있을 때만 서버가 바꿈)
+    const hasScript = (document.querySelector('[data-k="script_text"]')?.value || "").trim().length > 0;
+    const replace = hasScript && $("replaceScript").checked;
+    const r = await fetch(`/api/projects/${cur.id}/slides${replace ? "?replace_script=true" : ""}`, { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) return ($("slideMsg").textContent = "실패: " + j.detail);
+    await open(cur.id);
+    const bits = [`슬라이드 ${j.slides}장을 읽었습니다`];
+    if (j.hidden) bits.push(`숨긴 슬라이드 ${j.hidden}장은 뺐습니다`);
+    if (j.script_from_notes) bits.push(`발표자 노트(${j.notes_slides}장)로 스크립트를 채웠습니다`);
+    if (j.script_kept) bits.push(`노트가 있지만 이미 적은 스크립트를 그대로 뒀습니다 (노트로 바꾸려면 아래 칸을 체크하고 다시 올리세요)`);
+    $("slideMsg").textContent = bits.join(" · ");
+  };
+  $("autoMsg").onclick = async () => {
+    await save();
+    $("autoMsg").disabled = true; $("autoMsg").textContent = "뽑는 중… (1분 안팎)";
+    const r = await fetch(`/api/projects/${cur.id}/messages/auto`, { method: "POST" });
+    const j = await r.json();
+    if (!r.ok) { $("autoMsg").disabled = false; $("autoMsg").textContent = "발표 자료·스크립트에서 자동 추출"; return ($("msg").textContent = j.detail); }
+    await open(cur.id);
+    $("msg").textContent = `메시지 ${j.messages.length}개를 뽑았습니다` + (j.dropped.length ? ` (근거가 원문에 없어 ${j.dropped.length}개는 버림)` : "");
+  };
+  $("fromSt") && ($("fromSt").onclick = () => renderMsgs(st.messages.map((m) => ({ text: m.text, why: m.why, source: "전략" }))));
+  $("mk").onclick = async () => {
+    await save();
+    const r = await fetch(`/api/projects/${cur.id}/strategy`, { method: "POST" });
+    if (!r.ok) return ($("msg").textContent = (await r.json()).detail);
+    open(cur.id);
+  };
+  $("del").onclick = async () => {
+    if (!confirm(`"${cur.title}" 발표 건을 지울까요? 리허설 기록은 남습니다.`)) return;
+    await fetch(`/api/projects/${cur.id}`, { method: "DELETE" });
+    cur = null; $("edit").innerHTML = ""; history.replaceState(null, "", "?"); list();
+  };
+}
+
+function renderMsgs(ms) {
+  $("msgs").innerHTML = ms.length ? ms.map((m, i) => `<div class="msg"><b>M${i + 1}</b>
+    <textarea class="field" data-src="${esc(m.source || "직접 입력")}" data-why="${esc(m.why || "")}">${esc(m.text)}</textarea>
+    <button data-rm="${i}" class="small">빼기</button></div>
+    ${m.why ? `<div class="small muted" style="margin-left:48px">${esc(m.source)} · ${esc(m.why)}</div>` : ""}`).join("")
+    : '<div class="muted small">메시지가 없으면 리포트는 LLM이 핵심 메시지를 짐작하는 기존 방식(S1)으로 봅니다. 발표 전략을 만들면 메시지 후보가 나옵니다.</div>';
+  $("msgs").querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => renderMsgs(readMsgs().filter((_, i) => i !== +b.dataset.rm))));
+}
+const readMsgs = () => [...$("msgs").querySelectorAll("textarea")].map((t) => ({ text: t.value, source: t.dataset.src, why: t.dataset.why }));
+
+async function save() {
+  const body = { title: $("title").value, bid_type: $("bid").value, domain: $("domain").value, time_limit_min: $("limit").value, terms: $("terms").value,
+    slide_titles: $("slides").value, messages: readMsgs() };
+  document.querySelectorAll("textarea[data-k]").forEach((t) => (body[t.dataset.k] = t.value));
+  cur = await (await fetch(`/api/projects/${cur.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+  render(); list();
+  $("msg").textContent = "저장됨";
+}
+
+function strategyView(st) {
+  const req = (n) => st.requirements.find((r) => r.n === n);
+  return `<h2>발표 전략 <span class="muted small">브리핑 업무 지도 4-2 RFP 분석 · 4-4 제안 전략 수립 · ${esc(st.model)} · RFP 원문 인용이 확인된 요구사항만 · 근거 인용은 "회사 정보에 그 구절이 있음"까지만 확인합니다 (관련 있는지는 사람이 보세요)</span></h2>
+  <div class="st stack">
+    ${st.warnings?.length ? `<div class="card" style="border-color:var(--warn)">${st.warnings.map((w) => `<div class="small">⚠ ${esc(w)}</div>`).join("")}</div>` : ""}
+    ${st.evaluation ? `<div class="card"><b>평가 방법 (RFP에서 읽음)</b> <span class="muted small">— 메시지는 배점이 큰 항목을 우선합니다</span>
+      <div class="kv" style="margin-top:6px"><span class="muted">낙찰자 결정</span><span>${esc(st.evaluation.method || "–")}</span>
+      <span class="muted">배점</span><span>${st.evaluation.tech_points ? `기술 ${st.evaluation.tech_points} · 가격 ${st.evaluation.price_points}` : "–"}</span>
+      <span class="muted">발표 평가</span><span>${esc(st.evaluation.presentation || "–")}</span>
+      <span class="muted">평가위원</span><span>${esc(st.evaluation.evaluators || "–")}</span></div>
+      <div class="small muted" style="margin-top:4px">RFP: “${esc(st.evaluation.quote)}”</div>
+      ${/조달청/.test(st.evaluation.evaluators || "") && cur.bid_type !== "조달청" ? '<div class="small" style="margin-top:6px"><span class="pill warn">확인</span> RFP에는 조달청 평가위원이라고 적혀 있습니다. 위의 입찰 방식을 "조달청"으로 바꾸면 질의응답 평가위원 구성이 맞춰집니다.</div>' : ""}</div>`
+      : '<div class="card small muted">RFP에서 평가 방법(낙찰자 결정 방법, 기술·가격 배점, 평가위원)을 찾지 못했습니다. RFP의 "평가 방법" 부분도 붙여 넣으면 전략이 배점에 맞춰집니다.</div>'}
+    <div class="card"><b>고객 가치</b> <span class="muted small">4-4-1 고객 가치 정의 · 발주처가 이 사업으로 얻고 싶은 것</span>
+      ${(st.customer_value || []).map((c) => `<div style="margin-top:6px">· ${esc(c.text)}${c.req ? ` <span class="muted small">(요구사항 ${c.req})</span>` : ""}</div>`).join("") || '<div class="muted small">없음 (예전에 만든 전략이면 다시 만들면 채워집니다)</div>'}</div>
+    <div class="card"><b>요구사항과 충족 방법</b> <span class="muted small">4-2 RFP 분석 · 배점 큰 순서 · 종류는 질의응답에서 평가위원별 질문 재료가 됩니다</span>
+      <table style="margin-top:6px"><tr><th>#</th><th>요구사항</th><th>종류</th><th>배점</th><th>충족 방법</th><th>근거 (회사 정보)</th></tr>
+      ${st.requirements.map((r) => { const p = st.plans.find((x) => x.req === r.n); return `<tr><td>${r.n}</td><td>${esc(r.text)}</td><td style="white-space:nowrap">${r.kind ? `<span class="pill info">${esc(r.kind)}</span>` : "–"}</td><td class="num">${r.points || "–"}</td>
+        <td>${esc(p?.how || "")}</td><td>${p ? (p.evidence_ok ? `“${esc(p.evidence)}”` : `<span class="pill bad">근거 없음</span> <span class="muted">${esc(p.evidence)}</span>`) : '<span class="pill warn">계획 없음</span>'}</td></tr>`; }).join("")}</table></div>
+    <div class="grid g2">
+      <div class="card"><b>경쟁사 대비 차별점</b> <span class="muted small">4-4-2 차별화 전략</span>${(st.differentiators || []).map((d) => `<div style="margin-top:6px">· ${esc(d.text)} <div class="small muted">vs ${esc(d.vs)}</div></div>`).join("") || '<div class="muted small">경쟁사 정보 없음</div>'}</div>
+      <div class="card"><b>경쟁 대응</b> <span class="muted small">4-4-3 경쟁 대응 전략 · 경쟁사가 강한 곳을 어떻게 넘을지</span>${(st.competitive || []).map((c) => `<div style="margin-top:6px">· ${esc(c.response)} <div class="small muted">경쟁사 강점: ${esc(c.rival_strength)}</div></div>`).join("") || '<div class="muted small">경쟁사 정보 없음</div>'}</div>
+    </div>
+    <div class="card"><b>요구사항을 넘는 추가 제안</b>${(st.extras || []).map((e) => `<div style="margin-top:6px">· ${esc(e.text)}${e.req ? ` <span class="muted small">(요구사항 ${e.req})</span>` : ""}</div>`).join("") || '<div class="muted small">없음</div>'}</div>
+    <div class="card"><b>위험한 곳</b> <span class="muted small">평가위원이 따질 곳. 질의응답 연습과 리포트의 예상 질문 재료가 됩니다</span>
+      ${(st.risks || []).map((r) => `<div style="margin-top:6px"><span class="pill bad">${r.req ? "요구사항 " + r.req : "전체"}</span> ${esc(r.text)} <div class="small muted">${esc(r.why)}${r.req && req(r.req) ? ` · RFP: “${esc(req(r.req).quote)}”` : ""}</div></div>`).join("") || '<div class="muted small">없음</div>'}</div>
+    <div class="grid g2">
+      <div class="card"><b>발표 흐름 제안</b><ol class="small" style="margin:6px 0 0;padding-left:18px">${(st.flow || []).map((f) => `<li>${esc(f.replace(/^\d+\.\s*/, ""))}</li>`).join("")}</ol></div>
+      <div class="card"><b>공식 용어</b> <span class="muted small">리포트에서 발표 중 다른 이름으로 불렀는지 봅니다</span><div style="margin-top:6px">${(st.terms || []).map((t) => `<span class="pill info">${esc(t)}</span>`).join(" ") || '<span class="muted small">없음</span>'}</div></div>
+    </div>
+  </div>`;
+}
+
+$("new").onclick = async () => {
+  const p = await (await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+  open(p.id);
+};
+$("example").onclick = async () => {
+  const p = await (await fetch("/api/projects/example", { method: "POST" })).json();
+  open(p.id);
+};
+await list();
+const id = new URLSearchParams(location.search).get("id");
+if (id) open(id);
+</script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+{
+  "version": "0.2",
+  "changes": "0.2: 대본 태그 실행(script_gesture_rate)을 톤앤매너에 추가, 실시간 알림 3개(군말·얼굴 안 보임·미소 연습) 추가. 출처: 팀원 Cue 데모",
+  "note": "초기 임계값은 일반적인 발표 기준으로 정한 출발점이다. 전문가 평가가 쌓이면 이 파일만 고쳐 맞춘다. 점수는 1~5. 'higher'는 x1 이하면 1점, x5 이상이면 5점, 사이는 직선. 'lower'는 반대. 'range'는 ideal 안이면 5점, 밖으로 tol만큼 벗어나면 1점.",
+  "metrics": {
+    "spm":               {"label": "평균 발화 속도", "unit": "음절/분", "source": "전사문", "fmt": 0},
+    "fast_ratio":        {"label": "빠른 구간 비율", "unit": "%", "source": "전사문", "fmt": 0, "pct": true},
+    "filler_per_min":    {"label": "군말", "unit": "회/분", "source": "전사문", "fmt": 1},
+    "hesitation_per_min":{"label": "문장 중간 긴 멈춤(1.5초+)", "unit": "회/분", "source": "음성+전사문", "fmt": 1},
+    "clarity":           {"label": "발음 명료도(인식 신뢰도)", "unit": "%", "source": "전사문", "fmt": 0, "pct": true},
+    "quiet_ratio":       {"label": "작게 말한 문장 비율", "unit": "%", "source": "음성", "fmt": 0, "pct": true},
+    "trailing_drop_db":  {"label": "말끝 음량 감소", "unit": "dB", "source": "음성", "fmt": 1},
+    "pitch_std_st":      {"label": "목소리 높낮이 변화", "unit": "반음", "source": "음성", "fmt": 1},
+    "gaze_front_ratio":  {"label": "청중(카메라) 응시 비율", "unit": "%", "source": "모션", "fmt": 0, "pct": true},
+    "gesture_ratio":     {"label": "손짓한 시간 비율", "unit": "%", "source": "모션", "fmt": 0, "pct": true},
+    "gesture_size":      {"label": "제스처 크기(어깨너비 대비)", "unit": "배", "source": "모션", "fmt": 2},
+    "face_touch_per_min":{"label": "얼굴 만지기", "unit": "회/분", "source": "모션", "fmt": 1},
+    "posture_sway":      {"label": "몸 흔들림(어깨너비 대비)", "unit": "배", "source": "모션", "fmt": 3},
+    "smile_ratio":       {"label": "미소 비율", "unit": "%", "source": "모션", "fmt": 0, "pct": true},
+    "script_gesture_rate": {"label": "대본 태그 동작을 제때 한 비율", "unit": "%", "source": "대본+모션+전사문", "fmt": 0, "pct": true},
+    "script_spoken_rate":  {"label": "대본 줄을 실제로 말한 비율", "unit": "%", "source": "대본+전사문", "fmt": 0, "pct": true}
+  },
+  "items": {
+    "speech_rate": {
+      "anchors": {"1": "너무 빠르거나 느려서 따라가기 힘들다. 속도가 들쭉날쭉하다", "3": "대체로 괜찮지만 빨라지거나 늘어지는 구간이 눈에 띈다", "5": "처음부터 끝까지 듣기 편한 속도이고, 중요한 곳에서 속도를 조절한다"},
+      "label": "발화 속도",
+      "desc": "청중이 따라오기 편한 속도로 고르게 말하는가",
+      "parts": [
+        {"metric": "spm",        "weight": 0.7, "type": "range", "ideal": [270, 350], "tol": 90},
+        {"metric": "fast_ratio", "weight": 0.3, "type": "lower", "x5": 0.05, "x1": 0.3}
+      ]
+    },
+    "delivery": {
+      "anchors": {"1": "잘 안 들리거나 웅얼거린다. 군말이 잦고 말끝이 사라진다", "3": "대체로 들리지만 군말이나 작아지는 말끝이 가끔 있다", "5": "또렷하고 끝까지 잘 들린다. 군말이 거의 없다"},
+      "label": "전달력",
+      "desc": "말이 또렷하고 끝까지 들리며 군말 없이 전달되는가",
+      "parts": [
+        {"metric": "clarity",          "weight": 0.25, "type": "higher", "x1": 0.6, "x5": 0.9},
+        {"metric": "filler_per_min",   "weight": 0.25, "type": "lower",  "x5": 1.0, "x1": 6.0},
+        {"metric": "trailing_drop_db", "weight": 0.3,  "type": "lower",  "x5": 2.0, "x1": 8.0},
+        {"metric": "quiet_ratio",      "weight": 0.2,  "type": "lower",  "x5": 0.05, "x1": 0.3}
+      ]
+    },
+    "confidence": {
+      "anchors": {"1": "청중을 거의 보지 않고 자주 머뭇거린다. 몸이 흔들리거나 얼굴을 만진다", "3": "대체로 안정적이지만 시선이 벗어나거나 머뭇거리는 순간이 있다", "5": "청중을 보며 머뭇거림 없이 말한다. 자세가 안정적이다"},
+      "label": "자신감",
+      "desc": "청중을 보고 머뭇거림 없이 안정된 자세로 말하는가",
+      "parts": [
+        {"metric": "gaze_front_ratio",   "weight": 0.35, "type": "higher", "x1": 0.6, "x5": 0.9},
+        {"metric": "hesitation_per_min", "weight": 0.25, "type": "lower",  "x5": 0.3, "x1": 3.0},
+        {"metric": "posture_sway",       "weight": 0.2,  "type": "lower",  "x5": 0.04, "x1": 0.2},
+        {"metric": "face_touch_per_min", "weight": 0.2,  "type": "lower",  "x5": 0.0, "x1": 1.5}
+      ]
+    },
+    "tone_manner": {
+      "anchors": {"1": "목소리가 단조롭고 표정과 손짓이 거의 없거나, 상황에 맞지 않는다", "3": "무난하지만 강약이나 표정이 부족한 구간이 있다", "5": "목소리에 강약이 있고 표정과 손짓이 자연스러우며 상황에 맞는다"},
+      "label": "톤앤매너",
+      "desc": "단조롭지 않은 목소리, 열린 표정, 자연스러운 손짓으로 말하는가",
+      "parts": [
+        {"metric": "pitch_std_st",    "weight": 0.35, "type": "higher", "x1": 1.0, "x5": 3.0},
+        {"metric": "gesture_ratio",   "weight": 0.25, "type": "range",  "ideal": [0.2, 0.6], "tol": 0.2},
+        {"metric": "gesture_size",    "weight": 0.2,  "type": "range",  "ideal": [0.3, 1.2], "tol": 0.3},
+        {"metric": "smile_ratio",     "weight": 0.2,  "type": "higher", "x1": 0.0, "x5": 0.25},
+        {"metric": "script_gesture_rate", "weight": 0.2, "type": "higher", "x1": 0.2, "x5": 0.8}
+      ],
+      "note_script": "script_gesture_rate는 대본을 넣은 리허설에서만 잰다. 없으면 나머지 가중치로 계산",
+      "llm_also_checks": "어투(존댓말 일관성, 단정한 표현)"
+    }
+  },
+  "segments": {
+    "window_sec": 10,
+    "fast_spm": 380,
+    "quiet_db": 6,
+    "slow_spm": 200,
+    "gaze_away_ratio": 0.5,
+    "hesitation_pause_sec": 1.5
+  },
+  "realtime": {
+    "global_gap_sec": 4,
+    "alerts": [
+      {"id": "too_fast",   "message": "조금 천천히 말해 보세요", "metric": "live_spm",
+       "op": ">", "value": 380, "window_sec": 6, "cooldown_sec": 12, "needs_speech": true},
+      {"id": "look",       "message": "청중(카메라)을 바라보세요", "metric": "gaze_away_sec",
+       "op": ">", "value": 3, "cooldown_sec": 10},
+      {"id": "louder",     "message": "목소리를 조금 크게 내 보세요", "metric": "volume_below_baseline_db",
+       "op": ">", "value": 8, "window_sec": 4, "cooldown_sec": 15, "needs_speech": true},
+      {"id": "face_touch", "message": "얼굴에서 손을 내려 보세요", "metric": "hand_near_face_sec",
+       "op": ">", "value": 1.5, "cooldown_sec": 15},
+      {"id": "long_pause", "message": "멈춤이 길어요. 다음 문장으로 이어 가세요", "metric": "silence_sec",
+       "op": ">", "value": 4, "cooldown_sec": 15, "after_speech": true},
+      {"id": "filler",     "message": "군말(음, 어)이 늘었어요. 잠깐 쉬고 말해 보세요", "metric": "recent_fillers_30s",
+       "op": ">", "value": 2, "cooldown_sec": 20, "note": "실시간 자막 기준이라 몇 초 늦게 뜬다"},
+      {"id": "framing",    "message": "얼굴이 잘 보이도록 거리·조명을 확인하세요", "metric": "face_missing_sec",
+       "op": ">", "value": 1.5, "cooldown_sec": 10},
+      {"id": "smile",      "message": "미소 연습: 잠깐 입꼬리를 올려 보세요", "metric": "smile_low_sec",
+       "op": ">", "value": 4, "cooldown_sec": 12, "optional": "smile_practice"}
+    ]
+  },
+  "motion_rules": {
+    "gaze_yaw_deg": 20,
+    "gaze_pitch_deg": 18,
+    "wrist_visibility": 0.5,
+    "gesture_speed": 0.6,
+    "gesture_min_gap_sec": 0.6,
+    "face_touch_dist": 0.35,
+    "smile_threshold": 0.3
+  }
+}

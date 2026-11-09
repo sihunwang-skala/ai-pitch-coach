@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>질의응답 연습</title>
+<link rel="stylesheet" href="css/app.css">
+<style>
+  .stagebox { font-size: 20px; line-height: 1.6; padding: 22px; }
+  .who { font-size: 14px; color: var(--ink-2); margin-bottom: 6px; }
+  .rec-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); margin-right: 6px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .sc4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .sc4 div { background: var(--bg); border-radius: 8px; padding: 8px; text-align: center; }
+  .sc4 b { display: block; font-size: 22px; }
+  .turn { border-top: 1px solid var(--line); padding: 12px 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">발표 코칭 분석 엔진</a>
+  <nav><a href="index.html">리허설 이력</a><a href="project.html">발표 건</a><a href="rehearse.html">리허설 하기</a><a class="on" href="qa.html">질의응답 연습</a><a href="rate.html">독립 채점</a><a href="verify.html">검증 결과</a><a href="models.html">모델 비교</a></nav>
+</header>
+<main>
+  <h1>질의응답 연습</h1>
+  <p class="muted small">브리핑 업무 지도 4-7 제안 발표 준비의 질의응답 대비 연습입니다(4-7-3 예상 질문 작성 → 4-7-6 제안발표·Demo 수행). RFP가 필요합니다. 평가위원이 질문을 소리 내어 읽으면, 마이크로 대답하세요. 대답을 받아써서 정확성·논리성·설득력(LLM, 문서 근거 확인)과 대응 태도(답을 시작하기까지 걸린 시간·군말·긴 멈춤, 잰 값)를 봅니다.
+  대답에 빈틈이 있으면 그 빈틈을 짚는 꼬리 질문이 이어집니다(질문당 최대 2번). 녹음은 이 컴퓨터의 로컬 서버에만 저장됩니다.</p>
+  <div class="card" id="setup">
+    <div class="row"><label class="small"><b>발표 건</b> <select id="project"><option value="">고르세요</option></select></label>
+      <label class="small">질문 수 <input id="n" type="number" min="3" max="10" value="5"></label>
+      <label class="small"><input type="checkbox" id="hide" checked> 점수는 끝나고 보기 (실전처럼)</label>
+      <button id="go" class="primary" disabled>연습 시작</button><span id="st" class="small muted"></span></div>
+    <div id="panel" class="small muted" style="margin-top:8px"></div>
+    <div id="past" class="small" style="margin-top:8px"></div>
+  </div>
+  <div id="live" hidden>
+    <div class="card stagebox" style="margin-top:14px">
+      <div class="who" id="who"></div>
+      <div id="qtext"></div>
+      <div class="small muted" id="basis" style="margin-top:8px"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <span id="recState" class="small"></span>
+      <button id="done" class="danger" hidden>대답 끝</button>
+      <button id="replay" hidden>질문 다시 듣기</button>
+      <button id="skip" hidden>이 질문 건너뛰기</button>
+      <button id="finish">연습 끝내기</button>
+    </div>
+    <div id="feedback"></div>
+  </div>
+  <div id="result"></div>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const personas = await (await fetch("/api/personas")).json();
+const projects = await (await fetch("/api/projects")).json();
+$("project").innerHTML += projects.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join("");
+let S = null, qi = 0, depth = 0, asked = "", rec = null, chunks = [], stream = null;
+
+async function showProject() {
+  const id = $("project").value;
+  $("go").disabled = !id;
+  if (!id) return ($("panel").textContent = "");
+  const p = await (await fetch(`/api/projects/${id}`)).json();
+  const bt = personas.bid_types[p.bid_type || "모름"];
+  const ids = [...new Set([...bt.personas, ...Object.entries(personas.personas).filter(([, v]) => v.always).map(([k]) => k)])];
+  $("panel").innerHTML = `평가위원 (${esc(bt.label)}, <a href="project.html?id=${id}">발표 건에서 바꾸기</a>): ${ids.map((k) => `<span class="pill info">${esc(personas.personas[k].name)}</span>`).join(" ")}
+    <div style="margin-top:4px">${p.strategy ? "발표 전략의 위험한 곳과, 평가위원마다 맞는 종류의 RFP 요구사항(기술·운영·보안·제약 등)을 질문 재료로 씁니다." : "발표 전략이 없어 RFP·제안서·발표 자료만으로 질문을 만듭니다."} 최근 리허설에서 빠뜨린 메시지와 RFP와 다르게 말한 숫자도 재료가 됩니다.</div>
+    ${(p.rfp_text || "").trim() ? "" : `<div class="small" style="margin-top:6px"><span class="pill warn">RFP 없음</span> 질의응답 연습에는 RFP가 필수입니다. 없으면 "RFP에는 A인데 왜 A'를 제안했나" 같은 RFP 기반 질문이 빠지고 발표 자료·스크립트로만 묻습니다. <a href="project.html?id=${id}">발표 건에서 RFP 넣기</a></div>`}`;
+  const past = await (await fetch(`/api/qa?project_id=${id}`)).json();
+  $("past").innerHTML = past.length ? "지난 연습: " + past.map((x) => `<a href="?id=${x.id}">${x.created.slice(5, 16).replace("T", " ")}</a>${x.overall ? ` (${Object.values(x.overall).join("/")})` : ""}`).join(" · ") : "";
+}
+$("project").onchange = showProject;
+
+function speak(text) {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) return setTimeout(resolve, 800);
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ko-KR";
+    u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith("ko"));
+    if (v) u.voice = v;
+    u.onend = resolve;
+    u.onerror = resolve;
+    speechSynthesis.speak(u);
+    setTimeout(resolve, 30000); // 음성이 안 끝나는 브라우저 대비
+  });
+}
+
+async function ask(text) {
+  const q = S.questions.find((x) => x.i === qi);
+  asked = text;
+  $("who").innerHTML = `${depth ? `<span class="pill warn">꼬리 질문 ${depth}</span> ` : `Q${S.questions.indexOf(q) + 1}/${S.questions.length} `}<b>${esc(q.persona_name)}</b> · ${esc(q.perspective)} <span class="pill stance-${esc(q.stance)}">${esc(q.stance)}</span>`;
+  $("qtext").textContent = text;
+  $("basis").innerHTML = depth ? "" : `근거: ${esc(q.basis_source)} “${esc(q.basis_quote)}” ${q.basis_ok ? "" : '<span class="pill warn">문서에서 확인 안 됨</span>'}`;
+  $("done").hidden = $("replay").hidden = $("skip").hidden = true;
+  $("recState").textContent = "평가위원이 질문하는 중…";
+  await speak(text);
+  // 질문을 다 읽은 순간부터 녹음: 첫 낱말의 시각 = 대답을 시작하기까지 걸린 시간
+  chunks = [];
+  rec = new MediaRecorder(stream, { mimeType: ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m)) });
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  rec.start(500);
+  $("recState").innerHTML = '<span class="rec-dot"></span>대답하세요';
+  $("done").hidden = $("replay").hidden = $("skip").hidden = false;
+}
+
+async function answered() {
+  $("done").hidden = $("replay").hidden = $("skip").hidden = true;
+  await new Promise((r) => { rec.onstop = r; rec.stop(); });
+  $("recState").textContent = "받아쓰고 평가하는 중… (10~40초)";
+  const blob = new Blob(chunks, { type: rec.mimeType });
+  const res = await fetch(`/api/qa/${S.id}/answer?qi=${qi}&depth=${depth}&q=${encodeURIComponent(asked)}`, { method: "POST", body: blob });
+  if (!res.ok) { $("recState").textContent = "실패: " + (await res.json()).detail; $("done").hidden = true; return next(); }
+  const t = await res.json();
+  if (!$("hide").checked) $("feedback").insertAdjacentHTML("afterbegin", turnView(t));
+  if (t.eval.followup) { depth++; return ask(t.eval.followup); }
+  next();
+}
+
+function next() {
+  const idx = S.questions.findIndex((x) => x.i === qi);
+  depth = 0;
+  if (idx + 1 >= S.questions.length) return finish();
+  qi = S.questions[idx + 1].i;
+  ask(S.questions[idx + 1].q);
+}
+
+const att = (a) => a.latency == null ? a.note : `대답 시작 ${a.latency}초 · 군말 ${a.fillers}회 · 긴 멈춤 ${a.pauses}회`;
+function turnView(t) {
+  const e = t.eval;
+  return `<div class="turn"><div class="small muted">${t.depth ? `꼬리 질문 ${t.depth} · ` : ""}${esc(t.persona)}</div><b>${esc(t.q)}</b>
+    <div style="margin-top:6px">답: ${esc(e.answer) || '<span class="muted">(못 알아들음)</span>'}</div>
+    <div class="sc4"><div>정확성<b>${e.accuracy}</b></div><div>논리성<b>${e.logic}</b></div><div>설득력<b>${e.persuasion}</b></div><div>대응 태도<b>${e.attitude.score}</b></div></div>
+    <div class="small" style="margin-top:6px">${e.reasons?.accuracy ? `정확성: ${esc(e.reasons.accuracy)}<br>` : ""}${e.reasons?.logic ? `논리성: ${esc(e.reasons.logic)}<br>` : ""}${e.reasons?.persuasion ? `설득력: ${esc(e.reasons.persuasion)}<br>` : ""}대응 태도: ${att(e.attitude)}</div>
+    ${e.doc ? `<div class="small muted">근거 문서: ${esc(e.doc.source)} “${esc(e.doc.quote)}” ${e.doc.ok ? "" : '<span class="pill warn">문서에서 확인 안 됨</span>'}${e.doc.contradicts ? ' <span class="pill bad">문서와 어긋남</span>' : ""}</div>` : ""}
+    ${e.gap ? `<div class="small" style="margin-top:4px"><span class="pill bad">빈틈</span> ${esc(e.gap)}${e.gap_quote ? ` — “${esc(e.gap_quote)}”` : ""}</div>` : ""}
+    ${e.followup ? `<div class="small"><span class="pill warn">꼬리 질문</span> ${esc(e.followup)} <span class="muted">(근거: ${esc(e.followup_basis.kind)} “${esc(e.followup_basis.quote)}”)</span></div>` : ""}
+    <div class="small" style="margin-top:4px"><b>더 나은 대답:</b> ${esc(e.better)}</div>
+    ${S?.id ? `<audio controls src="/api/qa/${S.id}/media/${t.media}" style="margin-top:6px;width:100%"></audio>` : ""}</div>`;
+}
+
+async function finish() {
+  speechSynthesis?.cancel();
+  if (rec?.state === "recording") rec.stop();
+  stream?.getTracks().forEach((t) => t.stop());
+  $("live").hidden = true;
+  S = await (await fetch(`/api/qa/${S.id}/finish`, { method: "POST" })).json();
+  showResult(S);
+}
+
+function showResult(s) {
+  S = s; // 저장된 연습을 주소(?id=)로 열 때도 녹음 재생 주소를 만들 수 있게
+  const sm = s.summary || { rows: [], overall: {}, weakest: [] };
+  history.replaceState(null, "", `?id=${s.id}`);
+  $("result").innerHTML = `<h2>${esc(s.title)} 질의응답 결과 <span class="muted small">${s.created.replace("T", " ")} · ${esc(s.bid?.label || "")}</span></h2>
+    ${sm.rows.length ? `<div class="card"><div class="sc4">${["accuracy", "logic", "persuasion", "attitude"].map((k, i) => `<div>${["정확성", "논리성", "설득력", "대응 태도"][i]}<b>${sm.overall[k]}</b></div>`).join("")}</div>
+    ${sm.weakest.length ? `<div style="margin-top:10px"><b>가장 약한 질문</b>${sm.weakest.map((w) => `<div class="small" style="margin-top:4px">· ${esc(w.q)} <span class="muted">(${esc(w.persona)}, 평균 ${w.total})</span></div>`).join("")}</div>` : ""}
+    <table class="small" style="margin-top:10px"><tr><th>질문</th><th>평가위원</th><th>주고받기</th><th>정확</th><th>논리</th><th>설득</th><th>태도</th></tr>
+    ${sm.rows.map((r) => `<tr><td>${esc(r.q)}</td><td>${esc(r.persona)} <span class="pill stance-${esc(r.stance)}">${esc(r.stance)}</span></td><td class="num">${r.turns}</td><td class="num">${r.accuracy}</td><td class="num">${r.logic}</td><td class="num">${r.persuasion}</td><td class="num">${r.attitude}</td></tr>`).join("")}</table></div>`
+    : '<div class="card muted">대답한 질문이 없습니다.</div>'}
+    <h2>주고받은 내용</h2><div class="card">${s.turns.map(turnView).join("") || '<span class="muted">없음</span>'}</div>
+    ${s.warnings?.length ? `<div class="card small muted" style="margin-top:10px">${s.warnings.map(esc).join("<br>")}</div>` : ""}
+    <div class="row" style="margin-top:12px"><a class="btn" href="qa.html?project=${s.project_id}">다시 연습</a><a class="btn" href="project.html?id=${s.project_id}">발표 건</a>
+      <a class="btn" href="/api/qa/${s.id}/written" title="브리핑 업무 지도 4-8-1 질의 응답(서면 등)">서면 답변서 초안 내려받기 (.md)</a></div>
+    <div class="small muted" style="margin-top:6px">서면 답변서 초안: 발표 뒤 평가위원이 서면으로 보내는 추가 질의(4-8-1 질의 응답)에 쓰도록, 질문·근거·말로 한 답·빈틈·더 나은 대답 방향을 묶고 답변 칸을 비워 둡니다. 답변은 사람이 문서를 확인하며 씁니다.</div>`;
+}
+
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { $("st").textContent = "마이크를 쓸 수 없습니다: " + e.message; $("go").disabled = false; return; }
+  $("st").textContent = "평가위원이 질문을 준비하는 중… (30초~1분)";
+  const res = await fetch("/api/qa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: $("project").value, n: +$("n").value }) });
+  if (!res.ok) { $("st").textContent = "실패: " + (await res.json()).detail; $("go").disabled = false; return; }
+  S = await res.json();
+  $("st").textContent = "";
+  $("setup").hidden = true;
+  $("live").hidden = false;
+  if (S.rfp_missing) $("feedback").insertAdjacentHTML("beforebegin", `<div class="card small" style="margin-top:10px;border-color:var(--warn)">⚠ RFP가 없어 RFP 기반 질문이 빠졌습니다. 발표 자료·스크립트로만 묻습니다.</div>`);
+  qi = S.questions[0].i; depth = 0;
+  ask(S.questions[0].q);
+};
+$("done").onclick = answered;
+$("replay").onclick = async () => { if (rec?.state === "recording") { rec.stop(); } await ask(asked); };
+$("skip").onclick = () => { if (rec?.state === "recording") rec.stop(); next(); };
+$("finish").onclick = finish;
+
+const q = new URLSearchParams(location.search);
+if (q.get("id")) { $("setup").hidden = true; showResult(await (await fetch(`/api/qa/${q.get("id")}`)).json()); }
+else if (q.get("project")) { $("project").value = q.get("project"); showProject(); }
+</script>
+</body>
+</html>
