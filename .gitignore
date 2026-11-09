@@ -202,3 +202,16 @@ CLAUDE.local.md
 GEMINI.md
 .github/copilot-instructions.md
 .playwright-mcp/
+
+# More audio/video formats (team review)
+*.m4v
+*.aac
+*.ogg
+
+# Backend upload storage, macOS archive leftovers, Spring Initializr help
+backend/uploads/
+__MACOSX/
+HELP.md
+
+# Analysis result JSON contains rehearsal transcripts
+*.report.json
