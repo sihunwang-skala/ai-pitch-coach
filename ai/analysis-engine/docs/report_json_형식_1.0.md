@@ -1,0 +1,116 @@
+# report.json 형식 1.0 → 1.1 (2026-11-08, 11/9 보완)
+
+> **1.1 (11/8 오후):** `findings[]`에 `events`(정확한 시각) 칸을 **추가**했다. 다른 칸은 그대로라 1.0을 읽던 코드는 그대로 동작한다. 아래 2절 끝 참고. `schemaVersion`은 `"1.1"`.
+
+> **11/9:** 칸은 그대로(형식 1.1). 기존 칸 `rubric_version`이 `"0.5"` → `"0.6"`으로 올랐다. 기준값은 같지만 말 속도 음절 세기(영어·숫자 포함)와 AI 점수 조정 규칙이 바뀌어 점수가 달라졌기 때문이다. **점수 비교는 같은 `rubric_version`끼리** 한다. 앞으로도 점수가 달라지는 계산 변경이면 올린다(결정기록 21). `attemptId`는 단수(요청 form 칸은 `attempt_id`).
+
+팀 요청 「report_json_요청사항_1107」(임승민) 1~3절과 4절 3~9번을 반영한 형식이다. 기존 칸은 이름을 바꾸지 않고 **추가만** 했다.
+필드 전체 설명은 「AI데이터_인계문서.pdf」 부록 C, 바뀐 코드는 `docs/구현기록.md` 35·46·48·49.
+
+## 1. 맨 위에 추가한 칸
+
+| 칸 | 값 | 비고 |
+|---|---|---|
+| `schemaVersion` | `"1.1"` (처음 `"1.0"`) | report.json 모양의 버전. 칸을 더하거나 바꾸면 올린다 (`analysis/pipeline.py`의 `SCHEMA_VERSION`) |
+| `status` | `"DONE"` / `"FAILED"` | |
+| `error` | 성공 `null`, 실패 `{"code": "예외 이름", "message": "이유(500자까지)"}` | |
+| `attemptId` | 백엔드 연습 ID 또는 `null` | `POST /api/analyze`에 form 칸 `attempt_id`로 넘기면 그대로 돌려준다 |
+
+**실패한 분석** — 실패 리포트는 `report.json`이 아니라 `error.json`에 저장한다(목록·비교·도구가 report.json을 읽다 깨지지 않게).
+API에서는 똑같이 받는다.
+- `GET /api/reports/{id}` → `{"schemaVersion", "status": "FAILED", "error", "attemptId", "id", "title", "created", "project_id"}`
+- `GET /api/reports` 목록 → 실패한 것은 `{"id", "title", "created", "project_id", "status": "FAILED", "error"}`
+- `GET /api/jobs/{id}` → `{"status": "error", "step": "이유"}`
+- 목록의 **모든 행에 `status`**가 있다: 성공 `"DONE"`(+ `attemptId`), 분석 중 `"RUNNING"`(`id`·`step`·`running`만), 실패 `"FAILED"`(11/8 팀 요청으로 추가).
+
+## 2. findings(구간 지적)에 추가한 칸
+
+```json
+{
+  "item": "speech_rate", "type": "improve", "start": 10.0, "end": 20.0,
+  "text": "말이 빨라요 (약 397음절/분, 평소 302)",
+  "code": "FAST_SPEECH", "value": 397, "baseline": 302, "slide": 3,
+  "tip": "문장 끝마다 반 박자 쉬어 보세요"
+}
+```
+
+- `findings`와 `findings_raw`("잠깐, 다시" 구간을 빼기 전) 둘 다 같은 모양이다.
+- `slide`는 대본(`[슬라이드 N]`)으로 슬라이드 구간을 추정했을 때만 채운다. 없으면 `null`.
+- 이웃한 10초 구간에서 같은 code가 이어지면 하나로 합친다. 합칠 때 `value`는 초·횟수면 **더하고**, 빠른 속도·dB·멈춤은 **가장 큰 값**, 느린 속도는 **가장 작은 값**.
+- 한 구간에 문제가 둘이면 지적도 둘이다. 예전의 "머뭇거림: 멈춤 · 군말"은 `MID_PAUSE`와 `FILLER` 두 개로 나뉜다.
+
+### 1.1에서 추가: `events` — 정확한 시각
+
+구간 지적은 10초 창 단위(`start`·`end`)다. 그 안에서 **실제로 일어난 사건 하나하나의 시각**을 `events`에 넣는다(구현기록 46).
+
+```json
+{ "code": "FILLER", "start": 20.0, "end": 30.0, "value": 5,
+  "events": [{"t": 22.11, "word": "어"}, {"t": 23.15, "word": "음·어(소리)"}, {"t": 24.09, "word": "음"}] }
+{ "code": "GAZE_AWAY", "start": 20.0, "end": 30.0, "value": 4.8, "direction": "down",
+  "events": [{"start": 19.6, "end": 23.3, "dir": "down"}, {"start": 24.9, "end": 26.0, "dir": "down"}] }
+```
+
+| code | events 한 개 |
+|---|---|
+| `FILLER` | `{t, word}` — word가 `"음·어(소리)"`면 소리로 찾은 군말 |
+| `MID_PAUSE` | `{start, end}` 멈춘 구간 |
+| `GAZE_AWAY` | `{start, end, dir}` 벗어난 구간(창 밖으로 걸쳐 있으면 잘라 내지 않음) |
+| `FACE_NOT_VISIBLE` | `{start, end}` 얼굴이 안 보인 구간 |
+| `QUIET_VOICE` | `{start, end, value}` 작게 말한 문장, 평소보다 작은 dB |
+| `TRAILING_DROP` | `{t, value}` 말끝 시각, 감소 dB |
+| `FACE_TOUCH` | `{start, end}` |
+| `GOOD_GESTURE` | `{t}` 손짓 시각 |
+| `FAST_SPEECH`·`SLOW_SPEECH` | `[]` — 10초 평균이라 순간 시각이 없음 |
+
+- 시각은 영상 시작부터 초(소수 둘째 자리). 이웃한 창을 합치면 events도 이어 붙이고, 두 창에 걸친 같은 구간은 한 번만 넣는다.
+- 같은 1.1에서 `metrics.filler_count`(·`metrics_raw.filler_count`)도 추가: **점수에 쓴 군말 총횟수**("잠깐, 다시" 구간을 빼면 `metrics`는 뺀 값, `metrics_raw`는 뺀 전). 점수는 분당 값 `filler_per_min`으로 내고 이 칸은 회차 비교용(팀 요청)
+- 목록 `GET /api/reports`는 모든 행에 `status`(DONE/RUNNING/FAILED), 성공 행에 `attemptId`
+- 화면 추천: 띠(10초)는 그대로 두고 그 안에 정확한 지점을 점·막대로, 누르면 그 순간부터 재생. 엔진 화면 `web/js/report.js`의 `evChips`, `charts.js`의 events 그리기 참고.
+
+## 3. code 목록 (지금 나오는 것)
+
+| code | type | item | 문장 | value | baseline |
+|---|---|---|---|---|---|
+| `FAST_SPEECH` | improve | speech_rate | 말이 빨라요 (약 N음절/분, 평소 N) | 음절/분 | 본인 평소 속도 (10초 구간 중앙값, 1분 미만 영상은 null) |
+| `SLOW_SPEECH` | improve | speech_rate | 말이 느려요 (약 N음절/분, 평소 N) | 음절/분 | 본인 평소 속도 |
+| `QUIET_VOICE` | improve | delivery | 목소리가 작아졌어요 (평소보다 NdB 작음) | 평소보다 작은 dB | null |
+| `TRAILING_DROP` | improve | delivery | 말끝이 작아져요 (NdB 감소) | 감소 dB | null |
+| `FILLER` | improve | **delivery** | 군말이 N번 나왔어요 (어, 음, 그러니까, 소리로 찾은 음·어 N) | 횟수 | null |
+| `MID_PAUSE` | improve | confidence | 문장 중간에 N초 멈췄어요 | 가장 긴 멈춤(초) | null |
+| `GAZE_AWAY` | improve | confidence | 아래쪽을 N초 봤어요 (대본을 봤을 수 있어요) / 위쪽을 N초 봤어요 / 옆쪽을 N초 봤어요 | 벗어난 초 | null |
+| `FACE_TOUCH` | improve | confidence | 손으로 얼굴을 만졌어요 | 횟수 | null |
+| `FACE_NOT_VISIBLE` | hold | confidence | 얼굴이 화면에 안 보여요 (N초): 이 구간 시선·표정은 판단 보류 | 안 보인 초 | null |
+| `GOOD_GESTURE` | good | tone_manner | 청중을 보며 손짓을 섞어 설명했어요 (손짓 N회) | 손짓 수 | null |
+
+노션 표와 다른 점 두 가지:
+- **`TRAILING_DROP`을 더했다.** 노션 목록에 없던 경고("말끝이 작아져요")다.
+- **`FILLER`의 item은 `delivery`(전달력)다.** 기준표에서 군말 지표(`filler_per_min`)가 전달력 점수에 들어가기 때문이다. 멈춤(`hesitation_per_min`)은 시선·안정감(confidence) 그대로다.
+
+`GAZE_AWAY`에는 `direction` 칸(`"down"` / `"up"` / `"side"` / 모르면 `null`)이 더 있다. 위아래는 영상 9(대본을 내려다본 구간)로 부호를 확인했고(머리·눈동자 부호 반대 의심은 확인 중, 구현기록 35), 좌우는 어느 쪽인지 확인하지 못해 `side`로만 낸다.
+
+이름만 정해 둔 것(아직 안 나옴): `MONOTONE`, `BODY_SWAY`, `LONG_SILENCE` — 노션 2절 그대로.
+
+## 3-1. 군말 사건 (11/8 추가, 형식 버전은 그대로 1.0)
+
+`events.fillers[]` = `{t, end, word, source}`. `source`가 `"words"`면 받아 적은 낱말("음", "어", 대본에 없는 "그러니까"·"자" 등), `"sound"`면 받아 적기가 지운 "음·어"를 소리로 찾은 것(`word`는 `"(음·어 소리)"`). 소리로 찾는 것은 받아 적은 군말이 있는 10초 구간에서만 한다. `metrics.filler_per_min`은 둘을 합친 값 (구현기록 41).
+
+## 4. 문구 바꾼 것 (4절 3~9번)
+
+| # | 바꾼 것 | 어디 |
+|---|---|---|
+| 3 | 항목 이름 "자신감" → **"시선·안정감"** (키 `confidence`는 그대로) | `rubric.json`, `web/index.html` |
+| 4 | "100% 이상이면 만점" → "모두 통과하면 만점", "0.0회/분 이하면 만점" → "한 번도 없으면 만점" | `scoring.target_text` |
+| 5 | 몸 흔들림 "0.065배" → "어깨너비의 약 6%" | `scoring.fmt`, `rubric.json`의 `shoulder` |
+| 6 | "말이 느려요 (약 189음절/분, 평소 277)" | `scoring._segment_text` |
+| 7 | 시선: 방향을 알려 줌 (위 표) | `motion.analyze_motion`, `scoring._segment_text` |
+| 8 | 같은 code의 칭찬은 리포트당 2개까지(손짓이 많은 것부터) | `scoring.GOOD_PER_CODE` |
+| 9 | 항목마다 가장 약한 지표를 코드가 골라 `items.{id}.focus`에 넣고, AI는 그 지표로만 comment·tip을 쓰게 함. 다른 항목 지표를 말하면 `comment_offtopic` / `tip_offtopic`에 표시(지우지는 않음) | `llm.coach`, `llm._other_item_metric` |
+
+`items.{id}.focus` = `{"metric", "label", "value_text", "target", "score"}`. "이 항목에서 가장 고칠 지표"로 화면에 바로 쓸 수 있다.
+
+같이 고친 것: 얼굴이 안 보인 구간(판단 보류)에는 칭찬을 붙이지 않는다 (구현기록 34의 의심 코드 2번).
+
+## 5. 아직 안 한 것
+
+- ~~4절 1번 군말, 2번 용어~~ → 11/8 완료. 군말은 받아 적은 것 + 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어"(구현기록 41, `events.fillers[].source`가 `words`/`sound`), 용어는 전사문을 고치지 않고 판정할 때 영어를 한글 소리로 비교(구현기록 40)
+- 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해진 목록이 필요하면 말해 달라.

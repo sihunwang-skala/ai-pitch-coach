@@ -898,5 +898,6 @@ def submit_rating(sid: str, body: dict = Body(...)):
     return {"ok": True}
 
 
-app.mount("/docs-files", StaticFiles(directory=ROOT / "docs"), name="docs")
+if (ROOT / "docs").is_dir():  # 모델 비교 화면이 읽는 문서(docs/모델비교.md·stt_compare.json). 폴더가 없어도 서버는 뜨게
+    app.mount("/docs-files", StaticFiles(directory=ROOT / "docs"), name="docs")
 app.mount("/web", StaticFiles(directory=ROOT / "web", html=True), name="web")
