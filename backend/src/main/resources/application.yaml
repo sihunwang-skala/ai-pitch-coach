@@ -2,9 +2,11 @@ spring:
   application:
     name: presentation-coach
   datasource:
-    url: jdbc:postgresql://localhost:5433/coach
+    url: jdbc:postgresql://localhost:5432/coach
     username: coach
-    password: ${DB_PASSWORD:coach_local}   # env var if set, otherwise local default
+    password: ${DB_PASSWORD:coach_local}
+    hikari:
+      maximum-pool-size: 5    # team-wide RDS limit is 50 connections
   jpa:
     hibernate:
       ddl-auto: update        # create/alter tables from entities (until midterm)
