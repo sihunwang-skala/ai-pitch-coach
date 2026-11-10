@@ -1,4 +1,4 @@
-# 프론트엔드 협업 규칙 (v0.9)
+# 프론트엔드 협업 규칙 (v0.10)
 
 > 작성: 최인서 · 2026-11-09
 > v0.2 변경: 스타일 방식 **CSS Modules** 확정
@@ -9,6 +9,7 @@
 > v0.7 변경: **모든 작업은 `develop`에서 새 브랜치 → PR → 머지 후 브랜치 삭제** 규칙 추가 (문서 12)
 > v0.8 변경: **Git 규칙을 팀 방식으로 통일** — 머지는 일반 `Merge pull request`(Squash 안 함), 브랜치 `feature/기능명`, 커밋 `종류(fe): 내용`. 팀 공통 규칙은 `docs/backend-convention.md` 우선
 > v0.9 변경: **화면 틀 구조 추가** — `layouts/`(제안 밖·제안 안 틀), `pages/Rehearsal/`(5단계 틀), `SplitPane`, 주소 함수는 `src/paths.ts`로 분리, 공통 컴포넌트 `Menu`·`Toast`·`Tabs`·`StepTabs`·`ProfileChip` 추가 (문서 2·6·9)
+> v0.10 변경: **용어를 proposal로 통일** — 주소 `/proposals/...`, API `/api/proposals/...`, 파라미터 `proposalId` (백엔드와 합의). `presentationDate`(발표일)와 `Rehearsal`은 그대로
 > 대상: 팀원1 임승민(발표 리포트·내 제안 목록) / 팀원2 최인서(개요 업로드·회차 비교·공통 컴포넌트)
 > 스택: TypeScript + React + Vite
 > 백엔드 규칙은 승민님이 따로 정리해서 공유 예정. 이 문서는 **프론트끼리 맞출 것**만 다룸
@@ -269,7 +270,7 @@ src/
 | 변경 훅 (`queries/`) | `use` + 동작 + `Mutation` | `useImportAttemptMutation`, `useUploadDocumentMutation` |
 | queryKey | `queryKeys.대상(파라미터)` | `queryKeys.report(attemptId)` |
 | 페이지 컴포넌트 | 접미사 `Page` | `ReportPage`, `ComparePage` |
-| 라우트 경로 | kebab-case | `/presentations/:id/compare` |
+| 라우트 경로 | kebab-case | `/proposals/:id/compare` |
 | CSS 클래스 (CSS Modules일 때) | camelCase | `styles.cardHeader` |
 | 이미지·아이콘 파일 | kebab-case | `icon-close.svg` |
 | API 응답 필드 | 🔁 **백엔드 DTO 그대로** (camelCase) | `attemptNo`, `deltaText` |
@@ -349,10 +350,10 @@ export interface MetricCard {
 
 | 메서드 | 경로 | 쓰는 화면 | 프론트 담당 |
 | --- | --- | --- | --- |
-| POST | `/api/presentations/{id}/attempts/import` | 엔진 결과 불러오기 | 승민 |
+| POST | `/api/proposals/{id}/attempts/import` | 엔진 결과 불러오기 | 승민 |
 | GET | `/api/attempts/{id}/report` | 발표 리포트 | 승민 |
 | GET | `/api/attempts/{id}/video` | 다시 보기 | 승민 |
-| GET | `/api/presentations/{id}/compare` | 회차 비교 | 인서 |
+| GET | `/api/proposals/{id}/compare` | 회차 비교 | 인서 |
 | GET | `/api/rubrics/{version}` | 평가 기준 근거 | 인서 |
 | GET | `/api/attempts/{id}/status` | 분석 중 (🟩 중간점검 이후) | — |
 | — | 문서 업로드·내 제안 목록 API | 개요 / 내 제안 목록 | 🔁 백엔드 문서에서 확인 |
@@ -445,9 +446,9 @@ createRoot(document.getElementById('root')!).render(
 // src/api/queryKeys.ts — 모든 queryKey는 여기서만 생성
 export const queryKeys = {
   proposals: () => ['proposals'] as const,
-  documents: (presentationId: number) => ['documents', presentationId] as const,
+  documents: (proposalId: number) => ['documents', proposalId] as const,
   report: (attemptId: number) => ['report', attemptId] as const,
-  compare: (presentationId: number) => ['compare', presentationId] as const,
+  compare: (proposalId: number) => ['compare', proposalId] as const,
   rubric: (version: string) => ['rubric', version] as const,
   attemptStatus: (attemptId: number) => ['attemptStatus', attemptId] as const, // 🟩 중간점검 이후
 };
@@ -491,12 +492,12 @@ return <ReportView report={data} />;
 // src/queries/report.ts — 엔진 결과 불러오기 후 관련 데이터 갱신
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-export function useImportAttemptMutation(presentationId: number) {
+export function useImportAttemptMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (engineReportId: string) => importAttempt(presentationId, engineReportId),
+    mutationFn: (engineReportId: string) => importAttempt(proposalId, engineReportId),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.compare(presentationId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
     },
   });
@@ -505,17 +506,17 @@ export function useImportAttemptMutation(presentationId: number) {
 
 ```tsx
 // 화면에서 쓰는 예시 — 결과를 기다려야 하면 mutateAsync
-const importMutation = useImportAttemptMutation(presentationId);
+const importMutation = useImportAttemptMutation(proposalId);
 const { attemptId } = await importMutation.mutateAsync(engineReportId);
-navigate(paths.report(presentationId, attemptId));
+navigate(paths.report(proposalId, attemptId));
 ```
 
 **갱신표** — 데이터를 바꾼 뒤 무엇을 `invalidateQueries` 할지 (중간점검 범위)
 
 | 동작 (mutation) | 담당 | 갱신할 queryKey |
 | --- | --- | --- |
-| 엔진 결과 불러오기 (`importAttempt`) | 승민 | `compare(presentationId)`, `proposals()` |
-| 문서 업로드 (`uploadDocument`) | 인서 | `documents(presentationId)`, `proposals()` |
+| 엔진 결과 불러오기 (`importAttempt`) | 승민 | `compare(proposalId)`, `proposals()` |
+| 문서 업로드 (`uploadDocument`) | 인서 | `documents(proposalId)`, `proposals()` |
 | (🟩) 다음 회차 목표로 연습 시작 | — | 이후 추가 |
 
 - 갱신은 **`onSettled`**에 둠 (성공·실패 모두 서버 상태를 다시 맞추기 위해)
@@ -583,10 +584,10 @@ export default [
 ### 세부
 | 화면 | 경로 (안) | 담당 |
 | --- | --- | --- |
-| 내 제안 목록 (메인) | ✅ `/presentations` (`/`는 여기로 이동) | 승민 |
-| 개요 | `/presentations/:presentationId` | 인서 |
-| 발표 리포트 | `/presentations/:presentationId/attempts/:attemptId/report` | 승민 |
-| 회차 비교 | `/presentations/:presentationId/compare` | 인서 |
+| 내 제안 목록 (메인) | ✅ `/proposals` (`/`는 여기로 이동) | 승민 |
+| 개요 | `/proposals/:proposalId` | 인서 |
+| 발표 리포트 | `/proposals/:proposalId/attempts/:attemptId/report` | 승민 |
+| 회차 비교 | `/proposals/:proposalId/compare` | 인서 |
 | 없는 주소 | `*` → 404 화면 | 인서 (공통) |
 
 화면은 **틀 두 종류** 안에 들어감 (주소는 위 표 그대로, `router.tsx`에서 묶는 방식만 다름)
@@ -594,13 +595,13 @@ export default [
 | 틀 | 감싸는 화면 | 보이는 것 |
 | --- | --- | --- |
 | `layouts/MainLayout` | 내 제안 목록, 404 | 헤더(로고 + 프로필) |
-| `layouts/ProposalLayout` | `/presentations/:presentationId` 아래 전부 | 헤더(내 제안 ⌄ + 프로필 + ✕) + 단계 탭 6개 |
+| `layouts/ProposalLayout` | `/proposals/:proposalId` 아래 전부 | 헤더(내 제안 ⌄ + 프로필 + ✕) + 단계 탭 6개 |
 | └ `pages/Rehearsal/RehearsalLayout` | 발표 리포트, 회차 비교 | 왼쪽 패널 + 하위 탭(발표 리포트·꼬리질문 리포트·회차 비교) |
 
 ```tsx
 // src/router.tsx 일부 — 각자 자기 줄의 element만 바꿈
 {
-  path: '/presentations/:presentationId',
+  path: '/proposals/:proposalId',
   element: <ProposalLayout />,
   children: [
     { index: true, element: <OverviewPage /> }, // 인서
@@ -619,12 +620,12 @@ export default [
 - 발표 리포트·회차 비교는 왼쪽 패널이 같으므로 `pages/Rehearsal/RehearsalSidePanel.tsx` **한 곳에만** 만듦 (각 화면에서 따로 만들지 않음). 두 화면은 오른쪽 본문만 `PaneBody`로 채움
 - 회차 비교에서 '발표 리포트' 탭을 누르면 **회차 비교 응답의 최근 회차**(회차 번호가 가장 큰 것)로 이동. 회차가 없으면 탭 비활성 🔁 `CompareView` 필드는 명세 확인 후 확정
 - 잠긴 단계 탭을 누르면 토스트로 "이전 단계를 먼저 끝내 주세요" 표시. 단계 완료·잠금 값은 🔁 서버 값이 생기면 연결 (지금은 화면이 있는 단계만 열어 둠)
-- 주소의 `presentationId`·`attemptId`는 `utils/params.ts`의 `parseId`로 읽음. **1 이상의 정수가 아니면 404 화면** (`/presentations/abc` 등)
+- 주소의 `proposalId`·`attemptId`는 `utils/params.ts`의 `parseId`로 읽음. **1 이상의 정수가 아니면 404 화면** (`/proposals/abc` 등)
 - 로그인 전까지 프로필은 `hooks/useCurrentUser.ts`가 **개발 서버(`pnpm dev`)에서만** 예시 사용자를 돌려줌. 빌드 결과에는 프로필이 안 보임
 - 주소 문자열은 **`src/paths.ts`**에 모아 두고, 화면에서는 함수로 만들어서 사용 (`paths.report(pId, aId)`) — 오타 방지. `router.tsx`에 두면 틀·화면이 `router.tsx`를 다시 가져오는 순환 import가 생겨서 분리함
-- URL 파라미터 이름(`presentationId`, `attemptId`)은 백엔드 경로 변수와 맞추기 🔁
+- URL 파라미터 이름(`proposalId`, `attemptId`)은 백엔드 경로 변수와 맞추기 🔁
 
-> 💬 **비판적으로 볼 점:** 확정 화면 피그마는 상단 단계 탭(개요 → RFP 분석 → … → 질의응답 준비) 구조라, 중간점검 이후 화면이 늘어나면 경로가 `/presentations/:id/rfp`, `/strategy`처럼 늘어남. 처음부터 `/presentations/:presentationId/...` 아래로 모아 두면 나중에 안 바꿔도 됨.
+> 💬 **비판적으로 볼 점:** 확정 화면 피그마는 상단 단계 탭(개요 → RFP 분석 → … → 질의응답 준비) 구조라, 중간점검 이후 화면이 늘어나면 경로가 `/proposals/:id/rfp`, `/strategy`처럼 늘어남. 처음부터 `/proposals/:proposalId/...` 아래로 모아 두면 나중에 안 바꿔도 됨.
 
 ---
 
@@ -643,7 +644,7 @@ export default [
 | 선택된 행·열린 모달·입력 중인 값 | 해당 컴포넌트 `useState` |
 | 로그인 사용자 (🟩) | React Context 하나 |
 
-> 💬 **비판적으로 볼 점:** "현재 제안"을 전역 상태로 두면 URL과 따로 놀 수 있음. URL에 이미 `presentationId`가 있으니 **URL을 유일한 출처**로 쓰는 게 버그가 적음.
+> 💬 **비판적으로 볼 점:** "현재 제안"을 전역 상태로 두면 URL과 따로 놀 수 있음. URL에 이미 `proposalId`가 있으니 **URL을 유일한 출처**로 쓰는 게 버그가 적음.
 
 ---
 
@@ -919,7 +920,7 @@ VITE_API_BASE_URL=http://localhost:8080
 | 3 | 서버 데이터 관리 | **TanStack Query v5** (문서 5-1) |
 | 4 | 스타일 방식 | **CSS Modules** + `tokens.css` |
 | 5 | 타입 작성 | 중간점검까지 **손으로** (🔁 Swagger 여부 보고 이후 재검토) |
-| 6 | 메인 경로 | **`/presentations`** (`/` 접속 시 이동) |
+| 6 | 메인 경로 | **`/proposals`** (`/` 접속 시 이동) |
 | 7 | 반응형 | **데스크톱만** (1280px 기준) |
 | 8 | 리뷰 | **공통 영역 PR만 필수 리뷰**, 화면 PR은 셀프 머지 후 공유 |
 | 9 | 머지 방식 | 팀 방식 **일반 Merge pull request**, PR 대상은 `develop`, 승인 후 작성자가 머지, **머지 후 브랜치 삭제** |

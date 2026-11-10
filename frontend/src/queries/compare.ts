@@ -7,17 +7,17 @@ interface UseCompareQueryOptions {
   enabled?: boolean; // false면 요청하지 않음
 }
 
-// presentationId가 null(주소가 잘못됨)이면 요청하지 않음
+// proposalId가 null(주소가 잘못됨)이면 요청하지 않음
 export function useCompareQuery(
-  presentationId: number | null,
+  proposalId: number | null,
   { enabled = true }: UseCompareQueryOptions = {},
 ) {
   return useQuery({
-    queryKey: queryKeys.compare(presentationId),
+    queryKey: queryKeys.compare(proposalId),
     queryFn: () => {
-      if (presentationId === null) throw new Error('presentationId가 없어요');
-      return getCompare(presentationId);
+      if (proposalId === null) throw new Error('proposalId가 없어요');
+      return getCompare(proposalId);
     },
-    enabled: enabled && presentationId !== null,
+    enabled: enabled && proposalId !== null,
   });
 }

@@ -2,6 +2,6 @@
 import { api } from '@/api/client';
 import type { CompareView } from '@/types/api';
 
-export function getCompare(presentationId: number) {
-  return api<CompareView>(`/api/presentations/${presentationId}/compare`);
+export function getCompare(proposalId: number) {
+  return api<CompareView>(`/api/proposals/${proposalId}/compare`);
 }
