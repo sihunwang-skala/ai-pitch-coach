@@ -38,8 +38,10 @@ async function toApiError(res: Response): Promise<ApiError> {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  // 파일 업로드(FormData)는 브라우저가 Content-Type과 boundary를 붙여야 해서 헤더를 넣지 않음
+  const isFormData = init?.body instanceof FormData;
   const res = await fetch(`${BASE_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
     ...init,
   });
   if (!res.ok) throw await toApiError(res);
