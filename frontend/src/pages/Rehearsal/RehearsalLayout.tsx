@@ -21,14 +21,14 @@ function findLatestAttempt(attempts: CompareAttempt[]): CompareAttempt | null {
 export function RehearsalLayout() {
   const params = useParams();
   const navigate = useNavigate();
-  const presentationId = parseId(params.presentationId);
+  const proposalId = parseId(params.proposalId);
   // 주소에 회차가 있으면 발표 리포트, 없으면 회차 비교
   const isReport = params.attemptId !== undefined;
   const urlAttemptId = parseId(params.attemptId);
   // 최근 회차는 회차 비교 화면에서만 필요 (리포트 화면은 주소에 회차가 있음)
-  const { data: compare } = useCompareQuery(presentationId, { enabled: !isReport });
+  const { data: compare } = useCompareQuery(proposalId, { enabled: !isReport });
 
-  if (presentationId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
+  if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
 
   const latestAttempt = compare === undefined ? null : findLatestAttempt(compare.attempts);
   const reportAttemptId = urlAttemptId ?? latestAttempt?.attemptId ?? null;
@@ -40,10 +40,10 @@ export function RehearsalLayout() {
   ];
 
   function handleTabChange(value: string) {
-    if (presentationId === null) return;
-    if (value === 'compare') navigate(paths.compare(presentationId));
+    if (proposalId === null) return;
+    if (value === 'compare') navigate(paths.compare(proposalId));
     if (value === 'report' && reportAttemptId !== null) {
-      navigate(paths.report(presentationId, reportAttemptId));
+      navigate(paths.report(proposalId, reportAttemptId));
     }
   }
 

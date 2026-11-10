@@ -14,13 +14,13 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <Navigate to={paths.proposals()} replace /> },
       // 아래 PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-      { path: '/presentations', element: <PlaceholderPage name="내 제안 목록" /> }, // 승민
+      { path: '/proposals', element: <PlaceholderPage name="내 제안 목록" /> }, // 승민
       { path: '*', element: <NotFoundPage /> },
     ],
   },
   // 제안 안 화면 — 헤더에 단계 탭이 붙음
   {
-    path: '/presentations/:presentationId',
+    path: '/proposals/:proposalId',
     element: <ProposalLayout />,
     children: [
       { index: true, element: <PlaceholderPage name="개요" /> }, // 인서
