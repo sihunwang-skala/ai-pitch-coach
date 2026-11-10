@@ -1,0 +1,54 @@
+name: Build frontend and backend images
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - ".github/workflows/build-app-images.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-app-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [frontend, backend]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Harbor
+        uses: docker/login-action@v4
+        with:
+          registry: harbor.skala-gj.com
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: harbor.skala-gj.com/g3-1/${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=g3-1-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=g3-1-${{ matrix.service }}
