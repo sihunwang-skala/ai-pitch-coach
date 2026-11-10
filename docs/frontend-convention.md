@@ -1,4 +1,4 @@
-# 프론트엔드 협업 규칙 (v0.10)
+# 프론트엔드 협업 규칙 (v0.11)
 
 > 작성: 최인서 · 2026-11-09
 > v0.2 변경: 스타일 방식 **CSS Modules** 확정
@@ -10,6 +10,7 @@
 > v0.8 변경: **Git 규칙을 팀 방식으로 통일** — 머지는 일반 `Merge pull request`(Squash 안 함), 브랜치 `feature/기능명`, 커밋 `종류(fe): 내용`. 팀 공통 규칙은 `docs/backend-convention.md` 우선
 > v0.9 변경: **화면 틀 구조 추가** — `layouts/`(제안 밖·제안 안 틀), `pages/Rehearsal/`(5단계 틀), `SplitPane`, 주소 함수는 `src/paths.ts`로 분리, 공통 컴포넌트 `Menu`·`Toast`·`Tabs`·`StepTabs`·`ProfileChip` 추가 (문서 2·6·9)
 > v0.10 변경: **용어를 proposal로 통일** — 주소 `/proposals/...`, API `/api/proposals/...`, 파라미터 `proposalId` (백엔드와 합의). `presentationDate`(발표일)와 `Rehearsal`은 그대로
+> v0.11 변경: **문서 API 기반 추가** — `client.ts`가 `FormData`를 받으면 `Content-Type`을 넣지 않음, 문서 목록·업로드 API와 훅, 개발용 가짜 데이터 스위치 `VITE_USE_MOCK` (문서 2·5·13)
 > 대상: 팀원1 임승민(발표 리포트·내 제안 목록) / 팀원2 최인서(개요 업로드·회차 비교·공통 컴포넌트)
 > 스택: TypeScript + React + Vite
 > 백엔드 규칙은 승민님이 따로 정리해서 공유 예정. 이 문서는 **프론트끼리 맞출 것**만 다룸
@@ -197,7 +198,7 @@ src/
     attempt.ts       # 가져오기·회차 API 함수 (승민)
     compare.ts       # 회차 비교 API 함수 (인서)
     rubric.ts        # 평가 기준 API 함수 (인서)
-    document.ts      # 문서 업로드 API 함수 (인서)
+    document.ts      # 문서 목록·업로드 API 함수 (인서)
     queryKeys.ts     # queryKey 모음 (공통, 문서 5-1)
   queries/
     report.ts        # useReportQuery, useImportAttemptMutation (승민)
@@ -232,6 +233,7 @@ src/
     reset.css        # 브라우저 기본 스타일 초기화 (공통, 문서 8)
   mocks/             # 개발용 응답 예시 — .ts 파일만 (*.report.json은 레포에서 무시됨)
     user.ts          # 로그인 전까지 쓰는 예시 사용자 — hooks/useCurrentUser.ts에서만 가져다 씀
+    documents.ts     # 문서 목록 예시 + 가짜 서버 함수 — api/document.ts에서만 가져다 씀 (인서)
   router.tsx         # 라우트 정의: 주소 → 화면 연결 (공통)
   paths.ts           # 주소를 만드는 함수 모음 (공통, 문서 6)
 ```
@@ -344,7 +346,7 @@ export interface MetricCard {
 | CORS | 개발 중엔 **Vite proxy**로 `/api`를 Spring에 넘기는 방식 추천 | 🔁 백엔드 CORS 설정과 맞추기 |
 | 서버 데이터 관리 | TanStack Query v5 | ✅ 확정 · 문서 5-1 |
 | 폴링 | 상태 API(`/api/attempts/{id}/status`)는 중간점검 이후. `refetchInterval`로 처리 | 🔁 (🟩) |
-| 개발용 가짜 데이터 | `src/mocks/report.ts`처럼 **TS 파일**로 명세 DTO 예시 저장 (`types/api.ts` 타입 적용) | `*.report.json`은 레포에서 무시되고 전사문이 들어 있을 수 있어 사용 금지 |
+| 개발용 가짜 데이터 | `src/mocks/report.ts`처럼 **TS 파일**로 명세 DTO 예시 저장 (`types/api.ts` 타입 적용). 서버 대신 쓰려면 **`api/` 함수 안에서만** `VITE_USE_MOCK`으로 바꿔 끼움 (화면·훅은 모르게) | `*.report.json`은 레포에서 무시되고 전사문이 들어 있을 수 있어 사용 금지 |
 
 현재 명세(승민님 11/7) 기준 API — 🔁 전부 백엔드 문서 최종본으로 다시 확인
 
@@ -356,7 +358,9 @@ export interface MetricCard {
 | GET | `/api/proposals/{id}/compare` | 회차 비교 | 인서 |
 | GET | `/api/rubrics/{version}` | 평가 기준 근거 | 인서 |
 | GET | `/api/attempts/{id}/status` | 분석 중 (🟩 중간점검 이후) | — |
-| — | 문서 업로드·내 제안 목록 API | 개요 / 내 제안 목록 | 🔁 백엔드 문서에서 확인 |
+| GET | `/api/proposals/{id}/documents` | 개요 — 문서 목록 | 인서 (🔁 임시, 백엔드 `document/` 만들 때 확정) |
+| POST | `/api/proposals/{id}/documents` | 개요 — 문서 업로드 (`multipart/form-data`, 칸 이름 `type`·`file`) | 인서 (🔁 임시) |
+| — | 내 제안 목록 API | 내 제안 목록 | 🔁 백엔드 문서에서 확인 |
 
 ```ts
 // src/api/client.ts — 모든 요청이 거치는 공통 함수
@@ -369,8 +373,9 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData; // 파일 업로드는 브라우저가 Content-Type을 붙임
   const res = await fetch(`${BASE_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
     ...init,
   });
   if (!res.ok) throw await toApiError(res); // { code, message } → ApiError (본문이 없으면 기본 문구)
@@ -382,7 +387,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 - `.env`가 없어도 주소가 `undefined/api/...`가 되지 않도록 기본값은 빈 문자열
 
 > 💬 **비판적으로 볼 점:**
-> - 파일 업로드(개요)는 `Content-Type: application/json`이 아니라 `multipart/form-data`라서 `client.ts`의 기본 헤더를 쓰면 안 됨. **업로드 함수는 따로** 만들고 `Content-Type`을 직접 넣지 않기(브라우저가 boundary를 붙여야 함)
+> - 파일 업로드(개요)는 `Content-Type: application/json`이 아니라 `multipart/form-data`임. `api()`에 **`body`로 `FormData`를 넘기면 `Content-Type`을 넣지 않음**(브라우저가 boundary를 붙여야 함). 업로드 함수에서 `Content-Type`을 직접 적지 않기
 > - mock 데이터에 **null 들어간 경우도 꼭 넣기.** 지금 리포트 9개는 `code`·`slide`가 없어서 null로 오니까, null 화면이 실제로 제일 많이 보일 것
 > - `api()`가 `res.json()`을 무조건 부르기 때문에, 응답 본문이 없는 API(204 등)가 생기면 에러가 남 → 그런 API가 생기면 `client.ts`에서 처리 🔁
 
@@ -875,11 +880,13 @@ git fetch --prune                                   # 원격에서 지워진 브
 ```bash
 # .env.example — 실제 값은 각자 .env에
 VITE_API_BASE_URL=http://localhost:8080
+VITE_USE_MOCK=false
 ```
 
 | 변수 | 용도 |
 | --- | --- |
 | `VITE_API_BASE_URL` | Spring 주소 (proxy 쓰면 비워 둘 수 있음) |
+| `VITE_USE_MOCK` | `true`면 개발 서버(`pnpm dev`)에서 문서 API 대신 `src/mocks` 예시를 씀. 빌드 결과에는 들어가지 않음 |
 | (추가 시) | 둘이 합의 후 `.env.example`에도 같이 추가 |
 
 ---
