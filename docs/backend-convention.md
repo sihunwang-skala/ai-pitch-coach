@@ -25,9 +25,9 @@ com.captainq.coach
 │  ├─ exception/           ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler
 │  └─ entity/              BaseTimeEntity (createdAt, updatedAt)
 ├─ engine/                 분석 엔진 호출만 (EngineClient, 엔진 응답 DTO)
-├─ presentation/           제안(발표 건) + 내 제안 목록(메인)
+├─ proposal/               제안 + 내 제안 목록(메인)
 ├─ attempt/                회차 + 가져오기 + 발표 리포트(ReportView)
-├─ material/               개요: 발표 자료(문서) 업로드
+├─ document/               개요: 문서 업로드 (RFP·제안서·발표 자료)
 ├─ compare/                회차 비교(CompareView)
 └─ rubric/                 평가 기준 근거(RubricView)
 ```
@@ -53,8 +53,8 @@ attempt/
 
 | 폴더 | 담당 |
 |---|---|
-| `global/`, `engine/`, `presentation/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙) | 승민 (팀원1: 분석·결과) |
-| `material/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
+| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙) | 승민 (팀원1: 분석·결과) |
+| `document/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
 
 **공용 파일 규칙:** `global/` 아래 파일, `engine/EngineClient.java`(둘 다 엔진을 부름), `Attempt.java`는 같이 씁니다. 고치기 전에 단톡에 한 줄 남기고, 작은 PR로 먼저 develop에 합칩니다.
 
@@ -74,12 +74,12 @@ attempt/
 
 | 동사 | 쓰는 곳 | 뜻 / 돌려주는 것 | 예 |
 |---|---|---|---|
-| `get~` | 서비스 | **반드시 있어야 하는 것** 조회. 없으면 `BusinessException`(NOT_FOUND)을 던짐. **null을 돌려주지 않음** | `getReport(attemptId)`, `getPresentation(id)` |
+| `get~` | 서비스 | **반드시 있어야 하는 것** 조회. 없으면 `BusinessException`(NOT_FOUND)을 던짐. **null을 돌려주지 않음** | `getReport(attemptId)`, `getProposal(id)` |
 | `find~` | 서비스·저장소 | **없을 수도 있는 것** 조회. `Optional`(하나) 또는 빈 `List`(여러 개) | `findPreviousComparable(attempt)` |
-| `get~s` / `find~s` | 서비스 | 목록은 복수형. 없으면 빈 리스트(null 금지) | `getPresentations()`, `getAttempts(presentationId)` |
+| `get~s` / `find~s` | 서비스 | 목록은 복수형. 없으면 빈 리스트(null 금지) | `getProposals()`, `getAttempts(proposalId)` |
 | `findBy~`, `existsBy~`, `countBy~` | 저장소(Spring Data JPA) | 메서드 이름 규칙대로 쿼리 생성. 저장소에는 `get`을 쓰지 않음 | `existsByEngineReportId(id)` |
-| `create~` | 서비스 | 새로 만들어 저장 | `createPresentation(request)` |
-| `import~` | 서비스 | 엔진에서 받아와 저장 | `importFromEngine(presentationId, request)` |
+| `create~` | 서비스 | 새로 만들어 저장 | `createProposal(request)` |
+| `import~` | 서비스 | 엔진에서 받아와 저장 | `importFromEngine(proposalId, request)` |
 | `update~` | 서비스 | 사용자가 입력한 정보 수정 | `updateTitle(id, request)` |
 | 의미 있는 동사 | 엔티티 | 상태 변경 (setter 대신) | `markFailed()`, `markDone()` |
 | `delete~` | 서비스 | 삭제 | `deleteAttempt(id)` |
@@ -97,8 +97,8 @@ attempt/
 | 규칙 | 예 | 이유 |
 |---|---|---|
 | 변수·필드는 `camelCase`, 상수(`static final`)는 `UPPER_SNAKE_CASE`, enum 값도 `UPPER_SNAKE_CASE` | `attemptNo`, `MAX_PRIORITIES`, `AttemptStatus.DONE` | 자바 표준 |
-| 줄임말 금지. 허용: `id`, `url`, `json`, `dto` | `presentation` (O), `pres`·`att` (X) | 남이 읽을 때 추측하지 않게 |
-| 목록은 복수형, Map은 `값ByKey` | `attempts`, `findings`, `attemptsByPresentationId` | 하나인지 여럿인지 이름에서 보이게 |
+| 줄임말 금지. 허용: `id`, `url`, `json`, `dto` | `proposal` (O), `pres`·`att` (X) | 남이 읽을 때 추측하지 않게 |
+| 목록은 복수형, Map은 `값ByKey` | `attempts`, `findings`, `attemptsByProposalId` | 하나인지 여럿인지 이름에서 보이게 |
 | **단위가 있는 숫자는 이름에 단위** | `durationSec`, `timeLimitSec`, `speechRateSpm`, `gazeRatio`(0~1) | 초인지 밀리초인지, %인지 0~1인지 헷갈리는 버그 방지 |
 | 우리 id는 `Long ~Id`, **엔진 id는 `String engine~Id`** | `attemptId`, `engineReportId`, `engineProjectId` | 우리 DB id와 엔진 id를 섞어 쓰는 실수 방지 |
 | **DTO·엔티티의 boolean 필드는 `is`를 붙이지 않음**. 지역 변수·메서드는 `is` 사용 가능 | 필드 `estimated`, `inTotal` / 메서드 `isComparableWith()` | 필드를 `isEstimated`로 쓰면 JSON 칸 이름이 `estimated`로 바뀌거나 `isEstimated`가 되는 등 도구마다 달라짐. 명세의 JSON 이름(`estimated`, `inTotal`)과 그대로 맞추기 |
@@ -124,15 +124,15 @@ public class Attempt extends BaseTimeEntity {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)                // 연관관계는 항상 LAZY
-    @JoinColumn(name = "presentation_id", nullable = false)
-    private Presentation presentation;
+    @JoinColumn(name = "proposal_id", nullable = false)
+    private Proposal proposal;
 
     @Enumerated(EnumType.STRING)                     // enum은 항상 STRING
     @Column(nullable = false)
     private AttemptStatus status;
 
     // 생성은 정적 메서드로: 무엇이 필수인지 이름으로 드러나게
-    public static Attempt imported(Presentation p, int attemptNo, String engineReportId, String reportJson) { ... }
+    public static Attempt imported(Proposal p, int attemptNo, String engineReportId, String reportJson) { ... }
 
     // 변경은 의미 있는 메서드로 (@Setter 금지)
     public void markFailed() { this.status = AttemptStatus.FAILED; }
@@ -151,7 +151,7 @@ public class Attempt extends BaseTimeEntity {
 ## 4. API 규칙
 
 **주소**
-- `/api`로 시작, 복수 명사, 소문자, 단어 사이는 `-` (예: `/api/presentations/{id}/attempts/import`)
+- `/api`로 시작, 복수 명사, 소문자, 단어 사이는 `-` (예: `/api/proposals/{id}/attempts/import`)
 - 주소는 노션 명세 3절이 기준입니다. 새 API를 만들면 명세에도 한 줄 추가합니다.
 
 **응답**
@@ -169,7 +169,7 @@ public class Attempt extends BaseTimeEntity {
 
 ```java
 public enum ErrorCode {
-    PRESENTATION_NOT_FOUND(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"),
+    PROPOSAL_NOT_FOUND(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "회차를 찾을 수 없어요"),
     ATTEMPT_ALREADY_IMPORTED(HttpStatus.CONFLICT, "이미 가져온 리포트예요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
