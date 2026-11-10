@@ -13,8 +13,8 @@ spring:
     show-sql: true            # print SQL to console (for learning/debugging)
     open-in-view: false       # close DB connection after the service layer finishes
 
-engine:
-  base-url: http://localhost:8000   # 은주's analysis engine
+engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service 주소를 주입할 수 있게 수정
+  base-url: ${ENGINE_BASE_URL:http://localhost:8000}   # 은주's analysis engine
 
 springdoc:
   swagger-ui:
