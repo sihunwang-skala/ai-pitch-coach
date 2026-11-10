@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import { OverviewPage } from '@/pages/Overview/OverviewPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { paths } from '@/paths';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
@@ -23,7 +24,7 @@ export const router = createBrowserRouter([
     path: '/proposals/:proposalId',
     element: <ProposalLayout />,
     children: [
-      { index: true, element: <PlaceholderPage name="개요" /> }, // 인서
+      { index: true, element: <OverviewPage /> }, // 인서
       // '제안 발표 준비' 단계 — 하위 탭(발표 리포트·회차 비교)을 같이 씀
       {
         element: <RehearsalLayout />,
