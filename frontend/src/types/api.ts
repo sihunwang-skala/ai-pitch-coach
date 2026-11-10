@@ -12,3 +12,13 @@ export interface ApiErrorBody {
   code: string;
   message: string;
 }
+
+// 회차 비교 응답 — 명세(노션 3절) 확인 전 임시. 지금은 탭 이동에 쓰는 칸만 적어 둠
+export interface CompareAttempt {
+  attemptId: number;
+  attemptNo: number;
+}
+
+export interface CompareView {
+  attempts: CompareAttempt[];
+}

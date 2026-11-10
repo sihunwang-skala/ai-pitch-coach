@@ -60,6 +60,7 @@
 
   /* 모서리 */
   --radius-sm: 6px;
+  --radius-item: 8px; /* 메뉴 항목 */
   --radius-md: 10px; /* 버튼·입력·표 */
   --radius-icon: 12px; /* 헤더 아이콘·큰 버튼 */
   --radius-lg: 14px; /* 카드 */
@@ -69,6 +70,7 @@
   /* 글자 */
   --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
   --font-2xs: 10px; /* 단계 번호 */
+  --font-xs: 11px; /* 프로필 역할·이메일 */
   --font-sm: 12px; /* 칩·안내 문구 */
   --font-base: 13px; /* 버튼·표·보조 글자 */
   --font-md: 14px; /* 본문·입력 */
@@ -80,10 +82,13 @@
   --font-weight-medium: 500;
   --font-weight-bold: 700;
   --line-height: 1.5;
+  --line-height-tight: 1.4; /* 프로필 칩·메뉴 */
 
   /* 크기 */
   --size-header-icon: 44px;
   --size-step: 18px; /* 단계 번호 동그라미 */
+  --size-avatar: 30px; /* 프로필 동그라미 */
+  --size-menu: 240px; /* 드롭다운 메뉴 너비 */
   --size-side-panel: 420px; /* 왼쪽 입력 패널 너비 */
   --min-width: 1280px; /* 데스크톱만 지원 */
 }

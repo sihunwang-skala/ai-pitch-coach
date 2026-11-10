@@ -1,0 +1,56 @@
+.chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  color: var(--color-on-primary);
+  white-space: nowrap;
+}
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-avatar);
+  height: var(--size-avatar);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.role {
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-on-primary-sub);
+}
+
+.info {
+  padding: var(--space-2) var(--space-3);
+  line-height: var(--line-height-tight);
+}
+
+.infoName {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.infoSub {
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
