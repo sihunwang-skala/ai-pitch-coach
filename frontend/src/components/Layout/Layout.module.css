@@ -1,0 +1,73 @@
+.layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%; /* 헤더는 고정, 아래 영역만 스크롤 */
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex-shrink: 0;
+  padding: var(--space-4-5) var(--space-6);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+/* 단계 탭이 있으면 아래 여백은 탭이 가짐 */
+.withTabs {
+  padding-bottom: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  margin-left: auto;
+}
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-header-icon);
+  height: var(--size-header-icon);
+  border-radius: var(--radius-icon);
+  background: var(--color-on-primary-overlay);
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  line-height: var(--line-height);
+  white-space: nowrap;
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.subtitle {
+  font-size: var(--font-base);
+  color: var(--color-on-primary-sub);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--color-bg);
+}

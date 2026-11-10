@@ -1,0 +1,80 @@
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-bottom: var(--space-3-5);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5) var(--tab-pad-x);
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height);
+  white-space: nowrap;
+}
+
+.tab:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-step);
+  height: var(--size-step);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-2xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+}
+
+/* 지금 보고 있는 단계 — 흰 배경 */
+.current {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.current .step {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+/* 끝난 단계 — 흰 동그라미에 체크 */
+.done {
+  color: var(--color-on-primary-sub);
+}
+
+.done .step {
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+/* 들어갈 수 있는 단계 */
+.open {
+  color: var(--color-on-primary-sub);
+}
+
+.open .step {
+  border-color: var(--color-on-primary-muted);
+}
+
+/* 잠긴 단계 */
+.locked {
+  color: var(--color-on-primary-muted);
+  cursor: pointer;
+}
+
+.locked .step {
+  border-color: var(--color-on-primary-muted);
+}

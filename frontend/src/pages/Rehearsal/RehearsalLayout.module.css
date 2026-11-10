@@ -1,0 +1,17 @@
+.tabs {
+  flex-shrink: 0;
+  padding: var(--pane-pad-y) var(--space-6) 0;
+  /* 아래 PaneBody의 위 여백과 합쳐서 탭과 본문 사이가 --pane-gap이 되게 맞춤 */
+  margin-bottom: calc(var(--pane-gap) - var(--pane-pad-y));
+  background: var(--color-bg);
+}
+
+.panelTitle {
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.panelText {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}

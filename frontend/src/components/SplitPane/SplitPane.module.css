@@ -1,0 +1,48 @@
+.pane {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+  flex-shrink: 0;
+  width: var(--size-side-panel);
+  padding: var(--space-5);
+  overflow-y: auto;
+  background: var(--color-surface);
+  border-right: var(--border-width) solid var(--color-border);
+}
+
+.right {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+  flex: 1;
+  min-height: 0;
+  padding: var(--pane-pad-y) var(--space-6);
+  overflow-y: auto; /* 본문만 스크롤되고 아래 줄은 제자리 */
+  background: var(--color-bg);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: var(--space-3-5) var(--space-6);
+  background: var(--color-surface);
+  border-top: var(--border-width) solid var(--color-border);
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
