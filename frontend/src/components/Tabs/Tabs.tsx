@@ -1,0 +1,37 @@
+// components/Tabs/Tabs.tsx — 콘텐츠 영역 안의 밑줄 탭 (발표 리포트·꼬리질문 리포트·회차 비교 등)
+import styles from './Tabs.module.css';
+
+export interface TabItem {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+interface TabsProps {
+  items: TabItem[];
+  value: string; // 선택된 탭의 value
+  onChange: (value: string) => void;
+}
+
+export function Tabs({ items, value, onChange }: TabsProps) {
+  return (
+    <div className={styles.tabs} role="tablist">
+      {items.map((item) => {
+        const isSelected = item.value === value;
+        return (
+          <button
+            key={item.value}
+            type="button"
+            role="tab"
+            aria-selected={isSelected}
+            className={`${styles.tab} ${isSelected ? styles.selected : ''}`}
+            disabled={item.disabled}
+            onClick={() => onChange(item.value)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

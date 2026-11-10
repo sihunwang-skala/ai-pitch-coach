@@ -1,0 +1,11 @@
+// components/index.ts — 공통 컴포넌트 묶음 (import { Badge, Card } from '@/components')
+export { Badge } from './Badge/Badge';
+export { Button } from './Button/Button';
+export { Card } from './Card/Card';
+export { Layout } from './Layout/Layout';
+export { Loading } from './Loading/Loading';
+export { PaneBody } from './SplitPane/PaneBody';
+export { SplitPane } from './SplitPane/SplitPane';
+export { StepTabs, type Step } from './StepTabs/StepTabs';
+export { Tabs, type TabItem } from './Tabs/Tabs';
+export { Toast } from './Toast/Toast';

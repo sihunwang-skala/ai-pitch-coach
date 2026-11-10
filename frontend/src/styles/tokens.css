@@ -1,0 +1,89 @@
+/* src/styles/tokens.css — 색·폰트·간격·모서리 토큰 (피그마 '확정 화면' 기준) */
+:root {
+  /* 색 — 주요 */
+  --color-primary: #4b3be0; /* 주요 버튼·선택 탭·링크 */
+  --color-on-primary: #ffffff; /* primary 위 글자 */
+  --color-on-primary-sub: #d9d6fa; /* 헤더 부제·비활성 탭 글자 */
+  --color-on-primary-muted: #a89eed; /* 헤더 잠긴 탭 글자·테두리 */
+  --color-on-primary-overlay: rgba(255, 255, 255, 0.16); /* 헤더 안 아이콘·칩 배경 */
+  --color-primary-soft: #f1effe; /* 보라 칩·요약 박스·선택된 메뉴 배경 */
+  --color-primary-softer: #f7f6ff; /* 업로드 칸 배경 */
+  --color-primary-border: #c7c2f7; /* 업로드 칸 점선 */
+
+  /* 색 — 상태 (배지는 level로만 결정) */
+  --color-success-bg: #ecf9f0;
+  --color-success: #1c9957;
+  --color-success-border: #ccedd6;
+  --color-warning-bg: #fff2db;
+  --color-warning: #d17305;
+  --color-danger-bg: #feebeb;
+  --color-danger: #cc2b2b;
+  --color-neutral-bg: #f3f4f6;
+  --color-neutral: #6b7380;
+
+  /* 색 — 글자·면 */
+  --color-text: #121726; /* 본문 */
+  --color-text-sub: #6b7380; /* 라벨·설명 */
+  --color-text-muted: #9ea3ad; /* 안내 문구·비활성 */
+  --color-border: #e5e8ed; /* 카드·표 테두리 */
+  --color-bg: #fbfbfc; /* 콘텐츠 영역 배경 */
+  --color-surface: #ffffff; /* 카드·입력 배경 */
+  --color-toast: #1f212b; /* 토스트 배경 */
+
+  /* 간격 */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-3-5: 14px;
+  --space-4: 16px;
+  --space-4-5: 20px;
+  --space-5: 24px;
+  --space-6: 28px;
+  --space-7: 32px;
+  --space-8: 40px;
+
+  /* 버튼·칩 안쪽 여백 (피그마 값이 간격 단계에 없어서 따로 둠) */
+  --control-pad-y: 9px; /* 버튼 위아래 */
+  --chip-pad-y: 3px; /* 칩 위아래 */
+  --tab-pad-x: 18px; /* 헤더 단계 탭 좌우 */
+  --toast-pad: 11px 18px; /* 토스트 안쪽 */
+  --pane-pad-y: 22px; /* 오른쪽 콘텐츠 영역 위아래 */
+  --pane-gap: 18px; /* 패널 안 묶음 사이 */
+
+  /* 선 굵기 */
+  --border-width: 1px; /* 카드·버튼·표 테두리 */
+  --focus-width: 2px; /* 키보드 포커스 선 */
+  --indicator-width: 2px; /* 선택된 하위 탭 밑줄 */
+
+  /* 모서리 */
+  --radius-sm: 6px;
+  --radius-md: 10px; /* 버튼·입력·표 */
+  --radius-icon: 12px; /* 헤더 아이콘·큰 버튼 */
+  --radius-lg: 14px; /* 카드 */
+  --radius-xl: 16px; /* 제안 카드 */
+  --radius-pill: 999px; /* 칩 */
+
+  /* 글자 */
+  --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-2xs: 10px; /* 단계 번호 */
+  --font-sm: 12px; /* 칩·안내 문구 */
+  --font-base: 13px; /* 버튼·표·보조 글자 */
+  --font-md: 14px; /* 본문·입력 */
+  --font-title: 16px; /* 카드 제목 */
+  --font-lg: 18px; /* 화면 제목 */
+  --font-xl: 20px; /* 헤더 서비스 이름 */
+  --font-2xl: 26px; /* 목록 화면 큰 제목 */
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 700;
+  --line-height: 1.5;
+
+  /* 크기 */
+  --size-header-icon: 44px;
+  --size-step: 18px; /* 단계 번호 동그라미 */
+  --size-side-panel: 420px; /* 왼쪽 입력 패널 너비 */
+  --min-width: 1280px; /* 데스크톱만 지원 */
+}

@@ -1,4 +1,4 @@
-# 프론트엔드 협업 규칙 (v0.8)
+# 프론트엔드 협업 규칙 (v0.9)
 
 > 작성: 최인서 · 2026-11-09
 > v0.2 변경: 스타일 방식 **CSS Modules** 확정
@@ -8,6 +8,7 @@
 > v0.6 변경: **팀 레포(Skala4FinalG3-1) 기존 설정 기준으로 맞춤** — `.gitignore`는 수정하지 않음, 기본 브랜치 `develop`, 프론트는 `frontend/`, `.vscode` 커밋 규칙 삭제, mock은 TS 파일
 > v0.7 변경: **모든 작업은 `develop`에서 새 브랜치 → PR → 머지 후 브랜치 삭제** 규칙 추가 (문서 12)
 > v0.8 변경: **Git 규칙을 팀 방식으로 통일** — 머지는 일반 `Merge pull request`(Squash 안 함), 브랜치 `feature/기능명`, 커밋 `종류(fe): 내용`. 팀 공통 규칙은 `docs/backend-convention.md` 우선
+> v0.9 변경: **화면 틀 구조 추가** — `layouts/`(제안 밖·제안 안 틀), `pages/Rehearsal/`(5단계 틀), `SplitPane`, 주소 함수는 `src/paths.ts`로 분리, 공통 컴포넌트 `Menu`·`Toast`·`Tabs`·`StepTabs`·`ProfileChip` 추가 (문서 2·6·9)
 > 대상: 팀원1 임승민(발표 리포트·내 제안 목록) / 팀원2 최인서(개요 업로드·회차 비교·공통 컴포넌트)
 > 스택: TypeScript + React + Vite
 > 백엔드 규칙은 승민님이 따로 정리해서 공유 예정. 이 문서는 **프론트끼리 맞출 것**만 다룸
@@ -184,7 +185,7 @@
 ### 규칙
 - 아래 구조로 고정
 - `pages/` 안은 **각자 담당 폴더만** 수정
-- `components/`, `types/`, `api/client.ts`, `api/queryKeys.ts`, `lib/queryClient.ts`, `styles/`는 공통 영역 → **수정 전에 상대에게 공유**
+- `components/`, `types/`, `api/client.ts`, `api/queryKeys.ts`, `lib/queryClient.ts`, `styles/`, `router.tsx`, `paths.ts`, `layouts/`, `hooks/`, `utils/`, `pages/Rehearsal/`은 공통 영역 → **수정 전에 상대에게 공유**
 
 ### 세부
 ```
@@ -212,13 +213,26 @@ src/
     Report/          # 발표 리포트 (승민)
     Overview/        # 개요·업로드 (인서)
     Compare/         # 회차 비교 (인서)
+    Rehearsal/       # '제안 발표 준비' 단계 틀 — 왼쪽 패널 + 하위 탭 (리포트·회차 비교가 같이 씀, 수정 전 공유)
+    NotFound/        # 없는 주소 404 화면 (인서, 문서 6)
+    Placeholder/     # 아직 안 만든 화면 자리의 임시 화면 — 네 화면이 다 연결되면 삭제
+  assets/            # 피그마에서 받은 이미지·아이콘 (kebab-case)
+  layouts/           # 화면을 감싸는 틀 — 주소를 읽고 헤더·단계 탭을 조립 (공통, 문서 6)
+    MainLayout.tsx     # 제안 밖 화면 (헤더에 로고 + 프로필)
+    ProposalLayout.tsx # 제안 안 화면 (헤더 + 단계 탭)
+    HeaderProfile.tsx  # 헤더 프로필 (로그인한 사용자가 없으면 숨김)
   hooks/             # 공통 훅
+    useCurrentUser.ts  # 지금 로그인한 사용자 — 로그인이 생기면 이 파일만 바꿈
   utils/
     format.ts        # 숫자·날짜 표시 함수 (공통)
+    params.ts        # 주소에서 읽은 id 검사 (parseId) (공통)
   styles/
     tokens.css       # 색·폰트·간격 토큰 (공통)
+    reset.css        # 브라우저 기본 스타일 초기화 (공통, 문서 8)
   mocks/             # 개발용 응답 예시 — .ts 파일만 (*.report.json은 레포에서 무시됨)
-  router.tsx         # 라우트 정의 (공통)
+    user.ts          # 로그인 전까지 쓰는 예시 사용자 — hooks/useCurrentUser.ts에서만 가져다 씀
+  router.tsx         # 라우트 정의: 주소 → 화면 연결 (공통)
+  paths.ts           # 주소를 만드는 함수 모음 (공통, 문서 6)
 ```
 
 | 항목 | 규칙 |
@@ -324,7 +338,7 @@ export interface MetricCard {
 | --- | --- | --- |
 | 기본 주소 | `import.meta.env.VITE_API_BASE_URL` | |
 | API 경로·메서드 | 백엔드 문서 기준 | 🔁 |
-| 에러 응답 형식 | 백엔드가 정한 형식을 `client.ts` 한 곳에서 해석 | 🔁 |
+| 에러 응답 형식 | 백엔드 형식 `{ code, message }`를 `client.ts` 한 곳에서 해석해 `ApiError`로 throw. 화면은 `error.message`를 그대로 표시 | 🔁 백엔드 문서 4절 |
 | 인증 헤더 | 로그인이 생기면 `client.ts`에서만 붙임 | 🔁 (중간점검 범위 밖) |
 | CORS | 개발 중엔 **Vite proxy**로 `/api`를 Spring에 넘기는 방식 추천 | 🔁 백엔드 CORS 설정과 맞추기 |
 | 서버 데이터 관리 | TanStack Query v5 | ✅ 확정 · 문서 5-1 |
@@ -345,17 +359,26 @@ export interface MetricCard {
 
 ```ts
 // src/api/client.ts — 모든 요청이 거치는 공통 함수
-const BASE_URL = import.meta.env.VITE_API_BASE_URL;
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''; // 비워 두면 Vite proxy(/api)를 탐
+
+export class ApiError extends Error {
+  status: number;
+  code: string | null; // 백엔드 ErrorCode 이름. 본문이 없으면 null
+  // 생성자 생략 — 실제 파일 참고
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...init,
   });
-  if (!res.ok) throw new Error(`API ${res.status}`); // 에러 형식은 백엔드 문서 확정 후 교체
+  if (!res.ok) throw await toApiError(res); // { code, message } → ApiError (본문이 없으면 기본 문구)
   return res.json() as Promise<T>;
 }
 ```
+
+- 화면에서 특정 에러만 다르게 처리해야 하면 `error instanceof ApiError && error.code === 'ATTEMPT_ALREADY_IMPORTED'`처럼 **`code`로 구분** (문구로 구분 금지)
+- `.env`가 없어도 주소가 `undefined/api/...`가 되지 않도록 기본값은 빈 문자열
 
 > 💬 **비판적으로 볼 점:**
 > - 파일 업로드(개요)는 `Content-Type: application/json`이 아니라 `multipart/form-data`라서 `client.ts`의 기본 헤더를 쓰면 안 됨. **업로드 함수는 따로** 만들고 `Content-Type`을 직접 넣지 않기(브라우저가 boundary를 붙여야 함)
@@ -566,7 +589,39 @@ export default [
 | 회차 비교 | `/presentations/:presentationId/compare` | 인서 |
 | 없는 주소 | `*` → 404 화면 | 인서 (공통) |
 
-- 경로 문자열은 `router.tsx`에 모아 두고, 화면에서는 상수나 함수로 만들어서 사용 (`paths.report(pId, aId)`) — 오타 방지
+화면은 **틀 두 종류** 안에 들어감 (주소는 위 표 그대로, `router.tsx`에서 묶는 방식만 다름)
+
+| 틀 | 감싸는 화면 | 보이는 것 |
+| --- | --- | --- |
+| `layouts/MainLayout` | 내 제안 목록, 404 | 헤더(로고 + 프로필) |
+| `layouts/ProposalLayout` | `/presentations/:presentationId` 아래 전부 | 헤더(내 제안 ⌄ + 프로필 + ✕) + 단계 탭 6개 |
+| └ `pages/Rehearsal/RehearsalLayout` | 발표 리포트, 회차 비교 | 왼쪽 패널 + 하위 탭(발표 리포트·꼬리질문 리포트·회차 비교) |
+
+```tsx
+// src/router.tsx 일부 — 각자 자기 줄의 element만 바꿈
+{
+  path: '/presentations/:presentationId',
+  element: <ProposalLayout />,
+  children: [
+    { index: true, element: <OverviewPage /> }, // 인서
+    {
+      element: <RehearsalLayout />,
+      children: [
+        { path: 'attempts/:attemptId/report', element: <ReportPage /> }, // 승민
+        { path: 'compare', element: <ComparePage /> }, // 인서
+      ],
+    },
+  ],
+}
+```
+
+- 단계 화면(개요 등)은 `SplitPane`으로 **왼쪽 입력 패널 + 오른쪽 결과 영역**을 만들고, 오른쪽은 `PaneBody`(본문 + 아래 버튼 줄)를 씀. 왼쪽 패널 내용은 단계마다 다르므로 **그 단계 화면 담당자가** 만듦
+- 발표 리포트·회차 비교는 왼쪽 패널이 같으므로 `pages/Rehearsal/RehearsalSidePanel.tsx` **한 곳에만** 만듦 (각 화면에서 따로 만들지 않음). 두 화면은 오른쪽 본문만 `PaneBody`로 채움
+- 회차 비교에서 '발표 리포트' 탭을 누르면 **회차 비교 응답의 최근 회차**(회차 번호가 가장 큰 것)로 이동. 회차가 없으면 탭 비활성 🔁 `CompareView` 필드는 명세 확인 후 확정
+- 잠긴 단계 탭을 누르면 토스트로 "이전 단계를 먼저 끝내 주세요" 표시. 단계 완료·잠금 값은 🔁 서버 값이 생기면 연결 (지금은 화면이 있는 단계만 열어 둠)
+- 주소의 `presentationId`·`attemptId`는 `utils/params.ts`의 `parseId`로 읽음. **1 이상의 정수가 아니면 404 화면** (`/presentations/abc` 등)
+- 로그인 전까지 프로필은 `hooks/useCurrentUser.ts`가 **개발 서버(`pnpm dev`)에서만** 예시 사용자를 돌려줌. 빌드 결과에는 프로필이 안 보임
+- 주소 문자열은 **`src/paths.ts`**에 모아 두고, 화면에서는 함수로 만들어서 사용 (`paths.report(pId, aId)`) — 오타 방지. `router.tsx`에 두면 틀·화면이 `router.tsx`를 다시 가져오는 순환 import가 생겨서 분리함
 - URL 파라미터 이름(`presentationId`, `attemptId`)은 백엔드 경로 변수와 맞추기 🔁
 
 > 💬 **비판적으로 볼 점:** 확정 화면 피그마는 상단 단계 탭(개요 → RFP 분석 → … → 질의응답 준비) 구조라, 중간점검 이후 화면이 늘어나면 경로가 `/presentations/:id/rfp`, `/strategy`처럼 늘어남. 처음부터 `/presentations/:presentationId/...` 아래로 모아 두면 나중에 안 바꿔도 됨.
@@ -608,16 +663,20 @@ export default [
 
 피그마 확정 화면에서 읽은 색 (값은 피그마 기준, 이름은 제안)
 
-| 토큰 (안) | 용도 | 배경 | 글자 |
-| --- | --- | --- | --- |
-| `--color-primary` | 주요 버튼·선택 탭·링크 | `#4B3BE0` | `#FFFFFF` |
-| `--color-success` | GOOD 배지·완료 | `#ECF9F0` | `#1C9957` |
-| `--color-warning` | WARN 배지·보완 필요 | `#FFF2DB` | `#D17305` |
-| `--color-danger` | BAD 배지·근거 없음 | `#FEEBEB` | `#CC2B2B` |
-| `--color-neutral` | 판단 보류·준비 중·선택 | `#F3F4F6` | `#6B7380` |
-| `--color-text` | 본문 | — | `#121726` |
-| `--color-border` | 카드·표 테두리 | `#E5E8ED` | — |
-| `--color-bg` | 콘텐츠 영역 배경 | `#FBFBFC` | — |
+CSS 변수 하나에는 값이 하나만 들어가므로, 배경과 글자를 **토큰 두 개**로 나눔 (`-bg`가 배경, 접미사 없는 쪽이 글자)
+
+| 용도 | 배경 토큰 | 글자 토큰 |
+| --- | --- | --- |
+| 주요 버튼·선택 탭·링크 | `--color-primary` `#4B3BE0` | `--color-on-primary` `#FFFFFF` |
+| GOOD 배지·완료 | `--color-success-bg` `#ECF9F0` | `--color-success` `#1C9957` |
+| WARN 배지·보완 필요 | `--color-warning-bg` `#FFF2DB` | `--color-warning` `#D17305` |
+| BAD 배지·근거 없음 | `--color-danger-bg` `#FEEBEB` | `--color-danger` `#CC2B2B` |
+| 판단 보류·준비 중·선택 | `--color-neutral-bg` `#F3F4F6` | `--color-neutral` `#6B7380` |
+| 본문 | — | `--color-text` `#121726` |
+| 카드·표 테두리 | `--color-border` `#E5E8ED` | — |
+| 콘텐츠 영역 배경 | `--color-bg` `#FBFBFC` | — |
+
+- 그 외 피그마에서 읽은 색(보라 칩 `--color-primary-soft`, 설명 글자 `--color-text-sub` 등)과 전체 목록은 **`src/styles/tokens.css`가 기준**
 
 | BadgeLevel | 토큰 |
 | --- | --- |
@@ -655,6 +714,10 @@ export default [
   --font-lg: 18px;
 }
 ```
+
+- 위 값은 그대로 두고, 피그마에만 있는 값을 추가함: 간격 `--space-0-5`(2px)·`--space-1-5`(6px)·`--space-2-5`(10px)·`--space-3-5`(14px)·`--space-4-5`(20px)·`--space-6`~`--space-8`, 글자 `--font-base`(13px)·`--font-title`(16px) 등, 모서리 `--radius-xl`(16px)·`--radius-pill`
+- 테두리 굵기·포커스 선도 토큰(`--border-width`, `--focus-width`) 사용. 투명도·애니메이션 시간은 토큰으로 만들지 않음
+- 새 토큰이 필요하면 화면 CSS에 숫자를 쓰지 말고 `tokens.css`에 추가 (공통 파일이라 별도 PR)
 > - 피그마에 배지 색 계열이 이전 버전(Badge 컴포넌트)과 확정 화면(Chip)에서 조금씩 달랐음. **확정 화면 기준으로 통일**하자고 합의 필요
 
 ---
@@ -664,20 +727,25 @@ export default [
 ### 규칙
 - 아래 목록은 인서가 만들고 승민님이 가져다 씀
 - **props 인터페이스를 먼저 공유 → 빈 껍데기라도 첫날 머지** → 승민님이 바로 import 가능하게
-- 공통 컴포넌트는 API를 직접 부르지 않음 (데이터는 props로만)
+- 공통 컴포넌트는 API를 직접 부르지 않음 (데이터는 props로만). 주소를 읽거나 사용자·단계 목록을 조립하는 일은 `layouts/`·`pages/Rehearsal/`의 틀이 함
+- 아직 연결 안 된 것: `내 제안 ⌄`의 제안 이름 목록(`useProposalsQuery`가 생기면), `+ 새 제안`(새 제안 화면이 생기면), 프로필의 `내 정보`·`로그아웃`(로그인이 생기면), 헤더의 제안 이름·발주처 줄(제안 정보 API가 생기면)
 
 ### 세부
 | 컴포넌트 | props (안) | 쓰는 화면 | 우선순위 |
 | --- | --- | --- | --- |
-| `Layout` | `children` | 전체 (헤더 + 단계 탭) | 🟥 |
-| `StepTabs` | `current`, `steps` | 전체 상단 단계 탭 | 🟨 |
+| `Layout` | `children`, `subtitle?`, `actions?`, `tabs?` | 전체 (헤더 + 콘텐츠 영역) | 🟥 |
+| `StepTabs` | `current`, `steps`, `onLockedClick` | 제안 안 상단 단계 탭 | 🟨 |
+| `SplitPane` | `left`, `children` | 단계 화면 (왼쪽 패널 + 오른쪽 영역) | 🟥 |
+| `PaneBody` | `children`, `footer?` | 단계 화면 오른쪽 (본문 + 아래 버튼 줄) | 🟥 |
 | `Badge` | `level: BadgeLevel \| null`, `text` | 리포트 카드·회차 비교·개요 | 🟥 |
 | `Card` | `title?`, `actions?`, `children` | 전체 | 🟥 |
-| `Button` | `variant: 'primary' \| 'outline' \| 'ghost'`, `disabled?`, `onClick` | 전체 | 🟥 |
+| `Button` | `variant: 'primary' \| 'outline' \| 'ghost'`, `children`, `disabled?`, `onClick` | 전체 | 🟥 |
 | `Tabs` | `items`, `value`, `onChange` | 리포트/회차 비교 탭, RFP 서브탭 | 🟨 |
 | `Table` | `columns`, `rows` | 회차 비교·평가 기준·문서 상태 | 🟨 |
 | `Modal` | `open`, `title`, `onClose`, `children` | 처리 중·확인 창 | 🟨 |
-| `Toast` | `message` | 업로드 실패·복사 완료 | 🟨 |
+| `Toast` | `message` (띄우고 지우는 시점은 쓰는 쪽에서) | 잠긴 탭 안내·업로드 실패·복사 완료 | 🟨 |
+| `Menu` / `MenuItem` | `label`, `triggerClassName`, `children`, `align?` / `to?`, `onClick?`, `tone?`, `isSelected?`, `disabled?` | 내 제안 ⌄·프로필 ⌄·다운로드 ⌄ | 🟨 |
+| `ProfileChip` | `name`, `role`, `email` | 헤더 프로필 (값은 `layouts/HeaderProfile`이 넘김) | 🟨 |
 | `Loading` | `label?` | 전체 | 🟥 |
 | `EmptyState` / `ErrorState` | `message`, `action?` | 전체 | 🟨 |
 
