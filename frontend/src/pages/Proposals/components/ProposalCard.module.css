@@ -1,5 +1,26 @@
-.meta { font-size: 13px; color: var(--color-text-sub); }
-.progress { margin-top: var(--space-2); font-size: 13px; color: var(--color-primary); }
-.badges { display: flex; gap: var(--space-1-5); margin-top: var(--space-3); min-height: 22px; }
-.footer { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-4); }
-.lastWorked { font-size: 12px; color: var(--color-text-muted); }
+.meta {
+  font-size: 13px;
+  color: var(--color-text-sub);
+  min-height: 20px;
+}
+.progress {
+  margin-top: var(--space-2);
+  font-size: 13px;
+  color: var(--color-primary);
+}
+.badges {
+  display: flex;
+  gap: var(--space-1-5);
+  margin-top: var(--space-3);
+  min-height: 22px;
+}
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: var(--space-4);
+}
+.lastWorked {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}

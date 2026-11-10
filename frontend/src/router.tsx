@@ -15,7 +15,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <Navigate to={paths.proposals()} replace /> },
       // 아래 PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-      { path: '/proposals', element: <ProposalsPage/> }, // 승민
+      { path: '/proposals', element: <ProposalsPage /> }, // 승민
       { path: '*', element: <NotFoundPage /> },
     ],
   },

@@ -1,5 +1,5 @@
 // 메인 목록 화면 개발용 가짜 데이터 — 백엔드 GET /api/proposals 응답과 같은 모양
-import type { ProposalSummary } from "@/types/api";
+import type { ProposalSummary } from '@/types/api';
 
 export const MOCK_PROPOSALS: ProposalSummary[] = [
   {
