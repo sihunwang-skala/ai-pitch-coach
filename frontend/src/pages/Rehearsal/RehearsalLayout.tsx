@@ -3,9 +3,20 @@ import { Outlet, useNavigate, useParams } from 'react-router';
 import { SplitPane, Tabs, type TabItem } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
+import { useCompareQuery } from '@/queries/compare';
+import type { CompareAttempt } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { RehearsalSidePanel } from './RehearsalSidePanel';
 import styles from './RehearsalLayout.module.css';
+
+// 회차 번호가 가장 큰 회차 = 최근 회차
+function findLatestAttempt(attempts: CompareAttempt[]): CompareAttempt | null {
+  return attempts.reduce<CompareAttempt | null>(
+    (latest, attempt) =>
+      latest === null || attempt.attemptNo > latest.attemptNo ? attempt : latest,
+    null,
+  );
+}
 
 export function RehearsalLayout() {
   const params = useParams();
@@ -14,11 +25,13 @@ export function RehearsalLayout() {
   // 주소에 회차가 있으면 발표 리포트, 없으면 회차 비교
   const isReport = params.attemptId !== undefined;
   const urlAttemptId = parseId(params.attemptId);
+  // 최근 회차는 회차 비교 화면에서만 필요 (리포트 화면은 주소에 회차가 있음)
+  const { data: compare } = useCompareQuery(presentationId, { enabled: !isReport });
 
   if (presentationId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
 
-  // 회차 비교에서 발표 리포트로 넘어갈 회차는 서버 값이 연결되면 채움. 지금은 주소에 회차가 있을 때만 열림
-  const reportAttemptId = urlAttemptId;
+  const latestAttempt = compare === undefined ? null : findLatestAttempt(compare.attempts);
+  const reportAttemptId = urlAttemptId ?? latestAttempt?.attemptId ?? null;
 
   const items: TabItem[] = [
     { value: 'report', label: '발표 리포트', disabled: reportAttemptId === null },

@@ -1,10 +1,11 @@
 // layouts/ProposalLayout.tsx — 제안 하나를 연 뒤의 틀 (헤더 + 단계 탭 + 각 단계 화면)
 import { useEffect, useState } from 'react';
 import { Link, Outlet, useMatch, useParams } from 'react-router';
-import { Layout, StepTabs, Toast, type Step } from '@/components';
+import { Layout, Menu, MenuItem, StepTabs, Toast, type Step } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { parseId } from '@/utils/params';
+import { HeaderProfile } from './HeaderProfile';
 import styles from './ProposalLayout.module.css';
 
 const TOAST_MS = 2500; // 안내가 떠 있는 시간
@@ -45,7 +46,7 @@ export function ProposalLayout() {
   // 숫자가 아닌 제안 주소는 없는 화면으로 처리
   if (presentationId === null) {
     return (
-      <Layout>
+      <Layout actions={<HeaderProfile />}>
         <NotFoundPage />
       </Layout>
     );
@@ -55,9 +56,14 @@ export function ProposalLayout() {
     <Layout
       actions={
         <>
-          <Link className={styles.chip} to={paths.proposals()}>
-            내 제안
-          </Link>
+          <Menu triggerClassName={styles.chip} label="내 제안 ⌄">
+            {/* 제안 이름 목록은 내 제안 목록 조회 훅(useProposalsQuery)이 생기면 이 위에 추가 */}
+            <MenuItem disabled>+ 새 제안</MenuItem>
+            <MenuItem to={paths.proposals()} tone="primary">
+              전체 보기 →
+            </MenuItem>
+          </Menu>
+          <HeaderProfile />
           <Link className={styles.close} to={paths.proposals()} aria-label="닫고 내 제안으로">
             ✕
           </Link>

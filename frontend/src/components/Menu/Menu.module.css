@@ -1,0 +1,84 @@
+.root {
+  position: relative;
+}
+
+.trigger {
+  border: 0;
+  cursor: pointer;
+}
+
+/* 포커스 선은 버튼 글자색을 따라감 (보라 헤더에서는 흰색, 흰 배경에서는 어두운 색) */
+.trigger:focus-visible {
+  outline: var(--focus-width) solid currentColor;
+  outline-offset: var(--focus-width);
+}
+
+.panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  width: var(--size-menu);
+  padding: var(--space-1-5);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+}
+
+.right {
+  right: 0;
+}
+
+.left {
+  left: 0;
+}
+
+.item {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.item:hover:not(:disabled),
+.item:focus-visible {
+  background: var(--color-neutral-bg);
+  outline: none;
+}
+
+.item:disabled {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.default {
+  color: var(--color-text);
+}
+
+.primary {
+  color: var(--color-primary);
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+.selected,
+.selected:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
