@@ -1,0 +1,11 @@
+node_modules
+dist
+.pnpm-store
+.git
+.idea
+.vscode
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
