@@ -1,11 +1,11 @@
 .meta {
-  font-size: 13px;
+  font-size: var(--font-base);
   color: var(--color-text-sub);
   min-height: 20px;
 }
 .progress {
+  font-size: var(--font-base);
   margin-top: var(--space-2);
-  font-size: 13px;
   color: var(--color-primary);
 }
 .badges {
@@ -21,6 +21,6 @@
   margin-top: var(--space-4);
 }
 .lastWorked {
-  font-size: 12px;
+  font-size: var(--font-sm);
   color: var(--color-text-muted);
 }
