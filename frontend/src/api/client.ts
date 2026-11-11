@@ -45,5 +45,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) throw await toApiError(res);
+  // 204(본문 없음, 예: 삭제)는 읽을 JSON이 없어서 res.json()을 부르면 에러가 남
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
