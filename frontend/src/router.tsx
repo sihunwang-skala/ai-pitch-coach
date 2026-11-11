@@ -7,6 +7,7 @@ import { OverviewPage } from '@/pages/Overview/OverviewPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { paths } from '@/paths';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
+import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
 
 export const router = createBrowserRouter([
   // 제안 밖 화면 — 헤더에 로고와 프로필만
@@ -15,7 +16,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <Navigate to={paths.proposals()} replace /> },
       // 아래 PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-      { path: '/proposals', element: <PlaceholderPage name="내 제안 목록" /> }, // 승민
+      { path: '/proposals', element: <ProposalsPage /> }, // 승민
       { path: '*', element: <NotFoundPage /> },
     ],
   },
