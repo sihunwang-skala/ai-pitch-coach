@@ -14,7 +14,7 @@ interface StatusBadge {
 }
 
 const STATUS_BADGE: Record<ExtractStatus, StatusBadge> = {
-  PENDING: { level: 'WARN', text: '추출 중' },
+  PENDING: { level: null, text: '준비 중' }, // 추출 기능이 생기면 '추출 중'으로 되돌림
   DONE: { level: 'GOOD', text: '완료' },
   FAILED: { level: 'BAD', text: '실패' },
 };
@@ -49,15 +49,6 @@ export function DocumentStatusTable({ documents }: DocumentStatusTableProps) {
               </tr>
             );
           })}
-          {/* 발표 영상(선택)은 중간점검 이후 */}
-          <tr>
-            <th scope="row">발표 영상</th>
-            <td>—</td>
-            <td>—</td>
-            <td>
-              <Badge level={null} text="선택" />
-            </td>
-          </tr>
         </tbody>
       </table>
     </div>

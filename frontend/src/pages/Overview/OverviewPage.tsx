@@ -64,7 +64,7 @@ function OverviewContent({ proposalId }: OverviewContentProps) {
       <PaneBody
         footer={
           <>
-            <span>문서 3종 · 발표 영상 선택</span>
+            <span>문서 3종</span>
             <div className={styles.footerActions}>
               {/* 문서 3종을 한 번에 바꾸는 창은 중간점검 이후 */}
               <Button variant="outline" disabled onClick={() => {}}>

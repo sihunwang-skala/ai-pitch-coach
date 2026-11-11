@@ -80,7 +80,7 @@ export function mockUploadDocument(
     fileName: file.name,
     version: (previous?.version ?? 0) + 1,
     pageCount: null,
-    extractStatus: 'DONE',
+    extractStatus: 'PENDING', // 중간점검엔 추출이 없어서 올린 직후는 PENDING (쪽수도 null)
   };
   store.set(proposalId, [...documents.filter((document) => document.type !== type), uploaded]);
   return wait(uploaded);
