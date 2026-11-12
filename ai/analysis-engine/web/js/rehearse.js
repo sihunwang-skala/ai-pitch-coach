@@ -164,7 +164,7 @@ class LiveCaptions {
       const c = this.queue.shift();
       this.onState(`전사 중 (대기 ${this.queue.length}개)`);
       try {
-        const r = await fetch(`/api/live/transcribe?offset=${c.start.toFixed(3)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.pcm });
+        const r = await fetch(`/api/live/transcribe?offset=${c.start.toFixed(3)}&live_id=${this.liveId || ""}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.pcm });
         if (!r.ok) throw Error((await r.json()).detail);
         const { words, ms } = await r.json();
         this.words = mergeLiveWords(this.words, words);
@@ -243,6 +243,8 @@ async function start() {
   $("capsCard").hidden = !$("optCaps").checked;
   let worklet, chunker;
   if ($("optCaps").checked) {
+    // 받아 적은 단어를 서버 세션에 쌓아 두면 최종 분석이 다시 쓴다(2단계 A, 결정기록 23). 실패해도 자막은 그대로 돈다
+    try { caps.liveId = (await (await fetch("/api/live/sessions", { method: "POST" })).json()).live_id; } catch { caps.liveId = null; }
     await ctx.audioWorklet.addModule("js/audio-capture.js");
     worklet = new AudioWorkletNode(ctx, "cue-capture");
     chunker = new SpeechChunks({ rate: ctx.sampleRate, onChunk: (c) => caps.add(c) });
@@ -442,7 +444,7 @@ async function upload(blob, frames, alerts, ext, caps, extra = {}) {
   fd.append("timeline", JSON.stringify({
     fps: 10, frames, alerts, script: $("script").value,
     context: [...document.querySelectorAll(".ctx:checked")].map((c) => c.value),
-    live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped },
+    live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped, live_id: caps.liveId || null },
     vision: `MediaPipe ${(extra.vision_models || detector.models).join(", ")} (브라우저 Worker${extra.detect_mode === "separate" ? ", 모델별로 따로" : ""})`,
     project_id: project?.id || null, exclude_restarts: $("optRestart").checked,
     consent: { at: new Date().toISOString(), retention_days: info.retention_days }, ...extra,

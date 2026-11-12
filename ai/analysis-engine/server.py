@@ -50,13 +50,15 @@ lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
 def _run(sid, media, timeline, title):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
+    live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
     try:
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
             prev = previous(sid, timeline.get("project_id"), title, job["created"])
             rep = analyze(media, timeline, title, log=lambda s: job.update(step=s),
-                          words=json.loads(srt.read_text()) if srt.exists() else None, project=project, prev=prev)
+                          words=json.loads(srt.read_text()) if srt.exists() else None, project=project, prev=prev,
+                          live=json.loads(live_f.read_text()) if live_f.exists() and not srt.exists() else None)
         rep["id"] = sid
         rep["created"] = job["created"]  # 회차 순서는 분석이 끝난 시각이 아니라 접수 시각
         rep["media"] = media.name
@@ -92,6 +94,10 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
         media = d / f"media{media_src.suffix}"
         shutil.copy(media_src, media)
     (d / "timeline.json").write_text(json.dumps(timeline))
+    # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게). 세션은 메모리에서 지운다
+    live = live_sessions.pop(str((timeline.get("live_caption") or {}).get("live_id") or ""), None)
+    if live and live["covered"]:
+        (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
     created = datetime.now().isoformat(timespec="seconds")
     (d / "meta.json").write_text(json.dumps({"title": title, "created": created, "project_id": timeline.get("project_id"),
                                              "consent": timeline.get("consent")}, ensure_ascii=False))
@@ -373,17 +379,39 @@ def report(sid: str):
     return json.loads(p.read_text())
 
 
+# 녹화 중 실시간 받아 적기 세션 (2단계 A, 결정기록 23): live_id → {"words", "covered", "t"}. 메모리에만 두고,
+# 분석 접수(_queue) 때 세션 폴더의 live_words.json으로 옮긴다. 2시간 넘게 안 쓰인 세션은 지운다
+live_sessions: dict[str, dict] = {}
+
+
+@app.post("/api/live/sessions", tags=["분석"], summary="실시간 받아 적기 세션 열기",
+          description="녹화를 시작할 때 부른다. 돌려준 live_id를 /api/live/transcribe에 붙이면 받아 적은 단어가 쌓이고, "
+                      "분석을 올릴 때 timeline.live_caption.live_id로 넘기면 최종 분석이 그 단어를 다시 쓴다")
+def live_session():
+    now = time.time()
+    for k in [k for k, v in live_sessions.items() if now - v["t"] > 7200]:
+        live_sessions.pop(k, None)
+    lid = uuid.uuid4().hex[:12]
+    live_sessions[lid] = {"words": [], "covered": [], "t": now}
+    return {"live_id": lid}
+
+
 @app.post("/api/live/transcribe")
-async def live_transcribe(request: Request, offset: float = 0.0):
-    """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~12초)을 받아 단어 시각을 돌려준다.
-    음성은 파일로 저장하지 않는다. (방식 출처: Cue의 /api/live/transcriptions)"""
+async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = ""):
+    """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~32초)을 받아 단어 시각을 돌려준다.
+    음성은 파일로 저장하지 않는다. live_id가 있으면 단어와 받아 적은 구간을 세션에 쌓는다. (방식 출처: Cue의 /api/live/transcriptions)"""
     body = await request.body()
-    if len(body) < 6400 or len(body) > 12 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
-        raise HTTPException(400, "0.2~12초 PCM16 음성만 받음")
+    if len(body) < 6400 or len(body) > 32 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
+        raise HTTPException(400, "0.2~32초 PCM16 음성만 받음")
     audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
     words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
+    sess = live_sessions.get(live_id)
+    if sess is not None:
+        sess["words"] = A.merge_words(sess["words"], words)
+        sess["covered"].append([round(offset, 2), round(offset + len(audio) / A.SR, 2)])
+        sess["t"] = time.time()
     return {"words": words, "ms": round((time.time() - t0) * 1000)}
 
 

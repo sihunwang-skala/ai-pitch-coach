@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -152,6 +153,56 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
                 words.append({"start": round(offset + w.start, 2), "end": round(offset + w.end, 2),
                               "word": text, "prob": round(w.probability, 3)})
     return words
+
+
+def _norm_word(s):
+    return "".join(c for c in unicodedata.normalize("NFKC", s).lower() if c.isalnum())
+
+
+def merge_words(existing, incoming):
+    """겹쳐 자른 구간에서 같은 단어가 두 번 들어오지 않게 합친다 (web/js/gestures.js mergeLiveWords와 같은 규칙)."""
+    added = [w for w in incoming if not any(
+        _norm_word(p["word"]) == _norm_word(w["word"]) and min(p["end"], w["end"]) - max(p["start"], w["start"]) > 0
+        and abs((p["start"] + p["end"] - w["start"] - w["end"]) / 2) < 0.35 for p in existing)]
+    return sorted(existing + added, key=lambda w: w["start"])
+
+
+def fill_live_gaps(audio: np.ndarray, words, covered, model_name=STT_MODEL, log=print):
+    """녹화 중 실시간 받아 적기 결과(words)를 그대로 쓰고, 서버에 오지 않은 말소리 구간만 다시 받아 적는다 (2단계 A, 결정기록 23).
+
+    입력: audio 16kHz 전체 소리, words 녹화 중 쌓인 단어, covered 서버가 받아 적은 조각 [[시작, 끝], …]
+    출력: (단어 목록, 다시 받아 적은 구간 [[시작, 끝], …])
+    빠진 구간 = Silero 말소리 구간(받아 적기와 같은 설정) − covered. 0.5초보다 짧으면 버리고, 2초 안에 붙은 것은 묶어
+    최대 30초씩 받아 적는다(짧은 조각은 처리 비용이 일정해 비쌈, 구현기록 54).
+    """
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    speech = [(s["start"] / SR, s["end"] / SR) for s in get_speech_timestamps(
+        audio, VadOptions(min_silence_duration_ms=1500, speech_pad_ms=300))]
+    cov = sorted((float(a), float(b)) for a, b in covered)
+    gaps = []
+    for s, e in speech:
+        cur = s
+        for a, b in cov:
+            if b <= cur or a >= e:
+                continue
+            if a - cur >= 0.5:
+                gaps.append([cur, a])
+            cur = max(cur, b)
+        if e - cur >= 0.5:
+            gaps.append([cur, e])
+    groups = []
+    for g in gaps:
+        if groups and g[0] - groups[-1][1] < 2.0 and g[1] - groups[-1][0] <= 30:
+            groups[-1][1] = g[1]
+        else:
+            groups.append(list(g))
+    out = list(words)
+    for a, b in groups:
+        lo, hi = max(0.0, a - 0.5), min(len(audio) / SR, b + 0.5)
+        out = merge_words(out, transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo))
+    if groups:
+        log(f"실시간 받아 적기에서 빠진 {len(groups)}구간({sum(b - a for a, b in groups):.0f}초) 다시 받아 적음")
+    return out, [[round(a, 2), round(b, 2)] for a, b in groups]
 
 
 def is_hallucination(text, no_speech_prob, avg_logprob):

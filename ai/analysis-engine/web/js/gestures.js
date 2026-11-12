@@ -192,17 +192,31 @@ export function resamplePCM16(samples, rate) {
   return out;
 }
 
-// 소리 크기로만 자르는 보수적인 구간 나누기. 0.7초 쉬면 닫고, 10초마다 0.5초 겹쳐 자른다. 서버 VAD가 한 번 더 거른다.
+// 소리 크기로 자르는 구간 나누기. 서버 VAD가 한 번 더 거른다.
+// 11/12 기준 측정(구현기록 54): 0.7초 쉬면 닫던 예전 방식은 조각이 2~3초라 Whisper 호출 비용(조각당 약 4.5초)이 쌓여 녹화를 못 따라갔다.
+// → 쉬어도 minSec(15초) 전에는 닫지 않고, maxSec(30초)마다 0.5초 겹쳐 자른다.
+// 말소리 기준: 고정 0.012는 목소리가 작으면 거의 못 넘는다 → adaptive면 최근 10초 소리 크기의 20% 지점(소음 바닥) × 3, 0.002~0.012 (구현기록 55)
 export class SpeechChunks {
-  constructor({ rate, threshold = 0.012, onChunk }) {
-    Object.assign(this, { rate, threshold, onChunk });
+  constructor({ rate, threshold = 0.012, minSec = 15, maxSec = 30, adaptive = true, onChunk }) {
+    Object.assign(this, { rate, threshold, minSec, maxSec, adaptive, onChunk });
     this.pre = []; this.parts = []; this.active = false; this.lastVoice = 0; this.voiced = 0; this.lastEnd = 0; this.preSeconds = 0.25;
+    this.hist = [];
   }
   push(samples, start) {
     const end = start + samples.length / this.rate;
     let power = 0;
     for (const x of samples) power += x * x;
-    const voice = Math.sqrt(power / samples.length) >= this.threshold;
+    const rms = Math.sqrt(power / samples.length);
+    if (this.adaptive) {
+      this.hist.push(rms);
+      if (this.hist.length > Math.round((10 * this.rate) / samples.length)) this.hist.shift();
+      const sorted = [...this.hist].sort((a, b) => a - b);
+      const floor = sorted[Math.floor(0.2 * (sorted.length - 1))];
+      // 처음 3초는 소음 바닥을 알 수 없어 가장 낮은 기준(0.002)으로 — 바로 말을 시작해도 앞부분이 빠지지 않게(침묵이 섞여도 서버 VAD가 거름)
+      const warm = this.hist.length * samples.length < 3 * this.rate;
+      this.threshold = warm ? 0.002 : Math.min(0.012, Math.max(0.002, floor * 3));
+    }
+    const voice = rms >= this.threshold;
     if (this.lastEnd && start - this.lastEnd > 0.3) { this.flush(); this.pre = []; }
     this.lastEnd = end;
     const block = { samples, start, end };
@@ -213,8 +227,8 @@ export class SpeechChunks {
       this.parts = this.pre; this.pre = []; this.active = true; this.voiced = 0; this.preSeconds = 0.25;
     } else this.parts.push(block);
     if (voice) { this.lastVoice = end; this.voiced += samples.length / this.rate; }
-    if (end - this.lastVoice >= 0.7) this.flush();
-    else if (end - this.parts[0].start >= 10) { const overlap = this.parts.filter((p) => p.end >= end - 0.5); this.flush(); this.pre = overlap; this.preSeconds = 0.5; }
+    if (end - this.lastVoice >= 0.7 && end - this.parts[0].start >= this.minSec) this.flush();
+    else if (end - this.parts[0].start >= this.maxSec) { const overlap = this.parts.filter((p) => p.end >= end - 0.5); this.flush(); this.pre = overlap; this.preSeconds = 0.5; }
   }
   flush() {
     if (this.active && this.voiced >= 0.15 && this.parts.length) {

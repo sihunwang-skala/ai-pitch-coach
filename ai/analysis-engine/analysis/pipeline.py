@@ -252,7 +252,7 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
 
 
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
-            project=None, prev=None, reuse_words=False):
+            project=None, prev=None, reuse_words=False, live=None):
     """리허설 하나를 처음부터 끝까지 분석해 리포트 하나를 만든다. 엔진의 중심 함수.
 
     words를 주면(사람이 고친 SRT) 전사를 건너뛴다. timeline["context"]는 발표자가 고른 상황 목록.
@@ -262,6 +262,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
       media 영상·음성 파일 경로, timeline 브라우저가 올린 감지 결과(frames 0.1초마다, script, context, slides, alerts …),
       title 발표 제목, live_alerts 실시간 알림, use_llm False면 AI 단계 전부 건너뜀(규칙 점수만),
       log 진행 상황 출력 함수, words 미리 있는 단어 목록, reuse_words True면 words를 "이전 분석의 전사"로 보고 SRT 경고를 안 붙임
+      live 녹화 중 실시간 받아 적기 {"words", "covered"} (2단계 A, 결정기록 23): 그 단어를 쓰고 빠진 말소리 구간만 다시 받아 적음
     출력: 리포트 딕셔너리 (total 종합, items 항목 점수, metrics 지표, findings 구간 지적, messages, slides, time,
           crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간 …)
     실패해도 리포트는 나온다: AI 단계가 실패하면 경고만 남기고 규칙 점수로 낸다
@@ -278,6 +279,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     wav = A.load_audio(media)
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
+    live_gaps = None
+    if words is None and live and live.get("covered"):
+        log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
+        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], live["covered"], log=log)
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
         words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
@@ -297,6 +302,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 점수를 읽을 때 주의할 점 (리포트 맨 위 경고)
     if srt:
         warnings.append("전사문: 사람이 고친 SRT 자막을 사용 (단어 시각은 자막 줄을 나눈 근사값, 발음 명료도는 측정 안 함)")
+    if live_gaps:
+        warnings.append("전사문: 녹화 중 받아 적은 것을 사용, 서버에 오지 않은 말소리 구간을 다시 받아 적음 — "
+                        + ", ".join(f"{a:.0f}~{b:.0f}초" for a, b in live_gaps[:8]) + (" …" if len(live_gaps) > 8 else ""))
     if timeline.get("script") and frames and not any("g" in f for f in frames):
         warnings.append("이 영상은 제스처 종류 감지 이전 버전으로 녹화되어 대본 태그를 판정할 수 없음")
     if timeline.get("fast_file"):
@@ -373,7 +381,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "title": title, "created": datetime.now().isoformat(timespec="seconds"),
         "duration": round(dur, 1), "rubric_version": rubric["version"], "context": context,
         "project_id": (project or {}).get("id"),
-        "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}",
+        "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}"
+                   + (" (녹화 중 15~30초 조각 + 빠진 구간 다시)" if live_gaps is not None else ""),
                    "stt_device": None if (srt or reuse_words) else "/".join(A.stt_device()),
                    "stt_prompt": None if (srt or reuse_words) else (A.stt_prompt(project) if A.STT_TERMS else A.FILLER_PROMPT),
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
