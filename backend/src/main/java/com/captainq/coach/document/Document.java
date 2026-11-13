@@ -1,0 +1,78 @@
+package com.captainq.coach.document;
+
+import com.captainq.coach.global.entity.BaseTimeEntity;
+import com.captainq.coach.proposal.Proposal;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+// 제안 하나에 문서 종류마다 한 줄만 둠. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올림
+@Entity
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Table(uniqueConstraints = @UniqueConstraint(columnNames = {"proposal_id", "type"}))
+public class Document extends BaseTimeEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "proposal_id", nullable = false)
+    private Proposal proposal;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private DocumentType type;
+
+    @Column(nullable = false)
+    private String fileName; // 사용자가 올린 원래 파일 이름 (화면에 보여 줌)
+
+    @Column(nullable = false)
+    private String storedPath; // 서버 폴더에 저장한 위치 (응답에는 넣지 않음)
+
+    private int version; // 1부터 시작, 다시 올릴 때마다 1씩 증가
+
+    private Integer pageCount; // 쪽·장 수. 추출 전이면 null
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ExtractStatus extractStatus;
+
+    private Document(Proposal proposal, DocumentType type, String fileName, String storedPath) {
+        this.proposal = proposal;
+        this.type = type;
+        this.fileName = fileName;
+        this.storedPath = storedPath;
+        this.version = 1;
+        this.pageCount = null;
+        this.extractStatus = ExtractStatus.PENDING;
+    }
+
+    // 처음 올린 문서: 버전 1, 추출 전 상태로 시작
+    public static Document uploaded(Proposal proposal, DocumentType type, String fileName, String storedPath) {
+        return new Document(proposal, type, fileName, storedPath);
+    }
+
+    // 같은 종류를 다시 올렸을 때: 파일 정보를 바꾸고 버전을 올림. 내용이 바뀌었으니 추출은 처음부터
+    public void replaceFile(String fileName, String storedPath) {
+        this.fileName = fileName;
+        this.storedPath = storedPath;
+        this.version += 1;
+        this.pageCount = null;
+        this.extractStatus = ExtractStatus.PENDING;
+    }
+}
