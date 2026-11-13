@@ -1,0 +1,99 @@
+// pages/Compare/ComparePage.tsx — 회차 비교 화면: 회차별 지표·점수 추이·코칭 포인트 (2회차부터 비교)
+import { useNavigate, useParams } from 'react-router';
+import { Button, Card, Loading, PaneBody, Toast } from '@/components';
+import { useToast } from '@/hooks/useToast';
+import { paths } from '@/paths';
+import { useCompareQuery } from '@/queries/compare';
+import { parseId } from '@/utils/params';
+import { CoachingPoints } from './components/CoachingPoints';
+import { MetricTable } from './components/MetricTable';
+import { ScoreChart } from './components/ScoreChart';
+import { COMPARE_NOTICE, getCompareState } from './compareState';
+import { formatAttemptNo, toMetricText } from './metricText';
+import styles from './ComparePage.module.css';
+
+const COPIED_MESSAGE = '회차별 지표를 복사했어요';
+const COPY_FAILED_MESSAGE = '복사하지 못했어요';
+const RETRY_NOT_READY_MESSAGE = '다시 연습은 준비 중이에요';
+
+// 주소가 잘못된 경우(proposalId가 숫자가 아님)는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
+export function ComparePage() {
+  const proposalId = parseId(useParams().proposalId);
+  const navigate = useNavigate();
+  const { toast, showToast } = useToast();
+  const { data: compare, error, isPending } = useCompareQuery(proposalId);
+
+  if (proposalId === null) return null;
+  if (isPending) return <Loading />;
+  if (error) return <p className={styles.error}>{error.message}</p>;
+
+  const { attempts, metrics, coachingPoints } = compare;
+  const state = getCompareState(attempts);
+
+  // 회차가 없거나 1개뿐이면 표 대신 안내만 보여 줌
+  if (state !== 'READY') {
+    return (
+      <PaneBody>
+        <h1 className={styles.title}>회차 비교</h1>
+        <p className={styles.notice}>{COMPARE_NOTICE[state]}</p>
+      </PaneBody>
+    );
+  }
+
+  const first = attempts[0];
+  const last = attempts[attempts.length - 1];
+
+  function handleSelectAttempt(attemptId: number) {
+    if (proposalId === null) return;
+    navigate(paths.report(proposalId, attemptId));
+  }
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(toMetricText(attempts, metrics));
+      showToast(COPIED_MESSAGE);
+    } catch {
+      showToast(COPY_FAILED_MESSAGE);
+    }
+  }
+
+  return (
+    <>
+      <PaneBody
+        footer={
+          <>
+            <span>{formatAttemptNo(last)}까지 비교</span>
+            <div className={styles.footerActions}>
+              <Button variant="outline" onClick={handleCopy}>
+                복사
+              </Button>
+              {/* 코칭 포인트를 들고 발표 준비 화면으로 가는 동작은 중간점검 이후 */}
+              <Button variant="primary" onClick={() => showToast(RETRY_NOT_READY_MESSAGE)}>
+                이 보완점으로 다시 연습
+              </Button>
+            </div>
+          </>
+        }
+      >
+        <div>
+          <h1 className={styles.title}>회차 비교</h1>
+          <p className={styles.sub}>
+            {first.attemptNo}~{last.attemptNo}회차 · 같은 자료·평가 기준으로 비교
+          </p>
+        </div>
+        <div className={styles.cards}>
+          <Card title="회차별 지표">
+            <MetricTable attempts={attempts} metrics={metrics} />
+          </Card>
+          <Card title="발표 점수 추이">
+            <ScoreChart attempts={attempts} onSelect={handleSelectAttempt} />
+          </Card>
+        </div>
+        <Card title="다음 회차 코칭 포인트">
+          <CoachingPoints points={coachingPoints} />
+        </Card>
+      </PaneBody>
+      {toast !== null && <Toast message={toast} />}
+    </>
+  );
+}
