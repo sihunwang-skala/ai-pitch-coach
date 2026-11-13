@@ -2,6 +2,7 @@ package com.captainq.coach.proposal.dto;
 
 import com.captainq.coach.proposal.Proposal;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -12,8 +13,8 @@ public record ProposalCreateRequest(@NotBlank(message = "제안 이름을 입력
                                     String clientName,
                                     LocalDate proposalDueDate,
                                     LocalDate presentationDate,
-                                    Integer presentationMinutes,
-                                    Integer qaMinutes
+                                    @Positive(message = "시간은 1분 이상이어야 해요") Integer presentationMinutes,
+                                    @Positive(message = "시간은 1분 이상이어야 해요") Integer qaMinutes
 ) {
     public Proposal toEntity() {
         return Proposal.builder()
