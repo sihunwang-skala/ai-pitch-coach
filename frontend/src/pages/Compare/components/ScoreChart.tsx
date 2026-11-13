@@ -3,7 +3,7 @@ import type { CompareAttempt } from '@/types/api';
 import { formatAttemptNo } from '../metricText';
 import styles from './ScoreChart.module.css';
 
-const BAR_PX_PER_POINT = 1.6; // 점수 1점당 막대 높이 (피그마: 66점 = 105.6px)
+const BAR_PX_PER_POINT = 32; // 점수 1점당 막대 높이 (5점 만점 = 160px)
 
 interface ScoreChartProps {
   attempts: CompareAttempt[]; // 회차 번호 오름차순
@@ -16,16 +16,17 @@ export function ScoreChart({ attempts, onSelect }: ScoreChartProps) {
       {attempts.map((attempt, index) => {
         // 마지막 회차(가장 최근)만 진한 보라
         const isLatest = index === attempts.length - 1;
+        const scoreText = attempt.score.toFixed(1); // 4점도 '4.0'으로 자릿수를 맞춤
 
         return (
           <button
             key={attempt.attemptId}
             type="button"
             className={styles.col}
-            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${attempt.score}점)`}
+            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${scoreText}점)`}
             onClick={() => onSelect(attempt.attemptId)}
           >
-            <span className={styles.score}>{attempt.score}</span>
+            <span className={styles.score}>{scoreText}</span>
             <span
               className={isLatest ? `${styles.bar} ${styles.latest}` : styles.bar}
               style={{ height: `${attempt.score * BAR_PX_PER_POINT}px` }}

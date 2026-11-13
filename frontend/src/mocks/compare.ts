@@ -1,12 +1,12 @@
 // src/mocks/compare.ts — 회차 비교 응답 예시 (백엔드 compare API가 생기기 전까지 사용)
 import type { CompareView } from '@/types/api';
 
-// 회차가 3개인 경우 (피그마 예시 값)
+// 회차가 3개인 경우 (피그마 예시 값. 발표 점수만 5점 만점으로 바꿈)
 export const MOCK_COMPARE: CompareView = {
   attempts: [
-    { attemptId: 11, attemptNo: 1, date: '2026-11-03T10:20:00', score: 66 },
-    { attemptId: 12, attemptNo: 2, date: '2026-11-06T15:05:00', score: 71 },
-    { attemptId: 13, attemptNo: 3, date: '2026-11-09T11:45:00', score: 78 },
+    { attemptId: 11, attemptNo: 1, date: '2026-11-03T10:20:00', score: 3.3 },
+    { attemptId: 12, attemptNo: 2, date: '2026-11-06T15:05:00', score: 3.6 },
+    { attemptId: 13, attemptNo: 3, date: '2026-11-09T11:45:00', score: 3.9 },
   ],
   metrics: [
     {
@@ -40,8 +40,8 @@ export const MOCK_COMPARE: CompareView = {
     {
       key: 'SCORE',
       label: '발표 점수',
-      values: ['66', '71', '78'],
-      deltaText: '+12',
+      values: ['3.3', '3.6', '3.9'],
+      deltaText: '+0.6',
       deltaLevel: 'GOOD',
     },
   ],
@@ -54,13 +54,13 @@ export const MOCK_COMPARE: CompareView = {
 
 // 회차가 1개뿐인 경우 — 서버는 200으로 주고, 화면이 "2회차부터 비교할 수 있어요"를 보여 줌
 export const MOCK_COMPARE_SINGLE: CompareView = {
-  attempts: [{ attemptId: 21, attemptNo: 1, date: '2026-11-09T11:45:00', score: 66 }],
+  attempts: [{ attemptId: 21, attemptNo: 1, date: '2026-11-09T11:45:00', score: 3.3 }],
   metrics: [
     { key: 'SPEED', label: '말 속도', values: ['362'], deltaText: null, deltaLevel: null },
     { key: 'GAZE', label: '시선 유지율', values: ['55%'], deltaText: null, deltaLevel: null },
     { key: 'FILLER', label: '군말', values: ['21회'], deltaText: null, deltaLevel: null },
     { key: 'OMISSION', label: '내용 누락', values: ['4곳'], deltaText: null, deltaLevel: null },
-    { key: 'SCORE', label: '발표 점수', values: ['66'], deltaText: null, deltaLevel: null },
+    { key: 'SCORE', label: '발표 점수', values: ['3.3'], deltaText: null, deltaLevel: null },
   ],
   coachingPoints: [],
 };

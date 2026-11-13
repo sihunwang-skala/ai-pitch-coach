@@ -22,7 +22,7 @@ export interface CompareAttempt {
   attemptId: number;
   attemptNo: number; // 1부터 시작
   date: string; // 날짜+시간, 예 '2026-11-09T11:45:00'
-  score: number; // 발표 점수 (0~100), 점수 추이 막대에 사용
+  score: number; // 발표 점수 (5점 만점, 예 3.9), 점수 추이 막대에 사용
 }
 
 // 회차별 지표 표의 한 줄
