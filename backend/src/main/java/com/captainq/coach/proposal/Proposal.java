@@ -64,4 +64,15 @@ public class Proposal extends BaseTimeEntity {
     public void touch() {
         super.touch();
     }
+
+    // 설정 폼 값으로 기본 정보 수정 (setter 대신 의미 있는 메서드 하나로)
+    public void update(String title, String clientName, LocalDate proposalDueDate,
+                       LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes) {
+        this.title = title;
+        this.clientName = clientName;
+        this.proposalDueDate = proposalDueDate;
+        this.presentationDate = presentationDate;
+        this.presentationMinutes = presentationMinutes;
+        this.qaMinutes = qaMinutes;
+    }
 }

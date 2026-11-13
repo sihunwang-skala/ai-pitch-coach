@@ -4,6 +4,7 @@ import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalCreateResponse;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
+import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -11,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,4 +49,11 @@ public class ProposalController {
         return proposalService.getProposal(id);
     }
 
+    @Operation(summary = "제안 수정")
+    @PatchMapping("/{id}")
+    public ResponseEntity<Void> updateProposal(@PathVariable Long id,
+                                               @Valid @RequestBody ProposalUpdateRequest request){
+        proposalService.updateProposal(id, request);
+        return ResponseEntity.noContent().build();
+    }
 }
