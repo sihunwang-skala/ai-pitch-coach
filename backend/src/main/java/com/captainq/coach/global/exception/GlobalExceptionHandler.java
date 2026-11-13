@@ -3,9 +3,12 @@ package com.captainq.coach.global.exception;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice //모든 컨트롤러에서 던진 예외 받음
 @Slf4j
@@ -31,6 +34,25 @@ public class GlobalExceptionHandler {
         return toResponse(ErrorCode.INVALID_INPUT);
     }
 
+    // 없는 주소 (예: /api/nope, /favicon.ico) → 404
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException e){
+        return toResponse(ErrorCode.NOT_FOUND);
+    }
+
+    // 잘못된 메서드 (예: DELETE /api/proposals) → 405
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotSupported(HttpRequestMethodNotSupportedException e){
+        return toResponse(ErrorCode.METHOD_NOT_ALLOWED);
+    }
+
+    // 주소의 숫자 자리에 글자 (예: /api/proposals/abc) → 400
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException e){
+        return toResponse(ErrorCode.INVALID_INPUT);
+    }
+
+    // 그 외 Exception 전체 핸들러
     // 예상 못한 모든 오류 (예: DB 연결 끊김) → 500 Internal Server Error
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleInternalException(Exception e){
