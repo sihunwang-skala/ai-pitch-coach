@@ -2,6 +2,7 @@
 import { createBrowserRouter, Navigate } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
+import { ComparePage } from '@/pages/Compare/ComparePage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { OverviewPage } from '@/pages/Overview/OverviewPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
@@ -31,7 +32,7 @@ export const router = createBrowserRouter([
         element: <RehearsalLayout />,
         children: [
           { path: 'attempts/:attemptId/report', element: <PlaceholderPage name="발표 리포트" /> }, // 승민
-          { path: 'compare', element: <PlaceholderPage name="회차 비교" /> }, // 인서
+          { path: 'compare', element: <ComparePage /> }, // 인서
         ],
       },
     ],

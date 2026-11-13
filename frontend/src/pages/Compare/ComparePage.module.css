@@ -1,0 +1,38 @@
+.title {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
+}
+
+.sub {
+  margin-top: var(--space-0-5);
+  font-size: var(--font-label);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+/* 카드 두 개를 같은 너비로 나란히 */
+.cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.footerActions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 회차가 모자랄 때 표 대신 보여 주는 안내 */
+.notice {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.error {
+  padding: var(--space-7) var(--space-8);
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}

@@ -17,14 +17,27 @@ export interface ApiErrorBody {
   message: string;
 }
 
-// 회차 비교 응답 — 명세(노션 3절) 확인 전 임시. 지금은 탭 이동에 쓰는 칸만 적어 둠
+// 회차 비교 화면 (GET /api/proposals/{proposalId}/compare) — 백엔드 compare/를 만들 때 확정
 export interface CompareAttempt {
   attemptId: number;
-  attemptNo: number;
+  attemptNo: number; // 1부터 시작
+  date: string; // 날짜+시간, 예 '2026-11-09T11:45:00'
+  score: number; // 발표 점수 (5점 만점, 예 3.9), 점수 추이 막대에 사용
+}
+
+// 회차별 지표 표의 한 줄
+export interface CompareMetric {
+  key: string; // 예 'SPEED'
+  label: string; // 예 '말 속도'
+  values: string[]; // 회차 순서대로, 단위까지 붙인 글자 (예 '55%'). attempts와 길이가 같음
+  deltaText: string | null; // 첫 회차 대비 변화 (예 '+13%p'). 회차가 1개면 null
+  deltaLevel: BadgeLevel | null; // 변화가 좋은지 나쁜지. 판단하지 않으면 null
 }
 
 export interface CompareView {
-  attempts: CompareAttempt[];
+  attempts: CompareAttempt[]; // 회차 번호 오름차순. 회차가 없으면 빈 배열
+  metrics: CompareMetric[];
+  coachingPoints: string[]; // 다음 회차 코칭 포인트. 없으면 빈 배열
 }
 
 // 내 제안 목록 — 카드 하나 (GET /api/proposals)

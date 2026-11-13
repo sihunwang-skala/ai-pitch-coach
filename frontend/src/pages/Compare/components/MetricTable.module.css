@@ -1,0 +1,39 @@
+/* 모서리를 둥글게 자르려고 표를 한 번 감쌈 */
+.wrap {
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-base);
+  line-height: var(--line-height);
+}
+
+.table th,
+.table td {
+  padding: var(--control-pad-y) var(--space-2-5);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table thead th {
+  background: var(--color-neutral-bg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+.table tbody th {
+  font-weight: var(--font-weight-bold);
+}
+
+.table tbody tr {
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+/* 지표 이름 열 너비 (피그마 120). 회차 열은 남은 너비를 나눠 가짐 */
+.name {
+  width: 120px;
+}
