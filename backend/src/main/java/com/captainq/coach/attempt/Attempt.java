@@ -15,7 +15,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
-import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -60,7 +59,6 @@ public class Attempt extends BaseTimeEntity {
     @Column(columnDefinition = "jsonb")
     private String reportJson;
 
-    @Builder
     private Attempt(Proposal proposal, int attemptNo, VideoSource videoSource) {
         this.proposal = proposal;
         this.attemptNo = attemptNo;
@@ -68,8 +66,13 @@ public class Attempt extends BaseTimeEntity {
         this.status = AttemptStatus.UPLOADING;
     }
 
+    // 앱에서 업로드·녹화한 회차: 업로드 중 상태로 시작
+    public static Attempt recorded(Proposal proposal, int attemptNo, VideoSource videoSource) {
+        return new Attempt(proposal, attemptNo, videoSource);
+    }
+
     // 분석 완료 — 엔진 결과 저장
-    public void complete(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
+    public void markDone(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
         this.engineReportId = engineReportId;
         this.rubricVersion = rubricVersion;
         this.totalScore = totalScore;
@@ -78,12 +81,12 @@ public class Attempt extends BaseTimeEntity {
     }
 
     // 업로드 끝, 엔진 분석 시작
-    public void startAnalyzing() {
+    public void markAnalyzing() {
         this.status = AttemptStatus.ANALYZING;
     }
 
     // 분석 실패
-    public void fail() {
+    public void markFailed() {
         this.status = AttemptStatus.FAILED;
     }
 }
