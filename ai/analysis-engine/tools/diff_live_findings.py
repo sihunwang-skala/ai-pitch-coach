@@ -2,7 +2,7 @@
 같은 영상을 두 방식으로 분석(LLM 없이)하고, 구간 지적을 코드·시각으로 짝지어 어느 쪽에만 있는지,
 그 구간의 단어(받아 적은 글자·시각)가 어떻게 달랐는지 뽑는다.
 사용: .venv/bin/python tools/diff_live_findings.py [세션ID ...]  (기본: 영상 1·8)
-결과: docs/구간지적차이_1116.json (전사문 원문은 넣지 않고 글자 수·군말 수·시각만)
+결과: docs/구간지적차이_1116_수정후.json (수정 전은 _수정전.json, 전사문 원문은 넣지 않고 글자 수·군말 수·시각만)
 """
 import json
 import sys
@@ -15,7 +15,7 @@ from analysis.pipeline import analyze  # noqa: E402
 from tools.measure_stages import DATA, PROJECTS, WORDS_OUT  # noqa: E402
 from tools.test_live_reuse import live_from  # noqa: E402
 
-OUT = ROOT / "docs" / "구간지적차이_1116.json"
+OUT = ROOT / "docs" / "구간지적차이_1116_수정후.json"  # 수정 전 결과는 _수정전.json (구현기록 56)
 DEFAULT = ["20261106-094927-e877", "20261106-100555-20c2"]
 
 
@@ -44,7 +44,7 @@ def main():
         media = next(d.glob("media.*"))
         full = json.loads((WORDS_OUT / f"{sid}.json").read_text())["full"]
         base = analyze(media, tl, sid, use_llm=False, log=lambda m: None, words=full, reuse_words=True, project=pr)
-        live, _ = live_from(A.load_audio(media), 0)
+        live, _ = live_from(A.load_audio(media), 0)  # test_live_reuse와 같은 규칙(조각 겹치기 2.5초, 구현기록 56)
         rep = analyze(media, tl, sid, use_llm=False, log=lambda m: None, project=pr, live=live)
         # 조사용 원자료(전사문 포함)는 git에 안 올라가는 data/ 아래에만
         (WORDS_OUT / f"{sid}_live_1116.json").write_text(json.dumps({"live": live, "base_findings": base["findings"], "live_findings": rep["findings"]}, ensure_ascii=False))

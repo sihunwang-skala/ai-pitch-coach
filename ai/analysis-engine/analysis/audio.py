@@ -124,7 +124,7 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
-          prompt = 받아 적기 힌트(stt_prompt로 만든 것, 없으면 군말 문장만)
+          prompt = 받아 적기 힌트(stt_prompt로 만든 것, None이면 군말 문장만, False면 힌트 없음 — 짧은 빈틈용, 구현기록 56)
           hotwords = 30초 창마다 다시 넣는 힌트(faster-whisper hotwords). prompt(initial_prompt)는 처음에 한 번만 들어가
                      1분쯤 뒤엔 밀려나므로 용어는 이쪽으로 넣어야 한다 (구현기록 36)
     출력: [{start, end(초), word, prob(인식 확신도 0~1)}]
@@ -140,7 +140,8 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
         segs, _ = _model(model_name).transcribe(
-            audio, language="ko", word_timestamps=True, initial_prompt=prompt or FILLER_PROMPT, hotwords=hotwords,
+            audio, language="ko", word_timestamps=True,
+            initial_prompt=FILLER_PROMPT if prompt is None else (prompt or None), hotwords=hotwords,
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []
@@ -159,47 +160,101 @@ def _norm_word(s):
     return "".join(c for c in unicodedata.normalize("NFKC", s).lower() if c.isalnum())
 
 
-def merge_words(existing, incoming):
-    """겹쳐 자른 구간에서 같은 단어가 두 번 들어오지 않게 합친다 (web/js/gestures.js mergeLiveWords와 같은 규칙)."""
-    added = [w for w in incoming if not any(
-        _norm_word(p["word"]) == _norm_word(w["word"]) and min(p["end"], w["end"]) - max(p["start"], w["start"]) > 0
-        and abs((p["start"] + p["end"] - w["start"] - w["end"]) / 2) < 0.35 for p in existing)]
-    return sorted(existing + added, key=lambda w: w["start"])
+def _mid(w):
+    return (w["start"] + w["end"]) / 2
 
 
-def fill_live_gaps(audio: np.ndarray, words, covered, model_name=STT_MODEL, log=print):
-    """녹화 중 실시간 받아 적기 결과(words)를 그대로 쓰고, 서버에 오지 않은 말소리 구간만 다시 받아 적는다 (2단계 A, 결정기록 23).
+def splice_words(existing, incoming, start, end, prev_end):
+    """녹화 중 조각의 단어를 이어 붙인다 (web/js/gestures.js spliceLiveWords와 같은 규칙, 구현기록 56).
 
-    입력: audio 16kHz 전체 소리, words 녹화 중 쌓인 단어, covered 서버가 받아 적은 조각 [[시작, 끝], …]
-    출력: (단어 목록, 다시 받아 적은 구간 [[시작, 끝], …])
-    빠진 구간 = Silero 말소리 구간(받아 적기와 같은 설정) − covered. 0.5초보다 짧으면 버리고, 2초 안에 붙은 것은 묶어
-    최대 30초씩 받아 적는다(짧은 조각은 처리 비용이 일정해 비쌈, 구현기록 54).
+    입력: existing 지금까지 단어, incoming 새 조각(start~end초)의 단어, prev_end 앞 조각이 끝난 시각(없으면 None)
+    조각은 앞 조각 끝 2.5초를 겹쳐 받는다(SpeechChunks overlap). 겹친 곳에서 **두 조각이 같은 때를 받아 적었으면 뒤 조각
+    단어를 쓴다**: 뒤 조각은 멈춤 뒤에 이어진 말까지 보고 받아 적어 문장부호(문장 끝인지)와 단어 시각이 더 맞다.
+    뒤 조각이 그때를 비워 두었으면(Whisper가 조각 앞부분을 건너뛰는 일이 있음) 앞 조각 단어를 그대로 둔다.
+    새 조각의 맨 앞 0.5초는 말이 잘려 들어왔을 수 있어 쓰지 않는다(겹친 길이가 1초보다 짧으면 그 절반).
+    처음 판(11/16 오전)은 겹친 곳의 앞 조각 단어를 통째로 지워, 뒤 조각이 건너뛴 말이 사라졌다(영상 1 단어 474 → 407).
+    겹치지 않으면 예전처럼 낱말·시각이 같은 것만 걸러 합친다.
+    """
+    if prev_end is None or start >= prev_end:
+        added = [w for w in incoming if not any(
+            _norm_word(p["word"]) == _norm_word(w["word"]) and min(p["end"], w["end"]) - max(p["start"], w["start"]) > 0
+            and abs(_mid(p) - _mid(w)) < 0.35 for p in existing)]
+        return sorted(existing + added, key=lambda w: w["start"])
+    cut = start + min(0.5, (prev_end - start) / 2)
+    new = [w for w in incoming if _mid(w) >= cut]
+    kept = [p for p in existing if not any(min(p["end"], w["end"]) - max(p["start"], w["start"]) > 0 for w in new)]
+    return sorted(kept + new, key=lambda w: w["start"])
+
+
+def word_gaps(audio: np.ndarray, words, min_gap=1.0, min_voiced=0.5):
+    """말소리인데 받아 적은 단어가 없는 구간 (구현기록 56).
+
+    예전에는 "서버에 보낸 구간"을 빼서 빈틈을 찾았다 → 조각 사이 0.5~0.7초 침묵을 빈틈으로 보고 다시 받아 적다가 말을 지어냈고,
+    보냈지만 Whisper가 건너뛴 10초(약 25단어)는 받아 적은 것으로 쳐서 놓쳤다. 이제는 단어가 실제로 덮은 시간을 뺀다.
+    입력: words 단어 목록, min_gap 이보다 짧은 빈틈은 버림(초), min_voiced 빈틈 안 목소리 프레임이 이보다 적으면 멈춤으로 봄(초)
+    출력: [[시작, 끝], …]
+    기준값: 단어 앞뒤 0.3초를 덮은 것으로 봄, 1.0초·0.5초 — 설계값(영상 1·8의 가짜 빈틈이 0.55~0.73초, 건너뛴 구간 10초)
     """
     from faster_whisper.vad import VadOptions, get_speech_timestamps
     speech = [(s["start"] / SR, s["end"] / SR) for s in get_speech_timestamps(
         audio, VadOptions(min_silence_duration_ms=1500, speech_pad_ms=300))]
-    cov = sorted((float(a), float(b)) for a, b in covered)
+    spans = []
+    for w in sorted(words, key=lambda w: w["start"]):
+        a, b = w["start"] - 0.3, w["end"] + 0.3
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    _, voiced = voiced_mask(audio)
     gaps = []
+
+    def keep(a, b):
+        if b - a >= min_gap and voiced[int(a * 100):int(b * 100)].sum() / 100 >= min_voiced:
+            gaps.append([a, b])
+
     for s, e in speech:
         cur = s
-        for a, b in cov:
-            if b <= cur or a >= e:
+        for a, b in spans:
+            if b <= cur:
                 continue
-            if a - cur >= 0.5:
-                gaps.append([cur, a])
-            cur = max(cur, b)
-        if e - cur >= 0.5:
-            gaps.append([cur, e])
+            if a >= e:
+                break
+            keep(cur, a)
+            cur = b
+        keep(cur, e)
+    return gaps
+
+
+def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print):
+    """녹화 중 실시간 받아 적기 결과(words)를 그대로 쓰고, 단어가 빠진 말소리 구간만 다시 받아 적는다 (2단계 A, 결정기록 23).
+
+    입력: audio 16kHz 전체 소리, words 녹화 중 쌓인 단어
+    출력: (단어 목록, 다시 받아 적은 구간 [[시작, 끝], …])
+    빠진 구간은 word_gaps. 2초 안에 붙은 것은 묶어 최대 30초씩 받아 적는다(짧은 조각은 처리 비용이 일정해 비쌈, 구현기록 54).
+    앞뒤 1.5초를 붙여 문맥을 주고 **빈틈 안의 단어만** 쓴다. 이미 있는 단어와 시간이 반 넘게 겹치는 단어, 같은 시각에 되풀이된
+    같은 낱말은 버린다. 5초 미만 빈틈은 군말 힌트 문장 없이 받아 적는다: 짧은 소리에 힌트를 주면 "음"을 지어냈다(구현기록 56).
+    """
     groups = []
-    for g in gaps:
+    for g in word_gaps(audio, words):
         if groups and g[0] - groups[-1][1] < 2.0 and g[1] - groups[-1][0] <= 30:
             groups[-1][1] = g[1]
         else:
             groups.append(list(g))
     out = list(words)
     for a, b in groups:
-        lo, hi = max(0.0, a - 0.5), min(len(audio) / SR, b + 0.5)
-        out = merge_words(out, transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo))
+        lo, hi = max(0.0, a - 1.5), min(len(audio) / SR, b + 1.5)
+        got = transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo, prompt=None if b - a >= 5 else False)
+        new = []
+        for w in got:
+            if not a <= _mid(w) <= b:
+                continue
+            if new and _norm_word(new[-1]["word"]) == _norm_word(w["word"]) and abs(new[-1]["start"] - w["start"]) < 0.15:
+                continue
+            dur = max(w["end"] - w["start"], 0.01)
+            if any(min(p["end"], w["end"]) - max(p["start"], w["start"]) > dur / 2 for p in out):
+                continue
+            new.append(w)
+        out = sorted(out + new, key=lambda w: w["start"])
     if groups:
         log(f"실시간 받아 적기에서 빠진 {len(groups)}구간({sum(b - a for a, b in groups):.0f}초) 다시 받아 적음")
     return out, [[round(a, 2), round(b, 2)] for a, b in groups]

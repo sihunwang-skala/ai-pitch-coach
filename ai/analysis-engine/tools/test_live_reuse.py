@@ -6,7 +6,7 @@
    LLM 판정(메시지·구성·코칭)은 같은 입력에도 흔들려 따로 본다(L-2의 나머지, S5)
 리포트는 저장하지 않는다. 전체 받아 적기는 data/기준측정/<세션>.json "full"을 쓴다(없으면 새로 받아 적음).
 사용: .venv/bin/python tools/test_live_reuse.py [drop_every] [세션ID ...]
-결과: docs/실시간재사용시험_1112.json
+결과: docs/실시간재사용시험_1116.json (11/12 것은 _1112.json)
 """
 import json
 import sys
@@ -21,12 +21,12 @@ from analysis import audio as A  # noqa: E402
 from analysis.pipeline import analyze  # noqa: E402
 from tools.measure_stages import DATA, PROJECTS, SR, WORDS_OUT, SpeechChunks  # noqa: E402
 
-OUT = ROOT / "docs" / "실시간재사용시험_1112.json"
+OUT = ROOT / "docs" / "실시간재사용시험_1116.json"  # 11/12 결과(조각 겹치기 전)는 _1112.json
 DEFAULT = ["20261106-094927-e877", "20261106-095643-6509", "20261106-095910-b5ec", "20261106-100555-20c2"]
 
 
 def live_from(wav, drop_every):
-    ch = SpeechChunks(SR, min_sec=15.0, max_sec=30.0, adaptive=True)
+    ch = SpeechChunks(SR, min_sec=15.0, max_sec=30.0, adaptive=True, overlap=2.5)
     for i in range(0, len(wav), 683):
         ch.push(wav[i:i + 683], i / SR)
     ch.flush()
@@ -36,8 +36,10 @@ def live_from(wav, drop_every):
             dropped.append([round(start, 1), round(end, 1)])
             continue
         pcm16 = (np.clip(pcm, -1, 1) * 32767).astype("<i2").astype(np.float32) / 32768.0
-        words = A.merge_words(words, A.transcribe(pcm16, A.STT_MODEL, start))
-        covered.append([round(start, 2), round(start + len(pcm) / SR, 2)])  # 서버 live_transcribe와 같은 계산
+        end = start + len(pcm) / SR
+        prev_end = max((b for _, b in covered), default=None)
+        words = A.splice_words(words, A.transcribe(pcm16, A.STT_MODEL, start), start, end, prev_end)  # 서버 live_transcribe와 같은 계산
+        covered.append([round(start, 2), round(end, 2)])
     return {"words": words, "covered": covered}, dropped
 
 

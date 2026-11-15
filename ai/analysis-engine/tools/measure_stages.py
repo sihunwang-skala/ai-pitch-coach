@@ -103,11 +103,13 @@ def measure_upload(sid):
 class SpeechChunks:
     """web/js/gestures.js SpeechChunks를 그대로 옮김 (말소리 RMS 0.012, 0.7초 쉬면 끊기, 10초마다 0.5초 겹쳐 끊기)."""
 
-    def __init__(self, rate, threshold=0.012, min_sec=0.0, max_sec=10.0, adaptive=False):
+    def __init__(self, rate, threshold=0.012, min_sec=0.0, max_sec=10.0, adaptive=False, overlap=0.0):
         # min_sec·max_sec: 조각 크기 실험용(tools/measure_chunks.py). 기본값(0, 10)이 지금 브라우저 그대로
         self.rate, self.threshold, self.chunks, self.min_sec, self.max_sec = rate, threshold, [], min_sec, max_sec
         # adaptive: 말소리 기준을 최근 10초 소리 크기의 20% 지점(소음 바닥) × 3으로, 0.002~0.012 사이 (S4 시험, 구현기록 55)
         self.adaptive, self.hist = adaptive, []
+        # overlap: 말 멈춤에서 끊을 때 앞 조각 끝 overlap초를 다음 조각 앞에 다시 붙임(브라우저 기본 2.5, 구현기록 56). 0이면 예전 그대로
+        self.overlap = overlap
         self.pre, self.parts, self.active, self.last_voice, self.voiced, self.last_end, self.pre_seconds = [], [], False, 0, 0, 0, 0.25
 
     def push(self, samples, start):
@@ -139,11 +141,15 @@ class SpeechChunks:
             self.last_voice = end
             self.voiced += len(samples) / self.rate
         if end - self.last_voice >= 0.7 and end - self.parts[0][1] >= self.min_sec:
+            tail = [p for p in self.parts if p[2] >= end - self.overlap] if self.overlap else []
             self.flush()
+            if tail:
+                # 멈춤이 3초 더 이어져도 앞 조각 끝이 남게(긴 멈춤 앞 단어를 다음 조각이 문맥과 함께 다시 받아 적도록)
+                self.pre, self.pre_seconds = tail, self.overlap + 3.0
         elif end - self.parts[0][1] >= self.max_sec:
-            overlap = [p for p in self.parts if p[2] >= end - 0.5]
+            overlap = [p for p in self.parts if p[2] >= end - max(0.5, self.overlap)]
             self.flush()
-            self.pre, self.pre_seconds = overlap, 0.5
+            self.pre, self.pre_seconds = overlap, max(0.5, self.overlap)
 
     def flush(self):
         if self.active and self.voiced >= 0.15 and self.parts:

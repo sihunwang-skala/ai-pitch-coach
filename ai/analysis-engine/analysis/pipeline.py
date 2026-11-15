@@ -282,7 +282,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     live_gaps = None
     if words is None and live and live.get("covered"):
         log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
-        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], live["covered"], log=log)
+        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
         words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)

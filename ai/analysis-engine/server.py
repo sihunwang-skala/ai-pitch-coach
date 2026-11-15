@@ -398,19 +398,21 @@ def live_session():
 
 @app.post("/api/live/transcribe")
 async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = ""):
-    """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~32초)을 받아 단어 시각을 돌려준다.
+    """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~34초)을 받아 단어 시각을 돌려준다.
     음성은 파일로 저장하지 않는다. live_id가 있으면 단어와 받아 적은 구간을 세션에 쌓는다. (방식 출처: Cue의 /api/live/transcriptions)"""
     body = await request.body()
-    if len(body) < 6400 or len(body) > 32 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
-        raise HTTPException(400, "0.2~32초 PCM16 음성만 받음")
+    if len(body) < 6400 or len(body) > 34 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
+        raise HTTPException(400, "0.2~34초 PCM16 음성만 받음")  # 조각 30초 + 앞 조각과 겹친 2.5초 (구현기록 56)
     audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
     words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
     sess = live_sessions.get(live_id)
     if sess is not None:
-        sess["words"] = A.merge_words(sess["words"], words)
-        sess["covered"].append([round(offset, 2), round(offset + len(audio) / A.SR, 2)])
+        end = offset + len(audio) / A.SR
+        prev_end = max((b for _, b in sess["covered"]), default=None)
+        sess["words"] = A.splice_words(sess["words"], words, offset, end, prev_end)
+        sess["covered"].append([round(offset, 2), round(end, 2)])
         sess["t"] = time.time()
     return {"words": words, "ms": round((time.time() - t0) * 1000)}
 
