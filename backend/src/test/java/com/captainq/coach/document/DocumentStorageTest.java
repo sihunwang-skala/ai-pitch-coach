@@ -15,15 +15,24 @@ class DocumentStorageTest {
     Path baseDir;
 
     @Test
-    void 저장하면_제안_폴더_아래_상대경로를_돌려줌() throws Exception {
+    void 저장하면_제안_종류_버전으로_된_키를_돌려줌() throws Exception {
         DocumentStorage storage = new DocumentStorage(baseDir.toString());
         MockMultipartFile file = new MockMultipartFile("file", "제안요청서.PDF", "application/pdf", "내용".getBytes());
 
-        String storedPath = storage.save(7L, DocumentType.RFP, file);
+        String storageKey = storage.save(7L, DocumentType.RFP, 2, file);
 
-        assertThat(Path.of(storedPath)).isRelative().startsWithRaw(Path.of("7")); // Raw: 실제 파일을 찾지 않고 글자만 비교
-        assertThat(storedPath).endsWith(".pdf").doesNotContain("제안요청서");
-        assertThat(Files.readString(baseDir.resolve(storedPath))).isEqualTo("내용");
+        assertThat(storageKey).isEqualTo("proposals/7/RFP/v2.pdf"); // 원래 파일 이름은 키에 들어가지 않음
+        assertThat(Files.readString(baseDir.resolve(storageKey))).isEqualTo("내용");
+    }
+
+    @Test
+    void 같은_키로_다시_저장하면_덮어씀() throws Exception {
+        DocumentStorage storage = new DocumentStorage(baseDir.toString());
+
+        storage.save(7L, DocumentType.RFP, 1, new MockMultipartFile("file", "a.pdf", "application/pdf", "처음".getBytes()));
+        String storageKey = storage.save(7L, DocumentType.RFP, 1, new MockMultipartFile("file", "b.pdf", "application/pdf", "다시".getBytes()));
+
+        assertThat(Files.readString(baseDir.resolve(storageKey))).isEqualTo("다시");
     }
 
     @Test
@@ -31,8 +40,9 @@ class DocumentStorageTest {
         DocumentStorage storage = new DocumentStorage(baseDir.toString());
         MockMultipartFile file = new MockMultipartFile("file", "a.pdf/../../../evil", "application/pdf", new byte[]{1});
 
-        String storedPath = storage.save(7L, DocumentType.RFP, file);
+        String storageKey = storage.save(7L, DocumentType.RFP, 1, file);
 
-        assertThat(baseDir.resolve(storedPath).normalize()).startsWith(baseDir.resolve("7"));
+        assertThat(storageKey).isEqualTo("proposals/7/RFP/v1"); // 이상한 확장자는 버림
+        assertThat(baseDir.resolve(storageKey)).exists();
     }
 }

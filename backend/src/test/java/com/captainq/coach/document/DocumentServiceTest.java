@@ -14,6 +14,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,7 +34,7 @@ class DocumentServiceTest {
     void setUp() {
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         when(documentRepository.save(any(Document.class))).thenAnswer(call -> call.getArgument(0));
-        when(documentStorage.save(any(), any(), any())).thenReturn("7/RFP-new.pdf");
+        when(documentStorage.save(any(), any(), anyInt(), any())).thenAnswer(call -> "proposals/7/RFP/v" + call.getArgument(2) + ".pdf");
     }
 
     @Test
@@ -44,19 +46,20 @@ class DocumentServiceTest {
         assertThat(response.fileName()).isEqualTo("제안요청서.pdf");
         assertThat(response.version()).isEqualTo(1);
         assertThat(response.extractStatus()).isEqualTo(ExtractStatus.PENDING);
+        verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(1), any());
         verify(documentRepository).save(any(Document.class));
     }
 
     @Test
     void 같은_종류를_다시_올리면_줄을_늘리지_않고_버전만_올림() {
-        Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "7/RFP-old.pdf");
+        Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
 
         DocumentResponse response = service.uploadDocument(7L, DocumentType.RFP, file("새거.PDF"));
 
         assertThat(response.fileName()).isEqualTo("새거.PDF");
         assertThat(response.version()).isEqualTo(2);
-        assertThat(existing.getStoredPath()).isEqualTo("7/RFP-new.pdf");
+        assertThat(existing.getStorageKey()).isEqualTo("proposals/7/RFP/v2.pdf");
         verify(documentRepository, never()).save(any(Document.class));
     }
 
@@ -67,7 +70,7 @@ class DocumentServiceTest {
         assertInvalidFormat(DocumentType.RFP, file("virus.exe"));
         assertInvalidFormat(DocumentType.RFP, new MockMultipartFile("file", "빈파일.pdf", "application/pdf", new byte[0]));
 
-        verify(documentStorage, never()).save(any(), any(), any());
+        verify(documentStorage, never()).save(any(), any(), anyInt(), any());
     }
 
     @Test

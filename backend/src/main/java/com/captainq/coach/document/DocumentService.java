@@ -44,7 +44,6 @@ public class DocumentService {
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         Proposal proposal = getProposalEntity(proposalId);
         validateFile(type, file);
-        String storedPath = documentStorage.save(proposalId, type, file);
 
         String originalName = file.getOriginalFilename();
         Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
@@ -53,9 +52,11 @@ public class DocumentService {
         if (found.isPresent()) {
             // DB에서 꺼낸 객체라 값을 바꾸면 트랜잭션이 끝날 때 자동 저장됨 (save를 다시 부르지 않음)
             document = found.get();
-            document.replaceFile(originalName, storedPath);
+            String storageKey = documentStorage.save(proposalId, type, document.getVersion() + 1, file);
+            document.replaceFile(originalName, storageKey);
         } else {
-            document = documentRepository.save(Document.uploaded(proposal, type, originalName, storedPath));
+            String storageKey = documentStorage.save(proposalId, type, 1, file);
+            document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
         return DocumentResponse.from(document);
     }

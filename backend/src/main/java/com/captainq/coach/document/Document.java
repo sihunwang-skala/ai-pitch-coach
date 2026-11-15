@@ -42,7 +42,7 @@ public class Document extends BaseTimeEntity {
     private String fileName; // 사용자가 올린 원래 파일 이름 (화면에 보여 줌)
 
     @Column(nullable = false)
-    private String storedPath; // 서버 폴더에 저장한 위치 (응답에는 넣지 않음)
+    private String storageKey; // 저장소 안에서의 위치 (예 proposals/1/SLIDES/v2.pdf). 절대 경로·URL이 아니라서 저장소를 옮겨도 그대로 씀. 응답에는 넣지 않음
 
     private int version; // 1부터 시작, 다시 올릴 때마다 1씩 증가
 
@@ -52,25 +52,25 @@ public class Document extends BaseTimeEntity {
     @Column(nullable = false)
     private ExtractStatus extractStatus;
 
-    private Document(Proposal proposal, DocumentType type, String fileName, String storedPath) {
+    private Document(Proposal proposal, DocumentType type, String fileName, String storageKey) {
         this.proposal = proposal;
         this.type = type;
         this.fileName = fileName;
-        this.storedPath = storedPath;
+        this.storageKey = storageKey;
         this.version = 1;
         this.pageCount = null;
         this.extractStatus = ExtractStatus.PENDING;
     }
 
     // 처음 올린 문서: 버전 1, 추출 전 상태로 시작
-    public static Document uploaded(Proposal proposal, DocumentType type, String fileName, String storedPath) {
-        return new Document(proposal, type, fileName, storedPath);
+    public static Document uploaded(Proposal proposal, DocumentType type, String fileName, String storageKey) {
+        return new Document(proposal, type, fileName, storageKey);
     }
 
     // 같은 종류를 다시 올렸을 때: 파일 정보를 바꾸고 버전을 올림. 내용이 바뀌었으니 추출은 처음부터
-    public void replaceFile(String fileName, String storedPath) {
+    public void replaceFile(String fileName, String storageKey) {
         this.fileName = fileName;
-        this.storedPath = storedPath;
+        this.storageKey = storageKey;
         this.version += 1;
         this.pageCount = null;
         this.extractStatus = ExtractStatus.PENDING;

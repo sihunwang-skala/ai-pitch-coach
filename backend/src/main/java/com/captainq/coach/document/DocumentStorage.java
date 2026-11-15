@@ -10,7 +10,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.UUID;
 
 // 올린 파일을 서버 폴더에 저장하는 일만 담당. 저장 위치는 application.yaml의 document.storage-dir
 @Slf4j
@@ -25,23 +24,23 @@ public class DocumentStorage {
     }
 
     /**
-     * 파일을 baseDir/{proposalId}/ 아래에 저장하고, Document.storedPath에 넣을 경로를 돌려준다.
-     * 돌려주는 값은 baseDir 기준 상대 경로 (예 "7/RFP-3f2a....pdf") — 서버가 바뀌어도 DB 값이 그대로 쓰임.
-     * 다시 열 때는 baseDir.resolve(storedPath).
+     * 파일을 저장하고 Document.storageKey에 넣을 키를 돌려준다. 예 "proposals/1/SLIDES/v2.pdf"
+     * 키는 저장 폴더(baseDir) 기준 상대 위치라서, 폴더를 옮기거나 S3로 바꿔도 DB 값은 그대로 쓴다.
+     * 같은 키로 다시 저장하면 덮어쓴다 (저장만 되고 DB 기록이 실패했던 파일이 남아 있어도 문제없음)
      */
-    public String save(Long proposalId, DocumentType type, MultipartFile file) {
+    public String save(Long proposalId, DocumentType type, int version, MultipartFile file) {
+        // 키에 들어가는 값은 전부 서버가 만든 것. 사용자가 보낸 파일 이름은 확장자만, 그것도 검사해서 씀
+        String storageKey = "proposals/" + proposalId + "/" + type + "/v" + version
+                + extensionOf(file.getOriginalFilename());
         try {
-            Path dir = baseDir.resolve(String.valueOf(proposalId));
-            Files.createDirectories(dir);
-
-            // 저장 이름은 직접 만든다. 원래 이름은 겹칠 수 있고 "../"가 섞여 올 수 있어서 경로에 쓰지 않음
-            Path target = dir.resolve(type + "-" + UUID.randomUUID() + extensionOf(file.getOriginalFilename()));
+            Path target = baseDir.resolve(storageKey);
+            Files.createDirectories(target.getParent());
             file.transferTo(target);
 
-            log.info("문서 저장 proposalId={} type={}", proposalId, type);
-            return baseDir.relativize(target).toString();
+            log.info("문서 저장 proposalId={} type={} version={}", proposalId, type, version);
+            return storageKey;
         } catch (IOException e) {
-            log.error("문서 저장 실패 proposalId={} type={}", proposalId, type, e);
+            log.error("문서 저장 실패 proposalId={} type={} version={}", proposalId, type, version, e);
             throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
         }
     }
