@@ -7,6 +7,7 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.util.Optional;
@@ -16,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,6 +50,8 @@ class DocumentServiceTest {
         assertThat(response.extractStatus()).isEqualTo(ExtractStatus.PENDING);
         verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(1), any());
         verify(documentRepository).save(any(Document.class));
+        verify(documentStorage, never()).delete(any()); // 처음 올릴 땐 지울 이전 파일이 없음
+        verify(proposal).touch();
     }
 
     @Test
@@ -61,6 +65,13 @@ class DocumentServiceTest {
         assertThat(response.version()).isEqualTo(2);
         assertThat(existing.getStorageKey()).isEqualTo("proposals/7/RFP/v2.pdf");
         verify(documentRepository, never()).save(any(Document.class));
+        verify(proposal).touch();
+
+        // 새 파일 저장 → DB 반영 → 이전 파일 삭제 순서
+        InOrder order = inOrder(documentStorage, documentRepository);
+        order.verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(2), any());
+        order.verify(documentRepository).flush();
+        order.verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
     }
 
     @Test

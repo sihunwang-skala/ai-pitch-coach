@@ -45,6 +45,20 @@ public class DocumentStorage {
         }
     }
 
+    // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
+    public void delete(String storageKey) {
+        Path target = baseDir.resolve(storageKey).normalize();
+        if (!target.startsWith(baseDir)) { // 키가 저장 폴더 밖을 가리키면 건드리지 않음
+            log.warn("저장 폴더 밖을 가리키는 키라 지우지 않음");
+            return;
+        }
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException e) {
+            log.warn("문서 파일을 지우지 못함", e);
+        }
+    }
+
     // ".pdf"처럼 점 + 영문·숫자로만 된 확장자만 인정. 없거나 이상하면 빈 글자 (확장자 자리로 경로가 끼어드는 것 방지)
     private String extensionOf(String originalFilename) {
         if (originalFilename == null) {

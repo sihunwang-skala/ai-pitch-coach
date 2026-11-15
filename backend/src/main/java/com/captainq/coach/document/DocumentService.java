@@ -38,8 +38,7 @@ public class DocumentService {
                 .toList();
     }
 
-    // 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다.
-    // 다시 올려도 예전 파일은 폴더에 남는다 (정리 작업은 아직 없음)
+    // 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다
     @Transactional
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         Proposal proposal = getProposalEntity(proposalId);
@@ -52,12 +51,19 @@ public class DocumentService {
         if (found.isPresent()) {
             // DB에서 꺼낸 객체라 값을 바꾸면 트랜잭션이 끝날 때 자동 저장됨 (save를 다시 부르지 않음)
             document = found.get();
+            String previousKey = document.getStorageKey();
             String storageKey = documentStorage.save(proposalId, type, document.getVersion() + 1, file);
             document.replaceFile(originalName, storageKey);
+
+            // 순서: 새 파일 저장 → DB 갱신 → 이전 파일 삭제. 이전 파일을 먼저 지우면 DB 갱신이 실패했을 때 둘 다 잃음.
+            // flush로 여기서 DB에 먼저 반영해 보고, 성공했을 때만 지운다
+            documentRepository.flush();
+            documentStorage.delete(previousKey);
         } else {
             String storageKey = documentStorage.save(proposalId, type, 1, file);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
+        proposal.touch(); // 내 제안 목록이 최근 작업순이라, 문서를 올린 제안이 위로 올라오게
         return DocumentResponse.from(document);
     }
 

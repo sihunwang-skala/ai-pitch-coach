@@ -45,4 +45,25 @@ class DocumentStorageTest {
         assertThat(storageKey).isEqualTo("proposals/7/RFP/v1"); // 이상한 확장자는 버림
         assertThat(baseDir.resolve(storageKey)).exists();
     }
+
+    @Test
+    void 지우면_파일이_없어지고_없는_키는_조용히_넘어감() {
+        DocumentStorage storage = new DocumentStorage(baseDir.toString());
+        String storageKey = storage.save(7L, DocumentType.RFP, 1, new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[]{1}));
+
+        storage.delete(storageKey);
+        storage.delete(storageKey); // 이미 없어도 예외 없음
+
+        assertThat(baseDir.resolve(storageKey)).doesNotExist();
+    }
+
+    @Test
+    void 저장_폴더_밖을_가리키는_키는_지우지_않음() throws Exception {
+        DocumentStorage storage = new DocumentStorage(baseDir.resolve("uploads").toString());
+        Path outside = Files.writeString(baseDir.resolve("outside.txt"), "지우면 안 됨");
+
+        storage.delete("../outside.txt");
+
+        assertThat(outside).exists();
+    }
 }
