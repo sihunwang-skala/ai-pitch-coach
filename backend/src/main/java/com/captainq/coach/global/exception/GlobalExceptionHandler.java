@@ -5,9 +5,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice //모든 컨트롤러에서 던진 예외 받음
@@ -50,6 +53,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException e){
         return toResponse(ErrorCode.INVALID_INPUT);
+    }
+
+    // 꼭 보내야 하는 칸이 빠짐 (예: 문서 업로드에 file이나 type이 없음) → 400
+    @ExceptionHandler({MissingServletRequestPartException.class, MissingServletRequestParameterException.class})
+    public ResponseEntity<ErrorResponse> handleMissingInput(Exception e){
+        return toResponse(ErrorCode.INVALID_INPUT);
+    }
+
+    // 올린 파일이 용량 제한을 넘음 (application.yaml의 multipart max-file-size) → 413
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException e){
+        return toResponse(ErrorCode.DOCUMENT_TOO_LARGE);
     }
 
     // 그 외 Exception 전체 핸들러
