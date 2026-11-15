@@ -12,4 +12,7 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
 
     // 그 제안에 같은 종류 문서가 이미 있는지 (다시 올릴 때 버전을 올리려고)
     Optional<Document> findByProposalIdAndType(Long proposalId, DocumentType type);
+
+    // 제안을 지울 때 그 제안의 문서 줄을 먼저 지움 (FK 때문에). DB 줄만 지우고 저장된 파일은 지우지 않음
+    void deleteAllByProposalId(Long proposalId);
 }
