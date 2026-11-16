@@ -4,6 +4,7 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
@@ -12,7 +13,7 @@ import static org.assertj.core.api.Assertions.tuple;
 
 class CompareAssemblerTest {
 
-    private final CompareAssembler assembler = new CompareAssembler();
+    private final CompareAssembler assembler = new CompareAssembler(JsonMapper.builder().build());
 
     @Test
     void 회차가_없으면_빈_화면() {

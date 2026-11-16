@@ -4,11 +4,11 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareAttempt;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -22,10 +22,12 @@ import java.util.function.Function;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class CompareAssembler {
 
-    private static final ObjectMapper MAPPER = JsonMapper.builder().build();
     private static final String NO_VALUE = "-"; // 그 회차 리포트에 값이 없을 때 표에 넣는 글자
+
+    private final JsonMapper jsonMapper; // Spring이 만들어 둔 JSON 변환기를 받아 씀 (설정을 한 곳에서 관리)
 
     /**
      * @param attempts 분석이 끝난(DONE) 회차만, 회차 번호 오름차순
@@ -146,13 +148,13 @@ public class CompareAssembler {
     // 리포트가 없거나 깨져 있어도 비교 화면 전체가 죽지 않게 빈 리포트로 바꿈 (그 회차 값은 "-"로 나감)
     private JsonNode parseReport(Attempt attempt) {
         if (attempt.getReportJson() == null) {
-            return MAPPER.createObjectNode();
+            return jsonMapper.createObjectNode();
         }
         try {
-            return MAPPER.readTree(attempt.getReportJson());
+            return jsonMapper.readTree(attempt.getReportJson());
         } catch (JacksonException e) {
             log.warn("리포트를 읽지 못함 attemptId={}", attempt.getId()); // 리포트 내용은 로그에 찍지 않음 (컨벤션 7절)
-            return MAPPER.createObjectNode();
+            return jsonMapper.createObjectNode();
         }
     }
 
