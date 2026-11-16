@@ -1,7 +1,6 @@
 package com.captainq.coach.compare;
 
 import com.captainq.coach.attempt.Attempt;
-import com.captainq.coach.attempt.VideoSource;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
 import org.junit.jupiter.api.Test;
@@ -86,8 +85,10 @@ class CompareAssemblerTest {
     }
 
     private Attempt attempt(int attemptNo, Double totalScore, String reportJson) {
-        Attempt attempt = Attempt.builder().proposal(null).attemptNo(attemptNo).videoSource(VideoSource.UPLOAD).build();
-        attempt.complete("engine-" + attemptNo, "0.6", totalScore, reportJson);
+        Attempt attempt = Attempt.uploaded(null, attemptNo);
+        // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
+        attempt.markAnalyzing();
+        attempt.markDone("engine-" + attemptNo, "0.6", totalScore, reportJson);
         return attempt;
     }
 

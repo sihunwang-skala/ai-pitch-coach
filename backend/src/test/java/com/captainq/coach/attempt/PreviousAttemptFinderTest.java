@@ -55,15 +55,13 @@ class PreviousAttemptFinderTest {
 
     // 테스트용 회차 만들기 — proposal은 이 규칙과 상관없어서 null로 둔다
     private Attempt attempt(int attemptNo, AttemptStatus status, String rubricVersion, Double totalScore) {
-        Attempt attempt = Attempt.builder()
-                .proposal(null)
-                .attemptNo(attemptNo)
-                .videoSource(VideoSource.UPLOAD)
-                .build();
+        Attempt attempt = Attempt.uploaded(null, attemptNo);
         if (status == AttemptStatus.DONE) {
-            attempt.complete("engine-" + attemptNo, rubricVersion, totalScore, null);
+            // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
+            attempt.markAnalyzing();
+            attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null);
         } else if (status == AttemptStatus.FAILED) {
-            attempt.fail();
+            attempt.markFailed();
         }
         return attempt;
     }
