@@ -16,8 +16,9 @@ public enum ErrorCode {
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_INVALID_STATUS(HttpStatus.CONFLICT, "지금 상태에서는 할 수 없는 작업이에요"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
-    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요");
-    
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
+    ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요");
+
     private final HttpStatus status;
     private final String message;
 }
