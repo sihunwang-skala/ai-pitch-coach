@@ -21,10 +21,10 @@ import copy
 import json
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 from . import audio as A
+from . import clock
 from . import crosscheck, goals, llm, motion, qa, restarts, scoring
 from . import script as S
 
@@ -370,7 +370,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     report = {
         # 맨 위 칸: 백엔드가 비동기로 받아 저장할 때 쓴다 (팀 요청 3절, 구현기록 35). 실패 리포트는 server._run이 따로 쓴다
         "schemaVersion": SCHEMA_VERSION, "status": "DONE", "error": None, "attemptId": timeline.get("attempt_id"),
-        "title": title, "created": datetime.now().isoformat(timespec="seconds"),
+        "title": title, "created": clock.now(),
         "duration": round(dur, 1), "rubric_version": rubric["version"], "context": context,
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}",

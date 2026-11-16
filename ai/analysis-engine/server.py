@@ -22,6 +22,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from analysis import audio as A
+from analysis import clock
+from analysis.clock import KST, kst
 from analysis import compare as C
 from analysis import llm, qa, strategy
 from analysis import messages as M
@@ -92,7 +94,7 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
         media = d / f"media{media_src.suffix}"
         shutil.copy(media_src, media)
     (d / "timeline.json").write_text(json.dumps(timeline))
-    created = datetime.now().isoformat(timespec="seconds")
+    created = clock.now()
     (d / "meta.json").write_text(json.dumps({"title": title, "created": created, "project_id": timeline.get("project_id"),
                                              "consent": timeline.get("consent")}, ensure_ascii=False))
     _start(sid, media, timeline, title, created)
@@ -129,7 +131,7 @@ def _resume_unfinished():
             continue
         meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
         sid = d.name
-        created = meta.get("created") or datetime.strptime(sid[:15], "%Y%m%d-%H%M%S").isoformat()
+        created = kst(meta.get("created") or datetime.strptime(sid[:15], "%Y%m%d-%H%M%S").isoformat())
         _start(sid, media, json.loads((d / "timeline.json").read_text()), meta.get("title", "제목 없음"), created)
 
 
@@ -142,7 +144,7 @@ def load_project(pid):
 
 
 def save_project(pr):
-    pr["updated"] = datetime.now().isoformat(timespec="seconds")
+    pr["updated"] = clock.now()
     (PROJECTS / f"{pr['id']}.json").write_text(json.dumps(pr, ensure_ascii=False, indent=1))
 
 
@@ -160,7 +162,8 @@ def previous(sid, project_id, title, created):
             continue
         r = json.loads(p.read_text())
         same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
-        if same and r["created"] < created and (best is None or r["created"] > best["created"]):
+        # 시각은 kst()로 맞춰 비교한다: 예전 값은 시간대 표시가 없고 새 값은 +09:00이라 문자열로 바로 비교하면 틀린다
+        if same and kst(r["created"]) < kst(created) and (best is None or kst(r["created"]) > kst(best["created"])):
             best = r
     if not best:
         return None
@@ -173,9 +176,9 @@ def purge_old_media():
     """보관 기간이 지난 영상을 지운다. 리포트(수치·전사문)는 남는다."""
     if RETENTION_DAYS <= 0:
         return
-    now = datetime.now()
+    now = datetime.now(KST)
     for d in DATA.iterdir():
-        created = _meta(d).get("created")
+        created = kst(_meta(d).get("created"))
         media = next(d.glob("media.*"), None)
         if media and created and (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS and (d / "report.json").exists():
             _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
@@ -187,7 +190,7 @@ def _delete_media(d, why):
     p = d / "report.json"
     if p.exists():
         r = json.loads(p.read_text())
-        r["media_deleted"] = {"at": datetime.now().isoformat(timespec="seconds"), "why": why}
+        r["media_deleted"] = {"at": clock.now(), "why": why}
         p.write_text(json.dumps(r, ensure_ascii=False))
 
 
@@ -277,7 +280,7 @@ def example_project():
         if pr.get("title") == EXAMPLE_TITLE:
             return pr
     rd = lambda f: (ROOT / "web" / "samples" / f).read_text()
-    pr = {"id": uuid.uuid4().hex[:8], "created": datetime.now().isoformat(timespec="seconds"), "messages": []}
+    pr = {"id": uuid.uuid4().hex[:8], "created": clock.now(), "messages": []}
     _apply_project(pr, {
         "title": EXAMPLE_TITLE, "bid_type": "조달청", "domain": "공공", "time_limit_min": 3.5,
         "rfp_text": rd("hanbit_rfp.txt"), "company_text": rd("hanbit_company.txt"),
@@ -345,7 +348,7 @@ def reports():
             gr = r.get("goal_results") or []
             # status는 모든 행에 넣는다(예전엔 성공 행에 없었음 — "없으면 성공"이 헷갈린다는 팀 요청, 구현기록 48)
             out.append({"id": r["id"], "status": r.get("status") or "DONE", "attemptId": r.get("attemptId"),
-                        "title": r["title"], "created": r["created"],
+                        "title": r["title"], "created": kst(r["created"]),
                         "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
                         "project_id": r.get("project_id"), "split": _meta(d).get("split"),
                         "messages": [m["delivered"], m["total"]] if m else None,
@@ -356,7 +359,7 @@ def reports():
             out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"]})
         elif (d / "error.json").exists():
             f = json.loads((d / "error.json").read_text())
-            out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")})
+            out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")} | {"created": kst(f.get("created"))})
     return out
 
 
@@ -368,9 +371,17 @@ def report(sid: str):
     if not p.exists():
         e = DATA / sid / "error.json"
         if e.exists():  # 실패한 분석: status "FAILED"와 error만 든 리포트
-            return json.loads(e.read_text())
+            return _times(json.loads(e.read_text()))
         raise HTTPException(404)
-    return json.loads(p.read_text())
+    return _times(json.loads(p.read_text()))
+
+
+def _times(r):
+    """돌려주는 리포트의 시각 칸(created, media_deleted.at)을 한국 시간 + "+09:00"으로"""
+    r["created"] = kst(r.get("created"))
+    if isinstance(r.get("media_deleted"), dict):
+        r["media_deleted"]["at"] = kst(r["media_deleted"].get("at"))
+    return r
 
 
 @app.post("/api/live/transcribe")
@@ -493,7 +504,7 @@ def set_split(sid: str, body: dict = Body(...)):
 
 @app.get("/api/compare")
 def compare(a: str, b: str):
-    return C.align(_report(a), _report(b))
+    return C.align(_times(_report(a)), _times(_report(b)))
 
 
 @app.get("/api/rubrics")
@@ -526,13 +537,14 @@ def projects():
     for p in sorted(PROJECTS.glob("*.json")):
         pr = json.loads(p.read_text())
         out.append({k: pr.get(k) for k in ("id", "title", "created", "updated", "bid_type", "time_limit_min",
-                                           "strategy_status")} | {"messages": len(pr.get("messages", []))})
+                                           "strategy_status")} | {"messages": len(pr.get("messages", [])),
+                                                                  "created": kst(pr.get("created")), "updated": kst(pr.get("updated"))})
     return out
 
 
 @app.post("/api/projects", tags=["발표 건"], summary="발표 건 만들기", responses={200: {"model": D.Project}})
 def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
-    pr = {"id": uuid.uuid4().hex[:8], "created": datetime.now().isoformat(timespec="seconds"),
+    pr = {"id": uuid.uuid4().hex[:8], "created": clock.now(),
           "title": "새 발표", "bid_type": "모름", "messages": []}
     _apply_project(pr, body)
     save_project(pr)
@@ -731,7 +743,7 @@ def _latest_report(pid):
         p = d / "report.json"
         if p.exists():
             r = json.loads(p.read_text())
-            if r.get("project_id") == pid and (best is None or r["created"] > best["created"]):
+            if r.get("project_id") == pid and (best is None or kst(r["created"]) > kst(best["created"])):
                 best = r
     return best
 
@@ -743,7 +755,7 @@ def qa_list(project_id: str = ""):
         s = json.loads(p.read_text())
         if project_id and s.get("project_id") != project_id:
             continue
-        out.append({"id": s["id"], "project_id": s.get("project_id"), "title": s.get("title"), "created": s["created"],
+        out.append({"id": s["id"], "project_id": s.get("project_id"), "title": s.get("title"), "created": kst(s["created"]),
                     "done": s.get("done", False), "turns": len(s.get("turns", [])),
                     "overall": (s.get("summary") or {}).get("overall")})
     return out
@@ -762,7 +774,7 @@ def qa_start(body: dict = Body(...)):
         raise HTTPException(500, "질문을 만들지 못함: " + "; ".join(warn))
     qid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     (QA / qid).mkdir()
-    s = {"id": qid, "project_id": pr["id"], "title": pr["title"], "created": datetime.now().isoformat(timespec="seconds"),
+    s = {"id": qid, "project_id": pr["id"], "title": pr["title"], "created": clock.now(),
          "from_report": (last or {}).get("id"), **made, "turns": [], "done": False}
     (QA / qid / "session.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
     return s
@@ -770,7 +782,9 @@ def qa_start(body: dict = Body(...)):
 
 @app.get("/api/qa/{qid}")
 def qa_get(qid: str):
-    return json.loads(_qa_path(qid).read_text())
+    s = json.loads(_qa_path(qid).read_text())
+    s["created"] = kst(s.get("created"))
+    return s
 
 
 @app.post("/api/qa/{qid}/answer")
@@ -866,7 +880,7 @@ def sessions(rater: str = ""):
             continue
         r = json.loads(p.read_text())
         raters = sorted(f.stem for f in (d / "ratings").glob("*.json")) if (d / "ratings").exists() else []
-        out.append({"id": d.name, "title": r["title"], "created": r["created"], "duration": r["duration"],
+        out.append({"id": d.name, "title": r["title"], "created": kst(r["created"]), "duration": r["duration"],
                     "sample": r.get("sample", False), "raters": raters,
                     "mine": bool(rater) and _rater_file(d.name, rater).exists()})
     return out
@@ -892,7 +906,7 @@ def submit_rating(sid: str, body: dict = Body(...)):
     f.parent.mkdir(exist_ok=True)
     f.write_text(json.dumps({
         "rater": body["rater"], "scores": scores, "reasons": body.get("reasons", {}),
-        "notes": body.get("notes", []), "submitted": datetime.now().isoformat(timespec="seconds"),
+        "notes": body.get("notes", []), "submitted": clock.now(),
         "rubric_version": json.loads(RUBRIC_PATH.read_text())["version"],
     }, ensure_ascii=False, indent=1))
     return {"ok": True}
