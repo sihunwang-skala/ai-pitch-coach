@@ -1,0 +1,74 @@
+package com.captainq.coach.document;
+
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+// 올린 파일을 서버 폴더에 저장하는 일만 담당. 저장 위치는 application.yaml의 document.storage-dir
+@Slf4j
+@Component
+public class DocumentStorage {
+
+    private final Path baseDir;
+
+    public DocumentStorage(@Value("${document.storage-dir}") String storageDir) {
+        // 절대 경로로 바꿔 둠 — transferTo에 상대 경로를 주면 톰캣 임시 폴더 기준으로 저장됨
+        this.baseDir = Path.of(storageDir).toAbsolutePath().normalize();
+    }
+
+    /**
+     * 파일을 저장하고 Document.storageKey에 넣을 키를 돌려준다. 예 "proposals/1/SLIDES/v2.pdf"
+     * 키는 저장 폴더(baseDir) 기준 상대 위치라서, 폴더를 옮기거나 S3로 바꿔도 DB 값은 그대로 쓴다.
+     * 같은 키로 다시 저장하면 덮어쓴다 (저장만 되고 DB 기록이 실패했던 파일이 남아 있어도 문제없음)
+     */
+    public String save(Long proposalId, DocumentType type, int version, MultipartFile file) {
+        // 키에 들어가는 값은 전부 서버가 만든 것. 사용자가 보낸 파일 이름은 확장자만, 그것도 검사해서 씀
+        String storageKey = "proposals/" + proposalId + "/" + type + "/v" + version
+                + extensionOf(file.getOriginalFilename());
+        try {
+            Path target = baseDir.resolve(storageKey);
+            Files.createDirectories(target.getParent());
+            file.transferTo(target);
+
+            log.info("문서 저장 proposalId={} type={} version={}", proposalId, type, version);
+            return storageKey;
+        } catch (IOException e) {
+            log.error("문서 저장 실패 proposalId={} type={} version={}", proposalId, type, version, e);
+            throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
+        }
+    }
+
+    // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
+    public void delete(String storageKey) {
+        Path target = baseDir.resolve(storageKey).normalize();
+        if (!target.startsWith(baseDir)) { // 키가 저장 폴더 밖을 가리키면 건드리지 않음
+            log.warn("저장 폴더 밖을 가리키는 키라 지우지 않음");
+            return;
+        }
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException e) {
+            log.warn("문서 파일을 지우지 못함", e);
+        }
+    }
+
+    // ".pdf"처럼 점 + 영문·숫자로만 된 확장자만 인정. 없거나 이상하면 빈 글자 (확장자 자리로 경로가 끼어드는 것 방지)
+    private String extensionOf(String originalFilename) {
+        if (originalFilename == null) {
+            return "";
+        }
+        int dot = originalFilename.lastIndexOf('.');
+        if (dot < 0) {
+            return "";
+        }
+        String extension = originalFilename.substring(dot).toLowerCase();
+        return extension.matches("\\.[a-z0-9]{1,10}") ? extension : "";
+    }
+}

@@ -7,6 +7,10 @@ spring:
     password: ${DB_PASSWORD:coach_local}
     hikari:
       maximum-pool-size: 5    # team-wide RDS limit is 50 connections
+  servlet:
+    multipart:
+      max-file-size: 50MB      # 기본값 1MB로는 RFP·제안서 PDF가 안 올라감
+      max-request-size: 50MB
   jpa:
     hibernate:
       ddl-auto: update        # create/alter tables from entities (until midterm)
@@ -19,3 +23,6 @@ engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+document: # 올린 문서를 저장할 폴더. 로컬은 backend/uploads, 커밋하지 않음
+  storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}

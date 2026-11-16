@@ -1,0 +1,180 @@
+package com.captainq.coach.compare;
+
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.compare.dto.CompareView;
+import com.captainq.coach.compare.dto.CompareView.CompareAttempt;
+import com.captainq.coach.compare.dto.CompareView.CompareMetric;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Function;
+
+/**
+ * 회차 비교 계산 규칙 — 회차 목록을 화면이 그릴 수 있는 모양으로 바꾼다.
+ * 지표 값은 엔진 report.json(Attempt.reportJson)에서 꺼낸다. 칸 설명은 ai/analysis-engine/docs/report_json_형식_1.0.md
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class CompareAssembler {
+
+    private static final String NO_VALUE = "-"; // 그 회차 리포트에 값이 없을 때 표에 넣는 글자
+
+    private final JsonMapper jsonMapper; // Spring이 만들어 둔 JSON 변환기를 받아 씀 (설정을 한 곳에서 관리)
+
+    /**
+     * @param attempts 분석이 끝난(DONE) 회차만, 회차 번호 오름차순
+     */
+    public CompareView assemble(List<Attempt> attempts) {
+        if (attempts.isEmpty()) {
+            return new CompareView(List.of(), List.of(), List.of());
+        }
+        List<JsonNode> reports = attempts.stream().map(this::parseReport).toList();
+
+        List<CompareAttempt> compareAttempts = attempts.stream()
+                .map(attempt -> new CompareAttempt(
+                        attempt.getId(), attempt.getAttemptNo(), attempt.getCreatedAt(), attempt.getTotalScore()))
+                .toList();
+
+        List<Double> speeds = numbers(reports, report -> metricValue(report, "spm"), 0);
+        List<Double> speedScores = numbers(reports, this::speedScore, 1);
+        List<Double> gazes = numbers(reports, report -> percent(metricValue(report, "gaze_front_ratio")), 0);
+        List<Double> fillers = numbers(reports, report -> metricValue(report, "filler_count"), 0);
+        List<Double> omissions = numbers(reports, this::omissionCount, 0);
+        List<Double> scores = attempts.stream().map(attempt -> round(attempt.getTotalScore(), 1)).toList();
+
+        List<CompareMetric> metrics = List.of(
+                // 말 속도는 빠를수록/느릴수록 좋은 게 아니라서, 엔진이 매긴 속도 점수가 올랐는지로 판단
+                metric("SPEED", "말 속도", speeds, 0, "", "", decideLevel(speedScores, true)),
+                metric("GAZE", "시선 유지율", gazes, 0, "%", "%p", decideLevel(gazes, true)),
+                metric("FILLER", "군말", fillers, 0, "회", "", decideLevel(fillers, false)),
+                metric("OMISSION", "내용 누락", omissions, 0, "곳", "", decideLevel(omissions, false)),
+                metric("SCORE", "발표 점수", scores, 1, "", "", decideLevel(scores, true)));
+
+        return new CompareView(compareAttempts, metrics, coachingPoints(reports.getLast()));
+    }
+
+    // 표의 한 줄. values는 회차 순서대로 단위를 붙인 글자, deltaText는 첫 회차 대비 마지막 회차의 변화
+    private CompareMetric metric(String key, String label, List<Double> numbers, int decimals,
+                                 String unit, String deltaUnit, BadgeLevel deltaLevel) {
+        List<String> values = numbers.stream()
+                .map(number -> number == null ? NO_VALUE : format(number, decimals) + unit)
+                .toList();
+        return new CompareMetric(key, label, values, deltaText(numbers, decimals, deltaUnit), deltaLevel);
+    }
+
+    // 예 "+13%p", "−34". 회차가 1개이거나 첫·마지막 값이 없으면 null
+    private String deltaText(List<Double> numbers, int decimals, String deltaUnit) {
+        Double delta = calculateDelta(numbers);
+        if (delta == null) {
+            return null;
+        }
+        String sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+        return sign + format(Math.abs(delta), decimals) + deltaUnit;
+    }
+
+    // 좋아졌으면 GOOD, 나빠졌으면 BAD. 변화가 없거나 알 수 없으면 판단하지 않음(null)
+    private BadgeLevel decideLevel(List<Double> numbers, boolean higherIsBetter) {
+        Double delta = calculateDelta(numbers);
+        if (delta == null || delta == 0) {
+            return null;
+        }
+        return (delta > 0) == higherIsBetter ? BadgeLevel.GOOD : BadgeLevel.BAD;
+    }
+
+    // 마지막 회차 값 − 첫 회차 값
+    private Double calculateDelta(List<Double> numbers) {
+        if (numbers.size() < 2 || numbers.getFirst() == null || numbers.getLast() == null) {
+            return null;
+        }
+        return numbers.getLast() - numbers.getFirst();
+    }
+
+    // 회차마다 값을 하나씩 꺼내 화면에 보이는 자릿수로 반올림 (변화량이 화면에 보이는 숫자끼리의 차와 같도록)
+    private List<Double> numbers(List<JsonNode> reports, Function<JsonNode, Double> extractor, int decimals) {
+        return reports.stream().map(report -> round(extractor.apply(report), decimals)).toList();
+    }
+
+    // report.json의 metrics.{이름}.value
+    private Double metricValue(JsonNode report, String name) {
+        return number(report.path("metrics").path(name).path("value"));
+    }
+
+    // 엔진이 말 속도에 매긴 점수 (items.speech_rate.parts 중 metric이 spm인 것의 score)
+    private Double speedScore(JsonNode report) {
+        for (JsonNode part : report.path("items").path("speech_rate").path("parts")) {
+            if ("spm".equals(part.path("metric").asString(""))) {
+                return number(part.path("score"));
+            }
+        }
+        return null;
+    }
+
+    // 내용 누락 = 꼭 전달할 메시지 중 전달하지 못한 개수 (messages.checks 중 pass가 false인 것).
+    // 발표 건에 메시지를 정해 두지 않았으면 판정 자체가 없어서 null
+    private Double omissionCount(JsonNode report) {
+        JsonNode checks = report.path("messages").path("checks");
+        if (!checks.isArray()) {
+            return null;
+        }
+        int missed = 0;
+        for (JsonNode check : checks) {
+            if (!check.path("pass").asBoolean(false)) {
+                missed++;
+            }
+        }
+        return (double) missed;
+    }
+
+    // 다음 회차 코칭 포인트 = 엔진이 마지막 회차 리포트에 적어 둔 다음 목표(goals, 최대 3개)의 문장
+    private List<String> coachingPoints(JsonNode lastReport) {
+        List<String> points = new ArrayList<>();
+        for (JsonNode goal : lastReport.path("goals")) {
+            String text = goal.path("text").asString("");
+            if (!text.isBlank()) {
+                points.add(text);
+            }
+        }
+        return points;
+    }
+
+    // 리포트가 없거나 깨져 있어도 비교 화면 전체가 죽지 않게 빈 리포트로 바꿈 (그 회차 값은 "-"로 나감)
+    private JsonNode parseReport(Attempt attempt) {
+        if (attempt.getReportJson() == null) {
+            return jsonMapper.createObjectNode();
+        }
+        try {
+            return jsonMapper.readTree(attempt.getReportJson());
+        } catch (JacksonException e) {
+            log.warn("리포트를 읽지 못함 attemptId={}", attempt.getId()); // 리포트 내용은 로그에 찍지 않음 (컨벤션 7절)
+            return jsonMapper.createObjectNode();
+        }
+    }
+
+    private Double number(JsonNode node) {
+        return node.isNumber() ? node.asDouble() : null;
+    }
+
+    private Double percent(Double ratio) { // 0~1 → 0~100
+        return ratio == null ? null : ratio * 100;
+    }
+
+    private Double round(Double value, int decimals) {
+        if (value == null) {
+            return null;
+        }
+        double scale = Math.pow(10, decimals);
+        return Math.round(value * scale) / scale;
+    }
+
+    private String format(double value, int decimals) {
+        return String.format(Locale.ROOT, "%." + decimals + "f", value); // 나라 설정과 상관없이 소수점은 "."
+    }
+}

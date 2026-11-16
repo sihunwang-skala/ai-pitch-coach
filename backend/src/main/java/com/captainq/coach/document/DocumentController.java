@@ -1,0 +1,42 @@
+package com.captainq.coach.document;
+
+import com.captainq.coach.document.dto.DocumentResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+
+@Tag(name = "문서")
+@RestController
+@RequestMapping("/api/proposals/{proposalId}/documents")
+@RequiredArgsConstructor
+public class DocumentController {
+
+    private final DocumentService documentService;
+
+    @Operation(summary = "개요 - 올린 문서 목록")
+    @GetMapping
+    public List<DocumentResponse> getDocuments(@PathVariable Long proposalId) {
+        return documentService.getDocuments(proposalId);
+    }
+
+    // 프론트가 FormData로 type·file 두 칸을 보냄 (frontend/src/api/document.ts)
+    // 같은 종류 재업로드는 새로 만드는 게 아니라 교체라서 201이 아니라 200
+    @Operation(summary = "개요 - 문서 업로드 (같은 종류면 버전 올림)")
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public DocumentResponse uploadDocument(@PathVariable Long proposalId,
+                                           @RequestParam DocumentType type,
+                                           @RequestPart("file") MultipartFile file) {
+        return documentService.uploadDocument(proposalId, type, file);
+    }
+}
