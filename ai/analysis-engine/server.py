@@ -5,6 +5,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import queue
 import re
@@ -13,9 +14,11 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
+import httpx
 import numpy as np
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -38,6 +41,17 @@ for d in (DATA, PROJECTS, QA):
     d.mkdir(parents=True, exist_ok=True)
 # 영상 보관 기간(일). 지나면 영상만 지우고 수치·전사문은 남긴다 (과제 설명서 진행 가이드: 촬영 동의·보관·삭제)
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
+# 영상 주소로 받기 (백엔드가 발급한 S3 presigned GET, 구현기록 60). 아무 주소나 받으면 엔진이 내부망을 대신 열어 주게 되므로
+# 팀 버킷의 정해진 경로만 받는다: <버킷>.s3[.<리전>].amazonaws.com/<접두어>… 또는 s3[.<리전>].amazonaws.com/<버킷>/<접두어>…
+MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "skala-gj-finalproj-g3-1")
+MEDIA_PREFIX = os.environ.get("MEDIA_PREFIX", "videos/")
+MEDIA_URL_HOSTS = [h.strip().lower() for h in os.environ.get("MEDIA_URL_HOSTS", "").split(",") if h.strip()]  # 로컬 시험용: 정확히 같은 호스트면 버킷 검사 생략
+MEDIA_URL_ALLOW_HTTP = os.environ.get("MEDIA_URL_ALLOW_HTTP") == "1"  # 로컬 시험용. 배포는 https만
+MEDIA_MAX_MB = int(os.environ.get("MEDIA_MAX_MB", "2048"))
+# 받은 영상은 PVC가 아니라 임시 디스크(emptyDir)에 두고, 분석 성공·실패와 관계없이 지운다. 리포트·전사문·감지 결과는 PVC(DATA)
+MEDIA_TMP = Path(os.environ.get("MEDIA_TMP_DIR", "/tmp/engine-media"))
+logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx INFO 로그는 요청 주소 전체(서명 포함)를 찍는다
+MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".m4a", ".mp3", ".wav"}
 
 import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
 
@@ -49,11 +63,98 @@ jobs: dict[str, dict] = {}
 lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
 
 
-def _run(sid, media, timeline, title):
+def _safe_url(url):
+    """기록용 주소: presigned 주소의 ?뒤(서명·자격 증명)는 남기지 않는다."""
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.hostname or ''}{u.path}"
+
+
+S3_HOST = re.compile(r"s3([.-][a-z0-9-]+)?\.amazonaws\.com")
+
+
+def _media_key(u):
+    """팀 버킷 주소면 객체 키, 아니면 None."""
+    host, path = (u.hostname or "").lower(), unquote(u.path)
+    if host.startswith(MEDIA_BUCKET + ".") and S3_HOST.fullmatch(host[len(MEDIA_BUCKET) + 1:]):
+        return path.lstrip("/")
+    if S3_HOST.fullmatch(host) and path.startswith(f"/{MEDIA_BUCKET}/"):
+        return path[len(MEDIA_BUCKET) + 2:]
+    return None
+
+
+def _check_media_url(url):
+    """받을 수 있는 영상 주소인지 보고 확장자를 돌려준다. 안 되면 400."""
+    try:
+        u = urlsplit(url)
+        host = (u.hostname or "").lower()
+    except ValueError:
+        raise HTTPException(400, "영상 주소가 잘못됨")
+    if u.scheme != "https" and not (MEDIA_URL_ALLOW_HTTP and u.scheme == "http"):
+        raise HTTPException(400, "영상 주소는 https만 받음")
+    if host not in MEDIA_URL_HOSTS:
+        key = _media_key(u)
+        if key is None or not key.startswith(MEDIA_PREFIX) or ".." in key.split("/"):
+            raise HTTPException(400, f"팀 버킷({MEDIA_BUCKET}/{MEDIA_PREFIX}) 주소만 받음: {_safe_url(url)}")
+    ext = Path(unquote(u.path)).suffix.lower()
+    return ext if ext in MEDIA_EXTS else ".mp4"
+
+
+class MediaUrlExpired(RuntimeError):
+    """presigned 주소 만료(또는 거부). 백엔드는 저장한 객체 키로 주소를 다시 발급해 새로 요청한다."""
+
+
+def _url_expired(url):
+    """presigned 주소의 X-Amz-Date + X-Amz-Expires가 지났나. 표시가 없으면 False(받아 보고 403으로 판단)."""
+    from urllib.parse import parse_qs
+    q = {k.lower(): v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+    try:
+        t = datetime.strptime(q["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) >= t + timedelta(seconds=int(q["x-amz-expires"]))
+    except (KeyError, ValueError):
+        return False
+
+
+def _download(url, dest):
+    """주소에서 영상을 받아 dest에 쓴다. 넘겨주기(redirect)는 따라가지 않는다(허용 호스트 밖으로 새지 않게).
+    오류 문구에 주소의 ?뒤가 들어가지 않게 직접 만든다."""
+    limit = MEDIA_MAX_MB * 1024 * 1024
+    got = 0
+    if _url_expired(url):
+        raise MediaUrlExpired(f"영상 주소 만료(대기 중) ({_safe_url(url)})")
+    try:
+        with httpx.stream("GET", url, follow_redirects=False, timeout=httpx.Timeout(60.0, connect=10.0)) as r:
+            if r.status_code == 403:
+                raise MediaUrlExpired(f"영상 주소 거부(HTTP 403, 만료 가능) ({_safe_url(url)})")
+            if r.status_code != 200:
+                raise RuntimeError(f"영상 받기 실패: HTTP {r.status_code} ({_safe_url(url)})")
+            with dest.open("wb") as f:
+                for chunk in r.iter_bytes(1024 * 1024):
+                    got += len(chunk)
+                    if got > limit:
+                        raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                    f.write(chunk)
+    except httpx.HTTPError as e:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"영상 받기 실패: {type(e).__name__} ({_safe_url(url)})") from None
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    if got == 0:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"받은 영상이 비어 있음 ({_safe_url(url)})")
+
+
+def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
     live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
+    if url:  # 임시 디스크에 받는다(PVC 아님)
+        MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+        media = MEDIA_TMP / f"{sid}{media.suffix}"
     try:
+        if url:  # 분석 lock 밖에서 받는다. 받는 동안 다른 요청(실시간 자막 등)이 막히지 않게
+            job.update(step="영상 받는 중")
+            _download(url, media)
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
@@ -63,7 +164,7 @@ def _run(sid, media, timeline, title):
                           live=json.loads(live_f.read_text()) if live_f.exists() and not srt.exists() else None)
         rep["id"] = sid
         rep["created"] = job["created"]  # 회차 순서는 분석이 끝난 시각이 아니라 접수 시각
-        rep["media"] = media.name
+        rep["media"] = media.name if not url else f"media{media.suffix}"
         rep["sample"] = timeline.get("sample", False)
         (DATA / sid / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
         job.update(status="done", step="완료")
@@ -73,6 +174,10 @@ def _run(sid, media, timeline, title):
         # 실패도 파일로 남긴다: 서버를 다시 켜도 백엔드가 실패 이유를 받을 수 있게 (팀 요청 3절, 구현기록 35)
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
         (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
+    finally:
+        if url:  # 성공·실패와 관계없이 임시 파일을 지운다. 원본은 S3(백엔드)에 있다
+            media.unlink(missing_ok=True)
+            _delete_media(DATA / sid, "원본은 S3에 있음(엔진은 분석 동안만 임시 디스크에 둠)")
 
 
 def _failed(sid, title, created, timeline, e):
@@ -83,11 +188,13 @@ def _failed(sid, title, created, timeline, e):
             "project_id": timeline.get("project_id")}
 
 
-def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str):
+def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None):
     sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     d = DATA / sid
     d.mkdir()
-    if upload is not None:
+    if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
+        media = d / f"media{_check_media_url(url)}"
+    elif upload is not None:
         ext = Path(upload.filename or "media.webm").suffix or ".webm"
         media = d / f"media{ext}"
         with media.open("wb") as f:
@@ -101,9 +208,11 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
     if live and live["covered"]:
         (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
     created = clock.now()
-    (d / "meta.json").write_text(json.dumps({"title": title, "created": created, "project_id": timeline.get("project_id"),
-                                             "consent": timeline.get("consent")}, ensure_ascii=False))
-    _start(sid, media, timeline, title, created)
+    meta = {"title": title, "created": created, "project_id": timeline.get("project_id"), "consent": timeline.get("consent")}
+    if url:
+        meta["source_url"] = _safe_url(url)
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False))
+    _start(sid, media, timeline, title, created, url)
     return sid
 
 
@@ -124,9 +233,9 @@ def _worker():
 threading.Thread(target=_worker, daemon=True).start()
 
 
-def _start(sid, media, timeline, title, created):
+def _start(sid, media, timeline, title, created, url=None):
     jobs[sid] = {"status": "running", "step": "대기 중", "created": created}
-    work_q.put((sid, media, timeline, title))
+    work_q.put((sid, media, timeline, title, url))
 
 
 def _resume_unfinished():
@@ -266,14 +375,20 @@ async def analyze_upload(request: Request):
     # 4분 넘는 영상이면 넘으므로 한도를 올린다 (구현기록 26)
     form = await request.form(max_part_size=64 * 1024 * 1024)
     file = form.get("file")
-    if not hasattr(file, "file"):
+    url = str(form.get("video_url") or "").strip() or None  # S3 presigned GET 등. 있으면 파일 대신 이 주소에서 받는다
+    if url:
+        if hasattr(file, "file"):
+            raise HTTPException(400, "file과 video_url 중 하나만 보냄")
+        _check_media_url(url)  # 접수 전에 거른다
+        file = None
+    elif not hasattr(file, "file"):
         raise HTTPException(400, "영상 파일이 없음")
     title = str(form.get("title") or "").strip() or "제목 없음"
     timeline = json.loads(str(form.get("timeline") or "{}"))
     if form.get("attempt_id"):  # 백엔드의 연습 ID. 리포트의 attemptId로 그대로 돌려준다 (팀 요청 3절)
         timeline["attempt_id"] = str(form.get("attempt_id"))[:100]
     from starlette.concurrency import run_in_threadpool
-    return {"id": await run_in_threadpool(_queue, None, file, timeline, title)}
+    return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url)}
 
 
 EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"

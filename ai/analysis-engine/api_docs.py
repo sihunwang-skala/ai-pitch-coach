@@ -129,9 +129,12 @@ PROJECT_BODY_EXAMPLE = {"title": "전남 AI 오픈 플랫폼 제안", "time_limi
                         "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"}
 
 ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
-    "type": "object", "required": ["file"],
+    "type": "object",
     "properties": {
-        "file": {"type": "string", "format": "binary", "description": "영상 파일 (mp4, mov, webm)"},
+        "file": {"type": "string", "format": "binary", "description": "영상 파일 (mp4, mov, webm). file과 video_url 중 하나"},
+        "video_url": {"type": "string", "description": "백엔드가 발급한 S3 presigned GET(https, 팀 버킷 MEDIA_BUCKET의 MEDIA_PREFIX 아래만). 있으면 분석 순서가 됐을 때 "
+                                                        "임시 디스크(MEDIA_TMP_DIR)에 받아 분석하고, 성공·실패와 관계없이 지운다. 주소가 만료됐거나 403이면 "
+                                                        "실패 리포트 error.code = MediaUrlExpired → 객체 키로 다시 발급해 새로 요청"},
         "title": {"type": "string", "description": "제목. 없으면 '제목 없음'"},
         "timeline": {"type": "string", "description": "브라우저 감지 결과 JSON 글자(64MB까지): {fps, frames[], script, context, project_id, "
                                                        "exclude_restarts, consent, fast_file}. 엔진 화면이 만들어 보냄 (인계 문서 부록 B)"},
