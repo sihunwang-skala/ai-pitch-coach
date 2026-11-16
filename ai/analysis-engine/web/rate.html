@@ -99,7 +99,7 @@ async function open(s) {
           <div class="scale">${[1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="${k}" value="${n}" ${mine?.scores[k] === n ? "checked" : ""} ${mine ? "disabled" : ""}><span>${n}</span></label>`).join("")}</div>
           <textarea id="r_${k}" rows="2" placeholder="이 점수를 준 이유 (선택)" ${mine ? "disabled" : ""}>${esc(mine?.reasons?.[k] || "")}</textarea>
         </div>`).join("")}
-        <div style="margin-top:14px">${mine ? `<span class="pill good">제출함 · ${mine.submitted.replace("T", " ")}</span> <span class="muted small">잠김</span>`
+        <div style="margin-top:14px">${mine ? `<span class="pill good">제출함 · ${mine.submitted.replace("T", " ").slice(0, 16)}</span> <span class="muted small">잠김</span>`
           : `<button class="primary" id="submit" style="width:100%">제출 (제출하면 고칠 수 없음)</button><div id="err" class="small" style="color:var(--bad);margin-top:6px"></div>`}</div>
       </div>
     </div>`;

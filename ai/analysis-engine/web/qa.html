@@ -155,7 +155,7 @@ function showResult(s) {
   S = s; // 저장된 연습을 주소(?id=)로 열 때도 녹음 재생 주소를 만들 수 있게
   const sm = s.summary || { rows: [], overall: {}, weakest: [] };
   history.replaceState(null, "", `?id=${s.id}`);
-  $("result").innerHTML = `<h2>${esc(s.title)} 질의응답 결과 <span class="muted small">${s.created.replace("T", " ")} · ${esc(s.bid?.label || "")}</span></h2>
+  $("result").innerHTML = `<h2>${esc(s.title)} 질의응답 결과 <span class="muted small">${s.created.replace("T", " ").slice(0, 16)} · ${esc(s.bid?.label || "")}</span></h2>
     ${sm.rows.length ? `<div class="card"><div class="sc4">${["accuracy", "logic", "persuasion", "attitude"].map((k, i) => `<div>${["정확성", "논리성", "설득력", "대응 태도"][i]}<b>${sm.overall[k]}</b></div>`).join("")}</div>
     ${sm.weakest.length ? `<div style="margin-top:10px"><b>가장 약한 질문</b>${sm.weakest.map((w) => `<div class="small" style="margin-top:4px">· ${esc(w.q)} <span class="muted">(${esc(w.persona)}, 평균 ${w.total})</span></div>`).join("")}</div>` : ""}
     <table class="small" style="margin-top:10px"><tr><th>질문</th><th>평가위원</th><th>주고받기</th><th>정확</th><th>논리</th><th>설득</th><th>태도</th></tr>

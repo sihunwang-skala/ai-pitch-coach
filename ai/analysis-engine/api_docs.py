@@ -34,7 +34,7 @@ class Job(BaseModel):
 class ReportRow(Open):
     id: str
     title: str
-    created: str = Field(description="접수 시각 (ISO)")
+    created: str = Field(description="접수 시각 (ISO, 한국 시간 +09:00. 예: 2026-11-09T14:07:12+09:00)")
     duration: Optional[float] = Field(None, description="영상 길이(초)")
     total: Optional[float] = Field(None, description="종합 점수 1~5")
     project_id: Optional[str] = None

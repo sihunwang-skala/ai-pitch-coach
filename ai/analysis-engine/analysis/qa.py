@@ -348,7 +348,7 @@ def written_answers(session):
     """
     lines = [f"# {session.get('title', '')} 서면 질의 답변서 초안",
              "",
-             f"- 연습 일시: {session.get('created', '').replace('T', ' ')}",
+             f"- 연습 일시: {session.get('created', '').replace('T', ' ')[:16]}",
              f"- 평가위원 구성: {(session.get('bid') or {}).get('label', '')}",
              "- 쓰는 곳: 브리핑 업무 지도 \"4-8 평가 대응\"의 \"4-8-1 질의 응답(서면 등)\"",
              "- 주의: \"말로 한 답\"은 음성 인식 결과라 오타가 있을 수 있다. \"답변\" 칸은 사람이 문서 근거를 확인하며 쓴다.",
