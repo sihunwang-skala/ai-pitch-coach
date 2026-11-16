@@ -1,6 +1,8 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.global.entity.BaseTimeEntity;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -15,11 +17,12 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
-import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+
+import java.util.List;
 
 // 회차 - 한 제안에서 발표 연습을 한 번 한 기록 (1회차, 2회차 ...)
 @Entity
@@ -60,7 +63,6 @@ public class Attempt extends BaseTimeEntity {
     @Column(columnDefinition = "jsonb")
     private String reportJson;
 
-    @Builder
     private Attempt(Proposal proposal, int attemptNo, VideoSource videoSource) {
         this.proposal = proposal;
         this.attemptNo = attemptNo;
@@ -68,8 +70,19 @@ public class Attempt extends BaseTimeEntity {
         this.status = AttemptStatus.UPLOADING;
     }
 
-    // 분석 완료 — 엔진 결과 저장
-    public void complete(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
+    // 파일을 올려서 만든 회차: 업로드 중 상태로 시작
+    public static Attempt uploaded(Proposal proposal, int attemptNo) {
+        return new Attempt(proposal, attemptNo, VideoSource.UPLOAD);
+    }
+
+    // 앱에서 바로 녹화해서 만든 회차: 녹화본 업로드 중 상태로 시작
+    public static Attempt recorded(Proposal proposal, int attemptNo) {
+        return new Attempt(proposal, attemptNo, VideoSource.RECORDING);
+    }
+
+    // 분석 완료 — 엔진 결과 저장 (분석 중일 때만)
+    public void markDone(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
+        requireStatus(AttemptStatus.ANALYZING);
         this.engineReportId = engineReportId;
         this.rubricVersion = rubricVersion;
         this.totalScore = totalScore;
@@ -77,13 +90,22 @@ public class Attempt extends BaseTimeEntity {
         this.status = AttemptStatus.DONE;
     }
 
-    // 업로드 끝, 엔진 분석 시작
-    public void startAnalyzing() {
+    // 업로드 끝, 엔진 분석 시작 (업로드 중일 때만)
+    public void markAnalyzing() {
+        requireStatus(AttemptStatus.UPLOADING);
         this.status = AttemptStatus.ANALYZING;
     }
 
-    // 분석 실패
-    public void fail() {
+    // 업로드·분석 실패 (끝나지 않은 회차만)
+    public void markFailed() {
+        requireStatus(AttemptStatus.UPLOADING, AttemptStatus.ANALYZING);
         this.status = AttemptStatus.FAILED;
+    }
+
+    // 상태 전이 가드: 지금 상태가 허용 목록에 없으면 409 (엔진 콜백이 중복·늦게 와도 DONE·FAILED가 뒤집히지 않게)
+    private void requireStatus(AttemptStatus... allowedStatuses) {
+        if (!List.of(allowedStatuses).contains(this.status)) {
+            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        }
     }
 }
