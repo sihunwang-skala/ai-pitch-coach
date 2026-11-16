@@ -182,7 +182,7 @@ if (ratings.length) {
 const followCard = (r.expert_followup || []).length ? `<div class="card" style="margin-top:14px"><b>지난 회차 전문가 의견 반영</b> <span class="muted small">— 지난 회차 채점에서 AI와 다르게 본 항목은 측정값을, 시점 메모는 그 부분의 문장을 지난번과 비교했습니다 (코드 판정). 나아졌는지는 다시 채점해서 확인하세요</span>
   ${r.expert_followup.map((f) => `<div style="margin-top:6px"><span class="pill ${pillS[f.status] || "warn"}">${esc(f.status)}</span> ${esc(f.note)}<div class="small muted">${esc(f.reason)}</div></div>`).join("")}</div>` : "";
 
-const deleted = r.media_deleted ? `<div class="card" style="margin-top:14px">영상이 지워졌습니다 (${esc(r.media_deleted.at.replace("T", " "))}, ${esc(r.media_deleted.why)}). 점수·전사문·그래프는 남아 있습니다.</div>` : "";
+const deleted = r.media_deleted ? `<div class="card" style="margin-top:14px">영상이 지워졌습니다 (${esc(r.media_deleted.at.replace("T", " ").slice(0, 16))}, ${esc(r.media_deleted.why)}). 점수·전사문·그래프는 남아 있습니다.</div>` : "";
 const tools = `<div class="row small" style="margin-top:10px">
   ${r.prev_id ? `<a class="btn" href="compare.html?a=${r.prev_id}&b=${id}">지난 회차와 나란히 보기</a>` : ""}
   ${r.project_id ? `<a class="btn" href="qa.html?project=${r.project_id}">이 발표로 질의응답 연습</a><a class="btn" href="project.html?id=${r.project_id}">발표 건</a>` : ""}
@@ -194,7 +194,7 @@ const fillers = new Set((r.words || []).filter((w) => /^(음|어|아|에|으|흠
 app.innerHTML = `
   <div class="head">
     <div>
-      <div class="muted small">${r.created.replace("T", " ")} · ${fmtT(r.duration)} · 기준표 v${esc(r.rubric_version)} ${r.sample ? '· <span class="pill warn">예시 데이터: 음성은 TTS, 모션은 합성</span>' : ""}</div>
+      <div class="muted small">${r.created.replace("T", " ").slice(0, 16)} · ${fmtT(r.duration)} · 기준표 v${esc(r.rubric_version)} ${r.sample ? '· <span class="pill warn">예시 데이터: 음성은 TTS, 모션은 합성</span>' : ""}</div>
       <h1>${esc(r.title)}</h1>
       <div class="muted small">감지: ${esc(r.models.vision)} · 전사: ${esc(r.models.stt)} · 코칭: ${esc(r.models.llm || "LLM 없음(규칙만)")}</div>
     </div>
