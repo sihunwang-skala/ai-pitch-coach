@@ -280,6 +280,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None
+    A.stt_used_reset()
     if words is None and live and live.get("covered"):
         log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
         words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
@@ -383,7 +384,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}"
                    + (" (녹화 중 15~30초 조각 + 빠진 구간 다시)" if live_gaps is not None else ""),
-                   "stt_device": None if (srt or reuse_words) else "/".join(A.stt_device()),
+                   "stt_device": None if (srt or reuse_words) else A.stt_used(),  # 실제로 받아 적은 곳, 다시 안 했으면 None
                    "stt_prompt": None if (srt or reuse_words) else (A.stt_prompt(project) if A.STT_TERMS else A.FILLER_PROMPT),
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),

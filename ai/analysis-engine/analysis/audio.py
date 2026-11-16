@@ -41,6 +41,26 @@ HALLUCINATION_WEAK = re.compile(r"자막|구독|좋아요|MBC|KBS|뉴스")
 # 분석 작업과 실시간 자막(/api/live/transcribe)이 같은 Whisper 모델을 동시에 쓰지 않게 한다
 STT_LOCK = threading.Lock()
 LOG = logging.getLogger(__name__)
+# 이 스레드에서 실제로 받아 적은 장치(GPU 서버 / 엔진 안). 분석 한 번 동안 모아 리포트 models.stt_device에 남긴다.
+# 엔진 Pod은 STT_DEVICE=cpu라 stt_device()만 보면 GPU 서버가 받아 적어도 "cpu/int8"로 남았다 (구현기록 59)
+_STT_USED = threading.local()
+GPU_SERVER_DEVICE = "cuda/float16 (GPU 서버)"
+
+
+def stt_used_reset():
+    _STT_USED.v = []
+
+
+def stt_used():
+    """stt_used_reset() 뒤 이 스레드에서 받아 적은 장치들. 예: "cuda/float16 (GPU 서버)", 섞이면 " + "로, 없으면 None"""
+    v = getattr(_STT_USED, "v", [])
+    return " + ".join(v) if v else None
+
+
+def _mark_used(dev):
+    v = getattr(_STT_USED, "v", None)
+    if v is not None and dev not in v:
+        v.append(dev)
 
 
 class TranscribedWord(BaseModel):
@@ -160,17 +180,20 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
             response = httpx.post(
                 f"{gpu_url.rstrip('/')}/transcribe",
                 files={"audio": ("audio.f32", audio.astype("<f4", copy=False).tobytes())},
+                # prompt=False(힌트 없음, 짧은 빈틈용)는 빈 글자로 보내면 서버에서 None(군말 문장 힌트)이 된다 → no_prompt로 따로 (구현기록 59)
                 data={"model_name": model_name, "offset": str(offset),
-                      "prompt": prompt or "", "hotwords": hotwords or ""},
+                      "prompt": prompt or "", "no_prompt": "1" if prompt is False else "", "hotwords": hotwords or ""},
                 timeout=httpx.Timeout(read_timeout, connect=0.5, write=15.0),
                 trust_env=False,
             )
             response.raise_for_status()
             words = Transcription.model_validate_json(response.content)
             LOG.info("Whisper transcription used GPU")
+            _mark_used(GPU_SERVER_DEVICE)
             return [word.model_dump() for word in words.words]
         except (httpx.HTTPError, ValidationError) as exc:
             LOG.info("Whisper GPU request failed (%s); using local transcription", type(exc).__name__)
+    _mark_used("/".join(stt_device()))
     return transcribe_local(audio, model_name, offset, prompt, hotwords)
 
 
