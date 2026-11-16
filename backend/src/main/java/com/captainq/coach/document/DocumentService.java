@@ -8,6 +8,8 @@ import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -55,16 +57,28 @@ public class DocumentService {
             String storageKey = documentStorage.save(proposalId, type, document.getVersion() + 1, file);
             document.replaceFile(originalName, storageKey);
 
-            // 순서: 새 파일 저장 → DB 갱신 → 이전 파일 삭제. 이전 파일을 먼저 지우면 DB 갱신이 실패했을 때 둘 다 잃음.
-            // flush로 여기서 DB에 먼저 반영해 보고, 성공했을 때만 지운다
-            documentRepository.flush();
-            documentStorage.delete(previousKey);
+            // 순서: 새 파일 저장 → DB 커밋 → 이전 파일 삭제. 이전 파일을 먼저 지우면 커밋이 실패했을 때 둘 다 잃음
+            deleteAfterCommit(previousKey);
         } else {
             String storageKey = documentStorage.save(proposalId, type, 1, file);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
         proposal.touch(); // 내 제안 목록이 최근 작업순이라, 문서를 올린 제안이 위로 올라오게
         return DocumentResponse.from(document);
+    }
+
+    // 트랜잭션이 커밋된 뒤에만 파일을 지운다. 커밋이 실패(롤백)하면 지우지 않아서 이전 파일이 남는다
+    private void deleteAfterCommit(String storageKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            documentStorage.delete(storageKey); // 트랜잭션 없이 불렸으면 기다릴 커밋이 없어서 바로 지움
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                documentStorage.delete(storageKey);
+            }
+        });
     }
 
     // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다

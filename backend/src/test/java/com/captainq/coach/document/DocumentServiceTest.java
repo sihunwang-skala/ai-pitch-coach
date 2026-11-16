@@ -9,6 +9,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Optional;
 
@@ -67,11 +69,28 @@ class DocumentServiceTest {
         verify(documentRepository, never()).save(any(Document.class));
         verify(proposal).touch();
 
-        // 새 파일 저장 → DB 반영 → 이전 파일 삭제 순서
-        InOrder order = inOrder(documentStorage, documentRepository);
+        // 새 파일 저장 → 이전 파일 삭제 순서
+        InOrder order = inOrder(documentStorage);
         order.verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(2), any());
-        order.verify(documentRepository).flush();
         order.verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
+    }
+
+    @Test
+    void 이전_파일은_커밋된_뒤에만_지움() {
+        Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
+
+        TransactionSynchronizationManager.initSynchronization(); // 트랜잭션 안에서 불린 상황을 흉내 냄
+        try {
+            service.uploadDocument(7L, DocumentType.RFP, file("새거.pdf"));
+
+            verify(documentStorage, never()).delete(any()); // 아직 커밋 전이라 지우지 않음 (롤백되면 그대로 남음)
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
