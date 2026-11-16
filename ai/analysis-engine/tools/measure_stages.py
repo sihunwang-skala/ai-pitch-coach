@@ -23,6 +23,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from analysis.clock import kst  # noqa: E402
 from analysis import audio as A  # noqa: E402
 from analysis.pipeline import analyze  # noqa: E402
 
@@ -70,7 +71,7 @@ def previous(sid, pid, created):
         if d.name == sid or not p.exists():
             continue
         r = json.loads(p.read_text())
-        if pid and r.get("project_id") == pid and r["created"] < created and (best is None or r["created"] > best["created"]):
+        if pid and r.get("project_id") == pid and kst(r["created"]) < kst(created) and (best is None or kst(r["created"]) > kst(best["created"])):
             best = r
     return {"report": best, "ratings": []} if best else None
 
