@@ -89,7 +89,7 @@ attempt/
 | `decide~` | 계산 규칙 클래스 | 상태·등급을 판정 | `decideSlideStatus(slide)`, `decideBadge(card)` |
 | `is~`, `has~`, `can~` | 어디서나 | `boolean`을 돌려주는 메서드 | `isComparableWith(other)`, `hasProject()` |
 | `from`, `of` | DTO 변환 | 재료가 하나면 `from`, 여럿이면 `of` | `ReportView.from(attempt)`, `CardView.of(key, value, delta)` |
-| 상태가 드러나는 이름 | 엔티티의 정적 생성 메서드 | 어떤 상태로 시작하는지 이름에 드러나게 | `Document.uploaded(...)`, `Attempt.recorded(...)`, `Attempt.imported(...)` |
+| 만든 경로·시작 상태가 드러나는 이름 | 엔티티의 정적 생성 메서드 | 어떻게 만들어졌는지(경로)나 어떤 상태로 시작하는지 이름에 드러나게. 경로마다 정해진 값(enum 등)은 인자로 받지 않고 안에서 넣음 | `Document.uploaded(...)`, `Attempt.uploaded(...)`, `Attempt.recorded(...)`, `Attempt.imported(...)` |
 
 - 엔티티 → DTO 변환은 **DTO 쪽 `from()`**에 둡니다. 서비스에 변환 코드를 길게 쓰지 않습니다.
 - 컨트롤러 메서드 이름은 부르는 서비스 메서드와 같게 맞춥니다.
@@ -197,6 +197,8 @@ public enum ErrorCode {
 - 서비스 클래스에 `@Transactional(readOnly = true)`, 저장·수정하는 메서드에만 `@Transactional`을 다시 붙입니다.
 - **엔진 호출은 트랜잭션 밖에서 먼저** 합니다. 엔진이 느리면 그동안 DB 연결을 붙잡고 있게 되기 때문입니다. (가져오기: 엔진에서 받기 → 검사 → 저장(트랜잭션))
 - 계산 규칙(슬라이드 상태, 배지, 우선순위 Top 3)은 서비스 안에 길게 쓰지 말고 **계산만 하는 클래스**로 뺍니다 (예: `attempt/ReportAssembler`, `attempt/PriorityRule`). 테스트하기 쉽고 서로 덜 겹칩니다.
+- **직전 회차**(비교 대상)는 같은 제안에서 `DONE`이고 `rubricVersion`이 같은 회차 중 바로 앞 회차입니다. 없으면 비교하지 않습니다(평가 기준이 바뀐 뒤 첫 회차 등). `attempt/PreviousAttemptFinder`, 단위 테스트 대상.
+- 엔티티의 상태 변경 메서드는 **허용되는 현재 상태를 먼저 검사**하고, 아니면 `BusinessException`(예: `ATTEMPT_INVALID_STATUS`, 409)을 던집니다. 엔진 콜백이 중복·지연돼도 끝난 상태가 뒤집히지 않게.
 
 ## 6. 엔진 호출
 
