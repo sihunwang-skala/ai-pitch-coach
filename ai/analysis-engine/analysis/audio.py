@@ -6,6 +6,7 @@
 "멈춤"은 Whisper 단어 시각이 아니라 음량(10ms마다 목소리 있음/없음) 하나로 잰다 (결정기록 10, 구현기록 25).
 기준값은 rubric.json의 segments에 있다.
 """
+import logging
 import os
 import re
 import subprocess
@@ -15,11 +16,14 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
+import httpx
 import librosa
 import numpy as np
 import soundfile as sf
+from pydantic import BaseModel, ValidationError
 
 SR = 16000
+MAX_GPU_AUDIO_BYTES = 60 * 60 * SR * 4
 # docs/모델비교.md: large-v3-turbo가 오류율 최저, 3분 발표 약 1분 (M5 CPU)
 STT_MODEL = os.environ.get("STT_MODEL", "large-v3-turbo")
 # 군말을 지우지 않도록 군말이 들어간 문장을 앞에 깔아 둔다 (tools/compare_stt.py에서 효과 확인)
@@ -36,6 +40,18 @@ HALLUCINATION = re.compile(r"시청해\s?주셔서|구독(과|하고|\s)*좋아�
 HALLUCINATION_WEAK = re.compile(r"자막|구독|좋아요|MBC|KBS|뉴스")
 # 분석 작업과 실시간 자막(/api/live/transcribe)이 같은 Whisper 모델을 동시에 쓰지 않게 한다
 STT_LOCK = threading.Lock()
+LOG = logging.getLogger(__name__)
+
+
+class TranscribedWord(BaseModel):
+    start: float
+    end: float
+    word: str
+    prob: float
+
+
+class Transcription(BaseModel):
+    words: list[TranscribedWord]
 
 
 def load_audio(media: Path) -> np.ndarray:
@@ -136,6 +152,29 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
     기준값: VAD 침묵 1.5초(min_silence_duration_ms 1500)·앞뒤 여유 0.3초, 버리는 기준 0.6·-1.0 — 근거 기록 없음(설계값)
     모델 선택 근거: docs/모델비교.md(4개 직접 비교, large-v3-turbo 글자 오류 0.9%), 결정기록 2
     """
+    gpu_url = os.environ.get("STT_GPU_URL")
+    if gpu_url and 0 < audio.size * 4 <= MAX_GPU_AUDIO_BYTES:
+        # 자막 요청은 짧게 기다리고, 영상 전사는 더 긴 오디오를 보낼 수 있다.
+        read_timeout = 4.0 if audio.size <= 12 * SR else 120.0
+        try:
+            response = httpx.post(
+                f"{gpu_url.rstrip('/')}/transcribe",
+                files={"audio": ("audio.f32", audio.astype("<f4", copy=False).tobytes())},
+                data={"model_name": model_name, "offset": str(offset),
+                      "prompt": prompt or "", "hotwords": hotwords or ""},
+                timeout=httpx.Timeout(read_timeout, connect=0.5, write=15.0),
+                trust_env=False,
+            )
+            response.raise_for_status()
+            words = Transcription.model_validate_json(response.content)
+            LOG.info("Whisper transcription used GPU")
+            return [word.model_dump() for word in words.words]
+        except (httpx.HTTPError, ValidationError) as exc:
+            LOG.info("Whisper GPU request failed (%s); using local transcription", type(exc).__name__)
+    return transcribe_local(audio, model_name, offset, prompt, hotwords)
+
+
+def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None):
     # Silero VAD로 말소리 없는 구간을 빼고 전사한다 (침묵에서 문장을 지어내는 것 방지).
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:

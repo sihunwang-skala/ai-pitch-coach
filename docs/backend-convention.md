@@ -1,6 +1,7 @@
-# 백엔드 컨벤션 (v0.1)
+# 백엔드 컨벤션 (v0.2)
 
 > 작성: 임승민 · 2026-11-09 · 대상: 백엔드 코드를 쓰는 사람 모두
+> v0.2 (11/14): 엔티티 생성 이름 규칙, @Builder 예외, 응답 코드별 반환 방식 추가
 > 목적: 중간점검(11/11)까지 둘이 동시에 개발해도 코드 모양이 같고, 서로 파일이 덜 겹치게 하기.
 > 바꾸고 싶은 규칙이 있으면 이 문서를 고치는 PR로 제안해 주세요.
 
@@ -87,7 +88,8 @@ attempt/
 | `calculate~` | 계산 규칙 클래스 | 숫자를 계산 | `calculateDelta(current, previous)` |
 | `decide~` | 계산 규칙 클래스 | 상태·등급을 판정 | `decideSlideStatus(slide)`, `decideBadge(card)` |
 | `is~`, `has~`, `can~` | 어디서나 | `boolean`을 돌려주는 메서드 | `isComparableWith(other)`, `hasProject()` |
-| `from`, `of` | DTO·엔티티의 정적 생성 메서드 | 재료가 하나면 `from`, 여럿이면 `of` | `ReportView.from(attempt)`, `CardView.of(key, value, delta)` |
+| `from`, `of` | DTO 변환 | 재료가 하나면 `from`, 여럿이면 `of` | `ReportView.from(attempt)`, `CardView.of(key, value, delta)` |
+| 만든 경로·시작 상태가 드러나는 이름 | 엔티티의 정적 생성 메서드 | 어떻게 만들어졌는지(경로)나 어떤 상태로 시작하는지 이름에 드러나게. 경로마다 정해진 값(enum 등)은 인자로 받지 않고 안에서 넣음 | `Document.uploaded(...)`, `Attempt.uploaded(...)`, `Attempt.recorded(...)`, `Attempt.imported(...)` |
 
 - 엔티티 → DTO 변환은 **DTO 쪽 `from()`**에 둡니다. 서비스에 변환 코드를 길게 쓰지 않습니다.
 - 컨트롤러 메서드 이름은 부르는 서비스 메서드와 같게 맞춥니다.
@@ -147,6 +149,7 @@ public class Attempt extends BaseTimeEntity {
 | **컨트롤러에서 엔티티를 그대로 반환하지 않음.** 항상 DTO로 바꿔서 | 엔티티를 고치면 API 응답 모양까지 바뀌고, LAZY 연관관계에서 에러가 남 |
 | `createdAt`, `updatedAt`은 `BaseTimeEntity`를 상속 | 모든 테이블에 같은 방식으로 |
 | 측정 못 한 값은 `0`이 아니라 `null` (기본형 `double` 대신 `Double`) | 명세 규칙. 0과 "측정 못 함"은 다른 뜻 |
+| 선택 칸이 많은 폼 입력 엔티티(Proposal)만 `private` 생성자에 `@Builder` 허용 | 칸이 많고 대부분 선택이라 정적 메서드 인자가 너무 길어짐 |
 
 ## 4. API 규칙
 
@@ -158,6 +161,7 @@ public class Attempt extends BaseTimeEntity {
 - 성공: DTO를 그대로 보냅니다. 감싸지 않습니다 (`200` 조회, `201` 생성).
 - JSON 칸 이름은 `camelCase`, 날짜는 `"2026-11-09T11:45:00"` 형식(자바 `LocalDateTime` 기본값)입니다.
 - 값이 없으면 칸을 빼지 않고 `null`로 보냅니다. 프론트가 "칸이 없음"과 "값이 없음"을 구분하지 않아도 되게.
+- `200`은 컨트롤러에서 DTO를 바로 반환하고, `201`·`204`처럼 상태 코드를 바꿀 때만 `ResponseEntity`를 씁니다.
 
 **실패: 모든 에러는 같은 모양**
 
@@ -193,6 +197,8 @@ public enum ErrorCode {
 - 서비스 클래스에 `@Transactional(readOnly = true)`, 저장·수정하는 메서드에만 `@Transactional`을 다시 붙입니다.
 - **엔진 호출은 트랜잭션 밖에서 먼저** 합니다. 엔진이 느리면 그동안 DB 연결을 붙잡고 있게 되기 때문입니다. (가져오기: 엔진에서 받기 → 검사 → 저장(트랜잭션))
 - 계산 규칙(슬라이드 상태, 배지, 우선순위 Top 3)은 서비스 안에 길게 쓰지 말고 **계산만 하는 클래스**로 뺍니다 (예: `attempt/ReportAssembler`, `attempt/PriorityRule`). 테스트하기 쉽고 서로 덜 겹칩니다.
+- **직전 회차**(비교 대상)는 같은 제안에서 `DONE`이고 `rubricVersion`이 같은 회차 중 바로 앞 회차입니다. 없으면 비교하지 않습니다(평가 기준이 바뀐 뒤 첫 회차 등). `attempt/PreviousAttemptFinder`, 단위 테스트 대상.
+- 엔티티의 상태 변경 메서드는 **허용되는 현재 상태를 먼저 검사**하고, 아니면 `BusinessException`(예: `ATTEMPT_INVALID_STATUS`, 409)을 던집니다. 엔진 콜백이 중복·지연돼도 끝난 상태가 뒤집히지 않게.
 
 ## 6. 엔진 호출
 

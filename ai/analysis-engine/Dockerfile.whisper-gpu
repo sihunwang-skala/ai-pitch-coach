@@ -1,0 +1,25 @@
+FROM nvidia/cuda:12.3.2-cudnn9-runtime-ubuntu22.04
+
+COPY --from=ghcr.io/astral-sh/uv:0.11.30 /uv /usr/local/bin/uv
+
+ENV UV_PYTHON_INSTALL_DIR=/opt/python \
+    PYTHONUNBUFFERED=1 \
+    STT_DEVICE=cuda \
+    STT_COMPUTE=float16
+
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libgomp1 libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt ./
+RUN uv venv --python 3.12 /opt/venv \
+    && uv pip install --no-cache --python /opt/venv/bin/python -r requirements.txt \
+    && useradd --create-home --uid 10001 appuser
+
+COPY analysis ./analysis
+COPY whisper_server.py ./
+
+USER 10001
+EXPOSE 8000
+CMD ["/opt/venv/bin/python", "-m", "uvicorn", "whisper_server:app", "--host", "0.0.0.0", "--port", "8000"]
