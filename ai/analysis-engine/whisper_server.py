@@ -36,7 +36,7 @@ def ready():
 
 @app.post("/transcribe", response_model=Transcription)
 def transcribe(audio: UploadFile, model_name: str = Form(), offset: float = Form(),
-               prompt: str = Form(""), hotwords: str = Form("")):
+               prompt: str = Form(""), hotwords: str = Form(""), no_prompt: str = Form("")):
     if model_name != STT_MODEL:
         raise HTTPException(422, "Model is unavailable on this service")
     if not GPU_SLOT.acquire(blocking=False):
@@ -48,6 +48,8 @@ def transcribe(audio: UploadFile, model_name: str = Form(), offset: float = Form
         if not content or len(content) % 4:
             raise HTTPException(422, "Expected mono 16 kHz float32 samples")
         samples = np.frombuffer(content, dtype="<f4")
-        return {"words": transcribe_local(samples, model_name, offset, prompt or None, hotwords or None)}
+        # no_prompt="1": 힌트 없이(엔진의 prompt=False, 짧은 빈틈용). 없으면 예전과 같이 빈 prompt = 군말 문장 힌트
+        return {"words": transcribe_local(samples, model_name, offset, False if no_prompt == "1" else (prompt or None),
+                                          hotwords or None)}
     finally:
         GPU_SLOT.release()

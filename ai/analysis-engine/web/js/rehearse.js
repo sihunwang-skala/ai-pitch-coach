@@ -1,6 +1,6 @@
 import { MotionDetector } from "./detect.js";
 import { LiveAudio, AlertEngine } from "./live.js";
-import { GESTURES, STATUS, parseScript, evaluateLive, SpeechChunks, mergeLiveWords } from "./gestures.js";
+import { GESTURES, STATUS, parseScript, evaluateLive, SpeechChunks, spliceLiveWords } from "./gestures.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -150,7 +150,7 @@ function renderTags(results) {
 // 실시간 자막: 음성 구간을 하나씩 서버로 보내 전사한다 (대기 6개를 넘으면 그 구간은 건너뜀)
 class LiveCaptions {
   constructor(onWords, onState) {
-    Object.assign(this, { onWords, onState, words: [], queue: [], busy: false, failed: 0, skipped: 0 });
+    Object.assign(this, { onWords, onState, words: [], queue: [], busy: false, failed: 0, skipped: 0, lastEnd: null });
   }
   add(chunk) {
     if (this.queue.length >= 6) { this.skipped++; return; }
@@ -164,10 +164,11 @@ class LiveCaptions {
       const c = this.queue.shift();
       this.onState(`전사 중 (대기 ${this.queue.length}개)`);
       try {
-        const r = await fetch(`/api/live/transcribe?offset=${c.start.toFixed(3)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.pcm });
+        const r = await fetch(`/api/live/transcribe?offset=${c.start.toFixed(3)}&live_id=${this.liveId || ""}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.pcm });
         if (!r.ok) throw Error((await r.json()).detail);
         const { words, ms } = await r.json();
-        this.words = mergeLiveWords(this.words, words);
+        this.words = spliceLiveWords(this.words, words, c.start, c.end, this.lastEnd);  // 서버 세션과 같은 규칙
+        this.lastEnd = Math.max(this.lastEnd ?? 0, c.end);
         this.onWords(this.words);
         this.onState(`마지막 구간 ${(ms / 1000).toFixed(1)}초 걸림`);
       } catch (e) { this.failed++; this.onState(`전사 실패 ${this.failed}건: ${e.message}`); }
@@ -243,6 +244,8 @@ async function start() {
   $("capsCard").hidden = !$("optCaps").checked;
   let worklet, chunker;
   if ($("optCaps").checked) {
+    // 받아 적은 단어를 서버 세션에 쌓아 두면 최종 분석이 다시 쓴다(2단계 A, 결정기록 23). 실패해도 자막은 그대로 돈다
+    try { caps.liveId = (await (await fetch("/api/live/sessions", { method: "POST" })).json()).live_id; } catch { caps.liveId = null; }
     await ctx.audioWorklet.addModule("js/audio-capture.js");
     worklet = new AudioWorkletNode(ctx, "cue-capture");
     chunker = new SpeechChunks({ rate: ctx.sampleRate, onChunk: (c) => caps.add(c) });
@@ -442,7 +445,7 @@ async function upload(blob, frames, alerts, ext, caps, extra = {}) {
   fd.append("timeline", JSON.stringify({
     fps: 10, frames, alerts, script: $("script").value,
     context: [...document.querySelectorAll(".ctx:checked")].map((c) => c.value),
-    live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped },
+    live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped, live_id: caps.liveId || null },
     vision: `MediaPipe ${(extra.vision_models || detector.models).join(", ")} (브라우저 Worker${extra.detect_mode === "separate" ? ", 모델별로 따로" : ""})`,
     project_id: project?.id || null, exclude_restarts: $("optRestart").checked,
     consent: { at: new Date().toISOString(), retention_days: info.retention_days }, ...extra,

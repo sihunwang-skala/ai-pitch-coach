@@ -192,17 +192,33 @@ export function resamplePCM16(samples, rate) {
   return out;
 }
 
-// 소리 크기로만 자르는 보수적인 구간 나누기. 0.7초 쉬면 닫고, 10초마다 0.5초 겹쳐 자른다. 서버 VAD가 한 번 더 거른다.
+// 소리 크기로 자르는 구간 나누기. 서버 VAD가 한 번 더 거른다.
+// 11/12 기준 측정(구현기록 54): 0.7초 쉬면 닫던 예전 방식은 조각이 2~3초라 Whisper 호출 비용(조각당 약 4.5초)이 쌓여 녹화를 못 따라갔다.
+// → 쉬어도 minSec(15초) 전에는 닫지 않고, maxSec(30초)마다 0.5초 겹쳐 자른다.
+// 말소리 기준: 고정 0.012는 목소리가 작으면 거의 못 넘는다 → adaptive면 최근 10초 소리 크기의 20% 지점(소음 바닥) × 3, 0.002~0.012 (구현기록 55)
 export class SpeechChunks {
-  constructor({ rate, threshold = 0.012, onChunk }) {
-    Object.assign(this, { rate, threshold, onChunk });
+  // overlap: 말 멈춤에서 끊을 때 앞 조각 끝 overlap초를 다음 조각 앞에 다시 붙인다. 겹친 곳은 뒤 조각 단어를 쓴다(spliceLiveWords).
+  // 뒤 조각이 멈춤 뒤 말까지 보고 받아 적어 문장 끝 여부와 첫머리 군말이 더 맞다 (구현기록 56)
+  constructor({ rate, threshold = 0.012, minSec = 15, maxSec = 30, adaptive = true, overlap = 2.5, onChunk }) {
+    Object.assign(this, { rate, threshold, minSec, maxSec, adaptive, overlap, onChunk });
     this.pre = []; this.parts = []; this.active = false; this.lastVoice = 0; this.voiced = 0; this.lastEnd = 0; this.preSeconds = 0.25;
+    this.hist = [];
   }
   push(samples, start) {
     const end = start + samples.length / this.rate;
     let power = 0;
     for (const x of samples) power += x * x;
-    const voice = Math.sqrt(power / samples.length) >= this.threshold;
+    const rms = Math.sqrt(power / samples.length);
+    if (this.adaptive) {
+      this.hist.push(rms);
+      if (this.hist.length > Math.round((10 * this.rate) / samples.length)) this.hist.shift();
+      const sorted = [...this.hist].sort((a, b) => a - b);
+      const floor = sorted[Math.floor(0.2 * (sorted.length - 1))];
+      // 처음 3초는 소음 바닥을 알 수 없어 가장 낮은 기준(0.002)으로 — 바로 말을 시작해도 앞부분이 빠지지 않게(침묵이 섞여도 서버 VAD가 거름)
+      const warm = this.hist.length * samples.length < 3 * this.rate;
+      this.threshold = warm ? 0.002 : Math.min(0.012, Math.max(0.002, floor * 3));
+    }
+    const voice = rms >= this.threshold;
     if (this.lastEnd && start - this.lastEnd > 0.3) { this.flush(); this.pre = []; }
     this.lastEnd = end;
     const block = { samples, start, end };
@@ -213,8 +229,15 @@ export class SpeechChunks {
       this.parts = this.pre; this.pre = []; this.active = true; this.voiced = 0; this.preSeconds = 0.25;
     } else this.parts.push(block);
     if (voice) { this.lastVoice = end; this.voiced += samples.length / this.rate; }
-    if (end - this.lastVoice >= 0.7) this.flush();
-    else if (end - this.parts[0].start >= 10) { const overlap = this.parts.filter((p) => p.end >= end - 0.5); this.flush(); this.pre = overlap; this.preSeconds = 0.5; }
+    if (end - this.lastVoice >= 0.7 && end - this.parts[0].start >= this.minSec) {
+      const tail = this.overlap ? this.parts.filter((p) => p.end >= end - this.overlap) : [];
+      this.flush();
+      // 멈춤이 3초 더 이어져도 앞 조각 끝이 남게(긴 멈춤 앞 단어를 다음 조각이 문맥과 함께 다시 받아 적도록)
+      if (tail.length) { this.pre = tail; this.preSeconds = this.overlap + 3; }
+    } else if (end - this.parts[0].start >= this.maxSec) {
+      const keep = Math.max(0.5, this.overlap), tail = this.parts.filter((p) => p.end >= end - keep);
+      this.flush(); this.pre = tail; this.preSeconds = keep;
+    }
   }
   flush() {
     if (this.active && this.voiced >= 0.15 && this.parts.length) {
@@ -230,10 +253,19 @@ export class SpeechChunks {
   }
 }
 
-// 겹쳐 자른 구간에서 같은 단어가 두 번 들어오지 않게 거른다
-export function mergeLiveWords(existing, incoming) {
-  const added = incoming.filter((w) => !existing.some((p) => norm(p.word) === norm(w.word) && Math.min(p.end, w.end) - Math.max(p.start, w.start) > 0 && Math.abs((p.start + p.end - w.start - w.end) / 2) < 0.35));
-  return [...existing, ...added].sort((a, b) => a.start - b.start);
+// 조각 단어 이어 붙이기 (analysis/audio.py splice_words와 같은 규칙, 구현기록 56).
+// 앞 조각과 겹치면, 두 조각이 같은 때를 받아 적은 곳은 뒤 조각 단어를 쓰고 뒤 조각이 비워 둔 곳은 앞 조각 단어를 둔다.
+// 새 조각 맨 앞 0.5초(겹친 길이가 1초보다 짧으면 그 절반)는 쓰지 않는다. 겹치지 않으면 낱말·시각이 같은 것만 걸러 합친다
+const mid = (w) => (w.start + w.end) / 2;
+export function spliceLiveWords(existing, incoming, start, end, prevEnd) {
+  if (prevEnd == null || start >= prevEnd) {
+    const added = incoming.filter((w) => !existing.some((p) => norm(p.word) === norm(w.word) && Math.min(p.end, w.end) - Math.max(p.start, w.start) > 0 && Math.abs(mid(p) - mid(w)) < 0.35));
+    return [...existing, ...added].sort((a, b) => a.start - b.start);
+  }
+  const cut = start + Math.min(0.5, (prevEnd - start) / 2);
+  const fresh = incoming.filter((w) => mid(w) >= cut);
+  const kept = existing.filter((p) => !fresh.some((w) => Math.min(p.end, w.end) - Math.max(p.start, w.start) > 0));
+  return [...kept, ...fresh].sort((a, b) => a.start - b.start);
 }
 
 // ── SRT 자막 ────────────────────────────────────────
