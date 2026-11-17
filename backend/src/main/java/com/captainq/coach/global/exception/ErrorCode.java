@@ -15,6 +15,11 @@ public enum ErrorCode {
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_INVALID_STATUS(HttpStatus.CONFLICT, "지금 상태에서는 할 수 없는 작업이에요"),
+    ATTEMPT_ALREADY_IMPORTED(HttpStatus.CONFLICT, "이미 가져온 리포트예요"),
+    REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
+    REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
+    UNSUPPORTED_SCHEMA(HttpStatus.UNPROCESSABLE_ENTITY, "지원하지 않는 리포트 형식이에요"),
+    ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요");
