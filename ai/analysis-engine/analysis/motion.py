@@ -117,6 +117,7 @@ def analyze_motion(frames, rules, duration):
       - wrist_visibility 0.5(손목이 보인다고 볼 정도): [처음 정한 값] 근거 기록 없음
       - gesture_speed 0.6(어깨너비/초, 이보다 빠르면 손짓 중): [처음 정한 값] 근거 기록 없음
       - gesture_min_gap_sec 0.6초(이만큼 쉬었다 움직이면 새 손짓 한 번): [처음 정한 값] 근거 기록 없음
+      - gesture_min_raise(손목이 어깨 아래 1.2 어깨너비보다 이만큼 위일 때만 손짓): [정답 초안] 구현기록 64. 1.2는 근거 기록 없음(설계값, 앉은 자세의 명치~배꼽 높이)
       - face_touch_dist 0.35(손목-코 거리, 어깨너비 배수): [처음 정한 값] 근거 기록 없음
       - smile_threshold 0.3(입꼬리 수치): [처음 정한 값] 근거 기록 없음
       - 코드 속 숫자: 얼굴이 50% 미만이면 경고, 상반신 프레임 20개 미만이면 자세·손짓 측정 불가,
@@ -163,16 +164,29 @@ def analyze_motion(frames, rules, duration):
         m["posture_sway"] = float(np.mean(sways) / sw)
 
         # ── 2-2) 손짓 중인 시간: 손목 속도(어깨너비/초)를 0.5초 평균 내서, 기준을 넘는 프레임을 '손짓 중'으로 본다
+        # 손 높이 문턱(gesture_min_raise, 구현기록 64): 손목이 "손짓하는 높이"에 있을 때의 움직임만 속도로 센다.
+        #   왜: 정답 초안(영상 9개)에서 손을 무릎에 둔 영상 1·5가 손짓 10·8회, 몸을 크게 흔든·팔짱 낀 영상 9가 손짓 26회로 셌다.
+        #       무릎·책상 위 손도 몸이 흔들리면 손목 점이 움직여 속도 기준(0.6)을 넘는다(실영상테스트 7절 "손 숨기기 ❌"와 같은 원인).
+        #   높이 = (어깨 중심 y + 1.2 × 어깨너비 − 손목 y) / 어깨너비. 화면 y는 아래로 커지므로 양수 = 어깨 아래 1.2 어깨너비(대략 명치~배꼽)보다 위.
+        #   초안 기준 중앙값: 손짓 중 0.70, 손짓 아님 0.00. 로봇 인식의 "작업 공간(관심 영역) 거르기"와 같은 방법(결정기록 26)
         vis_thr = r["wrist_visibility"]
+        min_raise = r.get("gesture_min_raise")  # 없으면(옛 기준표) 높이를 보지 않는다 = 기준표 0.6과 같은 결과
         active = [False] * len(pose)
         visible = 0  # 손목이 보인 프레임 수(양손 합) — 손이 화면 밖이면 경고하려고 센다
+
+        def raised(f, side):
+            """이 프레임에서 손목이 손짓 높이에 있나 (min_raise가 없으면 항상 참)."""
+            if min_raise is None:
+                return True
+            return ((f["ls"][1] + f["rs"][1]) / 2 + 1.2 * sw - f[side][1]) / sw > min_raise
+
         for side in ("lw", "rw"):
             speeds = [0.0] * len(pose)
             for i in range(1, len(pose)):
                 f, prev = pose[i], pose[i - 1]
                 ok = f.get(side + "Vis", 0) >= vis_thr and prev.get(side + "Vis", 0) >= vis_thr
                 visible += f.get(side + "Vis", 0) >= vis_thr
-                if ok and f["t"] > prev["t"]:
+                if ok and f["t"] > prev["t"] and raised(f, side):  # 낮은 손(무릎·책상)의 움직임은 0으로 둔다
                     speeds[i] = _dist(f[side], prev[side]) / sw / (f["t"] - prev["t"])
             for i in range(len(pose)):
                 if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"]:  # 앞뒤 2프레임씩 = 0.5초 평균
@@ -191,8 +205,14 @@ def analyze_motion(frames, rules, duration):
                     gestures.append({"t": f["t"], "size": round(size, 2)})
             if active[i]:
                 last_on = f["t"]
-        m["gesture_size"] = float(np.mean([g["size"] for g in gestures])) if gestures else None
-        if visible < 0.15 * 2 * len(pose):
+        # 손짓이 하나도 없을 때: 손이 화면에 보였으면 "손짓 안 함" = 크기 0, 손이 거의 안 보였으면 측정 불가(None).
+        # 왜(구현기록 64): 예전엔 손짓이 없으면 늘 None이라 그 부분이 점수에서 빠졌다. 손 높이 문턱으로 무릎 위 손의 가짜 손짓이
+        #   사라지자(영상 1·5) 크기가 None이 되어 손을 전혀 안 쓴 발표의 톤앤매너가 3.8 → 4.1로 오히려 올랐다
+        hands_seen = visible >= 0.15 * 2 * len(pose)
+        #   옛 기준표(gesture_min_raise 없음)로 다시 채점할 때는 옛 결과와 같게 None을 유지한다
+        m["gesture_size"] = (float(np.mean([g["size"] for g in gestures])) if gestures
+                             else (0.0 if hands_seen and min_raise is not None else None))
+        if not hands_seen:
             warnings.append("손이 화면에 거의 안 보임: 제스처는 '손이 안 보임'으로 해석")
 
         # ── 2-4) 얼굴 만지기: 손목이 코 가까이(face_touch_dist) 0.5초 이상 머문 구간

@@ -486,6 +486,7 @@
     "wrist_visibility": 0.5,
     "gesture_speed": 0.6,
     "gesture_min_gap_sec": 0.6,
+    "gesture_min_raise": 0.2,
     "face_touch_dist": 0.35,
     "smile_threshold": 0.3,
     "gaze_baseline": true,

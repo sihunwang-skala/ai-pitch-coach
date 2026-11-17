@@ -70,7 +70,11 @@
          "file": {
           "type": "string",
           "format": "binary",
-          "description": "영상 파일 (mp4, mov, webm)"
+          "description": "영상 파일 (mp4, mov, webm). file과 video_url 중 하나"
+         },
+         "video_url": {
+          "type": "string",
+          "description": "백엔드가 발급한 S3 presigned GET(https, 팀 버킷 MEDIA_BUCKET의 MEDIA_PREFIX 아래만). 있으면 분석 순서가 됐을 때 임시 디스크(MEDIA_TMP_DIR)에 받아 분석하고, 성공·실패와 관계없이 지운다. 주소가 만료됐거나 403이면 실패 리포트 error.code = MediaUrlExpired → 객체 키로 다시 발급해 새로 요청"
          },
          "title": {
           "type": "string",
@@ -85,10 +89,7 @@
           "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"
          }
         },
-        "type": "object",
-        "required": [
-         "file"
-        ]
+        "type": "object"
        }
       }
      },
@@ -2367,7 +2368,7 @@
      "created": {
       "type": "string",
       "title": "Created",
-      "description": "접수 시각 (ISO)"
+      "description": "접수 시각 (ISO, 한국 시간 +09:00. 예: 2026-11-09T14:07:12+09:00)"
      },
      "duration": {
       "anyOf": [
