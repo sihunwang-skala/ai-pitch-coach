@@ -1,0 +1,110 @@
+package com.captainq.coach.attempt;
+
+import com.captainq.coach.attempt.dto.ReportView;
+import com.captainq.coach.attempt.dto.ReportView.Card;
+import com.captainq.coach.attempt.dto.ReportView.Item;
+import com.captainq.coach.proposal.Proposal;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.LocalDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+class ReportAssemblerTest {
+
+    private static final String REPORT = """
+            {
+              "schemaVersion": "1.1", "status": "DONE", "total": 4.1, "rubric_version": "0.6",
+              "metrics": {
+                "spm": {"value": 313.4, "label": "평균 발화 속도", "text": "313음절/분"},
+                "gaze_front_ratio": {"value": 0.68, "label": "정면 시선", "text": "68%"},
+                "hesitation_per_min": {"value": 1.4, "label": "긴 멈춤", "text": "1.4회/분"},
+                "filler_count": 14
+              },
+              "items": {
+                "speech_rate": {"label": "발화 속도", "score": 4.7,
+                  "evidence": ["평균 발화 속도 313음절/분 (기준 270~350) → 5.0점"],
+                  "focus": {"metric": "spm", "label": "말 속도", "value_text": "313음절/분", "target": "270~350", "score": 5.0}},
+                "structure": {"label": "구성·메시지", "score": null, "in_total": false, "evidence": []}
+              },
+              "findings": [
+                {"item": "confidence", "type": "improve", "code": "GAZE_AWAY", "start": 20.0, "end": 30.0, "text": "아래쪽을 8초 봤어요", "slide": 2, "tip": "청중 쪽을 봐 주세요"},
+                {"item": "speech_rate", "type": "improve", "code": "FAST_SPEECH", "start": 10.0, "end": 20.0, "text": "말이 빨라요"},
+                {"item": "speech_rate", "type": "improve", "start": 40.0, "end": 50.0, "text": "말이 빨라요"},
+                {"item": "speech_rate", "type": "good", "start": 60.0, "end": 70.0, "text": "속도가 고르게 유지됐어요"}
+              ],
+              "messages": {"checks": [{"pass": true}, {"pass": false}, {"pass": false}]}
+            }
+            """;
+
+    private final ReportAssembler assembler = new ReportAssembler(JsonMapper.builder().build());
+
+    @Test
+    void 헤더는_회차에_저장해_둔_값으로_채움() {
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+
+        assertThat(view.header().attemptNo()).isEqualTo(3);
+        assertThat(view.header().proposalTitle()).isEqualTo("신사업 제안");
+        assertThat(view.header().totalScore()).isEqualTo(4.1);
+        assertThat(view.header().durationSec()).isEqualTo(303.5);
+        assertThat(view.header().rehearsedAt()).isEqualTo(LocalDateTime.of(2026, 11, 9, 14, 7));
+    }
+
+    @Test
+    void 구간별_피드백은_시작_시각_순이고_없는_칸은_null() {
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+
+        assertThat(view.alerts()).extracting("code", "startSec", "slide", "tip")
+                .containsExactly(
+                        tuple("FAST_SPEECH", 10.0, null, null),
+                        tuple("GAZE_AWAY", 20.0, 2, "청중 쪽을 봐 주세요"),
+                        tuple(null, 40.0, null, null),
+                        tuple(null, 60.0, null, null));
+    }
+
+    @Test
+    void 지표_카드는_정해진_순서로_5개() {
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+
+        assertThat(view.cards()).extracting(Card::key, Card::valueText, Card::value)
+                .containsExactly(
+                        tuple("speechRate", "313음절/분", 313.4),
+                        tuple("gaze", "68%", 0.68),
+                        tuple("midPause", "1.4회/분", 1.4),
+                        tuple("filler", "14회", 14.0),
+                        tuple("missing", "2곳", 2.0));
+    }
+
+    @Test
+    void 항목_점수에_고칠_구간_수와_가장_고칠_지표가_붙음() {
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+
+        assertThat(view.items()).extracting(Item::key, Item::label, Item::score, Item::inTotal, Item::improveCount)
+                .containsExactly(
+                        tuple("speech_rate", "발화 속도", 4.7, true, 2),     // good은 세지 않음
+                        tuple("structure", "구성·메시지", null, false, 0));  // 측정 못 한 점수는 null, 총점 제외
+        assertThat(view.items().get(0).focus().valueText()).isEqualTo("313음절/분");
+        assertThat(view.items().get(1).focus()).isNull();
+        assertThat(view.items().get(0).evidence()).hasSize(1);
+    }
+
+    @Test
+    void 지표가_없는_옛_리포트는_값이_null이고_군말은_사건_개수로_셈() {
+        ReportView view = assembler.assemble(attempt("""
+                {"total": 3.8, "events": {"fillers": [{"t": 1.0}, {"t": 2.0}]}}
+                """), "신사업 제안");
+
+        assertThat(view.cards()).extracting(Card::key, Card::valueText)
+                .contains(tuple("speechRate", null), tuple("filler", "2회"), tuple("missing", null));
+        assertThat(view.items()).isEmpty();
+        assertThat(view.alerts()).isEmpty();
+    }
+
+    private Attempt attempt(String reportJson) {
+        Proposal proposal = Proposal.builder().title("신사업 제안").build();
+        return Attempt.imported(proposal, 3, "engine-1", "0.6", 4.1, 303.5,
+                LocalDateTime.of(2026, 11, 9, 14, 7), reportJson);
+    }
+}

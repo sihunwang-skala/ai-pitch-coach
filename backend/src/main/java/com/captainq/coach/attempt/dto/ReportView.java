@@ -1,0 +1,61 @@
+package com.captainq.coach.attempt.dto;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 발표 리포트 화면을 통째로 채우는 응답 (GET /api/proposals/{proposalId}/attempts/{attemptId}/report). 노션 명세 4절.
+ * 1차 범위: 헤더, 지표 카드, 항목 점수, 구간별 피드백.
+ * 2차에 추가: 카드 배지, 슬라이드 타임라인, 개선 우선순위, 내용 누락 목록, 영상.
+ */
+public record ReportView(
+        Header header,
+        List<Card> cards,   // 지표 카드 5개, 순서 고정 (말 속도, 시선, 긴 멈춤, 군말, 내용 누락)
+        List<Item> items,   // 항목 점수 (발화 속도, 전달력, 시선·안정감, 톤앤매너 …), 엔진 순서 그대로
+        List<Alert> alerts  // 구간별 피드백, 시간순. 없으면 빈 리스트
+) {
+
+    public record Header(
+            Long attemptId,
+            int attemptNo,
+            String proposalTitle,
+            LocalDateTime rehearsedAt,  // 실제로 연습한 시각 (한국 시간)
+            Double durationSec,         // 영상 길이(초)
+            Double totalScore,          // 5점 만점
+            String rubricVersion
+    ) {}
+
+    // 지표 카드 하나. 측정 못 한 값은 value·valueText가 null (0이 아님)
+    public record Card(
+            String key,         // speechRate / gaze / midPause / filler / missing
+            String label,
+            String valueText,   // 단위까지 붙인 글자 (예 "313음절/분")
+            Double value,
+            Double delta,       // 직전 회차와의 차이. 2차에서 채움 (지금은 항상 null)
+            String deltaText
+    ) {}
+
+    public record Item(
+            String key,             // 엔진 항목 이름 그대로 (예 "speech_rate")
+            String label,           // 예 "발화 속도"
+            Double score,           // 5점 만점. 측정 못 했으면 null
+            boolean inTotal,        // 총점에 들어가는 항목인지 (false면 "시험 중: 총점 제외")
+            List<String> evidence,  // 점수 근거 문장
+            int improveCount,       // 이 항목의 고칠 구간 수 (alerts 중 type이 improve인 것)
+            Focus focus             // 이 항목에서 가장 고칠 지표. 없으면 null
+    ) {}
+
+    public record Focus(String metric, String label, String valueText, String target, Double score) {}
+
+    // 구간별 피드백 하나
+    public record Alert(
+            String code,        // 예 "FAST_SPEECH". 옛 리포트엔 없음(null) → 프론트는 기본 아이콘
+            String type,        // improve(고칠 점) / good(잘한 점) / hold(판단 보류)
+            String item,        // 어느 항목의 피드백인지 (Item.key와 같은 값)
+            Integer slide,      // 슬라이드 번호. 모르면 null
+            Double startSec,
+            Double endSec,
+            String text,
+            String tip          // 없으면 null
+    ) {}
+}

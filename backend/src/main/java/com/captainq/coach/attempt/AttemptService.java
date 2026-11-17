@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.ReportView;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -16,6 +17,20 @@ public class AttemptService {
 
     private final AttemptRepository attemptRepository;
     private final ProposalRepository proposalRepository;
+    private final ReportAssembler reportAssembler;
+
+    // 발표 리포트 화면. 엔진을 부르지 않고 가져올 때 저장해 둔 report.json으로 만든다
+    public ReportView getReport(Long proposalId, Long attemptId) {
+        // 주소의 제안과 회차가 서로 맞아야 함 — 다른 제안의 회차 id를 넣어도 보이지 않게 (없는 것과 같이 404)
+        Attempt attempt = attemptRepository.findById(attemptId)
+                .filter(found -> found.getProposal().getId().equals(proposalId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
+        if (attempt.getStatus() != AttemptStatus.DONE) { // 업로드 중·분석 중·실패한 회차는 리포트가 없음
+            throw new BusinessException(ErrorCode.REPORT_NOT_READY);
+        }
+        // 제안 제목은 LAZY라 여기(트랜잭션 안)에서 꺼내 넘김
+        return reportAssembler.assemble(attempt, attempt.getProposal().getTitle());
+    }
 
     // 엔진에서 받아 검사까지 끝난 리포트를 새 회차로 저장 (AttemptImportService가 엔진 호출 뒤에 부름)
     // 엔진 호출은 이미 끝났으니, 이 트랜잭션은 DB 작업만 해서 짧게 끝남
