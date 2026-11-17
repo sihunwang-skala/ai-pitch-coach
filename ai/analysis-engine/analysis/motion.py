@@ -65,6 +65,38 @@ def gaze_baseline(face, r, warnings):
     return round(by, 1), round(bp, 1)
 
 
+def head_drops(frames, r):
+    """고개를 숙였는지(아래를 봄) 상반신 점으로 판정한 프레임 집합(id)을 돌려준다.
+
+    왜: 휴대폰·대본을 내려다볼 때 얼굴 각도(pitch)는 기준에서 9°만 내려가거나(영상 6) 얼굴 감지가 끊겨(영상 2)
+        시선 이탈로 안 잡혔다. 상반신 감지는 그때도 이어지고, 고개를 숙이면 코가 어깨선 쪽으로 내려온다.
+    방법: 높이 = (어깨 중심 y − 코 y) / 그 프레임 어깨너비. 영상 전체 중앙값을 평소 높이로 보고,
+          그보다 head_drop_down 넘게 낮으면 아래를 본 것. 화면 좌표라 카메라 거리와 상관없다.
+    가정: 발표 대부분은 고개를 들고 있다(gaze_baseline과 같은 가정).
+    기준값:
+      - head_drop_down 0.15(어깨너비 단위): [정답 초안] 영상 9개 Claude 초안 기준 정면 오탐 0.56%, 아래 잡음 95.1%
+        (0.10이면 1.16%·96.3%, 0.20이면 0.44%·92.0%). 초안은 사람 확인 전 (구현기록 63, docs/정답초안_1117.md)
+      - head_drop_max_tilt 0.3(어깨 높이 차 / 어깨너비): 몸을 옆으로 기울이면(화면 밖으로 나감) 코가 어깨 중심보다
+        내려와 숙임처럼 보여서, 이보다 기울면 판정하지 않는다(→ 얼굴이 없으면 그대로 "보류"). [정답 초안] 기울기 중앙값
+        아래 봄 0.045 · 화면 밖 1.12, 0.3이면 아래 98.2% 남고 화면 밖 6.4%만 남음
+      - 어깨너비 0.02 미만(옆으로 돌아 어깨가 겹침)·높이 값 50개 미만이면 판정 안 함: 근거 기록 없음(설계값)
+    """
+    thr = r.get("head_drop_down")
+    if thr is None:
+        return set()
+    tilt = r.get("head_drop_max_tilt", 0.3)
+    h = {}
+    for f in frames:
+        if f.get("pose") and f.get("nose") and f.get("ls") and f.get("rs"):
+            w = abs(f["ls"][0] - f["rs"][0])
+            if w >= 0.02 and abs(f["ls"][1] - f["rs"][1]) / w < tilt:
+                h[id(f)] = ((f["ls"][1] + f["rs"][1]) / 2 - f["nose"][1]) / w
+    if len(h) < 50:
+        return set()
+    base = float(np.median(list(h.values())))
+    return {k for k, v in h.items() if v - base < -thr}
+
+
 def analyze_motion(frames, rules, duration):
     """영상 감지 결과(프레임 목록)로 몸·얼굴 지표, 1초 그래프, 사건 목록, 경고를 만든다.
 
@@ -110,7 +142,12 @@ def analyze_motion(frames, rules, duration):
     if base is not None:
         r = {**r, "_base": base}  # 원본 기준표는 건드리지 않고 사본에 기준 방향을 넣는다
     events["gaze_baseline"] = {"yaw": base[0], "pitch": base[1]} if base else None
-    m["gaze_front_ratio"] = (sum(bool(gaze_front(f, r)) for f in face) / len(face)) if face else None
+    # 고개 숙임은 얼굴 각도와 따로 상반신으로 판정한다. 얼굴이 안 잡혀도 숙인 것이 보이면 "관찰함 + 앞을 안 봄"
+    down = head_drops(frames, r)
+    seen = lambda f: bool(f.get("face")) or id(f) in down  # noqa: E731 — 시선을 판정할 수 있는 프레임
+    front = lambda f: bool(gaze_front(f, r)) and id(f) not in down  # noqa: E731
+    looked = [f for f in frames if seen(f)]
+    m["gaze_front_ratio"] = (sum(front(f) for f in looked) / len(looked)) if looked else None
     m["smile_ratio"] = (sum(f["smile"] > r["smile_threshold"] for f in face) / len(face)) if face else None
 
     # ── 2) 상반신: 어깨 둘 다 잡힌 프레임만. 모든 거리는 어깨너비(sw)로 나눠서 카메라 거리와 상관없게 한다
@@ -182,8 +219,8 @@ def analyze_motion(frames, rules, duration):
         i = int(f["t"])
         if 0 <= i < n:
             buckets[i].append(f)
-    series["gaze"] = [round(sum(bool(gaze_front(f, r)) for f in b if f.get("face")) / max(sum(1 for f in b if f.get("face")), 1), 2)
-                      if any(f.get("face") for f in b) else None for b in buckets]
+    series["gaze"] = [round(sum(front(f) for f in b if seen(f)) / max(sum(1 for f in b if seen(f)), 1), 2)
+                      if any(seen(f) for f in b) else None for b in buckets]
     series["smile"] = [round(float(np.mean([f["smile"] for f in b if f.get("face")])), 2)
                        if any(f.get("face") for f in b) else None for b in buckets]
     act = [[] for _ in range(n)]
@@ -209,17 +246,21 @@ def analyze_motion(frames, rules, duration):
             out.append({"start": s0, "end": frames[-1]["t"]})
         return out
 
-    away = runs(lambda f: bool(f.get("face")) and not gaze_front(f, r))
-    # 벗어난 방향: 기준 방향과의 차이(중앙값)가 위아래·좌우 중 큰 쪽. pitch가 기준보다 작으면 아래쪽
+    away = runs(lambda f: seen(f) and not front(f))
+    # 벗어난 방향: 구간의 절반 이상이 고개 숙임이면 아래쪽(구현기록 63 — 숙이면 yaw가 크게 흔들려 "옆쪽"으로 잘못 갔음).
+    # 아니면 기준 방향과의 차이(중앙값)가 위아래·좌우 중 큰 쪽. pitch가 기준보다 작으면 아래쪽
     # (영상 9 대본 보는 구간에서 pitch −20~−27°·코가 화면 아래로 내려감을 확인, 구현기록 35). 좌우 부호는 확인 못 해 "옆쪽"만
     by, bp = r.get("_base", (0.0, 0.0))
     for a in away:
-        seg = [f for f in frames if a["start"] <= f["t"] < a["end"] and f.get("face")]
-        if seg:
+        span = [f for f in frames if a["start"] <= f["t"] < a["end"]]
+        seg = [f for f in span if f.get("face")]
+        if span and sum(id(f) in down for f in span) >= 0.5 * len(span):
+            a["dir"] = "down"
+        elif seg:
             dp = float(np.median([f["pitch"] for f in seg])) - bp
             dy = float(np.median([f["yaw"] for f in seg])) - by
             a["dir"] = ("down" if dp < 0 else "up") if abs(dp) >= abs(dy) else "side"
-    unobserved = runs(lambda f: not f.get("face"))
+    unobserved = runs(lambda f: not seen(f))
     lost = sum(u["end"] - u["start"] for u in unobserved)
     if unobserved and len(face) >= 0.5 * len(frames):  # 얼굴이 절반도 안 보였으면 위 1)에서 이미 경고함
         warnings.append(f"얼굴이 안 보인 구간 {len(unobserved)}곳(합계 {lost:.0f}초)은 시선·표정 판단에서 뺐음 (보류)")
