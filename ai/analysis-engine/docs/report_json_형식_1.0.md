@@ -65,6 +65,7 @@ API에서는 똑같이 받는다.
 | `QUIET_VOICE` | `{start, end, value}` 작게 말한 문장, 평소보다 작은 dB |
 | `TRAILING_DROP` | `{t, value}` 말끝 시각, 감소 dB |
 | `FACE_TOUCH` | `{start, end}` |
+| `events.others_visible` | `[{start, end}]` 다른 사람이 화면에 보인 구간(1초 이상, 새 녹화만 — 브라우저가 people를 보낼 때). 지표는 발표자 것만, warnings에도 한 줄 (1.2, 구현기록 77) |
 | `LONG_SILENCE` | `{start, end}` (문장 사이 침묵, events.long_silences에도 `after` 앞 단어와 함께) |
 | `BODY_SWAY` | `{start, end, value}` (value = 5초 창 흔들림 최댓값, 어깨너비 배수) |
 | `GOOD_GESTURE` | `{t}` 손짓 시각 |

@@ -151,6 +151,7 @@ def analyze_motion(frames, rules, duration):
       그래프 series: gaze, smile, gesture — 1초마다 값 하나(얼굴·몸이 없던 초는 None)
       사건 events: gaze_baseline(보정한 기준 방향), gestures[{t, size}], face_touches[{start, end}], sways[{start, end, value}](몸 흔들린 구간, 기준표 0.8),
                    gaze_away[{start, end}](시선 벗어남), unobserved[{start, end}](얼굴 안 보임 = 판단 보류)
+                   others_visible[{start, end}](다른 사람이 보임, people 칸이 있는 timeline만)
       경고 warnings: 리포트에 그대로 보이는 문장 목록
     기준값(rubric.json motion_rules):
       - wrist_visibility 0.5(손목이 보인다고 볼 정도): [처음 정한 값] 근거 기록 없음
@@ -369,4 +370,11 @@ def analyze_motion(frames, rules, duration):
     if unobserved and len(face) >= 0.5 * len(frames):  # 얼굴이 절반도 안 보였으면 위 1)에서 이미 경고함
         warnings.append(f"얼굴이 안 보인 구간 {len(unobserved)}곳(합계 {lost:.0f}초)은 시선·표정 판단에서 뺐음 (보류)")
     events.update({"gestures": gestures, "face_touches": touches, "gaze_away": away, "unobserved": unobserved})
+    # 다른 사람이 보인 구간(구현기록 77): 브라우저가 몸을 여럿 찾고 발표자만 고른 장면(people ≥ 2)이 1초 이상 이어진 곳.
+    # 지표는 이미 발표자 것만이라 점수는 그대로, 리포트에 알리기만 한다. people 칸이 없는 예전 timeline은 칸을 만들지 않는다
+    if any("people" in f for f in frames):
+        others = runs(lambda f: (f.get("people") or 0) >= 2)
+        events["others_visible"] = others
+        if others:
+            warnings.append(f"다른 사람이 화면에 보인 구간 {len(others)}곳(합계 {sum(o['end'] - o['start'] for o in others):.0f}초): 발표자만 골라 쟀음")
     return m, series, events, warnings

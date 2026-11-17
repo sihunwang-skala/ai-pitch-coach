@@ -91,6 +91,32 @@ function gazeAngles(matrix, g) {
   return [yaw, pitch];
 }
 
+// ── 발표자 고정(구현기록 77, 결정기록 26 ③ 같은 사람 추적): 몸 최대 MAX_PEOPLE명·얼굴 3개·손 4개를 찾은 뒤 발표자 것만 고른다.
+// 왜: 예전엔 몸 1명·얼굴 1개만 찾아(numPoses·numFaces 1) 다른 사람이 화면에 들어오면 MediaPipe가 그 사람을 골라
+//     발표자 대신 그 사람의 시선·손짓을 잴 수 있었다(촬영시험 계획 H1~H7 "다른 사람" 조건)
+// 고르는 법: 직전에 고른 발표자의 어깨 중심에서 가장 가까운 사람(어깨너비 단위). 처음(또는 TRACK_LOST_SEC 넘게 놓친 뒤)에는
+//     가장 큰 사람(어깨너비가 가장 넓음 = 카메라에 가까움) — 녹화는 발표자 혼자 있는 기준 2분으로 시작한다(촬영 규칙)
+//     얼굴은 발표자 코에 가장 가까운 얼굴, 손은 손목이 발표자 손목에 가까운 손(자세를 따로 훑을 때는 hint의 코·손목)
+// f.people = 이 장면에서 찾은 몸 수(2 이상 = 다른 사람이 보임). 고를 사람이 하나뿐이면 예전과 같은 결과
+const MAX_PEOPLE = 3, TRACK_LOST_SEC = 2, HAND_MAX_SW = 1.5; // 설계값(근거 기록 없음): 놓친 뒤 다시 고르기까지 2초, 손목에서 어깨너비 1.5배 안의 손만
+let track = null; // {mid:[x,y], sw, t} 직전 발표자
+const mid2 = (l) => [(l[11].x + l[12].x) / 2, (l[11].y + l[12].y) / 2];
+const swOf = (l) => Math.hypot(l[11].x - l[12].x, l[11].y - l[12].y) || 0.01;
+function choosePerson(lms, t) {
+  if (!lms?.length) return -1;
+  if (lms.length === 1) return 0;
+  if (track && t - track.t <= TRACK_LOST_SEC) {
+    let best = 0, bd = Infinity;
+    lms.forEach((l, i) => { const m = mid2(l), d = Math.hypot(m[0] - track.mid[0], m[1] - track.mid[1]) / track.sw; if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  let best = 0;
+  lms.forEach((l, i) => { if (swOf(l) > swOf(lms[best])) best = i; });
+  return best;
+}
+// 결과 묶음(여러 사람·여러 손)에서 i번째만 남긴 사본
+const pick = (res, i, keys) => Object.fromEntries(keys.map((k) => [k, res?.[k]?.[i] != null ? [res[k][i]] : []]));
+
 function detect(bitmap, t, hint) {
   const ts = Math.max(Math.round(t * 1000) + 1, lastTs + 1);
   lastTs = ts;
@@ -102,8 +128,11 @@ function detect(bitmap, t, hint) {
   // 상반신을 먼저 본다 — 얼굴을 못 찾았을 때 코 위치로 잘라 다시 찾으려고(구현기록 67). 모델끼리는 서로 영향이 없어 순서만 바뀜
   const pr = pose ? pose.detectForVideo(bitmap, ts) : null;
   if (pose) f.pose = false;
-  const pl = pr?.landmarks?.[0];
+  const pi = choosePerson(pr?.landmarks, t);
+  const pl = pi >= 0 ? pr.landmarks[pi] : null;
+  if (pose && pr) f.people = pr.landmarks?.length || 0;
   if (pl) {
+    track = { mid: mid2(pl), sw: swOf(pl), t };
     const p = (i) => [Math.round(pl[i].x * 1e4) / 1e4, Math.round(pl[i].y * 1e4) / 1e4];
     // 화면 밖 좌표는 보이지 않는 것으로 친다
     const vis = (i) => (pl[i].x < 0 || pl[i].x > 1 || pl[i].y < 0 || pl[i].y > 1 ? 0 : pl[i].visibility ?? 0);
@@ -119,6 +148,14 @@ function detect(bitmap, t, hint) {
 
   let fr = face ? face.detectForVideo(bitmap, ts) : null;
   if (face) f.face = false;
+  // 얼굴이 여럿이면 발표자 코(같은 장면 자세 또는 hint)에 가장 가까운 것(얼굴 점 1번 = 코끝)
+  const nose = f.nose || hint?.nose;
+  if (fr?.faceLandmarks?.length > 1) f.faces = fr.faceLandmarks.length; // 얼굴이 2개 이상 보였으면 남긴다(다른 사람 표시)
+  if (fr?.faceLandmarks?.length > 1 && nose) {
+    let best = 0, bd = Infinity;
+    fr.faceLandmarks.forEach((l, i) => { const d = Math.hypot(l[1].x - nose[0], l[1].y - nose[1]); if (d < bd) { bd = d; best = i; } });
+    fr = pick(fr, best, ["faceLandmarks", "faceBlendshapes", "facialTransformationMatrixes"]);
+  }
   // 화면 전체에서 못 찾았으면 코 주변을 잘라 다시(위 설명). 코 위치는 같은 Worker의 상반신 결과(한꺼번에 돌릴 때)나
   // 앞서 돌린 자세 훑기 결과(업로드 영상, rehearse.js가 hint로 넘김)
   let crop = false;
@@ -139,7 +176,19 @@ function detect(bitmap, t, hint) {
   }
 
   if (hand) {
-    const h = hand.recognizeForVideo(bitmap, ts);
+    let h = hand.recognizeForVideo(bitmap, ts);
+    // 발표자 손목(같은 장면 자세 또는 hint)에 가까운 손 2개만, 그리고 손목에서 어깨너비 HAND_MAX_SW배보다 먼 손은 버린다(손 점 0번 = 손목).
+    // 거리로 버리기 전에는 시험 영상(구현기록 77)에서 발표자 손이 안 보인 장면에 다른 사람 손이 2번 남았다
+    const wr = [f.lw || hint?.lw, f.rw || hint?.rw].filter(Boolean);
+    const ls = f.ls || hint?.ls, rs = f.rs || hint?.rs;
+    const sw = ls && rs ? Math.hypot(ls[0] - rs[0], ls[1] - rs[1]) : 0;
+    if ((h.landmarks || []).length && wr.length && sw) {
+      const dist = (l) => Math.min(...wr.map((w) => Math.hypot(l[0].x - w[0], l[0].y - w[1])));
+      const order = h.landmarks.map((l, i) => [dist(l), i]).filter(([d]) => d <= HAND_MAX_SW * sw)
+        .sort((a, b) => a[0] - b[0]).slice(0, 2).map(([, i]) => i);
+      const keys = ["landmarks", "worldLandmarks", "gestures", "handedness", "handednesses"];
+      h = Object.fromEntries(keys.map((k) => [k, h[k] ? order.map((i) => h[k][i]) : undefined]));
+    }
     const hands = (h.landmarks || []).map((landmarks, i) => ({
       landmarks, category: h.gestures[i]?.[0]?.categoryName || "None", score: h.gestures[i]?.[0]?.score || 0,
     }));
@@ -158,7 +207,7 @@ self.onmessage = async ({ data }) => {
       const used = [];
       let d;
       if (want("face")) {
-        [face, d] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+        [face, d] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: MAX_PEOPLE, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true }); // 여럿 찾고 발표자 고르기(구현기록 77)
         used.push(`Face ${d}`);
         // 자른 장면용(IMAGE 모드, 위 설명). 실패해도 감지는 예전처럼 돈다
         try {
@@ -167,11 +216,11 @@ self.onmessage = async ({ data }) => {
         } catch { faceCrop = null; }
       }
       if (want("pose")) {
-        [pose, d] = await make(PoseLandmarker, `pose_landmarker_${data.pose || "lite"}.task`, { numPoses: 1 });
+        [pose, d] = await make(PoseLandmarker, `pose_landmarker_${data.pose || "lite"}.task`, { numPoses: MAX_PEOPLE });
         used.push(`Pose ${data.pose || "lite"} ${d}`);
       }
       if (data.hands && want("hand")) {
-        [hand, d] = await make(GestureRecognizer, "gesture_recognizer.task", { numHands: 2 });
+        [hand, d] = await make(GestureRecognizer, "gesture_recognizer.task", { numHands: MAX_PEOPLE * 2 - 2 }); // 4개 찾고 발표자 손 2개만
         used.push(`Gesture ${d}`);
       }
       self.postMessage({ type: "ready", models: used });
