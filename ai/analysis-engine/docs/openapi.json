@@ -87,6 +87,11 @@
          "attempt_id": {
           "type": "string",
           "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"
+         },
+         "research": {
+          "type": "string",
+          "format": "binary",
+          "description": "연구 모드 원자료 gzip JSON(몸 33점 3D·손 21점·얼굴 계수 52개, 0.1초마다). 엔진 촬영 시험 화면만 보냄(선택, 백엔드는 안 보내도 됨). 세션 폴더에만 두고 리포트에 안 나옴, 영상과 같이 지움 (구현기록 75)"
          }
         },
         "type": "object"
@@ -325,10 +330,30 @@
     }
    }
   },
+  "/api/live/sessions": {
+   "post": {
+    "tags": [
+     "분석"
+    ],
+    "summary": "실시간 받아 적기 세션 열기",
+    "description": "녹화를 시작할 때 부른다. 돌려준 live_id를 /api/live/transcribe에 붙이면 받아 적은 단어가 쌓이고, 분석을 올릴 때 timeline.live_caption.live_id로 넘기면 최종 분석이 그 단어를 다시 쓴다",
+    "operationId": "live_session_api_live_sessions_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/live/transcribe": {
    "post": {
     "summary": "Live Transcribe",
-    "description": "리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~12초)을 받아 단어 시각을 돌려준다.\n음성은 파일로 저장하지 않는다. (방식 출처: Cue의 /api/live/transcriptions)",
+    "description": "리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~34초)을 받아 단어 시각을 돌려준다.\n음성은 파일로 저장하지 않는다. live_id가 있으면 단어와 받아 적은 구간을 세션에 쌓는다. (방식 출처: Cue의 /api/live/transcriptions)",
     "operationId": "live_transcribe_api_live_transcribe_post",
     "parameters": [
      {
@@ -339,6 +364,16 @@
        "type": "number",
        "default": 0.0,
        "title": "Offset"
+      }
+     },
+     {
+      "name": "live_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Live Id"
       }
      }
     ],
@@ -587,7 +622,7 @@
      "리포트"
     ],
     "summary": "영상만 지우기(점수·전사문은 남김)",
-    "description": "영상만 지운다. 점수·전사문·그래프는 남는다.",
+    "description": "영상(과 연구 모드 원자료)만 지운다. 점수·전사문·그래프는 남는다.",
     "operationId": "delete_media_api_reports__sid__media_delete",
     "parameters": [
      {
@@ -1854,7 +1889,7 @@
      "code": {
       "type": "string",
       "title": "Code",
-      "description": "종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, GAZE_AWAY, FACE_TOUCH, FACE_NOT_VISIBLE, GOOD_GESTURE",
+      "description": "종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE",
       "examples": [
        "FAST_SPEECH"
       ]
