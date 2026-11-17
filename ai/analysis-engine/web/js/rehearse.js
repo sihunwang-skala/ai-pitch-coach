@@ -265,10 +265,11 @@ async function start() {
   let lastFrame = null, nShown = 0, nFrames = 0, fpsT = performance.now();
   const vTimer = setInterval(async () => {
     if (video.readyState < 2 || video.paused) return;
-    const f = await detector.detect(video, clock()).catch(() => null);
+    const f = await detector.detect(video, clock(), null, $("optResearch").checked).catch(() => null);
     if (!f) return; // 앞 프레임 처리 중
     lastFrame = f;
-    const { _landmarks, ...plain } = f;
+    const { _landmarks, _raw, ...plain } = f;
+    keepRaw(f, plain.t);
     frames.push(plain);
     nFrames++;
   }, 100);
@@ -343,7 +344,7 @@ async function start() {
 }
 
 function lockInputs() {
-  for (const id of ["mode", "title", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart"]) $(id).disabled = true;
+  for (const id of ["mode", "title", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart", "optResearch"]) $(id).disabled = true;  // 연구 모드도 녹화 중에 못 바꿈(원자료가 중간부터만 남지 않게)
   document.querySelectorAll(".ctx").forEach((c) => (c.disabled = true));
 }
 
@@ -411,9 +412,10 @@ async function analyzeFile() {
       const t = Math.round(i * 10) / 100;
       if (!(await seekTo(video, t))) continue;
       const prev = byT.get(t);
-      const f = await det.detect(video, t, (only === "face" || only === "hand") && prev ? { pose: prev.pose, nose: prev.nose, ls: prev.ls, rs: prev.rs, lw: prev.lw, rw: prev.rw } : null);
+      const f = await det.detect(video, t, (only === "face" || only === "hand") && prev ? { pose: prev.pose, nose: prev.nose, ls: prev.ls, rs: prev.rs, lw: prev.lw, rw: prev.rw } : null, $("optResearch").checked);
       if (!f) continue;
-      const { _landmarks, ...plain } = f;
+      const { _landmarks, _raw, ...plain } = f;
+      keepRaw(f, t);
       byT.set(t, { ...(byT.get(t) || {}), ...plain });
       if (i % 10 === 0) {
         draw(f, true);
@@ -439,6 +441,26 @@ async function analyzeFile() {
 
 let stop = () => {};
 
+// ── 연구 모드 원자료(구현기록 75): 장면마다 받은 _raw를 시각(t)으로 모아 두었다가 업로드 때 gzip JSON 파일 하나로 보낸다
+const research = new Map();  // t → raw (모델을 따로 훑으면 같은 t에 합친다)
+const keepRaw = (f, t) => {
+  if (!f?._raw) return;
+  const { face_bs_names, ...r } = f._raw;
+  if (face_bs_names) research.names = face_bs_names;
+  research.set(t, { ...(research.get(t) || {}), ...r });
+};
+async function researchBlob(models) {
+  if (!research.size) return null;
+  const body = JSON.stringify({
+    schema: "research-1", fps: 10, created: new Date().toISOString(), models,
+    face_bs_names: research.names || null,
+    note: "pose/pose_world: 몸 33점 [x,y,z,보임]/[x,y,z m], hands: [{side, pts 21×[x,y,z], world 21×[x,y,z m], gesture}], face_bs: 표정 계수(face_bs_names 순서), face_mat: 머리 방향 4×4(열 우선)",
+    frames: [...research.entries()].sort((a, b) => a[0] - b[0]).map(([t, r]) => ({ t, ...r })),
+  });
+  const gz = new Blob([body]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Blob([await new Response(gz).arrayBuffer()], { type: "application/gzip" });
+}
+
 async function upload(blob, frames, alerts, ext, caps, extra = {}) {
   const p = $("progress");
   p.hidden = false;
@@ -451,9 +473,11 @@ async function upload(blob, frames, alerts, ext, caps, extra = {}) {
     live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped, live_id: caps.liveId || null },
     vision: `MediaPipe ${(extra.vision_models || detector.models).join(", ")} (브라우저 Worker${extra.detect_mode === "separate" ? ", 모델별로 따로" : ""})`,
     project_id: project?.id || null, exclude_restarts: $("optRestart").checked,
-    consent: { at: new Date().toISOString(), retention_days: info.retention_days }, ...extra,
+    consent: { at: new Date().toISOString(), retention_days: info.retention_days, research: !!$("optResearch")?.checked }, ...extra,
   }));
   fd.append("file", blob, blob.name || `rehearsal${ext}`);
+  const raw = $("optResearch")?.checked ? await researchBlob(extra.vision_models || detector.models) : null;
+  if (raw) fd.append("research", raw, "research.json.gz");
   const res = await fetch("/api/analyze", { method: "POST", body: fd });
   const { id, detail } = await res.json().catch(() => ({}));
   if (!res.ok || !id) { p.innerHTML = `<b style="color:var(--danger)">업로드 실패</b>: ${detail || res.status}`; return; }

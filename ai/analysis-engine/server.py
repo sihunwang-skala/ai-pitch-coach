@@ -177,7 +177,7 @@ def _run(sid, media, timeline, title, url=None):
     finally:
         if url:  # 성공·실패와 관계없이 임시 파일을 지운다. 원본은 S3(백엔드)에 있다
             media.unlink(missing_ok=True)
-            _delete_media(DATA / sid, "원본은 S3에 있음(엔진은 분석 동안만 임시 디스크에 둠)")
+            _delete_media(DATA / sid, "원본은 S3에 있음(엔진은 분석 동안만 임시 디스크에 둠)", research=False)
 
 
 def _failed(sid, title, created, timeline, e):
@@ -188,7 +188,8 @@ def _failed(sid, title, created, timeline, e):
             "project_id": timeline.get("project_id")}
 
 
-def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None):
+def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None,
+           research: UploadFile | None = None):
     sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     d = DATA / sid
     d.mkdir()
@@ -203,6 +204,9 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
         media = d / f"media{media_src.suffix}"
         shutil.copy(media_src, media)
     (d / "timeline.json").write_text(json.dumps(timeline))
+    if research is not None:  # 연구 모드 원자료. 영상과 같은 보관 기간에 같이 지운다(_delete_media)
+        with (d / RESEARCH_FILE).open("wb") as f:
+            shutil.copyfileobj(research.file, f)
     # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게). 세션은 메모리에서 지운다
     live = live_sessions.pop(str((timeline.get("live_caption") or {}).get("live_id") or ""), None)
     if live and live["covered"]:
@@ -294,14 +298,20 @@ def purge_old_media():
     now = datetime.now(KST)
     for d in DATA.iterdir():
         created = kst(_meta(d).get("created"))
-        media = next(d.glob("media.*"), None)
+        media = next(d.glob("media.*"), None) or ((d / RESEARCH_FILE) if (d / RESEARCH_FILE).exists() else None)
         if media and created and (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS and (d / "report.json").exists():
             _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
 
 
-def _delete_media(d, why):
+RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 점·얼굴 계수, 구현기록 75)
+
+
+def _delete_media(d, why, research=True):
+    """영상(과 연구 모드 원자료)을 지운다. research=False는 S3 영상 임시 파일만 지울 때(원자료는 보관 기간까지 남김)."""
     for m in d.glob("media.*"):
         m.unlink()
+    if research:
+        (d / RESEARCH_FILE).unlink(missing_ok=True)
     p = d / "report.json"
     if p.exists():
         r = json.loads(p.read_text())
@@ -387,8 +397,11 @@ async def analyze_upload(request: Request):
     timeline = json.loads(str(form.get("timeline") or "{}"))
     if form.get("attempt_id"):  # 백엔드의 연습 ID. 리포트의 attemptId로 그대로 돌려준다 (팀 요청 3절)
         timeline["attempt_id"] = str(form.get("attempt_id"))[:100]
+    # 연구 모드 원자료(구현기록 75): 브라우저가 gzip JSON 파일로 보낸다. 열어 보지 않고 세션 폴더에 그대로 둔다(리포트에 안 넣음)
+    research = form.get("research")
+    research = research if hasattr(research, "file") else None
     from starlette.concurrency import run_in_threadpool
-    return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url)}
+    return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url, research)}
 
 
 EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"
@@ -613,7 +626,7 @@ def _sid_dir(sid):
 
 @app.delete("/api/reports/{sid}/media", tags=["리포트"], summary="영상만 지우기(점수·전사문은 남김)")
 def delete_media(sid: str):
-    """영상만 지운다. 점수·전사문·그래프는 남는다."""
+    """영상(과 연구 모드 원자료)만 지운다. 점수·전사문·그래프는 남는다."""
     _delete_media(_sid_dir(sid), "사용자가 삭제")
     return {"ok": True}
 
