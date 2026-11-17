@@ -54,7 +54,7 @@ class Finding(BaseModel):
     end: float
     text: str = Field(description="보여 줄 문장", examples=["말이 빨라요 (약 369음절/분, 평소 277)"])
     code: str = Field(description="종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, "
-                                  "GAZE_AWAY, FACE_TOUCH, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
+                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
     value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
     baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
     slide: Optional[int] = Field(None, description="구간이 시작한 슬라이드 번호 (대본이 없으면 null)")

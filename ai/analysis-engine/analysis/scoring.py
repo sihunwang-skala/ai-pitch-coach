@@ -152,15 +152,19 @@ SEGMENT_TIPS = {
     "TRAILING_DROP": "문장 마지막 두 글자까지 힘을 빼지 말고 말해 보세요",
     "FILLER": "'음·어'가 나올 것 같으면 소리 대신 잠깐 멈춰 보세요",
     "MID_PAUSE": "이 부분 내용을 한 번 더 연습해서 문장 중간에 끊기지 않게 해 보세요",
+    "LONG_SILENCE": "다음 문장의 첫마디를 미리 정해 두고, 숨 한 번 쉰 뒤 바로 이어 가 보세요",
     "GAZE_AWAY": "말하는 동안에는 청중 쪽을 보고, 대본은 슬라이드마다 첫 문장만 확인해 보세요",
     "FACE_TOUCH": "손은 허리 높이에 두고 설명할 때만 움직여 보세요",
+    "BODY_SWAY": "상체를 한자리에 두고, 움직임은 손짓으로 옮겨 보세요",
     "FACE_NOT_VISIBLE": "얼굴과 어깨가 화면 안에 들어오게 카메라를 맞춰 보세요",
     "GOOD_GESTURE": "이 구간처럼 손짓을 섞어 설명하는 방식을 다른 슬라이드에도 써 보세요",
 }
 SEGMENT_ITEM = {"FAST_SPEECH": ("speech_rate", "improve"), "SLOW_SPEECH": ("speech_rate", "improve"),
                 "QUIET_VOICE": ("delivery", "improve"), "TRAILING_DROP": ("delivery", "improve"),
                 "FILLER": ("delivery", "improve"), "MID_PAUSE": ("confidence", "improve"),
+                "LONG_SILENCE": ("confidence", "improve"),
                 "GAZE_AWAY": ("confidence", "improve"), "FACE_TOUCH": ("confidence", "improve"),
+                "BODY_SWAY": ("confidence", "improve"),
                 "FACE_NOT_VISIBLE": ("confidence", "hold"), "GOOD_GESTURE": ("tone_manner", "good")}
 GOOD_PER_CODE = 2  # 같은 칭찬은 리포트당 최대 2개 (영상 9에서 17개 중 7개가 같은 칭찬이라 고칠 점이 묻혔음)
 _DIR_TEXT = {"down": "아래쪽을 {s}초 봤어요 (대본을 봤을 수 있어요)", "up": "위쪽을 {s}초 봤어요", "side": "옆쪽을 {s}초 봤어요"}
@@ -183,10 +187,14 @@ def _segment_text(f):
         return f"군말이 {v}번 나왔어요 ({', '.join(bits)})"
     if c == "MID_PAUSE":
         return f"문장 중간에 {v:.1f}초 멈췄어요"
+    if c == "LONG_SILENCE":
+        return f"문장 사이에 {v:.1f}초 말이 끊겼어요"
     if c == "GAZE_AWAY":
         return _DIR_TEXT.get(f.get("direction"), "시선이 청중에게서 벗어나 있어요 ({s}초)").format(s=f"{v:.0f}")
     if c == "FACE_TOUCH":
         return "손으로 얼굴을 만졌어요"
+    if c == "BODY_SWAY":
+        return f"몸이 좌우로 흔들려요 ({v:.0f}초)"
     if c == "FACE_NOT_VISIBLE":
         return f"얼굴이 화면에 안 보여요 ({v:.0f}초): 이 구간 시선·표정은 판단 보류"
     return f"청중을 보며 손짓을 섞어 설명했어요 (손짓 {v}회)"
@@ -212,11 +220,13 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
       - FACE_NOT_VISIBLE 판단 보류: 창의 50% 이상 얼굴이 안 보임 → 시선을 탓하지 않음 (구현기록 27). value = 안 보인 초
       - GAZE_AWAY 시선: 창의 gaze_away_ratio 0.5 이상 시선 벗어남 — 근거 기록 없음. value = 벗어난 초, direction = down/up/side
       - MID_PAUSE: 문장 중간 긴 멈춤. value = 가장 긴 멈춤(초)
+      - LONG_SILENCE: 문장 사이 긴 침묵(long_silence_sec 3.5초 이상, 구현기록 69). value = 가장 긴 침묵(초)
       - FILLER: 군말 2개 이상 — 2개는 근거 기록 없음. value = 개수
         (예전에는 둘을 "머뭇거림" 하나로 섞어 냈다. 고치는 방법이 달라 나눔, 구현기록 35)
       - TRAILING_DROP 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음]. value = 감소 dB
       - QUIET_VOICE 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences). value = 평소보다 작은 dB
       - FACE_TOUCH 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작. value = 횟수
+      - BODY_SWAY 몸이 흔들려요: 몸 흔들린 구간이 창의 50% 이상, 판단 보류 창은 제외(구현기록 66). value = 흔들린 초
       - GOOD_GESTURE 잘한 점(손짓): 고칠 점·판단 보류가 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음. value = 손짓 수
     events(정확한 시각, 형식 1.0에 추가한 칸 — 구현기록 46): 그 지적의 근거가 된 사건 하나하나의 시각.
       순간 사건은 {t}, 구간 사건은 {start, end}. FILLER는 word("음·어(소리)"면 소리로 찾은 것), TRAILING_DROP·QUIET_VOICE는
@@ -267,6 +277,10 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         fil = [f for f in audio_ev.get("fillers", []) if a <= f["t"] < b]
         if hes:
             add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1), events=[_span(h) for h in hes])
+        # LONG_SILENCE(구현기록 69): 문장 사이 긴 침묵(audio events.long_silences)이 이 창에서 시작. value = 가장 긴 침묵(초)
+        ls = [x for x in audio_ev.get("long_silences", []) if a <= x["start"] < b]
+        if ls:
+            add("LONG_SILENCE", a, b, round(max(x["end"] - x["start"] for x in ls), 1), events=[_span(x) for x in ls])
         if len(fil) >= 2:
             add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil if f.get("source") != "sound"}),
                 _sound=sum(1 for f in fil if f.get("source") == "sound"),
@@ -280,6 +294,12 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         if qs:
             add("QUIET_VOICE", a, b, round(max(x["below"] for x in qs), 1),
                 events=[{**_span(x), "value": round(float(x["below"]), 1)} for x in qs])
+        # BODY_SWAY(구현기록 66): 몸이 흔들린 구간(motion events.sways)이 창의 절반 이상. 얼굴이 안 보여 판단 보류한 창은 뺀다
+        #   (몸을 기울여 화면 밖으로 나간 것은 "보류"로 이미 알림). value = 흔들린 초
+        sw_runs = [(x, _overlap(a, b, x["start"], x["end"])) for x in motion_ev.get("sways", [])]
+        swayed = sum(o for _, o in sw_runs)
+        if swayed / (b - a) >= 0.5 and not any(f["start"] == a and f["code"] == "FACE_NOT_VISIBLE" for f in found):
+            add("BODY_SWAY", a, b, round(swayed, 1), events=[{**_span(x), "value": x["value"]} for x, o in sw_runs if o > 0])
         touch = [x for x in motion_ev.get("face_touches", []) if a <= x["start"] < b]
         if touch:
             add("FACE_TOUCH", a, b, len(touch), events=[_span(x) for x in touch])
@@ -299,7 +319,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
             # 정확한 시각은 이어 붙인다. 두 창에 걸친 같은 구간(시선·얼굴 안 보임)은 한 번만
             last["events"] += [e for e in f["events"] if e not in last["events"]]
             c = f["code"]
-            if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE"):
+            if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE", "LONG_SILENCE"):
                 last["value"] = max(last["value"], f["value"])
             elif c == "SLOW_SPEECH":
                 last["value"] = min(last["value"], f["value"])

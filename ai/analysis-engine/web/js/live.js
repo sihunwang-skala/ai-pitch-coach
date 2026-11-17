@@ -47,11 +47,27 @@ export function gazeFront(f, r) {
   return f.face && Math.abs(f.yaw) < r.gaze_yaw_deg && Math.abs(f.pitch) < r.gaze_pitch_deg;
 }
 
+// 고개 높이 = (어깨 중심 y − 코 y) ÷ 그 장면 어깨너비. 어깨가 겹치거나(옆으로 돎) 많이 기울면 null (motion.head_drops와 같음)
+export function headHeight(f, r) {
+  if (!f?.pose || !f.nose || !f.ls || !f.rs) return null;
+  const w = Math.abs(f.ls[0] - f.rs[0]);
+  if (w < 0.02 || Math.abs(f.ls[1] - f.rs[1]) / w >= (r.head_drop_max_tilt ?? 0.3)) return null;
+  return ((f.ls[1] + f.rs[1]) / 2 - f.nose[1]) / w;
+}
+
 export function handNearFace(f, r) {
   if (!f.pose || !f.nose) return false;
   const sw = dist(f.ls, f.rs) || 0.2;
   return ["lw", "rw"].some((s) => f[s + "Vis"] >= r.wrist_visibility && dist(f[s], f.nose) / sw < r.face_touch_dist);
 }
+
+// ── 실시간 시선 기준(구현기록 68): 리포트(motion.py)와 같은 판정을 녹화 중에도 쓴다
+//   1) 청중 방향 = 지금까지 얼굴 방향의 중앙값(gaze_baseline). 카메라가 눈높이가 아니면 청중을 봐도 각도가 치우쳐서,
+//      예전처럼 카메라 정면(0°) 기준으로 재면 영상 9개 흉내에서 시선 알림 102번 중 95번이 틀렸다
+//   2) 고개 숙임 = 코-어깨 높이가 지금까지 중앙값보다 head_drop_down 넘게 낮음(어깨가 head_drop_max_tilt 이상 기울면 판단 안 함)
+//   장면이 50개(0.2초 간격 10초) 모이기 전에는 카메라 정면 기준·숙임 판정 없음(예전과 같음). 보정 폭이 gaze_baseline_max_deg를
+//   넘으면(처음부터 대본만 봄 등) 보정하지 않는다 — motion.gaze_baseline과 같은 규칙
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
 
 export class AlertEngine {
   // options.smile_practice: 미소 연습 알림을 켤지 (rubric에서 optional로 표시된 규칙)
@@ -70,7 +86,42 @@ export class AlertEngine {
     this.baselineDb = null;
     this.calib = [];
     this.fired = [];
+    // 히스테리시스("N초째 이어짐"을 셀 때 짧은 끊김을 무시)는 시험했지만 넣지 않았다: 영상 9개 흉내에서
+    // 끊김 0.4·0.6·1.0초 무시 모두 맞는 알림은 그대로(1초만 +2)이고 틀린 알림만 늘었다(시선 6 → 7·8·9, 화면 9 → 14·17·19, 구현기록 68)
+    this.yaws = []; this.pitches = []; this.heights = []; // 기준을 잡을 지금까지의 값(최근 3000개 = 10분)
+    this.base = null; this.baseHeight = null; this.baseAt = -1e9;
   }
+
+  // 지금까지 값으로 청중 방향·평소 고개 높이를 1초마다 다시 잡는다
+  calibrate(t, frame) {
+    const keep = (a, v) => { a.push(v); if (a.length > 3000) a.shift(); };
+    if (frame?.face) { keep(this.yaws, frame.yaw); keep(this.pitches, frame.pitch); }
+    const h = headHeight(frame, this.mr);
+    if (h != null) keep(this.heights, h);
+    if (t - this.baseAt < 1) return;
+    this.baseAt = t;
+    const lim = this.mr.gaze_baseline_max_deg ?? 30;
+    if (this.mr.gaze_baseline && this.yaws.length >= 50) {
+      const by = median(this.yaws), bp = median(this.pitches);
+      this.base = Math.abs(by) > lim || Math.abs(bp) > lim ? null : [by, bp];
+    }
+    if (this.mr.head_drop_down != null && this.heights.length >= 50) this.baseHeight = median(this.heights);
+  }
+
+  // 이 장면에서 청중을 보나: 기준 방향 차이 + 고개 숙임 (motion.gaze_front·head_drops와 같은 판정)
+  // 얼굴이 안 보이고 숙임도 아니면 null = 판단 못 함 → 시선 알림을 세지 않는다(리포트의 "판단 보류"와 같음, 화면 알림이 따로 있음)
+  front(frame) {
+    if (!frame) return true;
+    const mr = this.mr;
+    const h = headHeight(frame, mr);
+    if (this.baseHeight != null && h != null && h - this.baseHeight < -mr.head_drop_down) return false;
+    if (!frame.face) return null;
+    if (!this.base) return gazeFront(frame, mr);
+    const tol = mr.gaze_baseline_pitch_deg ?? mr.gaze_pitch_deg;
+    return Math.abs(frame.yaw - this.base[0]) < mr.gaze_yaw_deg && Math.abs(frame.pitch - this.base[1]) < tol;
+  }
+
+
 
   // 0.2초마다 호출. 현재 측정값을 돌려주고, 알림이 나면 fired에 쌓는다.
   // extra.fillers30: 실시간 자막에서 최근 30초에 나온 군말 수
@@ -87,8 +138,9 @@ export class AlertEngine {
     }
     this.voicedDb = this.voicedDb.filter(([tt]) => tt > t - 4);
 
-    const front = frame ? gazeFront(frame, this.mr) : true;
-    this.gazeAwaySince = front ? null : this.gazeAwaySince ?? t;
+    this.calibrate(t, frame);
+    const front = this.front(frame);
+    this.gazeAwaySince = front === false ? this.gazeAwaySince ?? t : null;
     const near = frame ? handNearFace(frame, this.mr) : false;
     this.handSince = near ? this.handSince ?? t : null;
     // 얼굴이 안 보이는 시간, 미소가 낮은 시간 (출처: Cue의 FaceCoach. 미소 기준 0.35)
