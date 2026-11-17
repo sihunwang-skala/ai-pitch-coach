@@ -1,5 +1,7 @@
-// src/hooks/useCurrentUser.ts — 지금 로그인한 사용자. 로그인이 생기면 이 파일만 바꿈
-import { MOCK_USER } from '@/mocks/user';
+// src/hooks/useCurrentUser.ts — 지금 로그인한 사용자. 로그인 방식이 바뀌어도 화면은 이 훅만 씀
+import { useSyncExternalStore } from 'react';
+import { getSessionEmail, subscribeSession } from '@/lib/session';
+import { MOCK_ACCOUNTS } from '@/mocks/user';
 
 export interface CurrentUser {
   name: string;
@@ -7,7 +9,10 @@ export interface CurrentUser {
   email: string;
 }
 
-// 로그인 전까지: 개발 서버(pnpm dev)에서만 예시 사용자를 보여 주고, 빌드 결과에는 넣지 않음
+// 로그인 안 했으면 null
 export function useCurrentUser(): CurrentUser | null {
-  return import.meta.env.DEV ? MOCK_USER : null;
+  const email = useSyncExternalStore(subscribeSession, getSessionEmail);
+  const account = MOCK_ACCOUNTS.find((item) => item.email === email);
+  if (account === undefined) return null;
+  return { name: account.name, role: account.role, email: account.email };
 }

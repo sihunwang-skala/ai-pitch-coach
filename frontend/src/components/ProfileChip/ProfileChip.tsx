@@ -7,9 +7,10 @@ interface ProfileChipProps {
   name: string;
   role: string;
   email: string;
+  onLogout?: () => void; // 없으면 로그아웃 줄이 꺼진 채로 보임
 }
 
-export function ProfileChip({ name, role, email }: ProfileChipProps) {
+export function ProfileChip({ name, role, email, onLogout }: ProfileChipProps) {
   return (
     <Menu
       triggerClassName={styles.chip}
@@ -32,9 +33,9 @@ export function ProfileChip({ name, role, email }: ProfileChipProps) {
           {email} · {role}
         </p>
       </div>
-      {/* 로그인이 생기면 연결 (중간점검 이후) */}
+      {/* 내 정보 화면은 아직 없음 */}
       <MenuItem disabled>내 정보</MenuItem>
-      <MenuItem tone="danger" disabled>
+      <MenuItem tone="danger" disabled={onLogout === undefined} onClick={onLogout}>
         로그아웃
       </MenuItem>
     </Menu>

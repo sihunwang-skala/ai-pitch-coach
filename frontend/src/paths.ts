@@ -1,8 +1,28 @@
 // src/paths.ts — 화면 주소를 만드는 함수 모음 (화면·틀에서는 주소 문자열을 직접 쓰지 않고 이것만 사용)
 export const paths = {
+  // 로그인 전 화면
+  landing: () => '/',
+  login: () => '/login',
+  signup: () => '/signup',
+  pricing: () => '/pricing',
+
+  // 제안 밖
   proposals: () => '/proposals',
-  overview: (proposalId: number) => `/proposals/${proposalId}`,
+
+  // 제안 안 — 상단 메뉴 순서 (홈 · 자료 올리기 · 발표 스크립트 · 발표 리허설 · 질의응답 연습 · 리포트)
+  home: (proposalId: number) => `/proposals/${proposalId}`,
+  documents: (proposalId: number) => `/proposals/${proposalId}/documents`,
+  script: (proposalId: number) => `/proposals/${proposalId}/script`,
+  rehearsal: (proposalId: number) => `/proposals/${proposalId}/rehearsal`,
+  qa: (proposalId: number) => `/proposals/${proposalId}/qa`,
+  qaQuestions: (proposalId: number) => `/proposals/${proposalId}/qa/questions`,
+
+  // 리포트 탭 (발표 리포트 · 질의응답 리포트 · 회차 비교)
   report: (proposalId: number, attemptId: number) =>
     `/proposals/${proposalId}/attempts/${attemptId}/report`,
+  qaReport: (proposalId: number) => `/proposals/${proposalId}/qa-report`,
   compare: (proposalId: number) => `/proposals/${proposalId}/compare`,
+
+  // 예전 이름 — 제안 카드가 쓰고 있어서 남겨 둠. 제안을 열면 제안 홈으로 감
+  overview: (proposalId: number) => `/proposals/${proposalId}`,
 };

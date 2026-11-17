@@ -1,0 +1,10 @@
+// layouts/RequireAuth.tsx — 로그인해야 볼 수 있는 화면을 감싸는 틀. 로그인 안 했으면 로그인 화면으로 보냄
+import { Navigate, Outlet } from 'react-router';
+import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { paths } from '@/paths';
+
+export function RequireAuth() {
+  const user = useCurrentUser();
+  if (user === null) return <Navigate to={paths.login()} replace />;
+  return <Outlet />;
+}

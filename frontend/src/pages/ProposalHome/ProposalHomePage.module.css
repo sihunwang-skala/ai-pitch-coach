@@ -1,0 +1,311 @@
+/* 제목 위 — 제안 이름 칩 (누르면 내 제안으로) */
+.switch {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.switch:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 제목 아래 — 4단계 한 줄 */
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-4-5) 0 var(--space-2);
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--indicator-width) solid transparent;
+  white-space: nowrap;
+}
+
+/* 단계 사이를 잇는 선 */
+.step + .step::before {
+  content: '';
+  flex-shrink: 0;
+  width: 120px;
+  height: var(--indicator-width);
+  margin-right: var(--space-2);
+  background: var(--color-on-primary-muted);
+}
+
+.stepMark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: var(--focus-width) solid var(--color-on-primary-muted);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.stepLabel {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.stepNote {
+  font-size: var(--font-base);
+  color: var(--color-on-primary-sub);
+}
+
+.done .stepMark {
+  border-color: var(--color-surface);
+  background: var(--color-surface);
+  color: var(--color-header);
+}
+
+.done + .step::before {
+  background: var(--color-surface);
+}
+
+.current {
+  border-bottom-color: var(--color-sand);
+}
+
+.current .stepMark {
+  border-color: var(--color-on-primary);
+}
+
+.todo {
+  color: var(--color-on-primary-sub);
+}
+
+/* 숫자 카드 4개 */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metric,
+.card {
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.metric {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.metricBody {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+}
+
+.metricLabel {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.metricValue {
+  font-size: var(--font-hero);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+}
+
+.trend {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.trendBars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  height: 56px;
+}
+
+.trendBar {
+  width: var(--pane-gap);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+}
+
+.trendBarLatest {
+  background: var(--color-primary);
+}
+
+.trendLabel {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+/* 이어서 할 일 + 회차별 발표 시간 */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cardTitle {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+.cardMeta {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.todoList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todoItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  padding: var(--space-4) var(--pane-gap);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+}
+
+/* 첫 번째 할 일만 색으로 강조 */
+.todoFirst {
+  background: var(--color-primary-soft);
+}
+
+.todoNumber {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-section-num);
+  height: var(--size-section-num);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+.todoFirst .todoNumber {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.todoBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.todoTitle {
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.todoText {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.chart {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--space-7);
+  height: 220px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chartItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+  height: 100%;
+}
+
+.chartValue {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.chartBar {
+  flex-shrink: 0;
+  width: 64px;
+  max-height: calc(100% - 56px); /* 위아래 글자 자리 */
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+}
+
+.chartBarLatest {
+  background: var(--color-primary);
+}
+
+.chartLabel {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 오른쪽 아래 AI 코치 버튼 */
+.coach {
+  position: sticky;
+  bottom: var(--space-5);
+  align-self: flex-end;
+  padding: var(--space-3-5) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.coach:disabled {
+  cursor: not-allowed;
+}

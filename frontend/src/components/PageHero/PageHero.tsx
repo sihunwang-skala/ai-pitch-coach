@@ -1,0 +1,35 @@
+// components/PageHero/PageHero.tsx — 화면 배경(짙은 초록 → 흰색 그라데이션 + 유리 Q)과 큰 제목 줄. 본문은 children으로 그 위에 올림
+import type { ReactNode } from 'react';
+import glassQ from '@/assets/glass-q.png';
+import styles from './PageHero.module.css';
+
+interface PageHeroProps {
+  title: string;
+  subtitle?: string;
+  eyebrow?: ReactNode; // 제목 위 작은 줄 (제안 이름 칩 등)
+  actions?: ReactNode; // 제목 오른쪽 (검색·버튼 등)
+  below?: ReactNode; // 제목 아래 (단계 줄 등)
+  children: ReactNode; // 본문 (카드들)
+}
+
+export function PageHero({ title, subtitle, eyebrow, actions, below, children }: PageHeroProps) {
+  return (
+    <div className={styles.hero}>
+      <img className={styles.glassQ} src={glassQ} alt="" aria-hidden="true" />
+
+      <div className={styles.head}>
+        <div className={styles.titleRow}>
+          <div className={styles.titles}>
+            {eyebrow}
+            <h1 className={styles.title}>{title}</h1>
+            {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
+          </div>
+          {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+        </div>
+        {below}
+      </div>
+
+      <div className={styles.body}>{children}</div>
+    </div>
+  );
+}

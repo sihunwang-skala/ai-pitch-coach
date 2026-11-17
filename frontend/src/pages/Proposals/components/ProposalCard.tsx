@@ -1,75 +1,88 @@
-// src/pages/Proposals/components/ProposalCard.tsx — 내 제안 목록의 카드 하나
+// src/pages/Proposals/components/ProposalCard.tsx — 내 제안 목록의 진행 중 카드 하나 (피그마 v4)
 import { useNavigate } from 'react-router';
-import { Badge, Button, Card } from '@/components';
+import { Badge, Button } from '@/components';
 import { paths } from '@/paths';
 import type { ProposalSummary } from '@/types/api';
+import {
+  countDaysUntil,
+  formatDday,
+  formatKoreanDate,
+  formatMonthDay,
+  formatTime,
+} from '@/utils/date';
 import styles from './ProposalCard.module.css';
 
-// 단계 이름 (ProposalLayout에도 같은 목록이 있음 -> 나중에 인서님과 공통으로 빼기(합치기))
-const STEP_LABELS = [
-  '개요',
-  'RFP 분석',
-  '제안 전략',
-  '제안서 점검',
-  '제안 발표 준비',
-  '질의응답 준비',
-];
+// v4의 준비 단계 4개 (상단 메뉴 순서와 같음)
+const FLOW_STEPS = ['자료 올리기', '발표 스크립트', '발표 리허설', '질의응답 연습'];
 
-// 예) "2026-11-28" 또는 "2026-11-05T14:20:00" → "11.28" / "11.05" (월.일)
-// TODO 0: 문자열 자르기(.slice)와 바꾸기(.replace)로 만들기
-function formatMonthDay(date: string): string {
-  return date.slice(5, 10).replace('-', '.');
+// TODO: 서버의 currentStep은 아직 예전 6단계(개요~질의응답 준비) 기준이라 4단계로 눌러서 보여 줌.
+// 백엔드가 v4 단계(1~4)로 바꾸면 이 함수는 지우고 값을 그대로 씀
+function toFlowStep(currentStep: number): number {
+  return Math.min(currentStep, FLOW_STEPS.length);
 }
 
-// props = 이 컴포넌트가 받는 값 (생성자 파라미터)
 interface ProposalCardProps {
   proposal: ProposalSummary;
 }
 
 export function ProposalCard({ proposal }: ProposalCardProps) {
-  const navigate = useNavigate(); // 다른 화면으로 이동하는 훅
-  const isCompleted = proposal.status === 'COMPLETED';
-
-  const progressText = isCompleted
-    ? '모든 단계 완료'
-    : `${STEP_LABELS[proposal.currentStep - 1]} 중 · ${proposal.currentStep - 1}/6 완료`;
-
-  // ① 발표일 문구: 날짜가 없으면 null, 있으면 "제안 발표 11.28"
-  const dateText =
-    proposal.presentationDate === null
-      ? null
-      : `제안 발표 ${formatMonthDay(proposal.presentationDate)}`;
-
-  // ② 두 칸을 배열에 넣고 → null 빼고 → " · "로 이어 붙이기
-  const metaText = [proposal.clientName, dateText].filter(Boolean).join(' · ');
+  const navigate = useNavigate();
+  const flowStep = toFlowStep(proposal.currentStep);
 
   return (
-    <Card title={proposal.title}>
-      <p className={styles.meta}>{metaText}</p>
-      <p className={styles.progress}>{progressText}</p>
-
-      <div className={styles.badges}>
-        {isCompleted && <Badge level="GOOD" text="완료" />}
-        {proposal.latestScore !== null && (
-          <Badge level={null} text={`최근 발표 ${proposal.latestScore}점`} />
+    <article className={styles.card}>
+      <header className={styles.header}>
+        {proposal.presentationDate !== null && (
+          <span className={styles.dday}>
+            {formatDday(countDaysUntil(proposal.presentationDate))}
+          </span>
         )}
-      </div>
-
-      <div className={styles.footer}>
-        <span className={styles.lastWorked}>
-          마지막 작업 {formatMonthDay(proposal.lastWorkedAt)}{' '}
-          {proposal.lastWorkedAt.slice(11, 16)}{' '}
+        <span className={styles.date}>
+          {proposal.presentationDate !== null
+            ? `발표일 ${formatKoreanDate(proposal.presentationDate)}`
+            : '발표일을 아직 정하지 않았어요'}
         </span>
-        {isCompleted ? (
-          <Button variant="outline" disabled onClick={() => {}}>
-            결과 보기
-          </Button>
+      </header>
+
+      <h2 className={styles.title}>{proposal.title}</h2>
+      <p className={styles.client}>
+        {proposal.clientName !== null ? `발주처 ${proposal.clientName}` : '발주처 없음'}
+      </p>
+
+      <div className={styles.progress}>
+        <ol className={styles.steps} aria-label={`${FLOW_STEPS.length}단계 중 ${flowStep}단계`}>
+          {FLOW_STEPS.map((label, index) => {
+            const stepNo = index + 1;
+            const state =
+              stepNo < flowStep ? styles.done : stepNo === flowStep ? styles.current : '';
+            return (
+              <li key={label} className={`${styles.step} ${state}`}>
+                {stepNo < flowStep ? '✓' : stepNo}
+              </li>
+            );
+          })}
+        </ol>
+        <p className={styles.progressText}>
+          {flowStep}단계 {FLOW_STEPS[flowStep - 1]}
+        </p>
+      </div>
+
+      <div className={styles.chips}>
+        {proposal.latestScore !== null ? (
+          <Badge level={null} text={`발표 점수 ${proposal.latestScore} / 5`} />
         ) : (
-          <Button variant="primary" onClick={() => navigate(paths.overview(proposal.id))}>
-            이어서 하기 →
-          </Button>
+          <Badge level={null} text="리허설 전" />
         )}
       </div>
-    </Card>
+
+      <footer className={styles.footer}>
+        <span className={styles.lastWorked}>
+          마지막 작업 {formatMonthDay(proposal.lastWorkedAt)} {formatTime(proposal.lastWorkedAt)}
+        </span>
+        <Button variant="primary" onClick={() => navigate(paths.home(proposal.id))}>
+          이어서 하기 →
+        </Button>
+      </footer>
+    </article>
   );
 }

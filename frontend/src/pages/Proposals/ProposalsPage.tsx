@@ -1,24 +1,108 @@
-// src/pages/Proposals/ProposalsPage.tsx - 내 제안 목록 (메인 화면)
-import { Loading } from '@/components';
+// src/pages/Proposals/ProposalsPage.tsx — 내 제안 목록 (메인 화면, 피그마 v4)
+import { useState } from 'react';
+import { Loading, PageHero } from '@/components';
 import { useProposalsQuery } from '@/queries/proposals';
+import type { ProposalSummary } from '@/types/api';
+import { PastProposalRow } from './components/PastProposalRow';
 import { ProposalCard } from './components/ProposalCard';
 import styles from './ProposalsPage.module.css';
 
+type Filter = 'all' | 'inProgress' | 'past';
+
+// 발표일이 가까운 순서. 발표일이 없는 제안은 맨 뒤
+function sortByPresentationDate(proposals: ProposalSummary[]): ProposalSummary[] {
+  return [...proposals].sort((a, b) => {
+    if (a.presentationDate === null) return 1;
+    if (b.presentationDate === null) return -1;
+    return a.presentationDate.localeCompare(b.presentationDate);
+  });
+}
+
 export function ProposalsPage() {
-  // 4단계 훅 호출 -> 상태 3가지 중 하나: 받는 중 / 실패 / 성공(data)
   const { data, isPending, isError, error } = useProposalsQuery();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [keyword, setKeyword] = useState('');
 
   if (isPending) return <Loading />;
   if (isError) return <p>{error.message}</p>;
 
+  const inProgress = sortByPresentationDate(data.filter((item) => item.status === 'IN_PROGRESS'));
+  const past = data.filter((item) => item.status === 'COMPLETED');
+  const matches = (item: ProposalSummary) => item.title.includes(keyword.trim());
+
+  const tabs: { value: Filter; label: string }[] = [
+    { value: 'all', label: `전체 ${data.length}` },
+    { value: 'inProgress', label: `진행 중 ${inProgress.length}` },
+    { value: 'past', label: `지난 발표 ${past.length}` },
+  ];
+  const shownInProgress = filter === 'past' ? [] : inProgress.filter(matches);
+  const shownPast = filter === 'inProgress' ? [] : past.filter(matches);
+
   return (
-    <div className={styles.page}>
-      <h1>내 제안</h1>
-      <div className={styles.grid}>
-        {data.map((proposal) => (
-          <ProposalCard key={proposal.id} proposal={proposal} />
+    <PageHero
+      title="내 제안"
+      subtitle={`발표일이 가까운 순서로 보여 드려요. 진행 중 ${inProgress.length}개 · 지난 발표 ${past.length}개`}
+      actions={
+        <>
+          <input
+            className={styles.search}
+            type="search"
+            placeholder="제안 이름으로 찾기"
+            aria-label="제안 이름으로 찾기"
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+          />
+          {/* 새 제안 만들기 창이 생기면 연결 */}
+          <button className={styles.create} type="button" disabled title="준비 중이에요">
+            + 새 제안
+          </button>
+        </>
+      }
+    >
+      <div className={styles.tabs} role="tablist" aria-label="제안 걸러 보기">
+        {tabs.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={filter === tab.value}
+            className={`${styles.tab} ${filter === tab.value ? styles.tabSelected : ''}`}
+            onClick={() => setFilter(tab.value)}
+          >
+            {tab.label}
+          </button>
         ))}
       </div>
-    </div>
+
+      {filter !== 'past' && (
+        <ul className={styles.grid}>
+          {shownInProgress.map((proposal) => (
+            <li key={proposal.id}>
+              <ProposalCard proposal={proposal} />
+            </li>
+          ))}
+          <li className={styles.newCard}>
+            <span className={styles.plus} aria-hidden="true">
+              +
+            </span>
+            <p className={styles.newTitle}>새 제안 만들기</p>
+            <p className={styles.newText}>발표일을 넣으면 D-day를 계산해 드려요</p>
+          </li>
+        </ul>
+      )}
+
+      {shownPast.length > 0 && (
+        <section className={styles.past}>
+          <h2 className={styles.pastTitle}>지난 발표</h2>
+          <ul className={styles.pastList}>
+            {shownPast.map((proposal) => (
+              <li key={proposal.id}>
+                <PastProposalRow proposal={proposal} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </PageHero>
   );
 }

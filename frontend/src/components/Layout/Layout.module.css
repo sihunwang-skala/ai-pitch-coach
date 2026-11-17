@@ -1,7 +1,7 @@
 .layout {
   display: flex;
   flex-direction: column;
-  height: 100%; /* 헤더는 고정, 아래 영역만 스크롤 */
+  height: 100%; /* 헤더는 항상 위에 고정, 아래 영역만 스크롤 */
 }
 
 .header {
@@ -9,58 +9,63 @@
   flex-direction: column;
   gap: var(--space-4);
   flex-shrink: 0;
-  padding: var(--space-4-5) var(--space-6);
-  background: var(--color-primary);
+  padding: var(--space-4-5) var(--space-7);
+  background: var(--color-header);
   color: var(--color-on-primary);
-}
-
-/* 단계 탭이 있으면 아래 여백은 탭이 가짐 */
-.withTabs {
-  padding-bottom: 0;
 }
 
 .row {
   display: flex;
   align-items: center;
-  gap: var(--space-3-5);
+  gap: var(--space-4);
+}
+
+/* 로고 — 흰 네모 안에 짙은 초록 점 */
+.logo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  flex: 1; /* 로고와 오른쪽 묶음이 같은 너비를 가져서 메뉴가 정확히 가운데 옴 */
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-logo);
+  height: var(--size-logo);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.dot {
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-header);
+}
+
+.logo:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+.nav {
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: var(--space-3-5);
-  margin-left: auto;
-}
-
-.icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--size-header-icon);
-  height: var(--size-header-icon);
-  border-radius: var(--radius-icon);
-  background: var(--color-on-primary-overlay);
-  font-size: var(--font-lg);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height);
-}
-
-.brand {
-  display: flex;
-  flex-direction: column;
-  line-height: var(--line-height);
-  white-space: nowrap;
-}
-
-.title {
-  font-size: var(--font-xl);
-  font-weight: var(--font-weight-bold);
-}
-
-.subtitle {
-  font-size: var(--font-base);
-  color: var(--color-on-primary-sub);
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  flex: 1;
 }
 
 .main {
