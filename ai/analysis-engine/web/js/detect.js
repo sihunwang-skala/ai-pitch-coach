@@ -34,7 +34,8 @@ export class MotionDetector {
 
   // video의 현재 장면을 보내 프레임 하나를 받는다. t는 녹화 시작 기준 초.
   // 앞 프레임을 아직 처리 중이면 null (Worker에 프레임이 쌓이지 않게 한 장만 둔다)
-  async detect(video, t) {
+  // hint: 같은 시각 상반신 결과 {pose, nose, ls, rs} — 얼굴을 화면 전체에서 못 찾으면 코 주변을 잘라 다시 찾는 데 씀(구현기록 67)
+  async detect(video, t, hint = null) {
     if (this.busy || !video.videoWidth) return null;
     this.busy = true;
     try {
@@ -42,7 +43,7 @@ export class MotionDetector {
       const bitmap = await createImageBitmap(video, {
         resizeWidth: Math.round(video.videoWidth * ratio), resizeHeight: Math.round(video.videoHeight * ratio),
       });
-      const r = await this.request({ type: "frame", bitmap, t }, [bitmap]);
+      const r = await this.request({ type: "frame", bitmap, t, hint }, [bitmap]);
       this.ms = r.ms;
       return { ...r.frame, _landmarks: r.landmarks };
     } finally { this.busy = false; }

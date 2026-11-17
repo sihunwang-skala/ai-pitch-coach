@@ -34,7 +34,7 @@ def compare(labels, report):
     # 시선
     eng_gaze = [{"start": g["start"], "end": g["end"], "label": g.get("dir", "side")} for g in ev.get("gaze_away", [])]
     eng_gaze += [{"start": u["start"], "end": u["end"], "label": "unknown"} for u in ev.get("unobserved", [])]
-    cats = ["camera", "down", "side", "unknown"]
+    cats = ["camera", "down", "side", "up", "unknown"]  # up: 엔진이 위쪽으로 본 것(초안에는 side에 포함) — 고개 숙임 뒤 엔진이 낼 수 있음
     table = {a: {b: 0 for b in cats} for a in cats}
     for t in ticks:
         lab = at(labels.get("gaze", []), t) or "unknown"
@@ -44,7 +44,7 @@ def compare(labels, report):
     agree = sum(table[c][c] for c in cats if c in table)
     known = sum(sum(v for k, v in table[c].items()) for c in ("camera", "down", "side"))
     away_lab = sum(table[c][e] for c in ("down", "side") for e in cats)
-    away_hit = sum(table[c][e] for c in ("down", "side") for e in ("down", "side"))
+    away_hit = sum(table[c][e] for c in ("down", "side") for e in ("down", "side", "up"))
 
     # 얼굴 만지기
     lab_ft = labels.get("face_touch", [])
@@ -72,7 +72,7 @@ def compare(labels, report):
         "gaze": {"agree_pct": round(100 * agree / total, 1) if total else None,
                  "label_away_sec": away_lab * STEP,
                  "engine_caught_away_pct": round(100 * away_hit / away_lab, 1) if away_lab else None,
-                 "engine_away_sec": sum(table[c][e] for c in cats for e in ("down", "side")) * STEP,
+                 "engine_away_sec": sum(table[c][e] for c in cats for e in ("down", "side", "up")) * STEP,
                  "table_label_to_engine_sec": {c: {e: v * STEP for e, v in r.items() if v} for c, r in table.items() if any(r.values())}},
         "face_touch": {"label": len(lab_ft), "label_high": sum(a.get("conf") == "high" for a in lab_ft),
                        "engine": len(eng_ft), "label_found_by_engine": ft_recall, "engine_matching_label": ft_prec},

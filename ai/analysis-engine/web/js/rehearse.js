@@ -391,7 +391,8 @@ async function analyzeFile() {
   let cancel = false;
   stop = () => { cancel = true; };
   const hands = $("optHands").checked;
-  const passes = TOGETHER ? [null] : ["face", "pose", ...(hands ? ["hand"] : [])];
+  // 자세를 얼굴보다 먼저 훑는다: 얼굴 훑기에서 같은 시각의 코 위치(hint)로 못 찾은 얼굴을 잘라 다시 찾으려고(구현기록 67)
+  const passes = TOGETHER ? [null] : ["pose", "face", ...(hands ? ["hand"] : [])];
   const NAME = { face: "얼굴", pose: "자세", hand: "손" };
   const byT = new Map(), models = [], t0 = performance.now();
   if (!TOGETHER) detector?.close(); // 화면을 열 때 올린 모델 3개를 내려놓고 하나씩 다시 올린다
@@ -408,7 +409,8 @@ async function analyzeFile() {
       if (cancel) { running = false; $("status").textContent = "그만뒀습니다"; return location.reload(); }
       const t = Math.round(i * 10) / 100;
       if (!(await seekTo(video, t))) continue;
-      const f = await det.detect(video, t);
+      const prev = byT.get(t);
+      const f = await det.detect(video, t, only === "face" && prev ? { pose: prev.pose, nose: prev.nose, ls: prev.ls, rs: prev.rs } : null);
       if (!f) continue;
       const { _landmarks, ...plain } = f;
       byT.set(t, { ...(byT.get(t) || {}), ...plain });

@@ -17,7 +17,48 @@ self.importScripts = (...urls) => {
 };
 
 const BASE = new URL("../vendor/mediapipe/", import.meta.url).href;
-let face, pose, hand, lastTs = 0;
+let face, faceCrop, pose, hand, lastTs = 0;
+
+// ── 얼굴을 화면 전체에서 못 찾을 때 상반신 코 위치 주변을 잘라 다시 찾기 (구현기록 67, 결정기록 26 "다른 감지로 보완")
+// 왜: 얼굴 감지기(BlazeFace)는 화면을 128×128로 줄여 본다. 사람이 멀리 앉으면(영상 2·7) 얼굴이 10픽셀 남짓이라
+//     화면 전체로는 처음부터 못 찾고, 우연히 한 번 찾은 뒤부터만 추적으로 따라갔다(영상 2 처음 0~103초, 영상 7 2~31초 "얼굴 안 보임").
+//     같은 장면을 코 주변(어깨너비 1.2배 반경)으로 자르면 10장 모두 찾음(Python MediaPipe로 확인, 구현기록 67).
+// 방법: 자른 장면은 별도 IMAGE 모드 모델(faceCrop)로 찾는다 — VIDEO 모드 모델에 잘린 장면을 섞으면 추적이 엉킨다.
+//       점 좌표는 원래 화면 좌표로 되돌린다. 얼굴 방향(yaw·pitch)은 자른 장면 기준이라 좌우가 화면 전체로 찾은 값보다
+//       4~10° 작게 나온다(사람이 화면 가운데에서 멀수록 큼). 시선 허용 범위(좌우 20°) 안이라 서버는 같은 기준을 쓴다 —
+//       기준을 따로 잡아 봤지만 정답 초안 대비 나아지지 않았다(영상 2 97.7→97.7%, 영상 7 96.2→95.8%, 구현기록 67).
+//       어느 쪽으로 찾았는지 나중에 가려 볼 수 있게 faceSrc: "crop"을 단다.
+const CROP_HALF_SW = 1.2; // 자르는 반경 = 어깨너비 × 1.2 (Python 시험값, 근거는 구현기록 67)
+const CROP_MIN_PX = 256;  // 자른 장면이 이보다 작으면 키워서 넣는다(설계값)
+let cropCanvas = null;
+
+function cropBox(hint, W, H) {
+  // hint: 같은 시각 상반신 감지 결과 {nose, ls, rs, pose}. 어깨가 둘 다 보일 때만 쓴다
+  if (!hint?.pose || !hint.nose || !hint.ls || !hint.rs) return null;
+  const sw = Math.abs(hint.ls[0] - hint.rs[0]) * W;
+  if (sw < 8) return null;
+  const half = Math.round(CROP_HALF_SW * sw);
+  const cx = Math.round(hint.nose[0] * W), cy = Math.round(hint.nose[1] * H);
+  const x0 = Math.max(0, cx - half), y0 = Math.max(0, cy - half);
+  const x1 = Math.min(W, cx + half), y1 = Math.min(H, cy + half);
+  return x1 - x0 > 16 && y1 - y0 > 16 ? { x0, y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+function detectFaceInCrop(bitmap, box) {
+  const s = Math.max(1, CROP_MIN_PX / Math.max(box.w, box.h));
+  const cw = Math.round(box.w * s), ch = Math.round(box.h * s);
+  if (!cropCanvas) cropCanvas = new OffscreenCanvas(cw, ch);
+  cropCanvas.width = cw; cropCanvas.height = ch;
+  cropCanvas.getContext("2d").drawImage(bitmap, box.x0, box.y0, box.w, box.h, 0, 0, cw, ch);
+  const shot = cropCanvas.transferToImageBitmap(); // ImageBitmap으로 넘긴다(모든 버전이 받는 형식)
+  let r;
+  try { r = faceCrop.detect(shot); } finally { shot.close(); }
+  if (!r?.faceLandmarks?.length) return null;
+  // 점 좌표를 원래 화면 비율 좌표로 되돌린다 (자른 장면 0~1 → 화면 0~1)
+  const W = bitmap.width, H = bitmap.height;
+  r.faceLandmarks = r.faceLandmarks.map((pts) => pts.map((p) => ({ ...p, x: (box.x0 + p.x * box.w) / W, y: (box.y0 + p.y * box.h) / H })));
+  return r;
+}
 
 async function create(Task, model, options, delegate) {
   const files = await FilesetResolver.forVisionTasks(BASE + "wasm");
@@ -50,7 +91,7 @@ function gazeAngles(matrix, g) {
   return [yaw, pitch];
 }
 
-function detect(bitmap, t) {
+function detect(bitmap, t, hint) {
   const ts = Math.max(Math.round(t * 1000) + 1, lastTs + 1);
   lastTs = ts;
   const aspect = bitmap.width / bitmap.height;
@@ -58,20 +99,7 @@ function detect(bitmap, t) {
   const f = { t: Math.round(t * 100) / 100 };
   const lm = { face: null, pose: null, hands: [] };
 
-  const fr = face ? face.detectForVideo(bitmap, ts) : null;
-  if (face) f.face = false;
-  if (fr?.faceLandmarks?.length) {
-    const cats = fr.faceBlendshapes?.[0]?.categories || [];
-    const g = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
-    const [yaw, pitch] = gazeAngles(fr.facialTransformationMatrixes?.[0], g);
-    Object.assign(f, {
-      face: true, yaw: Math.round(yaw * 10) / 10, pitch: Math.round(pitch * 10) / 10,
-      smile: r3((g("mouthSmileLeft") + g("mouthSmileRight")) / 2),
-      fc: Object.fromEntries(FACE_COEFFICIENTS.map(([k]) => [k, r3(g(k))])),
-    });
-    lm.face = fr.faceLandmarks[0].filter((_, i) => i % 6 === 0).map((p) => [p.x, p.y]);
-  }
-
+  // 상반신을 먼저 본다 — 얼굴을 못 찾았을 때 코 위치로 잘라 다시 찾으려고(구현기록 67). 모델끼리는 서로 영향이 없어 순서만 바뀜
   const pr = pose ? pose.detectForVideo(bitmap, ts) : null;
   if (pose) f.pose = false;
   const pl = pr?.landmarks?.[0];
@@ -88,6 +116,27 @@ function detect(bitmap, t) {
     });
     lm.pose = pl.map((q) => [q.x, q.y, q.visibility ?? 0]);
   } else if (pose) Object.assign(f, { g: null, gObs: false, gQ: 0 });
+
+  let fr = face ? face.detectForVideo(bitmap, ts) : null;
+  if (face) f.face = false;
+  // 화면 전체에서 못 찾았으면 코 주변을 잘라 다시(위 설명). 코 위치는 같은 Worker의 상반신 결과(한꺼번에 돌릴 때)나
+  // 앞서 돌린 자세 훑기 결과(업로드 영상, rehearse.js가 hint로 넘김)
+  let crop = false;
+  if (face && !fr?.faceLandmarks?.length && faceCrop) {
+    const box = cropBox(hint || (f.pose ? f : null), bitmap.width, bitmap.height);
+    if (box) { fr = detectFaceInCrop(bitmap, box); crop = !!fr; }
+  }
+  if (fr?.faceLandmarks?.length) {
+    const cats = fr.faceBlendshapes?.[0]?.categories || [];
+    const g = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
+    const [yaw, pitch] = gazeAngles(fr.facialTransformationMatrixes?.[0], g);
+    Object.assign(f, {
+      face: true, ...(crop ? { faceSrc: "crop" } : {}), yaw: Math.round(yaw * 10) / 10, pitch: Math.round(pitch * 10) / 10,
+      smile: r3((g("mouthSmileLeft") + g("mouthSmileRight")) / 2),
+      fc: Object.fromEntries(FACE_COEFFICIENTS.map(([k]) => [k, r3(g(k))])),
+    });
+    lm.face = fr.faceLandmarks[0].filter((_, i) => i % 6 === 0).map((p) => [p.x, p.y]);
+  }
 
   if (hand) {
     const h = hand.recognizeForVideo(bitmap, ts);
@@ -111,6 +160,11 @@ self.onmessage = async ({ data }) => {
       if (want("face")) {
         [face, d] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
         used.push(`Face ${d}`);
+        // 자른 장면용(IMAGE 모드, 위 설명). 실패해도 감지는 예전처럼 돈다
+        try {
+          [faceCrop] = await make(FaceLandmarker, "face_landmarker.task", { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true, runningMode: "IMAGE" });
+          used.push("Face crop");
+        } catch { faceCrop = null; }
       }
       if (want("pose")) {
         [pose, d] = await make(PoseLandmarker, `pose_landmarker_${data.pose || "lite"}.task`, { numPoses: 1 });
@@ -124,7 +178,7 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "frame") {
       const started = performance.now();
       try {
-        const out = detect(data.bitmap, data.t);
+        const out = detect(data.bitmap, data.t, data.hint);
         self.postMessage({ type: "result", ...out, ms: Math.round(performance.now() - started) });
       } finally { data.bitmap.close(); }
     }
