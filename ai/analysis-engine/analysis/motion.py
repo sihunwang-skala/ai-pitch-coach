@@ -65,6 +65,45 @@ def gaze_baseline(face, r, warnings):
     return round(by, 1), round(bp, 1)
 
 
+SMOOTH_POINTS = ("nose", "ls", "rs", "lw", "rw")  # 시간 평활할 점(x, y)
+SMOOTH_VALUES = ("yaw", "pitch")                  # 시간 평활할 값
+
+
+def smooth_frames(frames, win, keys=SMOOTH_POINTS + SMOOTH_VALUES):
+    """0.1초 감지값의 떨림을 줄인다: 점 좌표·얼굴 각도를 앞뒤 win장면의 가운데 맞춘 중앙값으로 바꾼 사본 목록 (구현기록 76).
+
+    왜: 손을 가만히 둔 장면(정답 초안 "resting")에서도 손목 점이 떨려, 장면 사이 이동의 8.1%가 손짓 속도 기준(0.6 어깨너비/초)을
+        넘었다. 얼굴 각도도 장면마다 보통 0.6~0.9°, 상위 1%는 5~10° 튄다. 리포트는 녹화가 끝난 뒤 계산하므로
+        앞뒤를 다 보는 가운데 맞춤 필터를 써서 늦어짐(지연)이 없다(실시간 알림 쪽은 앞만 볼 수 있어 다른 방법이 필요)
+    방법: 값이 있는 장면끼리만, 0.3초 넘게 끊기면 거기서 나눠(다른 구간 값이 섞이지 않게) 각 칸을 따로 중앙값.
+          중앙값은 평균과 달리 한 장면만 튄 값(감지 실수)을 그대로 버린다. 원본 frames는 바꾸지 않는다
+    입력: frames(0.1초 장면 목록), win(홀수 장면 수, 1 이하이면 그대로), keys(평활할 칸)
+    지금 쓰는 곳: 손짓(손목 lw·rw)만. 정답 초안 대비 손짓은 좋아지고(창 7: 초안 구간 안 61 → 72%, 손 내린 구간 손짓 65 → 55,
+          초안 구간 잡은 수 60 → 61), 시선은 그대로(92.6%), 얼굴 만지기는 나빠져서(맞음 74 → 65% — 0.5초가 안 되던 짧은
+          접근이 평활 뒤 0.5초를 넘어 늘어남) 손짓에만 쓴다
+    """
+    if not win or win <= 1:
+        return frames
+    half = win // 2
+    out = [dict(f) for f in frames]
+    for key in keys:
+        idx = [i for i, f in enumerate(frames) if f.get(key) is not None and (key not in SMOOTH_VALUES or f.get("face"))]
+        runs, cur = [], []
+        for i in idx:  # 0.3초 넘게 끊기면 다른 구간
+            if cur and frames[i]["t"] - frames[cur[-1]]["t"] > 0.3:
+                runs.append(cur); cur = []
+            cur.append(i)
+        if cur:
+            runs.append(cur)
+        for run in runs:
+            vals = np.array([frames[i][key] for i in run], dtype=float)
+            for j, i in enumerate(run):
+                seg = vals[max(0, j - half):j + half + 1]
+                m = np.median(seg, axis=0)
+                out[i][key] = [round(float(m[0]), 4), round(float(m[1]), 4)] if key in SMOOTH_POINTS else round(float(m), 1)
+    return out
+
+
 def head_drops(frames, r):
     """고개를 숙였는지(아래를 봄) 상반신 점으로 판정한 프레임 집합(id)을 돌려준다.
 
@@ -223,6 +262,9 @@ def analyze_motion(frames, rules, duration):
         #   높이 = (어깨 중심 y + 1.2 × 어깨너비 − 손목 y) / 어깨너비. 화면 y는 아래로 커지므로 양수 = 어깨 아래 1.2 어깨너비(대략 명치~배꼽)보다 위.
         #   초안 기준 중앙값: 손짓 중 0.70, 손짓 아님 0.00. 로봇 인식의 "작업 공간(관심 영역) 거르기"와 같은 방법(결정기록 26)
         vis_thr = r["wrist_visibility"]
+        # 시간 평활(구현기록 76): 손목 위치만 앞뒤 smooth_window장면의 중앙값으로(손을 가만히 둔 장면의 떨림이 속도로 잡히지 않게).
+        # 얼굴 만지기(위 2-2)·흔들림(2-1)은 원래 점을 그대로 쓴다. smooth_window가 없으면(옛 기준표) 원래 점 = 예전과 같음
+        pose_g = smooth_frames(pose, r.get("smooth_window"), keys=("lw", "rw"))
         min_raise = r.get("gesture_min_raise")  # 없으면(옛 기준표) 높이를 보지 않는다 = 기준표 0.6과 같은 결과
         active = [False] * len(pose)
         visible = 0  # 손목이 보인 프레임 수(양손 합) — 손이 화면 밖이면 경고하려고 센다
@@ -236,23 +278,23 @@ def analyze_motion(frames, rules, duration):
         for side in ("lw", "rw"):
             speeds = [0.0] * len(pose)
             for i in range(1, len(pose)):
-                f, prev = pose[i], pose[i - 1]
+                f, prev = pose_g[i], pose_g[i - 1]
                 ok = f.get(side + "Vis", 0) >= vis_thr and prev.get(side + "Vis", 0) >= vis_thr
                 visible += f.get(side + "Vis", 0) >= vis_thr
                 if ok and f["t"] > prev["t"] and raised(f, side):  # 낮은 손(무릎·책상)의 움직임은 0으로 둔다
                     speeds[i] = _dist(f[side], prev[side]) / sw / (f["t"] - prev["t"])
             for i in range(len(pose)):
-                if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(pose[i]):  # 앞뒤 2프레임씩 = 0.5초 평균
+                if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(pose_g[i]):  # 앞뒤 2프레임씩 = 0.5초 평균
                     active[i] = True
         # 얼굴 만지는 중 빼기(구현기록 65): 정답 초안 대비 엔진 손짓 182 → 157, 초안 손짓 구간 안 57 → 64%, 초안 구간을 잡은 수 61 → 60
         m["gesture_ratio"] = sum(active) / len(pose)
         # ── 2-4) 손짓 횟수와 크기: 쉬었다가(gesture_min_gap_sec 이상) 다시 움직이기 시작한 시점을 손짓 한 번으로 센다
         last_on = -9
-        for i, f in enumerate(pose):
+        for i, f in enumerate(pose_g):
             if active[i] and (i == 0 or not active[i - 1]):
                 if f["t"] - last_on >= r["gesture_min_gap_sec"]:
                     # 크기: 이후 1.5초 동안 손목이 시작점에서 가장 멀리 간 거리 (두 시점 모두 보이는 손만)
-                    seg = [g for g in pose if f["t"] <= g["t"] <= f["t"] + 1.5]
+                    seg = [g for g in pose_g if f["t"] <= g["t"] <= f["t"] + 1.5]
                     size = max((_dist(g[sd], f[sd]) for g in seg for sd in ("lw", "rw")
                                 if g.get(sd + "Vis", 0) >= vis_thr and f.get(sd + "Vis", 0) >= vis_thr),
                                default=0) / sw
