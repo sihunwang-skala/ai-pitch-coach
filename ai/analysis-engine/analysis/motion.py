@@ -118,7 +118,9 @@ def analyze_motion(frames, rules, duration):
       - gesture_speed 0.6(어깨너비/초, 이보다 빠르면 손짓 중): [처음 정한 값] 근거 기록 없음
       - gesture_min_gap_sec 0.6초(이만큼 쉬었다 움직이면 새 손짓 한 번): [처음 정한 값] 근거 기록 없음
       - gesture_min_raise(손목이 어깨 아래 1.2 어깨너비보다 이만큼 위일 때만 손짓): [정답 초안] 구현기록 64. 1.2는 근거 기록 없음(설계값, 앉은 자세의 명치~배꼽 높이)
-      - face_touch_dist 0.35(손목-코 거리, 어깨너비 배수): [처음 정한 값] 근거 기록 없음
+      - face_touch_dist 0.8(손목-코 거리, 어깨너비 배수): [정답 초안] 구현기록 65 — 0.35(처음 정한 값)는 만짐을 거의 못 잡음.
+        기준별 초안(확신 높음·중간 20개) 잡음 / 엔진 것 중 맞음: 0.35 5%·25%, 0.6 65%·80%, 0.7 85%·77%, 0.8 90%·74%, 0.9 95%·62%
+      - gesture_skip_face_touch_sec 0.5초(얼굴 만지기 구간 앞뒤로 이만큼까지 손짓으로 안 셈): 근거 기록 없음(설계값), 효과는 구현기록 65
       - smile_threshold 0.3(입꼬리 수치): [처음 정한 값] 근거 기록 없음
       - 코드 속 숫자: 얼굴이 50% 미만이면 경고, 상반신 프레임 20개 미만이면 자세·손짓 측정 불가,
         흔들림 5초 창(50프레임)·1초 간격, 손목 속도 0.5초(5프레임) 평균, 손짓 크기는 시작 뒤 1.5초,
@@ -163,7 +165,30 @@ def analyze_motion(frames, rules, duration):
         sways = [np.std(mid_x[i:i + 50]) for i in range(0, max(len(mid_x) - 50, 1), 10)]
         m["posture_sway"] = float(np.mean(sways) / sw)
 
-        # ── 2-2) 손짓 중인 시간: 손목 속도(어깨너비/초)를 0.5초 평균 내서, 기준을 넘는 프레임을 '손짓 중'으로 본다
+        # ── 2-2) 얼굴 만지기: 손목이 코 가까이(face_touch_dist) 0.5초 이상 머문 구간
+        # 손짓보다 먼저 센다 — 얼굴을 만지는 동안의 손 움직임을 손짓에서 빼려고(아래 2-3, 구현기록 65)
+        # face_touch_dist 0.35 → 0.8(기준표 0.8, 구현기록 65): 얼굴에 닿는 건 손가락이고 손목은 그 아래라,
+        #   정답 초안의 얼굴 만지기 장면에서 손목-코 거리 중앙값이 0.64(10~90%: 0.42~1.11)였다. 0.35로는 만짐 장면의 3.6%만 잡혔다
+        start = None
+        for f in pose:
+            near = any(f.get(s + "Vis", 0) >= r["wrist_visibility"] and f.get("nose")
+                       and _dist(f[s], f["nose"]) / sw < r["face_touch_dist"] for s in ("lw", "rw"))
+            if near and start is None:
+                start = f["t"]
+            elif not near and start is not None:
+                if f["t"] - start >= 0.5:
+                    touches.append({"start": start, "end": f["t"]})
+                start = None
+        m["face_touch_per_min"] = len(touches) / minutes
+
+        # 얼굴을 만지는 동안(앞뒤 gesture_skip_face_touch_sec초 포함)인가 — 이때의 손 움직임은 손짓이 아니다.
+        # 없으면(옛 기준표) 빼지 않는다 = 옛 결과 그대로
+        skip_pad = r.get("gesture_skip_face_touch_sec")
+
+        def touching(f):
+            return skip_pad is not None and any(tc["start"] - skip_pad <= f["t"] <= tc["end"] + skip_pad for tc in touches)
+
+        # ── 2-3) 손짓 중인 시간: 손목 속도(어깨너비/초)를 0.5초 평균 내서, 기준을 넘는 프레임을 '손짓 중'으로 본다
         # 손 높이 문턱(gesture_min_raise, 구현기록 64): 손목이 "손짓하는 높이"에 있을 때의 움직임만 속도로 센다.
         #   왜: 정답 초안(영상 9개)에서 손을 무릎에 둔 영상 1·5가 손짓 10·8회, 몸을 크게 흔든·팔짱 낀 영상 9가 손짓 26회로 셌다.
         #       무릎·책상 위 손도 몸이 흔들리면 손목 점이 움직여 속도 기준(0.6)을 넘는다(실영상테스트 7절 "손 숨기기 ❌"와 같은 원인).
@@ -189,10 +214,11 @@ def analyze_motion(frames, rules, duration):
                 if ok and f["t"] > prev["t"] and raised(f, side):  # 낮은 손(무릎·책상)의 움직임은 0으로 둔다
                     speeds[i] = _dist(f[side], prev[side]) / sw / (f["t"] - prev["t"])
             for i in range(len(pose)):
-                if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"]:  # 앞뒤 2프레임씩 = 0.5초 평균
+                if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(pose[i]):  # 앞뒤 2프레임씩 = 0.5초 평균
                     active[i] = True
+        # 얼굴 만지는 중 빼기(구현기록 65): 정답 초안 대비 엔진 손짓 182 → 157, 초안 손짓 구간 안 57 → 64%, 초안 구간을 잡은 수 61 → 60
         m["gesture_ratio"] = sum(active) / len(pose)
-        # ── 2-3) 손짓 횟수와 크기: 쉬었다가(gesture_min_gap_sec 이상) 다시 움직이기 시작한 시점을 손짓 한 번으로 센다
+        # ── 2-4) 손짓 횟수와 크기: 쉬었다가(gesture_min_gap_sec 이상) 다시 움직이기 시작한 시점을 손짓 한 번으로 센다
         last_on = -9
         for i, f in enumerate(pose):
             if active[i] and (i == 0 or not active[i - 1]):
@@ -215,18 +241,6 @@ def analyze_motion(frames, rules, duration):
         if not hands_seen:
             warnings.append("손이 화면에 거의 안 보임: 제스처는 '손이 안 보임'으로 해석")
 
-        # ── 2-4) 얼굴 만지기: 손목이 코 가까이(face_touch_dist) 0.5초 이상 머문 구간
-        start = None
-        for f in pose:
-            near = any(f.get(s + "Vis", 0) >= r["wrist_visibility"] and f.get("nose")
-                       and _dist(f[s], f["nose"]) / sw < r["face_touch_dist"] for s in ("lw", "rw"))
-            if near and start is None:
-                start = f["t"]
-            elif not near and start is not None:
-                if f["t"] - start >= 0.5:
-                    touches.append({"start": start, "end": f["t"]})
-                start = None
-        m["face_touch_per_min"] = len(touches) / minutes
     else:
         warnings.append("상반신이 거의 감지되지 않아 자세·제스처 지표를 계산하지 못함")
         for k in ("posture_sway", "gesture_ratio", "gesture_size", "face_touch_per_min"):
