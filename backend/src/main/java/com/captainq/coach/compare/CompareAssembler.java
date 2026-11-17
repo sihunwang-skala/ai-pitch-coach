@@ -11,6 +11,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +41,7 @@ public class CompareAssembler {
 
         List<CompareAttempt> compareAttempts = attempts.stream()
                 .map(attempt -> new CompareAttempt(
-                        attempt.getId(), attempt.getAttemptNo(), attempt.getCreatedAt(), attempt.getTotalScore()))
+                        attempt.getId(), attempt.getAttemptNo(), rehearsedDate(attempt), attempt.getTotalScore()))
                 .toList();
 
         List<Double> speeds = numbers(reports, report -> metricValue(report, "spm"), 0);
@@ -59,6 +60,12 @@ public class CompareAssembler {
                 metric("SCORE", "발표 점수", scores, 1, "", "", decideLevel(scores, true)));
 
         return new CompareView(compareAttempts, metrics, coachingPoints(reports.getLast()));
+    }
+
+    // 회차 날짜 = 실제로 연습한 시각. createdAt은 우리 DB에 저장된 시각이라 엔진에서 가져온 회차는 연습한 날과 다름.
+    // 연습 시각이 없는 회차(엔진 리포트에 created가 없을 때)만 저장된 시각으로 대신함
+    private LocalDateTime rehearsedDate(Attempt attempt) {
+        return attempt.getRehearsedAt() != null ? attempt.getRehearsedAt() : attempt.getCreatedAt();
     }
 
     // 표의 한 줄. values는 회차 순서대로 단위를 붙인 글자, deltaText는 첫 회차 대비 마지막 회차의 변화

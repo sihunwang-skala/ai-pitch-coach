@@ -19,7 +19,7 @@ public record CompareView(
     public record CompareAttempt(
             Long attemptId,
             int attemptNo,          // 1부터 시작
-            LocalDateTime date,     // "2026-11-09T11:45:00"
+            LocalDateTime date,     // 실제로 연습한 시각 (한국 시간). 예 "2026-11-09T11:45:00"
             Double score            // 발표 점수, 5점 만점 (예 3.9). 측정 못 했으면 null
     ) {}
 
