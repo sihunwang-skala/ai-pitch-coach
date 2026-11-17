@@ -110,6 +110,27 @@ const contextCard = CTX.length ? `<div class="card" style="margin-top:14px">
 // ── v0.5 칸들 ──
 const ratings = await (await fetch(`/api/reports/${id}/ratings`)).json();
 const pillS = { "달성": "good", "나아짐": "info", "그대로": "bad", "확인 불가": "warn" };
+// 내 말버릇(구현기록 74): 점수에 안 들어감. 시각 칩을 누르면 그 순간부터 재생(evChips와 같은 .ev 표시)
+const H = r.habits;
+const tChips = (ts) => (ts || []).map((t) => `<span class="ev" data-t="${t}" title="이 순간부터 재생">${fmtT(t)}</span>`).join("");
+const habitRows = H ? [
+  ...(H.openers || []).map((o) => `<div class="finding"><span>문장을 <b>"${esc(o.word)}"</b>로 시작 ${o.count}번 <span class="muted small">(문장의 ${Math.round(o.share * 100)}%${H.script_used ? `, 대본에는 ${o.script_count}번` : ""})</span><br>${tChips(o.times)}</span></div>`),
+  ...(H.endings?.hedge?.flag ? [`<div class="finding"><span>말끝 <b>"~것 같습니다"</b> ${H.endings.hedge.count}번 <span class="muted small">— 자신 없어 보일 수 있어요${H.script_used ? `, 대본에는 ${H.endings.hedge.script_count}번` : ""}</span><br>${tChips(H.endings.hedge.times)}</span></div>`] : []),
+  ...(H.phrases || []).map((p) => `<div class="finding"><span>자주 쓴 말 <b>"${esc(p.text.replace(/ /g, ""))}"</b> ${p.count}번 <span class="muted small">(분당 ${p.per_min}번${H.script_used ? `, 대본에는 ${p.script_count}번` : ""})</span><br>${tChips(p.times)}</span></div>`),
+  ...((H.repeats || []).length ? [`<div class="finding"><span>같은 말 두 번 ${H.repeats.length}번 <span class="muted small">(${[...new Set(H.repeats.map((x) => x.word))].map(esc).join(", ")})</span><br>${tChips(H.repeats.map((x) => x.t))}</span></div>`] : []),
+] : [];
+const habitsCard = H ? `<div class="card" style="margin-top:20px"><b>내 말버릇</b> <span class="muted small">— 점수에는 안 들어갑니다. 버릇이 다 나쁜 건 아니에요. 고치고 싶은 것만 골라 보세요</span>
+  ${habitRows.join("") || `<div class="muted small" style="margin-top:6px">눈에 띄는 말버릇이 없어요${H.script_used ? " (대본에 없는 말 기준)" : " (대본이 없어 알려진 말버릇 낱말만 봤어요)"}</div>`}
+  <div class="muted small" style="margin-top:6px">말끝: "~니다" ${H.endings?.nida ?? 0} · "~요" ${H.endings?.yo ?? 0} · 그 밖 ${H.endings?.other ?? 0}${H.method === "words" ? " · 형태소 분석을 못 해 띄어쓰기 낱말로 셈" : ""}</div></div>` : "";
+
+// 청중에게 어떻게 보일 수 있나(구현기록 78): 30초 구간 인상과 근거 행동. 속마음 추정이 아니고 점수에 안 들어감
+const IM = r.impressions;
+const imWins = (IM?.windows || []).filter((w) => w.impressions.some((i) => i.kind === "caution"));
+const imCard = IM ? `<div class="card" style="margin-top:20px"><b>청중에게 어떻게 보일 수 있나</b> <span class="muted small">— 30초 구간마다 행동으로 본 인상. 속마음이 아니라 보는 사람이 받을 수 있는 느낌이고, 점수에는 안 들어갑니다</span>
+  <div style="margin-top:6px">${(IM.summary || []).map((s) => `<span class="pill ${s.kind === "good" ? "good" : "warn"}">${esc(s.label)} ${s.count}구간</span>`).join(" ") || '<span class="muted small">두드러진 인상이 없어요</span>'}</div>
+  ${imWins.map((w) => `<div class="finding" data-t="${w.start}"><span class="t">${fmtT(w.start)}–${fmtT(w.end)}</span><span>${w.impressions.filter((i) => i.kind === "caution").map((i) => `<b>${esc(i.label)}</b>${i.weak ? ' <span class="muted small">(근거 약함)</span>' : ""} <span class="muted small">— ${i.cues.map((c) => esc(c.text)).join(", ")}</span>`).join("<br>")}</span></div>`).join("")}
+  <div class="muted small" style="margin-top:6px">근거 연구: ${[...new Set((IM.windows || []).flatMap((w) => w.impressions.map((i) => i.basis)))].map(esc).join(" · ") || "-"}</div></div>` : "";
+
 const goalResults = (r.goal_results || []).length ? `<div class="card" style="margin-top:14px"><b>지난 회차 목표</b>
   <span class="muted small">— ${r.goal_results.filter((g) => g.status === "달성").length}/${r.goal_results.length} 달성</span>
   ${r.goal_results.map((g) => `<div style="margin-top:6px"><span class="pill ${pillS[g.status]}">${g.status}</span> ${esc(g.goal.text)} <span class="muted small">${esc(g.now)}</span></div>`).join("")}</div>` : "";
@@ -242,6 +263,8 @@ app.innerHTML = `
     </div>
   </div>
 
+  ${imCard}
+  ${habitsCard}
   ${restartCard}
   ${crossCard}
   ${termCard}

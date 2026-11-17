@@ -12,5 +12,8 @@ scipy==1.18.1
 librosa==1.0.0
 soundfile==0.14.0
 pypdf==6.21.4
+# 한국어 형태소 분석(말버릇 찾기, analysis/morph.py). 모델(kiwipiepy_model 약 104MB)이 따라 설치됨. Apache-2.0.
+# 메모리를 약 0.5GB 써서 서버에 늘 올려 두지 않고 분석 때만 따로 띄운다(구현기록 74)
+kiwipiepy==0.24.1
 # 선택: LLM_PROVIDER=bedrock(AWS Bedrock Claude)로 바꿀 때만. 지금 기본(ollama)에서는 필요 없음
 # anthropic

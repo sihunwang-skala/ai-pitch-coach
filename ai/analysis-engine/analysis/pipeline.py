@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import audio as A
 from . import clock
-from . import crosscheck, goals, llm, motion, qa, restarts, scoring
+from . import crosscheck, goals, habits, impressions, llm, motion, qa, restarts, scoring
 from . import script as S
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.1"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46)
+SCHEMA_VERSION = "1.2"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -414,6 +414,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     report["goals"] = goals.make(report)
     report["goal_results"] = goals.evaluate((prev or {}).get("report", {}).get("goals"), report) if prev else []
     report["prev_id"] = (prev or {}).get("report", {}).get("id")
+    # 말버릇(점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
+    t_h = time.time()
+    report["habits"] = habits.find(words, timeline.get("script", ""), dur)
+    report["timing"]["habits"] = round(time.time() - t_h, 1)
+    # 청중에게 어떻게 보일 수 있나(30초 구간, 점수에는 안 씀, 구현기록 78)
+    report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
     return report
 
 
@@ -522,6 +528,9 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     for k, v in (("schemaVersion", SCHEMA_VERSION), ("status", "DONE"), ("error", None), ("attemptId", None)):
         report.setdefault(k, v)
     report["goals"] = goals.make(report)
+    # 대본이 바뀌었을 수 있으니 말버릇도 다시(대본에 없는 말인지가 달라짐, 구현기록 74)
+    report["habits"] = habits.find(report["words"], timeline.get("script", ""), report["duration"])
+    report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
     return report
 
 
