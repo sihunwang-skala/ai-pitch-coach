@@ -35,7 +35,7 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.2"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇, 본인만 보기) 추가 (구현기록 74)
+SCHEMA_VERSION = "1.2"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇, 점수에 안 씀) 추가 (구현기록 74)
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -414,7 +414,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     report["goals"] = goals.make(report)
     report["goal_results"] = goals.evaluate((prev or {}).get("report", {}).get("goals"), report) if prev else []
     report["prev_id"] = (prev or {}).get("report", {}).get("id")
-    # 말버릇(본인만 보는 카드, 점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
+    # 말버릇(점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
     t_h = time.time()
     report["habits"] = habits.find(words, timeline.get("script", ""), dur)
     report["timing"]["habits"] = round(time.time() - t_h, 1)

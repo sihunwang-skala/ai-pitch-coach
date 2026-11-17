@@ -110,7 +110,7 @@ const contextCard = CTX.length ? `<div class="card" style="margin-top:14px">
 // ── v0.5 칸들 ──
 const ratings = await (await fetch(`/api/reports/${id}/ratings`)).json();
 const pillS = { "달성": "good", "나아짐": "info", "그대로": "bad", "확인 불가": "warn" };
-// 내 말버릇(구현기록 74): 본인만 보는 정보, 점수에 안 들어감. 시각 칩을 누르면 그 순간부터 재생(evChips와 같은 .ev 표시)
+// 내 말버릇(구현기록 74): 점수에 안 들어감. 시각 칩을 누르면 그 순간부터 재생(evChips와 같은 .ev 표시)
 const H = r.habits;
 const tChips = (ts) => (ts || []).map((t) => `<span class="ev" data-t="${t}" title="이 순간부터 재생">${fmtT(t)}</span>`).join("");
 const habitRows = H ? [
@@ -119,7 +119,7 @@ const habitRows = H ? [
   ...(H.phrases || []).map((p) => `<div class="finding"><span>자주 쓴 말 <b>"${esc(p.text.replace(/ /g, ""))}"</b> ${p.count}번 <span class="muted small">(분당 ${p.per_min}번${H.script_used ? `, 대본에는 ${p.script_count}번` : ""})</span><br>${tChips(p.times)}</span></div>`),
   ...((H.repeats || []).length ? [`<div class="finding"><span>같은 말 두 번 ${H.repeats.length}번 <span class="muted small">(${[...new Set(H.repeats.map((x) => x.word))].map(esc).join(", ")})</span><br>${tChips(H.repeats.map((x) => x.t))}</span></div>`] : []),
 ] : [];
-const habitsCard = H ? `<div class="card" style="margin-top:20px"><b>내 말버릇</b> <span class="muted small">— 나만 보는 정보, 점수에는 안 들어갑니다. 버릇이 다 나쁜 건 아니에요. 고치고 싶은 것만 골라 보세요</span>
+const habitsCard = H ? `<div class="card" style="margin-top:20px"><b>내 말버릇</b> <span class="muted small">— 점수에는 안 들어갑니다. 버릇이 다 나쁜 건 아니에요. 고치고 싶은 것만 골라 보세요</span>
   ${habitRows.join("") || `<div class="muted small" style="margin-top:6px">눈에 띄는 말버릇이 없어요${H.script_used ? " (대본에 없는 말 기준)" : " (대본이 없어 알려진 말버릇 낱말만 봤어요)"}</div>`}
   <div class="muted small" style="margin-top:6px">말끝: "~니다" ${H.endings?.nida ?? 0} · "~요" ${H.endings?.yo ?? 0} · 그 밖 ${H.endings?.other ?? 0}${H.method === "words" ? " · 형태소 분석을 못 해 띄어쓰기 낱말로 셈" : ""}</div></div>` : "";
 
