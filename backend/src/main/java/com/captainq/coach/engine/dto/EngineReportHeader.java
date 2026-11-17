@@ -12,7 +12,7 @@ import java.time.ZoneId;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record EngineReportHeader(
         String schemaVersion,                                   // report.json 모양 버전 (예 "1.1"). 옛 리포트엔 없음(null)
-        String status,                                          // DONE / FAILED
+        String status,                                          // DONE / FAILED. 옛 리포트엔 없음(null)
         @JsonProperty("id") String engineReportId,
         @JsonProperty("created") OffsetDateTime createdAt,
         @JsonProperty("duration") Double durationSec,
@@ -26,9 +26,10 @@ public record EngineReportHeader(
         return schemaVersion == null || schemaVersion.startsWith("1.");
     }
 
-    // 분석이 끝난 리포트인지
+    // 분석이 끝난 리포트인지. 형식 표시가 없는 옛 리포트는 원본에 status 칸도 없어서(null) 끝난 것으로 봄
+    // (엔진 목록도 이런 리포트를 DONE으로 채워 보여 줌 — 후보에 뜨는데 가져오기만 거절되면 안 됨)
     public boolean isDone() {
-        return "DONE".equals(status);
+        return status == null || "DONE".equals(status);
     }
 
     // 연습한 시각을 한국 시간으로

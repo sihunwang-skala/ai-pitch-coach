@@ -20,14 +20,15 @@ public class AttemptService {
     // 엔진에서 받아 검사까지 끝난 리포트를 새 회차로 저장 (AttemptImportService가 엔진 호출 뒤에 부름)
     // 엔진 호출은 이미 끝났으니, 이 트랜잭션은 DB 작업만 해서 짧게 끝남
     @Transactional
-    public Long saveImported(Long proposalId, EngineReportHeader header, String reportJson) {
+    // engineReportId는 원본 JSON의 id가 아니라 요청으로 받은 값을 씀 — 원본에 id가 없어도 중복 검사가 뚫리지 않게
+    public Long saveImported(Long proposalId, String engineReportId, EngineReportHeader header, String reportJson) {
         // 제안을 이 트랜잭션 안에서 다시 꺼냄 — 밖에서 꺼낸 엔티티는 JPA가 관리하지 않아 touch()가 저장되지 않음
         Proposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
 
         // 엔진을 기다리는 사이 같은 리포트를 다른 요청이 먼저 저장했는지 다시 확인 (버튼 두 번 누름)
         // 그래도 동시에 들어오면 engineReportId unique 제약이 마지막으로 막음
-        if (attemptRepository.existsByEngineReportId(header.engineReportId())) {
+        if (attemptRepository.existsByEngineReportId(engineReportId)) {
             throw new BusinessException(ErrorCode.ATTEMPT_ALREADY_IMPORTED);
         }
 
@@ -37,7 +38,7 @@ public class AttemptService {
                 .orElse(1);
 
         // 연습 시각은 한국 시간으로 바꾼 값 (createdAt 그대로는 UTC라 9시간 틀림)
-        Attempt attempt = Attempt.imported(proposal, attemptNo, header.engineReportId(), header.rubricVersion(),
+        Attempt attempt = Attempt.imported(proposal, attemptNo, engineReportId, header.rubricVersion(),
                 header.totalScore(), header.durationSec(), header.createdAtInSeoul(), reportJson);
         Attempt savedAttempt = attemptRepository.save(attempt);
 
