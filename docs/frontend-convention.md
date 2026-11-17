@@ -1,4 +1,4 @@
-# 프론트엔드 협업 규칙 (v0.11)
+# 프론트엔드 협업 규칙 (v0.12)
 
 > 작성: 최인서 · 2026-11-09
 > v0.2 변경: 스타일 방식 **CSS Modules** 확정
@@ -11,6 +11,7 @@
 > v0.9 변경: **화면 틀 구조 추가** — `layouts/`(제안 밖·제안 안 틀), `pages/Rehearsal/`(5단계 틀), `SplitPane`, 주소 함수는 `src/paths.ts`로 분리, 공통 컴포넌트 `Menu`·`Toast`·`Tabs`·`StepTabs`·`ProfileChip` 추가 (문서 2·6·9)
 > v0.10 변경: **용어를 proposal로 통일** — 주소 `/proposals/...`, API `/api/proposals/...`, 파라미터 `proposalId` (백엔드와 합의). `presentationDate`(발표일)와 `Rehearsal`은 그대로
 > v0.11 변경: **문서 API 기반 추가** — `client.ts`가 `FormData`를 받으면 `Content-Type`을 넣지 않음, 문서 목록·업로드 API와 훅, 개발용 가짜 데이터 스위치 `VITE_USE_MOCK` (문서 2·5·13)
+> v0.12 변경: **피그마 v4 기준으로 틀 변경** — 색 토큰을 짙은 초록·청록으로 교체(`--color-header`, `--color-accent` 추가), 제안 안 헤더는 단계 탭 대신 가운데 메뉴 `TopNav`(홈 · 자료 올리기 · 발표 스크립트 · 발표 리허설 · 질의응답 연습 · 리포트), 주소 추가(`paths.home`·`documents`·`script`·`rehearsal`·`qa`·`qaReport`·`login` 등), 로그인은 미리 넣어 둔 계정 5개(`mocks/user.ts`, `lib/session.ts`, `layouts/RequireAuth`), 로그인 전 틀 `PublicLayout` 추가. 개요(문서 업로드) 화면 주소는 `/proposals/:id` → `/proposals/:id/documents`. 공통 컴포넌트 `PageHero`(배경 그라데이션·유리 Q·큰 제목 줄) 추가, `Layout`은 로고 주소 `homeTo`를 받고 부제는 없앰, 날짜 글자 함수는 `utils/date.ts`
 > 대상: 팀원1 임승민(발표 리포트·내 제안 목록) / 팀원2 최인서(개요 업로드·회차 비교·공통 컴포넌트)
 > 스택: TypeScript + React + Vite
 > 백엔드 규칙은 승민님이 따로 정리해서 공유 예정. 이 문서는 **프론트끼리 맞출 것**만 다룸

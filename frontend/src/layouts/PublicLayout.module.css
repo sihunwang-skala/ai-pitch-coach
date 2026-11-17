@@ -1,0 +1,22 @@
+.link {
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-on-primary);
+}
+
+.cta {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-header);
+}
+
+.link:focus-visible,
+.cta:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}

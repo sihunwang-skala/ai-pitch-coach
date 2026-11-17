@@ -1,26 +1,126 @@
-.meta {
-  font-size: var(--font-base);
-  color: var(--color-text-sub);
-  min-height: 20px;
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  flex: 1;
+  min-width: 0;
+  min-height: 334px;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
 }
-.progress {
-  font-size: var(--font-base);
-  margin-top: var(--space-2);
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dday {
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
   color: var(--color-primary);
 }
-.badges {
+
+.date {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+}
+
+.client {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+/* 단계 동그라미 4개 + 지금 단계 이름 */
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: var(--border-width) solid var(--color-primary-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+/* 동그라미 사이를 잇는 선 */
+.step + .step::before {
+  content: '';
+  position: absolute;
+  right: 100%;
+  width: var(--space-6);
+  height: var(--indicator-width);
+  background: var(--color-primary-border);
+}
+
+.done {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.current {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.done + .step::before {
+  background: var(--color-primary);
+}
+
+.progressText {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.chips {
   display: flex;
   gap: var(--space-1-5);
-  margin-top: var(--space-3);
-  min-height: 22px;
 }
+
 .footer {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-top: var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: auto;
 }
+
 .lastWorked {
-  font-size: var(--font-sm);
-  color: var(--color-text-muted);
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
 }

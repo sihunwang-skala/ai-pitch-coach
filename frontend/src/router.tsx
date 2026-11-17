@@ -1,38 +1,66 @@
 // src/router.tsx — 라우트 정의 (주소 → 화면 연결). 주소를 만드는 함수는 src/paths.ts
-import { createBrowserRouter, Navigate } from 'react-router';
+// 화면 구성과 순서는 피그마 v4 기준. PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
+import { createBrowserRouter } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
+import { PublicLayout } from '@/layouts/PublicLayout';
+import { RequireAuth } from '@/layouts/RequireAuth';
+import { RootPage } from '@/layouts/RootPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
+import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { OverviewPage } from '@/pages/Overview/OverviewPage';
-import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
-import { paths } from '@/paths';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
+import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
+import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 
 export const router = createBrowserRouter([
-  // 제안 밖 화면 — 헤더에 로고와 프로필만
+  // 로그인 전 화면 — 헤더에 로고와 로그인 링크만
   {
-    element: <MainLayout />,
+    element: <PublicLayout />,
     children: [
-      { path: '/', element: <Navigate to={paths.proposals()} replace /> },
-      // 아래 PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-      { path: '/proposals', element: <ProposalsPage /> }, // 승민
-      { path: '*', element: <NotFoundPage /> },
+      { path: '/', element: <RootPage /> }, // 승민 (랜딩)
+      { path: '/login', element: <LoginPage /> }, // 인서
+      { path: '/signup', element: <PlaceholderPage name="회원가입" /> }, // 인서 (화면만)
+      { path: '/pricing', element: <PlaceholderPage name="요금" /> }, // 승민 (화면만)
     ],
   },
-  // 제안 안 화면 — 헤더에 단계 탭이 붙음
+  // 여기부터는 로그인해야 볼 수 있음
   {
-    path: '/proposals/:proposalId',
-    element: <ProposalLayout />,
+    element: <RequireAuth />,
     children: [
-      { index: true, element: <OverviewPage /> }, // 인서
-      // '제안 발표 준비' 단계 — 하위 탭(발표 리포트·회차 비교)을 같이 씀
+      // 제안 밖 화면 — 헤더에 로고와 프로필만
       {
-        element: <RehearsalLayout />,
+        element: <MainLayout />,
         children: [
-          { path: 'attempts/:attemptId/report', element: <PlaceholderPage name="발표 리포트" /> }, // 승민
-          { path: 'compare', element: <ComparePage /> }, // 인서
+          { path: '/proposals', element: <ProposalsPage /> }, // 승민
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+      // 제안 안 화면 — 헤더 가운데에 메뉴가 붙음 (홈 · 자료 올리기 · … · 리포트)
+      {
+        path: '/proposals/:proposalId',
+        element: <ProposalLayout />,
+        children: [
+          { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
+          { path: 'documents', element: <OverviewPage /> }, // 인서 — 자료 올리기
+          { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
+          { path: 'rehearsal', element: <PlaceholderPage name="발표 리허설" /> }, // 인서
+          { path: 'qa', element: <PlaceholderPage name="질의응답 연습" /> }, // 인서
+          { path: 'qa/questions', element: <PlaceholderPage name="예상 질문 목록" /> }, // 인서
+          // '리포트' 메뉴 — 탭(발표 리포트 · 질의응답 리포트 · 회차 비교)을 같이 씀
+          {
+            element: <RehearsalLayout />,
+            children: [
+              {
+                path: 'attempts/:attemptId/report',
+                element: <PlaceholderPage name="발표 리포트" />, // 승민
+              },
+              { path: 'qa-report', element: <PlaceholderPage name="질의응답 리포트" /> }, // 승민
+              { path: 'compare', element: <ComparePage /> }, // 인서
+            ],
+          },
         ],
       },
     ],

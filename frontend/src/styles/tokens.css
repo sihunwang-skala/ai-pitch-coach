@@ -1,14 +1,21 @@
-/* src/styles/tokens.css — 색·폰트·간격·모서리 토큰 (피그마 '확정 화면' 기준) */
+/* src/styles/tokens.css — 색·폰트·간격·모서리 토큰 (피그마 v4 기준: 짙은 초록·청록·모래색) */
 :root {
   /* 색 — 주요 */
-  --color-primary: #4b3be0; /* 주요 버튼·선택 탭·링크 */
+  --color-primary: #27606c; /* 선택 탭·링크·그래프 강조 (청록) */
+  --color-header: #173f49; /* 상단 메뉴 배경·주요 버튼 (가장 어두운 초록) */
+  --color-accent: #173f49; /* 주요 버튼 배경 */
+  --color-sand: #e6bd8b; /* 가는 강조선 (현재 단계 밑줄 등) */
+  --color-sand-soft: #f9f0e2; /* 배경에 옅게 깔리는 모래색 */
+  --color-hero-deep: #1e505b; /* 배경 그라데이션 2번째 */
+  --color-hero-mid: #3f7f88; /* 배경 그라데이션 3번째 */
+  --color-hero-light: #a9c6c2; /* 배경 그라데이션 4번째 */
   --color-on-primary: #ffffff; /* primary 위 글자 */
-  --color-on-primary-sub: #d9d6fa; /* 헤더 부제·비활성 탭 글자 */
-  --color-on-primary-muted: #a89eed; /* 헤더 잠긴 탭 글자·테두리 */
+  --color-on-primary-sub: #cfe0e0; /* 헤더 부제·비활성 탭 글자 */
+  --color-on-primary-muted: #8fb3b6; /* 헤더 잠긴 탭 글자·테두리 */
   --color-on-primary-overlay: rgba(255, 255, 255, 0.16); /* 헤더 안 아이콘·칩 배경 */
-  --color-primary-soft: #f1effe; /* 보라 칩·요약 박스·선택된 메뉴 배경 */
-  --color-primary-softer: #f7f6ff; /* 업로드 칸 배경 */
-  --color-primary-border: #c7c2f7; /* 업로드 칸 점선 */
+  --color-primary-soft: #e9f1f1; /* 청록 칩·요약 박스·선택된 메뉴 배경 */
+  --color-primary-softer: #f5f8f8; /* 업로드 칸 배경 */
+  --color-primary-border: #b9d3d4; /* 업로드 칸 점선 */
 
   /* 색 — 상태 (배지는 level로만 결정) */
   --color-success-bg: #ecf9f0;
@@ -18,17 +25,18 @@
   --color-warning: #d17305;
   --color-danger-bg: #feebeb;
   --color-danger: #cc2b2b;
-  --color-neutral-bg: #f3f4f6;
-  --color-neutral: #6b7380;
+  --color-neutral-bg: #f1f4f4;
+  --color-neutral: #5f6f74;
 
   /* 색 — 글자·면 */
-  --color-text: #121726; /* 본문 */
-  --color-text-sub: #6b7380; /* 라벨·설명 */
-  --color-text-muted: #9ea3ad; /* 안내 문구·비활성 */
-  --color-border: #e5e8ed; /* 카드·표 테두리 */
-  --color-bg: #fbfbfc; /* 콘텐츠 영역 배경 */
+  --color-text: #0f1217; /* 본문 */
+  --color-text-sub: #5f6f74; /* 라벨·설명 */
+  --color-text-muted: #97a3a6; /* 안내 문구·비활성 */
+  --color-border: #dfe7e8; /* 카드·표 테두리 */
+  --color-bg: #f8fafa; /* 콘텐츠 영역 배경 */
   --color-surface: #ffffff; /* 카드·입력 배경 */
-  --color-toast: #1f212b; /* 토스트 배경 */
+  --color-toast: #0f1217; /* 토스트 배경 */
+  --color-shadow: rgba(15, 18, 23, 0.08); /* 카드 그림자 */
 
   /* 간격 */
   --space-0-5: 2px;
@@ -88,7 +96,19 @@
   --line-height: 1.5;
   --line-height-tight: 1.4; /* 프로필 칩·메뉴 */
 
+  /* 배경 그라데이션이 바뀌는 높이 (피그마 v4 hero-bg, 헤더 높이만큼 뺀 값) */
+  --hero-stop-deep: 180px;
+  --hero-stop-mid: 380px;
+  --hero-stop-light: 520px;
+  --hero-stop-sand: 610px;
+  --hero-stop-end: 700px;
+
   /* 크기 */
+  --size-logo: 32px; /* 헤더 로고 네모 */
+  --size-icon-button: 38px; /* 헤더 동그란 버튼 (알림) */
+  --size-hero-q: 260px; /* 배경 유리 Q 너비 */
+  --font-hero: 36px; /* 화면 큰 제목 (배경 위) */
+  --radius-card: 24px; /* v4 카드 */
   --size-header-icon: 44px;
   --size-step: 18px; /* 단계 번호 동그라미 */
   --size-section-num: 26px; /* 왼쪽 패널 묶음 번호 동그라미 */

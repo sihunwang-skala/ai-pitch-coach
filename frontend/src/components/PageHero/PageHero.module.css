@@ -1,0 +1,79 @@
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 100%;
+  /* 헤더(짙은 초록)와 이어지도록 같은 색에서 시작해 아래로 갈수록 밝아짐 */
+  background:
+    linear-gradient(
+        180deg,
+        var(--color-header) 0,
+        var(--color-hero-deep) var(--hero-stop-deep),
+        var(--color-hero-mid) var(--hero-stop-mid),
+        var(--color-hero-light) var(--hero-stop-light),
+        var(--color-sand-soft) var(--hero-stop-sand),
+        var(--color-surface) var(--hero-stop-end)
+      )
+      no-repeat,
+    var(--color-surface);
+}
+
+/* 배경 장식 — 글자와 버튼 뒤에 깔림 */
+.glassQ {
+  position: absolute;
+  top: var(--space-2);
+  left: 53%;
+  width: var(--size-hero-q);
+  pointer-events: none;
+  user-select: none;
+}
+
+.head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-5) var(--space-7) 0;
+  color: var(--color-on-primary);
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+
+.titles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--font-hero);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+}
+
+.subtitle {
+  font-size: var(--font-title);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  flex-shrink: 0;
+}
+
+.body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-7) var(--space-8);
+}
