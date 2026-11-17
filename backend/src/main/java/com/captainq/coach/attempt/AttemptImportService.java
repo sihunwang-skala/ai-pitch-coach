@@ -12,6 +12,7 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -73,8 +74,14 @@ public class AttemptImportService {
         validate(proposal, header);
 
         // 저장만 트랜잭션 안에서
-        Long attemptId = attemptService.saveImported(proposalId, header, reportJson);
-        return new AttemptImportResponse(attemptId);
+        try {
+            Long attemptId = attemptService.saveImported(proposalId, engineReportId, header, reportJson);
+            return new AttemptImportResponse(attemptId);
+        } catch (DataIntegrityViolationException e) {
+            // 두 가져오기가 정확히 동시에 저장되면 unique 제약(같은 리포트, 같은 회차 번호)에 걸림 → 500 대신 409
+            log.warn("가져오기 저장 충돌: proposalId={} engineReportId={}", proposalId, engineReportId);
+            throw new BusinessException(ErrorCode.ATTEMPT_IMPORT_CONFLICT);
+        }
     }
 
     // report.json 원본 문자열에서 맨 위 칸만 읽기. JSON이 깨졌으면 우리가 읽을 수 없는 형식

@@ -70,11 +70,13 @@ class EngineReportMappingTest {
                 {"schemaVersion": "1.1", "status": "FAILED", "id": "r2"}
                 """, EngineReportHeader.class);
         EngineReportHeader legacy = jsonMapper.readValue("""
-                {"status": "DONE", "id": "r3"}
+                {"id": "r3", "total": 3.8}
                 """, EngineReportHeader.class);
 
         assertThat(newFormat.isSupportedSchema()).isFalse();
         assertThat(failed.isDone()).isFalse();
-        assertThat(legacy.isSupportedSchema()).isTrue(); // 형식 표시가 없는 옛 리포트는 허용
+        // 옛 리포트는 schemaVersion·status 칸이 둘 다 없음 → 가져올 수 있어야 함
+        assertThat(legacy.isSupportedSchema()).isTrue();
+        assertThat(legacy.isDone()).isTrue();
     }
 }
