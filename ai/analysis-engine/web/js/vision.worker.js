@@ -91,6 +91,15 @@ function gazeAngles(matrix, g) {
   return [yaw, pitch];
 }
 
+// ── 연구 모드(원자료 저장, 구현기록 75): 켜면 장면마다 아래를 raw로 더 돌려준다. 끄면(기본) 예전과 똑같다
+//   몸 33점: 화면 좌표(x, y, z, 보임) + 3D 좌표(worldLandmarks, 엉덩이 중심 기준 미터) — 3D 정규화·손짓 종류 분류용
+//   손 최대 2개 × 21점: 화면 좌표 + 3D 좌표 + 왼손/오른손 — 손짓 종류·손가락 버릇용
+//   얼굴: 표정 계수 52개 전부(지금은 6개만 저장) + 머리 방향 행렬 16개 — 말한 사람 확인(입 벌어짐)·인상용
+//   얼굴 점 478개는 넣지 않는다(얼굴 모양 그대로라 개인정보가 크고, 장면당 약 1,400개 숫자로 크기도 큼)
+//   숫자는 소수 4자리. 15분(9,000장면)이면 JSON 약 30MB, 압축하면 몇 MB(rehearse.js가 gzip으로 올림)
+const r4 = (v) => Math.round(v * 1e4) / 1e4;
+const pts = (arr, z = true, vis = false) => (arr || []).map((q) => [r4(q.x), r4(q.y), ...(z ? [r4(q.z ?? 0)] : []), ...(vis ? [r4(q.visibility ?? 0)] : [])]);
+
 // ── 발표자 고정(구현기록 77, 결정기록 26 ③ 같은 사람 추적): 몸 최대 MAX_PEOPLE명·얼굴 3개·손 4개를 찾은 뒤 발표자 것만 고른다.
 // 왜: 예전엔 몸 1명·얼굴 1개만 찾아(numPoses·numFaces 1) 다른 사람이 화면에 들어오면 MediaPipe가 그 사람을 골라
 //     발표자 대신 그 사람의 시선·손짓을 잴 수 있었다(촬영시험 계획 H1~H7 "다른 사람" 조건)
@@ -117,13 +126,14 @@ function choosePerson(lms, t) {
 // 결과 묶음(여러 사람·여러 손)에서 i번째만 남긴 사본
 const pick = (res, i, keys) => Object.fromEntries(keys.map((k) => [k, res?.[k]?.[i] != null ? [res[k][i]] : []]));
 
-function detect(bitmap, t, hint) {
+function detect(bitmap, t, hint, research = false) {
   const ts = Math.max(Math.round(t * 1000) + 1, lastTs + 1);
   lastTs = ts;
   const aspect = bitmap.width / bitmap.height;
   // 올린 모델의 칸만 채운다. 모델을 따로 돌리면(only) 결과를 같은 t로 합친다 (실행순서와_부하.pdf, 구현기록 43)
   const f = { t: Math.round(t * 100) / 100 };
   const lm = { face: null, pose: null, hands: [] };
+  const raw = research ? {} : null;
 
   // 상반신을 먼저 본다 — 얼굴을 못 찾았을 때 코 위치로 잘라 다시 찾으려고(구현기록 67). 모델끼리는 서로 영향이 없어 순서만 바뀜
   const pr = pose ? pose.detectForVideo(bitmap, ts) : null;
@@ -144,6 +154,7 @@ function detect(bitmap, t, hint) {
       g: c.kind, gObs: c.observable, gQ: Math.round(c.quality * 100) / 100,
     });
     lm.pose = pl.map((q) => [q.x, q.y, q.visibility ?? 0]);
+    if (raw) { raw.pose = pts(pl, true, true); raw.pose_world = pts(pr.worldLandmarks?.[pi]); }
   } else if (pose) Object.assign(f, { g: null, gObs: false, gQ: 0 });
 
   let fr = face ? face.detectForVideo(bitmap, ts) : null;
@@ -173,6 +184,12 @@ function detect(bitmap, t, hint) {
       fc: Object.fromEntries(FACE_COEFFICIENTS.map(([k]) => [k, r3(g(k))])),
     });
     lm.face = fr.faceLandmarks[0].filter((_, i) => i % 6 === 0).map((p) => [p.x, p.y]);
+    if (raw) {
+      raw.face_bs = cats.map((c) => r4(c.score));
+      if (!detect.namesSent && cats.length) { raw.face_bs_names = cats.map((c) => c.categoryName); detect.namesSent = true; } // 이름은 처음 한 번만
+      raw.face_mat = Array.from(fr.facialTransformationMatrixes?.[0]?.data || []).map(r4);
+      if (crop) raw.face_crop = true;
+    }
   }
 
   if (hand) {
@@ -195,8 +212,15 @@ function detect(bitmap, t, hint) {
     const hi = interpretHands(hands);
     Object.assign(f, { hk: hi.kinds, hObs: hi.observable, hs: Object.fromEntries(Object.entries(hi.scores).map(([k, v]) => [k, r3(v)])) });
     lm.hands = hands.map((x) => x.landmarks.map((q) => [q.x, q.y]));
+    if (raw) {
+      const side = h.handedness || h.handednesses || [];
+      raw.hands = (h.landmarks || []).map((l, i) => ({
+        side: side[i]?.[0]?.categoryName || null, pts: pts(l), world: pts(h.worldLandmarks?.[i]),
+        gesture: h.gestures[i]?.[0]?.categoryName || "None",
+      }));
+    }
   }
-  return { frame: f, landmarks: lm };
+  return { frame: f, landmarks: lm, raw };
 }
 
 self.onmessage = async ({ data }) => {
@@ -227,7 +251,7 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "frame") {
       const started = performance.now();
       try {
-        const out = detect(data.bitmap, data.t, data.hint);
+        const out = detect(data.bitmap, data.t, data.hint, !!data.research);
         self.postMessage({ type: "result", ...out, ms: Math.round(performance.now() - started) });
       } finally { data.bitmap.close(); }
     }
