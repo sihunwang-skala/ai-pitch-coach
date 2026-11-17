@@ -152,6 +152,7 @@ SEGMENT_TIPS = {
     "TRAILING_DROP": "문장 마지막 두 글자까지 힘을 빼지 말고 말해 보세요",
     "FILLER": "'음·어'가 나올 것 같으면 소리 대신 잠깐 멈춰 보세요",
     "MID_PAUSE": "이 부분 내용을 한 번 더 연습해서 문장 중간에 끊기지 않게 해 보세요",
+    "LONG_SILENCE": "다음 문장의 첫마디를 미리 정해 두고, 숨 한 번 쉰 뒤 바로 이어 가 보세요",
     "GAZE_AWAY": "말하는 동안에는 청중 쪽을 보고, 대본은 슬라이드마다 첫 문장만 확인해 보세요",
     "FACE_TOUCH": "손은 허리 높이에 두고 설명할 때만 움직여 보세요",
     "BODY_SWAY": "상체를 한자리에 두고, 움직임은 손짓으로 옮겨 보세요",
@@ -161,6 +162,7 @@ SEGMENT_TIPS = {
 SEGMENT_ITEM = {"FAST_SPEECH": ("speech_rate", "improve"), "SLOW_SPEECH": ("speech_rate", "improve"),
                 "QUIET_VOICE": ("delivery", "improve"), "TRAILING_DROP": ("delivery", "improve"),
                 "FILLER": ("delivery", "improve"), "MID_PAUSE": ("confidence", "improve"),
+                "LONG_SILENCE": ("confidence", "improve"),
                 "GAZE_AWAY": ("confidence", "improve"), "FACE_TOUCH": ("confidence", "improve"),
                 "BODY_SWAY": ("confidence", "improve"),
                 "FACE_NOT_VISIBLE": ("confidence", "hold"), "GOOD_GESTURE": ("tone_manner", "good")}
@@ -185,6 +187,8 @@ def _segment_text(f):
         return f"군말이 {v}번 나왔어요 ({', '.join(bits)})"
     if c == "MID_PAUSE":
         return f"문장 중간에 {v:.1f}초 멈췄어요"
+    if c == "LONG_SILENCE":
+        return f"문장 사이에 {v:.1f}초 말이 끊겼어요"
     if c == "GAZE_AWAY":
         return _DIR_TEXT.get(f.get("direction"), "시선이 청중에게서 벗어나 있어요 ({s}초)").format(s=f"{v:.0f}")
     if c == "FACE_TOUCH":
@@ -216,6 +220,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
       - FACE_NOT_VISIBLE 판단 보류: 창의 50% 이상 얼굴이 안 보임 → 시선을 탓하지 않음 (구현기록 27). value = 안 보인 초
       - GAZE_AWAY 시선: 창의 gaze_away_ratio 0.5 이상 시선 벗어남 — 근거 기록 없음. value = 벗어난 초, direction = down/up/side
       - MID_PAUSE: 문장 중간 긴 멈춤. value = 가장 긴 멈춤(초)
+      - LONG_SILENCE: 문장 사이 긴 침묵(long_silence_sec 3.5초 이상, 구현기록 69). value = 가장 긴 침묵(초)
       - FILLER: 군말 2개 이상 — 2개는 근거 기록 없음. value = 개수
         (예전에는 둘을 "머뭇거림" 하나로 섞어 냈다. 고치는 방법이 달라 나눔, 구현기록 35)
       - TRAILING_DROP 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음]. value = 감소 dB
@@ -272,6 +277,10 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         fil = [f for f in audio_ev.get("fillers", []) if a <= f["t"] < b]
         if hes:
             add("MID_PAUSE", a, b, round(max(h["end"] - h["start"] for h in hes), 1), events=[_span(h) for h in hes])
+        # LONG_SILENCE(구현기록 69): 문장 사이 긴 침묵(audio events.long_silences)이 이 창에서 시작. value = 가장 긴 침묵(초)
+        ls = [x for x in audio_ev.get("long_silences", []) if a <= x["start"] < b]
+        if ls:
+            add("LONG_SILENCE", a, b, round(max(x["end"] - x["start"] for x in ls), 1), events=[_span(x) for x in ls])
         if len(fil) >= 2:
             add("FILLER", a, b, len(fil), _words=sorted({f["word"].strip(",. ") for f in fil if f.get("source") != "sound"}),
                 _sound=sum(1 for f in fil if f.get("source") == "sound"),
@@ -310,7 +319,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
             # 정확한 시각은 이어 붙인다. 두 창에 걸친 같은 구간(시선·얼굴 안 보임)은 한 번만
             last["events"] += [e for e in f["events"] if e not in last["events"]]
             c = f["code"]
-            if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE"):
+            if c in ("FAST_SPEECH", "QUIET_VOICE", "TRAILING_DROP", "MID_PAUSE", "LONG_SILENCE"):
                 last["value"] = max(last["value"], f["value"])
             elif c == "SLOW_SPEECH":
                 last["value"] = min(last["value"], f["value"])

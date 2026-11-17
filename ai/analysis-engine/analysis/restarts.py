@@ -70,7 +70,7 @@ def exclude(metrics, events, findings, restarts, duration):
 
     입력: metrics = 지표, events = 음성 사건(fillers, hesitations), findings = 구간 지적 목록,
           restarts = detect 결과, duration = 길이(초)
-    출력: (바뀐 지표 사본, 군말·멈춤 지적(FILLER·MID_PAUSE) 중 다시 하기 구간과 겹치는 것을 뺀 지적 목록,
+    출력: (바뀐 지표 사본, 군말·멈춤 지적(FILLER·MID_PAUSE·LONG_SILENCE) 중 다시 하기 구간과 겹치는 것을 뺀 지적 목록,
            {fillers: 뺀 군말 수, hesitations: 뺀 멈춤 수, seconds: 뺀 시간 초})
     분당 횟수는 다시 하기 구간 시간을 뺀 길이로 나눈다(최소 1초).
     """
@@ -88,7 +88,7 @@ def exclude(metrics, events, findings, restarts, duration):
     if m.get("hesitation_per_min") is not None:
         m["hesitation_per_min"] = len(hes) / minutes
     # 군말·멈춤 지적만 뺀다. code가 없는 예전 리포트는 문구("머뭇거림")로 알아본다 (구현기록 35)
-    pause = lambda f: f.get("code") in ("FILLER", "MID_PAUSE") or f["text"].startswith("머뭇거림")
+    pause = lambda f: f.get("code") in ("FILLER", "MID_PAUSE", "LONG_SILENCE") or f["text"].startswith("머뭇거림")  # LONG_SILENCE: 구현기록 69
     keep = [f for f in findings if not (pause(f) and
                                         any(f["start"] < r["end"] and r["start"] < f["end"] for r in restarts))]
     return m, keep, {"fillers": len(events.get("fillers", [])) - len(fil),

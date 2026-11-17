@@ -631,12 +631,20 @@ def analyze_audio(audio, words, rules, script=None):
         m["filler_count"] = len(events["fillers"])
 
         # ── 4) 머뭇거림 = 문장 중간 긴 멈춤. 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
-        hes = []
+        hes, long_sil = [], []
+        long_sec = seg.get("long_silence_sec")  # 없으면(옛 기준표) 문장 사이 침묵은 보지 않는다 = 옛 결과 그대로
         for s0, s1 in silences(voiced, seg["hesitation_pause_sec"], words[0]["start"], words[-1]["end"]):
             prev = [w for w in words if w["start"] < s0]
             if prev and (not SENT_END.search(prev[-1]["word"]) or is_filler(prev[-1]["word"])):
                 hes.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
+            elif prev and long_sec is not None and s1 - s0 >= long_sec:
+                # ── 4-1) 문장 사이 긴 침묵(구현기록 69): 문장이 끝난 뒤 long_silence_sec 이상 말이 없음. 문장 중간 멈춤(위)과 따로 센다.
+                #   기준 3.5초: [실영상] 영상 9개의 문장 사이 침묵 중 녹화 가이드가 일부러 넣은 "5초 침묵"(B 영상 S5)은 4.0·4.9·5.4초,
+                #   그 밖은 길어야 3.3초 → 3.5초면 넣은 것 3개를 다 잡고 그 밖은 0개. 점수에는 안 쓰고 구간 지적만(결정기록 20)
+                long_sil.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
         events["hesitations"] = hes
+        if long_sec is not None:
+            events["long_silences"] = long_sil
         m["hesitation_per_min"] = len(hes) / minutes
 
         # ── 5) 명료도 = 군말 뺀 단어의 평균 인식 확신도(대용 지표, 근거 없음 — 평가기준_근거조사.md)
