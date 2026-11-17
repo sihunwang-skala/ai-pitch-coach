@@ -525,8 +525,11 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     report["events"]["gesture_types"] = events
     scoring.attach_slides(report["findings"], report.get("slides"))
     scoring.attach_slides(report["findings_raw"], report.get("slides"))
-    for k, v in (("schemaVersion", SCHEMA_VERSION), ("status", "DONE"), ("error", None), ("attemptId", None)):
+    for k, v in (("status", "DONE"), ("error", None), ("attemptId", None)):
         report.setdefault(k, v)
+    # 형식 번호는 덮어쓴다: 다시 채점하면 아래에서 habits·impressions(형식 1.2 칸)가 붙는데, setdefault로 두면 옛 리포트가
+    # "1.1"로 남아 칸과 번호가 어긋났다(1117 압축 때 9개 다시 채점에서 발견, 구현기록 80)
+    report["schemaVersion"] = SCHEMA_VERSION
     report["goals"] = goals.make(report)
     # 대본이 바뀌었을 수 있으니 말버릇도 다시(대본에 없는 말인지가 달라짐, 구현기록 74)
     report["habits"] = habits.find(report["words"], timeline.get("script", ""), report["duration"])
