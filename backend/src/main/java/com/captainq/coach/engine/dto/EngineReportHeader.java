@@ -1,0 +1,38 @@
+package com.captainq.coach.engine.dto;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+
+// 엔진 report.json 원본(GET /api/reports/{id})에서 가져오기에 필요한 맨 위 칸만 읽은 것
+// 원본 전체는 Attempt.reportJson에 문자열 그대로 저장하고, 여기 칸들은 검사·비교용으로만 씀 (컨벤션 6절)
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record EngineReportHeader(
+        String schemaVersion,                                   // report.json 모양 버전 (예 "1.1"). 옛 리포트엔 없음(null)
+        String status,                                          // DONE / FAILED
+        @JsonProperty("id") String engineReportId,
+        @JsonProperty("created") OffsetDateTime createdAt,
+        @JsonProperty("duration") Double durationSec,
+        @JsonProperty("project_id") String engineProjectId,
+        @JsonProperty("rubric_version") String rubricVersion,   // 점수 기준표 버전 (점수 비교는 같은 버전끼리만)
+        @JsonProperty("total") Double totalScore
+) {
+
+    // 우리가 읽을 수 있는 형식인지: 1.x만 (1.0 → 1.1은 칸 추가뿐). 형식 표시가 없는 옛 리포트도 허용
+    public boolean isSupportedSchema() {
+        return schemaVersion == null || schemaVersion.startsWith("1.");
+    }
+
+    // 분석이 끝난 리포트인지
+    public boolean isDone() {
+        return "DONE".equals(status);
+    }
+
+    // 연습한 시각을 한국 시간으로
+    public LocalDateTime createdAtInSeoul() {
+        return createdAt == null ? null : createdAt.atZoneSameInstant(ZoneId.of("Asia/Seoul")).toLocalDateTime();
+    }
+}

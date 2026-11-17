@@ -22,6 +22,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 // 회차 - 한 제안에서 발표 연습을 한 번 한 기록 (1회차, 2회차 ...)
@@ -58,6 +59,11 @@ public class Attempt extends BaseTimeEntity {
 
     private Double totalScore; // 목록·비교에 쓰는 총점
 
+    private Double durationSec; // 영상 길이(초)
+
+    // 실제로 연습한 시각 (한국 시간). createdAt은 "우리 DB에 저장된 시각"이라 가져오기를 하면 연습 시각과 달라짐
+    private LocalDateTime rehearsedAt;
+
     // 엔진 report.json 원본 — 리포트 화면이 통째로 읽음
     @JdbcTypeCode(SqlTypes.JSON)   // PostgreSQL jsonb로 저장
     @Column(columnDefinition = "jsonb")
@@ -68,6 +74,7 @@ public class Attempt extends BaseTimeEntity {
         this.attemptNo = attemptNo;
         this.videoSource = videoSource;
         this.status = AttemptStatus.UPLOADING;
+        this.rehearsedAt = LocalDateTime.now(); // 우리 앱에서 만든 회차는 만든 때가 곧 연습한 때
     }
 
     // 파일을 올려서 만든 회차: 업로드 중 상태로 시작
@@ -78,6 +85,21 @@ public class Attempt extends BaseTimeEntity {
     // 앱에서 바로 녹화해서 만든 회차: 녹화본 업로드 중 상태로 시작
     public static Attempt recorded(Proposal proposal, int attemptNo) {
         return new Attempt(proposal, attemptNo, VideoSource.RECORDING);
+    }
+
+    // 엔진 화면에서 분석을 끝내고 가져온 회차: 처음부터 분석 완료(DONE) 상태
+    public static Attempt imported(Proposal proposal, int attemptNo, String engineReportId, String rubricVersion,
+                                   Double totalScore, Double durationSec, LocalDateTime rehearsedAt, String reportJson) {
+        // markDone()은 ANALYZING에서만 되는 가드가 있어서 쓰지 않음 — 가져온 회차는 업로드·분석 단계를 거치지 않음
+        Attempt attempt = new Attempt(proposal, attemptNo, VideoSource.ENGINE);
+        attempt.engineReportId = engineReportId;
+        attempt.rubricVersion = rubricVersion;
+        attempt.totalScore = totalScore;
+        attempt.durationSec = durationSec;
+        attempt.rehearsedAt = rehearsedAt;
+        attempt.reportJson = reportJson;
+        attempt.status = AttemptStatus.DONE;
+        return attempt;
     }
 
     // 분석 완료 — 엔진 결과 저장 (분석 중일 때만)
