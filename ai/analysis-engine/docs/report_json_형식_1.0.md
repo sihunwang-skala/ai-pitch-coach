@@ -1,9 +1,11 @@
-# report.json 형식 1.0 → 1.1 (2026-11-08, 11/9·11/17 보완)
+# report.json 형식 1.0 → 1.1 → 1.2 (2026-11-08, 11/9·11/17 보완)
 
 > **1.1 (11/8 오후):** `findings[]`에 `events`(정확한 시각) 칸을 **추가**했다. 다른 칸은 그대로라 1.0을 읽던 코드는 그대로 동작한다. 아래 2절 끝 참고. `schemaVersion`은 `"1.1"`.
 
 > **11/9:** 칸은 그대로(형식 1.1). 기존 칸 `rubric_version`이 `"0.5"` → `"0.6"`으로 올랐다. 기준값은 같지만 말 속도 음절 세기(영어·숫자 포함)와 AI 점수 조정 규칙이 바뀌어 점수가 달라졌기 때문이다. **점수 비교는 같은 `rubric_version`끼리** 한다. 앞으로도 점수가 달라지는 계산 변경이면 올린다(결정기록 21). `attemptId`는 단수(요청 form 칸은 `attempt_id`).
 
+> **1.2 (11/17):** 맨 위에 `habits`(말버릇) 칸을 **추가**했다. 다른 칸은 그대로라 1.x를 읽던 코드(백엔드 EngineReportHeader는 `"1."`이면 받음)는 그대로 동작한다. **본인만 보는 정보**라 관리자·다른 사람이 보는 화면에는 내보내지 않는다(개인버릇_조사 1절). 점수에는 안 쓴다. 아래 1절 표 끝
+>
 > **11/16~17:** 칸은 그대로(형식 1.1).
 > - **시각 칸은 한국 시간 ISO 8601 + `"+09:00"`**(예 `"2026-11-16T14:07:12+09:00"`, PR #30): 리포트·목록·실패 리포트의 `created`, `media_deleted.at`. 예전에 시간대 없이 저장된 값도 돌려줄 때 바꾼다. Java는 `OffsetDateTime.parse`로 읽는다(`LocalDateTime.parse`는 오류). 구현기록 58
 > - **`rubric_version` `"0.6"` → `"0.7"`**(11/17): 고개 숙임을 상반신 점으로 판정, 손이 손짓 높이에 있을 때만 손짓으로 셈 → 시선·톤앤매너 점수·지적이 바뀜(결정기록 26, 구현기록 63·64). 06 엔진에 반영, develop 반영 전. 0.6 리포트와 바로 비교하지 않는다
@@ -17,10 +19,11 @@
 
 | 칸 | 값 | 비고 |
 |---|---|---|
-| `schemaVersion` | `"1.1"` (처음 `"1.0"`) | report.json 모양의 버전. 칸을 더하거나 바꾸면 올린다 (`analysis/pipeline.py`의 `SCHEMA_VERSION`) |
+| `schemaVersion` | `"1.2"` (처음 `"1.0"`, 11/8 `"1.1"`) | report.json 모양의 버전. 칸을 더하거나 바꾸면 올린다 (`analysis/pipeline.py`의 `SCHEMA_VERSION`) |
 | `status` | `"DONE"` / `"FAILED"` | |
 | `error` | 성공 `null`, 실패 `{"code": "예외 이름", "message": "이유(500자까지)"}` | |
 | `attemptId` | 백엔드 연습 ID 또는 `null` | `POST /api/analyze`에 form 칸 `attempt_id`로 넘기면 그대로 돌려준다 |
+| `habits` (1.2) | `{openers, endings, phrases, repeats, script_used, method, rules}` | 말버릇(대본에 없는데 반복된 말). **본인만 보기, 점수에 안 씀.** `openers[]` 문장 시작 말(`word, count, script_count, share, times`), `endings` 말끝 `{yo, nida, other, hedge: {count, script_count, flag, times}}`("~것 같습니다"), `phrases[]` 자주 쓴 말(`text`는 형태소를 띄어 쓴 것 — 화면엔 띄어쓰기를 빼고, `count, script_count, per_min, times`), `repeats[]` 같은 말 두 번(`word, t`). `times`는 초(최대 5개). `method` `"morph"`(형태소) / `"words"`(형태소 분석 실패 때 낱말). 구현기록 74 |
 
 **실패한 분석** — 실패 리포트는 `report.json`이 아니라 `error.json`에 저장한다(목록·비교·도구가 report.json을 읽다 깨지지 않게).
 API에서는 똑같이 받는다.
