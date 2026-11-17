@@ -562,6 +562,28 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
     return out
 
 
+def pause_events(words, voiced, seg):
+    """멈춤 사건: 문장 중간 긴 멈춤(hesitations)과 문장 사이 긴 침묵(long_silences).
+
+    멈춤은 음량(voiced)으로 찾는다(Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음). analyze_audio와 다시 채점(tools/remotion.py)이
+    같은 판정을 쓰도록 함수로 뺐다 — 예전엔 remotion이 이것을 다시 계산하지 않아, 기준표 0.8로 다시 채점한 리포트에 긴 침묵이 0개였다(구현기록 80).
+    입력: words 받아 적은 단어, voiced 0.02초 단위 말소리 여부, seg 기준표 segments(hesitation_pause_sec, long_silence_sec)
+    출력: (hes, long_sil) — long_sil은 기준표에 long_silence_sec가 없으면(옛 기준표) None = 옛 결과 그대로
+    """
+    hes, long_sil = [], []
+    long_sec = seg.get("long_silence_sec")
+    for s0, s1 in silences(voiced, seg["hesitation_pause_sec"], words[0]["start"], words[-1]["end"]):
+        prev = [w for w in words if w["start"] < s0]
+        if prev and (not SENT_END.search(prev[-1]["word"]) or is_filler(prev[-1]["word"])):
+            hes.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
+        elif prev and long_sec is not None and s1 - s0 >= long_sec:
+            # 문장 사이 긴 침묵(구현기록 69): 문장이 끝난 뒤 long_silence_sec 이상 말이 없음. 문장 중간 멈춤(위)과 따로 센다.
+            #   기준 3.5초: [실영상] 영상 9개의 문장 사이 침묵 중 녹화 가이드가 일부러 넣은 "5초 침묵"(B 영상 S5)은 4.0·4.9·5.4초,
+            #   그 밖은 길어야 3.3초 → 3.5초면 넣은 것 3개를 다 잡고 그 밖은 0개. 점수에는 안 쓰고 구간 지적만(결정기록 20)
+            long_sil.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
+    return hes, (long_sil if long_sec is not None else None)
+
+
 def analyze_audio(audio, words, rules, script=None):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
@@ -631,19 +653,9 @@ def analyze_audio(audio, words, rules, script=None):
         m["filler_count"] = len(events["fillers"])
 
         # ── 4) 머뭇거림 = 문장 중간 긴 멈춤. 멈춤은 음량으로 찾는다 (Whisper 단어 시각은 침묵까지 늘어나는 경우가 많음)
-        hes, long_sil = [], []
-        long_sec = seg.get("long_silence_sec")  # 없으면(옛 기준표) 문장 사이 침묵은 보지 않는다 = 옛 결과 그대로
-        for s0, s1 in silences(voiced, seg["hesitation_pause_sec"], words[0]["start"], words[-1]["end"]):
-            prev = [w for w in words if w["start"] < s0]
-            if prev and (not SENT_END.search(prev[-1]["word"]) or is_filler(prev[-1]["word"])):
-                hes.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
-            elif prev and long_sec is not None and s1 - s0 >= long_sec:
-                # ── 4-1) 문장 사이 긴 침묵(구현기록 69): 문장이 끝난 뒤 long_silence_sec 이상 말이 없음. 문장 중간 멈춤(위)과 따로 센다.
-                #   기준 3.5초: [실영상] 영상 9개의 문장 사이 침묵 중 녹화 가이드가 일부러 넣은 "5초 침묵"(B 영상 S5)은 4.0·4.9·5.4초,
-                #   그 밖은 길어야 3.3초 → 3.5초면 넣은 것 3개를 다 잡고 그 밖은 0개. 점수에는 안 쓰고 구간 지적만(결정기록 20)
-                long_sil.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
+        hes, long_sil = pause_events(words, voiced, seg)
         events["hesitations"] = hes
-        if long_sec is not None:
+        if long_sil is not None:
             events["long_silences"] = long_sil
         m["hesitation_per_min"] = len(hes) / minutes
 
