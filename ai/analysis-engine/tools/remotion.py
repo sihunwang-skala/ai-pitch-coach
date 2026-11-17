@@ -40,6 +40,12 @@ def main():
         else:
             db, voiced = A.voiced_mask(A.load_audio(media))
         r["events"]["quiet"], raw_q = A.quiet_sentences(r["words"], db, voiced, rubric["segments"]["quiet_db"])
+        # 멈춤 사건도 지금 기준표로 다시(구현기록 80): 예전엔 여기서 안 해서 기준표 0.8로 다시 채점해도 긴 침묵(LONG_SILENCE)이 안 나왔다.
+        # 문장 중간 멈춤 판정은 11/8 뒤 바뀌지 않아 hesitations는 같은 값이 나온다(9개로 확인)
+        hes, long_sil = A.pause_events(r["words"], voiced, rubric["segments"])
+        r["events"]["hesitations"] = hes
+        if long_sil is not None:
+            r["events"]["long_silences"] = long_sil
     else:
         raw_q = (r.get("metrics_raw") or {}).get("quiet_ratio")
     r["series"].update(mser)
