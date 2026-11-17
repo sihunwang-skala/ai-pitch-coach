@@ -497,7 +497,7 @@
     "gaze_baseline_pitch_deg": 15,
     "head_drop_down": 0.15,
     "head_drop_max_tilt": 0.3,
-    "_gaze_note": "리포트 시선은 발표자 얼굴 방향(yaw·pitch)의 중앙값을 \"청중 방향\"으로 보고 그 차이로 판정한다(카메라가 눈높이가 아니어도 됨). 보정 폭은 gaze_baseline_max_deg까지, 그 이상이면 보정하지 않고 경고. 실시간 알림(live.js)은 아직 gaze_yaw_deg·gaze_pitch_deg 절대값."
+    "_gaze_note": "리포트 시선은 발표자 얼굴 방향(yaw·pitch)의 중앙값을 \"청중 방향\"으로 보고 그 차이로 판정한다(카메라가 눈높이가 아니어도 됨). 보정 폭은 gaze_baseline_max_deg까지, 그 이상이면 보정하지 않고 경고. 실시간 알림(live.js)도 지금까지 장면의 중앙값을 청중 방향으로 쓰고 고개 숙임(head_drop_down)도 본다(장면 50개 전에는 절대값, 구현기록 68)."
   },
   "contexts": {
     "_note": "발표자가 해당하는 것만 체크한다(여러 개 가능, 없으면 일반 기준). 고르면 아래 조정과 구성 체크가 더해진다. 둘 다 고르면 둘 다 적용하고, 부딪히는 체크는 skip_if에 따라 뺀다. LLM이 상황을 추측하지 않는 이유는 docs/결정기록.md",
