@@ -16,7 +16,13 @@
       "fmt": 0,
       "pct": true
     },
-    "filler_count": {"label": "군말 횟수(점수에 쓴 것)", "unit": "회", "source": "전사문+음성", "fmt": 0, "note": "점수에는 안 씀(분당 값 filler_per_min을 씀). 회차 비교용, 구현기록 48"},
+    "filler_count": {
+      "label": "군말 횟수(점수에 쓴 것)",
+      "unit": "회",
+      "source": "전사문+음성",
+      "fmt": 0,
+      "note": "점수에는 안 씀(분당 값 filler_per_min을 씀). 회차 비교용, 구현기록 48"
+    },
     "filler_per_min": {
       "label": "군말",
       "unit": "회/분",
@@ -416,7 +422,8 @@
         "value": 380,
         "window_sec": 6,
         "cooldown_sec": 12,
-        "needs_speech": true
+        "needs_speech": true,
+        "basis": "[처음 정한 값] 구간 지적의 예전 절대 기준 380과 같은 숫자, 근거 기록 없음. 속도는 받아 적기 없이 소리 봉우리로 셈(오차 약 13%)"
       },
       {
         "id": "look",
@@ -424,7 +431,8 @@
         "metric": "gaze_away_sec",
         "op": ">",
         "value": 3,
-        "cooldown_sec": 10
+        "cooldown_sec": 10,
+        "basis": "[처음 정한 값] 3초, 근거 기록 없음. 시선 판정은 리포트와 같은 기준(주로 본 방향·고개 숙임, 구현기록 68: 흉내에서 틀린 알림 95 → 6)"
       },
       {
         "id": "louder",
@@ -434,7 +442,8 @@
         "value": 8,
         "window_sec": 4,
         "cooldown_sec": 15,
-        "needs_speech": true
+        "needs_speech": true,
+        "basis": "[처음 정한 값] 8dB, 근거 기록 없음(말끝 감소 지적의 8dB와 같은 숫자)"
       },
       {
         "id": "face_touch",
@@ -442,7 +451,8 @@
         "metric": "hand_near_face_sec",
         "op": ">",
         "value": 1.5,
-        "cooldown_sec": 15
+        "cooldown_sec": 15,
+        "basis": "[처음 정한 값] 1.5초, 근거 기록 없음. 거리 기준은 face_touch_dist(정답 초안, 구현기록 65)"
       },
       {
         "id": "long_pause",
@@ -451,7 +461,8 @@
         "op": ">",
         "value": 4,
         "cooldown_sec": 15,
-        "after_speech": true
+        "after_speech": true,
+        "basis": "[처음 정한 값] 4초, 근거 기록 없음(참고: 리포트의 문장 사이 긴 침묵은 실영상 3.5초, 구현기록 69)"
       },
       {
         "id": "filler",
@@ -460,7 +471,8 @@
         "op": ">",
         "value": 2,
         "cooldown_sec": 20,
-        "note": "실시간 자막 기준이라 몇 초 늦게 뜬다"
+        "note": "실시간 자막 기준이라 몇 초 늦게 뜬다",
+        "basis": "[처음 정한 값] 30초에 2번 넘게, 근거 기록 없음"
       },
       {
         "id": "framing",
@@ -468,7 +480,8 @@
         "metric": "face_missing_sec",
         "op": ">",
         "value": 1.5,
-        "cooldown_sec": 10
+        "cooldown_sec": 10,
+        "basis": "[처음 정한 값] 1.5초, 근거 기록 없음(팀원 Cue 데모를 반영한 v0.2 알림, 인계문서)"
       },
       {
         "id": "smile",
@@ -477,7 +490,8 @@
         "op": ">",
         "value": 4,
         "cooldown_sec": 12,
-        "optional": "smile_practice"
+        "optional": "smile_practice",
+        "basis": "[출처: 팀원 Cue 데모의 FaceCoach — live.js 주석] 미소 0.35 아래 4초, 효과 근거 없음. 미소 연습을 켤 때만"
       }
     ]
   },
@@ -499,7 +513,26 @@
     "gaze_baseline_pitch_deg": 15,
     "head_drop_down": 0.15,
     "head_drop_max_tilt": 0.3,
-    "_gaze_note": "리포트 시선은 발표자 얼굴 방향(yaw·pitch)의 중앙값을 \"청중 방향\"으로 보고 그 차이로 판정한다(카메라가 눈높이가 아니어도 됨). 보정 폭은 gaze_baseline_max_deg까지, 그 이상이면 보정하지 않고 경고. 실시간 알림(live.js)도 지금까지 장면의 중앙값을 청중 방향으로 쓰고 고개 숙임(head_drop_down)도 본다(장면 50개 전에는 절대값, 구현기록 68)."
+    "_gaze_note": "리포트 시선은 발표자 얼굴 방향(yaw·pitch)의 중앙값을 \"청중 방향\"으로 보고 그 차이로 판정한다(카메라가 눈높이가 아니어도 됨). 보정 폭은 gaze_baseline_max_deg까지, 그 이상이면 보정하지 않고 경고. 실시간 알림(live.js)도 지금까지 장면의 중앙값을 청중 방향으로 쓰고 고개 숙임(head_drop_down)도 본다(장면 50개 전에는 절대값, 구현기록 68).",
+    "_basis": {
+      "gaze_yaw_deg": "[처음 정한 값] 근거 기록 없음(v0.1부터). 기준 방향 보정 뒤에도 좌우 허용 폭으로 씀",
+      "gaze_pitch_deg": "[처음 정한 값] 근거 기록 없음. 기준 방향을 못 잡을 때만 씀",
+      "gaze_baseline": "[실영상] 카메라 높이 보정: 정상 구간 시선 오탐 68 → 0 (결정기록 11, 구현기록 28)",
+      "gaze_baseline_max_deg": "[실영상] 기준표 v0.5 (구현기록 28) — 대본만 계속 본 사람이 보정으로 통과하지 않게",
+      "gaze_baseline_pitch_deg": "[실영상] 기준표 v0.5 (구현기록 28)",
+      "head_drop_down": "[정답 초안] 9개 영상 초안: 정면 오탐 0.56%·아래 잡음 95.1% (구현기록 63)",
+      "head_drop_max_tilt": "[정답 초안] 기울기 중앙값 아래 봄 0.045·화면 밖 1.12, 0.3이면 아래 98.2% 남고 화면 밖 6.4% (구현기록 63)",
+      "wrist_visibility": "[처음 정한 값] 근거 기록 없음",
+      "gesture_speed": "[처음 정한 값] 근거 기록 없음(0.6 어깨너비/초)",
+      "gesture_min_gap_sec": "[처음 정한 값] 근거 기록 없음",
+      "gesture_min_raise": "[정답 초안] 손짓 손 높이 중앙값 0.70 vs 아님 0.00, 0.2에서 초안 구간 안 35 → 57%·잡음 96 → 91% (구현기록 64). 1.2 어깨너비는 설계값",
+      "smooth_window": "[정답 초안] 손목만 0.7초 중앙값: 초안 구간 안 61 → 70%, 손 내린 구간 손짓 65 → 56 (구현기록 76)",
+      "face_touch_dist": "[정답 초안] 만짐 장면 손목-코 중앙값 0.64 어깨너비, 0.8에서 초안(높음·중간) 잡음 90%·맞음 74% (구현기록 65). 처음 값 0.35는 근거 없음",
+      "gesture_skip_face_touch_sec": "[설계값] 0.5초 — 효과는 [정답 초안] 손짓 초안 구간 안 57 → 64% (구현기록 65)",
+      "sway_segment_std": "[정답 초안] 5초 창: 큰 흔들림 초 97%·흔들림 없음 2.1%가 넘음 (구현기록 66)",
+      "sway_min_sec": "[정답 초안] 6초: 몸 한 번 돌리기·화면 밖 순간을 빼고 계속 흔든 구간만 (구현기록 66)",
+      "smile_threshold": "[처음 정한 값] 근거 기록 없음(입꼬리 수치 0.3)"
+    }
   },
   "contexts": {
     "_note": "발표자가 해당하는 것만 체크한다(여러 개 가능, 없으면 일반 기준). 고르면 아래 조정과 구성 체크가 더해진다. 둘 다 고르면 둘 다 적용하고, 부딪히는 체크는 skip_if에 따라 뺀다. LLM이 상황을 추측하지 않는 이유는 docs/결정기록.md",
@@ -586,5 +619,16 @@
       ],
       "skip_note": "사과에서는 결론 먼저(BLUF)가 맞지 않다(docs/발표상황_조사.md 4절). 결정 요청과 함께 골라도 사과 쪽을 따라 뺀다"
     }
+  },
+  "segments_basis": {
+    "window_sec": "[설계값] 10초 창",
+    "fast_spm": "[실영상 이전 값] 창이 6개(1분) 미만일 때만 쓰는 예전 절대 기준 (구현기록 28)",
+    "fast_rel": "[실영상] 본인 평소(10초 창 중앙값) × 1.25: ×1.15·1.20·1.25·1.30 비교, 잡음 3/3·오탐 14 (결정기록 11)",
+    "fast_abs_max": "[실영상] 평소가 빨라도 450 넘으면 지적 (결정기록 11)",
+    "quiet_db": "[실영상] 6 → 3.5dB: 잡음 0/3 → 2/3, 오탐 1 → 2 (결정기록 11)",
+    "slow_spm": "[설계값] 근거 기록 없음",
+    "gaze_away_ratio": "[설계값] 창의 절반 — 근거 기록 없음",
+    "hesitation_pause_sec": "[연구] 1.5초: Campione & Véronis 2002(긴 휴지 중심 약 1.6초), 유승미·이석재 2022(한국어 자유발화)",
+    "long_silence_sec": "[실영상] 녹화 가이드가 넣은 문장 사이 침묵 4.0·4.9·5.4초 vs 그 밖 최대 3.3초 → 3.5초에서 3/3·오탐 0 (구현기록 69)"
   }
 }
