@@ -4,8 +4,10 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,6 +78,33 @@ class CompareAssemblerTest {
         assertMetric(view, "OMISSION", List.of("-", "-"), null, null);
         assertMetric(view, "SCORE", List.of("3.0", "3.4"), "+0.4", BadgeLevel.GOOD);
         assertThat(view.coachingPoints()).isEmpty();
+    }
+
+    @Test
+    void 회차_날짜는_연습한_시각으로_나감() {
+        LocalDateTime rehearsedAt = LocalDateTime.of(2026, 11, 9, 14, 50, 10);
+        Attempt attempt = importedAttempt(1, rehearsedAt);
+
+        CompareView view = assembler.assemble(List.of(attempt));
+
+        assertThat(view.attempts()).extracting("date").containsExactly(rehearsedAt);
+    }
+
+    @Test
+    void 연습_시각이_없으면_저장된_시각으로_대신함() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 11, 12, 9, 0, 0);
+        Attempt attempt = importedAttempt(1, null);
+        // createdAt은 DB에 저장할 때 채워지는 칸이라, 테스트에서는 직접 넣어 줌
+        ReflectionTestUtils.setField(attempt, "createdAt", createdAt);
+
+        CompareView view = assembler.assemble(List.of(attempt));
+
+        assertThat(view.attempts()).extracting("date").containsExactly(createdAt);
+    }
+
+    // 연습 시각을 정해서 만든 회차 (엔진에서 가져온 회차). 점수·리포트는 날짜 테스트와 상관없는 값
+    private Attempt importedAttempt(int attemptNo, LocalDateTime rehearsedAt) {
+        return Attempt.imported(null, attemptNo, "engine-" + attemptNo, "0.6", 3.5, 300.0, rehearsedAt, null);
     }
 
     private void assertMetric(CompareView view, String key, List<String> values, String deltaText, BadgeLevel deltaLevel) {
