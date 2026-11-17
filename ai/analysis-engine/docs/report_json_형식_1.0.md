@@ -65,6 +65,7 @@ API에서는 똑같이 받는다.
 | `QUIET_VOICE` | `{start, end, value}` 작게 말한 문장, 평소보다 작은 dB |
 | `TRAILING_DROP` | `{t, value}` 말끝 시각, 감소 dB |
 | `FACE_TOUCH` | `{start, end}` |
+| `BODY_SWAY` | `{start, end, value}` (value = 5초 창 흔들림 최댓값, 어깨너비 배수) |
 | `GOOD_GESTURE` | `{t}` 손짓 시각 |
 | `FAST_SPEECH`·`SLOW_SPEECH` | `[]` — 10초 평균이라 순간 시각이 없음 |
 
@@ -85,6 +86,7 @@ API에서는 똑같이 받는다.
 | `MID_PAUSE` | improve | confidence | 문장 중간에 N초 멈췄어요 | 가장 긴 멈춤(초) | null |
 | `GAZE_AWAY` | improve | confidence | 아래쪽을 N초 봤어요 (대본을 봤을 수 있어요) / 위쪽을 N초 봤어요 / 옆쪽을 N초 봤어요 | 벗어난 초 | null |
 | `FACE_TOUCH` | improve | confidence | 손으로 얼굴을 만졌어요 | 횟수 | null |
+| `BODY_SWAY` | improve | confidence | 몸이 좌우로 흔들려요 (N초) — 기준표 0.8부터 | 흔들린 초 | null |
 | `FACE_NOT_VISIBLE` | hold | confidence | 얼굴이 화면에 안 보여요 (N초): 이 구간 시선·표정은 판단 보류 | 안 보인 초 | null |
 | `GOOD_GESTURE` | good | tone_manner | 청중을 보며 손짓을 섞어 설명했어요 (손짓 N회) | 손짓 수 | null |
 

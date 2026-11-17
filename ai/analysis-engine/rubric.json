@@ -489,6 +489,8 @@
     "gesture_min_raise": 0.2,
     "face_touch_dist": 0.8,
     "gesture_skip_face_touch_sec": 0.5,
+    "sway_segment_std": 0.08,
+    "sway_min_sec": 6,
     "smile_threshold": 0.3,
     "gaze_baseline": true,
     "gaze_baseline_max_deg": 30,

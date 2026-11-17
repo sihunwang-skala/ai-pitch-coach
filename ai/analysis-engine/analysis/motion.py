@@ -110,7 +110,7 @@ def analyze_motion(frames, rules, duration):
               gesture_size(손짓 크기 평균, 어깨너비 배수), face_touch_per_min(분당 얼굴 만지기)
               — 잴 수 없으면 None(0점이 아니라 "측정 불가")
       그래프 series: gaze, smile, gesture — 1초마다 값 하나(얼굴·몸이 없던 초는 None)
-      사건 events: gaze_baseline(보정한 기준 방향), gestures[{t, size}], face_touches[{start, end}],
+      사건 events: gaze_baseline(보정한 기준 방향), gestures[{t, size}], face_touches[{start, end}], sways[{start, end, value}](몸 흔들린 구간, 기준표 0.8),
                    gaze_away[{start, end}](시선 벗어남), unobserved[{start, end}](얼굴 안 보임 = 판단 보류)
       경고 warnings: 리포트에 그대로 보이는 문장 목록
     기준값(rubric.json motion_rules):
@@ -122,6 +122,9 @@ def analyze_motion(frames, rules, duration):
         기준별 초안(확신 높음·중간 20개) 잡음 / 엔진 것 중 맞음: 0.35 5%·25%, 0.6 65%·80%, 0.7 85%·77%, 0.8 90%·74%, 0.9 95%·62%
       - gesture_skip_face_touch_sec 0.5초(얼굴 만지기 구간 앞뒤로 이만큼까지 손짓으로 안 셈): 근거 기록 없음(설계값), 효과는 구현기록 65
       - smile_threshold 0.3(입꼬리 수치): [처음 정한 값] 근거 기록 없음
+      - sway_segment_std 0.08(5초 창 어깨 중심 x 표준편차 ÷ 어깨너비): [정답 초안] 구현기록 66
+      - sway_min_sec 6초(이만큼 이어져야 흔들림): [정답 초안] 3·5초면 슬라이드를 가리키려 몸을 한 번 돌린 것(영상 7)과
+        몸을 기울여 화면 밖으로 나간 순간(영상 2·6, 이미 "판단 보류"로 알림)까지 걸림. 6초면 계속 흔든 영상 9 110~170초만 (구현기록 66)
       - 코드 속 숫자: 얼굴이 50% 미만이면 경고, 상반신 프레임 20개 미만이면 자세·손짓 측정 불가,
         흔들림 5초 창(50프레임)·1초 간격, 손목 속도 0.5초(5프레임) 평균, 손짓 크기는 시작 뒤 1.5초,
         얼굴 만지기는 0.5초 이상, 손목이 보인 비율 15% 미만이면 경고, 시선 벗어남·보류 구간은 1초 이상
@@ -164,6 +167,31 @@ def analyze_motion(frames, rules, duration):
         # 5초(50프레임) 창별 흔들림의 평균: 천천히 자리 옮기는 것보다 좌우로 흔드는 것을 잡는다
         sways = [np.std(mid_x[i:i + 50]) for i in range(0, max(len(mid_x) - 50, 1), 10)]
         m["posture_sway"] = float(np.mean(sways) / sw)
+        # ── 2-1-1) 몸이 흔들린 구간(구현기록 66, 기준표 0.8): 1초마다 앞뒤 2.5초(5초 창)의 어깨 중심 x 표준편차 ÷ 어깨너비가
+        #   sway_segment_std를 넘는 초가 sway_min_sec 이상 이어지면 한 구간. 위 posture_sway는 영상 전체 평균이라
+        #   "어디서" 흔들렸는지를 못 알려 줬다(실영상테스트 7절 BODY_SWAY 규칙 없음, 영상 9 112~166초 큰 흔들림을 지적 못 함).
+        #   기준값 0.08: [정답 초안] 초안 "큰 흔들림" 초의 97%가 넘고 "흔들림 없음" 초는 2.1%만 넘음(0.05 98%·5.5%, 0.1 84%·1.2%)
+        #   몸을 기울여 화면 밖으로 나간 구간도 값이 커지지만, 얼굴이 안 보이면 scoring에서 "판단 보류"가 먼저라 지적하지 않는다
+        if r.get("sway_segment_std") is not None:  # 없으면(옛 기준표) 칸 자체를 만들지 않는다 = 옛 결과 그대로
+            pt = np.array([f["t"] for f in pose])
+            on = []
+            for c in np.arange(math.floor(pt[0]) + 0.5, pt[-1], 1.0):
+                w = (pt >= c - 2.5) & (pt < c + 2.5)
+                if w.sum() >= 30:  # 5초 창에 상반신 프레임 3초(30개) 이상일 때만 판단
+                    v = float(mid_x[w].std() / sw)
+                    on.append((c, v) if v > r["sway_segment_std"] else None)
+                else:
+                    on.append(None)
+            sway_runs, cur = [], []
+            for x in on + [None]:
+                if x:
+                    cur.append(x)
+                elif cur:
+                    if len(cur) >= r.get("sway_min_sec", 6):
+                        sway_runs.append({"start": round(cur[0][0] - 0.5, 1), "end": round(cur[-1][0] + 0.5, 1),
+                                          "value": round(max(v for _, v in cur), 3)})
+                    cur = []
+            events["sways"] = sway_runs
 
         # ── 2-2) 얼굴 만지기: 손목이 코 가까이(face_touch_dist) 0.5초 이상 머문 구간
         # 손짓보다 먼저 센다 — 얼굴을 만지는 동안의 손 움직임을 손짓에서 빼려고(아래 2-3, 구현기록 65)
