@@ -26,5 +26,14 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+storage: # 영상·timeline(그리고 나중에 문서) 저장소. 로컬은 폴더, 배포는 S3 (배포 환경 변수 STORAGE_S3_ENABLED=true)
+  s3:
+    enabled: ${STORAGE_S3_ENABLED:false}
+    bucket: ${STORAGE_S3_BUCKET:skala-gj-finalproj-g3-1}
+    region: ${STORAGE_S3_REGION:ap-northeast-2}
+  local-dir: ${STORAGE_LOCAL_DIR:./uploads/objects}   # 로컬 가짜 저장소 폴더 (backend/uploads는 커밋 안 됨)
+  upload-url-ttl: 15m     # 업로드 주소(presigned PUT) 유효 시간 — 인프라 기준
+  download-url-ttl: 1h    # 다시 보기·분석용 주소(presigned GET) 유효 시간 — 인프라 기준
+
 document: # 올린 문서를 저장할 폴더. 로컬은 backend/uploads, 커밋하지 않음
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}
