@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QA Lab – Case Selector</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mut:#6b7280;--line:#e3e6ea;--ok:#0a7d33;--warn:#b45309;--bad:#b91c1c;--acc:#2457d6}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--card:#1d2127;--fg:#e8eaed;--mut:#9aa3ad;--line:#2d333b;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--acc:#7aa2ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,system-ui,"Apple SD Gothic Neo",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 12px}h2{font-size:15px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.case{cursor:pointer}.case.sel{outline:2px solid var(--acc)}.case.off{opacity:.55;cursor:not-allowed}
+.b{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid currentColor}
+.IMPLEMENTED_AND_VERIFIED{color:var(--ok)}.IMPLEMENTED_NOT_VERIFIED{color:var(--warn)}.BLOCKED,.NOT_IMPLEMENTED{color:var(--bad)}
+label{display:block;font-size:12px;color:var(--mut);margin-top:6px}select,button,input{font:inherit;padding:6px 8px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--fg);width:100%}
+button{cursor:pointer;width:auto}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.tabs{display:flex;gap:6px;margin:14px 0 8px}.tabs button.on{background:var(--acc);color:#fff}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{color:var(--mut)}.err{color:var(--bad)}
+#log{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.dot.on{background:var(--ok)}
+</style></head><body><main>
+<h1>QA Lab — 실시간 발표 Q&amp;A 아키텍처 비교 데모</h1>
+<div class="grid" id="cases"></div>
+<div class="card" style="margin-top:10px"><h2>OpenAI API 키 (Case C · 클라우드 LLM용)</h2>
+<div class="row"><input id="key" type="password" placeholder="sk-..." autocomplete="off" style="max-width:420px"><button class="p" id="savekey">저장 후 확인</button><span id="keyres" class="mut">서버 로컬 .env에만 저장, 화면/로그에 다시 표시되지 않음 · 합성 데이터만 전송됨</span></div></div>
+<div class="card" style="margin-top:10px"><h2>구성 선택 <span class="mut" id="whyc"></span></h2>
+<div class="grid" id="opts"></div><div id="verr" class="err"></div></div>
+<div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
+<div id="t-live" class="card">
+ <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button></div>
+ <div><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
+ <label><input type="checkbox" id="showtxt" style="width:auto"> 개발자용: 질문 텍스트 표시 (연습 중에는 꺼두세요)</label>
+ <div id="log" style="margin-top:8px"></div><div id="report"></div></div>
+<div id="t-text" class="card" hidden><div class="row"><button class="p" id="runtext">Presenter↔Evaluator 시작</button><span class="mut">선택한 LLM/전략/끼어들기 정책 사용 (로컬 Ollama)</span></div><pre id="textout"></pre></div>
+<div id="t-vsim" class="card" hidden><div class="row"><button class="p" id="runvsim">음성 시뮬레이션 시작</button><span class="mut">실제 TTS→VAD→STT→평가→TTS 경로 통과, 약 1~2분</span></div><pre id="vsimout"></pre></div>
+<div id="t-listen" class="card" hidden><div class="mut">Case B(투트랙+혼합 끼어들기) 실행에서 재생한 사용자 답변 음성과 AI 응답. 음성은 합성(macOS Yuna)입니다.</div><div id="listenout"></div></div>
+<div id="t-real" class="card" hidden><div class="mut">멘토링 녹음에서 자른 실제 질문/답변(로컬 전용·저장소에 올라가지 않음). 답변 중간의 "끝점"은 AI가 사용자 발화가 끝났다고 판단한 시점입니다.</div><div id="realout"></div></div>\n<div id="t-res" class="card" hidden><div id="resout" class="mut">로딩…</div></div>
+</main>
+<script>
+const $=s=>document.querySelector(s);let cases=[],sel=null,opts={};
+const KEYS=[["llm","LLM"],["stt","STT"],["tts","TTS"],["vad","Turn detection / VAD"],["strategy","Question strategy"],["interjection","Interjection policy"]];
+async function init(){cases=await (await fetch('/api/cases')).json();
+ $('#cases').innerHTML=cases.map(c=>{const off=['BLOCKED','NOT_IMPLEMENTED'].includes(c.status);return `<div class="card case ${off?'off':''}" data-id="${c.id}"><h2>Case ${c.id}: ${c.name}</h2><span class="b ${c.status}">${c.status}</span><p class="mut">${c.reason}</p><div class="mut">전송: ${c.transport}<br>로컬 전용: ${c.local_only?'예':'아니오 (외부 전송 가능)'}</div></div>`}).join('');
+ document.querySelectorAll('.case').forEach(e=>e.onclick=()=>{const c=cases.find(x=>x.id==e.dataset.id);if(['BLOCKED','NOT_IMPLEMENTED'].includes(c.status)){$('#whyc').textContent=`Case ${c.id} 선택 불가: ${c.status} — ${c.reason}`;return}pick(c.id)});
+ pick(cases.find(c=>!['BLOCKED','NOT_IMPLEMENTED'].includes(c.status))?.id)}
+function pick(id){if(!id)return;sel=cases.find(c=>c.id==id);$('#whyc').textContent='';document.querySelectorAll('.case').forEach(e=>e.classList.toggle('sel',e.dataset.id==id));
+ opts={};$('#opts').innerHTML=KEYS.map(([k,l])=>{const v=sel.options[k]||[];return `<div><label>${l}</label><select data-k="${k}">${v.map(x=>`<option ${x.startsWith('BLOCKED')?'disabled':''}>${x}</option>`).join('')||'<option>—</option>'}</select></div>`}).join('');
+ document.querySelectorAll('#opts select').forEach(s=>s.onchange=validate);
+ // sensible defaults
+ const d={strategy:'two_track',llm:'ollama:qwen2.5:7b'};document.querySelectorAll('#opts select').forEach(s=>{if(d[s.dataset.k]&&[...s.options].some(o=>o.value==d[s.dataset.k]))s.value=d[s.dataset.k]});validate()}
+function cur(){const o={case:sel.id};document.querySelectorAll('#opts select').forEach(s=>{if(s.value&&s.value!='—')o[s.dataset.k]=s.value.replace(/@.*/,'').replace('silero(600ms)','').replace('macos-avspeech:Yuna','av').replace('macos-say:Yuna','say').replace('faster-whisper:','')});
+ if(o.tts=='' )delete o.tts;delete o.vad;return o}
+async function validate(){const r=await (await fetch('/api/validate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(cur())})).json();$('#verr').textContent=r.errors.join(' / ');const bad=r.errors.length>0;['start','runtext','runvsim'].forEach(i=>$('#'+i).disabled=bad);return !bad}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x==b));['live','text','vsim','res','listen','real'].forEach(t=>$('#t-'+t).hidden=t!=b.dataset.t);if(b.dataset.t=='res')loadRes();if(b.dataset.t=='listen')loadListen();if(b.dataset.t=='real')loadReal()});
+// ---------- live voice ----------
+let ws,ac,node,stream,playT=0,srcs=[],lastSeq=0,offset=0,firstPlay=null,playedS=0,totalS=0;
+const log=(m,c)=>{const d=document.createElement('div');d.textContent=m;if(c)d.className=c;$('#log').prepend(d)};
+const wl=`class P extends AudioWorkletProcessor{process(i){const x=i[0][0];if(x){const o=new Int16Array(x.length);for(let k=0;k<x.length;k++)o[k]=Math.max(-1,Math.min(1,x[k]))*32767;this.port.postMessage(o.buffer,[o.buffer])}return true}}registerProcessor('p',P)`;
+function flush(){srcs.forEach(s=>{try{s.stop()}catch(e){}});srcs=[];if(ac)playT=ac.currentTime}
+function play(buf){const f=new Int16Array(buf),a=new Float32Array(f.length);for(let i=0;i<f.length;i++)a[i]=f[i]/32768;const b=ac.createBuffer(1,a.length,16000);b.copyToChannel(a,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);
+ playT=Math.max(playT,ac.currentTime+0.02);if(firstPlay===null){firstPlay=playT;const serverTs=performance.now()/1000+offset+(playT-ac.currentTime);ws.send(JSON.stringify({type:'audio_started',server_clock_ts:serverTs}))}s.start(playT);playT+=b.duration;totalS+=b.duration;srcs.push(s)}
+$('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...o});
+ stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,sampleRate:16000}});
+ ac=new AudioContext({sampleRate:16000});await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([wl],{type:'text/javascript'})));
+ node=new AudioWorkletNode(ac,'p');ac.createMediaStreamSource(stream).connect(node);
+ ws=new WebSocket(`ws://${location.host}/ws/voice?${q}`);ws.binaryType='arraybuffer';lastSeq=0;
+ node.port.onmessage=e=>{if(ws.readyState==1)ws.send(e.data)};
+ ws.onopen=()=>{const t0=performance.now()/1000;ws.send(JSON.stringify({type:'ping',t0}))};
+ ws.onmessage=e=>{if(typeof e.data!=='string'){play(e.data);return}const m=JSON.parse(e.data);
+  if(m.type=='pong'){const t1=performance.now()/1000;offset=m.server_ts-(m.t0+t1)/2;return}
+  if(m.seq!==undefined&&m.seq&&m.seq<=lastSeq){return}if(m.seq)lastSeq=m.seq;   // drop duplicate / late events
+  if(m.type=='SESSION_READY'){log('연결됨: '+JSON.stringify(m.components));ws.send(JSON.stringify({cmd:'START'}))}
+  else if(m.type=='CMD_RESULT'){if(!m.ok)log(`명령 거절 ${m.cmd}: ${m.error}`,'err')}
+  else if(m.type=='ERROR'){log('오류/지원 불가: '+(m.errors||[]).join(' / '),'err')}
+  else if(m.type=='AGENT_SPEAKING'&&m.data?.state=='interrupted'){flush();log('사용자 끼어들기 → AI 발화 중단','mut');ws.send(JSON.stringify({type:'played',seconds:Math.max(0,ac.currentTime-firstPlay),total:totalS||1}))}
+  else if(m.type=='AGENT_INTERJECTED'){log(`AI 끼어들기 (${m.data.kind}): ${m.data.reason}`,'err')}
+  else if(m.type=='REPORT_READY'){renderReport(m.report)}
+  else{ $('#state').textContent=m.type;$('#dot').className='dot'+(['USER_SPEAKING','AGENT_SPEAKING'].includes(m.type)?' on':'');
+   if(m.type=='USER_SPEAKING'&&m.data?.partial&&$('#showtxt').checked)log('부분 전사: '+m.data.partial,'mut');
+   if(m.type=='AGENT_THINKING'||m.type=='USER_SPEAKING'){firstPlay=null;totalS=0}
+   if(m.type=='ANSWER_COMPLETED'&&$('#showtxt').checked)log('내 답변: '+m.data.text);
+   if(m.type=='QUESTION_STARTED')log($('#showtxt').checked?'AI 질문: '+m.data.text:'AI 질문 재생됨 (텍스트 숨김)')}};
+ ws.onclose=()=>{$('#state').textContent='종료';node&&node.disconnect();stream&&stream.getTracks().forEach(t=>t.stop());ac&&ac.close()}};
+const cmd=c=>()=>ws&&ws.readyState==1&&ws.send(JSON.stringify({cmd:c}));
+$('#finish').onclick=cmd('FINISH_ANSWER');$('#repeat').onclick=cmd('REPEAT_QUESTION');$('#skip').onclick=cmd('SKIP_QUESTION');$('#end').onclick=cmd('END_SESSION');
+function renderReport(r){const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
+ $('#report').innerHTML=`<h2>리포트</h2><p class="mut">질문 원문/답변 전사는 리포트에서만 표시됩니다.</p><div class="mut">처음 질문: ${(r.asked||[])[0]||''}</div><table><tr><th>#</th><th>다음 질문</th><th>직전 답변 전사</th><th>Action</th></tr>${rows}</table>`}
+// ---------- sims ----------
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json()}
+$('#runtext').onclick=async()=>{const o=cur();$('#textout').textContent='실행 중… (LLM이 실제로 서로 대화합니다)';const lg=await post('/api/simulate',{llm:o.llm,strategy:o.strategy,interjection:o.interjection,turns:4});
+ $('#textout').textContent=lg.phaseA.map(x=>`[발표:${x.topic}/${x.behaviour}] 대기 질문 ${x.pending}개`).join('\n')+'\n\n'+lg.phaseB.map(x=>`Q: ${x.question}\nA(${x.behaviour}): ${x.answer}\n끼어들기: ${JSON.stringify(x.interjection)}  → ${x.action}: ${x.next_question} (${x.first_token_s}s)`).join('\n\n')};
+$('#runvsim').onclick=async()=>{const o=cur();$('#vsimout').textContent='실행 중…';const r=await post('/api/voice_sim',{...o,turns:3});$('#vsimout').textContent=JSON.stringify(r,null,1)};
+async function loadRes(){const r=await (await fetch('/api/results')).json();const k=Object.keys(r);$('#resout').innerHTML=k.length?`<table><tr><th>run</th><th>E2E p50</th><th>p95</th><th>≤2s</th><th>CER</th><th>Interj P/R</th></tr>${k.map(n=>{const s=r[n].summary;return `<tr><td>${n}</td><td>${s.e2e.p50}</td><td>${s.e2e.p95}</td><td>${s.e2e.under_2s}</td><td>${s.mean_cer}</td><td>${s.interjection.precision}/${s.interjection.recall}</td></tr>`}).join('')}</table>`:'결과 없음 — python -m qa_lab benchmark 실행 필요'}
+$('#savekey').onclick=async()=>{const r=await fetch('/api/key',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:$('#key').value})});const j=await r.json();$('#key').value='';$('#keyres').textContent=j.ok?'✅ 유효한 키입니다 ('+j.detail+')':'❌ '+(j.error||j.detail);$('#keyres').className=j.ok?'':'err';init()};
+async function loadListen(){const r=await (await fetch('/api/listen')).json();const au=u=>u?`<audio controls preload="none" src="${u}" style="width:100%"></audio>`:'';
+$('#listenout').innerHTML=r.map(x=>`<div class="card" style="margin:8px 0"><b>${x.id}</b>
+<div style="margin-top:6px"><b>AI 질문</b><div>${x.question}</div>${au(x.q_audio)}</div>
+<div style="margin-top:6px"><b>사용자 답변</b><div>${x.user_text}</div>${au(x.user_audio)}<div class="mut">AI가 들은 것(STT): ${x.stt||'-'}</div></div>
+<div style="margin-top:6px"><b>AI 다음 질문</b> <span class="mut">${x.action||'-'} · ${x.e2e_s??'-'}s ${x.interjected?'· ⚡끼어들기 '+x.interjections.map(i=>i.kind+'@'+i.t_after_speech_start.toFixed(1)+'s').join(','):''}</span><div>${x.agent_question||'-'}</div>${au(x.agent_audio)}</div></div>`).join('')}
+async function delPair(id){if(!confirm(id+' 쌍(질문+답변)을 삭제할까요? (data/real_qa_deleted로 이동)'))return;const r=await (await fetch('/api/real_delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id})})).json();if(r.ok)document.getElementById('pair-'+id)?.remove();else alert(r.error)}
+async function loadReal(){const r=await (await fetch('/api/listen_real')).json();const au=u=>u?`<audio controls preload="none" src="${u}" style="width:100%"></audio>`:'';
+$('#realout').innerHTML=`<div class="mut">총 ${r.length}쌍 · 수동 확인 ${r.filter(x=>!x.auto).length} · 자동 검출(미검증) ${r.filter(x=>x.auto).length}</div>`+r.map(x=>`<div class="card" id="pair-${x.id}" style="margin:8px 0"><button style="float:right" onclick="delPair('${x.id}')">삭제</button><b>${x.id}</b> <span class="mut">${x.src.slice(5).replace('-','/')} ${Math.floor(x.t/60)}:${String(Math.floor(x.t%60)).padStart(2,'0')} · 답변 ${x.answer_dur_s}s · ${x.auto?'자동 검출(미검증)':'수동 확인'}${x.endpoints_in_answer!=null?` · AI가 답변 도중 끝났다고 판단한 횟수 <b class="${x.endpoints_in_answer>1?'err':''}">${x.endpoints_in_answer}</b>`:''}</span>
+<div style="margin-top:6px"><b>질문</b><div>${x.question}</div>${au(x.q_audio)}${x.q_synth?'<div class="mut">(질문 음성 없음 — 질문자가 본인 마이크로 말해서 시스템 오디오 녹음에 들어가지 않음)</div>':''}</div>
+<div style="margin-top:6px"><b>답변</b><div>${x.answer}</div>${x.a_audio?`<audio controls preload="none" src="${x.a_audio}" style="width:100%"></audio>`:''}</div>
+${x.turns.length?`<div style="margin-top:6px"><b>AI 반응(끝점마다)</b>${x.turns.map(t=>`<div class="mut">@${t.vad_end_at_s}s [${t.action}] ${t.question}</div>`).join('')}</div>`:''}
+${x.human_followup?`<div style="margin-top:6px"><b>실제 사람의 꼬리질문</b><div>${x.human_followup}</div>${au(x.followup_audio)}</div>`:''}</div>`).join('')}
+init();
+</script></body></html>
