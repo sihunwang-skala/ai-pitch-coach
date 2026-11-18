@@ -25,7 +25,11 @@ public class AttemptService {
         Attempt attempt = attemptRepository.findById(attemptId)
                 .filter(found -> found.getProposal().getId().equals(proposalId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
-        if (attempt.getStatus() != AttemptStatus.DONE) { // 업로드 중·분석 중·실패한 회차는 리포트가 없음
+        // 리포트가 없는 회차: 프론트가 "기다리기"와 "다시 올리기"를 구분할 수 있게 코드를 나눔
+        if (attempt.getStatus() == AttemptStatus.FAILED) {
+            throw new BusinessException(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
+        }
+        if (attempt.getStatus() != AttemptStatus.DONE) { // 업로드 중·분석 중
             throw new BusinessException(ErrorCode.REPORT_NOT_READY);
         }
         // 제안 제목은 LAZY라 여기(트랜잭션 안)에서 꺼내 넘김

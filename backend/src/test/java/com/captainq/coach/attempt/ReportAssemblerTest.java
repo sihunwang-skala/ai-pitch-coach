@@ -91,6 +91,29 @@ class ReportAssemblerTest {
     }
 
     @Test
+    void 항목_순서는_DB를_거쳐도_고정됨() {
+        // jsonb에 저장했다 꺼내면 키가 길이 순으로 바뀜 (delivery → structure → confidence → speech_rate → tone_manner)
+        ReportView view = assembler.assemble(attempt("""
+                {"items": {
+                  "delivery": {"label": "전달력"}, "structure": {"label": "구성·메시지"},
+                  "confidence": {"label": "시선·안정감"}, "new_item": {"label": "새 항목"},
+                  "speech_rate": {"label": "발화 속도"}, "tone_manner": {"label": "톤앤매너"}}}
+                """), "신사업 제안");
+
+        assertThat(view.items()).extracting(Item::key)
+                .containsExactly("speech_rate", "delivery", "confidence", "tone_manner", "structure", "new_item");
+    }
+
+    @Test
+    void pass가_없는_메시지도_누락으로_셈() { // 회차 비교와 같은 규칙
+        ReportView view = assembler.assemble(attempt("""
+                {"messages": {"checks": [{"pass": true}, {"id": "M2"}]}}
+                """), "신사업 제안");
+
+        assertThat(view.cards()).extracting(Card::key, Card::valueText).contains(tuple("missing", "1곳"));
+    }
+
+    @Test
     void 지표가_없는_옛_리포트는_값이_null이고_군말은_사건_개수로_셈() {
         ReportView view = assembler.assemble(attempt("""
                 {"total": 3.8, "events": {"fillers": [{"t": 1.0}, {"t": 2.0}]}}

@@ -29,6 +29,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ReportAssembler {
 
+    // 항목 점수 표시 순서. jsonb는 키 순서를 보존하지 않고(키 길이 → 글자 순으로 다시 정렬) 저장해서
+    // 엔진이 준 순서를 믿을 수 없음 → 카드처럼 여기서 고정. 목록에 없는 새 항목은 맨 뒤에
+    private static final List<String> ITEM_ORDER =
+            List.of("speech_rate", "delivery", "confidence", "tone_manner", "structure");
+
     private final JsonMapper jsonMapper;
 
     public ReportView assemble(Attempt attempt, String proposalTitle) {
@@ -69,7 +74,8 @@ public class ReportAssembler {
         return new Card("filler", "군말", count == null ? null : Math.round(count) + "회", count, null, null);
     }
 
-    // 내용 누락 = 꼭 전달할 메시지 중 전달하지 못한 개수 (messages.checks 중 pass가 false). 메시지를 정하지 않은 발표면 null
+    // 내용 누락 = 꼭 전달할 메시지 중 전달하지 못한 개수. 메시지를 정하지 않은 발표면 null
+    // 회차 비교(CompareAssembler)와 같은 규칙: pass가 true가 아니면(false거나 없으면) 누락으로 셈
     private Card missingCard(JsonNode report) {
         JsonNode checks = report.path("messages").path("checks");
         if (!checks.isArray()) {
@@ -77,7 +83,7 @@ public class ReportAssembler {
         }
         int missingCount = 0;
         for (JsonNode check : checks) {
-            if (check.path("pass").isBoolean() && !check.path("pass").asBoolean()) {
+            if (!check.path("pass").asBoolean(false)) {
                 missingCount++;
             }
         }
@@ -97,7 +103,13 @@ public class ReportAssembler {
                     texts(item.path("evidence")), improveCount(report, key), focus(item.path("focus"))
             ));
         }
+        items.sort(Comparator.comparingInt(item -> orderOf(item.key()))); // 정렬이 안정적이라 새 항목끼리는 원래 순서 유지
         return items;
+    }
+
+    private int orderOf(String itemKey) {
+        int index = ITEM_ORDER.indexOf(itemKey);
+        return index < 0 ? ITEM_ORDER.size() : index;
     }
 
     // 그 항목에 속한 고칠 구간 수 — "5.0점인데 고칠 구간 3곳"처럼 점수와 경고를 같이 보여 주려고
