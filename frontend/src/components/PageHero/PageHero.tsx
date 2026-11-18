@@ -15,6 +15,7 @@ interface PageHeroProps {
 export function PageHero({ title, subtitle, eyebrow, actions, below, children }: PageHeroProps) {
   return (
     <div className={styles.hero}>
+      <div className={styles.backdrop} aria-hidden="true" />
       <img className={styles.glassQ} src={glassQ} alt="" aria-hidden="true" />
 
       <div className={styles.head}>

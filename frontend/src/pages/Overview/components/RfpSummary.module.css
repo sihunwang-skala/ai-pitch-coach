@@ -26,3 +26,9 @@
   font-size: var(--font-lead);
   font-weight: var(--font-weight-medium);
 }
+
+@media (max-width: 720px) {
+  .summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

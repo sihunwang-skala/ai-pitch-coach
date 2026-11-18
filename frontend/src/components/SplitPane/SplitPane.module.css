@@ -46,3 +46,43 @@
   font-size: var(--font-base);
   color: var(--color-text-sub);
 }
+
+/* 태블릿 이하 — 왼쪽 패널을 위로 올리고 화면 전체가 함께 스크롤 */
+@media (max-width: 1100px) {
+  .pane {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .left {
+    width: auto;
+    overflow-y: visible;
+    border-right: 0;
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+
+  .right {
+    flex: none;
+    min-height: auto;
+  }
+
+  .content {
+    flex: none;
+    overflow-y: visible;
+  }
+
+  .footer {
+    position: sticky;
+    bottom: 0;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 720px) {
+  .left,
+  .content,
+  .footer {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+}
