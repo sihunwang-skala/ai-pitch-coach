@@ -87,7 +87,7 @@ export interface UserResponse {
 // ── 제안 만들기·고치기 (백엔드 proposal/dto에 이미 있는 모양 그대로) ──
 // POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
 // GET   /api/proposals/{id}  응답 ProposalDetailResponse
-// PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 ProposalDetailResponse
+// PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
 export interface ProposalCreateRequest {
   title: string; // 필수, 255자까지
   clientName: string | null;
@@ -132,7 +132,7 @@ export interface ScriptSlide {
   title: string | null; // 장표 제목. 읽지 못했으면 null
   sourceText: string | null; // 장표에서 읽은 글자(초안의 근거). 없으면 null
   text: string; // 스크립트 본문. 아직 안 썼으면 빈 글자
-  isAiDraft: boolean; // AI가 쓴 초안 그대로면 true, 사용자가 고쳤으면 false
+  aiDraft: boolean; // AI가 쓴 초안 그대로면 true, 사용자가 고쳤으면 false
   estimatedSec: number; // 이 장을 말하는 데 걸리는 예상 시간
   recommendedSec: number | null; // 권장 시간. 발표 시간을 정하지 않았으면 null
   keywordCount: number; // 이 장에 들어간 키워드 수
@@ -170,7 +170,7 @@ export type QaSessionStatus = 'IN_PROGRESS' | 'DONE';
 
 // 질의응답 연습 첫 화면 (잠김 여부와 선택지 옆 숫자)
 export interface QaOverview {
-  isUnlocked: boolean; // 분석이 끝난 발표 리허설이 1회 이상이면 true
+  unlocked: boolean; // 분석이 끝난 발표 리허설이 1회 이상이면 true
   doneAttemptCount: number;
   weakQuestionCount: number;
   savedQuestionCount: number; // 예상 질문 목록에 모아 둔 질문 수
@@ -203,7 +203,7 @@ export interface QaSessionQuestion {
   order: number; // 1부터 시작
   panel: QaPanelType;
   audioUrl: string; // 질문을 읽어 주는 음성 주소 — 만드는 방식(서버 TTS / 브라우저)은 아직 미정
-  isAnswered: boolean; // 건너뛴 질문도 true
+  answered: boolean; // 건너뛴 질문도 true
 }
 
 export interface QaSessionView {
@@ -217,7 +217,7 @@ export interface QaSessionView {
 export interface QaAnswerFields {
   questionId: number;
   durationSec: number;
-  isSkipped: boolean;
+  skipped: boolean;
 }
 
 // 연습 끝 화면
