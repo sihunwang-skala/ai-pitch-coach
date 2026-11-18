@@ -70,7 +70,7 @@ class AttemptServiceTest {
     @Test
     void 분석_중이면_409_기다리기() {
         Attempt analyzing = Attempt.uploaded(proposal, 1);
-        analyzing.markAnalyzing();
+        analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
 
         assertError(() -> service.getReport(7L, 3L), ErrorCode.REPORT_NOT_READY);
@@ -103,7 +103,7 @@ class AttemptServiceTest {
     @Test
     void 분석_중인_회차는_취소할_수_없음() { // TODO(cancelAttempt)를 채우면 통과
         Attempt analyzing = Attempt.uploaded(proposal, 4);
-        analyzing.markAnalyzing();
+        analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
 
         assertError(() -> service.cancelAttempt(7L, 3L), ErrorCode.ATTEMPT_INVALID_STATUS);

@@ -10,7 +10,7 @@ import java.time.LocalDate;
 public record ProposalCreateRequest(@NotBlank(message = "제안 이름을 입력해 주세요")
                                     @Size(max = 255, message = "제안 이름은 255자까지 쓸 수 있어요")
                                     String title,
-                                    String clientName,
+                                    @Size(max = 255, message = "발주처는 255자까지 쓸 수 있어요") String clientName,
                                     LocalDate proposalDueDate,
                                     LocalDate presentationDate,
                                     @Positive(message = "시간은 1분 이상이어야 해요") Integer presentationMinutes,

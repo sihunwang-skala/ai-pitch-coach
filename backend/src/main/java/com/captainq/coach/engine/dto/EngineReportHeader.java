@@ -18,8 +18,18 @@ public record EngineReportHeader(
         @JsonProperty("duration") Double durationSec,
         @JsonProperty("project_id") String engineProjectId,
         @JsonProperty("rubric_version") String rubricVersion,   // 점수 기준표 버전 (점수 비교는 같은 버전끼리만)
-        @JsonProperty("total") Double totalScore
+        @JsonProperty("total") Double totalScore,
+        EngineError error                                       // 실패한 리포트만 {code, message}. 성공이면 null
 ) {
+
+    // 엔진 실패 이유 — code는 엔진 예외 이름 (예 "MediaUrlExpired")
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record EngineError(String code, String message) {}
+
+    // 영상 주소가 만료돼서 실패했는지 (다시 요청하면 될 수 있음)
+    public boolean isMediaUrlExpired() {
+        return error != null && "MediaUrlExpired".equals(error.code());
+    }
 
     // 우리가 읽을 수 있는 형식인지: 1.x만 (1.0 → 1.1은 칸 추가뿐). 형식 표시가 없는 옛 리포트도 허용
     public boolean isSupportedSchema() {

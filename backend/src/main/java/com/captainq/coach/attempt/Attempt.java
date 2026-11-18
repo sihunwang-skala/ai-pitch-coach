@@ -19,6 +19,7 @@ import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -60,6 +61,12 @@ public class Attempt extends BaseTimeEntity {
     private Double totalScore; // 목록·비교에 쓰는 총점
 
     private Double durationSec; // 영상 길이(초)
+
+    // 엔진에 분석을 요청한 횟수 (영상 주소 만료로 다시 요청하면 2)
+    // 기본값 0: 이미 회차가 있는 DB에 칸을 새로 붙일 때 기존 줄을 0으로 채움 (없으면 NOT NULL 칸 추가가 실패)
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private int analysisRequestCount;
 
     @Enumerated(EnumType.STRING)
     private AttemptFailReason failReason; // FAILED일 때만. 화면이 "다시 올리기"·"다시 분석하기"를 고르는 데 씀
@@ -106,19 +113,30 @@ public class Attempt extends BaseTimeEntity {
     }
 
     // 분석 완료 — 엔진 결과 저장 (분석 중일 때만)
-    public void markDone(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
+    public void markDone(String engineReportId, String rubricVersion, Double totalScore, Double durationSec,
+                         String reportJson) {
         requireStatus(AttemptStatus.ANALYZING);
         this.engineReportId = engineReportId;
         this.rubricVersion = rubricVersion;
         this.totalScore = totalScore;
+        this.durationSec = durationSec;
         this.reportJson = reportJson;
         this.status = AttemptStatus.DONE;
     }
 
-    // 업로드 끝, 엔진 분석 시작 (업로드 중일 때만)
-    public void markAnalyzing() {
+    // 업로드 끝, 엔진에 분석 요청 (업로드 중일 때만). 엔진이 준 id가 곧 리포트 id
+    public void markAnalyzing(String engineReportId) {
         requireStatus(AttemptStatus.UPLOADING);
+        this.engineReportId = engineReportId;
+        this.analysisRequestCount = 1;
         this.status = AttemptStatus.ANALYZING;
+    }
+
+    // 영상 주소가 만료돼 엔진에 다시 요청함 (분석 중일 때만). 새 요청은 새 리포트 id를 받음
+    public void markReanalyzing(String engineReportId) {
+        requireStatus(AttemptStatus.ANALYZING);
+        this.engineReportId = engineReportId;
+        this.analysisRequestCount += 1;
     }
 
     // 업로드·분석 실패 (끝나지 않은 회차만). 이유를 같이 남김
