@@ -27,6 +27,11 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),
+    VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
+    VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),
+    VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),
+    VIDEO_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "영상이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
+    VIDEO_NOT_UPLOADED(HttpStatus.CONFLICT, "아직 올리기가 끝나지 않은 영상이에요"),
     STORAGE_OBJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없어요"),
     STORAGE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "파일 저장소에 연결할 수 없어요");
 

@@ -1,14 +1,23 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.ReportView;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.video.Video;
+import com.captainq.coach.video.VideoRepository;
+import com.captainq.coach.global.storage.ObjectStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -18,13 +27,86 @@ public class AttemptService {
     private final AttemptRepository attemptRepository;
     private final ProposalRepository proposalRepository;
     private final ReportAssembler reportAssembler;
+    private final VideoRepository videoRepository;
+    private final ObjectStorage objectStorage;
+
+    // 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (업로드 중 상태로 시작)
+    @Transactional
+    public AttemptStatusResponse createAttempt(Long proposalId, VideoSource videoSource) {
+        Proposal proposal = proposalRepository.findById(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        if (videoSource == VideoSource.ENGINE) { // 엔진에서 가져온 회차는 가져오기 API로만 만듦
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        int attemptNo = nextAttemptNo(proposalId);
+        Attempt attempt = videoSource == VideoSource.RECORDING
+                ? Attempt.recorded(proposal, attemptNo)
+                : Attempt.uploaded(proposal, attemptNo);
+        Attempt savedAttempt = attemptRepository.save(attempt);
+        proposal.touch();
+        return AttemptStatusResponse.from(savedAttempt);
+    }
+
+    // 회차 상태 (분석 중 화면이 5초마다 부름). 엔진 진행 확인은 분석 PR에서 여기에 붙음
+    public AttemptStatusResponse getAttemptStatus(Long proposalId, Long attemptId) {
+        return AttemptStatusResponse.from(getAttemptEntity(proposalId, attemptId));
+    }
+
+    // 회차 취소 — 영상 올리기를 중간에 그만뒀거나 실패한 회차를 지움. 그 회차의 영상 줄과 저장된 파일도 같이
+    @Transactional
+    public void cancelAttempt(Long proposalId, Long attemptId) {
+        Attempt attempt = getAttemptEntity(proposalId, attemptId);
+        // 분석 중인 회차를 지우면 엔진 결과를 돌려줄 곳이 없어지고, 완료된 회차를 지우면 리포트·비교가 깨짐
+        if (!attempt.isCancellable()) {
+            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        }
+
+        List<Video> videos = videoRepository.findAllByAttemptId(attemptId);
+        videoRepository.deleteAll(videos); // 영상이 회차를 가리켜서(FK) 영상 줄을 먼저
+        attemptRepository.delete(attempt);
+
+        // 저장된 파일(원본·timeline)은 DB 삭제가 커밋된 뒤에 지움 — 커밋이 실패하면 파일은 그대로 남게
+        List<String> keys = new ArrayList<>();
+        for (Video video : videos) {
+            keys.add(video.getStorageKey());
+            if (video.getTimelineKey() != null) {
+                keys.add(video.getTimelineKey());
+            }
+        }
+        afterCommit(() -> keys.forEach(objectStorage::delete));
+    }
+
+    // 트랜잭션이 있으면 커밋 뒤에, 없으면(단위 테스트) 바로 실행
+    private void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1
+    private int nextAttemptNo(Long proposalId) {
+        return attemptRepository.findTopByProposalIdOrderByAttemptNoDesc(proposalId)
+                .map(lastAttempt -> lastAttempt.getAttemptNo() + 1)
+                .orElse(1);
+    }
+
+    // 주소의 제안과 회차가 맞아야 함 — 다른 제안의 회차는 없는 것처럼 404
+    private Attempt getAttemptEntity(Long proposalId, Long attemptId) {
+        return attemptRepository.findById(attemptId)
+                .filter(found -> found.getProposal().getId().equals(proposalId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
+    }
 
     // 발표 리포트 화면. 엔진을 부르지 않고 가져올 때 저장해 둔 report.json으로 만든다
     public ReportView getReport(Long proposalId, Long attemptId) {
-        // 주소의 제안과 회차가 서로 맞아야 함 — 다른 제안의 회차 id를 넣어도 보이지 않게 (없는 것과 같이 404)
-        Attempt attempt = attemptRepository.findById(attemptId)
-                .filter(found -> found.getProposal().getId().equals(proposalId))
-                .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
+        Attempt attempt = getAttemptEntity(proposalId, attemptId);
         // 리포트가 없는 회차: 프론트가 "기다리기"와 "다시 올리기"를 구분할 수 있게 코드를 나눔
         if (attempt.getStatus() == AttemptStatus.FAILED) {
             throw new BusinessException(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
@@ -51,10 +133,7 @@ public class AttemptService {
             throw new BusinessException(ErrorCode.ATTEMPT_ALREADY_IMPORTED);
         }
 
-        // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1
-        int attemptNo = attemptRepository.findTopByProposalIdOrderByAttemptNoDesc(proposalId)
-                .map(lastAttempt -> lastAttempt.getAttemptNo() + 1)
-                .orElse(1);
+        int attemptNo = nextAttemptNo(proposalId);
 
         // 연습 시각은 한국 시간으로 바꾼 값 (createdAt 그대로는 UTC라 9시간 틀림)
         Attempt attempt = Attempt.imported(proposal, attemptNo, engineReportId, header.rubricVersion(),

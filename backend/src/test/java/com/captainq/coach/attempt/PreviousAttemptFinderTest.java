@@ -61,7 +61,7 @@ class PreviousAttemptFinderTest {
             attempt.markAnalyzing();
             attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null);
         } else if (status == AttemptStatus.FAILED) {
-            attempt.markFailed();
+            attempt.markFailed(AttemptFailReason.ANALYSIS_FAILED);
         }
         return attempt;
     }
