@@ -6,10 +6,13 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -44,7 +47,12 @@ public class S3ObjectStorage implements ObjectStorage {
         this.properties = properties;
         this.bucket = properties.s3().bucket();
         Region region = Region.of(properties.s3().region());
-        this.s3Client = S3Client.builder().region(region).build();
+        // SDK 2.30부터 올리기에 체크섬을 기본으로 붙여서, 서명에 체크섬이 들어가면 브라우저 PUT이 거절될 수 있음 → 필요할 때만
+        this.s3Client = S3Client.builder()
+                .region(region)
+                .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+                .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
+                .build();
         this.presigner = S3Presigner.builder().region(region).build();
     }
 
@@ -125,9 +133,20 @@ public class S3ObjectStorage implements ObjectStorage {
     public byte[] get(String key) {
         try {
             return s3Client.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();
+        } catch (NoSuchKeyException e) {
+            throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (SdkException e) {
             log.error("파일 읽기 실패: key={}", key, e);
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void delete(String key) {
+        try {
+            s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
+        } catch (SdkException e) {
+            log.warn("파일을 지우지 못함: key={}", key, e);
         }
     }
 

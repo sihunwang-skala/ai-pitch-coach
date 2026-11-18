@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -74,9 +75,20 @@ public class LocalObjectStorage implements ObjectStorage {
     public byte[] get(String key) {
         try {
             return Files.readAllBytes(resolve(key));
+        } catch (NoSuchFileException e) {
+            throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (IOException e) {
             log.error("로컬 읽기 실패: key={}", key, e);
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void delete(String key) {
+        try {
+            Files.deleteIfExists(resolve(key));
+        } catch (IOException e) {
+            log.warn("로컬 파일을 지우지 못함: key={}", key, e);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.captainq.coach.global.storage;
 
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,6 +45,24 @@ class LocalObjectStorageTest {
 
         assertThat(upload.url()).startsWith("/api/videos/local-storage?key=videos%2F3%2F12%2Foriginal.mp4");
         assertThat(upload.headers()).containsEntry("Content-Type", "video/mp4");
+    }
+
+    @Test
+    void 없는_파일을_읽으면_404() {
+        assertThatThrownBy(() -> storage().get("videos/3/12/timeline.json"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
+    }
+
+    @Test
+    void 지우면_없어지고_없는_파일을_지워도_에러가_나지_않음() {
+        LocalObjectStorage storage = storage();
+        storage.put("videos/3/12/timeline.json", new byte[]{1}, "application/json");
+
+        storage.delete("videos/3/12/timeline.json");
+        storage.delete("videos/3/12/timeline.json");
+
+        assertThat(storage.findSize("videos/3/12/timeline.json")).isEmpty();
     }
 
     @Test

@@ -25,6 +25,9 @@ public interface ObjectStorage {
     // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
     void put(String key, byte[] content, String contentType);
 
-    // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기)
+    // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기). 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
     byte[] get(String key);
+
+    // 지우기 (회차 취소, 문서 교체). 지우지 못해도 예외를 던지지 않고 경고 로그만 — 쓰레기 파일 하나 때문에 요청이 실패하면 안 됨
+    void delete(String key);
 }
