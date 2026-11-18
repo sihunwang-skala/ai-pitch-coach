@@ -62,3 +62,297 @@ export interface DocumentResponse {
   pageCount: number | null; // 쪽 장 수, 추출 전이면 null
   extractStatus: ExtractStatus;
 }
+
+// ───────────── 회차 · 영상 · 분석 (승민) ─────────────
+// 흐름: 회차 만들기 → 업로드 주소 받기 → S3에 직접 PUT → 업로드 완료 → 분석 시작 → 상태 확인(5초마다) → 리포트
+
+export type VideoSource = 'UPLOAD' | 'RECORDING'; // 파일 업로드 / 앱에서 바로 녹화
+export type VideoStatus = 'PENDING' | 'UPLOADED'; // 업로드 주소만 받음 / S3에 올라간 것 확인됨
+
+// 회차 만들기 요청 (POST /api/proposals/{proposalId}/attempts)
+export interface AttemptCreateRequest {
+  videoSource: VideoSource;
+}
+
+// 회차 상태 — 회차 만들기·분석 시작·상태 확인이 모두 이 모양으로 응답
+// (POST …/attempts → 201, POST …/attempts/{attemptId}/analyze → 200, GET …/attempts/{attemptId} → 200)
+// 분석 실패 이유 — 화면 문구는 코드별로, 모르는 값이 오면 기본 문구 (엔진의 원래 실패 코드는 서버 로그에만 남김)
+export type AttemptFailReason =
+  | 'UPLOAD_INCOMPLETE' // 영상이 끝까지 안 올라갔거나 크기가 다름 → 다시 올리기
+  | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 분석하기
+  | 'ANALYSIS_FAILED'; // 그 밖의 엔진 분석 실패 → 다시 올리기
+
+export interface AttemptStatusResponse {
+  attemptId: number;
+  attemptNo: number; // 제안 안에서의 회차 번호, 1부터
+  status: AttemptStatus; // UPLOADING → ANALYZING → DONE / FAILED
+  failReason: AttemptFailReason | null; // FAILED일 때만
+}
+
+// 업로드 주소 받기 (POST /api/videos/uploads)
+export interface VideoUploadRequest {
+  attemptId: number;
+  fileName: string;
+  contentType: string; // 예 'video/mp4', 'video/webm'
+  sizeBytes: number; // 최대 1GiB
+}
+
+export interface VideoUploadResponse {
+  videoId: number;
+  uploadUrl: string; // S3 presigned PUT 주소 (15분 유효). 이 주소로 영상 File을 본문에 그대로 PUT (FormData 아님)
+  headers: Record<string, string>; // PUT 요청에 그대로 넣을 헤더
+  expiresAt: string; // 업로드 주소 만료 시각, 예 '2026-11-17T22:15:00'
+}
+
+// 업로드 완료 (POST /api/videos/{videoId}/complete) — 서버가 S3에 실제로 있는지, 크기가 맞는지 확인한 결과
+export interface VideoCompleteResponse {
+  videoId: number;
+  status: VideoStatus;
+  sizeBytes: number; // S3에 실제로 올라간 크기
+}
+
+// 엔진 결과 불러오기 목록의 한 줄 (GET /api/proposals/{proposalId}/attempts/import-candidates) — 엔진 화면에서 분석한 것 가져오기
+export interface ImportCandidate {
+  engineReportId: string;
+  title: string | null;
+  rehearsedAt: string | null; // 연습한 시각 (한국 시간)
+  durationSec: number | null;
+  totalScore: number | null; // 5점 만점
+}
+
+// 엔진 리포트 가져오기 응답 (POST /api/proposals/{proposalId}/attempts/import → 201)
+export interface AttemptImportResponse {
+  attemptId: number;
+}
+
+// ───────────── 발표 리포트 (GET /api/proposals/{proposalId}/attempts/{attemptId}/report) ─────────────
+// 측정 못 한 값은 0이 아니라 null, 없는 목록은 빈 배열
+
+export interface ReportHeader {
+  attemptId: number;
+  attemptNo: number;
+  proposalTitle: string;
+  rehearsedAt: string | null; // 실제로 연습한 시각 (한국 시간)
+  durationSec: number | null; // 영상 길이(초)
+  totalScore: number | null; // 종합 점수, 5점 만점
+  rubricVersion: string | null; // 평가 기준표 버전 (같은 버전끼리만 비교)
+}
+
+export type ReportCardKey = 'speechRate' | 'gaze' | 'midPause' | 'filler' | 'missing';
+
+// 지표 카드 — 항상 5개, 순서 고정 (말 속도 · 시선 유지율 · 문장 중간 긴 멈춤 · 군말 · 내용 누락)
+export interface ReportCard {
+  key: ReportCardKey;
+  label: string;
+  valueText: string | null; // 화면에는 이 글자를 씀 (예 '313음절/분', '68%')
+  value: number | null; // 숫자 값 (시선은 0~1 비율). 측정 못 했으면 null
+  delta: number | null; // 직전 회차와의 차이 — 2차에서 채움, 지금은 항상 null
+  deltaText: string | null;
+}
+
+// 항목에서 가장 고칠 지표
+export interface ReportFocus {
+  metric: string | null; // 예 'spm'
+  label: string | null;
+  valueText: string | null;
+  target: string | null; // 기준, 예 '270~350'
+  score: number | null;
+}
+
+// 항목 점수 (발화 속도 · 전달력 · 시선·안정감 · 톤앤매너 · 구성·메시지)
+export interface ReportItem {
+  key: string; // 엔진 항목 이름, 예 'speech_rate'
+  label: string | null;
+  score: number | null; // 5점 만점
+  inTotal: boolean; // false면 "시험 중: 총점 제외"
+  evidence: string[]; // 점수 근거 문장
+  improveCount: number; // 이 항목의 고칠 구간 수
+  focus: ReportFocus | null;
+}
+
+export type ReportAlertType = 'improve' | 'good' | 'hold'; // 고칠 점 / 잘한 점 / 판단 보류(회색)
+
+// 구간별 피드백 — 시작 시각 순
+export interface ReportAlert {
+  code: string | null; // 예 'FAST_SPEECH', 'BODY_SWAY'. 모르는 코드나 null이면 기본 아이콘
+  type: ReportAlertType | null;
+  item: string | null; // ReportItem.key와 같은 값
+  slide: number | null;
+  startSec: number | null;
+  endSec: number | null;
+  text: string | null;
+  tip: string | null;
+}
+
+export interface ReportView {
+  header: ReportHeader;
+  cards: ReportCard[];
+  items: ReportItem[];
+  alerts: ReportAlert[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// 아래부터는 합의용 초안 (인서 담당 API). 백엔드를 만들면서 바뀌면 이 파일을 먼저 고침
+// 시간은 초 단위 숫자(이름 끝에 Sec), 날짜는 'YYYY-MM-DD', 날짜+시간은 'YYYY-MM-DDTHH:mm:ss'
+// ─────────────────────────────────────────────────────────────
+
+// ── 로그인 (계정 5개 고정, 회원가입 없음) ──
+// 주소는 인프라 답을 기다리는 중: /api/auth/** 는 지금 배포에서 Spring으로 가지 않음
+// POST /api/auth/login  요청 LoginRequest → 응답 UserResponse (로그인 상태는 쿠키로 유지)
+// GET  /api/auth/me     응답 UserResponse (로그인 안 했으면 401)
+// POST /api/auth/logout 응답 본문 없음
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface UserResponse {
+  id: number;
+  email: string;
+  name: string;
+}
+
+// ── 제안 만들기·고치기 (백엔드 proposal/dto에 이미 있는 모양 그대로) ──
+// POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
+// GET   /api/proposals/{id}  응답 ProposalDetailResponse
+// PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
+export interface ProposalCreateRequest {
+  title: string; // 필수, 255자까지
+  clientName: string | null;
+  proposalDueDate: string | null; // 제안서 마감 (선택)
+  presentationDate: string | null; // 발표 날짜 — D-day와 내 제안 정렬에 씀
+  presentationMinutes: number | null; // 발표 시간(분), 1 이상
+  qaMinutes: number | null; // 질의응답 시간(분), 1 이상
+}
+
+export interface ProposalCreateResponse {
+  id: number;
+}
+
+export type ProposalUpdateRequest = ProposalCreateRequest;
+
+export interface ProposalDetailResponse extends ProposalCreateRequest {
+  id: number;
+  currentStep: ProposalStep;
+  status: ProposalStatus;
+  engineProjectId: string | null;
+  latestAttemptId: number | null; // 회차가 없으면 null
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ── 발표 스크립트 ──
+// GET  /api/proposals/{proposalId}/script                           응답 ScriptView
+// PUT  /api/proposals/{proposalId}/script/slides/{slideNo}          요청 ScriptSlideUpdateRequest → 응답 ScriptView
+// POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptSlide (저장은 하지 않음)
+export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다시 쓰기 / 더 짧게 / 말투 바꾸기
+
+// 꼭 말해야 하는 키워드 하나
+export interface ScriptKeyword {
+  id: number;
+  text: string; // 예 '무중단 전환'
+  slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열
+}
+
+// 장표 한 장의 스크립트
+export interface ScriptSlide {
+  slideNo: number; // 1부터 시작
+  title: string | null; // 장표 제목. 읽지 못했으면 null
+  sourceText: string | null; // 장표에서 읽은 글자(초안의 근거). 없으면 null
+  text: string; // 스크립트 본문. 아직 안 썼으면 빈 글자
+  aiDraft: boolean; // AI가 쓴 초안 그대로면 true, 사용자가 고쳤으면 false
+  estimatedSec: number; // 이 장을 말하는 데 걸리는 예상 시간
+  recommendedSec: number | null; // 권장 시간. 발표 시간을 정하지 않았으면 null
+  keywordCount: number; // 이 장에 들어간 키워드 수
+}
+
+export interface ScriptView {
+  slides: ScriptSlide[]; // 장 번호 오름차순. 발표 자료를 올리기 전이면 빈 배열
+  keywords: ScriptKeyword[];
+  estimatedTotalSec: number;
+  limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null
+}
+
+export interface ScriptSlideUpdateRequest {
+  text: string;
+}
+
+export interface ScriptRewriteRequest {
+  mode: ScriptRewriteMode;
+}
+
+// ── 질의응답 연습 ──
+// GET    /api/proposals/{proposalId}/qa                              응답 QaOverview
+// GET    /api/proposals/{proposalId}/qa/questions                    응답 QaQuestion[]
+// POST   /api/proposals/{proposalId}/qa/questions                    요청 QaQuestionRequest → 응답 QaQuestion
+// PUT    /api/proposals/{proposalId}/qa/questions/{questionId}       요청 QaQuestionRequest → 응답 QaQuestion
+// DELETE /api/proposals/{proposalId}/qa/questions/{questionId}       응답 본문 없음
+// POST   /api/proposals/{proposalId}/qa/sessions                     요청 QaSessionCreateRequest → 응답 QaSessionView
+// POST   /api/proposals/{proposalId}/qa/sessions/{sessionId}/answers multipart(QaAnswerFields + audio 파일) → 응답 QaSessionView
+// POST   /api/proposals/{proposalId}/qa/sessions/{sessionId}/finish  응답 QaSessionSummary
+export type QaPanelType = 'SECURITY' | 'TECH' | 'BUSINESS' | 'PRICE'; // 평가위원: 보안 / 기술 / 사업 / 가격
+export type QaQuestionSource = 'AI' | 'REPORT' | 'MANUAL'; // AI가 뽑음 / 리포트에서 추가 / 직접 추가
+export type QaResult = 'GOOD' | 'WEAK'; // 좋음 / 약함
+export type QaSessionMode = 'WEAK' | 'NEW' | 'SELECTED'; // 약한 질문만 다시 / 새 질문으로 / 목록에서 고르기
+export type QaSessionStatus = 'IN_PROGRESS' | 'DONE';
+
+// 질의응답 연습 첫 화면 (잠김 여부와 선택지 옆 숫자)
+export interface QaOverview {
+  unlocked: boolean; // 분석이 끝난 발표 리허설이 1회 이상이면 true
+  doneAttemptCount: number;
+  weakQuestionCount: number;
+  savedQuestionCount: number; // 예상 질문 목록에 모아 둔 질문 수
+}
+
+// 예상 질문 목록의 한 줄
+export interface QaQuestion {
+  id: number;
+  text: string;
+  panel: QaPanelType;
+  source: QaQuestionSource;
+  latestResult: QaResult | null; // 아직 연습 안 했으면 null
+}
+
+export interface QaQuestionRequest {
+  text: string;
+  panel: QaPanelType;
+}
+
+export interface QaSessionCreateRequest {
+  mode: QaSessionMode;
+  panels: QaPanelType[]; // 어느 평가위원이 물을지. 빈 배열이면 전부
+  answerLimitSec: number; // 질문 하나당 답변 시간
+  questionIds: number[]; // mode가 SELECTED일 때만 씀. 아니면 빈 배열
+}
+
+// 연습 중인 질문 하나. 질문은 목소리로만 들려주므로 글자는 주지 않음 (글자는 질의응답 리포트에서)
+export interface QaSessionQuestion {
+  questionId: number;
+  order: number; // 1부터 시작
+  panel: QaPanelType;
+  audioUrl: string; // 질문을 읽어 주는 음성 주소 — 만드는 방식(서버 TTS / 브라우저)은 아직 미정
+  answered: boolean; // 건너뛴 질문도 true
+}
+
+export interface QaSessionView {
+  id: number;
+  status: QaSessionStatus;
+  answerLimitSec: number;
+  questions: QaSessionQuestion[]; // order 오름차순
+}
+
+// 답변 올리기의 글자 칸 (파일 칸 이름은 audio, 건너뛰면 파일 없음)
+export interface QaAnswerFields {
+  questionId: number;
+  durationSec: number;
+  skipped: boolean;
+}
+
+// 연습 끝 화면
+export interface QaSessionSummary {
+  sessionId: number;
+  questionCount: number;
+  answeredCount: number; // 건너뛴 질문은 빼고 셈
+  weakCount: number;
+  averageAnswerSec: number | null; // 답한 질문이 없으면 null
+}

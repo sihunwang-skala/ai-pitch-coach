@@ -1,0 +1,262 @@
+// src/mocks/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트 응답 예시 (백엔드 API가 생기기 전까지 사용)
+// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING → 상태 확인 3번째에 DONE
+import type {
+  AttemptImportResponse,
+  AttemptStatusResponse,
+  ImportCandidate,
+  ReportView,
+} from '@/types/api';
+
+const POLLS_UNTIL_DONE = 3; // 분석 중 화면이 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 15초)
+
+interface MockAttempt {
+  status: AttemptStatusResponse;
+  polls: number;
+}
+
+const attempts = new Map<number, MockAttempt>();
+let nextAttemptId = 100;
+let nextAttemptNo = 4; // 예시 제안에 이미 1~3회차가 있다고 가정
+
+function delay<T>(value: T, ms = 300): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value), ms));
+}
+
+function findAttempt(attemptId: number): MockAttempt {
+  const found = attempts.get(attemptId);
+  if (found !== undefined) return found;
+  // 새로고침 등으로 메모리에 없으면 이미 끝난 회차로 봄
+  const restored: MockAttempt = {
+    status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null },
+    polls: POLLS_UNTIL_DONE,
+  };
+  attempts.set(attemptId, restored);
+  return restored;
+}
+
+export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
+  const attemptId = nextAttemptId++;
+  const status: AttemptStatusResponse = {
+    attemptId,
+    attemptNo: nextAttemptNo++,
+    status: 'UPLOADING',
+    failReason: null,
+  };
+  attempts.set(attemptId, { status, polls: 0 });
+  return delay({ ...status });
+}
+
+export function mockStartAnalysis(attemptId: number): Promise<AttemptStatusResponse> {
+  const attempt = findAttempt(attemptId);
+  attempt.status = { ...attempt.status, status: 'ANALYZING' };
+  attempt.polls = 0;
+  return delay({ ...attempt.status });
+}
+
+export function mockGetAttemptStatus(attemptId: number): Promise<AttemptStatusResponse> {
+  const attempt = findAttempt(attemptId);
+  if (attempt.status.status === 'ANALYZING') {
+    attempt.polls += 1;
+    if (attempt.polls >= POLLS_UNTIL_DONE) {
+      attempt.status = { ...attempt.status, status: 'DONE' };
+    }
+  }
+  return delay({ ...attempt.status });
+}
+
+// 회차 취소 — 업로드 중·실패한 회차만 지울 수 있음 (서버는 그 외 409)
+export function mockCancelAttempt(attemptId: number): Promise<void> {
+  const attempt = attempts.get(attemptId);
+  if (
+    attempt !== undefined &&
+    (attempt.status.status === 'UPLOADING' || attempt.status.status === 'FAILED')
+  ) {
+    attempts.delete(attemptId);
+    if (attempt.status.attemptNo === nextAttemptNo - 1) nextAttemptNo -= 1; // 마지막 회차를 지우면 번호를 다시 씀
+  }
+  return delay(undefined);
+}
+
+export function mockGetReport(attemptId: number): Promise<ReportView> {
+  const attemptNo = attempts.get(attemptId)?.status.attemptNo ?? 3;
+  return delay({ ...MOCK_REPORT, header: { ...MOCK_REPORT.header, attemptId, attemptNo } });
+}
+
+export const MOCK_IMPORT_CANDIDATES: ImportCandidate[] = [
+  {
+    engineReportId: '20261116-024417-147e',
+    title: '동영상 2026. 11. 16. 11.40',
+    rehearsedAt: '2026-11-16T11:44:18',
+    durationSec: 288.0,
+    totalScore: 4.2,
+  },
+  {
+    engineReportId: '20261109-060245-f04c',
+    title: '동영상 2026. 11. 6. 오후 1.19',
+    rehearsedAt: '2026-11-09T15:02:54',
+    durationSec: 273.5,
+    totalScore: 4.3,
+  },
+];
+
+export function mockGetImportCandidates(): Promise<ImportCandidate[]> {
+  return delay(MOCK_IMPORT_CANDIDATES);
+}
+
+export function mockImportFromEngine(): Promise<AttemptImportResponse> {
+  const attemptId = nextAttemptId++;
+  attempts.set(attemptId, {
+    status: { attemptId, attemptNo: nextAttemptNo++, status: 'DONE', failReason: null },
+    polls: POLLS_UNTIL_DONE,
+  });
+  return delay({ attemptId });
+}
+
+// 발표 리포트 예시 (실제 엔진 리포트 모양을 줄인 것)
+export const MOCK_REPORT: ReportView = {
+  header: {
+    attemptId: 13,
+    attemptNo: 3,
+    proposalTitle: 'SKT 사내 업무 혁신 제안',
+    rehearsedAt: '2026-11-16T11:44:18',
+    durationSec: 288.0,
+    totalScore: 4.2,
+    rubricVersion: '0.8',
+  },
+  cards: [
+    {
+      key: 'speechRate',
+      label: '평균 말 속도',
+      valueText: '313음절/분',
+      value: 313.4,
+      delta: null,
+      deltaText: null,
+    },
+    {
+      key: 'gaze',
+      label: '시선 유지율',
+      valueText: '68%',
+      value: 0.68,
+      delta: null,
+      deltaText: null,
+    },
+    {
+      key: 'midPause',
+      label: '문장 중간 긴 멈춤',
+      valueText: '1.4회/분',
+      value: 1.4,
+      delta: null,
+      deltaText: null,
+    },
+    { key: 'filler', label: '군말', valueText: '14회', value: 14, delta: null, deltaText: null },
+    {
+      key: 'missing',
+      label: '내용 누락',
+      valueText: null,
+      value: null,
+      delta: null,
+      deltaText: null,
+    },
+  ],
+  items: [
+    {
+      key: 'speech_rate',
+      label: '발화 속도',
+      score: 4.7,
+      inTotal: true,
+      evidence: ['평균 발화 속도 313음절/분 (기준 270~350) → 5.0점'],
+      improveCount: 2,
+      focus: {
+        metric: 'spm',
+        label: '평균 발화 속도',
+        valueText: '313음절/분',
+        target: '270~350',
+        score: 5.0,
+      },
+    },
+    {
+      key: 'delivery',
+      label: '전달력',
+      score: 4.1,
+      inTotal: true,
+      evidence: ['군말 1.4회/분 → 4.0점'],
+      improveCount: 1,
+      focus: null,
+    },
+    {
+      key: 'confidence',
+      label: '시선·안정감',
+      score: 3.6,
+      inTotal: true,
+      evidence: ['정면 시선 68% → 3.5점'],
+      improveCount: 1,
+      focus: {
+        metric: 'gaze_front_ratio',
+        label: '정면 시선',
+        valueText: '68%',
+        target: '80% 이상',
+        score: 3.5,
+      },
+    },
+    {
+      key: 'tone_manner',
+      label: '톤앤매너',
+      score: 4.0,
+      inTotal: true,
+      evidence: [],
+      improveCount: 0,
+      focus: null,
+    },
+    {
+      key: 'structure',
+      label: '구성·메시지',
+      score: null,
+      inTotal: false,
+      evidence: [],
+      improveCount: 0,
+      focus: null,
+    },
+  ],
+  alerts: [
+    {
+      code: 'FAST_SPEECH',
+      type: 'improve',
+      item: 'speech_rate',
+      slide: 1,
+      startSec: 10,
+      endSec: 20,
+      text: '말이 빨라요 (약 369음절/분, 평소 302)',
+      tip: '문장 끝마다 반 박자 쉬어 보세요',
+    },
+    {
+      code: 'GAZE_AWAY',
+      type: 'improve',
+      item: 'confidence',
+      slide: 2,
+      startSec: 20,
+      endSec: 30,
+      text: '아래쪽을 4.8초 봤어요',
+      tip: '청중 쪽을 보며 말해 보세요',
+    },
+    {
+      code: 'FACE_NOT_VISIBLE',
+      type: 'hold',
+      item: 'confidence',
+      slide: null,
+      startSec: 95,
+      endSec: 101,
+      text: '얼굴이 화면에 안 보여요 (판단 보류)',
+      tip: null,
+    },
+    {
+      code: 'GOOD_GESTURE',
+      type: 'good',
+      item: 'tone_manner',
+      slide: 4,
+      startSec: 140,
+      endSec: 150,
+      text: '청중을 보며 손짓을 섞어 설명했어요',
+      tip: null,
+    },
+  ],
+};
