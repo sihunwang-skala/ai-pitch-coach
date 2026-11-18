@@ -24,9 +24,13 @@
   white-space: nowrap;
 }
 
-.create:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
+.create {
+  cursor: pointer;
+}
+
+.newCard:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
 }
 
 .search:focus-visible,
@@ -82,7 +86,10 @@
 
 /* 맨 끝의 '새 제안 만들기' 자리 */
 .newCard {
+  display: flex;
+  flex: 1;
   flex-direction: column;
+  cursor: pointer;
   align-items: center;
   justify-content: center;
   gap: var(--space-2-5);
