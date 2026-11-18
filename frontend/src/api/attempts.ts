@@ -1,6 +1,7 @@
 // src/api/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트·엔진 결과 가져오기 API 함수
 import { api } from '@/api/client';
 import {
+  mockCancelAttempt,
   mockCreateAttempt,
   mockGetAttemptStatus,
   mockGetImportCandidates,
@@ -58,6 +59,13 @@ export function getAttemptStatus(
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockGetAttemptStatus(attemptId);
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}`);
+}
+
+// 회차 취소 — 영상 올리기를 중간에 그만뒀을 때. UPLOADING·FAILED만 (그 외 409). 응답 본문 없음(204)
+// 마지막 회차를 지우면 그 회차 번호를 다음 회차가 다시 씀
+export function cancelAttempt(proposalId: number, attemptId: number): Promise<void> {
+  if (USE_MOCK) return mockCancelAttempt(attemptId);
+  return api<void>(`/api/proposals/${proposalId}/attempts/${attemptId}`, { method: 'DELETE' });
 }
 
 // 발표 리포트 — DONE인 회차만 (아니면 409)

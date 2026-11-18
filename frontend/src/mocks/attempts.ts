@@ -64,6 +64,19 @@ export function mockGetAttemptStatus(attemptId: number): Promise<AttemptStatusRe
   return delay({ ...attempt.status });
 }
 
+// 회차 취소 — 업로드 중·실패한 회차만 지울 수 있음 (서버는 그 외 409)
+export function mockCancelAttempt(attemptId: number): Promise<void> {
+  const attempt = attempts.get(attemptId);
+  if (
+    attempt !== undefined &&
+    (attempt.status.status === 'UPLOADING' || attempt.status.status === 'FAILED')
+  ) {
+    attempts.delete(attemptId);
+    if (attempt.status.attemptNo === nextAttemptNo - 1) nextAttemptNo -= 1; // 마지막 회차를 지우면 번호를 다시 씀
+  }
+  return delay(undefined);
+}
+
 export function mockGetReport(attemptId: number): Promise<ReportView> {
   const attemptNo = attempts.get(attemptId)?.status.attemptNo ?? 3;
   return delay({ ...MOCK_REPORT, header: { ...MOCK_REPORT.header, attemptId, attemptNo } });

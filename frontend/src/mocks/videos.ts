@@ -3,6 +3,7 @@
 import type { VideoCompleteResponse, VideoUploadRequest, VideoUploadResponse } from '@/types/api';
 
 const UPLOAD_URL_MINUTES = 15;
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const sizesByVideoId = new Map<number, number>();
 let nextVideoId = 500;
 
@@ -13,7 +14,10 @@ function delay<T>(value: T, ms = 300): Promise<T> {
 export function mockRequestVideoUpload(request: VideoUploadRequest): Promise<VideoUploadResponse> {
   const videoId = nextVideoId++;
   sizesByVideoId.set(videoId, request.sizeBytes);
-  const expiresAt = new Date(Date.now() + UPLOAD_URL_MINUTES * 60_000).toISOString().slice(0, 19);
+  // 서버와 같게 한국 시간으로 (toISOString()은 UTC라 9시간을 더해서 글자만 잘라 씀)
+  const expiresAt = new Date(Date.now() + KST_OFFSET_MS + UPLOAD_URL_MINUTES * 60_000)
+    .toISOString()
+    .slice(0, 19);
   return delay({
     videoId,
     uploadUrl: `mock://s3/videos/${request.attemptId}/${videoId}/original`,

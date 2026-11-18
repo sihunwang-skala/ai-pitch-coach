@@ -13,7 +13,7 @@ spring:
       max-request-size: 50MB
   jpa:
     hibernate:
-      ddl-auto: update        # create/alter tables from entities (until midterm)
+      ddl-auto: update        # create/alter tables from entities
     show-sql: true            # print SQL to console (for learning/debugging)
     open-in-view: false       # close DB connection after the service layer finishes
 
