@@ -33,3 +33,10 @@
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
 }
+
+@media (max-width: 720px) {
+  .tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}

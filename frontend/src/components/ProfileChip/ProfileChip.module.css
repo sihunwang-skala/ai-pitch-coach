@@ -54,3 +54,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 휴대폰 — 이름·역할은 숨기고 동그라미만 */
+@media (max-width: 720px) {
+  .chip {
+    padding: var(--space-1);
+  }
+
+  .who {
+    display: none;
+  }
+}
