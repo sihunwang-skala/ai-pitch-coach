@@ -26,7 +26,8 @@ public enum ErrorCode {
     ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
-    ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요");
+    ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),
+    STORAGE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "파일 저장소에 연결할 수 없어요");
 
     private final HttpStatus status;
     private final String message;

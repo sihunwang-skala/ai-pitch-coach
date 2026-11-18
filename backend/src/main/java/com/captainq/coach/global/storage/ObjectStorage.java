@@ -1,0 +1,30 @@
+package com.captainq.coach.global.storage;
+
+import java.util.Optional;
+
+/**
+ * 파일 저장소 — 영상, timeline, (나중에) 문서가 같이 씀.
+ * 배포에서는 S3(S3ObjectStorage), 로컬에서는 폴더(LocalObjectStorage)가 이 인터페이스를 구현한다.
+ * 어느 쪽인지는 application.yaml의 storage.s3.enabled로 정해지고, 쓰는 쪽 코드는 바뀌지 않는다.
+ *
+ * 규칙 (인프라 요청)
+ *  - DB에는 객체 키(예 "videos/3/12/original.mp4")만 저장한다. 서명된 주소는 저장하지 않는다
+ *  - 서명된 주소는 그 자체가 출입증이라 로그에 남기지 않는다
+ */
+public interface ObjectStorage {
+
+    // 브라우저가 이 키로 직접 올릴 수 있는 주소 발급 (presigned PUT)
+    PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes);
+
+    // 이 키의 파일을 받을 수 있는 임시 주소 발급 (presigned GET) — 다시 보기, 엔진 분석에 씀
+    String createDownloadUrl(String key);
+
+    // 실제로 올라간 파일 크기. 파일이 없으면 empty — 업로드 완료 확인에 씀
+    Optional<Long> findSize(String key);
+
+    // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
+    void put(String key, byte[] content, String contentType);
+
+    // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기)
+    byte[] get(String key);
+}

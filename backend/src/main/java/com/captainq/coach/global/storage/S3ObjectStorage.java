@@ -1,0 +1,139 @@
+package com.captainq.coach.global.storage;
+
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 배포용 저장소 — 진짜 S3. storage.s3.enabled=true일 때만 만들어진다.
+ * 자격 증명은 코드에 없다: AWS SDK 기본 방식이 배포 Pod에 붙은 IAM 역할(s3-access)을 알아서 찾는다 (인프라 요청).
+ * 그래서 로컬에서는 이 클래스가 동작하지 않고, 실제 확인은 배포 백엔드에서 한다.
+ */
+@Slf4j
+@Component
+@ConditionalOnProperty(prefix = "storage.s3", name = "enabled", havingValue = "true")
+public class S3ObjectStorage implements ObjectStorage {
+
+    private final StorageProperties properties;
+    private final String bucket;
+    private final S3Client s3Client;
+    private final S3Presigner presigner;
+
+    public S3ObjectStorage(StorageProperties properties) {
+        this.properties = properties;
+        this.bucket = properties.s3().bucket();
+        Region region = Region.of(properties.s3().region());
+        this.s3Client = S3Client.builder().region(region).build();
+        this.presigner = S3Presigner.builder().region(region).build();
+    }
+
+    @Override
+    public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes) {
+        // 크기와 형식을 서명에 넣어서, 말한 것과 다른 파일은 S3가 거절하게 함
+        PutObjectRequest putRequest = PutObjectRequest.builder()
+                .bucket(bucket).key(key).contentType(contentType).contentLength(sizeBytes).build();
+        try {
+            PresignedPutObjectRequest presigned = presigner.presignPutObject(PutObjectPresignRequest.builder()
+                    .signatureDuration(properties.uploadUrlTtl())
+                    .putObjectRequest(putRequest)
+                    .build());
+            return new PresignedUpload(presigned.url().toString(), headersForBrowser(presigned.signedHeaders()),
+                    presigned.expiration());
+        } catch (SdkException e) {
+            log.error("업로드 주소 발급 실패: key={}", key, e); // 키만 찍음, 주소는 찍지 않음
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    // 서명에 들어간 헤더 중 브라우저가 직접 넣어야 하는 것만 (host·content-length는 브라우저가 알아서 넣고, 직접 넣으면 막힘)
+    private Map<String, String> headersForBrowser(Map<String, List<String>> signedHeaders) {
+        Map<String, String> headers = new HashMap<>();
+        signedHeaders.forEach((name, values) -> {
+            if (!name.equalsIgnoreCase("host") && !name.equalsIgnoreCase("content-length") && !values.isEmpty()) {
+                headers.put(name, values.getFirst());
+            }
+        });
+        return headers;
+    }
+
+    @Override
+    public String createDownloadUrl(String key) {
+        try {
+            return presigner.presignGetObject(GetObjectPresignRequest.builder()
+                            .signatureDuration(properties.downloadUrlTtl())
+                            .getObjectRequest(GetObjectRequest.builder().bucket(bucket).key(key).build())
+                            .build())
+                    .url().toString();
+        } catch (SdkException e) {
+            log.error("받기 주소 발급 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public Optional<Long> findSize(String key) {
+        try {
+            return Optional.of(s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build())
+                    .contentLength());
+        } catch (NoSuchKeyException e) {
+            return Optional.empty();
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) { // HeadObject는 본문이 없어서 NoSuchKey 대신 404로 오기도 함
+                return Optional.empty();
+            }
+            log.error("파일 확인 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        } catch (SdkException e) {
+            log.error("파일 확인 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void put(String key, byte[] content, String contentType) {
+        try {
+            s3Client.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType(contentType).build(),
+                    RequestBody.fromBytes(content));
+        } catch (SdkException e) {
+            log.error("파일 저장 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public byte[] get(String key) {
+        try {
+            return s3Client.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();
+        } catch (SdkException e) {
+            log.error("파일 읽기 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        presigner.close();
+        s3Client.close();
+    }
+}

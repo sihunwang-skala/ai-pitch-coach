@@ -1,0 +1,107 @@
+package com.captainq.coach.global.storage;
+
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 로컬 개발용 가짜 저장소 — S3 대신 내 컴퓨터 폴더(storage.local-dir)에 저장한다 (인프라: "로컬은 모킹").
+ * 업로드·받기 주소는 우리 서버의 LocalStorageController를 가리켜서, 로컬에서도 "주소 받기 → PUT → 완료 → 다시 보기"가 끝까지 돈다.
+ * 단, 엔진은 S3 주소만 받아서 로컬에서 분석까지는 안 된다 (분석은 배포에서 확인).
+ */
+@Slf4j
+@Component
+@ConditionalOnProperty(prefix = "storage.s3", name = "enabled", havingValue = "false", matchIfMissing = true)
+public class LocalObjectStorage implements ObjectStorage {
+
+    static final String LOCAL_URL = "/api/videos/local-storage?key=";
+
+    private final StorageProperties properties;
+    private final Path baseDir;
+
+    public LocalObjectStorage(StorageProperties properties) {
+        this.properties = properties;
+        this.baseDir = Path.of(properties.localDir()).toAbsolutePath().normalize();
+    }
+
+    @Override
+    public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes) {
+        return new PresignedUpload(localUrl(key), Map.of("Content-Type", contentType),
+                Instant.now().plus(properties.uploadUrlTtl()));
+    }
+
+    @Override
+    public String createDownloadUrl(String key) {
+        return localUrl(key);
+    }
+
+    @Override
+    public Optional<Long> findSize(String key) {
+        Path file = resolve(key);
+        try {
+            return Files.exists(file) ? Optional.of(Files.size(file)) : Optional.empty();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void put(String key, byte[] content, String contentType) {
+        Path file = resolve(key);
+        try {
+            Files.createDirectories(file.getParent());
+            Files.write(file, content);
+        } catch (IOException e) {
+            log.error("로컬 저장 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public byte[] get(String key) {
+        try {
+            return Files.readAllBytes(resolve(key));
+        } catch (IOException e) {
+            log.error("로컬 읽기 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    // LocalStorageController가 브라우저의 PUT 본문을 그대로 저장할 때 씀
+    void write(String key, InputStream body) {
+        Path file = resolve(key);
+        try {
+            Files.createDirectories(file.getParent());
+            Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            log.error("로컬 저장 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    // 키 → 실제 파일 위치. "../"로 저장 폴더 밖을 가리키는 키는 거절
+    Path resolve(String key) {
+        Path file = baseDir.resolve(key).normalize();
+        if (!file.startsWith(baseDir)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        return file;
+    }
+
+    private String localUrl(String key) {
+        return LOCAL_URL + URLEncoder.encode(key, StandardCharsets.UTF_8);
+    }
+}
