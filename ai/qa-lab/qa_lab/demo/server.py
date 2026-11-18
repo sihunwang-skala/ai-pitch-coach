@@ -1,0 +1,174 @@
+"""Demo server: Case selection API, browser voice WebSocket (Demo C), text sim (Demo A), voice sim (Demo B)."""
+from __future__ import annotations
+import asyncio, json, time, pathlib, importlib
+import numpy as np
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from ..cases.registry import CASES, status, OPT
+from ..contracts import Action, Cmd, EventType, Question
+from ..data.rfp import SEED_BANK, REQS
+
+STATIC = pathlib.Path(__file__).parent / "static"; RES = pathlib.Path(__file__).resolve().parents[2] / "results"
+app = FastAPI(title="qa-lab demo"); STATE = {"active": None}; _BUILT: dict = {}
+
+def validate(case: str, opts: dict) -> list[str]:
+    """Return reasons a combination is unsupported (empty = ok)."""
+    why = []
+    st = status(case)
+    if not CASES[case].get("live_demo", True): why.append(f"Case {case}: live browser demo not available (benchmark only)")
+    if st["status"] in ("BLOCKED", "NOT_IMPLEMENTED"): why.append(f"Case {case} is {st['status']}: {st['reason']}")
+    ALIAS = {"stt": lambda v: f"faster-whisper:{v}", "tts": lambda v: {"av": "macos-avspeech:Yuna", "say": "macos-say:Yuna"}.get(v, v)}
+    for k in ("llm", "stt", "tts", "strategy", "interjection"):
+        v = opts.get(k); allowed = CASES[case]["options"].get(k, [])
+        if not v or not allowed: continue
+        v = ALIAS.get(k, lambda x: x)(v)
+        if not any(a.split("@")[0] == v for a in allowed): why.append(f"{k}={opts.get(k)} is not supported by Case {case} (supported: {', '.join(allowed)})")
+    return why
+
+@app.get("/")
+def index(): return FileResponse(STATIC / "index.html")
+@app.get("/api/cases")
+def api_cases():
+    return [{"id": k, "name": v["name"], "transport": v["transport"], "local_only": v["local_only"], "options": v["options"], "caps": v["caps"], **status(k)} for k, v in CASES.items()]
+@app.post("/api/validate")
+def api_validate(body: dict): return {"errors": validate(body.get("case", "B"), body)}
+@app.post("/api/key")
+def api_key(body: dict):
+    """Store OPENAI_API_KEY in git-ignored ai/qa-lab/.env (+ process env) and probe it. The value is never returned or logged."""
+    import os
+    k = (body.get("key") or "").strip()
+    if not k.startswith("sk-") or len(k) < 20: return JSONResponse({"ok": False, "error": "형식이 올바르지 않습니다"}, 400)
+    env = pathlib.Path(__file__).resolve().parents[2] / ".env"
+    lines = [l for l in (env.read_text().splitlines() if env.exists() else []) if not l.startswith("OPENAI_API_KEY=")]
+    env.write_text("\n".join(lines + [f"OPENAI_API_KEY={k}"]) + "\n"); env.chmod(0o600); os.environ["OPENAI_API_KEY"] = k
+    from ..cases import case_c
+    ok, why = case_c.probe(); return {"ok": ok, "detail": why, "case_c": status("C")}
+@app.get("/api/listen")
+def api_listen():
+    """Scenario audio (replayed user answer) + what the agent heard/said (Case B two_track+hybrid run) for listening in the UI."""
+    root = pathlib.Path(__file__).resolve().parents[2]; f = RES / "matrix_B_two_track_hybrid.json"
+    if not f.exists(): return []
+    out = []
+    for r in json.loads(f.read_text())["results"]:
+        sid = r["id"]; meta = json.loads((root / "data/audio" / f"{sid}.json").read_text())
+        out.append({"id": sid, "question": meta["q"], "user_text": meta["text"], "stt": r.get("stt_text"), "action": r.get("action"), "agent_question": r.get("question"), "e2e_s": r.get("e2e_s"),
+                    "interjected": r["interjected"], "interjections": r.get("interjections", []), "user_audio": f"/audio/{sid}.wav", "q_audio": "/audio_out/q_api.wav" if "API" in meta["q"] else "/audio_out/q_sec.wav", "agent_audio": f"/audio_out/{sid}.wav" if (root / "data/audio_out" / f"{sid}.wav").exists() else None})
+    return out
+@app.get("/audio/{name}")
+def audio_in(name: str): return FileResponse(pathlib.Path(__file__).resolve().parents[2] / "data/audio" / pathlib.Path(name).name, media_type="audio/wav")
+@app.get("/audio_out/{name}")
+def audio_out(name: str): return FileResponse(pathlib.Path(__file__).resolve().parents[2] / "data/audio_out" / pathlib.Path(name).name, media_type="audio/wav")
+@app.get("/api/listen_real")
+def api_listen_real():
+    """LOCAL ONLY: all real Q&A pairs cut from the recordings (+ pipeline results when available). Nothing here is committed."""
+    root = pathlib.Path(__file__).resolve().parents[2]; D = root / "data/real_qa"
+    res = {r["id"]: r for r in json.loads((RES / "real_qa_B.json").read_text())["results"]} if (RES / "real_qa_B.json").exists() else {}
+    FU = {"r1_a": "r1_q2", "r3_a": "r3_q2", "r2_a": "r2_q2"}; out = []
+    def J(i):
+        f = D / f"{i}.json"; return json.loads(f.read_text()) if f.exists() else None
+    for af in sorted(D.glob("*_a.json")) + sorted(D.glob("r*_a2.json")):
+        a = json.loads(af.read_text()); aid = a["id"]; qid = aid.replace("_a2", "_q2") if aid.endswith("_a2") else aid.replace("_a", "_q"); q = J(qid)
+        if not q: continue
+        fu = J(FU.get(aid)) if aid in FU else None
+        r = res.get(aid, {})
+        t0 = q.get("start", a["start"]) if not q.get("no_audio") else a["start"]
+        out.append({"id": aid, "src": a["src"][:10], "t": round(min(t0, a["start"]), 1), "auto": bool(a.get("auto")), "topic": a.get("topic", ""), "answer_dur_s": a["dur"],
+                    "question": q.get("ref") or q["text"], "answer": a.get("ref") or a["text"], "q_audio": f"/real_audio/{qid}.wav?v={int((D / f'{qid}.wav').stat().st_mtime)}" if (D / f"{qid}.wav").exists() and not q.get("q_audio_synth") else None, "q_synth": bool(q.get("q_audio_synth")), "a_audio": f"/real_audio/{aid}.wav?v={int((D / f'{aid}.wav').stat().st_mtime)}",
+                    "human_followup": (fu.get("ref") or fu["text"]) if fu else None, "followup_audio": f"/real_audio/{FU[aid]}.wav" if fu and (D / f"{FU[aid]}.wav").exists() else None,
+                    "endpoints_in_answer": r.get("endpoints_in_answer"), "turns": r.get("turns", []), "interjections": r.get("interjections", [])})
+    out.sort(key=lambda x: (x["src"], x["t"]))      # chronological: recording date, then time inside the recording
+    return out
+@app.post("/api/real_delete")
+def real_delete(body: dict):
+    """Remove a reviewed-bad pair (both its Q and A clip) from the local set; recorded in data/real_qa_exclude.json so recuts don't bring it back."""
+    root = pathlib.Path(__file__).resolve().parents[2]; D = root / "data/real_qa"; aid = pathlib.Path(body.get("id", "")).name
+    if not aid.endswith(("_a", "_a2")) or not (D / f"{aid}.json").exists(): return JSONResponse({"ok": False, "error": "unknown pair"}, 404)
+    qid = aid[:-3] + "_q2" if aid.endswith("_a2") else aid[:-2] + "_q"
+    trash = root / "data/real_qa_deleted"; trash.mkdir(exist_ok=True)
+    for i in (aid, qid):
+        for ext in (".wav", ".json"):
+            f = D / f"{i}{ext}"
+            if f.exists(): f.rename(trash / f.name)
+    ex = root / "data/real_qa_exclude.json"; cur = set(json.loads(ex.read_text())) if ex.exists() else set(); cur |= {aid, qid}; ex.write_text(json.dumps(sorted(cur)))
+    return {"ok": True, "deleted": [aid, qid]}
+@app.get("/real_audio/{name}")
+def real_audio(name: str): return FileResponse(pathlib.Path(__file__).resolve().parents[2] / "data/real_qa" / pathlib.Path(name).name, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+@app.get("/api/results")
+def api_results():
+    out = {}
+    for f in sorted(RES.glob("matrix_*.json")) if RES.exists() else []:
+        d = json.loads(f.read_text()); out[f.stem] = {"opts": d["opts"], "components": d["components"], "summary": d["summary"]}
+    return out
+@app.post("/api/simulate")
+async def api_simulate(body: dict):
+    from ..simulator.text_sim import run
+    return await run(fast=body.get("llm", "ollama:qwen2.5:7b"), presenter=body.get("presenter", "ollama:qwen2.5:7b"), strategy=body.get("strategy", "hybrid"), interjection=body.get("interjection", "hybrid"), turns=int(body.get("turns", 4)))
+@app.post("/api/voice_sim")
+async def api_voice_sim(body: dict):
+    from ..simulator.voice_sim import run
+    return await run(body, turns=int(body.get("turns", 3)))
+
+def get_build(case, opts):
+    key = (case, json.dumps(opts, sort_keys=True))
+    if key not in _BUILT: _BUILT.clear(); _BUILT[key] = importlib.import_module(f"qa_lab.cases.{CASES[case]['module']}").build(opts)
+    return _BUILT[key]
+
+@app.websocket("/ws/voice")
+async def ws_voice(ws: WebSocket):
+    await ws.accept()
+    q = ws.query_params; case = q.get("case", "B")
+    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid")
+    errs = validate(case, opts)
+    if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
+    if STATE["active"]: STATE["active"].cancel()               # case switch: tear down the previous session
+    sid = f"s{int(time.time())}"; out: asyncio.Queue = asyncio.Queue(); rt = None
+    me = asyncio.current_task(); STATE["active"] = me
+    try:
+        make_engine, make_runtime, info = await asyncio.to_thread(get_build, case, opts)
+        eng = make_engine()
+        for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
+        rt = make_runtime(eng, lambda ev: out.put_nowait(("j", {**ev.to_dict(), "session_id": sid})), lambda pcm, m: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())))
+        rt.sid = sid
+        async def sender():
+            while True:
+                k, v = await out.get()
+                await (ws.send_json(v) if k == "j" else ws.send_bytes(v))
+        st = asyncio.create_task(sender()); await ws.send_json({"type": "SESSION_READY", "session_id": sid, "components": info, "seq": 0})
+        started = False
+        while True:
+            m = await ws.receive()
+            if m.get("bytes") is not None:
+                if started: await rt.feed(np.frombuffer(m["bytes"], np.int16).astype(np.float32) / 32768)
+                continue
+            if m.get("type") == "websocket.disconnect": break
+            d = json.loads(m["text"]); t = d.get("type")
+            if t == "ping": await ws.send_json({"type": "pong", "t0": d["t0"], "server_ts": time.monotonic()}); continue
+            if t == "audio_started": rt.client_played(d["server_clock_ts"]); continue
+            if t == "played": eng.mark_played(int(len(eng.spoken_full) * min(1, d["seconds"] / max(d["total"], 1e-6)))); continue
+            cmd = d.get("cmd"); res = {"type": "CMD_RESULT", "cmd": cmd, "ok": True}
+            try:
+                if cmd == Cmd.START.value:
+                    if started: res.update(ok=False, error="already started")
+                    else: started = True; q0 = eng.first_question(); await rt.speak_text(q0.text); res["question_id"] = q0.id
+                elif not started and cmd: res.update(ok=False, error="session not started")
+                elif cmd == Cmd.REPEAT_QUESTION.value: await rt.speak_text(eng.cur.text, Action.REPEAT)
+                elif cmd == Cmd.SKIP_QUESTION.value:
+                    nq = eng.queue.pop()
+                    if not nq: res.update(ok=False, error="no more questions")
+                    else: eng._asked(nq); await rt.speak_text(nq.text)
+                elif cmd == Cmd.FINISH_ANSWER.value:
+                    if not await rt.force_end(): res.update(ok=False, error="user is not speaking")
+                elif cmd == Cmd.END_SESSION.value:
+                    out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
+                    out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))
+                    out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report()}}))
+                else: res.update(ok=False, error=f"unknown command {cmd}")
+            except Exception as ex: res.update(ok=False, error=repr(ex))
+            out.put_nowait(("j", res))
+    except (WebSocketDisconnect, asyncio.CancelledError, RuntimeError): pass
+    finally:
+        if rt: await rt.close()
+        if STATE["active"] is me: STATE["active"] = None
+
+def serve(case=None, port=8765):
+    import uvicorn; print(f"qa-lab demo: http://localhost:{port}"); uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

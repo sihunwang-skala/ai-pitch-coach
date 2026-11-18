@@ -1,0 +1,190 @@
+"""Streaming voice runtime used by Case B (local). Transport-agnostic: caller feeds PCM frames and receives events/audio.
+
+Latency marks (monotonic seconds, name -> t):
+ USER_SPEECH_ACTUAL_END (harness-provided), VAD_END_DETECTED, STT_FINALIZED, ANSWER_ANALYSIS_COMPLETED, QUESTION_DECISION_COMPLETED,
+ QUESTION_GENERATION_STARTED, QUESTION_FIRST_TOKEN, TTS_FIRST_AUDIO_CHUNK, AUDIO_FIRST_PLAYED (browser-reported, or sink-emission estimate in harness)
+"""
+from __future__ import annotations
+import asyncio, contextvars, time, numpy as np
+from ..contracts import Action, Event, EventType
+from ..core.engine import QAEngine
+from ..providers.tts import chunk_sentences
+
+SR = 16000
+class Hold:
+    """Speculative response whose audio is buffered until the turn end is confirmed."""
+    def __init__(self): self.held = []; self.released = False; self.marks = {}; self.deferred = []
+_HOLD: contextvars.ContextVar = contextvars.ContextVar('hold', default=None)
+_MK: contextvars.ContextVar = contextvars.ContextVar('marks', default=None)   # per-task latency marks (concurrent respond/interjection tasks must not clobber each other)
+KIND_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
+
+class VoiceRuntime:
+    def __init__(self, engine: QAEngine, vad, stt, tts, session_id="s", on_event=None, on_audio=None, partial_every=2.0, partial_window=14.0, enable_interjection=True, preempt=True, vad_late=None):
+        self.e = engine; self.vad = vad; self.stt = stt; self.tts = tts; self.sid = session_id
+        self.on_event = on_event or (lambda ev: None); self.on_audio = on_audio or (lambda pcm, meta: None)
+        self.partial_every = partial_every; self.partial_window = partial_window; self.enable_interjection = enable_interjection; self.preempt = preempt
+        self.seq = 0; self.marks: dict[str, float] = {}; self.turn_marks: list[dict] = []
+        self.buf: list[np.ndarray] = []; self.in_speech = False; self.speech_t0 = 0.0; self.last_partial_n = 0
+        self.agent_task: asyncio.Task | None = None; self.partial_task: asyncio.Task | None = None; self.agent_speaking = False
+        self.partial_text = ""; self.played_s = 0.0; self.interjected = False; self.interjections: list[dict] = []
+        self.pending = bytearray(); self.last_final_text = ""; self.tail = np.zeros(0, np.float32); self.responses: list[dict] = []
+        self.spec: asyncio.Task | None = None; self.spec_key = ""; self.vad_late = vad_late; self.spec_hold: Hold | None = None; self.spec_count = 0; self.spec_cancelled = 0
+
+    def emit(self, t: EventType, **data):
+        self.seq += 1; ev = Event(t, self.sid, self.seq, time.time(), data); self.on_event(ev); return ev
+    def _cur(self): m = _MK.get(); return m if m is not None else self.marks
+    def mark(self, name: str, t: float | None = None): self._cur()[name] = t if t is not None else time.monotonic()
+
+    # ------------- input -------------
+    async def feed(self, pcm: np.ndarray):
+        """pcm: float32 mono 16k. Any length; processed in 512-sample frames."""
+        self.pending.extend(pcm.astype(np.float32).tobytes())
+        fb = 512 * 4
+        while len(self.pending) >= fb:
+            frame = np.frombuffer(bytes(self.pending[:fb]), np.float32); del self.pending[:fb]
+            await self._frame(frame)
+
+    async def _frame(self, frame):
+        r = self.vad.feed(frame); rl = self.vad_late.feed(frame) if self.vad_late else None
+        if self.in_speech or r == "start": self.buf.append(frame)
+        else:
+            self.tail = np.concatenate([self.tail, frame])[-int(0.3 * SR):]      # pre-roll so first phoneme isn't clipped
+        if r == "start" and not self.in_speech:
+            self.in_speech = True; self.speech_t0 = time.monotonic(); self.buf = [self.tail, frame]; self.last_partial_n = 0
+            self.partial_text = ""; self.interjected = False; self.spec_key = ""
+            if self.agent_speaking: await self._barge_in()
+            self.emit(EventType.USER_SPEAKING)
+        elif r == "start" and self.in_speech and self.spec_hold is not None:
+            self._cancel_spec()                                                  # speech resumed before the turn was confirmed
+        if self.vad_late is not None:                                            # speculative mode: early end -> prepare, late end -> confirm
+            if self.in_speech and r == "end": self._start_spec()
+            if self.in_speech and rl == "end": self._confirm()
+        elif self.in_speech and r == "end":
+            self.in_speech = False; self.marks = {}; self.mark("VAD_END_DETECTED")
+            audio = np.concatenate(self.buf); self.buf = []
+            self.agent_task = asyncio.create_task(self._respond(audio))
+        if self.in_speech and r != "end" and not self.interjected and self.enable_interjection:
+            n = sum(len(b) for b in self.buf)
+            if n - self.last_partial_n >= self.partial_every * SR and (self.partial_task is None or self.partial_task.done()):
+                self.last_partial_n = n
+                self.partial_task = asyncio.create_task(self._partial(np.concatenate(self.buf)[-int(self.partial_window * SR):], time.monotonic() - self.speech_t0))
+
+    def _start_spec(self):
+        if self.spec_hold is not None: self._cancel_spec()
+        self.marks = {}; self.mark("VAD_END_DETECTED")                         # early end (e.g. 600 ms)
+        h = Hold(); h.marks = {}; self.spec_hold = h; self.spec_count += 1
+        audio = np.concatenate(self.buf)[-int(40 * SR):]
+        self.agent_task = asyncio.create_task(self._respond(audio, hold=h, marks0=dict(self.marks)))
+    def _cancel_spec(self):
+        if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
+        self.spec_hold = None; self.agent_speaking = False; self.spec_cancelled += 1
+    def _confirm(self):
+        """Late end (e.g. 1.5 s of silence): the turn is really over. Release held audio."""
+        self.in_speech = False; h = self.spec_hold; self.spec_hold = None; self.buf = []
+        if h is None: return
+        h.marks["TURN_CONFIRMED"] = time.monotonic(); h.released = True
+        for pcm, item in h.held:
+            if "AUDIO_FIRST_PLAYED" not in h.marks: h.marks["AUDIO_FIRST_PLAYED"] = time.monotonic()
+            self._spoken_total_s = getattr(self, "_spoken_total_s", 0) + len(pcm) / SR; self.on_audio(pcm, {"text": item})
+        h.held = []
+        for fn in h.deferred: fn()
+        h.deferred = []
+
+    async def _partial(self, audio, elapsed):
+        txt = await asyncio.to_thread(self.stt.transcribe, audio)
+        if not self.in_speech: return
+        self.partial_text = txt
+        self.emit(EventType.USER_SPEAKING, partial=txt)
+        d = await self.e.should_interject(self.partial_text, elapsed)
+        if d.interject and self.in_speech and not self.interjected:
+            self.interjected = True; t = time.monotonic()
+            self.interjections.append({"t_after_speech_start": t - self.speech_t0, "kind": d.kind, "reason": d.reason, "policy": d.policy, "partial": txt[-120:]})
+            self.emit(EventType.AGENT_INTERJECTED, kind=d.kind, reason=d.reason)
+            self.agent_task = asyncio.create_task(self._speak_interjection(d, txt, t))
+
+    async def _barge_in(self):
+        if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
+        played_frac = min(1.0, self.played_s / max(self._spoken_total_s, 1e-6)) if getattr(self, "_spoken_total_s", 0) else 0
+        self.e.mark_played(int(len(self.e.spoken_full) * played_frac)); self.agent_speaking = False
+        self.emit(EventType.AGENT_SPEAKING, state="interrupted", heard=self.e.heard_text())
+
+    # ------------- output -------------
+    async def _speak_stream(self, gen, key: str):
+        """gen yields (action, token). Chunks text, synthesises, emits audio; records marks."""
+        buf = ""; first = True; q_text = ""; self.played_s = 0.0; self._spoken_total_s = 0.0
+        self.agent_speaking = True; self.emit(EventType.AGENT_THINKING); self.mark("QUESTION_GENERATION_STARTED")
+        queue: asyncio.Queue = asyncio.Queue()
+        async def synth_worker():
+            while True:
+                item = await queue.get()
+                if item is None: return
+                async for pcm in self.tts.stream(item):
+                    cur = self._cur(); h = _HOLD.get()
+                    if "TTS_FIRST_AUDIO_CHUNK" not in cur: self.mark("TTS_FIRST_AUDIO_CHUNK")
+                    if h is not None and not h.released: h.held.append((pcm, item)); continue          # speculative: buffer until confirmed
+                    if "AUDIO_FIRST_PLAYED" not in cur:
+                        self.mark("AUDIO_FIRST_PLAYED")   # sink-emission estimate (browser overrides)
+                        self.emit(EventType.AGENT_SPEAKING, state="started")
+                    self._spoken_total_s += len(pcm) / SR; self.on_audio(pcm, {"text": item})
+                self.played_s = self._spoken_total_s
+        w = asyncio.create_task(synth_worker()); act = None
+        try:
+            async for act, tok in gen:
+                if "QUESTION_FIRST_TOKEN" not in self._cur(): self.mark("QUESTION_FIRST_TOKEN")
+                buf += tok; q_text += tok
+                chunks, buf = chunk_sentences(buf, first)
+                for c in chunks: first = False; queue.put_nowait(c)
+            if buf.strip(): queue.put_nowait(buf.strip())
+            queue.put_nowait(None); await w
+        except asyncio.CancelledError:
+            w.cancel(); raise
+        finally: self.agent_speaking = False
+        return act, q_text
+
+    async def _respond(self, audio: np.ndarray, hold: Hold | None = None, marks0: dict | None = None):
+        mk = dict(marks0 if marks0 is not None else self.marks); _MK.set(mk); _HOLD.set(hold)
+        if hold is not None: hold.marks = mk
+        def ev(t, **d): (hold.deferred.append(lambda: self.emit(t, **d)) if hold is not None and not hold.released else self.emit(t, **d))
+        text = await asyncio.to_thread(self.stt.transcribe, audio); self.mark("STT_FINALIZED")
+        ev(EventType.ANSWER_COMPLETED, text=text)
+        if self.e.strategy in ("two_track", "precomputed"):
+            a = self.e.fast_assess(text); self.mark("ANSWER_ANALYSIS_COMPLETED")        # fast track: heuristics only
+            defer_bg = text
+        else:
+            a = await self.e.analyze_answer(text); self.mark("ANSWER_ANALYSIS_COMPLETED")
+        gen = self.e.plan_and_stream(text, a)
+        self.mark("QUESTION_DECISION_COMPLETED")
+        act, q = await self._speak_stream(gen, "followup")
+        if self.e.strategy in ("two_track", "precomputed"): self.bg = asyncio.create_task(self.e.analyze_answer(text))   # deep track runs while the user answers, never competes with question generation
+        self.responses.append({"stt_text": text, "assessment": a.__dict__, "action": act.value if act else None, "question": q.strip(), "marks": mk if hold is not None else dict(self._cur()), "interjected_during": self.interjected, "speculative": hold is not None})
+        ev(EventType.QUESTION_STARTED, text=q)
+
+    async def _speak_interjection(self, d, partial, t_trig):
+        act = KIND_ACTION.get(d.kind, Action.CLARIFY)
+        from ..core.contracts_util import synthetic_assessment
+        a = synthetic_assessment(d)
+        _MK.set({"INTERJECTION_TRIGGERED": t_trig})
+        gen = self.e.plan_and_stream(partial, a, forced_action=act)
+        act, q = await self._speak_stream(gen, "interjection")
+        self.responses.append({"interjection": True, "question": q.strip(), "marks": dict(self._cur()), "kind": d.kind})
+
+    # ------------- controls -------------
+    async def speak_text(self, text: str, action: Action = Action.SWITCH):
+        """Speak a known question (first question, REPEAT, SKIP). No LLM call."""
+        import re as _re
+        async def g():
+            for w in _re.findall(r"\S+\s*", text): yield action, w
+        if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
+        async def run(): _MK.set({"CONTROL_COMMAND": time.monotonic()}); return await self._speak_stream(g(), "control")
+        self.agent_task = asyncio.create_task(run()); await asyncio.sleep(0)
+    async def force_end(self):
+        """FINISH_ANSWER: treat as endpoint now."""
+        if not self.in_speech: return False
+        self.in_speech = False; self.marks = {}; self.mark("VAD_END_DETECTED"); audio = np.concatenate(self.buf); self.buf = []
+        self.agent_task = asyncio.create_task(self._respond(audio)); return True
+    def client_played(self, t_server: float):
+        """Browser-reported first audible playback (server clock). Overrides the sink-emission estimate."""
+        self.marks["AUDIO_FIRST_PLAYED_BROWSER"] = t_server
+    async def close(self):
+        for t in (self.agent_task, self.partial_task, getattr(self, "bg", None)):
+            if t and not t.done(): t.cancel()

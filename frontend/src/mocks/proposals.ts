@@ -1,5 +1,5 @@
 // 메인 목록 화면 개발용 가짜 데이터 — 백엔드 GET /api/proposals 응답과 같은 모양
-import type { ProposalSummary } from '@/types/api';
+import type { ProposalCreateRequest, ProposalCreateResponse, ProposalSummary } from '@/types/api';
 
 export const MOCK_PROPOSALS: ProposalSummary[] = [
   {
@@ -48,3 +48,20 @@ export const MOCK_PROPOSALS: ProposalSummary[] = [
     lastWorkedAt: '2026-11-11T01:01:00',
   },
 ];
+
+// 새 제안 만들기 흉내 — 목록에 1단계 제안을 하나 더함 (새로고침하면 사라짐)
+export function mockCreateProposal(body: ProposalCreateRequest): Promise<ProposalCreateResponse> {
+  const id = Math.max(0, ...MOCK_PROPOSALS.map((item) => item.id)) + 1;
+  MOCK_PROPOSALS.push({
+    id,
+    title: body.title,
+    clientName: body.clientName,
+    presentationDate: body.presentationDate,
+    currentStep: 1,
+    status: 'IN_PROGRESS',
+    latestScore: null,
+    supplementCount: null,
+    lastWorkedAt: new Date().toISOString(),
+  });
+  return Promise.resolve({ id });
+}
