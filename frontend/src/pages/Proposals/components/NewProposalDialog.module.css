@@ -1,6 +1,11 @@
 /* 새 제안 만들기 창 (피그마 v4) */
 .dialog {
-  width: var(--size-dialog);
+  width: min(
+    var(--size-dialog),
+    calc(100% - var(--space-7))
+  ); /* 창보다 넓어지지 않게 양옆을 조금 남김 */
+  max-height: calc(100% - var(--space-7));
+  overflow-y: auto;
   padding: var(--space-7);
   border: 0;
   border-radius: var(--radius-card);
@@ -167,4 +172,30 @@
 .submit:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
+}
+
+/* 휴대폰 — 안쪽 여백을 줄이고, 나란히 놓인 두 칸을 위아래로 쌓음 */
+@media (max-width: 720px) {
+  .dialog {
+    padding: var(--space-5);
+  }
+
+  .title {
+    font-size: var(--font-xl);
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--pane-gap);
+  }
+
+  .footer {
+    flex-wrap: wrap;
+  }
+
+  .cancel,
+  .submit {
+    flex: 1;
+  }
 }
