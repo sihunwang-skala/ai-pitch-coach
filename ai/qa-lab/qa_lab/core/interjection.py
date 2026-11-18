@@ -77,5 +77,9 @@ class HybridPolicy:
         v = await self.llm.decide(partial, question, max(elapsed, self.llm.min_secs), prior_answers)
         v.policy = self.name; return v
 
+class OffPolicy:
+    name = "off"
+    async def decide(self, *a, **k): return Decision(False, "disabled", policy="off")
+
 def make_policy(name: str, llm, reqs):
-    return {"rule": lambda: RulePolicy(reqs), "llm": lambda: LLMPolicy(llm, reqs), "hybrid": lambda: HybridPolicy(llm, reqs)}[name]()
+    return {"off": lambda: OffPolicy(), "rule": lambda: RulePolicy(reqs), "llm": lambda: LLMPolicy(llm, reqs), "hybrid": lambda: HybridPolicy(llm, reqs)}[name]()

@@ -12,3 +12,8 @@ data/audio_out/
 data/real_qa_deleted/
 data/real_qa_exclude*.json
 data/real_qa_bounds.json
+results/mini_t3_followup_REAL_local.json
+results/log_mini_t4.txt
+results/mini_report_REAL_local.md
+results/mini_*_REAL_local.json
+results/log_mini_chain.txt
