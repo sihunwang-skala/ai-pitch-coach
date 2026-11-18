@@ -115,7 +115,15 @@
   --size-avatar: 30px; /* 프로필 동그라미 */
   --size-menu: 240px; /* 드롭다운 메뉴 너비 */
   --size-side-panel: 420px; /* 왼쪽 입력 패널 너비 */
-  --min-width: 1280px; /* 데스크톱만 지원 */
+  --min-width: 360px; /* 이보다 좁은 창에서만 가로 스크롤 */
+  /* 창 너비 기준 (미디어 쿼리에는 변수를 못 써서 숫자로 적음): 1100px 이하 = 태블릿, 720px 이하 = 휴대폰 */
+
+  /* 창(dialog) */
+  --size-dialog: 600px; /* 새 제안 만들기 창 너비 */
+  --font-dialog-title: 22px; /* 창 제목 */
+  --dialog-input-pad-y: 13px; /* 창 안 입력 칸 위아래 */
+  --color-backdrop: rgba(31, 41, 56, 0.5); /* 창 뒤 어두운 배경 */
+  --color-required: #b91c1c; /* '필수' 표시 */
 
   /* 장치 확인 */
   --size-preview: 560px; /* 카메라 미리 보기 너비 */

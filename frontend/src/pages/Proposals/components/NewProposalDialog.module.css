@@ -1,0 +1,170 @@
+/* 새 제안 만들기 창 (피그마 v4) */
+.dialog {
+  width: var(--size-dialog);
+  padding: var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font-size: var(--font-xl);
+  line-height: 1;
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+/* 라벨 + 입력 칸 한 묶음 */
+.field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.required {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-required);
+}
+
+.input,
+.dateBox {
+  width: 100%;
+  padding: var(--dialog-input-pad-y) var(--space-3-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+  font-size: var(--font-lead);
+  color: var(--color-text);
+}
+
+.input::placeholder {
+  color: var(--color-text-sub);
+}
+
+.input:focus-visible,
+.dateBox:focus-within {
+  border-color: var(--color-primary);
+  outline: var(--border-width) solid var(--color-primary);
+}
+
+/* 발표 날짜와 제안서 마감을 나란히 */
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+/* 날짜 입력 + D-day 칩을 한 칸처럼 보이게 */
+.dateBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dateInput {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: var(--font-lead);
+  color: var(--color-text);
+}
+
+.dday {
+  padding: var(--chip-pad-y) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.help {
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-soft);
+  font-size: var(--font-md);
+  color: var(--color-primary);
+}
+
+.error {
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+}
+
+.cancel,
+.submit {
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-icon);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.cancel {
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.submit {
+  border: var(--border-width) solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+}
+
+.submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.close:focus-visible,
+.cancel:focus-visible,
+.submit:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}

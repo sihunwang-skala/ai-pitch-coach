@@ -1,0 +1,14 @@
+.env
+.venv/
+results/soak*
+data/audio/
+__pycache__/
+data/real/
+data/real_qa/
+results/real_qa*
+results/log_real.txt
+results/log_soak.txt
+data/audio_out/
+data/real_qa_deleted/
+data/real_qa_exclude*.json
+data/real_qa_bounds.json

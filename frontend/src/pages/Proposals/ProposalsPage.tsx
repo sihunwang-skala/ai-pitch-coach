@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Loading, PageHero } from '@/components';
 import { useProposalsQuery } from '@/queries/proposals';
 import type { ProposalSummary } from '@/types/api';
+import { NewProposalDialog } from './components/NewProposalDialog';
 import { PastProposalRow } from './components/PastProposalRow';
 import { ProposalCard } from './components/ProposalCard';
 import styles from './ProposalsPage.module.css';
@@ -22,6 +23,7 @@ export function ProposalsPage() {
   const { data, isPending, isError, error } = useProposalsQuery();
   const [filter, setFilter] = useState<Filter>('all');
   const [keyword, setKeyword] = useState('');
+  const [isCreating, setIsCreating] = useState(false); // 새 제안 만들기 창이 열려 있는지
 
   if (isPending) return <Loading />;
   if (isError) return <p>{error.message}</p>;
@@ -52,8 +54,7 @@ export function ProposalsPage() {
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />
-          {/* 새 제안 만들기 창이 생기면 연결 */}
-          <button className={styles.create} type="button" disabled title="준비 중이에요">
+          <button className={styles.create} type="button" onClick={() => setIsCreating(true)}>
             + 새 제안
           </button>
         </>
@@ -81,12 +82,14 @@ export function ProposalsPage() {
               <ProposalCard proposal={proposal} />
             </li>
           ))}
-          <li className={styles.newCard}>
-            <span className={styles.plus} aria-hidden="true">
-              +
-            </span>
-            <p className={styles.newTitle}>새 제안 만들기</p>
-            <p className={styles.newText}>발표일을 넣으면 D-day를 계산해 드려요</p>
+          <li>
+            <button type="button" className={styles.newCard} onClick={() => setIsCreating(true)}>
+              <span className={styles.plus} aria-hidden="true">
+                +
+              </span>
+              <span className={styles.newTitle}>새 제안 만들기</span>
+              <span className={styles.newText}>발표일을 넣으면 D-day를 계산해 드려요</span>
+            </button>
           </li>
         </ul>
       )}
@@ -103,6 +106,8 @@ export function ProposalsPage() {
           </ul>
         </section>
       )}
+
+      {isCreating && <NewProposalDialog onClose={() => setIsCreating(false)} />}
     </PageHero>
   );
 }

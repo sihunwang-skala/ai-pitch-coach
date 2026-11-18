@@ -37,3 +37,10 @@
 .name {
   width: 120px;
 }
+
+/* 좁은 창 — 표가 넘치면 표 안에서 옆으로 밀어서 봄 */
+@media (max-width: 720px) {
+  .wrap {
+    overflow-x: auto;
+  }
+}
