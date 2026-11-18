@@ -1,0 +1,85 @@
+// src/api/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트·엔진 결과 가져오기 API 함수
+import { api } from '@/api/client';
+import {
+  mockCreateAttempt,
+  mockGetAttemptStatus,
+  mockGetImportCandidates,
+  mockGetReport,
+  mockImportFromEngine,
+  mockStartAnalysis,
+} from '@/mocks/attempts';
+import type {
+  AttemptCreateRequest,
+  AttemptImportResponse,
+  AttemptStatusResponse,
+  ImportCandidate,
+  ReportView,
+  VideoSource,
+} from '@/types/api';
+
+// 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
+const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
+
+// 1단계: 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (응답 status는 UPLOADING)
+export function createAttempt(
+  proposalId: number,
+  videoSource: VideoSource,
+): Promise<AttemptStatusResponse> {
+  if (USE_MOCK) return mockCreateAttempt();
+  const body: AttemptCreateRequest = { videoSource };
+  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+// 4단계: 분석 시작 — 업로드 완료한 영상 id + 브라우저 감지 결과(timeline JSON)를 보냄
+// timeline이 없으면 시선·몸 지표가 빠져서 꼭 보내야 함. 실시간 촬영의 live_id는 timeline 안(live_caption.live_id)에 넣음
+export function startAnalysis(
+  proposalId: number,
+  attemptId: number,
+  videoId: number,
+  timeline: Blob,
+): Promise<AttemptStatusResponse> {
+  if (USE_MOCK) return mockStartAnalysis(attemptId);
+  const form = new FormData();
+  form.append('videoId', String(videoId));
+  form.append('timeline', timeline, 'timeline.json');
+  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}/analyze`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+// 5단계: 상태 확인 — 분석 중 화면이 5초마다 부름. DONE이면 리포트로, FAILED면 failReason을 보여 줌
+export function getAttemptStatus(
+  proposalId: number,
+  attemptId: number,
+): Promise<AttemptStatusResponse> {
+  if (USE_MOCK) return mockGetAttemptStatus(attemptId);
+  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}`);
+}
+
+// 발표 리포트 — DONE인 회차만 (아니면 409)
+export function getReport(proposalId: number, attemptId: number): Promise<ReportView> {
+  if (USE_MOCK) return mockGetReport(attemptId);
+  return api<ReportView>(`/api/proposals/${proposalId}/attempts/${attemptId}/report`);
+}
+
+// 엔진 결과 불러오기 목록 (엔진 화면에서 분석한 것 가져오기)
+export function getImportCandidates(proposalId: number): Promise<ImportCandidate[]> {
+  if (USE_MOCK) return mockGetImportCandidates();
+  return api<ImportCandidate[]>(`/api/proposals/${proposalId}/attempts/import-candidates`);
+}
+
+// 엔진 리포트 하나를 새 회차로 가져오기
+export function importFromEngine(
+  proposalId: number,
+  engineReportId: string,
+): Promise<AttemptImportResponse> {
+  if (USE_MOCK) return mockImportFromEngine();
+  return api<AttemptImportResponse>(`/api/proposals/${proposalId}/attempts/import`, {
+    method: 'POST',
+    body: JSON.stringify({ engineReportId }),
+  });
+}

@@ -3,6 +3,8 @@ export const queryKeys = {
   proposals: () => ['proposals'] as const,
   documents: (proposalId: number) => ['documents', proposalId] as const,
   report: (attemptId: number) => ['report', attemptId] as const,
+  attemptStatus: (attemptId: number) => ['attemptStatus', attemptId] as const,
+  importCandidates: (proposalId: number) => ['importCandidates', proposalId] as const,
   compare: (proposalId: number | null) => ['compare', proposalId] as const,
   rubric: (version: string) => ['rubric', version] as const,
 };
