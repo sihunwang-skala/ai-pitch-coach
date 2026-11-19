@@ -10,12 +10,11 @@ import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -129,21 +128,7 @@ public class AttemptService {
                 keys.add(video.getTimelineKey());
             }
         }
-        afterCommit(() -> keys.forEach(objectStorage::delete));
-    }
-
-    // 트랜잭션이 있으면 커밋 뒤에, 없으면(단위 테스트) 바로 실행
-    private void afterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
+        AfterCommit.run(() -> keys.forEach(objectStorage::delete)); // 커밋 뒤에 파일 지우기
     }
 
     // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1
@@ -153,13 +138,13 @@ public class AttemptService {
                 .orElse(1);
     }
 
-    // 주소의 제안과 회차가 맞아야 함 — 다른 제안의 회차는 없는 것처럼 404
     // 상태를 바꾸는 저장 단계용 — 줄을 잠그고 읽어서 동시에 온 확인이 같은 회차를 두 번 바꾸지 않게
     private Attempt getAttemptForUpdate(Long attemptId) {
         return attemptRepository.findByIdForUpdate(attemptId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
     }
 
+    // 주소의 제안과 회차가 맞아야 함 — 다른 제안의 회차는 없는 것처럼 404
     private Attempt getAttemptEntity(Long proposalId, Long attemptId) {
         return attemptRepository.findById(attemptId)
                 .filter(found -> found.getProposal().getId().equals(proposalId))

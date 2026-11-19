@@ -22,9 +22,11 @@
 com.captainq.coach
 ├─ BackendApplication.java
 ├─ global/                 여러 도메인이 같이 쓰는 것
-│  ├─ config/              SwaggerConfig, JpaConfig, RestClientConfig
+│  ├─ config/              SwaggerConfig, JpaConfig, RestClientConfig, SchedulingConfig
 │  ├─ exception/           ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler
-│  └─ entity/              BaseTimeEntity (createdAt, updatedAt)
+│  ├─ entity/              BaseTimeEntity (createdAt, updatedAt)
+│  ├─ storage/             ObjectStorage (영상·timeline 파일: 로컬 폴더 / 배포 S3)
+│  └─ transaction/         AfterCommit (커밋 뒤에 할 일: 파일 지우기 등)
 ├─ engine/                 분석 엔진 호출만 (EngineClient, 엔진 응답 DTO)
 ├─ proposal/               제안 + 내 제안 목록(메인)
 ├─ attempt/                회차 + 가져오기 + 발표 리포트(ReportView)
