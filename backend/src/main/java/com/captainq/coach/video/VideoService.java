@@ -49,7 +49,9 @@ public class VideoService {
         if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 분석 중·끝난 회차에는 더 올리지 않음
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
-        String contentType = request.contentType().toLowerCase();
+        // 브라우저 녹화(MediaRecorder)는 "video/webm;codecs=vp9,opus"처럼 코덱을 붙여서, ; 앞(형식)만 씀
+        // 서명·DB·응답 헤더 모두 이 값으로 → 프론트는 받은 헤더를 그대로 넣어 PUT 하면 서명과 맞음
+        String contentType = baseContentType(request.contentType());
         String extension = Optional.ofNullable(EXTENSIONS.get(contentType))
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_INVALID_FORMAT));
         if (request.sizeBytes() > MAX_SIZE_BYTES) {
@@ -93,6 +95,13 @@ public class VideoService {
             throw new BusinessException(ErrorCode.VIDEO_NOT_UPLOADED);
         }
         return objectStorage.createDownloadUrl(video.getStorageKey());
+    }
+
+    // "video/webm;codecs=vp9,opus" → "video/webm"
+    static String baseContentType(String contentType) {
+        int semicolon = contentType.indexOf(';');
+        String base = semicolon < 0 ? contentType : contentType.substring(0, semicolon);
+        return base.trim().toLowerCase();
     }
 
     private Video getVideoEntity(Long videoId) {
