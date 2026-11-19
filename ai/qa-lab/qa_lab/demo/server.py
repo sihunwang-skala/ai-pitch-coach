@@ -63,7 +63,18 @@ def live_delete(rid: str):
 
 @app.post("/api/passage")
 async def set_passage(body: dict):
-    STATE["passage"] = str(body.get("text", ""))[:30000]; return {"ok": True, "chars": len(STATE["passage"])}
+    from ..core.passage import BANK, bank_key, build_bank
+    STATE["passage"] = str(body.get("text", ""))[:30000]; llm = str(body.get("llm") or "ollama:phi4-mini:3.8b"); key = bank_key(STATE["passage"], llm)
+    if STATE["passage"].strip() and key not in BANK:                            # start preparing questions + model answers right away, in the background
+        if llm.startswith("ollamax:"): await asyncio.to_thread(ensure_ext_ollama)
+        asyncio.create_task(build_bank(STATE["passage"], llm))
+    return {"ok": True, "chars": len(STATE["passage"]), "key": key}
+
+@app.get("/api/passage_status/{key}")
+def passage_status(key: str):
+    from ..core.passage import BANK
+    b = BANK.get(key)
+    return {"n": len(b["qs"]), "answers": sum(1 for e in b["qs"] if e["a"]), "done": b["done"]} if b else {"n": 0, "answers": 0, "done": False}
 
 @app.get("/")
 def index(): return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store, max-age=0"})
@@ -288,9 +299,12 @@ async def ws_voice(ws: WebSocket):
                 elif not started and cmd: res.update(ok=False, error="session not started")
                 elif cmd == Cmd.REPEAT_QUESTION.value: await rt.speak_text(eng.cur.text, Action.REPEAT)
                 elif cmd == Cmd.SKIP_QUESTION.value:
-                    nq = eng.queue.pop()
+                    nq = await eng.next_question_now() if getattr(eng, "keep_going", False) else eng.queue.pop()
                     if not nq: res.update(ok=False, error="no more questions")
-                    else: eng._asked(nq); await rt.speak_text(nq.text)
+                    else:
+                        prev_ = eng.cur; pa_ = eng.get_answer(prev_) if getattr(eng, "keep_going", False) else {"text": "", "src": ""}
+                        eng.stop_prefetch(); eng._asked(nq)
+                        await rt.speak_text(nq.text, extra={"prev_q": prev_.text if prev_ else "", "prev_answer": pa_["text"], "prev_src": pa_["src"], "skipped": True})
                 elif cmd == Cmd.FINISH_ANSWER.value:
                     if getattr(rt, "turn_mode", "auto") == "manual":
                         ok_, why_ = await rt.finish_answer()

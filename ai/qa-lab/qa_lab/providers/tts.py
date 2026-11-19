@@ -1,5 +1,28 @@
 from __future__ import annotations
 import asyncio, re, tempfile, os, numpy as np, soundfile as sf
+class OpenAITTS:
+    """Cloud TTS (natural, human-like Korean). The text of each spoken sentence is sent to OpenAI - opt-in only."""
+    local = False
+    def __init__(self, voice="marin", model="gpt-4o-mini-tts"):
+        self.voice = voice; self.model = model; self.name = f"openai-tts:{model}:{voice}"; self._c = None
+    def warm(self): pass
+    async def stream(self, text: str):
+        import httpx, os
+        if self._c is None: self._c = httpx.AsyncClient(timeout=60)
+        body = {"model": self.model, "voice": self.voice, "input": normalize_ko(text), "response_format": "pcm",
+                "instructions": "차분하고 친절한 한국어 면접관처럼, 사람이 대화하듯 자연스럽게 또박또박 말한다. 기계적인 억양 없이 문장 끝을 부드럽게 올리거나 내린다."}
+        async with self._c.stream("POST", "https://api.openai.com/v1/audio/speech", json=body, headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}) as r:
+            if r.status_code != 200:
+                await r.aread(); raise RuntimeError(f"openai tts {r.status_code}: {r.text[:120]}")
+            carry = b""
+            async for b in r.aiter_bytes(4800):             # 24 kHz s16le mono
+                carry += b; n = len(carry) // 2 * 2
+                if n == 0: continue
+                a24 = np.frombuffer(carry[:n], np.int16).astype(np.float32) / 32768; carry = carry[n:]
+                yield np.interp(np.linspace(0, len(a24) - 1, max(int(len(a24) * 16000 / 24000), 1)), np.arange(len(a24)), a24).astype(np.float32)
+    async def synth(self, text: str):
+        parts = [c async for c in self.stream(text)]; return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
 class SayTTS:
     """Local macOS TTS (Yuna). No true streaming: one subprocess per chunk; ~0.8s floor measured."""
     local = True; name = "macos-say:Yuna"

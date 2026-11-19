@@ -1,6 +1,6 @@
 """QAEngine: Phase A (presentation ingest, candidate queue) + Phase B (adaptive Q&A). Transport-agnostic."""
 from __future__ import annotations
-import re, time
+import asyncio, re, time
 from ..contracts import Action, Assessment, Question, Requirement
 from .answer_analyzer import AnswerAnalyzer
 from .coverage import Coverage
@@ -54,6 +54,67 @@ class QAEngine:
         return {"added": added, "resolved": resolved, "pending": len(self.queue.pending())}
 
     # ---------- Phase B ----------
+    # ---------- background question preparation (runs while the person is answering) ----------
+    def setup_prefetch(self, chunks: list[str]):
+        self._chunks = list(chunks); self.prefetch_task = None
+    def start_prefetch(self):
+        t = getattr(self, "prefetch_task", None)
+        if (t and not t.done()) or not getattr(self, "keep_going", False): return
+        self.prefetch_task = asyncio.create_task(self._prefetch())
+    def stop_prefetch(self):
+        for name in ("prefetch_task", "answer_task"):
+            t = getattr(self, name, None)
+            if t and not t.done(): t.cancel()
+    # model answer for the question that was just asked: written in the background while the person answers, shown when we move on.
+    def start_answer(self, q):
+        if q is None or not getattr(self, "keep_going", False): return
+        t = getattr(self, "answer_task", None)
+        if t and not t.done(): t.cancel()
+        self.answer_task = asyncio.create_task(self._write_answer(q))
+    async def _write_answer(self, q):
+        try:
+            ref = self.refs_for(q.text, 3)
+            buf = ""
+            async for tok in self.fast.stream("당신은 면접 정답 해설자다. [참고 지문]만 근거로 [질문]에 대한 모범 답안을 한국어 존댓말 두 문장, 120자 이내로 쓴다. 지문에 없는 내용은 쓰지 않는다. 답안 문장만 출력한다.", f"[참고 지문]\n{ref}\n[질문]\n{q.text}\n모범 답안:", 110): buf += tok
+            ans = buf.strip()
+            if len(ans) >= 10: self.__dict__.setdefault("model_answers", {})[q.id] = ans
+        except asyncio.CancelledError: raise
+        except Exception: pass
+    def get_answer(self, q) -> dict:
+        """Model answer if it is ready; otherwise the passage excerpt the question is based on (instant, never waits)."""
+        if q is None: return {"text": "", "src": ""}
+        be = getattr(q, "bank", None); a = (be or {}).get("a") or getattr(self, "model_answers", {}).get(q.id)
+        if a: return {"text": a, "src": "AI 모범 답안"}
+        return {"text": self.refs_for(q.text, 2)[:220], "src": "지문 발췌"}
+    async def _prefetch(self):
+        from .passage import PSYS
+        try:
+            while len(self.queue.pending()) < 4:
+                self.sync_bank(); b = getattr(self, "_bank", None)
+                if b and not b["done"]: break                       # the bank builder is still working on it
+                chunks = getattr(self, "_chunks", [])
+                if chunks:
+                    c = chunks.pop(0)
+                    try:
+                        d = await self.fast.json(PSYS, f"[지문 일부]\n{c}", 400)
+                    except asyncio.CancelledError: chunks.insert(0, c); raise
+                    except Exception: continue
+                    for q in (d.get("questions", []) if isinstance(d, dict) else d) or []:
+                        t = str(q.get("text", q) if isinstance(q, dict) else q).strip()
+                        if len(t) >= 6 and not is_repeat(t, self.asked_texts[-6:], th=0.5): self.queue.add(Question(t, Action.DEEPEN, None, 0.5, "prefetch", ""))
+                else:
+                    topic = self._next_topic()
+                    if not topic: break
+                    buf = ""
+                    async for tok in self.fast.stream(getattr(self, "gen_sys", GEN_SYS), f"Action: SWITCH\n새 영역(이 문장의 내용만으로 질문한다): {topic}\n질문 문장 한 개만 출력한다.\n", 90):
+                        buf += tok
+                        if "?" in buf or "？" in buf: break
+                    q = buf.strip().lstrip(" -•·\n")
+                    if "?" in q: q = q[:q.index("?") + 1]
+                    if 8 <= len(q) <= 120 and not is_repeat(q, self.asked_texts[-6:], th=0.5): self.queue.add(Question(q, Action.SWITCH, None, 0.4, "prefetch", ""))
+        except asyncio.CancelledError: raise
+        except Exception: pass
+
     # ---------- answer judgement + next-area policy (live experiment) ----------
     def refs_for(self, text: str, k: int = 2) -> str:
         kw = _kw(text); sc = sorted(self.reqs, key=lambda r: -len(kw & _kw(r.text)))
@@ -82,13 +143,41 @@ class QAEngine:
         if a.contradictions and self.followups < 1: return Action.CHALLENGE
         if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
         return Action.DEEPEN if self.followups < 1 else Action.SWITCH
+    def sync_bank(self):
+        """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""
+        b = getattr(self, "_bank", None)
+        if not b: return
+        i = getattr(self, "_bank_i", 0)
+        for e in b["qs"][i:]:
+            q = Question(e["q"], Action.DEEPEN if i == 0 else Action.SWITCH, None, 1.0 - 0.02 * i, "bank", ""); q.bank = e; self.queue.add(q); i += 1
+        self._bank_i = i
+    async def _topic_question(self, topic: str) -> str:
+        buf = ""
+        async for tok in self.fast.stream(getattr(self, "gen_sys", GEN_SYS), f"Action: SWITCH\n새 영역(이 문장의 내용만으로 질문한다): {topic}\n질문 문장 한 개만 출력한다.\n", 90):
+            buf += tok
+            if "?" in buf or "？" in buf: break
+        q = buf.strip().lstrip(" -•·\n")
+        return q[:q.index("?") + 1] if "?" in q else q
+    async def next_question_now(self):
+        """[질문 건너뛰기]: always returns a question quickly - prepared one, else one made on the spot (max 4 s), else a template."""
+        q = self._pop_fresh()
+        if q: return q
+        topic = self._next_topic((self.cur.text if self.cur else ""))
+        if not topic: return None
+        try: txt = await asyncio.wait_for(self._topic_question(topic), 4)
+        except Exception: txt = ""
+        if not (8 <= len(txt) <= 120): txt = f"{topic[:50].rstrip()} — 이 내용을 본인의 말로 설명해 주시겠어요?"
+        return Question(txt, Action.SWITCH, None, 0.4, "skip", "")
     def _pop_fresh(self):
+        self.sync_bank()
         while True:
             q = self.queue.pop()
             if q is None: return None
             if not is_repeat(q.text, self.asked_texts): return q
-    def _next_topic(self) -> str | None:
+    def _next_topic(self, hint: str = "") -> str | None:
+        """Next not-yet-used passage sentence, preferring the one most related to what was just discussed (connected flow), else passage order."""
         used = self.__dict__.setdefault("used_topics", set()); pool = [r for r in self.reqs if r.id not in used]
+        if hint and pool: kw = _kw(hint); pool = sorted(pool, key=lambda r: -len(kw & _kw(r.text)))
         if not pool: used.clear(); pool = list(self.reqs)
         if not pool: return None
         used.add(pool[0].id); return pool[0].text
@@ -145,7 +234,7 @@ class QAEngine:
                 for w in re.findall(r"\S+\s*", q.text): yield act, w      # precomputed question: no LLM call
                 return
             if act == Action.SWITCH:
-                if getattr(self, "keep_going", False): seed = self._next_topic()     # prepared questions used up: ask about the next not-yet-used passage sentence
+                if getattr(self, "keep_going", False): seed = self._next_topic((self.cur.text if self.cur else "") + " " + answer[-200:])     # prepared questions used up: ask about the next not-yet-used passage sentence
                 else: yield Action.END, ""; return
         ev = self.cur.evidence if self.cur else ""
         if a.contradictions and self.cur and self.cur.req_id:
@@ -153,19 +242,19 @@ class QAEngine:
         if seed is None and act in (Action.DEEPEN, Action.VERIFY, Action.CLARIFY) and len(self.asked_texts) >= 2:
             nxt = self.queue.peek()                                        # a not-yet-asked prepared question as an angle hint -> keeps follow-ups from circling one topic
             if nxt and not is_repeat(nxt.text, self.asked_texts): seed = nxt.text
-        prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed, (verdict or {}).get("verdict", ""))
+        prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed, (verdict or {}).get("verdict", ""), (verdict or {}).get("ref", "")[:300])
         if interject_kind: prompt = interject_prompt(interject_kind, answer, self.cur.text if self.cur else "", self.asked_texts)
         buf = ""
         for attempt in range(2):                      # attempt 2 only if the first one starts like an already-asked question (small models loop)
             buf = ""; held: list[str] = []; ok = False; abort = False
-            pr = prompt if attempt == 0 else prompt + "※ 방금 만든 질문은 이미 한 질문과 시작이 같았다. 완전히 다른 첫 단어와 문장 틀로, 위 '관점'에 맞춰 다시 질문하라.\n"
+            pr = prompt if attempt == 0 else prompt + "※ 방금 만든 질문은 이미 한 질문과 시작이 같거나 답변 문장을 베꼈다. 답변 문장을 쓰지 말고, 완전히 다른 첫 단어로, 지문의 개념어만 써서 70자 안팎의 짧은 질문 한 문장을 다시 만들어라.\n"
             agen = self.fast.stream(getattr(self, "gen_sys", GEN_SYS), pr, 100)
             async for tok in agen:
                 buf += tok
                 if not ok:
                     held.append(tok)
                     if len(buf.strip()) >= 14:
-                        if attempt == 0 and self._same_start(buf): abort = True; break
+                        if attempt == 0 and (self._same_start(buf) or (not interject_kind and self._echoes(buf, answer))): abort = True; break
                         ok = True
                         yield act, "".join(held).lstrip(" -•·\n\t0123456789.)")       # models sometimes start with a list bullet copied from the prompt
                         held = []
@@ -181,6 +270,30 @@ class QAEngine:
         nq = Question(buf.strip(), act, self.cur.req_id if self.cur else None, 1.0, "answer", ev, status="asked")
         self.queue.items.append(nq); self.asked_texts.append(nq.text); self.cur = nq; self.spoken_full = nq.text; self.heard_chars = len(nq.text)
         self._record(answer, a, act, nq.text)
+
+    @staticmethod
+    def _echoes(buf: str, answer: str) -> bool:
+        """The question starts by copying the (speech-recognised, often garbled) answer."""
+        h = buf.strip()[:40]; a = re.sub(r"\s+", "", answer); h = re.sub(r"\s+", "", h)
+        return any(h[i:i + 8] in a for i in range(0, max(len(h) - 7, 0)))
+    async def make_interjection(self, kind: str, partial: str) -> str:
+        """Interjection question, generated in full first so it can be checked: it must not repeat (or paraphrase) a question already asked.
+        Returns "" when no acceptable question could be made -> the AI stays quiet instead of repeating itself."""
+        base = interject_prompt(kind, partial, self.cur.text if self.cur else "", self.asked_texts)
+        for attempt in range(2):
+            pr = base if attempt == 0 else base + "※ 방금 만든 질문은 이미 한 질문과 같거나 비슷했다. 답변자가 방금 한 말 중 다른 부분을 짚어 완전히 새로운 질문을 만들어라.\n"
+            buf = ""
+            async for tok in self.fast.stream(getattr(self, "gen_sys", GEN_SYS), pr, 90):
+                buf += tok
+                if "?" in buf or "？" in buf: break
+            q = buf.strip().lstrip(" -•·\n")
+            if "?" in q: q = q[:q.index("?") + 1]
+            if 8 <= len(q) <= 110 and not is_repeat(q, self.asked_texts[-4:], th=0.45): return q
+        return ""
+    def accept_interjection(self, q: str, partial: str, a: Assessment, act: Action):
+        nq = Question(q, act, self.cur.req_id if self.cur else None, 1.0, "answer", "", status="asked")
+        self.queue.items.append(nq); self.asked_texts.append(q); self.cur = nq; self.spoken_full = q; self.heard_chars = len(q)
+        self._record(partial, a, act, q)
 
     def _same_start(self, buf: str) -> bool:
         h = buf.strip()[:12]

@@ -113,12 +113,18 @@ class VoiceRuntime:
         if not self.in_speech: return
         self.partial_text = txt
         self.emit(EventType.USER_SPEAKING, partial=txt)
+        if time.monotonic() < getattr(self, "ij_block_until", 0): return
         d = await self.e.should_interject(self.partial_text, elapsed)
         if d.interject and self.in_speech and not self.interjected:
-            self.interjected = True; t = time.monotonic()
+            self.interjected = True                                              # reserve the slot while the question is being made
+            q = await self.e.make_interjection(d.kind, txt) if getattr(self.e, "keep_going", False) else None
+            if getattr(self.e, "keep_going", False) and (not q or not self.in_speech):
+                self.interjected = False; self.ij_block_until = time.monotonic() + 8     # nothing new to ask: stay quiet, retry later
+                return
+            t = time.monotonic()
             self.interjections.append({"t_after_speech_start": t - self.speech_t0, "kind": d.kind, "reason": d.reason, "policy": d.policy, "partial": txt[-120:]})
             self.emit(EventType.AGENT_INTERJECTED, kind=d.kind, reason=d.reason)
-            self.agent_task = asyncio.create_task(self._speak_interjection(d, txt, t))
+            self.agent_task = asyncio.create_task(self._speak_interjection(d, txt, t, q))
 
     async def _barge_in(self):
         if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
@@ -173,7 +179,14 @@ class VoiceRuntime:
             self.emit(EventType.LATENCY, **d)
         except Exception: pass
 
-    async def _respond(self, audio, hold: Hold | None = None, marks0: dict | None = None, pre=None):
+    async def _respond(self, *a, **k):
+        from ..core.passage import PRIORITY
+        PRIORITY["busy"] = True                                                 # the background question bank steps aside while we answer
+        try: return await self._respond_inner(*a, **k)
+        finally: PRIORITY["busy"] = False
+
+    async def _respond_inner(self, audio, hold: Hold | None = None, marks0: dict | None = None, pre=None):
+        self.e.stop_prefetch()                                                  # the answer is finished: free the LLM for the next question
         mk = dict(marks0 if marks0 is not None else self.marks); _MK.set(mk); _HOLD.set(hold)
         if hold is not None: hold.marks = mk
         def ev(t, **d): (hold.deferred.append(lambda: self.emit(t, **d)) if hold is not None and not hold.released else self.emit(t, **d))
@@ -190,15 +203,18 @@ class VoiceRuntime:
             defer_bg = text
         else:
             a = await self.e.analyze_answer(text); self.mark("ANSWER_ANALYSIS_COMPLETED")
-        qprev = self.e.cur.text if self.e.cur else ""
+        prevq = self.e.cur; qprev = prevq.text if prevq else ""
         v = self.e.quick_verdict(text, qprev) if getattr(self.e, "keep_going", False) else None   # live experiment: cheap verdict picks the next area (no extra latency)
         gen = self.e.plan_and_stream(text, a, forced_action=(self.e.next_action(v, a) if v else None), verdict=v)
         self.mark("QUESTION_DECISION_COMPLETED")
         act, q = await self._speak_stream(gen, "followup")
+        pa = self.e.get_answer(prevq) if getattr(self.e, "keep_going", False) else None     # model answer of the question that was just answered (instant)
         if self.e.strategy in ("two_track", "precomputed"): self.bg = asyncio.create_task(self.e.analyze_answer(text))   # deep track runs while the user answers, never competes with question generation
-        self.responses.append({"stt_text": text, "assessment": a.__dict__, "action": act.value if act else None, "question": q.strip(), "marks": mk if hold is not None else dict(self._cur()), "interjected_during": self.interjected, "speculative": hold is not None, "quick_verdict": v and v["verdict"], "verdict": v and v["verdict"], "why": v and v["why"], "ref": v and v["ref"]})
-        ev(EventType.QUESTION_STARTED, text=q)
+        self.responses.append({"stt_text": text, "assessment": a.__dict__, "action": act.value if act else None, "question": q.strip(), "marks": mk if hold is not None else dict(self._cur()), "interjected_during": self.interjected, "speculative": hold is not None, "quick_verdict": v and v["verdict"], "verdict": v and v["verdict"], "why": v and v["why"], "ref": v and v["ref"], "model_answer": (pa or {}).get("text"), "model_answer_src": (pa or {}).get("src")})
+        ev(EventType.QUESTION_STARTED, text=q, prev_q=qprev, prev_answer=(pa or {}).get("text"), prev_src=(pa or {}).get("src"))
+        self.e.start_answer(self.e.cur)                                          # write the model answer for the question just asked, while the person answers
         if v: asyncio.create_task(self._late_verdict(self.responses[-1], text, qprev))
+        self.e.start_prefetch()                                                 # prepare the next questions while the person answers
 
     async def _late_verdict(self, entry, text, qprev):
         """After the follow-up is already playing: have the local LLM judge the answer against the passage; shown in the report and live transcript."""
@@ -208,18 +224,24 @@ class VoiceRuntime:
             self.emit(EventType.ANSWER_COMPLETED, text=text, late=True, verdict=jv["verdict"], why=jv["why"], ref=jv["ref"])
         except Exception: pass
 
-    async def _speak_interjection(self, d, partial, t_trig):
+    async def _speak_interjection(self, d, partial, t_trig, q_ready=None):
+        import re as _re
         act = KIND_ACTION.get(d.kind, Action.CLARIFY)
         from ..core.contracts_util import synthetic_assessment
         a = synthetic_assessment(d)
         _MK.set({"INTERJECTION_TRIGGERED": t_trig})
-        gen = self.e.plan_and_stream(partial, a, forced_action=act, interject_kind=d.kind)
+        if q_ready:                                                              # validated question (live experiment): speak it as is
+            async def g():
+                for w in _re.findall(r"\S+\s*", q_ready): yield act, w
+            gen = g()
+        else: gen = self.e.plan_and_stream(partial, a, forced_action=act, interject_kind=d.kind)
         act, q = await self._speak_stream(gen, "interjection")
+        if q_ready: self.e.accept_interjection(q_ready, partial, a, act)
         self.responses.append({"interjection": True, "question": q.strip(), "marks": dict(self._cur()), "kind": d.kind})
         self.emit(EventType.QUESTION_STARTED, text=q.strip(), interjection=True, kind=d.kind)
 
     # ------------- controls -------------
-    async def speak_text(self, text: str, action: Action = Action.SWITCH):
+    async def speak_text(self, text: str, action: Action = Action.SWITCH, extra: dict | None = None):
         """Speak a known question (first question, REPEAT, SKIP). No LLM call."""
         import re as _re
         async def g():
@@ -227,7 +249,9 @@ class VoiceRuntime:
         if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
         async def run():
             _MK.set({"CONTROL_COMMAND": time.monotonic()}); act_, q_ = await self._speak_stream(g(), "control")
-            self.emit(EventType.QUESTION_STARTED, text=q_.strip(), control=True, repeat=(action == Action.REPEAT)); return act_, q_
+            self.emit(EventType.QUESTION_STARTED, text=q_.strip(), control=True, repeat=(action == Action.REPEAT), **(extra or {}))
+            if action != Action.REPEAT: self.e.start_answer(self.e.cur)
+            self.e.start_prefetch(); return act_, q_
         self.agent_task = asyncio.create_task(run()); await asyncio.sleep(0)
     async def force_end(self):
         """FINISH_ANSWER: treat as endpoint now."""
