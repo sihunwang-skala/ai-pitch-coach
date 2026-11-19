@@ -129,13 +129,48 @@ def score_items(metrics, rubric):
                       "score": rule, "llm_adjust": 0, "parts": parts, "evidence": evidence,
                       "missing": missing, "coverage": round(wsum, 2),
                       "in_total": item.get("in_total", True), "status": item.get("status")}
+        items[iid]["focus"] = pick_focus(items[iid])
     return items
 
 
+def pick_focus(item):
+    """항목에서 가장 고칠 지표(focus) 하나를 고른다. 화면은 "이 항목은 이것부터"로 바로 쓴다 (팀 요청 4절 9번, 구현기록 35·86).
+
+    입력: item score_items가 만든 항목 하나(rule_score, parts) / 출력: {metric, label, value_text, target, score} 또는 None
+    고르는 법: 점수가 있는 지표 중 점수가 가장 낮은 것.
+    안 고름(None):
+      - 항목 점수가 없을 때(잰 지표 비중이 0.5 미만이라 측정 불가): 남은 지표 하나로 "가장 고칠 지표"를 말하면 틀린 안내가 된다.
+        예) 감지 결과 없이 올린 파일 → 시선·안정감에 "긴 멈춤 5.0점"이 집중 지표로 나왔다(11/19 배포 시험, 진행기록 362)
+      - 가장 낮은 지표도 만점(5점)일 때: 고칠 것이 없다
+    왜 여기서: 예전에는 LLM 코칭(llm.coach)이 프롬프트를 만들며 골라서, LLM을 안 쓰거나 다시 채점(rescore)하면 칸이 사라졌다.
+              11/19 팀 요청(임승민)으로 엔진 화면·팀 앱이 같은 규칙을 쓰게 엔진이 거르고, 점수를 낼 때 같이 고른다
+    """
+    if item.get("rule_score") is None:
+        return None
+    scored = [p for p in item.get("parts", []) if p.get("score") is not None]
+    if not scored:
+        return None
+    w = min(scored, key=lambda p: p["score"])
+    if w["score"] >= 5:
+        return None
+    return {"metric": w["metric"], "label": w["label"], "value_text": w["value_text"],
+            "target": w["target"], "score": w["score"]}
+
+
+def total_items(items, rubric):
+    """총점에 실제로 들어간 항목 id 목록 (리포트 `total_items`, 형식 1.3, 11/19 팀 요청).
+
+    조건: 점수가 있고(측정 불가 아님) 기준표에서 in_total이 false가 아닌 항목. 순서는 기준표 순서.
+    왜: 감지 결과(frames) 없이 올린 회차는 시선·안정감·톤앤매너가 측정 불가라 총점이 발화 속도·전달력 2개 평균이 된다.
+        회차 비교에서 이 목록이 같은 회차끼리만 총점을 잇게 하려고 (진행기록 361·362)
+    """
+    return [k for k, it in items.items()
+            if it["score"] is not None and rubric["items"].get(k, {}).get("in_total", True)]
+
+
 def total(items, rubric):
-    """총점 = 총점에 넣는 항목(in_total이 false가 아닌 것) 점수의 평균."""
-    xs = [it["score"] for k, it in items.items()
-          if it["score"] is not None and rubric["items"].get(k, {}).get("in_total", True)]
+    """총점 = 총점에 넣는 항목(total_items) 점수의 평균. 하나도 없으면 None."""
+    xs = [items[k]["score"] for k in total_items(items, rubric)]
     return round(sum(xs) / len(xs), 1) if xs else None
 
 

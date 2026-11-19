@@ -1,4 +1,6 @@
-# report.json 형식 1.0 → 1.1 → 1.2 (2026-11-08, 11/9·11/17 보완)
+# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 (2026-11-08, 11/9·11/17·11/19 보완)
+
+> **1.3 (11/19, 팀 요청 임승민):** ① 맨 위에 `total_items`(총점에 실제로 들어간 항목 id 목록, 기준표 순서)를 **추가**했다. 감지 결과(frames) 없이 올린 회차는 시선·안정감·톤앤매너가 측정 불가라 `["speech_rate", "delivery"]`처럼 짧아진다 → 회차 비교에서 이 목록이 같은 회차끼리만 총점을 잇는다. ② `items.{id}.focus`는 **항목 점수가 null이거나 가장 낮은 지표도 5점이면 null**이다(예전에는 측정 불가 항목에도 남은 지표가 focus로 나옴). focus는 이제 LLM이 꺼져 있거나 다시 채점해도 늘 계산된다(`scoring.pick_focus`). 다른 칸은 그대로라 1.x를 읽던 코드는 그대로 동작한다.
 
 > **1.1 (11/8 오후):** `findings[]`에 `events`(정확한 시각) 칸을 **추가**했다. 다른 칸은 그대로라 1.0을 읽던 코드는 그대로 동작한다. 아래 2절 끝 참고. `schemaVersion`은 `"1.1"`.
 
@@ -121,7 +123,7 @@ API에서는 똑같이 받는다.
 | 8 | 같은 code의 칭찬은 리포트당 2개까지(손짓이 많은 것부터) | `scoring.GOOD_PER_CODE` |
 | 9 | 항목마다 가장 약한 지표를 코드가 골라 `items.{id}.focus`에 넣고, AI는 그 지표로만 comment·tip을 쓰게 함. 다른 항목 지표를 말하면 `comment_offtopic` / `tip_offtopic`에 표시(지우지는 않음) | `llm.coach`, `llm._other_item_metric` |
 
-`items.{id}.focus` = `{"metric", "label", "value_text", "target", "score"}`. "이 항목에서 가장 고칠 지표"로 화면에 바로 쓸 수 있다.
+`items.{id}.focus` = `{"metric", "label", "value_text", "target", "score"}`. "이 항목에서 가장 고칠 지표"로 화면에 바로 쓸 수 있다. 1.3부터 항목 점수가 null이거나 가장 낮은 지표도 5점이면 `null`(`scoring.pick_focus`).
 
 같이 고친 것: 얼굴이 안 보인 구간(판단 보류)에는 칭찬을 붙이지 않는다 (구현기록 34의 의심 코드 2번).
 
