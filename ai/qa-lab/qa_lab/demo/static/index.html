@@ -41,7 +41,7 @@ button.flash{animation:flash .6s ease-out}
 <div class="card" style="margin-top:10px"><h2>구성 선택 <span class="mut" id="whyc"></span></h2>
 <div class="grid" id="opts"></div></div></details>
 <div id="verr" class="err" style="margin:6px 0;font-weight:600"></div>
-<div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
+<div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="runs">🧪 내 실험 결과</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
 <div id="t-live" class="card">
  <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
  <div id="done"></div>
@@ -79,6 +79,7 @@ button.flash{animation:flash .6s ease-out}
 <div id="t-vsim" class="card" hidden><div class="row"><button class="p" id="runvsim">음성 시뮬레이션 시작</button><span class="mut">실제 TTS→VAD→STT→평가→TTS 경로 통과, 약 1~2분</span></div><pre id="vsimout"></pre></div>
 <div id="t-listen" class="card" hidden><div class="mut">Case B(투트랙+혼합 끼어들기) 실행에서 재생한 사용자 답변 음성과 AI 응답. 음성은 합성(macOS Yuna)입니다.</div><div id="listenout"></div></div>
 <div id="t-real" class="card" hidden><div class="mut">멘토링 녹음에서 자른 실제 질문/답변(로컬 전용·저장소에 올라가지 않음). 답변 중간의 "끝점"은 AI가 사용자 발화가 끝났다고 판단한 시점입니다.</div><div id="realout"></div></div>
+<div id="t-runs" class="card" hidden><div id="runsout" class="mut">로딩…</div></div>
 <div id="t-res" class="card" hidden><div id="resout" class="mut">로딩…</div></div>
 <div id="toast"></div></main>
 <script>
@@ -96,7 +97,7 @@ function pick(id){$('#cwarn').hidden=id!='C';if(!id)return;sel=cases.find(c=>c.i
 function cur(){const o={case:sel.id};document.querySelectorAll('#opts select').forEach(s=>{if(s.value&&s.value!='—')o[s.dataset.k]=s.value.replace(/@.*/,'').replace('silero(600ms)','').replace('macos-avspeech:Yuna','av').replace('macos-say:Yuna','say').replace('faster-whisper:','')});
  if(o.tts=='' )delete o.tts;delete o.vad;return o}
 async function validate(){const r=await (await fetch('/api/validate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(cur())})).json();$('#verr').textContent=r.errors.join(' / ');const bad=r.errors.length>0;['start','runtext','runvsim'].forEach(i=>$('#'+i).disabled=bad);return !bad}
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x==b));['live','text','vsim','res','listen','real'].forEach(t=>$('#t-'+t).hidden=t!=b.dataset.t);if(b.dataset.t=='res')loadRes();if(b.dataset.t=='listen')loadListen();if(b.dataset.t=='real')loadReal()});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x==b));['live','text','vsim','runs','res','listen','real'].forEach(t=>$('#t-'+t).hidden=t!=b.dataset.t);if(b.dataset.t=='runs')loadRuns();if(b.dataset.t=='res')loadRes();if(b.dataset.t=='listen')loadListen();if(b.dataset.t=='real')loadReal()});
 // ---------- live voice ----------
 let ws,ac,node,stream,playT=0,srcs=[],lastSeq=0,offset=0,firstPlay=null,playedS=0,totalS=0;
 const SL=[];let lastReport=null,lastComponents=null;const log=(m,c)=>{SL.push({t:new Date().toISOString(),msg:m,cls:c||''});const d=document.createElement('div');d.textContent=m;if(c)d.className=c;$('#log').prepend(d)};
@@ -172,12 +173,12 @@ function micCheck2(){return new Promise(async res=>{const box=$('#miccheck');box
  $('#micsel').onchange=()=>open($('#micsel').value)})}
 const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
 async function renderDone(r){const m=r.metrics||{},asked=r.asked||[],mt=m.turns||[];const f1=(x,d=2)=>x==null?'-':Number(x).toFixed(d);
- const conv=[];if(asked[0])conv.push(['AI 첫 질문','',asked[0],'']);
- (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)conv.push(['⚡ AI 끼어들기','',t.question,'']);else{if(t.stt_text)conv.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'']);if(t.question)conv.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-'])}});
+ const conv=[];if(asked[0])conv.push(['AI 첫 질문','',asked[0],'','']);
+ (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)conv.push(['⚡ AI 끼어들기','',t.question,'',r.run_id?rateSel(r.run_id,i,null):'']);else{if(t.stt_text)conv.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','']);if(t.question)conv.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',r.run_id?rateSel(r.run_id,i,null):''])}});
  let h=`<div class="guide" style="background:color-mix(in srgb,var(--ok) 18%,var(--card));border-color:var(--ok);font-size:22px">🎉 실험이 끝났습니다!</div>
  <div class="card" style="margin-bottom:10px"><b>⏱ 걸린 시간·측정</b><div style="line-height:1.8">총 소요 <b>${f1(m.wall_s,0)}초</b> · 주고받은 턴 <b>${m.n_turns??'-'}</b>개 · AI 끼어들기 <b>${m.n_interjections??0}</b>회 ${(m.interjection_times_s||[]).length?'(말 시작 후 '+m.interjection_times_s.join(', ')+'초)':''}<br>[답변 끝] 후 첫 소리까지 평균 <b>${f1(m.e2e_mean_s)}초</b> · 최대 <b>${f1(m.e2e_max_s)}초</b> · 2초 이내 <b>${m.under_2s??'-'}</b><br>모델 ${esc(m.llm)} · 추정 비용 <b>$${m.est_cost_usd??0}</b> ${m.cloud?'(클라우드 추정)':'(로컬 0원)'}</div></div>
  <div class="card" style="margin-bottom:10px"><b>🗒 내 질문·답변 전사</b> <span class="mut">(Whisper가 받아쓴 글 그대로 · 이 화면에만 표시되고 밖으로 나가지 않아요)</span>
- <table><tr><th>#</th><th>누구</th><th>쌍 유형</th><th>내용</th><th>응답</th></tr>${conv.map((c,i)=>`<tr><td>${i+1}</td><td>${c[0]}</td><td>${esc(c[1])}</td><td>${esc(c[2])}</td><td>${c[3]}</td></tr>`).join('')}</table></div>`;
+ <table><tr><th>#</th><th>누구</th><th>쌍 유형</th><th>내용</th><th>응답</th><th>질문 점수(1~5)</th></tr>${conv.map((c,i)=>`<tr><td>${i+1}</td><td>${c[0]}</td><td>${esc(c[1])}</td><td>${esc(c[2])}</td><td>${c[3]}</td><td>${c[4]}</td></tr>`).join('')}</table></div>`;
  try{const rk=await (await fetch('/api/ranking')).json();const fin=(rk.rows||[]).filter(x=>x.stage=='결승');const o=cur();const norm=s=>String(s||'').replace(/^ollamax?:/,'');
   const mine=x=>norm(x.cfg.llm)==norm(o.llm)&&x.cfg.strategy==o.strategy&&x.cfg.interjection==o.interjection&&String(o.stt).includes(x.cfg.stt)&&(/av/i.test(String(o.tts))?'av':'say')==x.cfg.tts;
   const me=fin.find(mine);const top=fin.slice(0,10);
@@ -185,6 +186,26 @@ async function renderDone(r){const m=r.metrics||{},asked=r.asked||[],mt=m.turns|
   <table><tr><th>순위</th><th>조합</th><th>점수</th><th>토너먼트 응답(초)</th><th>비용(1,000질문)</th></tr>${top.map((x,i)=>`<tr${mine(x)?' style="background:color-mix(in srgb,var(--acc) 14%,var(--card));font-weight:600"':''}><td>${i+1}</td><td>${mine(x)?'⭐ ':''}${x.cloud?'☁️ ':''}LLM ${esc(norm(x.cfg.llm))} · 받아쓰기 ${esc(x.cfg.stt)} · 끼어들기 ${esc(x.cfg.interjection)} · TTS ${esc(x.cfg.tts)}</td><td>${f1(x.score,1)}</td><td>${f1(x.mean_e2e)}</td><td>${x.cloud?'$'+f1(x.cost_per_1000):'0 (로컬)'}</td></tr>`).join('')}</table>
   <div class="mut">토너먼트는 합성 음성으로 쟀고, 이번 값은 실제 목소리로 쟀어요. 서로 직접 비교하지 말고 참고만 하세요. 전체 랭킹은 [측정 결과] 탭에서 볼 수 있어요.</div></div>`}catch(e){}
  $('#done').innerHTML=h;$('#done').scrollIntoView({behavior:'smooth',block:'start'})}
+
+// ---------- my live experiment runs (PoC) ----------
+const T=(head,rows)=>`<table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(c=>`<tr>${c.map(x=>`<td>${x??'-'}</td>`).join('')}</tr>`).join('')}</table>`;
+async function rate(rid,turn,v){await fetch(`/api/live_runs/${rid}/rating`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({turn,score:v===''?null:+v})});toast('⭐ 질문 점수 저장: '+(v||'취소'))}
+function rateSel(rid,turn,cur){return `<select style="width:auto" onchange="rate('${rid}',${turn},this.value)"><option value="">점수</option>${[5,4,3,2,1].map(n=>`<option value="${n}"${cur==n?' selected':''}>${n}점</option>`).join('')}</select>`}
+async function loadRuns(){const el=$('#runsout');const runs=await (await fetch('/api/live_runs')).json();const f=(x,d=2)=>x==null?'-':Number(x).toFixed(d);
+ if(!runs.length){el.innerHTML='아직 저장된 실험이 없어요. [C. 실제 음성] 탭에서 실험한 뒤 [세션 종료]를 누르면 여기에 자동으로 쌓여요.';return}
+ const ok=runs.filter(r=>r.e2e_mean_s!=null);const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+ const nrm=runs.reduce((s,r)=>s+(r.ij?.normal_pairs||0),0),fi=runs.reduce((s,r)=>s+(r.ij?.false_interjections||0),0),ind=runs.reduce((s,r)=>s+(r.ij?.induce_pairs||0),0),ca=runs.reduce((s,r)=>s+(r.ij?.caught||0),0);
+ const q=runs.filter(r=>r.quality_mean!=null);
+ let h=`<h2 style="margin:0 0 6px">🧪 내 실험 결과 모음 <span class="mut" style="font-weight:400">— 사람이 직접 말해서 잰 결과(PoC, 이 컴퓨터에만 저장)</span></h2>
+ <div class="card" style="margin-bottom:10px"><b>전체 요약 (${runs.length}회)</b><div style="line-height:1.9">[답변 끝] 후 첫 소리까지 평균 <b>${f(avg(ok.map(r=>r.e2e_mean_s)))}초</b> · 가장 느린 값 <b>${f(Math.max(...ok.map(r=>r.e2e_max_s||0)))}초</b> · 2초 목표 달성 회차 <b>${ok.filter(r=>r.e2e_mean_s<=2).length}/${ok.length}</b><br>
+ 문답문답(정상 대답)에서 <b>잘못 끼어든 비율 ${nrm?Math.round(fi/nrm*100)+'%':'-'}</b> (${fi}/${nrm}) · 끼어들기 유도에서 <b>제대로 끼어든 비율 ${ind?Math.round(ca/ind*100)+'%':'-'}</b> (${ca}/${ind})<br>
+ 내가 매긴 질문 점수 평균 <b>${q.length?f(avg(q.map(r=>r.quality_mean)),1)+'점':'-'}</b> ${q.length?'':'(상세에서 AI 질문마다 1~5점을 매기면 여기에 반영돼요)'}</div></div>`;
+ h+=T(['시작 시각','구성','지문(자)','턴','평균 응답(초)','최대(초)','2초 이내','끼어들기(전체)','오탐/유도적중','내 점수','비용','상세'],runs.map(r=>[r.saved_at.replace('T',' '),`${esc(String(r.config.llm||'').replace('ollamax:','외장 ').replace('ollama:',''))} · ${esc(r.config.interjection||'')}`,r.passage_chars||'-',r.n_turns??'-',f(r.e2e_mean_s),f(r.e2e_max_s),r.under_2s||'-',r.n_interjections??'-',r.ij?`${r.ij.false_interjections}/${r.ij.normal_pairs} · ${r.ij.caught}/${r.ij.induce_pairs}`:'-',r.quality_mean!=null?f(r.quality_mean,1)+'점('+r.n_rated+')':'-',r.cloud?'$'+f(r.cost,4):'0 (로컬)',`<button onclick="showRun('${r.id}')">열기</button> <button onclick="delRun('${r.id}')">삭제</button>`]));
+ h+='<div id="rundetail" style="margin-top:12px"></div><p class="mut">오탐 = 정상 대답(문답) 중 AI가 잘못 끼어든 횟수/전체, 유도적중 = 끼어들기 유도 쌍에서 AI가 끼어든 횟수/전체. 실제 목소리 전사는 이 컴퓨터(data/live_runs, git 제외)에만 있어요.</p>';el.innerHTML=h}
+async function delRun(id){if(!confirm('이 실험 기록을 삭제할까요?'))return;await fetch('/api/live_runs/'+id,{method:'DELETE'});loadRuns()}
+async function showRun(id){const d=await (await fetch('/api/live_runs/'+id)).json();const r=d.report||{},m=r.metrics||{},mt=m.turns||[];const rows=[];if((r.asked||[])[0])rows.push(['AI 첫 질문','',r.asked[0],'','']);
+ (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)rows.push(['⚡ AI 끼어들기','',t.question,'',rateSel(id,i,d.ratings?.[i])]);else{if(t.stt_text)rows.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','']);if(t.question)rows.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',rateSel(id,i,d.ratings?.[i])])}});
+ $('#rundetail').innerHTML=`<b>${d.saved_at.replace('T',' ')} 상세</b> ${r.partial_save?'<span class="err">(세션 종료 없이 저장됨)</span>':''}`+T(['누구','쌍 유형','내용','응답','질문 점수(1~5)'],rows.map(c=>c.map((x,i)=>i==2?esc(x):x)));$('#rundetail').scrollIntoView({behavior:'smooth'})}
 const TOASTS={start:'🎙 [시작]을 눌렀어요',finish:'✅ [답변 끝]을 눌렀어요 — AI가 곧 답해요',repeat:'🔁 [질문 다시 듣기]를 눌렀어요',skip:'⏭ [질문 건너뛰기]를 눌렀어요',end:'⏹ [세션 종료]를 눌렀어요 — 리포트를 만드는 중',saverec:'💾 [기록 저장]을 눌렀어요',resetrec:'🗑 기록을 지웠어요',setpassage:'📥 [지문 넣기]를 눌렀어요',clearpassage:'지문을 지웠어요',micgo:'✅ 이 마이크로 시작해요',miccancel:'취소했어요'};
 let _toastT=0;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(_toastT);_toastT=setTimeout(()=>t.classList.remove('on'),1800)}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;

@@ -15,8 +15,11 @@ def build(rt, eng, opts: dict, wall_s: float, labels: list[str]) -> dict:
             d["stages_s"] = {name: round(mk[key] - base, 3) for key, name in STAGES if key in mk}
             d["e2e_s"] = round(mk["AUDIO_FIRST_PLAYED"] - base, 3) if "AUDIO_FIRST_PLAYED" in mk else None
         else: d["stages_s"] = {}; d["e2e_s"] = None
+        d["interjected"] = bool(r.get("interjected_during")) if not r.get("interjection") else None
         d["question_chars"] = len(r.get("question") or ""); d["answer_chars"] = len(r.get("stt_text") or ""); d["action"] = r.get("action") or r.get("kind")
         turns.append(d)
+    normal = [t for t in turns if t["kind"] == "문답" and t["label"] == "문답"]; induce = [t for t in turns if t["kind"] == "문답" and t["label"] == "끼어들기 유도"]
+    ij = {"normal_pairs": len(normal), "false_interjections": sum(1 for t in normal if t["interjected"]), "induce_pairs": len(induce), "caught": sum(1 for t in induce if t["interjected"])}
     e2e = [t["e2e_s"] for t in turns if t["e2e_s"] is not None and t["kind"] == "문답"]
     llm = str(opts.get("llm", "")); cloud = llm.startswith("openai:") or llm.startswith("gpt-")
     cost = 0.0
@@ -29,4 +32,4 @@ def build(rt, eng, opts: dict, wall_s: float, labels: list[str]) -> dict:
             "under_2s": f"{sum(1 for x in e2e if x <= 2)}/{len(e2e)}" if e2e else None,
             "llm": llm, "cloud": cloud, "est_cost_usd": round(cost, 5),
             "cost_note": "로컬 모델은 0원(전기·장비 제외). 클라우드는 질문당 입력 700·출력 150토큰 가정의 추정치이며 정확한 값은 OpenAI 대시보드에서 확인하세요.",
-            "pair_labels": labels}
+            "pair_labels": labels, "interjection_stats": ij}

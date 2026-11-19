@@ -25,6 +25,42 @@ def validate(case: str, opts: dict) -> list[str]:
         if not any(a.split("@")[0] == v.split("@")[0] for a in allowed): why.append(f"{k}={opts.get(k)} is not supported by Case {case} (supported: {', '.join(allowed)})")
     return why
 
+LIVE = pathlib.Path(__file__).resolve().parents[2] / "data" / "live_runs"      # real-voice runs: local only (git-ignored)
+def save_run(sid, opts, report, passage_chars):
+    import datetime
+    LIVE.mkdir(parents=True, exist_ok=True)
+    (LIVE / f"{sid}.json").write_text(json.dumps({"id": sid, "saved_at": datetime.datetime.now().isoformat(timespec="seconds"), "config": opts, "passage_chars": passage_chars, "report": report, "ratings": {}}, ensure_ascii=False, indent=1, default=str))
+    return sid
+
+@app.get("/api/live_runs")
+def live_runs():
+    out = []
+    for f in sorted(LIVE.glob("s*.json"), reverse=True) if LIVE.exists() else []:
+        try: d = json.loads(f.read_text())
+        except Exception: continue
+        m = d["report"].get("metrics", {}); rt = [v for v in d.get("ratings", {}).values() if isinstance(v, (int, float))]
+        out.append({"id": d["id"], "saved_at": d["saved_at"], "config": d["config"], "passage_chars": d.get("passage_chars", 0), "wall_s": m.get("wall_s"), "n_turns": m.get("n_turns"),
+                    "e2e_mean_s": m.get("e2e_mean_s"), "e2e_max_s": m.get("e2e_max_s"), "under_2s": m.get("under_2s"), "n_interjections": m.get("n_interjections"),
+                    "ij": m.get("interjection_stats"), "cost": m.get("est_cost_usd"), "cloud": m.get("cloud"), "quality_mean": round(sum(rt) / len(rt), 2) if rt else None, "n_rated": len(rt)})
+    return out
+
+@app.get("/api/live_runs/{rid}")
+def live_run(rid: str):
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    return json.loads(f.read_text()) if f.exists() else JSONResponse({"error": "not found"}, 404)
+
+@app.post("/api/live_runs/{rid}/rating")
+def live_rating(rid: str, body: dict):
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    if not f.exists(): return JSONResponse({"error": "not found"}, 404)
+    d = json.loads(f.read_text()); d.setdefault("ratings", {})[str(body.get("turn"))] = body.get("score"); f.write_text(json.dumps(d, ensure_ascii=False, indent=1, default=str)); return {"ok": True}
+
+@app.delete("/api/live_runs/{rid}")
+def live_delete(rid: str):
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    if f.exists(): f.unlink()
+    return {"ok": True}
+
 @app.post("/api/passage")
 async def set_passage(body: dict):
     STATE["passage"] = str(body.get("text", ""))[:30000]; return {"ok": True, "chars": len(STATE["passage"])}
@@ -193,7 +229,7 @@ async def ws_voice(ws: WebSocket):
                 k, v = await out.get()
                 await (ws.send_json(v) if k == "j" else ws.send_bytes(v))
         st = asyncio.create_task(sender()); await ws.send_json({"type": "SESSION_READY", "session_id": sid, "components": info, "seq": 0})
-        started = False; PAIR_LABELS: list[str] = []
+        started = False; PAIR_LABELS: list[str] = []; SAVED = [False]
         while True:
             m = await ws.receive()
             if m.get("bytes") is not None:
@@ -224,13 +260,21 @@ async def ws_voice(ws: WebSocket):
                 elif cmd == Cmd.END_SESSION.value:
                     out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
                     out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))
-                    out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}}))
+                    report = {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}
+                    report["run_id"] = save_run(sid, opts, report, len(passage)); SAVED[0] = True
+                    out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": report}))
                     out.put_nowait(("j", {"type": "CMD_RESULT", "cmd": cmd, "ok": True})); await asyncio.sleep(0.5); await ws.close(); break
                 else: res.update(ok=False, error=f"unknown command {cmd}")
             except Exception as ex: res.update(ok=False, error=repr(ex))
             out.put_nowait(("j", res))
     except (WebSocketDisconnect, asyncio.CancelledError, RuntimeError): pass
     finally:
+        try:                                                   # tab closed / connection lost without [세션 종료]: still keep what was measured
+            if rt and rt.responses and not SAVED[0]:
+                rep = {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "partial_save": True,
+                       "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}
+                save_run(sid, opts, rep, len(passage))
+        except Exception: pass
         if rt: await rt.close()
         if STATE["active"] is me: STATE["active"] = None
 
