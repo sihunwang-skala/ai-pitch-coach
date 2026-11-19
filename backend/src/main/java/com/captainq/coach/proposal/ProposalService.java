@@ -9,6 +9,7 @@ import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
@@ -18,8 +19,6 @@ import com.captainq.coach.video.VideoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -100,7 +99,7 @@ public class ProposalService {
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
-        afterCommit(() -> {
+        AfterCommit.run(() -> {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
         });
@@ -108,21 +107,6 @@ public class ProposalService {
         // 엔진 쪽: 지금은 engineProjectId를 채우는 코드가 없어 모든 제안에서 null → 지울 발표 건이 없음.
         // 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 생기면 여기서 엔진 DELETE /api/projects/{pid}도 부를 것
         // (그때 발표 건의 리포트도 같이 지우는지 은주 님께 확인)
-    }
-
-    // 트랜잭션이 있으면 커밋 뒤에, 없으면(단위 테스트) 바로 실행 — AttemptService.afterCommit과 같은 것
-    // TODO: 두 곳에서 쓰게 됐으니 global/ 아래 공통으로 옮길지 승민 님과 정하기
-    private void afterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
     }
 
     // 다른 메서드(수정·삭제)에서도 재사용할 "엔티티 꺼내기" 도우미
