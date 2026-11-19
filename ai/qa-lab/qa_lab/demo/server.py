@@ -95,9 +95,19 @@ def real_delete(body: dict):
 def real_audio(name: str): return FileResponse(pathlib.Path(__file__).resolve().parents[2] / "data/real_qa" / pathlib.Path(name).name, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 @app.get("/api/results")
 def api_results():
-    out = {}
-    for f in sorted(RES.glob("matrix_*.json")) if RES.exists() else []:
-        d = json.loads(f.read_text()); out[f.stem] = {"opts": d["opts"], "components": d["components"], "summary": d["summary"]}
+    """All measurement results for the UI: synthetic matrix (+Case A, LLM runs), real-speech results (local only), mini suite T1-T7 with wall times."""
+    def J(n):
+        f = RES / n; return json.loads(f.read_text()) if f.exists() else None
+    out = {"synthetic": [], "real_stt": J("real_stt_cer.json"), "real_endpointing": J("real_endpointing.json"), "mini": {}, "t4": [], "timing": J("mini_timing.json") or {}}
+    for pat in ("matrix_*.json", "case_*_*.json", "llm_*.json"):
+        for f in sorted(RES.glob(pat)):
+            d = json.loads(f.read_text()); sm = d["summary"]
+            out["synthetic"].append({"run": f.stem, "case": d.get("case"), "llm": d["components"].get("llm"), "stt": d["components"].get("stt"), "e2e": sm["e2e"], "cer": sm["mean_cer"], "interj": sm["interjection"], "timeout": sm["timeout_rate"]})
+    for k, n in (("t1", "mini_t1_stt.json"), ("t2", "mini_t2_endpoint.json"), ("t5", "mini_t5_interjection.json"), ("t6", "mini_t6_cases.json"), ("t7", "mini_t7_llm.json")):
+        out["mini"][k] = J(n)
+    for tag, lab in (("baseline_small", "기본: small, 침묵 0.6초"), ("spec1500_small", "미리 생성+1.5초 확인, small"), ("spec1500_turbo", "미리 생성+1.5초 확인, turbo")):
+        d = J(f"real_qa_mini_t4_{tag}.json")
+        if d: out["t4"].append({"label": lab, "summary": d["summary"]})
     return out
 @app.post("/api/simulate")
 async def api_simulate(body: dict):
@@ -117,6 +127,20 @@ def get_build(case, opts):
 async def ws_voice(ws: WebSocket):
     await ws.accept()
     q = ws.query_params; case = q.get("case", "B")
+    if case == "C":                                            # Case C: relay to OpenAI Realtime (needs explicit consent: voice + RFP text leave this machine)
+        if q.get("consent") != "1": await ws.send_json({"type": "ERROR", "errors": ["Case C sends your voice and the RFP text to OpenAI. Tick the consent box to start."]}); await ws.close(); return
+        if STATE["active"]: STATE["active"].cancel()
+        STATE["active"] = asyncio.current_task()
+        try:
+            from ..cases.case_c_live import run as run_c
+            await run_c(ws, f"c{int(time.time())}")
+        except (WebSocketDisconnect, asyncio.CancelledError, RuntimeError): pass
+        except Exception as ex:
+            try: await ws.send_json({"type": "ERROR", "errors": [repr(ex)[:300]]})
+            except Exception: pass
+        finally:
+            if STATE["active"] is asyncio.current_task(): STATE["active"] = None
+        return
     opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid")
     errs = validate(case, opts)
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return

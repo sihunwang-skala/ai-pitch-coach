@@ -26,6 +26,7 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{colo
 <div class="grid" id="opts"></div><div id="verr" class="err"></div></div>
 <div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
 <div id="t-live" class="card">
+ <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
  <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button></div>
  <div><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
  <label><input type="checkbox" id="showtxt" style="width:auto"> 개발자용: 질문 텍스트 표시 (연습 중에는 꺼두세요)</label>
@@ -33,7 +34,8 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{colo
 <div id="t-text" class="card" hidden><div class="row"><button class="p" id="runtext">Presenter↔Evaluator 시작</button><span class="mut">선택한 LLM/전략/끼어들기 정책 사용 (로컬 Ollama)</span></div><pre id="textout"></pre></div>
 <div id="t-vsim" class="card" hidden><div class="row"><button class="p" id="runvsim">음성 시뮬레이션 시작</button><span class="mut">실제 TTS→VAD→STT→평가→TTS 경로 통과, 약 1~2분</span></div><pre id="vsimout"></pre></div>
 <div id="t-listen" class="card" hidden><div class="mut">Case B(투트랙+혼합 끼어들기) 실행에서 재생한 사용자 답변 음성과 AI 응답. 음성은 합성(macOS Yuna)입니다.</div><div id="listenout"></div></div>
-<div id="t-real" class="card" hidden><div class="mut">멘토링 녹음에서 자른 실제 질문/답변(로컬 전용·저장소에 올라가지 않음). 답변 중간의 "끝점"은 AI가 사용자 발화가 끝났다고 판단한 시점입니다.</div><div id="realout"></div></div>\n<div id="t-res" class="card" hidden><div id="resout" class="mut">로딩…</div></div>
+<div id="t-real" class="card" hidden><div class="mut">멘토링 녹음에서 자른 실제 질문/답변(로컬 전용·저장소에 올라가지 않음). 답변 중간의 "끝점"은 AI가 사용자 발화가 끝났다고 판단한 시점입니다.</div><div id="realout"></div></div>
+<div id="t-res" class="card" hidden><div id="resout" class="mut">로딩…</div></div>
 </main>
 <script>
 const $=s=>document.querySelector(s);let cases=[],sel=null,opts={};
@@ -42,7 +44,7 @@ async function init(){cases=await (await fetch('/api/cases')).json();
  $('#cases').innerHTML=cases.map(c=>{const off=['BLOCKED','NOT_IMPLEMENTED'].includes(c.status);return `<div class="card case ${off?'off':''}" data-id="${c.id}"><h2>Case ${c.id}: ${c.name}</h2><span class="b ${c.status}">${c.status}</span><p class="mut">${c.reason}</p><div class="mut">전송: ${c.transport}<br>로컬 전용: ${c.local_only?'예':'아니오 (외부 전송 가능)'}</div></div>`}).join('');
  document.querySelectorAll('.case').forEach(e=>e.onclick=()=>{const c=cases.find(x=>x.id==e.dataset.id);if(['BLOCKED','NOT_IMPLEMENTED'].includes(c.status)){$('#whyc').textContent=`Case ${c.id} 선택 불가: ${c.status} — ${c.reason}`;return}pick(c.id)});
  pick(cases.find(c=>!['BLOCKED','NOT_IMPLEMENTED'].includes(c.status))?.id)}
-function pick(id){if(!id)return;sel=cases.find(c=>c.id==id);$('#whyc').textContent='';document.querySelectorAll('.case').forEach(e=>e.classList.toggle('sel',e.dataset.id==id));
+function pick(id){$('#cwarn').hidden=id!='C';if(!id)return;sel=cases.find(c=>c.id==id);$('#whyc').textContent='';document.querySelectorAll('.case').forEach(e=>e.classList.toggle('sel',e.dataset.id==id));
  opts={};$('#opts').innerHTML=KEYS.map(([k,l])=>{const v=sel.options[k]||[];return `<div><label>${l}</label><select data-k="${k}">${v.map(x=>`<option ${x.startsWith('BLOCKED')?'disabled':''}>${x}</option>`).join('')||'<option>—</option>'}</select></div>`}).join('');
  document.querySelectorAll('#opts select').forEach(s=>s.onchange=validate);
  // sensible defaults
@@ -58,7 +60,7 @@ const wl=`class P extends AudioWorkletProcessor{process(i){const x=i[0][0];if(x)
 function flush(){srcs.forEach(s=>{try{s.stop()}catch(e){}});srcs=[];if(ac)playT=ac.currentTime}
 function play(buf){const f=new Int16Array(buf),a=new Float32Array(f.length);for(let i=0;i<f.length;i++)a[i]=f[i]/32768;const b=ac.createBuffer(1,a.length,16000);b.copyToChannel(a,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);
  playT=Math.max(playT,ac.currentTime+0.02);if(firstPlay===null){firstPlay=playT;const serverTs=performance.now()/1000+offset+(playT-ac.currentTime);ws.send(JSON.stringify({type:'audio_started',server_clock_ts:serverTs}))}s.start(playT);playT+=b.duration;totalS+=b.duration;srcs.push(s)}
-$('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...o});
+$('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...(sel.id=='C'?{}:o)});if(sel.id=='C'){if(!$('#consent').checked){alert('Case C는 음성이 OpenAI로 전송됩니다. 동의 체크 후 시작하세요.');return}q.set('consent','1')}
  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,sampleRate:16000}});
  ac=new AudioContext({sampleRate:16000});await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([wl],{type:'text/javascript'})));
  node=new AudioWorkletNode(ac,'p');ac.createMediaStreamSource(stream).connect(node);
@@ -70,7 +72,8 @@ $('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o
   if(m.seq!==undefined&&m.seq&&m.seq<=lastSeq){return}if(m.seq)lastSeq=m.seq;   // drop duplicate / late events
   if(m.type=='SESSION_READY'){log('연결됨: '+JSON.stringify(m.components));ws.send(JSON.stringify({cmd:'START'}))}
   else if(m.type=='CMD_RESULT'){if(!m.ok)log(`명령 거절 ${m.cmd}: ${m.error}`,'err')}
-  else if(m.type=='ERROR'){log('오류/지원 불가: '+(m.errors||[]).join(' / '),'err')}
+  else if(m.type=='LATENCY'){$('#lat').textContent=' · 지연: '+Object.entries(m.data).map(([k,v])=>k.replace(/_/g,' ')+' '+v+'s').join(', ')}
+  else if(m.type=='ERROR'){log('오류/지원 불가: '+(m.errors||m.data?.errors||[]).join(' / '),'err')}
   else if(m.type=='AGENT_SPEAKING'&&m.data?.state=='interrupted'){flush();log('사용자 끼어들기 → AI 발화 중단','mut');ws.send(JSON.stringify({type:'played',seconds:Math.max(0,ac.currentTime-firstPlay),total:totalS||1}))}
   else if(m.type=='AGENT_INTERJECTED'){log(`AI 끼어들기 (${m.data.kind}): ${m.data.reason}`,'err')}
   else if(m.type=='REPORT_READY'){renderReport(m.report)}
@@ -89,7 +92,22 @@ async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-
 $('#runtext').onclick=async()=>{const o=cur();$('#textout').textContent='실행 중… (LLM이 실제로 서로 대화합니다)';const lg=await post('/api/simulate',{llm:o.llm,strategy:o.strategy,interjection:o.interjection,turns:4});
  $('#textout').textContent=lg.phaseA.map(x=>`[발표:${x.topic}/${x.behaviour}] 대기 질문 ${x.pending}개`).join('\n')+'\n\n'+lg.phaseB.map(x=>`Q: ${x.question}\nA(${x.behaviour}): ${x.answer}\n끼어들기: ${JSON.stringify(x.interjection)}  → ${x.action}: ${x.next_question} (${x.first_token_s}s)`).join('\n\n')};
 $('#runvsim').onclick=async()=>{const o=cur();$('#vsimout').textContent='실행 중…';const r=await post('/api/voice_sim',{...o,turns:3});$('#vsimout').textContent=JSON.stringify(r,null,1)};
-async function loadRes(){const r=await (await fetch('/api/results')).json();const k=Object.keys(r);$('#resout').innerHTML=k.length?`<table><tr><th>run</th><th>E2E p50</th><th>p95</th><th>≤2s</th><th>CER</th><th>Interj P/R</th></tr>${k.map(n=>{const s=r[n].summary;return `<tr><td>${n}</td><td>${s.e2e.p50}</td><td>${s.e2e.p95}</td><td>${s.e2e.under_2s}</td><td>${s.mean_cer}</td><td>${s.interjection.precision}/${s.interjection.recall}</td></tr>`}).join('')}</table>`:'결과 없음 — python -m qa_lab benchmark 실행 필요'}
+async function loadRes(){const r=await (await fetch('/api/results')).json();const T=(head,rows)=>`<table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(c=>`<tr>${c.map(x=>`<td>${x??'-'}</td>`).join('')}</tr>`).join('')}</table>`;const f=(x,d=2)=>x==null?'-':Number(x).toFixed(d);const m=r.mini,tm=r.timing;let h='';
+h+='<h2>1. 합성 음성 13개 시나리오 (Case · 구성별)</h2>'+T(['run','LLM','STT','P50(s)','P95(s)','2초 이내','CER','끼어들기 정밀도/재현율'],r.synthetic.map(x=>[x.run,x.llm,(x.stt||'').replace('faster-whisper:',''),f(x.e2e.p50,2),f(x.e2e.p95,2),Math.round((x.e2e.under_2s||0)*100)+'%',f(x.cer,3),f(x.interj.precision,2)+'/'+f(x.interj.recall,2)]));
+h+='<p class="mut">합성 음성(macOS Yuna)으로 만든 13개 시나리오. 응답 지연 = 실제 발화 끝 → AI 첫 소리 송출. 일부 행의 P50이 낮은 것(예: precomputed)은 미리 만든 고정 질문을 읽는 경우라 꼬리질문 속도가 아님.</p>';
+if(r.real_stt){h+='<h2>2. 실제 사람 음성 — 음성 인식 정확도 (제공 전사문 기준)</h2>'+T(['모델','클립 수','평균 CER','처리 배율'],Object.entries(r.real_stt).map(([k,v])=>[k,v.clips,f(v.mean_cer,3),f(v.mean_rtf,3)]))}
+if(r.real_endpointing){const e=r.real_endpointing.endpoints;h+='<h2>3. 실제 사람 음성 — 답변 도중 끊김 (침묵 기준별, 이상적=1)</h2>'+T(['침묵 기준(ms)','답변당 평균 끝점 판단'],Object.entries(e).map(([k,v])=>[k,f(v.reduce((a,b)=>a+b,0)/v.length,1)]))}
+if(r.t4.length){h+='<h2>4. 실제 사람 음성 — 종단 지연 (3개 답변, 실시간 재생)</h2>'+T(['구성','평균(s)','P50(s)','최대(s)','2초 이내','답변당 끝점','끼어들기 클립'],r.t4.map(x=>{const s=x.summary,e=s.e2e_after_clip_end;return [x.label,f(e.mean),f(e.p50),f(e.max),Math.round(e.under_2s*3)+'/3',s.avg_endpoints_per_answer,s.interjection_clips+'/3']}))+'<p class="mut">"발화 끝"을 녹음 조각 끝으로 근사해서 조각 끝에 침묵이 붙은 경우 지연이 작게 나올 수 있음. 오작동 사례: 규칙 기반 끼어들기가 정상 답변 9번 중 7번에서 개입.</p>'}
+h+='<h2>5. 미니 테스트 7개 (각 3개 샘플) — 요약과 소요 시간</h2>';const row=[];
+if(m.t1)row.push(['T1 음성 인식 모델','실제 3','CER base '+f(m.t1['faster-whisper:base@mps'].mean_cer,3)+' / small '+f(m.t1['faster-whisper:small@mps'].mean_cer,3)+' / turbo '+f(m.t1['faster-whisper:large-v3-turbo@mps'].mean_cer,3),tm.t1?.wall_sec]);
+if(m.t2)row.push(['T2 끝점 감지','실제 3','침묵 0.6초 '+f(Object.values(m.t2.vad_only['600'].endpoints).reduce((a,b)=>a+b)/3,1)+'회 → 2.0초 '+f(Object.values(m.t2.vad_only['2000'].endpoints).reduce((a,b)=>a+b)/3,1)+'회, 의미기반 '+m.t2.semantic_hybrid.mean+'회',tm.t2?.wall_sec]);
+row.push(['T3 꼬리질문 품질','실제 3','로컬 심사 약 3점대. 내부 라벨 누수, 엉뚱한 RFP 혼입 발견',tm.t3?.wall_sec]);
+if(r.t4.length)row.push(['T4 종단 지연','실제 3×3구성','평균 '+f(r.t4[0].summary.e2e_after_clip_end.mean)+'s → '+f(r.t4[1].summary.e2e_after_clip_end.mean)+'s, 끊김 '+r.t4[0].summary.avg_endpoints_per_answer+' → '+r.t4[1].summary.avg_endpoints_per_answer+'회','≈405 (추정)']);
+if(m.t5)row.push(['T5 끼어들기 정책','합성 3×3정책','규칙/LLM/혼합 모두 정밀도·재현율 '+f(m.t5.rule.summary.precision,1)+'/'+f(m.t5.rule.summary.recall,1),tm.t5?.wall_sec]);
+if(m.t6)row.push(['T6 Case A/B/C','합성 3×3','P50 B '+f(m.t6.B.e2e.p50)+'s / A '+f(m.t6.A.e2e.p50)+'s / C '+f(m.t6.C.e2e.p50)+'s',tm.t6?.wall_sec]);
+if(m.t7)row.push(['T7 LLM 비교','합성 3×4모델',Object.entries(m.t7.summary).map(([k,v])=>k.replace('ollama:','')+' '+v.mean_first_token_s+'s/품질 '+v.mean_quality_1to5).join(' · '),tm.t7?.wall_sec]);
+h+=T(['테스트','샘플','핵심 결과','소요(초)'],row)+'<p class="mut">자세한 방식·사례: docs/MINI_SUITE.md · 표본이 3개씩이라 경향으로만 해석.</p>';
+$('#resout').className='';$('#resout').innerHTML=h}
 $('#savekey').onclick=async()=>{const r=await fetch('/api/key',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:$('#key').value})});const j=await r.json();$('#key').value='';$('#keyres').textContent=j.ok?'✅ 유효한 키입니다 ('+j.detail+')':'❌ '+(j.error||j.detail);$('#keyres').className=j.ok?'':'err';init()};
 async function loadListen(){const r=await (await fetch('/api/listen')).json();const au=u=>u?`<audio controls preload="none" src="${u}" style="width:100%"></audio>`:'';
 $('#listenout').innerHTML=r.map(x=>`<div class="card" style="margin:8px 0"><b>${x.id}</b>
