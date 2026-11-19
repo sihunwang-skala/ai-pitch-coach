@@ -154,6 +154,7 @@ class VoiceRuntime:
                 for c in chunks: first = False; queue.put_nowait(c)
             if buf.strip(): queue.put_nowait(buf.strip())
             queue.put_nowait(None); await w
+            self.emit(EventType.AGENT_SPEAKING, state="synth_done")       # all audio has been sent (browser may still be playing it)
         except asyncio.CancelledError:
             w.cancel(); raise
         finally: self.agent_speaking = False
@@ -200,7 +201,9 @@ class VoiceRuntime:
         async def g():
             for w in _re.findall(r"\S+\s*", text): yield action, w
         if self.agent_task and not self.agent_task.done(): self.agent_task.cancel()
-        async def run(): _MK.set({"CONTROL_COMMAND": time.monotonic()}); return await self._speak_stream(g(), "control")
+        async def run():
+            _MK.set({"CONTROL_COMMAND": time.monotonic()}); act_, q_ = await self._speak_stream(g(), "control")
+            self.emit(EventType.QUESTION_STARTED, text=q_.strip(), control=True, repeat=(action == Action.REPEAT)); return act_, q_
         self.agent_task = asyncio.create_task(run()); await asyncio.sleep(0)
     async def force_end(self):
         """FINISH_ANSWER: treat as endpoint now."""

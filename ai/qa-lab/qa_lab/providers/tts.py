@@ -33,46 +33,52 @@ def chunk_sentences(buf: str, first: bool) -> tuple[list[str], str]:
     return [x for x in out if x], buf
 
 class AVSpeechTTS:
-    """Local streaming TTS: macOS AVSpeechSynthesizer (Yuna) in a worker process; ~46 ms PCM chunks, 16 kHz float32."""
+    """Local streaming TTS: macOS AVSpeechSynthesizer (Yuna) in a worker process; ~46 ms PCM chunks, 16 kHz float32.
+    One reader thread owns the worker's stdout and routes frames to the utterance that asked for them (by id), so cancelling an utterance
+    (repeat / skip / barge-in / interjection) can never leave the pipe half-read or let two readers steal each other's frames."""
     local = True; name = "macos-avspeech:Yuna"
     def __init__(self, rate=0.5):
-        import subprocess, sys, struct
-        self.rate = rate; self._id = 0; self._lock = None
+        import subprocess, sys
+        self.rate = rate; self._id = 0; self._lock = None; self._subs = {}; self._started = False; self._loop = None
         self.p = subprocess.Popen([sys.executable, "-W", "ignore", "-m", "qa_lab.providers.av_worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         hdr = self.p.stdout.read(8)   # ready signal
         assert hdr, "av_worker failed to start"
     def warm(self):
-        import json, struct
+        import json, struct                       # sync, before the reader thread exists
         self._id += 1; self.p.stdin.write((json.dumps({"id": self._id, "text": "네.", "rate": self.rate}) + "\n").encode()); self.p.stdin.flush()
         while True:
             _, n = struct.unpack("<II", self.p.stdout.read(8))
             if n == 0: return
             self.p.stdout.read(n)
+    def _reader(self):
+        import struct
+        rd = self.p.stdout.read
+        while True:
+            h = rd(8)
+            if not h or len(h) < 8: self._loop.call_soon_threadsafe(self._dispatch, -1, None); return
+            i, n = struct.unpack("<II", h); data = rd(n) if n else b""
+            self._loop.call_soon_threadsafe(self._dispatch, i, data)
+    def _dispatch(self, i, data):
+        if i == -1:
+            for q in list(self._subs.values()): q.put_nowait(None)
+            return
+        q = self._subs.get(i)
+        if q is not None: q.put_nowait(data)        # frames of a cancelled utterance are simply dropped
     async def stream(self, text: str):
-        import asyncio, json, struct, numpy as np
+        import asyncio, json, threading, numpy as np
         if self._lock is None: self._lock = asyncio.Lock()
-        async with self._lock:                      # one utterance at a time (cancel => drain)
-            self._id += 1; i = self._id
+        async with self._lock:
+            if not self._started:
+                self._loop = asyncio.get_running_loop(); threading.Thread(target=self._reader, daemon=True).start(); self._started = True
+            self._id += 1; i = self._id; qq: asyncio.Queue = asyncio.Queue(); self._subs[i] = qq
             self.p.stdin.write((json.dumps({"id": i, "text": normalize_ko(text), "rate": self.rate}) + "\n").encode()); self.p.stdin.flush()
-            rd = lambda n: self.p.stdout.read(n)
-            done = False
             try:
                 while True:
-                    hdr = await asyncio.to_thread(rd, 8)
-                    if not hdr: return
-                    _, n = struct.unpack("<II", hdr)
-                    if n == 0: done = True; return
-                    yield np.frombuffer(await asyncio.to_thread(rd, n), np.float32).copy()
+                    data = await qq.get()
+                    if not data: return              # None = worker died, b"" = end of utterance
+                    yield np.frombuffer(data, np.float32).copy()
             finally:
-                if not done:                         # cancelled mid-utterance: drain remaining frames so the pipe stays in sync
-                    async def drain():
-                        while True:
-                            h = await asyncio.to_thread(rd, 8)
-                            if not h: return
-                            _, n = struct.unpack("<II", h)
-                            if n == 0: return
-                            await asyncio.to_thread(rd, n)
-                    await asyncio.shield(drain())
+                self._subs.pop(i, None)
     async def synth(self, text: str):
         import numpy as np
         parts = [c async for c in self.stream(text)]; return np.concatenate(parts) if parts else np.zeros(0, np.float32)

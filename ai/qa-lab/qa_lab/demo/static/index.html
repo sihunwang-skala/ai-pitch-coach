@@ -18,6 +18,7 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{colo
 #log{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.dot.on{background:var(--ok)}
 .guide{font-size:18px;font-weight:600;padding:14px 16px;border-radius:10px;background:color-mix(in srgb,var(--acc) 12%,var(--card));border:1px solid var(--acc);margin-bottom:12px}
+@keyframes spin{to{transform:rotate(360deg)}}.guide.busy::before{content:"";display:inline-block;width:20px;height:20px;margin-right:10px;vertical-align:-3px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite}
 .stepno{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;margin-right:6px}
 .sec{margin:14px 0 6px;font-size:15px;font-weight:600}
 button.big{font-size:17px;padding:12px 26px;border-radius:10px}button.big:not(.p){border:2px solid var(--acc)}
@@ -66,10 +67,11 @@ button.flash{animation:flash .6s ease-out}
  <div class="row" style="margin-top:10px"><button class="p big" id="start">🎙 시작</button><button class="big" id="finish">✅ 답변 끝 <span class="mut">(스페이스)</span></button></div>
  <div class="row"><button id="repeat">🔁 질문 다시 듣기</button><button id="skip">⏭ 질문 건너뛰기</button><button id="end">⏹ 세션 종료(리포트 보기)</button></div>
  <div id="livebox" class="card" style="margin:8px 0"><b>🎤 내 목소리</b> <span id="livestate" class="mut">시작하면 입력 레벨과 받아쓰기가 여기에 계속 표시돼요.</span>
-  <div style="height:16px;background:var(--line);border-radius:8px;margin:8px 0;overflow:hidden"><div id="livebar" style="height:16px;width:0;background:var(--ok);transition:width .06s"></div></div>
+  <div id="livemeter" style="height:16px;background:var(--line);border-radius:8px;margin:8px 0;overflow:hidden"><div id="livebar" style="height:16px;width:0;background:var(--ok);transition:width .06s"></div></div>
   <div id="liveno" class="err" style="font-weight:600"></div><div id="audstat" class="mut">🔊 AI 음성: 아직 없음</div>
   <div class="mut">📝 Whisper 실시간 받아쓰기 <span class="mut">(말하는 동안 2초마다 갱신, 최근 약 14초 분량)</span></div>
   <div id="livecap" style="min-height:2.6em;font-size:16px"></div><div id="livefinal" class="mut" style="margin-top:4px"></div></div>
+ <div id="convbox" class="card" style="margin:8px 0"><b>🗒 대화 전사</b> <span class="mut">(AI 질문과 내 답변이 순서대로 쌓여요 · 이 화면에만 표시)</span><div id="convlog" style="max-height:320px;overflow:auto;margin-top:6px;line-height:1.7"></div></div>
  <div style="margin:6px 0"><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
  <div class="sec"><span class="stepno">3</span>끝나면</div>
  <div class="row"><button id="saverec" title="이번 세션의 로그와 리포트를 JSON 파일로 저장">💾 기록 저장</button><button id="resetrec" title="화면의 로그/리포트를 비움">🗑 기록 지우기</button></div>
@@ -113,9 +115,9 @@ $('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+
  ac=(window.__ac&&window.__ac.state!='closed')?window.__ac:new AudioContext({sampleRate:16000});try{await ac.resume()}catch(e){}await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([wl],{type:'text/javascript'})));
  node=new AudioWorkletNode(ac,'p');const _src=ac.createMediaStreamSource(stream);_src.connect(node);const _an=ac.createAnalyser();_an.fftSize=1024;_src.connect(_an);startMeter(_an);
  ws=new WebSocket(`ws://${location.host}/ws/voice?${q}`);ws.binaryType='arraybuffer';lastSeq=0;
- node.port.onmessage=e=>{if(ws.readyState==1)ws.send(e.data)};
+ node.port.onmessage=e=>{if(ws.readyState==1&&micOn)ws.send(e.data)};
  ws.onopen=()=>{const t0=performance.now()/1000;ws.send(JSON.stringify({type:'ping',t0}))};
- ws.onmessage=e=>{if(typeof e.data!=='string'){play(e.data);return}const m=JSON.parse(e.data);
+ ws.onmessage=e=>{if(typeof e.data!=='string'){micGate({type:'audio'});play(e.data);return}const m=JSON.parse(e.data);micGate(m);convGate(m);
   if(m.type=='pong'){const t1=performance.now()/1000;offset=m.server_ts-(m.t0+t1)/2;return}
   if(m.seq!==undefined&&m.seq&&m.seq<=lastSeq){return}if(m.seq)lastSeq=m.seq;   // drop duplicate / late events
   if(m.type=='SESSION_READY'){lastComponents=m.components;log('── 새 세션 ──','mut');log('연결됨: '+JSON.stringify(m.components));ws.send(JSON.stringify({cmd:'START'}))}
@@ -142,8 +144,8 @@ function pairUI(){const t=$('#pairtype').value;$('#paircount').textContent=`— 
  $('#pairhint').textContent=t=='문답'?'→ 평소처럼 정상적으로 대답하세요. 이때 AI가 끼어들면 "잘못 끼어든 것"이에요.':'→ 대답 중에 지문과 다른 숫자를 말하거나, 딴소리·같은 말 반복을 섞어 보세요. 이때 AI가 끼어들면 정상이에요.'}
 $('#pairtype').onchange=pairUI;
 $('#finish').onclick=()=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify({type:'pair_label',label:$('#pairtype')?.value||''}));cmd('FINISH_ANSWER')();pairN++;if(pairN==5)$('#pairtype').value='끼어들기 유도';if(pairN>=PAIRS){window.pairsDone=true;$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';$('#end').classList.add('pulse')}pairUI()};
-const GUIDE={'대기':'👋 준비가 끝났으면 [시작]을 눌러 주세요.','AGENT_SPEAKING':'🔊 AI가 질문하는 중이에요. 끝까지 들어 주세요.','AGENT_THINKING':'🤔 AI가 생각하는 중…','USER_SPEAKING':'🎤 말씀하세요! 다 끝나면 [답변 끝]을 눌러 주세요.','세션 종료됨 — 리포트 확인':'✅ 끝! 아래 측정 요약을 확인하고 [기록 저장]을 눌러 주세요.','종료':'⏹ 세션이 끝났어요.'};
-new MutationObserver(()=>{if(window.pairsDone){$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';return}const s=$('#state').textContent;const g=s.startsWith('듣는 중')?GUIDE.USER_SPEAKING:GUIDE[s];if(g)$('#guide').textContent=g}).observe($('#state'),{childList:true,characterData:true,subtree:true});
+const GUIDE={'대기':'👋 준비가 끝났으면 [시작]을 눌러 주세요.','AGENT_SPEAKING':'🔊 AI가 질문하는 중이에요. 끝까지 들어 주세요.','AGENT_THINKING':'질문 생성 중입니다… 잠시만 기다려 주세요','USER_SPEAKING':'🎤 말씀하세요! 다 끝나면 [답변 끝]을 눌러 주세요.','세션 종료됨 — 리포트 확인':'✅ 끝! 아래 측정 요약을 확인하고 [기록 저장]을 눌러 주세요.','종료':'⏹ 세션이 끝났어요.'};
+new MutationObserver(()=>{if(window.pairsDone){$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';return}const s=$('#state').textContent;const g=s.startsWith('듣는 중')?GUIDE.USER_SPEAKING:GUIDE[s];if(g){$('#guide').textContent=g;$('#guide').classList.toggle('busy',s=='AGENT_THINKING')}}).observe($('#state'),{childList:true,characterData:true,subtree:true});
 setInterval(()=>{const v=[...document.querySelectorAll('#opts select')].map(s=>s.value);if(v.length)$('#cfgsum').textContent='— '+(sel?.id||'')+' · '+v.slice(0,3).join(' · ').replace('ollamax:','외장 ')},1000);
 const _startOrig=$('#start').onclick;
 function micCheck(){return new Promise(async res=>{const box=$('#miccheck');box.hidden=false;$('#micgo').disabled=true;$('#micbar').style.width='0';$('#micname').textContent='';$('#micmsg').textContent='마이크 권한 확인 중… (브라우저가 묻으면 [허용]을 눌러 주세요)';
@@ -206,6 +208,17 @@ async function delRun(id){if(!confirm('이 실험 기록을 삭제할까요?'))r
 async function showRun(id){const d=await (await fetch('/api/live_runs/'+id)).json();const r=d.report||{},m=r.metrics||{},mt=m.turns||[];const rows=[];if((r.asked||[])[0])rows.push(['AI 첫 질문','',r.asked[0],'','']);
  (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)rows.push(['⚡ AI 끼어들기','',t.question,'',rateSel(id,i,d.ratings?.[i])]);else{if(t.stt_text)rows.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','']);if(t.question)rows.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',rateSel(id,i,d.ratings?.[i])])}});
  $('#rundetail').innerHTML=`<b>${d.saved_at.replace('T',' ')} 상세</b> ${r.partial_save?'<span class="err">(세션 종료 없이 저장됨)</span>':''}`+T(['누구','쌍 유형','내용','응답','질문 점수(1~5)'],rows.map(c=>c.map((x,i)=>i==2?esc(x):x)));$('#rundetail').scrollIntoView({behavior:'smooth'})}
+
+// ---- mic gating: mic is off while the AI talks, on again for my turn ----
+let micOn=true,synthDone=false,micOffAt=0;
+function setMic(on){if(micOn===on)return;micOn=on;try{stream&&stream.getAudioTracks().forEach(t=>t.enabled=on)}catch(_){}
+ $('#livemeter').style.visibility=on?'visible':'hidden';$('#livestate').textContent=on?'🎤 내 차례 — 말씀하세요 (다 끝나면 [답변 끝])':'🔇 AI가 말하는 중 — 마이크는 꺼져 있어요';if(!on){micOffAt=Date.now();$('#livebar').style.width='0'}}
+function micGate(m){const t=m.type;if(t=='AGENT_THINKING'||t=='audio'||t=='SESSION_READY'||(t=='AGENT_SPEAKING'&&m.data?.state=='started')){synthDone=false;setMic(false)}
+ else if(t=='AGENT_SPEAKING'&&m.data?.state=='synth_done')synthDone=true;else if(t=='SESSION_ENDED'){synthDone=true;micOn=false;setMic(true)}}
+setInterval(()=>{if(micOn||typeof ac=='undefined'||!ac)return;const el=Date.now()-micOffAt;if((synthDone&&ac.currentTime>=playT-0.02&&el>600)||el>90000)setTimeout(()=>setMic(true),300)},150);
+// ---- running transcript of the whole conversation ----
+function convAdd(who,text,cls){const d=document.createElement('div');d.className=cls||'';d.innerHTML=`<b>${who}</b> ${esc(text)}`;$('#convlog').appendChild(d);$('#convlog').scrollTop=1e9}
+function convGate(m){const t=m.type,d=m.data||{};if(t=='QUESTION_STARTED'&&d.text)convAdd(d.interjection?'⚡ AI(끼어들기)':d.repeat?'🤖 AI(다시 듣기)':'🤖 AI',d.text,d.interjection?'err':'');if(t=='ANSWER_COMPLETED'&&d.text)convAdd('🧑 나',d.text,'')}
 const TOASTS={start:'🎙 [시작]을 눌렀어요',finish:'✅ [답변 끝]을 눌렀어요 — AI가 곧 답해요',repeat:'🔁 [질문 다시 듣기]를 눌렀어요',skip:'⏭ [질문 건너뛰기]를 눌렀어요',end:'⏹ [세션 종료]를 눌렀어요 — 리포트를 만드는 중',saverec:'💾 [기록 저장]을 눌렀어요',resetrec:'🗑 기록을 지웠어요',setpassage:'📥 [지문 넣기]를 눌렀어요',clearpassage:'지문을 지웠어요',micgo:'✅ 이 마이크로 시작해요',miccancel:'취소했어요'};
 let _toastT=0;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(_toastT);_toastT=setTimeout(()=>t.classList.remove('on'),1800)}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;
@@ -213,8 +226,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  if(b.id=='spktest'){try{const c=window.__ac,o=c.createOscillator(),g=c.createGain();o.frequency.value=660;g.gain.value=0.15;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+0.6);$('#micmsg').textContent='🔈 "삐" 소리가 들렸나요? 안 들리면 macOS 설정 → 사운드 → 출력 장치(내장 스피커/이어폰)와 음량을 확인하세요.'}catch(_){}}b.classList.remove('flash');void b.offsetWidth;b.classList.add('flash');toast(TOASTS[b.id]||('눌렀어요: '+b.textContent.trim().slice(0,24)))},true);
 let _meterRaf=0;function startMeter(an){cancelAnimationFrame(_meterRaf);const buf=new Float32Array(an.fftSize);let quiet=performance.now();
  const tick=()=>{an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const r=Math.sqrt(s/buf.length);$('#livebar').style.width=Math.min(100,r*400)+'%';
-  if(r>0.015)quiet=performance.now();$('#liveno').textContent=(performance.now()-quiet>6000)?'⚠ 6초 넘게 소리가 안 들어와요. 마이크 선택/음량을 확인하세요.':'';_meterRaf=requestAnimationFrame(tick)};tick()}
-$('#start').onclick=async()=>{if(await micCheck2()){$('#livecap').textContent='';$('#livefinal').textContent='';$('#guide').textContent='⏳ 서버가 준비 중이에요. 지문이 길면 질문을 만드느라 10초쯤 걸려요…';_startOrig()}};
+  if(r>0.015||!micOn)quiet=performance.now();$('#liveno').textContent=(performance.now()-quiet>6000)?'⚠ 6초 넘게 소리가 안 들어와요. 마이크 선택/음량을 확인하세요.':'';_meterRaf=requestAnimationFrame(tick)};tick()}
+$('#start').onclick=async()=>{if(await micCheck2()){$('#livecap').textContent='';$('#livefinal').textContent='';$('#guide').textContent='첫 질문 생성 중입니다… (지문을 읽는 중이라 길면 10초쯤 걸려요)';$('#guide').classList.add('busy');_startOrig()}};
 $('#setpassage').onclick=async()=>{const t=$('#passage').value.trim();if(!t){$('#passagestat').textContent='⚠ 지문이 비어 있어요. 글을 붙여넣어 주세요.';return}
  const r=await (await fetch('/api/passage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:t})})).json();
  const nt=t.replace(/\r/g,'').replace(/\n{2,}/g,'\u0001').replace(/\s*\n\s*/g,' ').replace(/\u0001/g,'\n');const n=nt.split(/(?<=[.!?。])\s+|\n+/).filter(x=>x.trim().length>=10).length;
@@ -223,8 +236,8 @@ const pCount=()=>{const t=$('#passage').value;const nt=t.replace(/\r/g,'').repla
  $('#pcount').innerHTML=`<b>${c.toLocaleString()}자</b> (공백 제외 ${t.replace(/\s/g,'').length.toLocaleString()}자) · 문장 약 ${n}개`+(c>30000?' <span class="err">· 30,000자를 넘으면 앞쪽 30,000자만 사용돼요</span>':'')};
 $('#passage').addEventListener('input',pCount);pCount();
 $('#clearpassage').onclick=async()=>{$('#passage').value='';pCount();await fetch('/api/passage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:''})});$('#passagestat').textContent='지문을 지웠어요. 시작하면 기본 RFP 질문이 나와요.'};
-$('#start').addEventListener('click',()=>{pairN=0;window.pairsDone=false;$('#end').classList.remove('pulse');$('#done').innerHTML='';$('#pairtype').value='문답';pairUI()});
-pairUI();$('#repeat').onclick=cmd('REPEAT_QUESTION');$('#skip').onclick=cmd('SKIP_QUESTION');$('#end').onclick=cmd('END_SESSION');
+$('#start').addEventListener('click',()=>{$('#convlog').innerHTML='';micOn=true;setMic(false);pairN=0;window.pairsDone=false;$('#end').classList.remove('pulse');$('#done').innerHTML='';$('#pairtype').value='문답';pairUI()});
+pairUI();$('#repeat').onclick=()=>{flush();cmd('REPEAT_QUESTION')()};$('#skip').onclick=()=>{flush();cmd('SKIP_QUESTION')()};$('#end').onclick=cmd('END_SESSION');
 function renderReport(r){lastReport=r;const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
  $('#report').innerHTML=`<h2>리포트</h2><p class="mut">질문 원문/답변 전사는 리포트에서만 표시됩니다.</p><div class="mut">처음 질문: ${(r.asked||[])[0]||''}</div><table><tr><th>#</th><th>다음 질문</th><th>직전 답변 전사</th><th>Action</th></tr>${rows}</table>${metricsHtml(r.metrics)}`}
 function metricsHtml(m){if(!m)return'';const th=['#','유형','쌍 유형','응답(초)','받아쓰기','분석','질문 첫 글자','음성 첫 조각','답변 글자수'];const g=(t,k)=>t.stages_s&&t.stages_s[k]!=null?t.stages_s[k].toFixed(2):'-';
