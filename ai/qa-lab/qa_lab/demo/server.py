@@ -17,13 +17,17 @@ def validate(case: str, opts: dict) -> list[str]:
     st = status(case)
     if not CASES[case].get("live_demo", True): why.append(f"Case {case}: live browser demo not available (benchmark only)")
     if st["status"] in ("BLOCKED", "NOT_IMPLEMENTED"): why.append(f"Case {case} is {st['status']}: {st['reason']}")
-    ALIAS = {"stt": lambda v: f"faster-whisper:{v}", "tts": lambda v: {"av": "macos-avspeech:Yuna", "say": "macos-say:Yuna"}.get(v, v)}
+    ALIAS = {"stt": lambda v: v if (":" in v or v.startswith("gpt-")) else f"faster-whisper:{v}", "tts": lambda v: {"av": "macos-avspeech:Yuna", "say": "macos-say:Yuna"}.get(v, v)}
     for k in ("llm", "stt", "tts", "strategy", "interjection"):
         v = opts.get(k); allowed = CASES[case]["options"].get(k, [])
         if not v or not allowed: continue
         v = ALIAS.get(k, lambda x: x)(v)
-        if not any(a.split("@")[0] == v for a in allowed): why.append(f"{k}={opts.get(k)} is not supported by Case {case} (supported: {', '.join(allowed)})")
+        if not any(a.split("@")[0] == v.split("@")[0] for a in allowed): why.append(f"{k}={opts.get(k)} is not supported by Case {case} (supported: {', '.join(allowed)})")
     return why
+
+@app.post("/api/passage")
+async def set_passage(body: dict):
+    STATE["passage"] = str(body.get("text", ""))[:6000]; return {"ok": True, "chars": len(STATE["passage"])}
 
 @app.get("/")
 def index(): return FileResponse(STATIC / "index.html")
@@ -131,9 +135,9 @@ def ensure_ext_ollama() -> bool:
     def up():
         try: httpx.get(url + "/api/tags", timeout=2); return True
         except Exception: return False
-    if up(): return True
     lib = pathlib.Path("/Volumes/SAMSUNG/LocalLLM-Library/ollama-models")
-    if not lib.exists(): return False
+    if not lib.exists(): return False                    # drive unplugged: the running server can't read the models
+    if up(): return True
     subprocess.Popen(["ollama", "serve"], env={**os.environ, "OLLAMA_MODELS": str(lib), "OLLAMA_HOST": "127.0.0.1:11435"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(30):
         time.sleep(0.5)
@@ -171,12 +175,17 @@ async def ws_voice(ws: WebSocket):
     if not errs and str(opts.get("llm", "")).startswith("ollamax:") and not await asyncio.to_thread(ensure_ext_ollama): errs = ["외장하드(SAMSUNG) 모델을 쓰려면 외장하드가 연결돼 있어야 해요."]
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
     if STATE["active"]: STATE["active"].cancel()               # case switch: tear down the previous session
-    sid = f"s{int(time.time())}"; out: asyncio.Queue = asyncio.Queue(); rt = None
+    sid = f"s{int(time.time())}"; T_START = time.monotonic(); out: asyncio.Queue = asyncio.Queue(); rt = None
     me = asyncio.current_task(); STATE["active"] = me
     try:
         make_engine, make_runtime, info = await asyncio.to_thread(get_build, case, opts)
         eng = make_engine()
-        for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
+        passage = (STATE.get("passage") or "").strip() if q.get("passage") == "1" else ""
+        if passage:
+            from ..core.passage import apply_passage
+            await apply_passage(eng, passage)
+        else:
+            for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
         rt = make_runtime(eng, lambda ev: out.put_nowait(("j", {**ev.to_dict(), "session_id": sid})), lambda pcm, m: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())))
         rt.sid = sid
         async def sender():
@@ -184,7 +193,7 @@ async def ws_voice(ws: WebSocket):
                 k, v = await out.get()
                 await (ws.send_json(v) if k == "j" else ws.send_bytes(v))
         st = asyncio.create_task(sender()); await ws.send_json({"type": "SESSION_READY", "session_id": sid, "components": info, "seq": 0})
-        started = False
+        started = False; PAIR_LABELS: list[str] = []
         while True:
             m = await ws.receive()
             if m.get("bytes") is not None:
@@ -193,6 +202,7 @@ async def ws_voice(ws: WebSocket):
             if m.get("type") == "websocket.disconnect": break
             d = json.loads(m["text"]); t = d.get("type")
             if t == "ping": await ws.send_json({"type": "pong", "t0": d["t0"], "server_ts": time.monotonic()}); continue
+            if t == "pair_label": PAIR_LABELS.append(str(d.get("label", ""))[:20]); continue
             if t == "audio_started": rt.client_played(d["server_clock_ts"]); continue
             if t == "played": eng.mark_played(int(len(eng.spoken_full) * min(1, d["seconds"] / max(d["total"], 1e-6)))); continue
             cmd = d.get("cmd"); res = {"type": "CMD_RESULT", "cmd": cmd, "ok": True}
@@ -214,7 +224,7 @@ async def ws_voice(ws: WebSocket):
                 elif cmd == Cmd.END_SESSION.value:
                     out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
                     out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))
-                    out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report()}}))
+                    out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}}))
                     out.put_nowait(("j", {"type": "CMD_RESULT", "cmd": cmd, "ok": True})); await asyncio.sleep(0.5); await ws.close(); break
                 else: res.update(ok=False, error=f"unknown command {cmd}")
             except Exception as ex: res.update(ok=False, error=repr(ex))
