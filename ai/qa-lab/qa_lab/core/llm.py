@@ -48,20 +48,36 @@ class OllamaLLM:
         await self.json("Reply {}", "{}", 5)
 
 class OpenAILLM:
+    """OpenAI chat models. Newer (reasoning-family) models reject max_tokens and think before answering, so we use max_completion_tokens and the
+    lowest reasoning effort the model accepts (probed once per model)."""
     local = False
+    _probed: dict = {}
     def __init__(self, model="gpt-4o-mini"):
         from openai import AsyncOpenAI
         self.model = model; self.name = f"openai:{model}"; self.c = AsyncOpenAI()
+    async def _create(self, messages, max_tokens, stream=False, json_mode=False):
+        kw = {"model": self.model, "messages": messages, "stream": stream}
+        if json_mode: kw["response_format"] = {"type": "json_object"}
+        variants = self._probed.get(self.model) or [dict(max_completion_tokens=max(max_tokens * 4, 160), reasoning_effort="minimal"), dict(max_completion_tokens=max(max_tokens * 4, 160), reasoning_effort="low"),
+                                                    dict(max_completion_tokens=max(max_tokens * 4, 160)), dict(max_tokens=max_tokens)]
+        last = None
+        for v in variants:
+            try:
+                r = await self.c.chat.completions.create(**kw, **v); self._probed[self.model] = [v]; return r
+            except Exception as ex:
+                last = ex
+                if "unsupported" in str(ex).lower() or "invalid" in str(ex).lower() or "max_tokens" in str(ex) or "reasoning" in str(ex).lower() or "does not support" in str(ex).lower(): continue
+                raise
+        raise last
     async def json(self, system, user, max_tokens=300):
-        r = await self.c.chat.completions.create(model=self.model, max_tokens=max_tokens,
-            response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
-        return parse_json(r.choices[0].message.content)
+        r = await self._create([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens, json_mode=True)
+        return parse_json(r.choices[0].message.content or "")
     async def stream(self, system, user, max_tokens=120):
-        s = await self.c.chat.completions.create(model=self.model, max_tokens=max_tokens, stream=True,
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+        s = await self._create([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens, stream=True)
         async for ch in s:
             if ch.choices and ch.choices[0].delta.content: yield ch.choices[0].delta.content
+    async def warm(self):
+        await self.json("Reply with a JSON object.", "{}", 5)
 
 class ScriptedLLM:
     """Deterministic LLM for unit tests: json() pops dicts / calls fn; stream() yields text."""

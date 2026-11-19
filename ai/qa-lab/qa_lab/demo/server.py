@@ -103,7 +103,7 @@ def api_results():
         for f in sorted(RES.glob(pat)):
             d = json.loads(f.read_text()); sm = d["summary"]
             out["synthetic"].append({"run": f.stem, "case": d.get("case"), "llm": d["components"].get("llm"), "stt": d["components"].get("stt"), "e2e": sm["e2e"], "cer": sm["mean_cer"], "interj": sm["interjection"], "timeout": sm["timeout_rate"]})
-    for k, n in (("t1", "mini_t1_stt.json"), ("t2", "mini_t2_endpoint.json"), ("t5", "mini_t5_interjection.json"), ("t6", "mini_t6_cases.json"), ("t7", "mini_t7_llm.json")):
+    for k, n in (("t1", "mini_t1_stt.json"), ("t2", "mini_t2_endpoint.json"), ("t5", "mini_t5_interjection.json"), ("t6", "mini_t6_cases.json"), ("t7", "mini_t7_llm.json"), ("t8", "mini_t8_openai_llm_ladder.json"), ("t9", "mini_t9_openai_realtime_ladder.json"), ("t10", "mini_t10_cloud_stt.json"), ("t11", "mini_t11_judge_agreement.json"), ("t12", "mini_t12_quality_matrix.json")):
         out["mini"][k] = J(n)
     for tag, lab in (("baseline_small", "기본: small, 침묵 0.6초"), ("spec1500_small", "미리 생성+1.5초 확인, small"), ("spec1500_turbo", "미리 생성+1.5초 확인, turbo")):
         d = J(f"real_qa_mini_t4_{tag}.json")
@@ -141,7 +141,7 @@ async def ws_voice(ws: WebSocket):
         finally:
             if STATE["active"] is asyncio.current_task(): STATE["active"] = None
         return
-    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid")
+    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid"); opts.setdefault("confirm_ms", "1500")
     errs = validate(case, opts)
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
     if STATE["active"]: STATE["active"].cancel()               # case switch: tear down the previous session
@@ -186,6 +186,7 @@ async def ws_voice(ws: WebSocket):
                     out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
                     out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))
                     out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report()}}))
+                    out.put_nowait(("j", {"type": "CMD_RESULT", "cmd": cmd, "ok": True})); await asyncio.sleep(0.5); await ws.close(); break
                 else: res.update(ok=False, error=f"unknown command {cmd}")
             except Exception as ex: res.update(ok=False, error=repr(ex))
             out.put_nowait(("j", res))

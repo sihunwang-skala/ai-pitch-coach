@@ -146,6 +146,7 @@ class VoiceRuntime:
         if hold is not None: hold.marks = mk
         def ev(t, **d): (hold.deferred.append(lambda: self.emit(t, **d)) if hold is not None and not hold.released else self.emit(t, **d))
         text = await asyncio.to_thread(self.stt.transcribe, audio); self.mark("STT_FINALIZED")
+        if not text.strip(): return                                              # silence / hallucination: no turn, no question
         ev(EventType.ANSWER_COMPLETED, text=text)
         if self.e.strategy in ("two_track", "precomputed"):
             a = self.e.fast_assess(text); self.mark("ANSWER_ANALYSIS_COMPLETED")        # fast track: heuristics only

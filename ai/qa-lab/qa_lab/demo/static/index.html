@@ -27,7 +27,7 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{colo
 <div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
 <div id="t-live" class="card">
  <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
- <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button></div>
+ <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button><button id="saverec" title="이번 세션의 로그와 리포트를 JSON 파일로 저장">💾 기록 저장</button><button id="resetrec" title="화면의 로그/리포트를 비움">🗑 기록 지우기</button></div>
  <div><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
  <label><input type="checkbox" id="showtxt" style="width:auto"> 개발자용: 질문 텍스트 표시 (연습 중에는 꺼두세요)</label>
  <div id="log" style="margin-top:8px"></div><div id="report"></div></div>
@@ -55,12 +55,12 @@ async function validate(){const r=await (await fetch('/api/validate',{method:'PO
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x==b));['live','text','vsim','res','listen','real'].forEach(t=>$('#t-'+t).hidden=t!=b.dataset.t);if(b.dataset.t=='res')loadRes();if(b.dataset.t=='listen')loadListen();if(b.dataset.t=='real')loadReal()});
 // ---------- live voice ----------
 let ws,ac,node,stream,playT=0,srcs=[],lastSeq=0,offset=0,firstPlay=null,playedS=0,totalS=0;
-const log=(m,c)=>{const d=document.createElement('div');d.textContent=m;if(c)d.className=c;$('#log').prepend(d)};
+const SL=[];let lastReport=null,lastComponents=null;const log=(m,c)=>{SL.push({t:new Date().toISOString(),msg:m,cls:c||''});const d=document.createElement('div');d.textContent=m;if(c)d.className=c;$('#log').prepend(d)};
 const wl=`class P extends AudioWorkletProcessor{process(i){const x=i[0][0];if(x){const o=new Int16Array(x.length);for(let k=0;k<x.length;k++)o[k]=Math.max(-1,Math.min(1,x[k]))*32767;this.port.postMessage(o.buffer,[o.buffer])}return true}}registerProcessor('p',P)`;
 function flush(){srcs.forEach(s=>{try{s.stop()}catch(e){}});srcs=[];if(ac)playT=ac.currentTime}
 function play(buf){const f=new Int16Array(buf),a=new Float32Array(f.length);for(let i=0;i<f.length;i++)a[i]=f[i]/32768;const b=ac.createBuffer(1,a.length,16000);b.copyToChannel(a,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);
  playT=Math.max(playT,ac.currentTime+0.02);if(firstPlay===null){firstPlay=playT;const serverTs=performance.now()/1000+offset+(playT-ac.currentTime);ws.send(JSON.stringify({type:'audio_started',server_clock_ts:serverTs}))}s.start(playT);playT+=b.duration;totalS+=b.duration;srcs.push(s)}
-$('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...(sel.id=='C'?{}:o)});if(sel.id=='C'){if(!$('#consent').checked){alert('Case C는 음성이 OpenAI로 전송됩니다. 동의 체크 후 시작하세요.');return}q.set('consent','1')}
+$('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+i).disabled=false);if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...(sel.id=='C'?{}:o)});if(sel.id=='C'){if(!$('#consent').checked){alert('Case C는 음성이 OpenAI로 전송됩니다. 동의 체크 후 시작하세요.');return}q.set('consent','1')}
  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,sampleRate:16000}});
  ac=new AudioContext({sampleRate:16000});await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([wl],{type:'text/javascript'})));
  node=new AudioWorkletNode(ac,'p');ac.createMediaStreamSource(stream).connect(node);
@@ -70,13 +70,13 @@ $('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o
  ws.onmessage=e=>{if(typeof e.data!=='string'){play(e.data);return}const m=JSON.parse(e.data);
   if(m.type=='pong'){const t1=performance.now()/1000;offset=m.server_ts-(m.t0+t1)/2;return}
   if(m.seq!==undefined&&m.seq&&m.seq<=lastSeq){return}if(m.seq)lastSeq=m.seq;   // drop duplicate / late events
-  if(m.type=='SESSION_READY'){log('연결됨: '+JSON.stringify(m.components));ws.send(JSON.stringify({cmd:'START'}))}
+  if(m.type=='SESSION_READY'){lastComponents=m.components;log('── 새 세션 ──','mut');log('연결됨: '+JSON.stringify(m.components));ws.send(JSON.stringify({cmd:'START'}))}
   else if(m.type=='CMD_RESULT'){if(!m.ok)log(`명령 거절 ${m.cmd}: ${m.error}`,'err')}
   else if(m.type=='LATENCY'){$('#lat').textContent=' · 지연: '+Object.entries(m.data).map(([k,v])=>k.replace(/_/g,' ')+' '+v+'s').join(', ')}
   else if(m.type=='ERROR'){log('오류/지원 불가: '+(m.errors||m.data?.errors||[]).join(' / '),'err')}
   else if(m.type=='AGENT_SPEAKING'&&m.data?.state=='interrupted'){flush();log('사용자 끼어들기 → AI 발화 중단','mut');ws.send(JSON.stringify({type:'played',seconds:Math.max(0,ac.currentTime-firstPlay),total:totalS||1}))}
   else if(m.type=='AGENT_INTERJECTED'){log(`AI 끼어들기 (${m.data.kind}): ${m.data.reason}`,'err')}
-  else if(m.type=='REPORT_READY'){renderReport(m.report)}
+  else if(m.type=='REPORT_READY'){renderReport(m.report);$('#state').textContent='세션 종료됨 — 리포트 확인';$('#dot').className='dot';['finish','repeat','skip','end'].forEach(i=>$('#'+i).disabled=true);setTimeout(()=>{node&&node.disconnect();stream&&stream.getTracks().forEach(t=>t.stop())},300)}
   else{ $('#state').textContent=m.type;$('#dot').className='dot'+(['USER_SPEAKING','AGENT_SPEAKING'].includes(m.type)?' on':'');
    if(m.type=='USER_SPEAKING'&&m.data?.partial&&$('#showtxt').checked)log('부분 전사: '+m.data.partial,'mut');
    if(m.type=='AGENT_THINKING'||m.type=='USER_SPEAKING'){firstPlay=null;totalS=0}
@@ -84,29 +84,79 @@ $('#start').onclick=async()=>{if(!await validate())return;const o=cur();delete o
    if(m.type=='QUESTION_STARTED')log($('#showtxt').checked?'AI 질문: '+m.data.text:'AI 질문 재생됨 (텍스트 숨김)')}};
  ws.onclose=()=>{$('#state').textContent='종료';node&&node.disconnect();stream&&stream.getTracks().forEach(t=>t.stop());ac&&ac.close()}};
 const cmd=c=>()=>ws&&ws.readyState==1&&ws.send(JSON.stringify({cmd:c}));
+function resetRecord(){if(SL.length&&!confirm('화면의 기록을 지울까요? (저장하지 않은 기록은 사라집니다)'))return;SL.length=0;lastReport=null;$('#log').innerHTML='';$('#report').innerHTML='';$('#lat').textContent='';$('#state').textContent='대기';$('#dot').className='dot'}
+function saveRecord(){if(!SL.length&&!lastReport){alert('저장할 기록이 없습니다');return}const o={saved_at:new Date().toISOString(),case:sel?.id,config:lastComponents,log:[...SL].reverse().map(x=>({time:x.t,text:x.msg})).reverse(),report:lastReport};const b=new Blob([JSON.stringify(o,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='qa-lab-session-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('#resetrec').onclick=resetRecord;$('#saverec').onclick=saveRecord;
 $('#finish').onclick=cmd('FINISH_ANSWER');$('#repeat').onclick=cmd('REPEAT_QUESTION');$('#skip').onclick=cmd('SKIP_QUESTION');$('#end').onclick=cmd('END_SESSION');
-function renderReport(r){const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
+function renderReport(r){lastReport=r;const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
  $('#report').innerHTML=`<h2>리포트</h2><p class="mut">질문 원문/답변 전사는 리포트에서만 표시됩니다.</p><div class="mut">처음 질문: ${(r.asked||[])[0]||''}</div><table><tr><th>#</th><th>다음 질문</th><th>직전 답변 전사</th><th>Action</th></tr>${rows}</table>`}
 // ---------- sims ----------
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json()}
 $('#runtext').onclick=async()=>{const o=cur();$('#textout').textContent='실행 중… (LLM이 실제로 서로 대화합니다)';const lg=await post('/api/simulate',{llm:o.llm,strategy:o.strategy,interjection:o.interjection,turns:4});
  $('#textout').textContent=lg.phaseA.map(x=>`[발표:${x.topic}/${x.behaviour}] 대기 질문 ${x.pending}개`).join('\n')+'\n\n'+lg.phaseB.map(x=>`Q: ${x.question}\nA(${x.behaviour}): ${x.answer}\n끼어들기: ${JSON.stringify(x.interjection)}  → ${x.action}: ${x.next_question} (${x.first_token_s}s)`).join('\n\n')};
 $('#runvsim').onclick=async()=>{const o=cur();$('#vsimout').textContent='실행 중…';const r=await post('/api/voice_sim',{...o,turns:3});$('#vsimout').textContent=JSON.stringify(r,null,1)};
-async function loadRes(){const r=await (await fetch('/api/results')).json();const T=(head,rows)=>`<table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(c=>`<tr>${c.map(x=>`<td>${x??'-'}</td>`).join('')}</tr>`).join('')}</table>`;const f=(x,d=2)=>x==null?'-':Number(x).toFixed(d);const m=r.mini,tm=r.timing;let h='';
-h+='<h2>1. 합성 음성 13개 시나리오 (Case · 구성별)</h2>'+T(['run','LLM','STT','P50(s)','P95(s)','2초 이내','CER','끼어들기 정밀도/재현율'],r.synthetic.map(x=>[x.run,x.llm,(x.stt||'').replace('faster-whisper:',''),f(x.e2e.p50,2),f(x.e2e.p95,2),Math.round((x.e2e.under_2s||0)*100)+'%',f(x.cer,3),f(x.interj.precision,2)+'/'+f(x.interj.recall,2)]));
-h+='<p class="mut">합성 음성(macOS Yuna)으로 만든 13개 시나리오. 응답 지연 = 실제 발화 끝 → AI 첫 소리 송출. 일부 행의 P50이 낮은 것(예: precomputed)은 미리 만든 고정 질문을 읽는 경우라 꼬리질문 속도가 아님.</p>';
-if(r.real_stt){h+='<h2>2. 실제 사람 음성 — 음성 인식 정확도 (제공 전사문 기준)</h2>'+T(['모델','클립 수','평균 CER','처리 배율'],Object.entries(r.real_stt).map(([k,v])=>[k,v.clips,f(v.mean_cer,3),f(v.mean_rtf,3)]))}
-if(r.real_endpointing){const e=r.real_endpointing.endpoints;h+='<h2>3. 실제 사람 음성 — 답변 도중 끊김 (침묵 기준별, 이상적=1)</h2>'+T(['침묵 기준(ms)','답변당 평균 끝점 판단'],Object.entries(e).map(([k,v])=>[k,f(v.reduce((a,b)=>a+b,0)/v.length,1)]))}
-if(r.t4.length){h+='<h2>4. 실제 사람 음성 — 종단 지연 (3개 답변, 실시간 재생)</h2>'+T(['구성','평균(s)','P50(s)','최대(s)','2초 이내','답변당 끝점','끼어들기 클립'],r.t4.map(x=>{const s=x.summary,e=s.e2e_after_clip_end;return [x.label,f(e.mean),f(e.p50),f(e.max),Math.round(e.under_2s*3)+'/3',s.avg_endpoints_per_answer,s.interjection_clips+'/3']}))+'<p class="mut">"발화 끝"을 녹음 조각 끝으로 근사해서 조각 끝에 침묵이 붙은 경우 지연이 작게 나올 수 있음. 오작동 사례: 규칙 기반 끼어들기가 정상 답변 9번 중 7번에서 개입.</p>'}
-h+='<h2>5. 미니 테스트 7개 (각 3개 샘플) — 요약과 소요 시간</h2>';const row=[];
-if(m.t1)row.push(['T1 음성 인식 모델','실제 3','CER base '+f(m.t1['faster-whisper:base@mps'].mean_cer,3)+' / small '+f(m.t1['faster-whisper:small@mps'].mean_cer,3)+' / turbo '+f(m.t1['faster-whisper:large-v3-turbo@mps'].mean_cer,3),tm.t1?.wall_sec]);
-if(m.t2)row.push(['T2 끝점 감지','실제 3','침묵 0.6초 '+f(Object.values(m.t2.vad_only['600'].endpoints).reduce((a,b)=>a+b)/3,1)+'회 → 2.0초 '+f(Object.values(m.t2.vad_only['2000'].endpoints).reduce((a,b)=>a+b)/3,1)+'회, 의미기반 '+m.t2.semantic_hybrid.mean+'회',tm.t2?.wall_sec]);
-row.push(['T3 꼬리질문 품질','실제 3','로컬 심사 약 3점대. 내부 라벨 누수, 엉뚱한 RFP 혼입 발견',tm.t3?.wall_sec]);
-if(r.t4.length)row.push(['T4 종단 지연','실제 3×3구성','평균 '+f(r.t4[0].summary.e2e_after_clip_end.mean)+'s → '+f(r.t4[1].summary.e2e_after_clip_end.mean)+'s, 끊김 '+r.t4[0].summary.avg_endpoints_per_answer+' → '+r.t4[1].summary.avg_endpoints_per_answer+'회','≈405 (추정)']);
-if(m.t5)row.push(['T5 끼어들기 정책','합성 3×3정책','규칙/LLM/혼합 모두 정밀도·재현율 '+f(m.t5.rule.summary.precision,1)+'/'+f(m.t5.rule.summary.recall,1),tm.t5?.wall_sec]);
-if(m.t6)row.push(['T6 Case A/B/C','합성 3×3','P50 B '+f(m.t6.B.e2e.p50)+'s / A '+f(m.t6.A.e2e.p50)+'s / C '+f(m.t6.C.e2e.p50)+'s',tm.t6?.wall_sec]);
-if(m.t7)row.push(['T7 LLM 비교','합성 3×4모델',Object.entries(m.t7.summary).map(([k,v])=>k.replace('ollama:','')+' '+v.mean_first_token_s+'s/품질 '+v.mean_quality_1to5).join(' · '),tm.t7?.wall_sec]);
-h+=T(['테스트','샘플','핵심 결과','소요(초)'],row)+'<p class="mut">자세한 방식·사례: docs/MINI_SUITE.md · 표본이 3개씩이라 경향으로만 해석.</p>';
+async function loadRes(){
+const r=await (await fetch('/api/results')).json();const m=r.mini,tm=r.timing;
+const f=(x,d=1)=>x==null?'-':Number(x).toFixed(d);const pc=x=>x==null?'-':Math.round(x*100)+'%';
+const bar=(p,good=true)=>{const v=Math.round((p||0)*100);const c=good?(v>=70?'#0a7d33':v>=40?'#b45309':'#b91c1c'):(v<=20?'#0a7d33':v<=50?'#b45309':'#b91c1c');return `<div style="display:flex;align-items:center;gap:6px"><div style="width:90px;height:8px;background:var(--line);border-radius:4px"><div style="width:${v}%;height:8px;background:${c};border-radius:4px"></div></div>${v}%</div>`};
+const T=(head,rows)=>`<table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(c=>`<tr>${c.map(x=>`<td>${x??'-'}</td>`).join('')}</tr>`).join('')}</table>`;
+const S=(n,t,sec,intro)=>`<h2 style="margin-top:22px">${n}. ${t}${sec?` <span class="mut" style="font-weight:400">· 시험에 걸린 시간 ${f(sec,0)}초</span>`:''}</h2><p class="mut" style="margin:2px 0 8px">${intro}</p>`;
+const syn={};r.synthetic.forEach(x=>syn[x.run]=x);
+const B=m.t6?.B?.e2e,A=m.t6?.A?.e2e,C=m.t6?.C?.e2e;let h='';
+h+=`<div class="card" style="background:var(--bg)"><b>용어 먼저 (쉬운 말)</b><ul style="margin:6px 0 0 18px">
+<li><b>답이 오기까지 걸리는 시간</b> = 내가 말을 끝낸 순간부터 AI가 말을 시작할 때까지. 목표는 <b>2초 이내</b>(대화가 어색하지 않은 한계).</li>
+<li><b>보통</b> = 여러 번 해 본 값의 가운데. <b>가장 느린 경우</b> = 그중 제일 오래 걸린 값.</li>
+<li><b>받아쓰기 틀린 비율</b> = 사람 말을 글로 옮길 때 틀린 글자의 비율. <b>낮을수록 좋아요</b>(0.1 = 100글자 중 10글자 틀림).</li>
+<li><b>끼어들기</b> = 내가 말하는 도중에 AI가 "잠깐만요" 하고 끊고 들어오는 것.</li></ul></div>`;
+// ---- one-line conclusions
+const t4=r.t4,bs=t4[0]?.summary,sp=t4[1]?.summary;
+h+=`<div class="card" style="margin-top:12px"><b>📌 한눈에 보는 결론</b><ol style="margin:6px 0 0 18px;line-height:1.7">
+<li><b>가장 빠른 건 OpenAI 음성 모델(C)</b>: 보통 <b>${f(C?.p50,2)}초</b>. 다만 질문을 AI가 알아서 만들어서 우리가 질문 내용을 통제하기 어렵고, <b>내 목소리가 외부(OpenAI)로 나갑니다</b>.</li>
+<li><b>내 컴퓨터 안에서만 돌리는 방식(B)</b>은 보통 <b>${f(B?.p50,2)}초</b>로 2초 언저리예요. 사람 목소리에서는 1.5초~4.3초로 들쭉날쭉합니다.</li>
+<li><b>제일 큰 문제는 "말하다 잠깐 쉬면 AI가 답이 끝난 줄 아는 것"</b>이에요. 사람이 한 번 대답하는 동안 AI가 평균 <b>7번</b> 끊고 들어올 뻔했습니다. 미리 질문을 준비해 두고 1.5초 기다리는 방식으로 <b>절반 가까이(2.7번→1.3번)</b> 줄였어요.</li>
+<li><b>"미리 만들어 둔 질문 읽기"는 빠르지만 위험해요.</b> 방금 한 대답과 상관없는 질문이 나올 수 있어서, 속도만 보고 고르면 안 됩니다.</li>
+<li><b>사람 목소리 받아쓰기는 큰 모델(turbo)이 훨씬 정확</b>해요(틀린 비율 0.32→0.13). 클라우드 <b>gpt-transcribe</b>가 합성 음성에서는 가장 정확했습니다(0.06).</li>
+<li><b>최신 GPT 모델들은 질문 품질이 모두 좋아요</b>(5점 만점에 4.7~5.0). 서로 차이는 작고, 가격은 API로 확인이 안 돼서 비교 못 했습니다.</li>
+<li><b>"전부 시험했다"는 아닙니다.</b> 화면에서 고를 수 있는 조합 601개 중 끝까지 재 본 건 9개뿐이고, 각 시험의 표본도 3개 안팎이라 <b>경향으로만</b> 봐 주세요.</li></ol></div>`;
+// ---- 1 structure
+if(B&&A&&C){h+=S(1,'세 가지 구조 비교 — 누가 제일 빨리 말을 시작하나',tm.t6?.wall_sec,'같은 합성 음성 3개로 비교했어요. 시간이 짧을수록 좋습니다.');
+h+=T(['구조','보통','가장 느린 경우','2초 이내 비율','질문은 누가 만드나','내 목소리가 밖으로 나가나'],[
+['B. 내 컴퓨터에서만',f(B.p50,2)+'초',f(B.max,2)+'초',bar(B.under_2s),'우리 시스템(통제 가능)','아니요'],
+['A. 화상통화 기술(LiveKit) 경유',f(A.p50,2)+'초',f(A.max,2)+'초',bar(A.under_2s),'우리 시스템(통제 가능)','아니요(실험은 내 컴퓨터 안에서)'],
+['C. OpenAI 음성 모델','<b>'+f(C.p50,2)+'초</b>',f(C.max,2)+'초',bar(C.under_2s),'AI가 직접(통제 어려움)','<b>예</b>']])}
+// ---- 2 question strategies
+const sr=[['matrix_B_direct_hybrid','답을 듣고 → 분석한 뒤 → 새 질문 생성','분석 때문에 가장 느림'],['matrix_B_hybrid_hybrid','답을 듣고 → 분석한 뒤 → 필요하면 미리 만든 질문 사용','분석 때문에 느림'],['matrix_B_two_track_hybrid','빠른 판단으로 먼저 질문 생성, 정밀 분석은 나중에','2초 언저리'],['matrix_B_precomputed_hybrid','미리 만들어 둔 질문을 그대로 읽기','가장 빠르지만 답과 안 맞을 수 있음']];
+h+=S(2,'질문을 만드는 방식 4가지 비교',null,'합성 음성 13개로 비교했어요. 같은 컴퓨터, 같은 AI 모델(qwen2.5:7b)입니다.');
+h+=T(['방식','보통','2초 이내 비율','한 줄 평'],sr.filter(x=>syn[x[0]]).map(x=>[x[1],f(syn[x[0]].e2e.p50,2)+'초',bar(syn[x[0]].e2e.under_2s),x[2]]));
+if(m.t12){h+=`<p style="margin:8px 0 2px"><b>질문이 답과 얼마나 맞나요?</b> (3개 상황, 5점 만점) — 빠르다고 좋은 게 아니에요.</p>`+T(['방식','질문이 답에 맞는 정도','"빠르고 + 맞는" 비율'],Object.entries(m.t12.runs).map(([k,v])=>[({matrix_B_precomputed_hybrid:'미리 만든 질문 읽기',matrix_B_two_track_hybrid:'빠른 판단 + 나중에 정밀 분석',matrix_B_direct_hybrid:'분석 후 새로 생성'})[k]||k,f(v.mean_quality_1to5,1)+'점',v.usable_rate==0?'<span class="err">3개 중 0개</span>':pc(v.usable_rate)]))+`<p class="mut">※ "빠르고 맞는" = 2초 안에 말을 시작하면서 질문 점수가 3.5점 이상. 세 방식 모두 이 3개 상황에서는 기준을 못 넘었어요(2초를 넘기거나, 끼어들기가 일어난 상황은 평가가 안 됨).</p>`}
+// ---- 3 interjection
+h+=S(3,'AI가 말 도중에 끼어드는 기능',tm.t5?.wall_sec,'끼어들어야 할 상황(모순된 말, 딴소리, 같은 말 반복)에서 제대로 끼어드는지 봤어요.');
+const ij=[['matrix_B_two_track_rule','정해진 규칙으로 판단'],['matrix_B_two_track_llm','AI가 판단'],['matrix_B_two_track_hybrid','규칙으로 후보를 찾고 AI가 확인']];
+h+=T(['방식','끼어들어야 할 때 끼어든 비율','끼어들면 맞는 비율','잘못 끼어든 비율'],ij.filter(x=>syn[x[0]]).map(x=>{const i=syn[x[0]].interj;return [x[1],pc(i.recall),pc(i.precision),pc(i.false_interjection_rate??0)]}));
+h+=`<p class="mut">⚠ 합성 음성에서는 잘 맞았지만, <b>실제 사람이 말한 정상적인 대답 9번 중 7번에서 '딴소리'라며 잘못 끼어들었어요</b>(규칙 방식). 규칙이 한국어 말투에는 너무 거칠다는 뜻입니다.</p>`;
+// ---- 4 STT
+h+=S(4,'사람 말을 글로 옮기는 정확도 (받아쓰기)',tm.t1?.wall_sec,'회의에서 녹음한 실제 사람 목소리와, 주신 전사문을 정답으로 비교했어요. 틀린 비율이 낮을수록 좋아요.');
+const rows4=[];if(r.real_stt){const s=r.real_stt;rows4.push(['내 컴퓨터 · small(작은 모델) — 쉬운 부분 3개 / 전체 11개',f(m.t1?.['faster-whisper:small@mps']?.mean_cer,2)+' / '+f(s['faster-whisper:small@mps']?.mean_cer,2),'빠름']);rows4.push(['내 컴퓨터 · turbo(큰 모델) — 쉬운 부분 3개 / 전체 11개',f(m.t1?.['faster-whisper:large-v3-turbo@mps']?.mean_cer,2)+' / '+f(s['faster-whisper:large-v3-turbo@mps']?.mean_cer,2),'조금 느리지만 훨씬 정확']);}
+if(m.t10?.['gpt-transcribe'])rows4.push(['OpenAI · gpt-transcribe (합성 음성으로만 시험)',f(m.t10['gpt-transcribe'].mean_cer,2),'가장 정확. 단, 목소리가 외부로 나감']);
+h+=T(['방식','틀린 비율','한 줄 평'],rows4);
+// ---- 5 premature end
+if(r.real_endpointing){const e=r.real_endpointing.endpoints;h+=S(5,'사람이 말하다 쉬면 AI가 "끝났다"고 착각하는 문제',tm.t2?.wall_sec,'사람 대답 한 번을 AI가 몇 조각으로 끊었는지예요. <b>1이면 완벽</b>, 클수록 도중에 끊고 들어올 뻔했다는 뜻입니다.');
+h+=T(['"몇 초 동안 조용하면 끝난 걸로 볼까"','한 번의 대답을 끊은 횟수(평균)','의미'],Object.entries(e).map(([k,v])=>{const a=v.reduce((x,y)=>x+y,0)/v.length;return [f(k/1000,1)+'초',f(a,1)+'번',a<=1.5?'거의 정확':a<=3?'가끔 끊김':'자주 끊김']}))+`<p class="mut">기다리는 시간을 늘리면 덜 끊기지만, 그만큼 AI의 첫 응답이 늦어져요. 이 둘 사이에서 균형을 잡아야 합니다.</p>`}
+// ---- 6 before/after
+if(t4.length){h+=S(6,'개선 전/후 — 사람 목소리 3개로 해 본 결과',null,'"미리 질문을 준비해 두고, 1.5초 동안 말이 없을 때만 실제로 말하는" 방식을 넣었어요.');
+h+=T(['방식','평균 걸린 시간','2초 이내 비율','대답 한 번당 끊긴 횟수'],t4.map(x=>{const s=x.summary,e=s.e2e_after_clip_end;return [({'기본: small, 침묵 0.6초':'개선 전 (기본)','미리 생성+1.5초 확인, small':'개선 후 (작은 받아쓰기 모델)','미리 생성+1.5초 확인, turbo':'개선 후 (큰 받아쓰기 모델)'})[x.label]||x.label,f(e.mean,2)+'초',Math.round(e.under_2s*3)+'/3',f(s.avg_endpoints_per_answer,1)+'번']}))+`<p class="mut">끊김이 절반으로 줄고 평균도 빨라졌어요. 큰 받아쓰기 모델은 더 정확한 대신 2초를 넘기는 경우가 늘었습니다. 표본이 3개라 경향만 보세요.</p>`}
+// ---- 7 AI models
+h+=S(7,'질문을 만드는 AI 모델 비교',tm.t8?.wall_sec,'같은 상황에서 꼬리질문을 만들게 하고 속도와 품질(5점 만점, 다른 AI가 채점)을 봤어요.');
+const rows7=[];if(m.t7)Object.entries(m.t7.summary).filter(([k])=>k.startsWith('ollama')).forEach(([k,v])=>rows7.push(['내 컴퓨터 · '+k.replace('ollama:',''),f(v.mean_first_token_s,2)+'초',f(v.mean_quality_1to5,1)+'점']));
+if(m.t8)Object.entries(m.t8.summary).forEach(([k,v])=>rows7.push(['OpenAI · '+k,f(v.mean_first_token_s,2)+'초',f(v.mean_quality_1to5,1)+'점']));
+h+=T(['모델','첫 글자가 나오기까지','질문 품질'],rows7)+`<p class="mut">최신 GPT들은 품질이 모두 높아서(4.7~5.0) 서로 구별이 잘 안 돼요. 속도는 gpt-6.2-sol과 gpt-6.1-terra가 빠릅니다. 가격은 확인할 수 없어 비교하지 못했어요.</p>`;
+// ---- 8 realtime ladder
+if(m.t9){h+=S(8,'OpenAI 실시간 음성 모델 — 최신일수록?',tm.t9?.wall_sec,'모델 버전을 올려 가며 비교했어요.');
+h+=T(['모델','보통 걸린 시간','질문 품질'],[['gpt-realtime(앞서 시험한 기본)',f(C?.p50,2)+'초','-'],...Object.entries(m.t9.models).map(([k,v])=>[k,f(v.e2e.p50,2)+'초',f(v.mean_quality_1to5,1)+'점'])])+`<p class="mut">최신·고성능일수록 질문 품질은 오르지만 <b>더 느려져요</b>(2.1 버전은 2초를 넘김). 어떤 신형도 기본 모델(1.26초)보다 빠르지는 않았습니다.</p>`}
+// ---- 9 judge
+if(m.t11){h+=S(9,'채점하는 AI는 믿을 만한가?',tm.t11?.wall_sec,'질문 품질을 채점하는 AI끼리 얼마나 같은 결론을 내는지 봤어요(1에 가까울수록 일치).');
+h+=T(['채점 AI','가장 강한 AI와 일치도','판단'],Object.entries(m.t11).map(([k,v])=>[k.replace('ollama:','내 컴퓨터 · ').replace('openai:','OpenAI · '),f(v['pearson_vs_ref'],2),v['pearson_vs_ref']>=0.75?'꽤 믿을 만함':'참고용(점수가 너무 박함)']))+`<p class="mut">실제 녹음은 밖으로 못 보내서 내 컴퓨터 AI로만 채점했는데, 일치도가 낮아요. 그래서 실제 대화의 꼬리질문 점수는 <b>대략적인 순위로만</b> 봐야 합니다.</p>`}
+h+=`<p class="mut" style="margin-top:18px">자세한 방식과 사례: docs/MINI_SUITE.md · 시험 코드는 3개 샘플 단위라 숫자는 "이런 경향이 있다" 정도로 읽어 주세요.</p>`;
 $('#resout').className='';$('#resout').innerHTML=h}
 $('#savekey').onclick=async()=>{const r=await fetch('/api/key',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:$('#key').value})});const j=await r.json();$('#key').value='';$('#keyres').textContent=j.ok?'✅ 유효한 키입니다 ('+j.detail+')':'❌ '+(j.error||j.detail);$('#keyres').className=j.ok?'':'err';init()};
 async function loadListen(){const r=await (await fetch('/api/listen')).json();const au=u=>u?`<audio controls preload="none" src="${u}" style="width:100%"></audio>`:'';

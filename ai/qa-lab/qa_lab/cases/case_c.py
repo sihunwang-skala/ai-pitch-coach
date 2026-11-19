@@ -30,7 +30,7 @@ class RealtimeSession:
         async for m in self.ws: yield json.loads(m)
 
 
-async def bench(scenario_ids):
+async def bench(scenario_ids, model="gpt-realtime"):
     """Case C measurement on SYNTHETIC audio only: audio is streamed in real time, then (client-side turn control, 0.6 s after speech end) a response is requested.
     Measures actual speech end -> first audio delta. Question is MODEL-authored (we cannot inject our planner's question without an extra 'say exactly' step)."""
     import asyncio, numpy as np, soundfile as sf, websockets, time, json as _j
@@ -43,8 +43,8 @@ async def bench(scenario_ids):
         a24 = np.interp(np.linspace(0, len(a) - 1, int(len(a) * 24000 / 16000)), np.arange(len(a)), a)
         pcm = (np.clip(a24, -1, 1) * 32767).astype(np.int16).tobytes(); speech_end_samples = int(s["speech_end_s"] * 24000)
         try:
-            async with websockets.connect("wss://api.openai.com/v1/realtime?model=gpt-realtime", additional_headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}) as ws:
-                await ws.send(json.dumps({"type": "session.update", "session": {"type": "realtime", "model": "gpt-realtime", "output_modalities": ["audio"],
+            async with websockets.connect("wss://api.openai.com/v1/realtime?model=" + model, additional_headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}) as ws:
+                await ws.send(json.dumps({"type": "session.update", "session": {"type": "realtime", "model": model, "output_modalities": ["audio"],
                     "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "turn_detection": None}, "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}},
                     "instructions": "당신은 한국어로 말하는 까다로운 RFP 평가위원이다. 발표자의 답변을 듣고 꼬리질문 한 문장만 짧게 말한다."}}))
                 t_start = time.monotonic(); step = 480 * 2

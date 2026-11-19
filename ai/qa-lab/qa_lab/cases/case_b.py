@@ -18,7 +18,7 @@ def build(opts: dict):
     tts = _STT['tts']
     def make_engine(): return QAEngine(llm, REQS, deep=deep, strategy=opts.get("strategy", "hybrid"), interjection=opts.get("interjection", "hybrid"))
     def make_runtime(eng, on_event, on_audio):
-        c = int(opts.get("confirm_ms", 0))
+        c = int(opts.get("confirm_ms") or 0)
         vl = SileroVAD(silence_ms=c, own_model=True) if c else None
         return VoiceRuntime(eng, SileroVAD(silence_ms=opts.get("silence_ms", 600), own_model=bool(c)), stt, tts, vad_late=vl, on_event=on_event, on_audio=on_audio, enable_interjection=opts.get("interjection", "hybrid") != "off")
     return make_engine, make_runtime, {"llm": llm.name, "stt": stt.name, "tts": tts.name, "vad": f"silero {opts.get('silence_ms', 600)}ms" + (f" + confirm {opts.get('confirm_ms')}ms (speculative)" if opts.get("confirm_ms") else "")}

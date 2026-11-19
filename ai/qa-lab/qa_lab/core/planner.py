@@ -14,7 +14,7 @@ def decide_action(a: Assessment, asked_followups: int, queue_has: bool, max_foll
 
 GEN_SYS = """당신은 까다롭지만 공정한 RFP 평가위원이다. 한국어로 질문 한 개만, 한두 문장으로, 구어체 존댓말로 말한다.
 Action 의미: DEEPEN=더 깊이 / CHALLENGE=모순·충돌 지적 / CLARIFY=불명확한 부분 되묻기 / VERIFY=근거·수치 요구 / SWITCH=다음 주제.
-이미 한 질문과 같은 질문은 하지 않는다. 'Action', '초점' 같은 라벨이나 설명 없이 질문 문장만 출력한다."""
+이미 한 질문과 같은 질문은 하지 않는다. 'Action', '초점' 같은 라벨이나 설명 없이 질문 문장만 출력한다. 한국어로만 쓰고 영어 단어(API 같은 약어 제외)를 섞지 않는다."""
 
 def gen_prompt(action: Action, last_q: str, answer: str, a: Assessment, evidence: str, asked: list[str], seed: str | None = None) -> str:
     focus = "; ".join(a.contradictions or a.unsupported_claims or [a.summary])[:200]

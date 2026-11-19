@@ -17,3 +17,6 @@ results/log_mini_t4.txt
 results/mini_report_REAL_local.md
 results/mini_*_REAL_local.json
 results/log_mini_chain.txt
+results/log_mini_openai.txt
+results/mini_t3b_followup_REAL_local_rejudged.json
+results/log_mini_judge.txt
