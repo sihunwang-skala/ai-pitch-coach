@@ -16,7 +16,9 @@ JSON만: {"questions":[{"text":"한국어 1문장, 말로 읽기 쉽게 50자 �
 
 def normalize(text: str) -> str:
     t = text.replace("\r", "")
-    t = re.sub(r"\*\*|__|`+", "", t); t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t); t = re.sub(r"\s*\|\s*", " · ", t)      # strip markdown (bold, headings, code ticks, table pipes)
+    t = re.sub(r"(?m)^([ \t]*\|.*)$", r"\1\n", t)                                                              # every table row becomes its own paragraph
+    t = re.sub(r"(?m)^[ \t]*\|?[ \t\-:|]+\|?[ \t]*$", "", t)                                                       # table separator / empty rows (| --- | --- |, |  |  |)
+    t = re.sub(r"\*\*|__|`+", "", t); t = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]*", "", t); t = re.sub(r"[ \t]*\|[ \t]*", " · ", t); t = re.sub(r"^[ \t]*·[ \t]*|[ \t]*·[ \t]*$", "", t, flags=re.M); t = re.sub(r"(·\s*){2,}", "· ", t)      # strip markdown (bold, headings, code ticks, table pipes)
     t = re.sub(r"\n{2,}", "\u0001", t); t = re.sub(r"\s*\n\s*", " ", t); t = t.replace("\u0001", "\n")   # keep blank-line paragraph breaks, join hard wraps
     return re.sub(r"[ \t]{2,}", " ", t).strip()
 

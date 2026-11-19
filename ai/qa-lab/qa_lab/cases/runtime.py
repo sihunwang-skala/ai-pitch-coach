@@ -143,6 +143,7 @@ class VoiceRuntime:
                     if "AUDIO_FIRST_PLAYED" not in cur:
                         self.mark("AUDIO_FIRST_PLAYED")   # sink-emission estimate (browser overrides)
                         self.emit(EventType.AGENT_SPEAKING, state="started")
+                        self._emit_latency(self._cur())
                     self._spoken_total_s += len(pcm) / SR; self.on_audio(pcm, {"text": item})
                 self.played_s = self._spoken_total_s
         w = asyncio.create_task(synth_worker()); act = None
@@ -159,6 +160,18 @@ class VoiceRuntime:
             w.cancel(); raise
         finally: self.agent_speaking = False
         return act, q_text
+
+    def _emit_latency(self, m: dict):
+        """Per-stage breakdown (seconds) of the wait before the AI started speaking: transcription / question generation / voice synthesis."""
+        try:
+            base = m.get("BUTTON_PRESSED") or m.get("VAD_END_DETECTED") or m.get("CONTROL_COMMAND") or m.get("QUESTION_GENERATION_STARTED"); end = m["AUDIO_FIRST_PLAYED"]
+            g0 = m.get("QUESTION_GENERATION_STARTED"); g1 = m.get("QUESTION_FIRST_TOKEN"); t1 = m.get("TTS_FIRST_AUDIO_CHUNK")
+            d = {"total_s": round(end - base, 2)}
+            if "STT_FINALIZED" in m: d["stt_s"] = round(m["STT_FINALIZED"] - base, 2)
+            if g0 is not None and g1 is not None: d["generate_s"] = round(g1 - g0, 2)
+            if g1 is not None and t1 is not None: d["tts_s"] = round(t1 - g1, 2)
+            self.emit(EventType.LATENCY, **d)
+        except Exception: pass
 
     async def _respond(self, audio, hold: Hold | None = None, marks0: dict | None = None, pre=None):
         mk = dict(marks0 if marks0 is not None else self.marks); _MK.set(mk); _HOLD.set(hold)

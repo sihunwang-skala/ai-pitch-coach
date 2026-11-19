@@ -67,6 +67,9 @@ async def set_passage(body: dict):
 
 @app.get("/")
 def index(): return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store, max-age=0"})
+@app.get("/api/ui_version")
+def ui_version(): return {"v": (STATIC / "index.html").stat().st_mtime_ns}
+
 @app.get("/api/cases")
 def api_cases():
     return [{"id": k, "name": v["name"], "transport": v["transport"], "local_only": v["local_only"], "options": v["options"], "caps": v["caps"], **status(k)} for k, v in CASES.items()]
@@ -222,7 +225,37 @@ async def ws_voice(ws: WebSocket):
             await apply_passage(eng, passage)
         else:
             for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
-        rt = make_runtime(eng, lambda ev: out.put_nowait(("j", {**ev.to_dict(), "session_id": sid})), lambda pcm, m: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())))
+        serverplay = q.get("serverplay") == "1"                    # play the AI voice on this Mac directly (afplay) -> independent of the browser's audio output
+        SP = {"buf": [], "proc": None}
+        def sp_kill():
+            p_ = SP["proc"]
+            if p_ is not None and p_.poll() is None: p_.terminate()
+            SP["proc"] = None
+        def sp_play():
+            import wave, tempfile, subprocess, threading, os
+            if not SP["buf"]: return
+            pcm = np.concatenate(SP["buf"]); SP["buf"] = []
+            fd, path = tempfile.mkstemp(suffix=".wav"); os.close(fd)
+            with wave.open(path, "wb") as w_: w_.setnchannels(1); w_.setsampwidth(2); w_.setframerate(16000); w_.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+            sp_kill(); pr = subprocess.Popen(["afplay", path]); SP["proc"] = pr; loop_ = asyncio.get_running_loop()
+            def waiter():
+                pr.wait()
+                try: os.unlink(path)
+                except Exception: pass
+                if SP["proc"] is pr: loop_.call_soon_threadsafe(out.put_nowait, ("j", {"type": "AGENT_SPEAKING", "session_id": sid, "seq": 0, "data": {"state": "server_played"}}))
+            threading.Thread(target=waiter, daemon=True).start()
+        def on_ev(ev):
+            d_ = ev.to_dict()
+            if serverplay:
+                st_ = (d_.get("data") or {}).get("state")
+                if d_["type"] == "AGENT_THINKING": sp_kill(); SP["buf"] = []
+                elif d_["type"] == "AGENT_SPEAKING" and st_ == "synth_done": sp_play()
+                elif d_["type"] == "AGENT_SPEAKING" and st_ == "interrupted": sp_kill()
+            out.put_nowait(("j", {**d_, "session_id": sid}))
+        def on_aud(pcm, m_):
+            if serverplay: SP["buf"].append(np.array(pcm, copy=True))
+            else: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes()))
+        rt = make_runtime(eng, on_ev, on_aud)
         rt.sid = sid
         try:                                                       # Whisper vocabulary hint: the passage's own terms (or the default RFP terms when no passage)
             if hasattr(rt.stt, "prompt"):
@@ -280,6 +313,8 @@ async def ws_voice(ws: WebSocket):
                 rep = {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "partial_save": True,
                        "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}
                 save_run(sid, opts, rep, len(passage))
+        except Exception: pass
+        try: sp_kill()
         except Exception: pass
         if rt: await rt.close()
         if STATE["active"] is me: STATE["active"] = None
