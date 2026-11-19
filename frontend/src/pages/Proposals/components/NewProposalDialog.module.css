@@ -141,6 +141,23 @@
   gap: var(--space-2-5);
 }
 
+/* 수정 창 왼쪽 아래 — 이 제안 삭제 */
+.delete {
+  margin-right: auto;
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-required);
+  cursor: pointer;
+}
+
+.delete:focus-visible {
+  outline: var(--focus-width) solid var(--color-required);
+  outline-offset: var(--focus-width);
+}
+
 .cancel,
 .submit {
   padding: var(--space-3) var(--space-4-5);
@@ -192,6 +209,12 @@
 
   .footer {
     flex-wrap: wrap;
+  }
+
+  .delete {
+    flex-basis: 100%;
+    margin-right: 0;
+    text-align: left;
   }
 
   .cancel,

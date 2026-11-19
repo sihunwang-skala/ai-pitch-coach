@@ -1,0 +1,85 @@
+/* 제안 삭제 확인 창 (피그마 v4) */
+.dialog {
+  width: min(var(--size-dialog-sm), calc(100% - var(--space-7)));
+  padding: var(--space-6) var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.text {
+  margin-top: var(--space-4);
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+.error {
+  margin-top: var(--space-3);
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  margin-top: var(--space-4-5);
+}
+
+.cancel,
+.delete {
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-icon);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.cancel {
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.delete {
+  border: var(--border-width) solid var(--color-required);
+  background: var(--color-required);
+  color: var(--color-on-primary);
+}
+
+.delete:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.close:focus-visible,
+.cancel:focus-visible,
+.delete:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}

@@ -1,5 +1,10 @@
 // 메인 목록 화면 개발용 가짜 데이터 — 백엔드 GET /api/proposals 응답과 같은 모양
-import type { ProposalCreateRequest, ProposalCreateResponse, ProposalSummary } from '@/types/api';
+import type {
+  ProposalCreateRequest,
+  ProposalCreateResponse,
+  ProposalDetailResponse,
+  ProposalSummary,
+} from '@/types/api';
 
 export const MOCK_PROPOSALS: ProposalSummary[] = [
   {
@@ -63,5 +68,64 @@ export function mockCreateProposal(body: ProposalCreateRequest): Promise<Proposa
     supplementCount: null,
     lastWorkedAt: new Date().toISOString(),
   });
+  MOCK_EXTRAS.set(id, {
+    proposalDueDate: body.proposalDueDate,
+    presentationMinutes: body.presentationMinutes,
+    qaMinutes: body.qaMinutes,
+  });
   return Promise.resolve({ id });
+}
+
+// 목록(ProposalSummary)에는 없고 상세에만 있는 칸. 없는 제안은 아래 기본값으로 봄
+type MockExtra = Pick<
+  ProposalCreateRequest,
+  'proposalDueDate' | 'presentationMinutes' | 'qaMinutes'
+>;
+const MOCK_EXTRAS = new Map<number, MockExtra>();
+const DEFAULT_EXTRA: MockExtra = { proposalDueDate: null, presentationMinutes: 20, qaMinutes: 10 };
+
+// 제안 상세 흉내 — 없는 번호면 실패
+export function mockGetProposal(id: number): Promise<ProposalDetailResponse> {
+  const summary = MOCK_PROPOSALS.find((item) => item.id === id);
+  if (summary === undefined) return Promise.reject(new Error('제안을 찾을 수 없어요'));
+  return Promise.resolve({
+    id,
+    title: summary.title,
+    clientName: summary.clientName,
+    presentationDate: summary.presentationDate,
+    ...(MOCK_EXTRAS.get(id) ?? DEFAULT_EXTRA),
+    currentStep: summary.currentStep,
+    status: summary.status,
+    engineProjectId: null,
+    latestAttemptId: null,
+    createdAt: summary.lastWorkedAt,
+    updatedAt: summary.lastWorkedAt,
+  });
+}
+
+// 제안 고치기 흉내 — 목록의 그 제안을 바꿈 (새로고침하면 되돌아감)
+export function mockUpdateProposal(id: number, body: ProposalCreateRequest): Promise<void> {
+  const index = MOCK_PROPOSALS.findIndex((item) => item.id === id);
+  if (index === -1) return Promise.reject(new Error('제안을 찾을 수 없어요'));
+  MOCK_PROPOSALS[index] = {
+    ...MOCK_PROPOSALS[index],
+    title: body.title,
+    clientName: body.clientName,
+    presentationDate: body.presentationDate,
+    lastWorkedAt: new Date().toISOString(),
+  };
+  MOCK_EXTRAS.set(id, {
+    proposalDueDate: body.proposalDueDate,
+    presentationMinutes: body.presentationMinutes,
+    qaMinutes: body.qaMinutes,
+  });
+  return Promise.resolve();
+}
+
+// 제안 삭제 흉내 — 목록에서 뺌 (새로고침하면 되돌아감)
+export function mockDeleteProposal(id: number): Promise<void> {
+  const index = MOCK_PROPOSALS.findIndex((item) => item.id === id);
+  if (index !== -1) MOCK_PROPOSALS.splice(index, 1);
+  MOCK_EXTRAS.delete(id);
+  return Promise.resolve();
 }

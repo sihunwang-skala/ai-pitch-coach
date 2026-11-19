@@ -1,6 +1,7 @@
 // layouts/ProposalSwitch.tsx — 제목 위 제안 이름 칩. 누르면 다른 제안으로 넘어가는 목록이 열림 (피그마 v4 '제안 바꾸기')
 import { useState } from 'react';
 import { Menu, MenuItem } from '@/components';
+import { EditProposalDialog } from '@/pages/Proposals/components/EditProposalDialog';
 import { NewProposalDialog } from '@/pages/Proposals/components/NewProposalDialog';
 import { paths } from '@/paths';
 import { useProposalsQuery } from '@/queries/proposals';
@@ -33,6 +34,7 @@ function describe(proposal: ProposalSummary): string {
 export function ProposalSwitch({ proposalId }: ProposalSwitchProps) {
   const { data } = useProposalsQuery();
   const [isCreating, setIsCreating] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   const proposals = sortForSwitch(data ?? []);
   const current = proposals.find((item) => item.id === proposalId);
@@ -66,12 +68,14 @@ export function ProposalSwitch({ proposalId }: ProposalSwitchProps) {
         <MenuItem tone="primary" onClick={() => setIsCreating(true)}>
           + 새 제안 만들기
         </MenuItem>
-        {/* TODO: 제안 정보 수정 창이 생기면 연결 (피그마 '제안 정보 수정 창') */}
-        <MenuItem disabled>이 제안 정보 수정</MenuItem>
+        <MenuItem onClick={() => setIsEditing(true)}>이 제안 정보 수정</MenuItem>
         <MenuItem to={paths.proposals()}>내 제안 전체 보기</MenuItem>
       </Menu>
 
       {isCreating && <NewProposalDialog onClose={() => setIsCreating(false)} />}
+      {isEditing && (
+        <EditProposalDialog proposalId={proposalId} onClose={() => setIsEditing(false)} />
+      )}
     </>
   );
 }
