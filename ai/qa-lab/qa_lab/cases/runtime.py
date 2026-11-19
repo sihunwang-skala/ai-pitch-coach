@@ -191,6 +191,7 @@ class VoiceRuntime:
         gen = self.e.plan_and_stream(partial, a, forced_action=act)
         act, q = await self._speak_stream(gen, "interjection")
         self.responses.append({"interjection": True, "question": q.strip(), "marks": dict(self._cur()), "kind": d.kind})
+        self.emit(EventType.QUESTION_STARTED, text=q.strip(), interjection=True, kind=d.kind)
 
     # ------------- controls -------------
     async def speak_text(self, text: str, action: Action = Action.SWITCH):

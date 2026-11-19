@@ -27,10 +27,10 @@ def validate(case: str, opts: dict) -> list[str]:
 
 @app.post("/api/passage")
 async def set_passage(body: dict):
-    STATE["passage"] = str(body.get("text", ""))[:6000]; return {"ok": True, "chars": len(STATE["passage"])}
+    STATE["passage"] = str(body.get("text", ""))[:30000]; return {"ok": True, "chars": len(STATE["passage"])}
 
 @app.get("/")
-def index(): return FileResponse(STATIC / "index.html")
+def index(): return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store, max-age=0"})
 @app.get("/api/cases")
 def api_cases():
     return [{"id": k, "name": v["name"], "transport": v["transport"], "local_only": v["local_only"], "options": v["options"], "caps": v["caps"], **status(k)} for k, v in CASES.items()]
@@ -179,7 +179,7 @@ async def ws_voice(ws: WebSocket):
     me = asyncio.current_task(); STATE["active"] = me
     try:
         make_engine, make_runtime, info = await asyncio.to_thread(get_build, case, opts)
-        eng = make_engine()
+        eng = make_engine(); eng.keep_going = True
         passage = (STATE.get("passage") or "").strip() if q.get("passage") == "1" else ""
         if passage:
             from ..core.passage import apply_passage

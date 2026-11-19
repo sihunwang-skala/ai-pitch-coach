@@ -86,6 +86,7 @@ class QAEngine:
         """Decide action, then yield (action, token) pairs. Question strategy changes which path is used."""
         elapsed = (time.monotonic() - self.t0) / 1800
         act = forced_action or decide_action(a, self.followups, self.queue.peek() is not None, elapsed_ratio=elapsed)
+        if act == Action.END and getattr(self, "keep_going", False): act = Action.DEEPEN     # live experiment: only the user ends the session (never run out of questions)
         if act == Action.END and self.strategy == "direct" and elapsed < 1.0: act = Action.DEEPEN      # Q1: never consults the bank; always generates
         if act == Action.SWITCH and self.strategy == "direct": act = Action.DEEPEN
         if act == Action.END: yield act, ""; return
@@ -103,15 +104,38 @@ class QAEngine:
         ev = self.cur.evidence if self.cur else ""
         if a.contradictions and self.cur and self.cur.req_id:
             ev = ev or self.cov.reqs[self.cur.req_id].text
+        if seed is None and act in (Action.DEEPEN, Action.VERIFY, Action.CLARIFY) and len(self.asked_texts) >= 2:
+            nxt = self.queue.peek()                                        # a not-yet-asked prepared question as an angle hint -> keeps follow-ups from circling one topic
+            if nxt and not is_repeat(nxt.text, self.asked_texts): seed = nxt.text
         prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed)
         buf = ""
-        async for tok in self.fast.stream(GEN_SYS, prompt, 100):
-            buf += tok; yield act, tok
+        for attempt in range(2):                      # attempt 2 only if the first one starts like an already-asked question (small models loop)
+            buf = ""; held: list[str] = []; ok = False; abort = False
+            pr = prompt if attempt == 0 else prompt + "※ 방금 만든 질문은 이미 한 질문과 시작이 같았다. 완전히 다른 첫 단어와 문장 틀로, 위 '관점'에 맞춰 다시 질문하라.\n"
+            agen = self.fast.stream(GEN_SYS, pr, 100)
+            async for tok in agen:
+                buf += tok
+                if not ok:
+                    held.append(tok)
+                    if len(buf.strip()) >= 14:
+                        if attempt == 0 and self._same_start(buf): abort = True; break
+                        ok = True
+                        for t in held: yield act, t
+                        held = []
+                else: yield act, tok
+            if abort:
+                await agen.aclose(); continue
+            for t in held: yield act, t
+            break
         self.last_repeat = is_repeat(buf, self.asked_texts)   # flagged for metrics; we don't block streaming on it
         self.answers.append(answer); self.followups += 1 if act != Action.SWITCH else 0
         nq = Question(buf.strip(), act, self.cur.req_id if self.cur else None, 1.0, "answer", ev, status="asked")
         self.queue.items.append(nq); self.asked_texts.append(nq.text); self.cur = nq; self.spoken_full = nq.text; self.heard_chars = len(nq.text)
         self._record(answer, a, act, nq.text)
+
+    def _same_start(self, buf: str) -> bool:
+        h = buf.strip()[:12]
+        return any(a.strip()[:12] == h for a in self.asked_texts[-6:])
 
     def _record(self, answer, a, act, qtext):
         self.turns.append({"answer": answer, "assessment": a.__dict__, "action": act.value, "next_question": qtext, "t": round(time.monotonic() - self.t0, 2)})
