@@ -1,5 +1,6 @@
 // pages/DeviceCheck/useDeviceCheck.ts — 카메라·마이크를 켜서 쓸 수 있는지 확인하는 훅
 import { useCallback, useEffect, useState } from 'react';
+import { REHEARSAL_MEDIA_CONSTRAINTS } from '@/lib/media';
 
 // checking: 권한을 묻는 중 / ready: 둘 다 켜짐 / denied: 권한이 막힘 / unavailable: 장치가 없거나 다른 문제
 export type DeviceStatus = 'checking' | 'ready' | 'denied' | 'unavailable';
@@ -14,12 +15,13 @@ interface DeviceCheck {
 }
 
 const LEVEL_GAIN = 4; // 말소리가 막대의 절반쯤 차도록 키우는 배수
+const LEVEL_INTERVAL_MS = 100; // 소리 막대를 바꾸는 간격 — 매 프레임 바꾸면 화면 전체가 초당 60번 다시 그려짐
 
 export function useDeviceCheck(): DeviceCheck {
   const [status, setStatus] = useState<DeviceStatus>('checking');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [micLevel, setMicLevel] = useState(0);
-  const [attempt, setAttempt] = useState(0); // 값이 바뀌면 아래 effect가 다시 돎
+  const [retryCount, setRetryCount] = useState(0); // 값이 바뀌면 아래 effect가 다시 돎
 
   // 1) 카메라·마이크 켜기. 화면을 떠나거나 다시 확인할 때는 반드시 끔
   useEffect(() => {
@@ -28,7 +30,8 @@ export function useDeviceCheck(): DeviceCheck {
 
     async function open() {
       try {
-        const media = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        // 실제 녹화와 같은 설정으로 켜야 소리 막대가 녹화될 소리와 같음
+        const media = await navigator.mediaDevices.getUserMedia(REHEARSAL_MEDIA_CONSTRAINTS);
         if (cancelled) {
           media.getTracks().forEach((track) => track.stop());
           return;
@@ -50,16 +53,15 @@ export function useDeviceCheck(): DeviceCheck {
       cancelled = true;
       opened?.getTracks().forEach((track) => track.stop());
     };
-  }, [attempt]);
+  }, [retryCount]);
 
-  // 2) 마이크 소리 크기 재기 (화면이 그려질 때마다 한 번씩)
+  // 2) 마이크 소리 크기 재기 (0.1초에 한 번)
   useEffect(() => {
     if (stream === null) return;
     const audio = new AudioContext();
     const analyser = audio.createAnalyser();
     audio.createMediaStreamSource(stream).connect(analyser);
     const samples = new Uint8Array(analyser.fftSize);
-    let frame = 0;
 
     function measure() {
       analyser.getByteTimeDomainData(samples);
@@ -67,19 +69,25 @@ export function useDeviceCheck(): DeviceCheck {
       let sum = 0;
       for (const sample of samples) sum += Math.abs(sample - 128);
       setMicLevel(Math.min(1, (sum / samples.length / 128) * LEVEL_GAIN));
-      frame = requestAnimationFrame(measure);
     }
-    frame = requestAnimationFrame(measure);
+    const timer = setInterval(measure, LEVEL_INTERVAL_MS);
+
+    // Safari는 사용자가 누르기 전에 만든 AudioContext를 멈춰 둠(소리 막대가 0) → 화면을 처음 누를 때 깨움
+    function resume() {
+      if (audio.state === 'suspended') void audio.resume();
+    }
+    document.addEventListener('pointerdown', resume);
 
     return () => {
-      cancelAnimationFrame(frame);
-      audio.close();
+      clearInterval(timer);
+      document.removeEventListener('pointerdown', resume);
+      void audio.close();
     };
   }, [stream]);
 
   const retry = useCallback(() => {
     setStatus('checking');
-    setAttempt((value) => value + 1);
+    setRetryCount((value) => value + 1);
   }, []);
 
   // TODO: 장치가 여러 개일 때 고르는 칸 (enumerateDevices)
