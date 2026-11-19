@@ -1,0 +1,65 @@
+/* 실시간 발표 ↔ 영상 올리기 고르는 줄 (배경 그라데이션 위에 놓임) */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-icon);
+  background: var(--color-on-primary-overlay);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3-5);
+  border: none;
+  border-radius: var(--radius-item);
+  background: transparent;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  background: var(--color-accent);
+}
+
+/* 실시간 발표 앞의 점 — 고르지 않았을 때는 빨간색 */
+.live::before {
+  content: '';
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+}
+
+.live[aria-selected='true']::before {
+  background: var(--color-on-primary);
+}
+
+.tab:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+.meta {
+  padding: var(--space-2) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  font-size: var(--font-base);
+  color: var(--color-on-primary-sub);
+}
+
+.meta strong {
+  margin-left: var(--space-1);
+  color: var(--color-on-primary);
+}

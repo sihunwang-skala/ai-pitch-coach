@@ -1,0 +1,93 @@
+/* 실시간 지표 카드 */
+.card {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  width: var(--size-live-metrics);
+  padding: var(--space-4-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+}
+
+.metricHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.value {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.value strong {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.unit,
+.note {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.bar {
+  height: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.fillWarn {
+  background: var(--color-warning);
+}
+
+@media (max-width: 1100px) {
+  .card {
+    width: 100%;
+  }
+}

@@ -1,0 +1,115 @@
+/* 발표 리허설 · 영상 올리기 (피그마 v4) */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+  max-width: var(--size-rehearsal-narrow);
+  margin: 0 auto;
+}
+
+/* 끌어다 놓는 칸 — 배경이 비치는 유리 카드 */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-5);
+  border: var(--focus-width) solid var(--color-on-primary-sub);
+  border-radius: var(--radius-card);
+  background: var(--color-on-primary-overlay);
+  backdrop-filter: blur(12px);
+  text-align: center;
+}
+
+.dragging {
+  border-color: var(--color-on-primary);
+  background: var(--color-primary-border);
+}
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-drop-icon);
+  height: var(--size-drop-icon);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-2xl);
+  color: var(--color-primary);
+}
+
+.dropTitle {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.dropText {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.historyHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.historyTitle {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  padding: var(--space-3-5) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.item:last-child {
+  border-bottom: none;
+}
+
+.no {
+  flex-shrink: 0;
+  font-size: var(--font-lead);
+}
+
+.when {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+/* 휴대폰 — 한 줄에 다 안 들어가서 줄을 나눔 */
+@media (max-width: 720px) {
+  .item {
+    flex-wrap: wrap;
+  }
+
+  .when {
+    flex-basis: 100%;
+    order: 1;
+  }
+}

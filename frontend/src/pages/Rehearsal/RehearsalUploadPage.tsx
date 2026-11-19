@@ -1,0 +1,189 @@
+// pages/Rehearsal/RehearsalUploadPage.tsx — 발표 리허설 · 영상 올리기 (찍어 둔 영상을 올려 분석, 피그마 v4 '영상 올리기')
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { MAX_VIDEO_BYTES } from '@/api/videos';
+import { PageHero } from '@/components';
+import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import { createEmptyTimeline } from '@/lib/media';
+import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import { paths } from '@/paths';
+import { useSubmitRehearsalMutation } from '@/queries/attempts';
+import { useCompareQuery } from '@/queries/compare';
+import { formatMonthDay, formatTime } from '@/utils/date';
+import { parseId } from '@/utils/params';
+import { AnalysisDialog } from './components/AnalysisDialog';
+import { ModeBar } from './components/ModeBar';
+import { getNextAttemptNo } from './nextAttemptNo';
+import shared from './shared.module.css';
+import styles from './RehearsalUploadPage.module.css';
+
+const ALLOWED_TYPES = ['video/mp4', 'video/quicktime']; // mp4 · mov
+const MAX_VIDEO_GB = MAX_VIDEO_BYTES / 1024 ** 3;
+
+// 올릴 수 있는 파일인지 확인. 문제가 있으면 안내 문구, 없으면 null
+function validateVideo(file: File): string | null {
+  if (file.size === 0) return '빈 파일은 올릴 수 없어요.';
+  if (!ALLOWED_TYPES.includes(file.type)) return 'mp4 · mov 파일만 올릴 수 있어요.';
+  if (file.size > MAX_VIDEO_BYTES) return `${MAX_VIDEO_GB}GB보다 큰 파일은 올릴 수 없어요.`;
+  return null;
+}
+
+export function RehearsalUploadPage() {
+  const params = useParams();
+  const proposalId = parseId(params.proposalId);
+  if (proposalId === null) return <NotFoundPage />;
+  return <Upload proposalId={proposalId} />;
+}
+
+function Upload({ proposalId }: { proposalId: number }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const [isDragging, setIsDragging] = useState(false); // 파일을 칸 위로 끌고 온 동안 true
+  const [fileError, setFileError] = useState<string | null>(null);
+  const submit = useSubmitRehearsalMutation(proposalId);
+  const { data: compare } = useCompareQuery(proposalId);
+  const [analyzingAttemptId, setAnalyzingAttemptId] = useState<number | null>(null); // 값이 있으면 분석 중 창을 띄움
+
+  const attempts = compare?.attempts ?? [];
+  const history = [...attempts].sort((a, b) => b.attemptNo - a.attemptNo); // 최근 회차가 위로
+
+  function handleFile(file: File) {
+    const problem = validateVideo(file);
+    setFileError(problem);
+    if (problem !== null) return;
+    // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
+    submit.mutate(
+      { source: 'UPLOAD', video: file, fileName: file.name, timeline: createEmptyTimeline() },
+      { onSuccess: (attempt) => setAnalyzingAttemptId(attempt.attemptId) },
+    );
+  }
+
+  // '파일 고르기'로 골랐을 때
+  function handleChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = ''; // 같은 파일을 다시 골라도 반응하도록 비움
+    if (file !== undefined) handleFile(file);
+  }
+
+  // 칸에 끌어다 놓았을 때
+  function handleDrop(event: DragEvent<HTMLFormElement>) {
+    event.preventDefault(); // 안 막으면 브라우저가 영상을 새 탭으로 열어 버림
+    setIsDragging(false);
+    const file = event.dataTransfer.files[0];
+    if (file !== undefined) handleFile(file);
+  }
+
+  return (
+    <PageHero
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      title="발표 리허설"
+      subtitle="실시간으로 발표하거나, 찍어 둔 영상을 올려 주세요."
+    >
+      <div className={styles.page}>
+        <ModeBar
+          proposalId={proposalId}
+          mode="upload"
+          attemptLabel="다음 회차"
+          attemptNo={compare === undefined ? null : getNextAttemptNo(attempts)}
+        />
+
+        <form
+          className={`${styles.dropzone} ${isDragging ? styles.dragging : ''}`}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+        >
+          <span className={styles.icon} aria-hidden="true">
+            ↑
+          </span>
+          <h2 className={styles.dropTitle}>
+            {submit.isPending ? '영상을 올리고 있어요' : '발표 영상을 여기에 끌어다 놓으세요'}
+          </h2>
+          <p className={styles.dropText}>
+            mp4 · mov 파일을 올릴 수 있어요 (최대 {MAX_VIDEO_GB}GB). 올릴 때마다 회차가 하나 늘어요.
+          </p>
+
+          {fileError !== null && (
+            <p className={shared.error} role="alert">
+              {fileError}
+            </p>
+          )}
+          {submit.isError && (
+            <p className={shared.error} role="alert">
+              {submit.error.message}
+            </p>
+          )}
+
+          <div className={shared.actions}>
+            <button
+              type="button"
+              className={shared.primary}
+              disabled={submit.isPending}
+              onClick={() => inputRef.current?.click()}
+            >
+              파일 고르기
+            </button>
+            <button
+              type="button"
+              className={shared.outline}
+              disabled={submit.isPending}
+              onClick={() => navigate(paths.rehearsal(proposalId))}
+            >
+              실시간으로 발표하기
+            </button>
+          </div>
+
+          <input
+            ref={inputRef}
+            type="file"
+            accept={ALLOWED_TYPES.join(',')}
+            hidden
+            onChange={handleChange}
+          />
+        </form>
+
+        <section className={styles.history}>
+          <header className={styles.historyHead}>
+            <h2 className={styles.historyTitle}>지난 리허설</h2>
+            <span className={shared.text}>{history.length}회</span>
+          </header>
+
+          {history.length === 0 ? (
+            <p className={shared.text}>아직 리허설이 없어요. 첫 영상을 올려 보세요.</p>
+          ) : (
+            <ul className={styles.list}>
+              {history.map((attempt) => (
+                <li key={attempt.attemptId} className={styles.item}>
+                  <strong className={styles.no}>{attempt.attemptNo}회차</strong>
+                  {/* TODO: 발표 길이·올린 방식(영상 올림/실시간)·키워드 수는 응답에 없어서 뺌 (승민 님과 확인) */}
+                  <span className={styles.when}>
+                    {formatMonthDay(attempt.date)} {formatTime(attempt.date)} · 점수 {attempt.score}
+                  </span>
+                  <span className={`${shared.chip} ${shared.good}`}>분석 완료</span>
+                  <button
+                    type="button"
+                    className={`${shared.outline} ${shared.small}`}
+                    onClick={() => navigate(paths.report(proposalId, attempt.attemptId))}
+                  >
+                    리포트 보기
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {analyzingAttemptId !== null && (
+        <AnalysisDialog
+          proposalId={proposalId}
+          attemptId={analyzingAttemptId}
+          onClose={() => setAnalyzingAttemptId(null)}
+        />
+      )}
+    </PageHero>
+  );
+}
