@@ -8,11 +8,10 @@ interface EditProposalDialogProps {
 }
 
 export function EditProposalDialog({ proposalId, onClose }: EditProposalDialogProps) {
-  const { data } = useProposalQuery(proposalId);
-
-  // TODO: 받아 오는 중·실패했을 때 안내 (지금은 받아 올 때까지 창이 열리지 않음)
-  if (data === undefined) return null;
-
+  const { data, isPending, isError } = useProposalQuery(proposalId);
+  if (isPending) return null;
+  if (isError)
+    return <p role="alert">제안 정보를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.</p>;
   // 창이 열려 있는 동안 상세를 다시 받아도 입력하던 값은 그대로 둠 (처음 값으로만 채움)
   return <NewProposalDialog editing={data} onClose={onClose} />;
 }

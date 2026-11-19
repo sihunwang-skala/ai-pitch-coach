@@ -41,11 +41,16 @@ export function getProposal(proposalId: number): Promise<ProposalDetailResponse>
 // 제안 고치기 - PATCH /api/proposals/{id} (응답 본문 없음)
 export function updateProposal(proposalId: number, body: ProposalUpdateRequest): Promise<void> {
   if (USE_MOCK) return mockUpdateProposal(proposalId, body);
-  return api<void>(`/api/proposals/${proposalId}`, { method: 'PATCH', body: JSON.stringify(body) });
+  return api<void>(`/api/proposals/${proposalId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
 }
 
 // 제안 삭제 - DELETE /api/proposals/{id} (응답 본문 없음)
 export function deleteProposal(proposalId: number): Promise<void> {
   if (USE_MOCK) return mockDeleteProposal(proposalId);
-  return api<void>(`/api/proposals/${proposalId}`, { method: 'DELETE' });
+  return api<void>(`/api/proposals/${proposalId}`, {
+    method: 'DELETE',
+  });
 }

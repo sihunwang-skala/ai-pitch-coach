@@ -43,8 +43,8 @@ function toForm(detail: ProposalDetailResponse): FormState {
     clientName: detail.clientName ?? '',
     presentationDate: detail.presentationDate ?? '',
     proposalDueDate: detail.proposalDueDate ?? '',
-    presentationMinutes: detail.presentationMinutes ?? INITIAL_FORM.presentationMinutes,
     qaMinutes: detail.qaMinutes ?? INITIAL_FORM.qaMinutes,
+    presentationMinutes: detail.presentationMinutes ?? INITIAL_FORM.presentationMinutes,
   };
 }
 
@@ -103,7 +103,6 @@ export function NewProposalDialog({ onClose, editing }: NewProposalDialogProps) 
     event.preventDefault();
     if (!canSubmit) return;
     if (isEditing) {
-      // 고치면 창만 닫음
       updateMutation.mutate(toRequest(form), { onSuccess: onClose });
       return;
     }

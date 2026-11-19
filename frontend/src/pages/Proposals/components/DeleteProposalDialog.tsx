@@ -21,10 +21,7 @@ export function DeleteProposalDialog({ proposalId, title, onClose }: DeletePropo
   }, []);
 
   function handleDelete() {
-    // 지운 제안의 화면에 남지 않도록 내 제안 목록으로 이동
-    mutate(proposalId, {
-      onSuccess: () => navigate(paths.proposals()),
-    });
+    mutate(proposalId, { onSuccess: () => navigate(paths.proposals()) });
   }
 
   return (
