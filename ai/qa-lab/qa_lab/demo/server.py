@@ -93,6 +93,12 @@ def real_delete(body: dict):
     return {"ok": True, "deleted": [aid, qid]}
 @app.get("/real_audio/{name}")
 def real_audio(name: str): return FileResponse(pathlib.Path(__file__).resolve().parents[2] / "data/real_qa" / pathlib.Path(name).name, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+@app.get("/api/ranking")
+def api_ranking():
+    """Composite ranking of tournament combinations (recomputed from the saved tournament results each time)."""
+    from ..benchmark import rank
+    rows, unr = rank.collect(True)
+    return {"rows": rows, "unranked": unr, "weights": rank.WEIGHTS, "labels": rank.LABEL}
 @app.get("/api/results")
 def api_results():
     """All measurement results for the UI: synthetic matrix (+Case A, LLM runs), real-speech results (local only), mini suite T1-T7 with wall times."""
@@ -133,7 +139,7 @@ async def ws_voice(ws: WebSocket):
         STATE["active"] = asyncio.current_task()
         try:
             from ..cases.case_c_live import run as run_c
-            await run_c(ws, f"c{int(time.time())}")
+            await run_c(ws, f"c{int(time.time())}", manual=(q.get("turn", "manual") == "manual"))
         except (WebSocketDisconnect, asyncio.CancelledError, RuntimeError): pass
         except Exception as ex:
             try: await ws.send_json({"type": "ERROR", "errors": [repr(ex)[:300]]})
@@ -141,7 +147,10 @@ async def ws_voice(ws: WebSocket):
         finally:
             if STATE["active"] is asyncio.current_task(): STATE["active"] = None
         return
-    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid"); opts.setdefault("confirm_ms", "1500")
+    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid")
+    manual = q.get("turn", "manual") == "manual"                        # real use: the user ends each answer with the "answer done" button
+    opts["turn_mode"] = "manual" if manual else "auto"
+    if not manual: opts.setdefault("confirm_ms", "1500")                 # auto mode: prepare early, speak only after 1.5 s of silence
     errs = validate(case, opts)
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
     if STATE["active"]: STATE["active"].cancel()               # case switch: tear down the previous session
@@ -181,7 +190,10 @@ async def ws_voice(ws: WebSocket):
                     if not nq: res.update(ok=False, error="no more questions")
                     else: eng._asked(nq); await rt.speak_text(nq.text)
                 elif cmd == Cmd.FINISH_ANSWER.value:
-                    if not await rt.force_end(): res.update(ok=False, error="user is not speaking")
+                    if getattr(rt, "turn_mode", "auto") == "manual":
+                        ok_, why_ = await rt.finish_answer()
+                        if not ok_: res.update(ok=False, error=why_)
+                    elif not await rt.force_end(): res.update(ok=False, error="user is not speaking")
                 elif cmd == Cmd.END_SESSION.value:
                     out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
                     out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))

@@ -4,6 +4,9 @@ class SayTTS:
     """Local macOS TTS (Yuna). No true streaming: one subprocess per chunk; ~0.8s floor measured."""
     local = True; name = "macos-say:Yuna"
     def __init__(self, voice="Yuna", rate=200): self.voice = voice; self.rate = rate
+    async def stream(self, text: str):
+        a = await self.synth(text)
+        if len(a): yield a
     async def synth(self, text: str) -> np.ndarray:
         text = normalize_ko(text)
         fd, p = tempfile.mkstemp(suffix=".wav"); os.close(fd)

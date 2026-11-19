@@ -19,7 +19,7 @@ _MK: contextvars.ContextVar = contextvars.ContextVar('marks', default=None)   # 
 KIND_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
 
 class VoiceRuntime:
-    def __init__(self, engine: QAEngine, vad, stt, tts, session_id="s", on_event=None, on_audio=None, partial_every=2.0, partial_window=14.0, enable_interjection=True, preempt=True, vad_late=None):
+    def __init__(self, engine: QAEngine, vad, stt, tts, session_id="s", on_event=None, on_audio=None, partial_every=2.0, partial_window=14.0, enable_interjection=True, preempt=True, vad_late=None, turn_mode="auto"):
         self.e = engine; self.vad = vad; self.stt = stt; self.tts = tts; self.sid = session_id
         self.on_event = on_event or (lambda ev: None); self.on_audio = on_audio or (lambda pcm, meta: None)
         self.partial_every = partial_every; self.partial_window = partial_window; self.enable_interjection = enable_interjection; self.preempt = preempt
@@ -29,6 +29,7 @@ class VoiceRuntime:
         self.partial_text = ""; self.played_s = 0.0; self.interjected = False; self.interjections: list[dict] = []
         self.pending = bytearray(); self.last_final_text = ""; self.tail = np.zeros(0, np.float32); self.responses: list[dict] = []
         self.spec: asyncio.Task | None = None; self.spec_key = ""; self.vad_late = vad_late; self.spec_hold: Hold | None = None; self.spec_count = 0; self.spec_cancelled = 0
+        self.turn_mode = turn_mode; self.cut = 0; self.chunk_tasks: list[asyncio.Task] = []     # manual mode: the user ends the turn with a button
 
     def emit(self, t: EventType, **data):
         self.seq += 1; ev = Event(t, self.sid, self.seq, time.time(), data); self.on_event(ev); return ev
@@ -50,13 +51,15 @@ class VoiceRuntime:
         else:
             self.tail = np.concatenate([self.tail, frame])[-int(0.3 * SR):]      # pre-roll so first phoneme isn't clipped
         if r == "start" and not self.in_speech:
-            self.in_speech = True; self.speech_t0 = time.monotonic(); self.buf = [self.tail, frame]; self.last_partial_n = 0
+            self.in_speech = True; self.speech_t0 = time.monotonic(); self.buf = [self.tail, frame]; self.last_partial_n = 0; self.cut = 0; self.chunk_tasks = []
             self.partial_text = ""; self.interjected = False; self.spec_key = ""
             if self.agent_speaking: await self._barge_in()
             self.emit(EventType.USER_SPEAKING)
         elif r == "start" and self.in_speech and self.spec_hold is not None:
             self._cancel_spec()                                                  # speech resumed before the turn was confirmed
-        if self.vad_late is not None:                                            # speculative mode: early end -> prepare, late end -> confirm
+        if self.turn_mode == "manual":                                           # silence never ends a turn; pauses only trigger background transcription
+            if self.in_speech and r == "end": self._commit_chunk()
+        elif self.vad_late is not None:                                          # speculative mode: early end -> prepare, late end -> confirm
             if self.in_speech and r == "end": self._start_spec()
             if self.in_speech and rl == "end": self._confirm()
         elif self.in_speech and r == "end":
@@ -68,6 +71,21 @@ class VoiceRuntime:
             if n - self.last_partial_n >= self.partial_every * SR and (self.partial_task is None or self.partial_task.done()):
                 self.last_partial_n = n
                 self.partial_task = asyncio.create_task(self._partial(np.concatenate(self.buf)[-int(self.partial_window * SR):], time.monotonic() - self.speech_t0))
+
+    def _commit_chunk(self):
+        """Manual mode, natural pause: transcribe the audio since the last cut in the background so the final press only needs the tail."""
+        total = np.concatenate(self.buf); seg = total[self.cut:]; self.cut = len(total)
+        if len(seg) >= int(0.3 * SR): self.chunk_tasks.append(asyncio.create_task(asyncio.to_thread(self.stt.transcribe, seg)))
+
+    async def finish_answer(self):
+        """Manual mode: the user pressed 'answer done'. Returns (ok, reason). Latency clock for this turn starts at the press."""
+        if not self.in_speech: return False, "아직 말씀하신 내용이 없습니다"
+        if self.agent_speaking: return False, "AI가 말하는 중입니다"
+        press = time.monotonic(); self.in_speech = False
+        total = np.concatenate(self.buf); tail = total[self.cut:]; self.buf = []; self.cut = 0
+        tasks, self.chunk_tasks = self.chunk_tasks, []
+        self.marks = {"VAD_END_DETECTED": press, "BUTTON_PRESSED": press}
+        self.agent_task = asyncio.create_task(self._respond(None, marks0=dict(self.marks), pre=(tasks, tail))); return True, ""
 
     def _start_spec(self):
         if self.spec_hold is not None: self._cancel_spec()
@@ -141,11 +159,16 @@ class VoiceRuntime:
         finally: self.agent_speaking = False
         return act, q_text
 
-    async def _respond(self, audio: np.ndarray, hold: Hold | None = None, marks0: dict | None = None):
+    async def _respond(self, audio, hold: Hold | None = None, marks0: dict | None = None, pre=None):
         mk = dict(marks0 if marks0 is not None else self.marks); _MK.set(mk); _HOLD.set(hold)
         if hold is not None: hold.marks = mk
         def ev(t, **d): (hold.deferred.append(lambda: self.emit(t, **d)) if hold is not None and not hold.released else self.emit(t, **d))
-        text = await asyncio.to_thread(self.stt.transcribe, audio); self.mark("STT_FINALIZED")
+        if pre is not None:                                                     # manual mode: earlier chunks were transcribed during pauses; only the tail is left
+            tasks, tail = pre; parts = [await t for t in tasks]
+            if tail is not None and len(tail) >= int(0.3 * SR) and float(np.sqrt((tail ** 2).mean())) > 0.005: parts.append(await asyncio.to_thread(self.stt.transcribe, tail))
+            text = " ".join(x for x in parts if x).strip()
+        else: text = await asyncio.to_thread(self.stt.transcribe, audio)
+        self.mark("STT_FINALIZED")
         if not text.strip(): return                                              # silence / hallucination: no turn, no question
         ev(EventType.ANSWER_COMPLETED, text=text)
         if self.e.strategy in ("two_track", "precomputed"):

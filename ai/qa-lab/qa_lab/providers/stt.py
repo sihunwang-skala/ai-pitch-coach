@@ -25,3 +25,17 @@ def clean_transcript(t: str) -> str:
         grams = [" ".join(toks[i:i + 2]) for i in range(len(toks) - 1)]
         if 1 - len(set(grams)) / len(grams) > 0.6: return ""
     return t
+
+
+class OpenAISTT:
+    """Cloud transcription (OpenAI). SYNTHETIC audio only: real recordings must not use this provider."""
+    local = False
+    def __init__(self, model="gpt-transcribe"):
+        from openai import OpenAI
+        self.name = f"openai:{model}"; self.model = model; self.c = OpenAI()
+    def transcribe(self, audio: np.ndarray) -> str:
+        import io, soundfile as sf
+        buf = io.BytesIO(); sf.write(buf, audio.astype(np.float32), 16000, format="WAV", subtype="PCM_16")
+        r = self.c.audio.transcriptions.create(model=self.model, file=("a.wav", buf.getvalue(), "audio/wav"), language="ko")
+        return clean_transcript(r.text.strip())
+    def warm(self): pass

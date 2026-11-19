@@ -274,6 +274,19 @@ async def t12():
         print("T12", pathlib.Path(f).stem, "quality", out[pathlib.Path(f).stem]["mean_quality_1to5"], "usable", out[pathlib.Path(f).stem]["usable_rate"], flush=True)
     save("t12_quality_matrix", {"judge": JUDGE_CHEAP, "runs": out})
 
+# ---------------- T13: manual turn (user presses 'answer done'; in tests assumed pressed exactly at the real speech end) ----------------
+async def t13():
+    from .run import amain
+    from .run_real import run
+    SC = ["s01_normal", "s05_terms", "s06_numbers"]; out = {}
+    man = dict(llm="ollama:qwen2.5:7b", stt="small", strategy="two_track", interjection="off", turn_mode="manual")
+    t0 = time.time(); b = await amain("B", man, SC, None, realtime=True)
+    out["synthetic_manual"] = {"wall_sec": round(time.time() - t0, 1), "e2e": b["summary"]["e2e"], "rows": [(r["id"], r.get("e2e_s"), r.get("stages"), r.get("question")) for r in b["results"]]}
+    t0 = time.time(); await run(REAL, man, str(R / "real_qa_mini_t13_manual.json")); d = json.loads((R / "real_qa_mini_t13_manual.json").read_text())
+    out["real_manual"] = {"wall_sec": round(time.time() - t0, 1), "summary": d["summary"], "rows": [{"id": r["id"], "endpoints": r["endpoints_in_answer"], "e2e": r["e2e_after_clip_end_s"]} for r in d["results"]]}
+    print("T13 synthetic", out["synthetic_manual"]["e2e"], flush=True); print("T13 real", out["real_manual"]["summary"], flush=True)
+    save("t13_manual_turn", out)
+
 def timed(name, fn, *args):
     """Wall-clock seconds for a whole test (model load + all 3 samples), appended to results/mini_timing.json."""
     t0 = time.time(); r = fn(*args)
@@ -283,5 +296,5 @@ def timed(name, fn, *args):
 
 if __name__ == "__main__":
     which = sys.argv[1]
-    table = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5, "t6": t6, "t7": t7, "t8": t8, "t9": t9, "t10": t10, "t11": t11, "t3b": t3b, "t12": t12}
+    table = {"t1": t1, "t2": t2, "t3": t3, "t4": t4, "t5": t5, "t6": t6, "t7": t7, "t8": t8, "t9": t9, "t10": t10, "t11": t11, "t3b": t3b, "t12": t12, "t13": t13}
     timed(which, table[which])

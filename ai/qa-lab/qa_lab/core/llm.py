@@ -21,23 +21,30 @@ def parse_json(txt: str) -> dict:
 
 class OllamaLLM:
     local = True
-    def __init__(self, model="qwen2.5:7b", url=None, keep_alive="30m"):
-        self.model = model; self.name = f"ollama:{model}"
+    def __init__(self, model="qwen2.5:7b", url=None, keep_alive="30m", tag="ollama"):
+        self.model = model; self.name = f"{tag}:{model}"; self.think = "low" if model.startswith("gpt-oss") else False
         self.url = url or os.environ.get("OLLAMA_URL", "http://localhost:11434")
         self.keep_alive = keep_alive
-        self.c = httpx.AsyncClient(timeout=180)
+        self.c = httpx.AsyncClient(timeout=900 if tag == "ollamax" else 180)      # first load of a big model from the external USB drive can take minutes
     def _body(self, system, user, max_tokens, stream, fmt=None):
-        b = {"model": self.model, "stream": stream, "think": False, "keep_alive": self.keep_alive,
+        b = {"model": self.model, "stream": stream, "keep_alive": self.keep_alive,
              "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
              "options": {"temperature": 0.3, "num_predict": max_tokens, "num_ctx": 4096}}
         if fmt: b["format"] = fmt
+        if self.think is not None: b["think"] = self.think
         return b
     async def json(self, system, user, max_tokens=300):
         r = await self.c.post(self.url + "/api/chat", json=self._body(system, user, max_tokens, False, "json"))
+        if r.status_code == 400 and "think" in r.text.lower() and self.think is not None:       # model does not support the think switch
+            self.think = None; r = await self.c.post(self.url + "/api/chat", json=self._body(system, user, max_tokens, False, "json"))
         r.raise_for_status()
         return parse_json(r.json()["message"]["content"])
     async def stream(self, system, user, max_tokens=120):
         async with self.c.stream("POST", self.url + "/api/chat", json=self._body(system, user, max_tokens, True)) as r:
+            if r.status_code == 400 and self.think is not None:
+                await r.aread(); self.think = None
+                async for t in self.stream(system, user, max_tokens): yield t
+                return
             async for line in r.aiter_lines():
                 if not line: continue
                 d = json.loads(line)
@@ -93,5 +100,6 @@ class ScriptedLLM:
 def make_llm(spec: str):
     kind, _, model = spec.partition(":")
     if kind == "ollama": return OllamaLLM(model or "qwen2.5:7b")
+    if kind == "ollamax": return OllamaLLM(model, url=os.environ.get("OLLAMA_EXT_URL", "http://127.0.0.1:11435"), tag="ollamax")   # models stored on the external drive
     if kind == "openai": return OpenAILLM(model or "gpt-4o-mini")
     raise ValueError(spec)

@@ -18,17 +18,17 @@ def down(pcm16_24k: bytes) -> bytes:
     x = np.frombuffer(pcm16_24k, np.int16).astype(np.float32)
     return np.interp(np.linspace(0, len(x) - 1, int(len(x) / 1.5)), np.arange(len(x)), x).astype(np.int16).tobytes()
 
-async def run(ws, sid: str):
+async def run(ws, sid: str, manual: bool = True):
     import websockets
     key = os.environ.get("OPENAI_API_KEY")
     if not key: await ws.send_json({"type": "ERROR", "errors": ["OPENAI_API_KEY not set"]}); return
-    seq = [0]; queue = list(SEED_BANK); asked: list[str] = []; turns: list[dict] = []; st = {"speaking": False, "user_end": None, "first": True, "last_q": "", "user_text": "", "t_stop": None}
+    seq = [0]; queue = list(SEED_BANK); asked: list[str] = []; turns: list[dict] = []; st = {"speaking": False, "user_end": None, "first": True, "last_q": "", "user_text": "", "t_stop": None, "spoke": False}
     async def emit(t, **d):
         seq[0] += 1; await ws.send_json({"type": t, "session_id": sid, "seq": seq[0], "ts": time.time(), "data": d})
     async with websockets.connect(URL, additional_headers={"Authorization": f"Bearer {key}"}) as oa:
         await oa.send(json.dumps({"type": "session.update", "session": {"type": "realtime", "model": "gpt-realtime", "output_modalities": ["audio"], "instructions": INSTR,
             "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-4o-transcribe", "language": "ko"},
-                                "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": SILENCE_MS, "create_response": True, "interrupt_response": True}},
+                                "turn_detection": (None if manual else {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": SILENCE_MS, "create_response": True, "interrupt_response": True})},
                       "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}}}}))
         await ws.send_json({"type": "SESSION_READY", "session_id": sid, "seq": 0, "components": {"architecture": "OpenAI Realtime (speech-to-speech)", "llm": "gpt-realtime", "stt": "gpt-4o-transcribe (transcript only)", "tts": "gpt-realtime voice marin", "data_leaves_machine": True}})
         async def say_exact(text):
@@ -39,6 +39,8 @@ async def run(ws, sid: str):
                 m = await ws.receive()
                 if m.get("type") == "websocket.disconnect": return
                 if m.get("bytes") is not None:
+                    if manual and not st["spoke"] and float(np.sqrt((np.frombuffer(m["bytes"], np.int16).astype(np.float32) ** 2).mean())) > 600:
+                        st["spoke"] = True; await emit("USER_SPEAKING")                 # no server VAD in manual mode: simple energy gate for the indicator
                     await oa.send(json.dumps({"type": "input_audio_buffer.append", "audio": base64.b64encode(up(m["bytes"])).decode()})); continue
                 d = json.loads(m["text"]); t = d.get("type"); cmd = d.get("cmd"); res = {"ok": True}
                 if t == "ping": await ws.send_json({"type": "pong", "t0": d["t0"], "server_ts": time.monotonic()}); continue
@@ -53,7 +55,11 @@ async def run(ws, sid: str):
                     if queue: await say_exact(queue.pop(0))
                     else: res.update(ok=False, error="no more seed questions")
                 elif cmd == "FINISH_ANSWER":
-                    await oa.send(json.dumps({"type": "input_audio_buffer.commit"})); await oa.send(json.dumps({"type": "response.create"}))
+                    if manual and not st["spoke"]: res.update(ok=False, error="아직 말씀하신 내용이 없습니다")
+                    elif st["speaking"]: res.update(ok=False, error="AI가 말하는 중입니다")
+                    else:
+                        st["user_end"] = time.monotonic(); st["spoke"] = False; await emit("AGENT_THINKING")      # latency clock starts at the button press
+                        await oa.send(json.dumps({"type": "input_audio_buffer.commit"})); await oa.send(json.dumps({"type": "response.create"}))
                 elif cmd == "END_SESSION":
                     await emit("REPORT_PROCESSING"); await emit("SESSION_ENDED")
                     await emit("REPORT_READY", report={"asked": asked, "turns": turns, "interjections": [], "note": "Case C: questions authored by the model"}); await ws.send_json({"type": "CMD_RESULT", "cmd": cmd, "ok": True}); return
@@ -65,7 +71,7 @@ async def run(ws, sid: str):
                 if t == "input_audio_buffer.speech_started":
                     if st["speaking"]: st["speaking"] = False; await emit("AGENT_SPEAKING", state="interrupted")
                     await emit("USER_SPEAKING")
-                elif t == "input_audio_buffer.speech_stopped": st["user_end"] = time.monotonic() - SILENCE_MS / 1000; await emit("AGENT_THINKING")
+                elif t == "input_audio_buffer.speech_stopped" and not manual: st["user_end"] = time.monotonic() - SILENCE_MS / 1000; await emit("AGENT_THINKING")
                 elif t == "conversation.item.input_audio_transcription.completed": st["user_text"] = ev.get("transcript", ""); await emit("ANSWER_COMPLETED", text=st["user_text"])
                 elif t.endswith("audio.delta") and ev.get("delta"):
                     if st["first"]:

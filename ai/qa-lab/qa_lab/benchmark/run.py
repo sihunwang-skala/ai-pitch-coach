@@ -23,6 +23,6 @@ async def amain(case, opts, only=None, out=None, realtime=True):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--case", default="B"); ap.add_argument("--llm", default="ollama:llama3.2:3b"); ap.add_argument("--stt", default="small")
-    ap.add_argument("--interjection", default="hybrid"); ap.add_argument("--strategy", default="hybrid"); ap.add_argument("--only", nargs="*"); ap.add_argument("--confirm-ms", type=int, default=0); ap.add_argument("--out"); ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--interjection", default="hybrid"); ap.add_argument("--strategy", default="hybrid"); ap.add_argument("--only", nargs="*"); ap.add_argument("--confirm-ms", type=int, default=0); ap.add_argument("--turn", default="auto"); ap.add_argument("--out"); ap.add_argument("--fast", action="store_true")
     a = ap.parse_args()
-    asyncio.run(amain(a.case, dict(llm=a.llm, stt=a.stt, interjection=a.interjection, strategy=a.strategy, confirm_ms=a.confirm_ms), a.only, a.out, realtime=not a.fast))
+    asyncio.run(amain(a.case, dict(llm=a.llm, stt=a.stt, interjection=a.interjection, strategy=a.strategy, confirm_ms=a.confirm_ms, turn_mode=a.turn), a.only, a.out, realtime=not a.fast))

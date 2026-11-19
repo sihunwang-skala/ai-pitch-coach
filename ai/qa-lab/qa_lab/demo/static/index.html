@@ -27,6 +27,8 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{colo
 <div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
 <div id="t-live" class="card">
  <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
+ <div class="row" style="align-items:center"><b>답변 끝내는 방식</b><select id="turn" style="max-width:420px"><option value="manual">버튼으로 직접 누름 (실제 사용 · 추천)</option><option value="auto">자동 감지 (테스트용 · 말 사이 쉬면 끊길 수 있음)</option></select></div>
+ <div id="turnhint" class="mut" style="margin-bottom:6px"></div>
  <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button><button id="saverec" title="이번 세션의 로그와 리포트를 JSON 파일로 저장">💾 기록 저장</button><button id="resetrec" title="화면의 로그/리포트를 비움">🗑 기록 지우기</button></div>
  <div><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
  <label><input type="checkbox" id="showtxt" style="width:auto"> 개발자용: 질문 텍스트 표시 (연습 중에는 꺼두세요)</label>
@@ -60,7 +62,10 @@ const wl=`class P extends AudioWorkletProcessor{process(i){const x=i[0][0];if(x)
 function flush(){srcs.forEach(s=>{try{s.stop()}catch(e){}});srcs=[];if(ac)playT=ac.currentTime}
 function play(buf){const f=new Int16Array(buf),a=new Float32Array(f.length);for(let i=0;i<f.length;i++)a[i]=f[i]/32768;const b=ac.createBuffer(1,a.length,16000);b.copyToChannel(a,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);
  playT=Math.max(playT,ac.currentTime+0.02);if(firstPlay===null){firstPlay=playT;const serverTs=performance.now()/1000+offset+(playT-ac.currentTime);ws.send(JSON.stringify({type:'audio_started',server_clock_ts:serverTs}))}s.start(playT);playT+=b.duration;totalS+=b.duration;srcs.push(s)}
-$('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+i).disabled=false);if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...(sel.id=='C'?{}:o)});if(sel.id=='C'){if(!$('#consent').checked){alert('Case C는 음성이 OpenAI로 전송됩니다. 동의 체크 후 시작하세요.');return}q.set('consent','1')}
+function turnUI(){const man=$('#turn').value=='manual';$('#turnhint').innerHTML=man?'🟢 <b>말씀을 마치면 <u>[답변 끝]</u> 버튼(또는 스페이스바)을 눌러 주세요.</b> 그 전에는 중간에 쉬어도 AI가 끼어들거나 대답하지 않아요.':'🟡 말이 잠깐 멈추면 AI가 답이 끝난 줄 알 수 있어요. 테스트용으로만 쓰세요.';$('#finish').className=man?'p':'';$('#finish').textContent=man?'답변 끝 (스페이스바)':'답변 끝'}
+$('#turn').onchange=turnUI;turnUI();document.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>b.blur()));
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&ws&&ws.readyState===1&&$('#turn').value==='manual'&&!/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();$('#finish').click()}});
+$('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+i).disabled=false);if(!await validate())return;const o=cur();delete o.case;const q=new URLSearchParams({case:sel.id,...(sel.id=='C'?{}:o),turn:$('#turn').value});if(sel.id=='C'){if(!$('#consent').checked){alert('Case C는 음성이 OpenAI로 전송됩니다. 동의 체크 후 시작하세요.');return}q.set('consent','1')}
  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,sampleRate:16000}});
  ac=new AudioContext({sampleRate:16000});await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([wl],{type:'text/javascript'})));
  node=new AudioWorkletNode(ac,'p');ac.createMediaStreamSource(stream).connect(node);
@@ -77,7 +82,7 @@ $('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+
   else if(m.type=='AGENT_SPEAKING'&&m.data?.state=='interrupted'){flush();log('사용자 끼어들기 → AI 발화 중단','mut');ws.send(JSON.stringify({type:'played',seconds:Math.max(0,ac.currentTime-firstPlay),total:totalS||1}))}
   else if(m.type=='AGENT_INTERJECTED'){log(`AI 끼어들기 (${m.data.kind}): ${m.data.reason}`,'err')}
   else if(m.type=='REPORT_READY'){renderReport(m.report);$('#state').textContent='세션 종료됨 — 리포트 확인';$('#dot').className='dot';['finish','repeat','skip','end'].forEach(i=>$('#'+i).disabled=true);setTimeout(()=>{node&&node.disconnect();stream&&stream.getTracks().forEach(t=>t.stop())},300)}
-  else{ $('#state').textContent=m.type;$('#dot').className='dot'+(['USER_SPEAKING','AGENT_SPEAKING'].includes(m.type)?' on':'');
+  else{ $('#state').textContent=(m.type=='USER_SPEAKING'&&$('#turn').value=='manual')?'듣는 중… 말씀을 마치면 [답변 끝]을 누르세요':m.type;$('#dot').className='dot'+(['USER_SPEAKING','AGENT_SPEAKING'].includes(m.type)?' on':'');
    if(m.type=='USER_SPEAKING'&&m.data?.partial&&$('#showtxt').checked)log('부분 전사: '+m.data.partial,'mut');
    if(m.type=='AGENT_THINKING'||m.type=='USER_SPEAKING'){firstPlay=null;totalS=0}
    if(m.type=='ANSWER_COMPLETED'&&$('#showtxt').checked)log('내 답변: '+m.data.text);
@@ -118,6 +123,21 @@ h+=`<div class="card" style="margin-top:12px"><b>📌 한눈에 보는 결론</b
 <li><b>사람 목소리 받아쓰기는 큰 모델(turbo)이 훨씬 정확</b>해요(틀린 비율 0.32→0.13). 클라우드 <b>gpt-transcribe</b>가 합성 음성에서는 가장 정확했습니다(0.06).</li>
 <li><b>최신 GPT 모델들은 질문 품질이 모두 좋아요</b>(5점 만점에 4.7~5.0). 서로 차이는 작고, 가격은 API로 확인이 안 돼서 비교 못 했습니다.</li>
 <li><b>"전부 시험했다"는 아닙니다.</b> 화면에서 고를 수 있는 조합 601개 중 끝까지 재 본 건 9개뿐이고, 각 시험의 표본도 3개 안팎이라 <b>경향으로만</b> 봐 주세요.</li></ol></div>`;
+// ---- ranking (tournament)
+try{const rk=await (await fetch('/api/ranking')).json();const rows=rk.rows||[];const sc=[...new Set(rows.flatMap(x=>x.scenarios))];const win={};rows.forEach(x=>{if(x.window)win[x.stage]=x.window});
+h+=`<div class="card" style="margin-top:12px"><b>🏆 조합 랭킹 (토너먼트)</b> <span class="mut">— 한 번에 하나만 바꾸고 나머지는 고정, 2개씩 올림</span>`;
+h+=`<details open style="margin:8px 0"><summary><b>어떻게 쟀나 (측정 방식)</b></summary><ul style="margin:6px 0 0 18px;line-height:1.7">
+<li><b>날짜·장비:</b> 2026-11-19, Apple M2 Pro 32GB. 내 컴퓨터 AI + 외장하드(SAMSUNG)에 있는 AI를 같은 조건으로 비교했어요.</li>
+<li><b>입력:</b> 합성 한국어 음성 시나리오를 모든 조합에 똑같이 재생(실제 녹음은 쓰지 않음).</li>
+<li><b>조합당 시나리오 3개, 1회씩:</b> 속도·품질 비교는 <code>s01_normal, s05_terms, s06_numbers</code>, 끼어들기 비교는 <code>s01_normal, s08_contradict_rfp, s11_ramble</code>. 반복·평균은 없음(표본 3).</li>
+<li><b>답변 끝내는 방식:</b> 사용자가 <b>[답변 끝] 버튼</b>을 누르는 방식. 테스트에서는 <b>실제 말이 끝나는 순간에 버튼이 눌렸다고 가정</b>했어요. 응답 시간 = 버튼 → AI 첫 소리(서버 기준).</li>
+<li><b>품질 채점:</b> gpt-6-luna가 질문이 답에 맞는지·근거·깊이·자연스러움을 1~5점으로 채점(합성 텍스트만 전송). 모델은 미리 불러 둔 상태로 쟀고 첫 로드 시간은 뺐어요.</li>
+<li><b>측정 시간대:</b> ${Object.entries(win).map(([k,v])=>k+' '+v[0]+' ~ '+v[1]).join(' · ')||'-'} · <b>측정한 조합 ${rows.length}개</b> (조합당 응답 3개 = ${rows.length*3}개 응답)</li></ul></details>`;
+h+=`<p class="mut" style="margin:6px 0"><b>점수(100점 만점)</b> = ${Object.entries(rk.weights).map(([k,v])=>rk.labels[k]+' '+Math.round(v*100)+'%').join(' + ')}. 측정 안 된 지표는 빼고 가중치를 다시 나눠요. ☁️ = 클라우드 사용(실제 RFP·녹음에는 못 씀). ±3점은 동률로 보세요. 단계가 다른 점수는 직접 비교하지 마세요.</p>`;
+const cfgTxt=c=>`LLM <b>${(c.llm||'').replace('ollamax:','외장 ').replace('ollama:','').replace('openai:','☁ ')}</b> · 받아쓰기 ${c.stt} · 전략 ${c.strategy} · 끼어들기 ${c.interjection} · TTS ${c.tts}`;
+const fin=rows.filter(x=>x.stage=='결승').slice(0,10);
+if(fin.length){h+=`<p style="margin:10px 0 4px"><b>🥇 결승 TOP 10</b> <span class="mut">(최종 후보 14개 조합 중, 같은 조건·같은 시나리오 5개로 비교)</span></p>`+T(['순위','조합 구성','점수','쓸 만한 비율','질문 품질','응답(초)','끼어들기 F1'],fin.map((x,i)=>[i+1,'<span class="mut">'+(x.cloud?'☁️ ':'')+cfgTxt(x.cfg)+'</span>','<b>'+f(x.score,1)+'</b>'+bar(x.score/100),pc(x.usable_rate),f(x.mean_quality,2),f(x.mean_e2e,2),f(x.interj_f1,1)]))+`<p class="mut">±3점은 동률로 보세요. 1~2위는 점수 차가 2.7점이라 사실상 동률이에요. 끼어들기는 합성 음성에서는 모두 맞았지만(F1 1.0), 실제 사람 목소리에서는 규칙 방식이 잘못 끼어드는 문제가 있었어요.</p><p style="margin:12px 0 4px"><b>전체 랭킹</b> <span class="mut">(1·2단계 포함)</span></p>`}
+h+=rows.length?T(['순위','단계','바꾼 것','조합 구성','점수','쓸 만한 비율','질문 품질','응답(초)','받아쓰기 틀린 비율','표본','시험 전체 소요(초)'],rows.slice(0,30).map(x=>[x.rank,x.stage,(x.cloud?'☁️ ':'')+x.label,'<span class="mut">'+cfgTxt(x.cfg)+'</span>'+(x.error?'<br><span class="err">오류: '+x.error+'</span>':''),'<b>'+f(x.score,1)+'</b>'+bar(x.score/100),pc(x.usable_rate),f(x.mean_quality,1),f(x.mean_e2e,2),x.mean_cer==null?'-':f(x.mean_cer,3),x.n+'개',x.wall_sec??'-']))+`<p class="mut">전체 ${rows.length}개 조합 중 상위 30개. 지표·계산식·전체 표: docs/RANKING.md</p><p class="mut"><b>응답(초)</b> = 내가 [답변 끝]을 누른 뒤 AI가 말을 시작할 때까지(체감 지연, 점수에 반영). <b>시험 전체 소요(초)</b> = 이 조합의 시험 하나(시나리오 3개 재생 + 채점 + <b>모델 불러오기</b>)에 걸린 전체 시간으로, 외장하드 모델은 처음 읽는 시간이 포함돼 크게 나오며 점수에는 쓰지 않아요.</p>`+((rk.unranked||[]).length?`<p class="mut"><b>순위에서 제외(측정 불가·재측정 중) ${rk.unranked.length}개:</b> ${rk.unranked.map(u=>u.label.replace('LLM=','')).join(', ')}</p>`:''):'<p class="mut">토너먼트가 진행 중이에요. 끝나면 여기에 나옵니다.</p>';h+='</div>'}catch(e){}
 // ---- 1 structure
 if(B&&A&&C){h+=S(1,'세 가지 구조 비교 — 누가 제일 빨리 말을 시작하나',tm.t6?.wall_sec,'같은 합성 음성 3개로 비교했어요. 시간이 짧을수록 좋습니다.');
 h+=T(['구조','보통','가장 느린 경우','2초 이내 비율','질문은 누가 만드나','내 목소리가 밖으로 나가나'],[
@@ -156,6 +176,8 @@ h+=T(['모델','보통 걸린 시간','질문 품질'],[['gpt-realtime(앞서 �
 // ---- 9 judge
 if(m.t11){h+=S(9,'채점하는 AI는 믿을 만한가?',tm.t11?.wall_sec,'질문 품질을 채점하는 AI끼리 얼마나 같은 결론을 내는지 봤어요(1에 가까울수록 일치).');
 h+=T(['채점 AI','가장 강한 AI와 일치도','판단'],Object.entries(m.t11).map(([k,v])=>[k.replace('ollama:','내 컴퓨터 · ').replace('openai:','OpenAI · '),f(v['pearson_vs_ref'],2),v['pearson_vs_ref']>=0.75?'꽤 믿을 만함':'참고용(점수가 너무 박함)']))+`<p class="mut">실제 녹음은 밖으로 못 보내서 내 컴퓨터 AI로만 채점했는데, 일치도가 낮아요. 그래서 실제 대화의 꼬리질문 점수는 <b>대략적인 순위로만</b> 봐야 합니다.</p>`}
+h+=S(10,'OpenAI 가격과 가성비 (공식 가격 페이지, 2026-11-19)',null,'백만 토큰당 달러예요. 질문 품질·속도는 위 시험 결과입니다.');
+h+=T(['모델','입력 가격','출력 가격','질문 품질','첫 글자까지','한 줄 평'],[['gpt-6-luna','$0.10','$0.50','4.75','1.19초','<b>가성비 최고</b> (질문 1,000개 약 $0.15)'],['gpt-6.1-terra','$1.00','$5.00','5.0','0.97초','품질 최우선일 때'],['gpt-6.2-sol','$2.00','$10.00','4.92','0.90초','가장 빠름, 중간 가격'],['gpt-6.2-astra','$8.00','$40.00','4.92','1.66초','가장 비싸고 느림 — 비추천']])+'<p style="margin:10px 0 2px"><b>실시간 음성 모델</b> (음성 토큰 1백만당)</p>'+T(['모델','입력','출력','보통 걸린 시간','품질','한 줄 평'],[['gpt-realtime-2.1-mini','$10','$20','1.69초','4.08','<b>가성비 최고</b>'],['gpt-realtime-2','$32','$64','1.80초','4.33','3배 비쌈'],['gpt-realtime-2.1','$32','$64','2.22초','4.67','품질 최고, 2초 넘김']])+'<p class="mut">음성 인식 gpt-transcribe는 분당 $0.0045(1시간 약 $0.27). 지금까지 쓴 비용은 상한 추정 약 $0.5 이하이고 정확한 값은 OpenAI 대시보드의 Usage에서 확인하세요. 자세한 표: docs/OPENAI_PRICING.md</p>';
 h+=`<p class="mut" style="margin-top:18px">자세한 방식과 사례: docs/MINI_SUITE.md · 시험 코드는 3개 샘플 단위라 숫자는 "이런 경향이 있다" 정도로 읽어 주세요.</p>`;
 $('#resout').className='';$('#resout').innerHTML=h}
 $('#savekey').onclick=async()=>{const r=await fetch('/api/key',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:$('#key').value})});const j=await r.json();$('#key').value='';$('#keyres').textContent=j.ok?'✅ 유효한 키입니다 ('+j.detail+')':'❌ '+(j.error||j.detail);$('#keyres').className=j.ok?'':'err';init()};

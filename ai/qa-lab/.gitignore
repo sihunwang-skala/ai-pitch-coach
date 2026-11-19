@@ -20,3 +20,8 @@ results/log_mini_chain.txt
 results/log_mini_openai.txt
 results/mini_t3b_followup_REAL_local_rejudged.json
 results/log_mini_judge.txt
+results/log_mini_t13.txt
+results/real_qa_mini_t13*
+results/log_tournament*.txt
+results/log_chain_finals.txt
+results/log_tournament_ax.txt
