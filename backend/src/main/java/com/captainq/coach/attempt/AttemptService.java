@@ -54,9 +54,58 @@ public class AttemptService {
         return AttemptStatusResponse.from(savedAttempt);
     }
 
-    // 회차 상태 (분석 중 화면이 5초마다 부름). 엔진 진행 확인은 분석 PR에서 여기에 붙음
+    // 회차 상태 (DB 그대로). 엔진 진행 확인은 AttemptAnalysisService.refreshStatus가 이걸 읽고 판단
     public AttemptStatusResponse getAttemptStatus(Long proposalId, Long attemptId) {
         return AttemptStatusResponse.from(getAttemptEntity(proposalId, attemptId));
+    }
+
+    // ── 아래 save~는 AttemptAnalysisService가 엔진 호출(트랜잭션 밖)을 끝낸 뒤 부르는 저장 단계 ──
+
+    // 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로
+    // 분석 시작이 동시에 두 번 오면 늦은 쪽은 잠금이 풀린 뒤 ANALYZING을 보고 409 (markAnalyzing 가드)
+    @Transactional
+    public AttemptStatusResponse saveAnalysisStarted(Long attemptId, Long videoId, String timelineKey,
+                                                     String engineReportId) {
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        Video video = videoRepository.findById(videoId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
+        video.assignTimelineKey(timelineKey);
+        attempt.markAnalyzing(engineReportId);
+        return AttemptStatusResponse.from(attempt);
+    }
+
+    // 영상 주소 만료로 엔진에 다시 요청함: 새 리포트 id로 바꿈
+    // 화면 확인과 서버 주기 확인이 같이 다시 요청했으면 먼저 저장한 쪽만 남김 (횟수가 두 번 오르지 않게)
+    @Transactional
+    public AttemptStatusResponse saveReanalysis(Long attemptId, String previousEngineReportId, String engineReportId) {
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        if (attempt.getStatus() == AttemptStatus.ANALYZING
+                && previousEngineReportId.equals(attempt.getEngineReportId())) {
+            attempt.markReanalyzing(engineReportId);
+        }
+        return AttemptStatusResponse.from(attempt);
+    }
+
+    // 분석 끝: 리포트 저장. 상태 확인이 동시에 두 번 와서 이미 저장됐으면 그대로 돌려줌 (409로 깨지지 않게)
+    @Transactional
+    public AttemptStatusResponse saveAnalysisDone(Long attemptId, EngineReportHeader header, String reportJson) {
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        if (attempt.getStatus() == AttemptStatus.ANALYZING) {
+            attempt.markDone(attempt.getEngineReportId(), header.rubricVersion(), header.totalScore(),
+                    header.durationSec(), reportJson);
+            attempt.getProposal().touch(); // 내 제안 목록에서 위로
+        }
+        return AttemptStatusResponse.from(attempt);
+    }
+
+    // 분석 실패: 이유를 남김. 이미 끝난 회차면 그대로
+    @Transactional
+    public AttemptStatusResponse saveAnalysisFailed(Long attemptId, AttemptFailReason reason) {
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        if (attempt.getStatus() == AttemptStatus.ANALYZING) {
+            attempt.markFailed(reason);
+        }
+        return AttemptStatusResponse.from(attempt);
     }
 
     // 회차 취소 — 영상 올리기를 중간에 그만뒀거나 실패한 회차를 지움. 그 회차의 영상 줄과 저장된 파일도 같이
@@ -105,6 +154,12 @@ public class AttemptService {
     }
 
     // 주소의 제안과 회차가 맞아야 함 — 다른 제안의 회차는 없는 것처럼 404
+    // 상태를 바꾸는 저장 단계용 — 줄을 잠그고 읽어서 동시에 온 확인이 같은 회차를 두 번 바꾸지 않게
+    private Attempt getAttemptForUpdate(Long attemptId) {
+        return attemptRepository.findByIdForUpdate(attemptId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
+    }
+
     private Attempt getAttemptEntity(Long proposalId, Long attemptId) {
         return attemptRepository.findById(attemptId)
                 .filter(found -> found.getProposal().getId().equals(proposalId))

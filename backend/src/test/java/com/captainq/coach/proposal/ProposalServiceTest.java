@@ -70,7 +70,7 @@ class ProposalServiceTest {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         Attempt analyzing = Attempt.uploaded(null, 1);
-        analyzing.markAnalyzing(); // UPLOADING → ANALYZING
+        analyzing.markAnalyzing("engine-1"); // UPLOADING → ANALYZING
         when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
 
         assertThatThrownBy(() -> service.deleteProposal(7L))
@@ -108,7 +108,7 @@ class ProposalServiceTest {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         Attempt analyzing = Attempt.uploaded(null, 1);
-        analyzing.markAnalyzing();
+        analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
 
         assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);

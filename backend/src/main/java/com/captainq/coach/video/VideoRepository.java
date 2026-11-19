@@ -3,6 +3,7 @@ package com.captainq.coach.video;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface VideoRepository extends JpaRepository<Video, Long> {
 
@@ -11,4 +12,7 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
 
     // 제안 하나에 딸린 영상 전체 (제안 삭제 때 같이 지우려고). 영상 → 회차 → 제안 순으로 따라가서 찾음
     List<Video> findAllByAttemptProposalId(Long proposalId);
+
+    // 이 회차에서 분석에 쓴 영상 (timeline이 붙은 것 중 가장 최근) — 영상 주소가 만료돼 다시 요청할 때 씀
+    Optional<Video> findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(Long attemptId);
 }

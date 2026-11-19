@@ -17,7 +17,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
 
 import java.util.List;
 
@@ -29,6 +33,7 @@ public class AttemptController {
 
     private final AttemptImportService attemptImportService;
     private final AttemptService attemptService;
+    private final AttemptAnalysisService attemptAnalysisService;
 
     @Operation(summary = "회차 만들기 (영상 올리기 전에 먼저)")
     @PostMapping
@@ -38,10 +43,18 @@ public class AttemptController {
                 .body(attemptService.createAttempt(proposalId, request.videoSource()));
     }
 
-    @Operation(summary = "회차 상태 (분석 중 화면이 5초마다)")
+    @Operation(summary = "분석 시작 (올리기가 끝난 영상 + 브라우저 감지 결과 timeline)")
+    @PostMapping(value = "/{attemptId}/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AttemptStatusResponse startAnalysis(@PathVariable Long proposalId, @PathVariable Long attemptId,
+                                               @RequestParam Long videoId,
+                                               @RequestPart("timeline") MultipartFile timeline) {
+        return attemptAnalysisService.startAnalysis(proposalId, attemptId, videoId, timeline);
+    }
+
+    @Operation(summary = "회차 상태 (분석 중 화면이 5초마다 — 분석 중이면 엔진 진행도 확인)")
     @GetMapping("/{attemptId}")
     public AttemptStatusResponse getAttemptStatus(@PathVariable Long proposalId, @PathVariable Long attemptId) {
-        return attemptService.getAttemptStatus(proposalId, attemptId);
+        return attemptAnalysisService.refreshStatus(proposalId, attemptId);
     }
 
     @Operation(summary = "회차 취소 (업로드 중·실패한 회차만)")

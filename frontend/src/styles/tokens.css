@@ -125,4 +125,8 @@
   --dialog-input-pad-y: 13px; /* 창 안 입력 칸 위아래 */
   --color-backdrop: rgba(31, 41, 56, 0.5); /* 창 뒤 어두운 배경 */
   --color-required: #b91c1c; /* '필수' 표시 */
+
+  /* 장치 확인 */
+  --size-preview: 560px; /* 카메라 미리 보기 너비 */
+  --size-meter: 220px; /* 마이크 소리 크기 막대 너비 */
 }
