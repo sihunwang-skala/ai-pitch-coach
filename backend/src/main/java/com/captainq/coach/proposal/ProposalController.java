@@ -58,7 +58,7 @@ public class ProposalController {
         return ResponseEntity.noContent().build();
     }
 
-    @Operation(summary = "제안 삭제")
+    @Operation(summary = "제안 삭제 (분석 중인 회차가 있으면 409)")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteProposal(@PathVariable Long id){
         proposalService.deleteProposal(id);
