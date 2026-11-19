@@ -117,8 +117,8 @@ class CompareAssemblerTest {
     private Attempt attempt(int attemptNo, Double totalScore, String reportJson) {
         Attempt attempt = Attempt.uploaded(null, attemptNo);
         // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
-        attempt.markAnalyzing();
-        attempt.markDone("engine-" + attemptNo, "0.6", totalScore, reportJson);
+        attempt.markAnalyzing("engine-" + attemptNo);
+        attempt.markDone("engine-" + attemptNo, "0.6", totalScore, null, reportJson);
         return attempt;
     }
 
