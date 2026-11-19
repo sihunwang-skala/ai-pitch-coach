@@ -70,6 +70,8 @@
     <div class="row"><label class="small"><b>발표 건</b> <select id="project"><option value="">없음 (일반 발표)</option></select></label>
       <a class="small" href="project.html" id="projLink">발표 건 만들기·고치기</a></div>
     <div class="small muted" id="projInfo" style="margin-top:4px">발표 건을 고르면 꼭 전달할 메시지·제한 시간·RFP를 함께 봅니다.</div>
+    <!-- 팀 앱 저장 연동(구현기록 85): 주소에 ?proposalId=가 있으면 그 Spring 제안의 회차로 저장한다. 없으면 숨김 -->
+    <div class="small" id="springInfo" hidden style="margin-top:6px;padding-top:6px;border-top:1px solid var(--line)"></div>
   </div>
   <div class="opts">
     <label><input type="checkbox" id="optRestart" checked> "잠깐, 다시" 구간은 점수에서 빼기 (리포트에서 바꿀 수 있음)</label>
@@ -105,7 +107,8 @@
         <div class="rec" id="rec" hidden></div>
       </div>
       <div class="card" style="margin-top:14px" id="capsCard">
-        <b>실시간 자막</b> <span class="muted small" id="capsState">— 말을 잠깐 멈추거나 10초마다 전사합니다. 최종 리포트는 전체 영상을 다시 전사합니다</span>
+        <b>실시간 자막</b> <span class="muted small" id="capsState">— 말이 0.7초 멈추는 곳에서 15~30초 조각으로 잘라 받아 적습니다. 녹화를 멈추면 이 단어를 그대로 쓰고, 말소리인데 단어가 없는 곳만 다시 받아 적습니다</span>
+        <!-- 11/19 문구 고침(구현기록 84): 예전 "10초마다·전체를 다시 전사"는 11/12 이전 방식(결정기록 23·24, 구현기록 55·56) -->
         <div class="caps" id="caps"><span class="muted">아직 없음</span></div>
       </div>
       <div class="card" style="margin-top:14px" id="tagsCard" hidden>
