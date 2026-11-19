@@ -58,6 +58,26 @@ class VideoServiceTest {
     }
 
     @Test
+    void 브라우저_녹화의_코덱_글자는_떼고_형식만_씀() {
+        ReflectionTestUtils.setField(attempt, "id", 3L);
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
+        when(videoRepository.save(any(Video.class))).thenAnswer(call -> {
+            Video saved = call.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 12L);
+            return saved;
+        });
+        when(objectStorage.createUploadUrl("videos/3/12/original.webm", "video/webm", 500L))
+                .thenReturn(new PresignedUpload("https://s3/put", Map.of("Content-Type", "video/webm"),
+                        Instant.parse("2026-11-18T05:15:00Z")));
+
+        VideoUploadResponse response = service.requestUpload(
+                new VideoUploadRequest(3L, "녹화.webm", "video/webm;codecs=vp9,opus", 500L));
+
+        assertThat(response.headers()).containsEntry("Content-Type", "video/webm");
+        assertThat(VideoService.baseContentType(" Video/MP4 ; codecs=avc1")).isEqualTo("video/mp4");
+    }
+
+    @Test
     void 영상이_아닌_형식과_1GB_넘는_영상은_주소를_주지_않음() {
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
 

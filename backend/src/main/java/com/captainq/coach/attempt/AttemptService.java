@@ -11,6 +11,7 @@ import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.global.storage.ObjectStorage;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -42,7 +43,13 @@ public class AttemptService {
         Attempt attempt = videoSource == VideoSource.RECORDING
                 ? Attempt.recorded(proposal, attemptNo)
                 : Attempt.uploaded(proposal, attemptNo);
-        Attempt savedAttempt = attemptRepository.save(attempt);
+        Attempt savedAttempt;
+        try {
+            savedAttempt = attemptRepository.save(attempt); // IDENTITY라 여기서 바로 INSERT → 제약 위반도 여기서 남
+        } catch (DataIntegrityViolationException e) {
+            // 회차 만들기를 동시에 두 번 부르면 같은 회차 번호를 받아 unique 제약에 걸림 → 500 대신 409 (가져오기와 같은 처리)
+            throw new BusinessException(ErrorCode.ATTEMPT_CREATE_CONFLICT);
+        }
         proposal.touch();
         return AttemptStatusResponse.from(savedAttempt);
     }
