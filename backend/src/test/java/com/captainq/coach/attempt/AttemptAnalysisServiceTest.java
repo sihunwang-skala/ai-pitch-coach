@@ -16,6 +16,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -28,7 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-// 상태 확인(폴링)이 엔진 상태에 따라 맞는 일을 하는지 — refreshStatus의 TODO를 채우면 통과
+// 상태 확인(화면 5초 + 서버 주기 확인)이 엔진 상태에 따라 맞는 일을 하는지
 class AttemptAnalysisServiceTest {
 
     private static final String DONE_REPORT = """
@@ -48,7 +50,8 @@ class AttemptAnalysisServiceTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
-            videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build());
+            videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
+            new AnalysisProperties(Duration.ofHours(2)));
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -98,7 +101,7 @@ class AttemptAnalysisServiceTest {
 
         service.refreshStatus(7L, 3L);
 
-        verify(attemptService).saveReanalysis(3L, "r2");
+        verify(attemptService).saveReanalysis(3L, "r1", "r2"); // 바꾸기 전 id도 넘겨서 겹친 다시 요청을 거름
         verify(attemptService, never()).saveAnalysisFailed(anyLong(), any());
     }
 
@@ -140,6 +143,74 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 끝났는데_리포트_받기가_잠깐_안_되면_그대로_두고_다음에_다시() { // 인서님 리뷰 1: 화면에 502가 가지 않게
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchReport("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 다시_요청하려는데_저장소가_잠깐_안_되면_그대로_두고_다음에_다시() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired"));
+        when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
+        Video video = Video.requested(attempt, "video/mp4", 100);
+        video.assignStorageKey("videos/3/12/original.mp4");
+        video.assignTimelineKey("videos/3/12/timeline.json");
+        when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
+        when(objectStorage.get("videos/3/12/timeline.json"))
+                .thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 리포트를_읽을_수_없으면_실패로_끝냄() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchReport("r1")).thenReturn("리포트 아님");
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지나도_진행_중이면_실패로_끝냄() { // 인서님 리뷰 3
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중"));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지나도_엔진이_계속_안_닿으면_실패로_끝냄() {
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지났어도_끝난_분석은_저장() {
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchReport("r1")).thenReturn(DONE_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
+        verify(attemptService, never()).saveAnalysisFailed(anyLong(), any());
     }
 
     @Test

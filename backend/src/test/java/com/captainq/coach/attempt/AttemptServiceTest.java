@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -109,6 +110,32 @@ class AttemptServiceTest {
         assertError(() -> service.cancelAttempt(7L, 3L), ErrorCode.ATTEMPT_INVALID_STATUS);
         verify(attemptRepository, never()).delete(any());
         verify(objectStorage, never()).delete(anyString());
+    }
+
+    @Test
+    void 다른_확인이_먼저_다시_요청했으면_그쪽_것을_그대로_둠() { // 화면 확인과 서버 주기 확인이 겹친 경우
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        analyzing.markReanalyzing("r2"); // 먼저 온 확인이 이미 r2로 바꿈
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+
+        service.saveReanalysis(3L, "r1", "r3"); // 늦은 확인도 r1을 보고 다시 요청했음
+
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
+        assertThat(analyzing.getAnalysisRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 분석_시작이_겹치면_늦은_쪽은_409() { // 인서님 리뷰: 분석 시작 두 번
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        Video video = Video.requested(analyzing, "video/mp4", 100);
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+
+        assertError(() -> service.saveAnalysisStarted(3L, 12L, "videos/3/12/timeline.json", "r9"),
+                ErrorCode.ATTEMPT_INVALID_STATUS);
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
     }
 
     private void assertError(Runnable call, ErrorCode expected) {

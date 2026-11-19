@@ -35,5 +35,9 @@ storage: # 영상·timeline(그리고 나중에 문서) 저장소. 로컬은 폴
   upload-url-ttl: 15m     # 업로드 주소(presigned PUT) 유효 시간 — 인프라 기준
   download-url-ttl: 1h    # 다시 보기·분석용 주소(presigned GET) 유효 시간 — 인프라 기준
 
+analysis: # 우리 앱에서 올린 영상의 엔진 분석
+  poll-interval-ms: 30000   # 서버가 분석 중 회차를 확인하는 간격 (화면을 닫아도 결과가 저장되게)
+  max-duration: 2h          # 처음 요청 후 이 시간이 지나도 안 끝나면 실패 (엔진 대기 + 영상 주소 만료로 한 번 다시 요청 고려)
+
 document: # 올린 문서를 저장할 폴더. 로컬은 backend/uploads, 커밋하지 않음
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}
