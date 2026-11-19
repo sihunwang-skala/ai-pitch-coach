@@ -33,7 +33,7 @@ def numeric_conflict(text: str, reqs: list[Requirement]) -> str | None:
 
 class RulePolicy:
     name = "I1_rule"
-    def __init__(self, reqs, max_secs=75, rep_th=0.3, drift_th=0.04, min_secs=4):
+    def __init__(self, reqs, max_secs=75, rep_th=0.3, drift_th=0.04, min_secs=3):
         self.reqs = reqs; self.max_secs = max_secs; self.rep_th = rep_th; self.drift_th = drift_th; self.min_secs = min_secs
     def triggers(self, partial: str, question: str, elapsed: float, prior_answers: list[str]) -> Decision:
         if elapsed < self.min_secs: return Decision(False, "too early", policy=self.name)
@@ -57,7 +57,7 @@ JSYS = """당신은 평가위원이 발표자의 답변 도중 끼어들어야 �
 
 class LLMPolicy:
     name = "I2_llm"
-    def __init__(self, llm: LLM, reqs, min_secs=4):
+    def __init__(self, llm: LLM, reqs, min_secs=3):
         self.llm = llm; self.reqs = reqs; self.min_secs = min_secs
     async def decide(self, partial, question, elapsed, prior_answers) -> Decision:
         if elapsed < self.min_secs: return Decision(False, "too early", policy=self.name)
@@ -68,7 +68,7 @@ class LLMPolicy:
 class HybridPolicy:
     name = "I3_hybrid"
     def __init__(self, llm, reqs, **kw):
-        self.rule = RulePolicy(reqs, **kw); self.llm = LLMPolicy(llm, reqs, min_secs=kw.get("min_secs", 4)); self.rule.name = "I3_hybrid"
+        self.rule = RulePolicy(reqs, **kw); self.llm = LLMPolicy(llm, reqs, min_secs=kw.get("min_secs", 3)); self.rule.name = "I3_hybrid"
     async def decide(self, partial, question, elapsed, prior_answers) -> Decision:
         t = self.rule.triggers(partial, question, elapsed, prior_answers)
         if not t.interject: return Decision(False, "no trigger", policy=self.name)

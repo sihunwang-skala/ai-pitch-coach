@@ -17,26 +17,42 @@ button{cursor:pointer;width:auto}button.p{background:var(--acc);color:#fff;borde
 pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}.mut{color:var(--mut)}.err{color:var(--bad)}
 #log{max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.dot.on{background:var(--ok)}
+.guide{font-size:18px;font-weight:600;padding:14px 16px;border-radius:10px;background:color-mix(in srgb,var(--acc) 12%,var(--card));border:1px solid var(--acc);margin-bottom:12px}
+.stepno{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;margin-right:6px}
+.sec{margin:14px 0 6px;font-size:15px;font-weight:600}
+button.big{font-size:17px;padding:12px 26px;border-radius:10px}button.big:not(.p){border:2px solid var(--acc)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;background:var(--card)}.seg button.on{background:var(--acc);color:#fff}
+.prog{display:flex;gap:4px;margin:6px 0}.prog i{flex:1;height:8px;border-radius:4px;background:var(--line)}.prog i.done{background:var(--ok)}.prog i.cur{background:var(--acc)}
+details.adv>summary{cursor:pointer;font-weight:600}
 </style></head><body><main>
 <h1>QA Lab — 실시간 발표 Q&amp;A 아키텍처 비교 데모</h1>
 <p class="mut" style="margin:-6px 0 10px">📊 실험 결과는 아래 <b>[측정 결과]</b> 탭에 있어요 · 🎙 마이크로 직접 해 보려면 <b>[C. 실제 음성]</b> 탭</p>
-<div class="grid" id="cases"></div>
+<details class="adv card" id="adv"><summary>⚙ 구성·API 키 설정 <span class="mut" id="cfgsum"></span></summary>
+<div class="grid" id="cases" style="margin-top:8px"></div>
 <div class="card" style="margin-top:10px"><h2>OpenAI API 키 (Case C · 클라우드 LLM용)</h2>
 <div class="row"><input id="key" type="password" placeholder="sk-..." autocomplete="off" style="max-width:420px"><button class="p" id="savekey">저장 후 확인</button><span id="keyres" class="mut">서버 로컬 .env에만 저장, 화면/로그에 다시 표시되지 않음 · 합성 데이터만 전송됨</span></div></div>
 <div class="card" style="margin-top:10px"><h2>구성 선택 <span class="mut" id="whyc"></span></h2>
-<div class="grid" id="opts"></div><div id="verr" class="err"></div></div>
+<div class="grid" id="opts"></div></div></details>
+<div id="verr" class="err" style="margin:6px 0;font-weight:600"></div>
 <div class="tabs"><button data-t="live" class="on">C. 실제 음성 (마이크)</button><button data-t="text">A. LLM↔LLM 텍스트</button><button data-t="vsim">B. LLM↔LLM 음성</button><button data-t="res">측정 결과</button><button data-t="listen">🔊 테스트 음성 듣기</button><button data-t="real">🎙 실제 녹음 Q&A</button></div>
 <div id="t-live" class="card">
  <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
+ <div id="guide" class="guide">👋 준비가 끝났으면 아래 [시작]을 눌러 주세요.</div>
+ <div class="sec"><span class="stepno">1</span>준비</div>
  <div class="row" style="align-items:center"><b>답변 끝내는 방식</b><select id="turn" style="max-width:420px"><option value="manual">버튼으로 직접 누름 (실제 사용 · 추천)</option><option value="auto">자동 감지 (테스트용 · 말 사이 쉬면 끊길 수 있음)</option></select></div>
  <div id="turnhint" class="mut" style="margin-bottom:6px"></div>
- <details style="margin:8px 0"><summary><b>📄 지문으로 질문받기 (선택)</b> <span class="mut">— Case B 전용, 비워두면 기본 RFP 질문</span></summary>
+ <details open style="margin:8px 0"><summary><b>📄 지문으로 질문받기 (선택)</b> <span class="mut">— Case B 전용, 비워두면 기본 RFP 질문</span></summary>
   <textarea id="passage" rows="6" style="width:100%" placeholder="예: AI agent 관련 글을 붙여넣으세요. 공개/합성 글만 권장. AI가 이 지문으로 첫 질문을 말로 합니다."></textarea>
   <div class="mut">지문은 내 컴퓨터의 서버에만 저장되고(Case B), 로컬 LLM이 질문을 만듭니다. 외장·클라우드 모델을 고르면 지문 텍스트가 해당 모델로 갑니다.</div></details>
- <div class="row" style="align-items:center"><b>지금 쌍 유형</b><select id="pairtype" style="max-width:360px"><option value="문답">문답문답(정상 대답)</option><option value="끼어들기 유도">끼어들기 유도(모순·딴소리·반복)</option></select><span class="mut">[답변 끝]을 누를 때 이 유형이 기록돼요. 유형을 바꿔 가며 10쌍을 진행하세요.</span></div>
- <div class="row"><button class="p" id="start">시작 (마이크)</button><button id="finish">답변 끝</button><button id="repeat">질문 다시</button><button id="skip">질문 건너뛰기</button><button id="end">세션 종료</button><button id="saverec" title="이번 세션의 로그와 리포트를 JSON 파일로 저장">💾 기록 저장</button><button id="resetrec" title="화면의 로그/리포트를 비움">🗑 기록 지우기</button></div>
- <div><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
- <label><input type="checkbox" id="showtxt" style="width:auto"> 개발자용: 질문 텍스트 표시 (연습 중에는 꺼두세요)</label>
+ <div class="sec"><span class="stepno">2</span>진행 <span class="mut" id="paircount" style="font-weight:400"></span></div>
+ <div class="prog" id="prog"></div>
+ <div class="row" style="align-items:center"><b>지금 하는 쌍</b><select id="pairtype" style="max-width:360px"><option value="문답">문답문답 (정상 대답)</option><option value="끼어들기 유도">끼어들기 유도 (모순·딴소리·반복)</option></select><span class="mut" id="pairhint"></span></div>
+ <div class="row" style="margin-top:10px"><button class="p big" id="start">🎙 시작</button><button class="big" id="finish">✅ 답변 끝 <span class="mut">(스페이스)</span></button></div>
+ <div class="row"><button id="repeat">🔁 질문 다시 듣기</button><button id="skip">⏭ 질문 건너뛰기</button><button id="end">⏹ 세션 종료(리포트 보기)</button></div>
+ <div style="margin:6px 0"><span class="dot" id="dot"></span><span id="state">대기</span> <span class="mut" id="lat"></span></div>
+ <div class="sec"><span class="stepno">3</span>끝나면</div>
+ <div class="row"><button id="saverec" title="이번 세션의 로그와 리포트를 JSON 파일로 저장">💾 기록 저장</button><button id="resetrec" title="화면의 로그/리포트를 비움">🗑 기록 지우기</button></div>
+ <details style="margin:6px 0"><summary class="mut">개발자용 옵션</summary><label><input type="checkbox" id="showtxt" style="width:auto"> 질문 텍스트 표시 (연습 중에는 꺼두세요)</label></details>
  <div id="log" style="margin-top:8px"></div><div id="report"></div></div>
 <div id="t-text" class="card" hidden><div class="row"><button class="p" id="runtext">Presenter↔Evaluator 시작</button><span class="mut">선택한 LLM/전략/끼어들기 정책 사용 (로컬 Ollama)</span></div><pre id="textout"></pre></div>
 <div id="t-vsim" class="card" hidden><div class="row"><button class="p" id="runvsim">음성 시뮬레이션 시작</button><span class="mut">실제 TTS→VAD→STT→평가→TTS 경로 통과, 약 1~2분</span></div><pre id="vsimout"></pre></div>
@@ -97,7 +113,16 @@ const cmd=c=>()=>ws&&ws.readyState==1&&ws.send(JSON.stringify({cmd:c}));
 function resetRecord(){if(SL.length&&!confirm('화면의 기록을 지울까요? (저장하지 않은 기록은 사라집니다)'))return;SL.length=0;lastReport=null;$('#log').innerHTML='';$('#report').innerHTML='';$('#lat').textContent='';$('#state').textContent='대기';$('#dot').className='dot'}
 function saveRecord(){if(!SL.length&&!lastReport){alert('저장할 기록이 없습니다');return}const o={saved_at:new Date().toISOString(),case:sel?.id,config:lastComponents,log:[...SL].reverse().map(x=>({time:x.t,text:x.msg})).reverse(),report:lastReport};const b=new Blob([JSON.stringify(o,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='qa-lab-session-'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 $('#resetrec').onclick=resetRecord;$('#saverec').onclick=saveRecord;
-$('#finish').onclick=()=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify({type:'pair_label',label:$('#pairtype')?.value||''}));cmd('FINISH_ANSWER')()};$('#repeat').onclick=cmd('REPEAT_QUESTION');$('#skip').onclick=cmd('SKIP_QUESTION');$('#end').onclick=cmd('END_SESSION');
+let pairN=0;const PAIRS=10;
+function pairUI(){const t=$('#pairtype').value;$('#paircount').textContent=`— ${Math.min(pairN+1,PAIRS)}/${PAIRS}번째 쌍`;$('#prog').innerHTML=Array.from({length:PAIRS},(_,i)=>`<i class="${i<pairN?'done':i==pairN?'cur':''}"></i>`).join('');
+ $('#pairhint').textContent=t=='문답'?'→ 평소처럼 정상적으로 대답하세요. 이때 AI가 끼어들면 "잘못 끼어든 것"이에요.':'→ 대답 중에 지문과 다른 숫자를 말하거나, 딴소리·같은 말 반복을 섞어 보세요. 이때 AI가 끼어들면 정상이에요.'}
+$('#pairtype').onchange=pairUI;
+$('#finish').onclick=()=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify({type:'pair_label',label:$('#pairtype')?.value||''}));cmd('FINISH_ANSWER')();pairN++;if(pairN==5)$('#pairtype').value='끼어들기 유도';pairUI()};
+const GUIDE={'대기':'👋 준비가 끝났으면 [시작]을 눌러 주세요.','AGENT_SPEAKING':'🔊 AI가 질문하는 중이에요. 끝까지 들어 주세요.','AGENT_THINKING':'🤔 AI가 생각하는 중…','USER_SPEAKING':'🎤 말씀하세요! 다 끝나면 [답변 끝]을 눌러 주세요.','세션 종료됨 — 리포트 확인':'✅ 끝! 아래 측정 요약을 확인하고 [기록 저장]을 눌러 주세요.','종료':'⏹ 세션이 끝났어요.'};
+new MutationObserver(()=>{const s=$('#state').textContent;const g=s.startsWith('듣는 중')?GUIDE.USER_SPEAKING:GUIDE[s];if(g)$('#guide').textContent=g}).observe($('#state'),{childList:true,characterData:true,subtree:true});
+setInterval(()=>{const v=[...document.querySelectorAll('#opts select')].map(s=>s.value);if(v.length)$('#cfgsum').textContent='— '+(sel?.id||'')+' · '+v.slice(0,3).join(' · ').replace('ollamax:','외장 ')},1000);
+$('#start').addEventListener('click',()=>{pairN=0;$('#pairtype').value='문답';pairUI()});
+pairUI();$('#repeat').onclick=cmd('REPEAT_QUESTION');$('#skip').onclick=cmd('SKIP_QUESTION');$('#end').onclick=cmd('END_SESSION');
 function renderReport(r){lastReport=r;const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
  $('#report').innerHTML=`<h2>리포트</h2><p class="mut">질문 원문/답변 전사는 리포트에서만 표시됩니다.</p><div class="mut">처음 질문: ${(r.asked||[])[0]||''}</div><table><tr><th>#</th><th>다음 질문</th><th>직전 답변 전사</th><th>Action</th></tr>${rows}</table>${metricsHtml(r.metrics)}`}
 function metricsHtml(m){if(!m)return'';const th=['#','유형','쌍 유형','응답(초)','받아쓰기','분석','질문 첫 글자','음성 첫 조각','답변 글자수'];const g=(t,k)=>t.stages_s&&t.stages_s[k]!=null?t.stages_s[k].toFixed(2):'-';
@@ -205,5 +230,5 @@ $('#realout').innerHTML=`<div class="mut">총 ${r.length}쌍 · 수동 확인 ${
 ${x.turns.length?`<div style="margin-top:6px"><b>AI 반응(끝점마다)</b>${x.turns.map(t=>`<div class="mut">@${t.vad_end_at_s}s [${t.action}] ${t.question}</div>`).join('')}</div>`:''}
 ${x.human_followup?`<div style="margin-top:6px"><b>실제 사람의 꼬리질문</b><div>${x.human_followup}</div>${au(x.followup_audio)}</div>`:''}</div>`).join('')}
 init();
-setTimeout(()=>{const b=document.querySelector('[data-t="res"]');if(b&&!location.hash.includes('live'))b.click()},300);   // open on the results tab (use #live for the mic tab)
+setTimeout(()=>{const b=document.querySelector('[data-t="res"]');if(b&&location.hash.includes('res'))b.click()},300);   // opens on the experiment (mic) tab; use #res for the results tab
 </script></body></html>
