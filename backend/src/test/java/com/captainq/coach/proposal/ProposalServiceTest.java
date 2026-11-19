@@ -121,16 +121,21 @@ class ProposalServiceTest {
     }
 
     @Test
-    void 제안을_지우면_회차의_엔진_리포트도_지운다() {
+    void 제안을_지우면_우리_앱에서_분석한_회차의_엔진_리포트만_지운다() { // #63 인서님 리뷰
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
-        Attempt imported = Attempt.imported(null, 1, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
-        Attempt uploading = Attempt.uploaded(null, 2); // 분석 전이라 엔진 리포트가 없음
-        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(imported, uploading));
+        Attempt analyzed = Attempt.uploaded(null, 1);
+        analyzed.markAnalyzing("r1");
+        analyzed.markDone("r1", "0.8", 3.2, 28.7, "{}");
+        Attempt imported = Attempt.imported(null, 2, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
+        Attempt uploading = Attempt.uploaded(null, 3); // 분석 전이라 엔진 리포트가 없음
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L))
+                .thenReturn(List.of(analyzed, imported, uploading));
 
         service.deleteProposal(7L);
 
-        verify(engineClient).deleteReport("engine-1");
+        verify(engineClient).deleteReport("r1");
+        verify(engineClient, never()).deleteReport("engine-1"); // 가져온 회차의 엔진 원본은 남김
         verify(engineClient, times(1)).deleteReport(anyString());
     }
 

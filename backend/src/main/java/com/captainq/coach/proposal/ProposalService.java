@@ -3,6 +3,7 @@ package com.captainq.coach.proposal;
 import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.attempt.AttemptStatus;
+import com.captainq.coach.attempt.VideoSource;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
@@ -93,8 +94,10 @@ public class ProposalService {
             }
         }
         List<String> documentKeys = documents.stream().map(Document::getStorageKey).toList();
-        // 분석한 회차·가져온 회차는 엔진에도 리포트(영상·전사·채점)가 있음 → 같이 지움. 업로드 중이던 회차는 null
+        // 우리 앱에서 분석을 요청한 회차의 엔진 리포트(영상·전사·채점)만 같이 지움. 업로드 중이던 회차는 null
+        // 가져온 회차(ENGINE)는 엔진 화면에서 만든 원본이라 남김 — 엔진에서 계속 볼 수 있고, 다른 제안으로 다시 가져올 수 있게
         List<String> engineReportIds = attempts.stream()
+                .filter(attempt -> attempt.getVideoSource() != VideoSource.ENGINE)
                 .map(Attempt::getEngineReportId)
                 .filter(engineReportId -> engineReportId != null)
                 .toList();
