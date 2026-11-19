@@ -46,7 +46,8 @@ button.flash{animation:flash .6s ease-out}
 <div id="t-live" class="card">
  <div id="cwarn" class="card" hidden style="border-color:var(--bad)"><b>⚠ Case C는 내 목소리와 RFP 텍스트를 OpenAI로 전송합니다.</b> 공개/합성 RFP로만 쓰세요. 질문은 모델이 직접 만들며(우리 평가 로직 통제 불가), 끼어들기는 OpenAI 자체 기능(내가 말하면 AI가 멈춤)만 됩니다.<label style="margin-top:6px"><input type="checkbox" id="consent" style="width:auto"> 위 내용을 이해했고 동의합니다</label></div>
  <div id="done"></div>
- <div id="guide" class="guide">👋 준비가 끝났으면 아래 [시작]을 눌러 주세요.</div>
+ <div id="statusbar" style="position:sticky;top:0;z-index:20;background:var(--card);padding:6px 0 2px;border-bottom:1px solid var(--line);margin-bottom:8px"><div id="guide" class="guide">👋 준비가 끝났으면 아래 [시작]을 눌러 주세요.</div>
+ <div id="clockbox" style="font-size:22px;font-weight:700;margin:-4px 0 6px;min-height:1.7em"></div></div>
  <div class="sec"><span class="stepno">1</span>준비</div>
  <div class="row" style="align-items:center"><b>답변 끝내는 방식</b><select id="turn" style="max-width:420px"><option value="manual">버튼으로 직접 누름 (실제 사용 · 추천)</option><option value="auto">자동 감지 (테스트용 · 말 사이 쉬면 끊길 수 있음)</option></select></div>
  <div id="turnhint" class="mut" style="margin-bottom:6px"></div>
@@ -143,7 +144,7 @@ let pairN=0;const PAIRS=10;
 function pairUI(){const t=$('#pairtype').value;$('#paircount').textContent=`— ${Math.min(pairN+1,PAIRS)}/${PAIRS}번째 쌍`;$('#prog').innerHTML=Array.from({length:PAIRS},(_,i)=>`<i class="${i<pairN?'done':i==pairN?'cur':''}"></i>`).join('');
  $('#pairhint').textContent=t=='문답'?'→ 평소처럼 정상적으로 대답하세요. 이때 AI가 끼어들면 "잘못 끼어든 것"이에요.':'→ 대답 중에 지문과 다른 숫자를 말하거나, 딴소리·같은 말 반복을 섞어 보세요. 이때 AI가 끼어들면 정상이에요.'}
 $('#pairtype').onchange=pairUI;
-$('#finish').onclick=()=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify({type:'pair_label',label:$('#pairtype')?.value||''}));cmd('FINISH_ANSWER')();pairN++;if(pairN==5)$('#pairtype').value='끼어들기 유도';if(pairN>=PAIRS){window.pairsDone=true;$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';$('#end').classList.add('pulse')}pairUI()};
+$('#finish').onclick=()=>{if(ws&&ws.readyState==1)ws.send(JSON.stringify({type:'pair_label',label:$('#pairtype')?.value||''}));cmd('FINISH_ANSWER')();clockStart('[답변 끝] 후 다음 질문까지');pairN++;if(pairN==5)$('#pairtype').value='끼어들기 유도';if(pairN>=PAIRS){window.pairsDone=true;$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';$('#end').classList.add('pulse')}pairUI()};
 const GUIDE={'대기':'👋 준비가 끝났으면 [시작]을 눌러 주세요.','AGENT_SPEAKING':'🔊 AI가 질문하는 중이에요. 끝까지 들어 주세요.','AGENT_THINKING':'질문 생성 중입니다… 잠시만 기다려 주세요','USER_SPEAKING':'🎤 말씀하세요! 다 끝나면 [답변 끝]을 눌러 주세요.','세션 종료됨 — 리포트 확인':'✅ 끝! 아래 측정 요약을 확인하고 [기록 저장]을 눌러 주세요.','종료':'⏹ 세션이 끝났어요.'};
 new MutationObserver(()=>{if(window.pairsDone){$('#guide').textContent='🎉 10쌍 완료! 마지막 질문을 들은 뒤 [세션 종료]를 눌러 결과를 확인하세요.';return}const s=$('#state').textContent;const g=s.startsWith('듣는 중')?GUIDE.USER_SPEAKING:GUIDE[s];if(g){$('#guide').textContent=g;$('#guide').classList.toggle('busy',s=='AGENT_THINKING')}}).observe($('#state'),{childList:true,characterData:true,subtree:true});
 setInterval(()=>{const v=[...document.querySelectorAll('#opts select')].map(s=>s.value);if(v.length)$('#cfgsum').textContent='— '+(sel?.id||'')+' · '+v.slice(0,3).join(' · ').replace('ollamax:','외장 ')},1000);
@@ -211,11 +212,15 @@ async function showRun(id){const d=await (await fetch('/api/live_runs/'+id)).jso
  (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)rows.push(['⚡ AI 끼어들기','',t.question,'',rateSel(id,i,d.ratings?.[i]),'']);else{if(t.stt_text)rows.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','',vd(t)]);if(t.question)rows.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',rateSel(id,i,d.ratings?.[i]),''])}});
  $('#rundetail').innerHTML=`<b>${d.saved_at.replace('T',' ')} 상세</b> ${r.partial_save?'<span class="err">(세션 종료 없이 저장됨)</span>':''}`+T(['누구','쌍 유형','내용','응답','질문 점수(1~5)','AI 판정(참고용)·참고 정답'],rows.map(c=>c.map((x,i)=>i==2?esc(x):x)));$('#rundetail').scrollIntoView({behavior:'smooth'})}
 
+// ---- live wait clock: counts up until the AI starts speaking ----
+let _clk=null;
+function clockStart(label){clockStop(true);const t0=performance.now();const show=()=>{$('#clockbox').innerHTML=`⏱ ${label} <span style="color:var(--acc)">${((performance.now()-t0)/1000).toFixed(1)}초</span> 경과…`};show();_clk={t0,label,iv:setInterval(show,100)}}
+function clockStop(silent){if(!_clk)return;clearInterval(_clk.iv);const s=((performance.now()-_clk.t0)/1000).toFixed(1);$('#clockbox').innerHTML=silent?'':`✅ ${_clk.label} → <b style="color:var(--ok)">${s}초</b> 만에 AI가 말을 시작했어요`;_clk=null}
 // ---- mic gating: mic is off while the AI talks, on again for my turn ----
 let micOn=true,synthDone=false,micOffAt=0;
 function setMic(on){if(micOn===on)return;micOn=on;try{stream&&stream.getAudioTracks().forEach(t=>t.enabled=on)}catch(_){}
  $('#livemeter').style.visibility=on?'visible':'hidden';$('#livestate').textContent=on?'🎤 내 차례 — 말씀하세요 (다 끝나면 [답변 끝])':'🔇 AI가 말하는 중 — 마이크는 꺼져 있어요';if(!on){micOffAt=Date.now();$('#livebar').style.width='0'}}
-function micGate(m){const t=m.type;if(t=='AGENT_THINKING'||t=='audio'||t=='SESSION_READY'||(t=='AGENT_SPEAKING'&&m.data?.state=='started')){synthDone=false;setMic(false)}
+function micGate(m){const t=m.type;if(t=='AGENT_THINKING'&&!_clk)clockStart('AI가 질문을 만드는 중');if(t=='audio'||t=='SESSION_ENDED'||t=='ERROR')clockStop(t!='audio');if(t=='AGENT_THINKING'||t=='audio'||t=='SESSION_READY'||(t=='AGENT_SPEAKING'&&m.data?.state=='started')){synthDone=false;setMic(false)}
  else if(t=='AGENT_SPEAKING'&&m.data?.state=='synth_done')synthDone=true;else if(t=='SESSION_ENDED'){synthDone=true;micOn=false;setMic(true)}}
 setInterval(()=>{if(micOn||typeof ac=='undefined'||!ac)return;const el=Date.now()-micOffAt;if((synthDone&&ac.currentTime>=playT-0.02&&el>600)||el>90000)setTimeout(()=>setMic(true),300)},150);
 // ---- running transcript of the whole conversation ----
@@ -229,7 +234,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
 let _meterRaf=0;function startMeter(an){cancelAnimationFrame(_meterRaf);const buf=new Float32Array(an.fftSize);let quiet=performance.now();
  const tick=()=>{an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const r=Math.sqrt(s/buf.length);$('#livebar').style.width=Math.min(100,r*400)+'%';
   if(r>0.015||!micOn)quiet=performance.now();$('#liveno').textContent=(performance.now()-quiet>6000)?'⚠ 6초 넘게 소리가 안 들어와요. 마이크 선택/음량을 확인하세요.':'';_meterRaf=requestAnimationFrame(tick)};tick()}
-$('#start').onclick=async()=>{if(await micCheck2()){$('#livecap').textContent='';$('#livefinal').textContent='';$('#guide').textContent='첫 질문 생성 중입니다… (지문을 읽는 중이라 길면 10초쯤 걸려요)';$('#guide').classList.add('busy');_startOrig()}};
+$('#start').onclick=async()=>{if(await micCheck2()){$('#livecap').textContent='';$('#livefinal').textContent='';$('#guide').textContent='첫 질문 생성 중입니다… (지문을 읽는 중이라 길면 10초쯤 걸려요)';$('#guide').classList.add('busy');clockStart('첫 질문 준비 중');_startOrig()}};
 $('#setpassage').onclick=async()=>{const t=$('#passage').value.trim();if(!t){$('#passagestat').textContent='⚠ 지문이 비어 있어요. 글을 붙여넣어 주세요.';return}
  const r=await (await fetch('/api/passage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:t})})).json();
  const nt=t.replace(/\r/g,'').replace(/\n{2,}/g,'\u0001').replace(/\s*\n\s*/g,' ').replace(/\u0001/g,'\n');const n=nt.split(/(?<=[.!?。])\s+|\n+/).filter(x=>x.trim().length>=10).length;
@@ -239,7 +244,7 @@ const pCount=()=>{const t=$('#passage').value;const nt=t.replace(/\r/g,'').repla
 $('#passage').addEventListener('input',pCount);pCount();
 $('#clearpassage').onclick=async()=>{$('#passage').value='';pCount();await fetch('/api/passage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:''})});$('#passagestat').textContent='지문을 지웠어요. 시작하면 기본 RFP 질문이 나와요.'};
 $('#start').addEventListener('click',()=>{$('#convlog').innerHTML='';micOn=true;setMic(false);pairN=0;window.pairsDone=false;$('#end').classList.remove('pulse');$('#done').innerHTML='';$('#pairtype').value='문답';pairUI()});
-pairUI();$('#repeat').onclick=()=>{flush();cmd('REPEAT_QUESTION')()};$('#skip').onclick=()=>{flush();cmd('SKIP_QUESTION')()};$('#end').onclick=cmd('END_SESSION');
+pairUI();$('#repeat').onclick=()=>{flush();cmd('REPEAT_QUESTION')();clockStart('질문 다시 듣기')};$('#skip').onclick=()=>{flush();cmd('SKIP_QUESTION')();clockStart('다음 질문 준비 중')};$('#end').onclick=cmd('END_SESSION');
 function renderReport(r){lastReport=r;const rows=(r.turns||[]).map((t,i)=>`<tr><td>${i+1}</td><td>${t.interjection?'(끼어들기) ':''}${t.question||''}</td><td>${t.stt_text||''}</td><td>${t.action||t.kind||''}</td></tr>`).join('');
  $('#report').innerHTML=`<h2>리포트</h2><p class="mut">질문 원문/답변 전사는 리포트에서만 표시됩니다.</p><div class="mut">처음 질문: ${(r.asked||[])[0]||''}</div><table><tr><th>#</th><th>다음 질문</th><th>직전 답변 전사</th><th>Action</th></tr>${rows}</table>${metricsHtml(r.metrics)}`}
 function metricsHtml(m){if(!m)return'';const th=['#','유형','쌍 유형','응답(초)','받아쓰기','분석','질문 첫 글자','음성 첫 조각','답변 글자수'];const g=(t,k)=>t.stages_s&&t.stages_s[k]!=null?t.stages_s[k].toFixed(2):'-';

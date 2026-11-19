@@ -6,7 +6,7 @@ from .answer_analyzer import AnswerAnalyzer
 from .coverage import Coverage
 from .interjection import make_policy, Decision
 from .llm import LLM
-from .planner import decide_action, gen_prompt, GEN_SYS, is_repeat, is_repeat_request
+from .planner import decide_action, gen_prompt, interject_prompt, GEN_SYS, is_repeat, is_repeat_request
 from .interjection import numeric_conflict, numbers, _unit, _num, _kw
 from .question_queue import QuestionQueue
 
@@ -126,7 +126,7 @@ class QAEngine:
         a.off_topic = 0.8 if w >= 25 and len(kq & _kw(answer)) == 0 else 0.0
         a.summary = answer[:60]; return a
 
-    async def plan_and_stream(self, answer: str, a: Assessment, forced_action: Action | None = None, verdict: dict | None = None):
+    async def plan_and_stream(self, answer: str, a: Assessment, forced_action: Action | None = None, verdict: dict | None = None, interject_kind: str | None = None):
         """Decide action, then yield (action, token) pairs. Question strategy changes which path is used."""
         elapsed = (time.monotonic() - self.t0) / 1800
         act = forced_action or decide_action(a, self.followups, self.queue.peek() is not None, elapsed_ratio=elapsed)
@@ -154,11 +154,12 @@ class QAEngine:
             nxt = self.queue.peek()                                        # a not-yet-asked prepared question as an angle hint -> keeps follow-ups from circling one topic
             if nxt and not is_repeat(nxt.text, self.asked_texts): seed = nxt.text
         prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed, (verdict or {}).get("verdict", ""))
+        if interject_kind: prompt = interject_prompt(interject_kind, answer, self.cur.text if self.cur else "", self.asked_texts)
         buf = ""
         for attempt in range(2):                      # attempt 2 only if the first one starts like an already-asked question (small models loop)
             buf = ""; held: list[str] = []; ok = False; abort = False
             pr = prompt if attempt == 0 else prompt + "※ 방금 만든 질문은 이미 한 질문과 시작이 같았다. 완전히 다른 첫 단어와 문장 틀로, 위 '관점'에 맞춰 다시 질문하라.\n"
-            agen = self.fast.stream(GEN_SYS, pr, 100)
+            agen = self.fast.stream(getattr(self, "gen_sys", GEN_SYS), pr, 100)
             async for tok in agen:
                 buf += tok
                 if not ok:

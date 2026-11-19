@@ -200,7 +200,7 @@ class VoiceRuntime:
         from ..core.contracts_util import synthetic_assessment
         a = synthetic_assessment(d)
         _MK.set({"INTERJECTION_TRIGGERED": t_trig})
-        gen = self.e.plan_and_stream(partial, a, forced_action=act)
+        gen = self.e.plan_and_stream(partial, a, forced_action=act, interject_kind=d.kind)
         act, q = await self._speak_stream(gen, "interjection")
         self.responses.append({"interjection": True, "question": q.strip(), "marks": dict(self._cur()), "kind": d.kind})
         self.emit(EventType.QUESTION_STARTED, text=q.strip(), interjection=True, kind=d.kind)

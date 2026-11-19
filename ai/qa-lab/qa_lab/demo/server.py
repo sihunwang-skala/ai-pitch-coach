@@ -224,6 +224,12 @@ async def ws_voice(ws: WebSocket):
             for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
         rt = make_runtime(eng, lambda ev: out.put_nowait(("j", {**ev.to_dict(), "session_id": sid})), lambda pcm, m: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())))
         rt.sid = sid
+        try:                                                       # Whisper vocabulary hint: the passage's own terms (or the default RFP terms when no passage)
+            if hasattr(rt.stt, "prompt"):
+                if not hasattr(rt.stt, "_default_prompt"): rt.stt._default_prompt = rt.stt.prompt
+                from ..core.passage import stt_terms
+                rt.stt.prompt = (stt_terms(passage) if passage else rt.stt._default_prompt) or None
+        except Exception: pass
         async def sender():
             while True:
                 k, v = await out.get()
