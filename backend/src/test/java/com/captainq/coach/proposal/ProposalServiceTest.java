@@ -5,6 +5,7 @@ import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -13,6 +14,7 @@ import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,8 +37,9 @@ class ProposalServiceTest {
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, documentStorage, objectStorage);
+            documentRepository, videoRepository, documentStorage, objectStorage, engineClient);
 
     @Test
     void 제안을_지우면_딸린_영상_회차_문서를_먼저_지운다() {
@@ -115,6 +118,33 @@ class ProposalServiceTest {
 
         verify(objectStorage, never()).delete(anyString());
         verify(documentStorage, never()).delete(anyString());
+    }
+
+    @Test
+    void 제안을_지우면_회차의_엔진_리포트도_지운다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt imported = Attempt.imported(null, 1, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
+        Attempt uploading = Attempt.uploaded(null, 2); // 분석 전이라 엔진 리포트가 없음
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(imported, uploading));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient).deleteReport("engine-1");
+        verify(engineClient, times(1)).deleteReport(anyString());
+    }
+
+    @Test
+    void 분석_중이라_막히면_엔진_리포트도_지우지_않는다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzing = Attempt.uploaded(null, 1);
+        analyzing.markAnalyzing("engine-1");
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
+
+        assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
+
+        verify(engineClient, never()).deleteReport(anyString());
     }
 
     // 키만 정해 둔 가짜 영상

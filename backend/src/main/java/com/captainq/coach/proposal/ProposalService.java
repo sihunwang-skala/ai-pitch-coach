@@ -6,6 +6,7 @@ import com.captainq.coach.attempt.AttemptStatus;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -34,6 +35,7 @@ public class ProposalService {
     private final VideoRepository videoRepository;
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
+    private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
 
     // 제안 목록 (최근 작업순)
     public List<ProposalSummaryResponse> getProposals(){
@@ -91,6 +93,11 @@ public class ProposalService {
             }
         }
         List<String> documentKeys = documents.stream().map(Document::getStorageKey).toList();
+        // 분석한 회차·가져온 회차는 엔진에도 리포트(영상·전사·채점)가 있음 → 같이 지움. 업로드 중이던 회차는 null
+        List<String> engineReportIds = attempts.stream()
+                .map(Attempt::getEngineReportId)
+                .filter(engineReportId -> engineReportId != null)
+                .toList();
 
         // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서 → 제안). 순서가 바뀌면 FK 제약에 걸림
         videoRepository.deleteAll(videos);
@@ -102,13 +109,12 @@ public class ProposalService {
         AfterCommit.run(() -> {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
+            engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
         });
 
         // 엔진 쪽: 지금은 engineProjectId를 채우는 코드가 없어 모든 제안에서 null → 지울 발표 건이 없음.
         // 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 생기면 여기서 엔진 DELETE /api/projects/{pid}도 부를 것
         // (그때 발표 건의 리포트도 같이 지우는지 은주 님께 확인)
-        // TODO: 회차의 engineReportId 리포트도 엔진에서 지우기 (엔진에 리포트 삭제 API가 있는지 승민 님이 은주 님께 확인 중).
-        // 지금은 회차를 지워도 엔진에 분석 결과·전사가 남고, 그 리포트가 다른 제안의 가져오기 후보에 다시 뜸
     }
 
     // 다른 메서드(수정·삭제)에서도 재사용할 "엔티티 꺼내기" 도우미

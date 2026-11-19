@@ -2,6 +2,7 @@ package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.ReportView;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -29,6 +30,7 @@ public class AttemptService {
     private final ReportAssembler reportAssembler;
     private final VideoRepository videoRepository;
     private final ObjectStorage objectStorage;
+    private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
 
     // 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (업로드 중 상태로 시작)
     @Transactional
@@ -81,6 +83,11 @@ public class AttemptService {
         if (attempt.getStatus() == AttemptStatus.ANALYZING
                 && previousEngineReportId.equals(attempt.getEngineReportId())) {
             attempt.markReanalyzing(engineReportId);
+            // 실패한 예전 엔진 리포트는 더 안 씀 → 커밋 뒤에 엔진에서 지움
+            AfterCommit.run(() -> engineClient.deleteReport(previousEngineReportId));
+        } else {
+            // 다른 확인이 먼저 다시 요청함 → 방금 만든 중복 요청은 아무도 안 읽음. 엔진이 아직 분석 중이면 409라 로그만 남음
+            AfterCommit.run(() -> engineClient.deleteReport(engineReportId));
         }
         return AttemptStatusResponse.from(attempt);
     }
@@ -128,7 +135,14 @@ public class AttemptService {
                 keys.add(video.getTimelineKey());
             }
         }
-        AfterCommit.run(() -> keys.forEach(objectStorage::delete)); // 커밋 뒤에 파일 지우기
+        // 실패한 회차는 엔진에도 실패 리포트가 남아 있음 (업로드 중이던 회차는 엔진 리포트가 없음)
+        String engineReportId = attempt.getEngineReportId();
+        AfterCommit.run(() -> { // 커밋 뒤에 파일·엔진 리포트 지우기
+            keys.forEach(objectStorage::delete);
+            if (engineReportId != null) {
+                engineClient.deleteReport(engineReportId);
+            }
+        });
     }
 
     // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1
