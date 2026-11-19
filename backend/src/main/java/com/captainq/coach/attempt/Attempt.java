@@ -61,6 +61,9 @@ public class Attempt extends BaseTimeEntity {
 
     private Double durationSec; // 영상 길이(초)
 
+    @Enumerated(EnumType.STRING)
+    private AttemptFailReason failReason; // FAILED일 때만. 화면이 "다시 올리기"·"다시 분석하기"를 고르는 데 씀
+
     // 실제로 연습한 시각 (한국 시간). createdAt은 "우리 DB에 저장된 시각"이라 가져오기를 하면 연습 시각과 달라짐
     private LocalDateTime rehearsedAt;
 
@@ -118,10 +121,16 @@ public class Attempt extends BaseTimeEntity {
         this.status = AttemptStatus.ANALYZING;
     }
 
-    // 업로드·분석 실패 (끝나지 않은 회차만)
-    public void markFailed() {
+    // 업로드·분석 실패 (끝나지 않은 회차만). 이유를 같이 남김
+    public void markFailed(AttemptFailReason reason) {
         requireStatus(AttemptStatus.UPLOADING, AttemptStatus.ANALYZING);
         this.status = AttemptStatus.FAILED;
+        this.failReason = reason;
+    }
+
+    // 취소(삭제)할 수 있는 회차인지 — 영상을 올리다 그만뒀거나 실패한 회차만. 분석 중·완료는 지우지 않음
+    public boolean isCancellable() {
+        return status == AttemptStatus.UPLOADING || status == AttemptStatus.FAILED;
     }
 
     // 상태 전이 가드: 지금 상태가 허용 목록에 없으면 409 (엔진 콜백이 중복·늦게 와도 DONE·FAILED가 뒤집히지 않게)
