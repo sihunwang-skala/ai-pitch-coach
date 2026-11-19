@@ -108,6 +108,8 @@ public class ProposalService {
         // 엔진 쪽: 지금은 engineProjectId를 채우는 코드가 없어 모든 제안에서 null → 지울 발표 건이 없음.
         // 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 생기면 여기서 엔진 DELETE /api/projects/{pid}도 부를 것
         // (그때 발표 건의 리포트도 같이 지우는지 은주 님께 확인)
+        // TODO: 회차의 engineReportId 리포트도 엔진에서 지우기 (엔진에 리포트 삭제 API가 있는지 승민 님이 은주 님께 확인 중).
+        // 지금은 회차를 지워도 엔진에 분석 결과·전사가 남고, 그 리포트가 다른 제안의 가져오기 후보에 다시 뜸
     }
 
     // 트랜잭션이 있으면 커밋 뒤에, 없으면(단위 테스트) 바로 실행 — AttemptService.afterCommit과 같은 것
