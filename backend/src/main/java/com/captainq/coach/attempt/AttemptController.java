@@ -1,7 +1,9 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.AttemptCreateRequest;
 import com.captainq.coach.attempt.dto.AttemptImportRequest;
 import com.captainq.coach.attempt.dto.AttemptImportResponse;
+import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.ImportCandidateResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -9,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,6 +28,28 @@ import java.util.List;
 public class AttemptController {
 
     private final AttemptImportService attemptImportService;
+    private final AttemptService attemptService;
+
+    @Operation(summary = "회차 만들기 (영상 올리기 전에 먼저)")
+    @PostMapping
+    public ResponseEntity<AttemptStatusResponse> createAttempt(@PathVariable Long proposalId,
+                                                               @Valid @RequestBody AttemptCreateRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(attemptService.createAttempt(proposalId, request.videoSource()));
+    }
+
+    @Operation(summary = "회차 상태 (분석 중 화면이 5초마다)")
+    @GetMapping("/{attemptId}")
+    public AttemptStatusResponse getAttemptStatus(@PathVariable Long proposalId, @PathVariable Long attemptId) {
+        return attemptService.getAttemptStatus(proposalId, attemptId);
+    }
+
+    @Operation(summary = "회차 취소 (업로드 중·실패한 회차만)")
+    @DeleteMapping("/{attemptId}")
+    public ResponseEntity<Void> cancelAttempt(@PathVariable Long proposalId, @PathVariable Long attemptId) {
+        attemptService.cancelAttempt(proposalId, attemptId);
+        return ResponseEntity.noContent().build();
+    }
 
     @Operation(summary = "엔진 결과 불러오기 - 가져올 수 있는 리포트 목록")
     @GetMapping("/import-candidates")

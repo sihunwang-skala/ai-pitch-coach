@@ -1,12 +1,13 @@
 // pages/ProposalHome/ProposalHomePage.tsx — 제안 홈 (제안 하나의 준비 현황, 피그마 v4)
 // 제목·발표일은 내 제안 목록에서 읽고, 숫자·할 일은 제안 홈 API가 생길 때까지 mocks/proposalHome.ts의 예시 값을 보여 줌
-import { Link, useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { Badge, Button, Loading, PageHero } from '@/components';
+import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { MOCK_PROPOSAL_HOME, type HomeTodo } from '@/mocks/proposalHome';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useProposalsQuery } from '@/queries/proposals';
-import { countDaysUntil, formatDday, formatMonthDay } from '@/utils/date';
+import { countDaysUntil, formatDday } from '@/utils/date';
 import { parseId } from '@/utils/params';
 import styles from './ProposalHomePage.module.css';
 
@@ -32,17 +33,11 @@ export function ProposalHomePage() {
   if (proposal === undefined) return <NotFoundPage />;
 
   const date = proposal.presentationDate;
-  const chipText =
-    date === null ? proposal.title : `${proposal.title} · 발표 ${formatMonthDay(date)}`;
   const title = date === null ? '제안 발표 준비' : `제안 발표 ${formatDday(countDaysUntil(date))}`;
 
   return (
     <PageHero
-      eyebrow={
-        <Link className={styles.switch} to={paths.proposals()}>
-          {chipText} ⌄
-        </Link>
-      }
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
       title={title}
       subtitle={home.summary}
       below={

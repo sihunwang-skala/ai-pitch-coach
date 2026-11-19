@@ -28,6 +28,13 @@
   color: var(--color-text);
 }
 
+/* 넓은 메뉴 — 창보다 넓어지지 않게 */
+.wide {
+  width: min(var(--size-menu-wide), calc(100vw - var(--space-7)));
+  padding: var(--space-2);
+  border-radius: var(--radius-xl);
+}
+
 .right {
   right: 0;
 }
