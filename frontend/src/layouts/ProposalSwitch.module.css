@@ -1,0 +1,69 @@
+/* 제목 위 — 제안 이름 칩 */
+.switch {
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 목록 한 줄 — 이름과 발표일, 지금 보는 제안에는 오른쪽에 칩 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-1) 0;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+}
+
+.meta {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-sub);
+}
+
+.now {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.now::before {
+  content: '';
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.line {
+  width: 100%;
+  height: var(--border-width);
+  margin: var(--space-1-5) 0;
+  border: 0;
+  background: var(--color-border);
+}
