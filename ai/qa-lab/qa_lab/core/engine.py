@@ -13,6 +13,11 @@ from .question_queue import QuestionQueue
 SEG_SYS = """RFP 평가 보조기. 발표 구간을 보고 JSON만: {"covered":[{"req":"id","score":0~1,"quote":"발표 인용"}],"questions":[{"text":"평가위원이 할 꼬리질문(한국어 1문장)","req":"id","priority":0~1,"evidence":"근거"}]}
 발표가 요구사항을 충분히 설명했으면 covered에 넣고 질문은 만들지 않는다. 수치 근거가 없거나 RFP와 다르거나 빠진 부분만 질문한다. 질문은 최대 2개."""
 
+KW_NO = re.compile(r"(잘 ?모르|모르겠|모릅니다|모르는|기억이 ?(안|잘)|패스|다음 ?질문|넘어가|죄송)")
+JUDGE_SYS = """당신은 면접 채점관이다. [참고 지문]을 정답 기준으로 [질문]에 대한 [답변]을 판정한다.
+JSON만: {"verdict":"맞음|부분 맞음|틀림","why":"한국어 한 문장(틀리거나 빠진 부분이 있으면 맞는 내용이 무엇인지)"}
+규칙: 지문과 같은 뜻이면 맞음, 일부만 맞거나 빠진 게 있으면 부분 맞음, 지문과 다르거나 엉뚱하면 틀림. 한국어로만 쓴다."""
+
 class QAEngine:
     def __init__(self, fast: LLM, reqs: list[Requirement], deep: LLM | None = None, strategy="hybrid", interjection="hybrid", rfp_title="제안요청서"):
         self.fast = fast; self.deep = deep or fast; self.reqs = reqs; self.strategy = strategy
@@ -49,6 +54,45 @@ class QAEngine:
         return {"added": added, "resolved": resolved, "pending": len(self.queue.pending())}
 
     # ---------- Phase B ----------
+    # ---------- answer judgement + next-area policy (live experiment) ----------
+    def refs_for(self, text: str, k: int = 2) -> str:
+        kw = _kw(text); sc = sorted(self.reqs, key=lambda r: -len(kw & _kw(r.text)))
+        return " ".join(r.text for r in sc[:k])
+    def quick_verdict(self, answer: str, question: str | None = None) -> dict:
+        """Zero-LLM verdict used to choose the next area (keeps the 2 s target); the LLM verdict is added later for the report."""
+        q = question if question is not None else (self.cur.text if self.cur else ""); ref = self.refs_for(q)
+        if KW_NO.search(answer) and len(answer.strip()) < 90: return {"verdict": "모름", "why": "모른다고 답했어요.", "ref": ref}
+        ov = len(_kw(answer) & _kw(ref))
+        return {"verdict": "맞음" if ov >= 4 else "부분 맞음" if ov >= 2 else "틀림", "why": "", "ref": ref}
+    async def judge_answer(self, answer: str, question: str | None = None) -> dict:
+        q = question if question is not None else (self.cur.text if self.cur else ""); ref = self.refs_for(q)
+        if KW_NO.search(answer) and len(answer.strip()) < 90: v = {"verdict": "모름", "why": "모른다고 답했어요.", "ref": ref}
+        else:
+            verdict, why = "부분 맞음", ""
+            try:
+                d = await self.fast.json(JUDGE_SYS, f"[참고 지문]\n{ref}\n[질문]\n{q}\n[답변]\n{answer[:600]}", 90)
+                if isinstance(d, dict):
+                    x = str(d.get("verdict", "")).replace(" ", "")
+                    verdict = "맞음" if x.startswith("맞") else "틀림" if x.startswith("틀") else "부분 맞음"; why = str(d.get("why", ""))[:160]
+            except Exception: pass
+            v = {"verdict": verdict, "why": why, "ref": ref}
+        self.__dict__.setdefault("verdicts", []).append(v); return v
+    def next_action(self, v: dict, a: Assessment) -> Action:
+        """Never drill one area twice: wrong / don't-know -> new area; right or partial -> at most one deeper follow-up, then new area."""
+        if a.contradictions and self.followups < 1: return Action.CHALLENGE
+        if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
+        return Action.DEEPEN if self.followups < 1 else Action.SWITCH
+    def _pop_fresh(self):
+        while True:
+            q = self.queue.pop()
+            if q is None: return None
+            if not is_repeat(q.text, self.asked_texts): return q
+    def _next_topic(self) -> str | None:
+        used = self.__dict__.setdefault("used_topics", set()); pool = [r for r in self.reqs if r.id not in used]
+        if not pool: used.clear(); pool = list(self.reqs)
+        if not pool: return None
+        used.add(pool[0].id); return pool[0].text
+
     def first_question(self) -> Question | None:
         q = self.queue.pop()
         if q: self._asked(q)
@@ -82,7 +126,7 @@ class QAEngine:
         a.off_topic = 0.8 if w >= 25 and len(kq & _kw(answer)) == 0 else 0.0
         a.summary = answer[:60]; return a
 
-    async def plan_and_stream(self, answer: str, a: Assessment, forced_action: Action | None = None):
+    async def plan_and_stream(self, answer: str, a: Assessment, forced_action: Action | None = None, verdict: dict | None = None):
         """Decide action, then yield (action, token) pairs. Question strategy changes which path is used."""
         elapsed = (time.monotonic() - self.t0) / 1800
         act = forced_action or decide_action(a, self.followups, self.queue.peek() is not None, elapsed_ratio=elapsed)
@@ -95,19 +139,21 @@ class QAEngine:
             return
         seed = None
         if act == Action.SWITCH or (self.strategy == "precomputed" and act != Action.CHALLENGE):
-            q = self.queue.pop()
+            q = self._pop_fresh()
             if q:
                 self._asked(q); self.answers.append(answer); self._record(answer, a, act, q.text)
                 for w in re.findall(r"\S+\s*", q.text): yield act, w      # precomputed question: no LLM call
                 return
-            if act == Action.SWITCH: yield Action.END, ""; return
+            if act == Action.SWITCH:
+                if getattr(self, "keep_going", False): seed = self._next_topic()     # prepared questions used up: ask about the next not-yet-used passage sentence
+                else: yield Action.END, ""; return
         ev = self.cur.evidence if self.cur else ""
         if a.contradictions and self.cur and self.cur.req_id:
             ev = ev or self.cov.reqs[self.cur.req_id].text
         if seed is None and act in (Action.DEEPEN, Action.VERIFY, Action.CLARIFY) and len(self.asked_texts) >= 2:
             nxt = self.queue.peek()                                        # a not-yet-asked prepared question as an angle hint -> keeps follow-ups from circling one topic
             if nxt and not is_repeat(nxt.text, self.asked_texts): seed = nxt.text
-        prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed)
+        prompt = gen_prompt(act, self.cur.text if self.cur else "", answer, a, ev, self.asked_texts, seed, (verdict or {}).get("verdict", ""))
         buf = ""
         for attempt in range(2):                      # attempt 2 only if the first one starts like an already-asked question (small models loop)
             buf = ""; held: list[str] = []; ok = False; abort = False
@@ -120,15 +166,17 @@ class QAEngine:
                     if len(buf.strip()) >= 14:
                         if attempt == 0 and self._same_start(buf): abort = True; break
                         ok = True
-                        for t in held: yield act, t
+                        yield act, "".join(held).lstrip(" -•·\n\t0123456789.)")       # models sometimes start with a list bullet copied from the prompt
                         held = []
+                        if "?" in buf or "？" in buf: break
                 else: yield act, tok
+                if ok and ("?" in tok or "？" in tok): break                      # one question only (small models tend to append a second one)
             if abort:
                 await agen.aclose(); continue
             for t in held: yield act, t
             break
         self.last_repeat = is_repeat(buf, self.asked_texts)   # flagged for metrics; we don't block streaming on it
-        self.answers.append(answer); self.followups += 1 if act != Action.SWITCH else 0
+        self.answers.append(answer); self.followups = 0 if act == Action.SWITCH else self.followups + 1
         nq = Question(buf.strip(), act, self.cur.req_id if self.cur else None, 1.0, "answer", ev, status="asked")
         self.queue.items.append(nq); self.asked_texts.append(nq.text); self.cur = nq; self.spoken_full = nq.text; self.heard_chars = len(nq.text)
         self._record(answer, a, act, nq.text)

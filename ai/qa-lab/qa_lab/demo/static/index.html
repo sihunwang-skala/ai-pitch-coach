@@ -131,7 +131,7 @@ $('#start').onclick=async()=>{['finish','repeat','skip','end'].forEach(i=>$('#'+
    if(m.type=='USER_SPEAKING'){$('#livestate').textContent='🟢 말하는 중으로 감지됨';if(m.data?.partial){$('#livecap').textContent=m.data.partial;$('#livecap').dataset.t=Date.now()}}
    if(m.type=='USER_SPEAKING'&&m.data?.partial&&$('#showtxt').checked)log('부분 전사: '+m.data.partial,'mut');
    if(m.type=='AGENT_THINKING'||m.type=='USER_SPEAKING'){firstPlay=null;totalS=0}
-   if(m.type=='ANSWER_COMPLETED'){$('#livestate').textContent='⚪ 답변 확정';$('#livefinal').textContent='✅ 확정된 전사: '+(m.data?.text||'');$('#livecap').textContent=''}
+   if(m.type=='ANSWER_COMPLETED'&&!m.data?.late){$('#livestate').textContent='⚪ 답변 확정';$('#livefinal').textContent='✅ 확정된 전사: '+(m.data?.text||'');$('#livecap').textContent=''}
    if(m.type=='ANSWER_COMPLETED'&&$('#showtxt').checked)log('내 답변: '+m.data.text);
    if(m.type=='QUESTION_STARTED')log(m.data.interjection?'⚡ 끼어들기 질문: '+m.data.text:($('#showtxt').checked?'AI 질문: '+m.data.text:'AI 질문 재생됨 (텍스트 숨김)'))}};
  ws.onclose=()=>{$('#state').textContent='종료';node&&node.disconnect();stream&&stream.getTracks().forEach(t=>t.stop());ac&&ac.close()}};
@@ -173,14 +173,16 @@ function micCheck2(){return new Promise(async res=>{const box=$('#miccheck');box
  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind=='audioinput'&&d.deviceId!='communications');
  $('#micsel').innerHTML=devs.map(d=>`<option value="${d.deviceId}" ${d.deviceId==cur?'selected':''}>${d.label||'마이크'}${/iphone|ipad/i.test(d.label)?'  📱(폰)':/macbook|내장|built-in/i.test(d.label)?'  💻(맥북)':''}</option>`).join('');
  $('#micsel').onchange=()=>open($('#micsel').value)})}
+const VC={'맞음':'var(--ok)','부분 맞음':'var(--warn)','틀림':'var(--bad)','모름':'var(--mut)'};
+const vd=t=>t&&t.verdict?`<b style="color:${VC[t.verdict]||'inherit'}">${esc(t.verdict)}</b> ${esc(t.why||'')}<div class="mut">참고(지문): ${esc(t.ref||'')}</div>`:'';
 const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
 async function renderDone(r){const m=r.metrics||{},asked=r.asked||[],mt=m.turns||[];const f1=(x,d=2)=>x==null?'-':Number(x).toFixed(d);
- const conv=[];if(asked[0])conv.push(['AI 첫 질문','',asked[0],'','']);
- (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)conv.push(['⚡ AI 끼어들기','',t.question,'',r.run_id?rateSel(r.run_id,i,null):'']);else{if(t.stt_text)conv.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','']);if(t.question)conv.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',r.run_id?rateSel(r.run_id,i,null):''])}});
+ const conv=[];if(asked[0])conv.push(['AI 첫 질문','',asked[0],'','','']);
+ (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)conv.push(['⚡ AI 끼어들기','',t.question,'',r.run_id?rateSel(r.run_id,i,null):'','']);else{if(t.stt_text)conv.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','',vd(t)]);if(t.question)conv.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',r.run_id?rateSel(r.run_id,i,null):'',''])}});
  let h=`<div class="guide" style="background:color-mix(in srgb,var(--ok) 18%,var(--card));border-color:var(--ok);font-size:22px">🎉 실험이 끝났습니다!</div>
  <div class="card" style="margin-bottom:10px"><b>⏱ 걸린 시간·측정</b><div style="line-height:1.8">총 소요 <b>${f1(m.wall_s,0)}초</b> · 주고받은 턴 <b>${m.n_turns??'-'}</b>개 · AI 끼어들기 <b>${m.n_interjections??0}</b>회 ${(m.interjection_times_s||[]).length?'(말 시작 후 '+m.interjection_times_s.join(', ')+'초)':''}<br>[답변 끝] 후 첫 소리까지 평균 <b>${f1(m.e2e_mean_s)}초</b> · 최대 <b>${f1(m.e2e_max_s)}초</b> · 2초 이내 <b>${m.under_2s??'-'}</b><br>모델 ${esc(m.llm)} · 추정 비용 <b>$${m.est_cost_usd??0}</b> ${m.cloud?'(클라우드 추정)':'(로컬 0원)'}</div></div>
  <div class="card" style="margin-bottom:10px"><b>🗒 내 질문·답변 전사</b> <span class="mut">(Whisper가 받아쓴 글 그대로 · 이 화면에만 표시되고 밖으로 나가지 않아요)</span>
- <table><tr><th>#</th><th>누구</th><th>쌍 유형</th><th>내용</th><th>응답</th><th>질문 점수(1~5)</th></tr>${conv.map((c,i)=>`<tr><td>${i+1}</td><td>${c[0]}</td><td>${esc(c[1])}</td><td>${esc(c[2])}</td><td>${c[3]}</td><td>${c[4]}</td></tr>`).join('')}</table></div>`;
+ <table><tr><th>#</th><th>누구</th><th>쌍 유형</th><th>내용</th><th>응답</th><th>질문 점수(1~5)</th><th>AI 판정(참고용)·참고 정답</th></tr>${conv.map((c,i)=>`<tr><td>${i+1}</td><td>${c[0]}</td><td>${esc(c[1])}</td><td>${esc(c[2])}</td><td>${c[3]}</td><td>${c[4]}</td><td>${c[5]||''}</td></tr>`).join('')}</table></div>`;
  try{const rk=await (await fetch('/api/ranking')).json();const fin=(rk.rows||[]).filter(x=>x.stage=='결승');const o=cur();const norm=s=>String(s||'').replace(/^ollamax?:/,'');
   const mine=x=>norm(x.cfg.llm)==norm(o.llm)&&x.cfg.strategy==o.strategy&&x.cfg.interjection==o.interjection&&String(o.stt).includes(x.cfg.stt)&&(/av/i.test(String(o.tts))?'av':'say')==x.cfg.tts;
   const me=fin.find(mine);const top=fin.slice(0,10);
@@ -205,9 +207,9 @@ async function loadRuns(){const el=$('#runsout');const runs=await (await fetch('
  h+=T(['시작 시각','구성','지문(자)','턴','평균 응답(초)','최대(초)','2초 이내','끼어들기(전체)','오탐/유도적중','내 점수','비용','상세'],runs.map(r=>[r.saved_at.replace('T',' '),`${esc(String(r.config.llm||'').replace('ollamax:','외장 ').replace('ollama:',''))} · ${esc(r.config.interjection||'')}`,r.passage_chars||'-',r.n_turns??'-',f(r.e2e_mean_s),f(r.e2e_max_s),r.under_2s||'-',r.n_interjections??'-',r.ij?`${r.ij.false_interjections}/${r.ij.normal_pairs} · ${r.ij.caught}/${r.ij.induce_pairs}`:'-',r.quality_mean!=null?f(r.quality_mean,1)+'점('+r.n_rated+')':'-',r.cloud?'$'+f(r.cost,4):'0 (로컬)',`<button onclick="showRun('${r.id}')">열기</button> <button onclick="delRun('${r.id}')">삭제</button>`]));
  h+='<div id="rundetail" style="margin-top:12px"></div><p class="mut">오탐 = 정상 대답(문답) 중 AI가 잘못 끼어든 횟수/전체, 유도적중 = 끼어들기 유도 쌍에서 AI가 끼어든 횟수/전체. 실제 목소리 전사는 이 컴퓨터(data/live_runs, git 제외)에만 있어요.</p>';el.innerHTML=h}
 async function delRun(id){if(!confirm('이 실험 기록을 삭제할까요?'))return;await fetch('/api/live_runs/'+id,{method:'DELETE'});loadRuns()}
-async function showRun(id){const d=await (await fetch('/api/live_runs/'+id)).json();const r=d.report||{},m=r.metrics||{},mt=m.turns||[];const rows=[];if((r.asked||[])[0])rows.push(['AI 첫 질문','',r.asked[0],'','']);
- (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)rows.push(['⚡ AI 끼어들기','',t.question,'',rateSel(id,i,d.ratings?.[i])]);else{if(t.stt_text)rows.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','']);if(t.question)rows.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',rateSel(id,i,d.ratings?.[i])])}});
- $('#rundetail').innerHTML=`<b>${d.saved_at.replace('T',' ')} 상세</b> ${r.partial_save?'<span class="err">(세션 종료 없이 저장됨)</span>':''}`+T(['누구','쌍 유형','내용','응답','질문 점수(1~5)'],rows.map(c=>c.map((x,i)=>i==2?esc(x):x)));$('#rundetail').scrollIntoView({behavior:'smooth'})}
+async function showRun(id){const d=await (await fetch('/api/live_runs/'+id)).json();const r=d.report||{},m=r.metrics||{},mt=m.turns||[];const rows=[];if((r.asked||[])[0])rows.push(['AI 첫 질문','',r.asked[0],'','','']);
+ (r.turns||[]).forEach((t,i)=>{const x=mt[i]||{};if(t.interjection)rows.push(['⚡ AI 끼어들기','',t.question,'',rateSel(id,i,d.ratings?.[i]),'']);else{if(t.stt_text)rows.push(['🧑 나(받아쓴 글)',x.label||'',t.stt_text,'','',vd(t)]);if(t.question)rows.push(['AI 꼬리질문','',t.question,x.e2e_s!=null?x.e2e_s+'초':'-',rateSel(id,i,d.ratings?.[i]),''])}});
+ $('#rundetail').innerHTML=`<b>${d.saved_at.replace('T',' ')} 상세</b> ${r.partial_save?'<span class="err">(세션 종료 없이 저장됨)</span>':''}`+T(['누구','쌍 유형','내용','응답','질문 점수(1~5)','AI 판정(참고용)·참고 정답'],rows.map(c=>c.map((x,i)=>i==2?esc(x):x)));$('#rundetail').scrollIntoView({behavior:'smooth'})}
 
 // ---- mic gating: mic is off while the AI talks, on again for my turn ----
 let micOn=true,synthDone=false,micOffAt=0;
@@ -218,7 +220,7 @@ function micGate(m){const t=m.type;if(t=='AGENT_THINKING'||t=='audio'||t=='SESSI
 setInterval(()=>{if(micOn||typeof ac=='undefined'||!ac)return;const el=Date.now()-micOffAt;if((synthDone&&ac.currentTime>=playT-0.02&&el>600)||el>90000)setTimeout(()=>setMic(true),300)},150);
 // ---- running transcript of the whole conversation ----
 function convAdd(who,text,cls){const d=document.createElement('div');d.className=cls||'';d.innerHTML=`<b>${who}</b> ${esc(text)}`;$('#convlog').appendChild(d);$('#convlog').scrollTop=1e9}
-function convGate(m){const t=m.type,d=m.data||{};if(t=='QUESTION_STARTED'&&d.text)convAdd(d.interjection?'⚡ AI(끼어들기)':d.repeat?'🤖 AI(다시 듣기)':'🤖 AI',d.text,d.interjection?'err':'');if(t=='ANSWER_COMPLETED'&&d.text)convAdd('🧑 나',d.text,'')}
+function convGate(m){const t=m.type,d=m.data||{};if(t=='ANSWER_COMPLETED'&&d.late){const dd=document.createElement('div');dd.innerHTML=`📋 <b style="color:${VC[d.verdict]||'inherit'}">${esc(d.verdict)}</b> ${esc(d.why||'')} <span class="mut">· 참고: ${esc(d.ref||'')}</span>`;dd.style.cssText='margin-left:18px;font-size:13px';$('#convlog').appendChild(dd)}if(t=='QUESTION_STARTED'&&d.text)convAdd(d.interjection?'⚡ AI(끼어들기)':d.repeat?'🤖 AI(다시 듣기)':'🤖 AI',d.text,d.interjection?'err':'');if(t=='ANSWER_COMPLETED'&&d.text&&!d.late)convAdd('🧑 나',d.text,'')}
 const TOASTS={start:'🎙 [시작]을 눌렀어요',finish:'✅ [답변 끝]을 눌렀어요 — AI가 곧 답해요',repeat:'🔁 [질문 다시 듣기]를 눌렀어요',skip:'⏭ [질문 건너뛰기]를 눌렀어요',end:'⏹ [세션 종료]를 눌렀어요 — 리포트를 만드는 중',saverec:'💾 [기록 저장]을 눌렀어요',resetrec:'🗑 기록을 지웠어요',setpassage:'📥 [지문 넣기]를 눌렀어요',clearpassage:'지문을 지웠어요',micgo:'✅ 이 마이크로 시작해요',miccancel:'취소했어요'};
 let _toastT=0;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(_toastT);_toastT=setTimeout(()=>t.classList.remove('on'),1800)}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;

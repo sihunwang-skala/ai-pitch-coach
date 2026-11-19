@@ -177,12 +177,23 @@ class VoiceRuntime:
             defer_bg = text
         else:
             a = await self.e.analyze_answer(text); self.mark("ANSWER_ANALYSIS_COMPLETED")
-        gen = self.e.plan_and_stream(text, a)
+        qprev = self.e.cur.text if self.e.cur else ""
+        v = self.e.quick_verdict(text, qprev) if getattr(self.e, "keep_going", False) else None   # live experiment: cheap verdict picks the next area (no extra latency)
+        gen = self.e.plan_and_stream(text, a, forced_action=(self.e.next_action(v, a) if v else None), verdict=v)
         self.mark("QUESTION_DECISION_COMPLETED")
         act, q = await self._speak_stream(gen, "followup")
         if self.e.strategy in ("two_track", "precomputed"): self.bg = asyncio.create_task(self.e.analyze_answer(text))   # deep track runs while the user answers, never competes with question generation
-        self.responses.append({"stt_text": text, "assessment": a.__dict__, "action": act.value if act else None, "question": q.strip(), "marks": mk if hold is not None else dict(self._cur()), "interjected_during": self.interjected, "speculative": hold is not None})
+        self.responses.append({"stt_text": text, "assessment": a.__dict__, "action": act.value if act else None, "question": q.strip(), "marks": mk if hold is not None else dict(self._cur()), "interjected_during": self.interjected, "speculative": hold is not None, "quick_verdict": v and v["verdict"], "verdict": v and v["verdict"], "why": v and v["why"], "ref": v and v["ref"]})
         ev(EventType.QUESTION_STARTED, text=q)
+        if v: asyncio.create_task(self._late_verdict(self.responses[-1], text, qprev))
+
+    async def _late_verdict(self, entry, text, qprev):
+        """After the follow-up is already playing: have the local LLM judge the answer against the passage; shown in the report and live transcript."""
+        try:
+            jv = await self.e.judge_answer(text, qprev)
+            entry["verdict"], entry["why"], entry["ref"] = jv["verdict"], jv["why"], jv["ref"]
+            self.emit(EventType.ANSWER_COMPLETED, text=text, late=True, verdict=jv["verdict"], why=jv["why"], ref=jv["ref"])
+        except Exception: pass
 
     async def _speak_interjection(self, d, partial, t_trig):
         act = KIND_ACTION.get(d.kind, Action.CLARIFY)
