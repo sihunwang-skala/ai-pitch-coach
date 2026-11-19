@@ -164,5 +164,59 @@ async def finals():
         out_path.write_text(json.dumps({"base": base, "plan_size": len(plan), "standings": rows}, ensure_ascii=False, indent=1))
     await unload_all(); print("[tournament] finals done:", len(rows), "of", len(plan), flush=True)
 
+# ---------------- cloud round: only OpenAI models whose input AND output price are <= $5 per 1M tokens ----------------
+CLOUD_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5-mini", "gpt-5-nano", "gpt-4.1-mini", "gpt-4o-mini"]
+
+CLOUD_MODELS_10 = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o", "o3"]      # output price $5 < x <= $10 per 1M tokens
+
+async def cloud_round(models=CLOUD_MODELS, out_name="tournament_cloud.json", axis_name="클라우드 LLM(입출력 $5 이하)"):
+    """Same Stage-2 conditions (best Stage-1 config, interjection off) with each affordable OpenAI model as the question generator."""
+    s1 = json.loads((R / "tournament_stage1.json").read_text()); cfg = {**s1["best_single_config"], "interjection": "off"}
+    prev = json.loads((R / out_name).read_text())["axes"][0]["standings"] if (R / out_name).exists() else []
+    rows = [r for r in prev if r["cfg"]["llm"] not in {f"openai:{m}" for m in models}]          # keep what was already measured; never re-measure
+    from ..cases import case_b
+    for m in models:
+        old = case_b._STT.pop("tts:av", None)
+        if old is not None:
+            try: old.p.kill()
+            except Exception: pass
+        try: rows.append(await asyncio.wait_for(evaluate({**cfg, "llm": f"openai:{m}"}, f"LLM=openai:{m}"), 600))
+        except Exception as ex: print(f"[tournament] LLM=openai:{m}: FAILED {repr(ex)[:120]}", flush=True)
+        (R / out_name).write_text(json.dumps({"base": cfg, "axes": [{"axis": axis_name, "field": "llm", "rule": "usable", "standings": sorted(rows, key=KEYS["usable"]), "survivors": []}]}, ensure_ascii=False, indent=1))
+    ok = sorted([r for r in rows if r.get("mean_e2e") is not None], key=KEYS["usable"])
+    print("[tournament] cloud round top 2:", [r["cfg"]["llm"] for r in ok[:2]], flush=True)
+
+# ---------------- focused trio: repeat each model 3x; cross-judging (a model never judges its own questions) ----------------
+async def trio(models=("gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra"), reps=3):
+    import statistics
+    s1 = json.loads((R / "tournament_stage1.json").read_text()); cfg = {**s1["best_single_config"], "interjection": "off"}; scn = {x["id"]: x for x in dataset.load()}
+    judges = {m: make_llm("openai:" + m) for m in models}
+    for j in judges.values(): await j.warm()
+    from ..cases import case_b
+    rows = []
+    for m in models:
+        samples = []; t0 = time.time(); per_rep = []
+        for rep in range(reps):
+            old = case_b._STT.pop("tts:av", None)
+            if old is not None:
+                try: old.p.kill()
+                except Exception: pass
+            doc = await amain("B", {**cfg, "llm": f"openai:{m}", "turn_mode": "manual"}, E2E_SET, None, realtime=True); rep_e2e = []
+            for r in doc["results"]:
+                q = r.get("question") or ""; s = scn[r["id"]]; sc = []
+                for jm, j in judges.items():
+                    if jm == m or not q: continue
+                    sc.append(_score(await j.json(JSYS, f"[질문]\n{s['q']}\n[답변]\n{s['text']}\n[꼬리질문]\n{q}", 150)))
+                qual = round(sum(sc) / len(sc), 2) if sc else None; e = r.get("e2e_s"); rep_e2e.append(e)
+                samples.append({"id": r["id"], "rep": rep + 1, "e2e": e, "quality": qual, "question": q, "cer": r.get("cer")})
+            per_rep.append(round(sum(x for x in rep_e2e if x is not None) / max(1, sum(x is not None for x in rep_e2e)), 2))
+        e2e = [x["e2e"] for x in samples if x["e2e"] is not None]; ql = [x["quality"] for x in samples if x["quality"] is not None]
+        usable = [bool(x["e2e"] is not None and x["e2e"] <= 2.0 and x["quality"] is not None and x["quality"] >= 3.5) for x in samples]
+        row = {"label": f"LLM=openai:{m} (3회 반복)", "cfg": {**cfg, "llm": f"openai:{m}"}, "wall_sec": round(time.time() - t0, 1), "mean_e2e": round(statistics.mean(e2e), 2), "e2e_std": round(statistics.pstdev(e2e), 2),
+               "e2e_min": round(min(e2e), 2), "e2e_max": round(max(e2e), 2), "per_rep_mean_e2e": per_rep, "under_2s": round(sum(x <= 2.0 for x in e2e) / len(samples), 2), "mean_quality": round(statistics.mean(ql), 2),
+               "usable_rate": round(sum(usable) / len(samples), 2), "mean_cer": round(statistics.mean(x["cer"] for x in samples if x["cer"] is not None), 3), "interj_f1": None, "false_interj": 0, "rows": samples, "judges": [j for j in models if j != m]}
+        rows.append(row); print(f"[tournament] {row['label']}: e2e {row['mean_e2e']}s (±{row['e2e_std']}, {row['e2e_min']}~{row['e2e_max']}) reps {per_rep} quality {row['mean_quality']} usable {row['usable_rate']} ({row['wall_sec']}s)", flush=True)
+        (R / "tournament_trio.json").write_text(json.dumps({"base": cfg, "axes": [{"axis": "클라우드 3종 반복 비교", "field": "llm", "rule": "usable", "standings": sorted(rows, key=KEYS["usable"]), "survivors": []}]}, ensure_ascii=False, indent=1))
+
 if __name__ == "__main__":
-    asyncio.run({"stage1": stage1, "stage2": stage2, "finals": finals}.get(sys.argv[1]) and {"stage1": stage1, "stage2": stage2, "finals": finals}[sys.argv[1]]() or stage2_extra(sys.argv[2:]))
+    asyncio.run(trio() if sys.argv[1] == "trio" else cloud_round(sys.argv[2:] or CLOUD_MODELS) if sys.argv[1] == "cloud" else cloud_round(CLOUD_MODELS_10, "tournament_cloud10.json", "클라우드 LLM(출력 $5~10)") if sys.argv[1] == "cloud10" else {"stage1": stage1, "stage2": stage2, "finals": finals}.get(sys.argv[1]) and {"stage1": stage1, "stage2": stage2, "finals": finals}[sys.argv[1]]() or stage2_extra(sys.argv[2:]))

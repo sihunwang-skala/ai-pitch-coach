@@ -124,6 +124,22 @@ async def api_voice_sim(body: dict):
     from ..simulator.voice_sim import run
     return await run(body, turns=int(body.get("turns", 3)))
 
+def ensure_ext_ollama() -> bool:
+    """External-drive models (ollamax:) need a second Ollama server on :11435 that reads the SAMSUNG library. Start it if needed."""
+    import httpx, os, subprocess
+    url = os.environ.get("OLLAMA_EXT_URL", "http://127.0.0.1:11435")
+    def up():
+        try: httpx.get(url + "/api/tags", timeout=2); return True
+        except Exception: return False
+    if up(): return True
+    lib = pathlib.Path("/Volumes/SAMSUNG/LocalLLM-Library/ollama-models")
+    if not lib.exists(): return False
+    subprocess.Popen(["ollama", "serve"], env={**os.environ, "OLLAMA_MODELS": str(lib), "OLLAMA_HOST": "127.0.0.1:11435"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        time.sleep(0.5)
+        if up(): return True
+    return False
+
 def get_build(case, opts):
     key = (case, json.dumps(opts, sort_keys=True))
     if key not in _BUILT: _BUILT.clear(); _BUILT[key] = importlib.import_module(f"qa_lab.cases.{CASES[case]['module']}").build(opts)
@@ -152,6 +168,7 @@ async def ws_voice(ws: WebSocket):
     opts["turn_mode"] = "manual" if manual else "auto"
     if not manual: opts.setdefault("confirm_ms", "1500")                 # auto mode: prepare early, speak only after 1.5 s of silence
     errs = validate(case, opts)
+    if not errs and str(opts.get("llm", "")).startswith("ollamax:") and not await asyncio.to_thread(ensure_ext_ollama): errs = ["외장하드(SAMSUNG) 모델을 쓰려면 외장하드가 연결돼 있어야 해요."]
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
     if STATE["active"]: STATE["active"].cancel()               # case switch: tear down the previous session
     sid = f"s{int(time.time())}"; out: asyncio.Queue = asyncio.Queue(); rt = None

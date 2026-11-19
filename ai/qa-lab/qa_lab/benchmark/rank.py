@@ -5,7 +5,9 @@ import json, pathlib
 R = pathlib.Path(__file__).resolve().parents[2] / "results"; D = pathlib.Path(__file__).resolve().parents[2] / "docs"
 WEIGHTS = {"usable": .30, "quality": .20, "speed": .20, "cer": .10, "interj": .10, "cost": .05, "privacy": .05}
 LABEL = {"usable": "쓸 만한 비율", "quality": "질문 품질", "speed": "응답 속도", "cer": "받아쓰기 정확도", "interj": "끼어들기 정확도", "cost": "비용", "privacy": "프라이버시"}
-LLM_COST_PER_1000 = {"gpt-6-luna": .15, "gpt-6.1-terra": 1.45, "gpt-6.2-sol": 2.9, "gpt-6.2-astra": 11.6}      # USD per 1,000 follow-ups (docs/OPENAI_PRICING.md)
+PRICE = {"gpt-6-luna": (0.10, 0.50), "gpt-6.1-terra": (1.00, 5.00), "gpt-6.2-sol": (2.00, 10.00), "gpt-6.2-astra": (8.00, 40.00), "gpt-5.6-luna": (0.20, 1.20), "gpt-5.4-mini": (0.75, 4.50),
+         "gpt-5.4-nano": (0.20, 1.25), "gpt-5-mini": (0.25, 2.00), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-mini": (0.40, 1.60), "gpt-4o-mini": (0.15, 0.60), "gpt-6.1-sol": (2.00, 10.00), "gpt-6-sol": (2.00, 10.00), "gpt-5.1": (1.25, 10.00), "gpt-5": (1.25, 10.00), "gpt-4.1": (2.00, 8.00), "gpt-4o": (2.50, 10.00), "o3": (2.00, 8.00)}     # USD per 1M tokens (official pricing page)
+LLM_COST_PER_1000 = {m: round(0.7 * i + 0.15 * o, 3) for m, (i, o) in PRICE.items()}      # USD per 1,000 follow-ups (700 in + 150 out tokens each)
 STT_COST_PER_1000 = {"gpt-transcribe": 2.25}                                                                 # 0.5 min answer x $0.0045/min x 1,000
 
 def cloud_cost(cfg):
@@ -33,12 +35,12 @@ def collect(with_unranked=False):
     import datetime as _dt, glob
     def ts(x): return _dt.datetime.fromtimestamp(x).strftime("%m-%d %H:%M")
     windows = {}
-    for f, stage, logs in (("tournament_stage1.json", "1단계", "log_tournament_stage1.txt"), ("tournament_stage2.json", "2단계", "log_tournament_stage2*.txt"), ("tournament_finals.json", "결승", "log_tournament_finals*.txt")):
+    for f, stage, logs in (("tournament_stage1.json", "1단계", "log_tournament_stage1.txt"), ("tournament_stage2.json", "2단계", "log_tournament_stage2*.txt"), ("tournament_finals.json", "결승", "log_tournament_finals*.txt"), ("tournament_cloud.json", "클라우드 라운드", "log_tournament_cloud*.txt"), ("tournament_cloud10.json", "클라우드 라운드 $5~10", "log_tournament_cloud10*.txt"), ("tournament_trio.json", "클라우드 3종 반복", "log_tournament_trio*.txt")):
         fp = R / f
         if fp.exists():
             starts = [pathlib.Path(g).stat().st_birthtime for g in glob.glob(str(R / logs))] or [fp.stat().st_mtime]
             windows[stage] = (ts(min(starts)), ts(fp.stat().st_mtime))
-    for f, stage in (("tournament_stage1.json", "1단계"), ("tournament_stage2.json", "2단계"), ("tournament_finals.json", "결승")):
+    for f, stage in (("tournament_stage1.json", "1단계"), ("tournament_stage2.json", "2단계"), ("tournament_finals.json", "결승"), ("tournament_cloud.json", "클라우드 라운드"), ("tournament_cloud10.json", "클라우드 라운드 $5~10"), ("tournament_trio.json", "클라우드 3종 반복")):
         fp = R / f
         if not fp.exists(): continue
         d = json.loads(fp.read_text())
@@ -68,7 +70,7 @@ def write():
          "| 응답 속도 | 버튼을 누른 뒤 AI 첫 소리까지 평균 시간 | 1초 이하=1, 3초 이상=0, 사이는 직선 | 20% |",
          "| 받아쓰기 정확도 | 글자 오류율(CER) | 1−CER÷0.3 (0 이하는 0) | 10% |",
          "| 끼어들기 정확도 | 정답 라벨 시나리오에서 F1 | 그대로 | 10% |",
-         "| 비용 | 클라우드 사용 시 1,000회당 추정 비용(USD) | 로컬=1, 클라우드=1−비용÷5 | 5% |",
+         "| 비용 | 클라우드 사용 시 질문 1,000개당 추정 비용(USD) = 0.7×입력가 + 0.15×출력가(백만 토큰당 단가, 질문당 입력 700·출력 150토큰 가정) + 클라우드 받아쓰기 | 로컬=1, 클라우드=1−비용÷5 | 5% |",
          "| 프라이버시 | 음성·텍스트가 외부로 나가는가 | 로컬=1, 클라우드=0 | 5% |", "",
          "**주의:** ☁️ 표시는 클라우드를 쓰는 조합이다. 실제 RFP나 실제 녹음에는 쓸 수 없고 합성·공개 데이터 전용이다. 표본은 시나리오 3개이므로 점수 차이가 작으면 동률로 본다(±3점).", ""]
     scn = sorted({x for r in rows for x in r["scenarios"]})
@@ -82,14 +84,14 @@ def write():
           "- **질문 품질 채점:** 심사 모델 `gpt-6-luna`가 관련성·근거·깊이·자연스러움을 1~5점으로 채점해 평균(합성 텍스트만 전송). 끼어들기 비교 실험은 품질을 채점하지 않음.",
           "- **한계:** 표본 3개, 합성 음성, 서버 기준 지연. 점수 차이 ±3점 이내는 동률로 해석. 1~2단계는 서로 다른 축을 기준 구성에서 하나씩 바꾼 비교라 서로 다른 단계의 점수를 직접 비교하면 안 된다.", ""]
     L += ["## 측정 범위", "", "| 단계 | 바꾼 축 | 후보 수 | 시험 횟수(조합×시나리오 3) | 측정 시간대 |", "|---|---|---|---|---|"]
-    for stage in ("1단계", "2단계", "결승"):
+    for stage in ("1단계", "2단계", "결승", "클라우드 라운드", "클라우드 라운드 $5~10", "클라우드 3종 반복"):
         sub = [r for r in rows if r["stage"] == stage]
         if sub: L.append(f"| {stage} | {', '.join(sorted({r['axis'] for r in sub}))} | {len(sub)} | {len(sub)}회 × 3 = {len(sub)*3}개 응답 | {sub[0]['window'][0]} ~ {sub[0]['window'][1]} (날짜 2026-11-19) |")
     L.append("")
-    for stage in ("1단계", "2단계", "결승"):
+    for stage in ("1단계", "2단계", "결승", "클라우드 라운드", "클라우드 라운드 $5~10", "클라우드 3종 반복"):
         sub = [r for r in rows if r["stage"] == stage]
         if not sub: continue
-        L += [f"## {stage} 랭킹", "", "| 순위 | 조합 | 점수 | 쓸 만함 | 품질 | 속도(s) | CER | 끼어들기 F1 | 비용/1000 |", "|---|---|---|---|---|---|---|---|---|"]
+        L += [f"## {stage} 랭킹", "", "| 순위 | 조합 | 점수 | 쓸 만함 | 품질 | 속도(s) | CER | 끼어들기 F1 | 비용(질문 1,000개당) |", "|---|---|---|---|---|---|---|---|---|"]
         for r in sub: L.append(f"| {r['rank']} | {'☁️ ' if r['cloud'] else ''}{r['label']} | **{r['score']}** | {r['parts'].get('usable','-')} | {r['mean_quality'] or '-'} | {r['mean_e2e'] or '-'} | {r['mean_cer'] if r['mean_cer'] is not None else '-'} | {r['interj_f1'] if r['interj_f1'] is not None else '-'} | ${r['cost_per_1000']} |")
         L.append("")
         L += [f"### {stage} 조합 구성 상세", "", "| 순위 | LLM | 받아쓰기 | 질문 전략 | 끼어들기 | TTS | 답변 끝내기 | 시나리오 수 | 시험 전체 소요(초, 모델 불러오기 포함·점수 미반영) | 오류 |", "|---|---|---|---|---|---|---|---|---|---|"]

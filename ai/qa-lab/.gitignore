@@ -25,3 +25,5 @@ results/real_qa_mini_t13*
 results/log_tournament*.txt
 results/log_chain_finals.txt
 results/log_tournament_ax.txt
+results/log_tournament_cloud*.txt
+results/log_tournament_trio.txt
