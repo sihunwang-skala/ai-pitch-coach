@@ -29,7 +29,13 @@ export function DeleteProposalDialog({ proposalId, title, onClose }: DeletePropo
       ref={dialogRef}
       className={styles.dialog}
       aria-labelledby="delete-proposal-title"
-      onClose={onClose}
+      // 이 창은 수정 창(<dialog>) 안에 그려져서, 막지 않으면 React가 cancel·close를 바깥 창에도 전함
+      // → Esc를 눌렀을 때 바깥 창의 "입력한 내용이 지워져요" 확인이 뜨거나 수정 창까지 닫힘
+      onCancel={(event) => event.stopPropagation()}
+      onClose={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
     >
       <header className={styles.header}>
         <h2 id="delete-proposal-title" className={styles.title}>

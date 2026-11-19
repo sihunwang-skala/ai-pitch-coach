@@ -48,11 +48,14 @@ export function useUpdateProposalMutation(proposalId: number) {
   });
 }
 
-// 지운 뒤 내 제안 목록을 다시 받음
+// 지운 뒤 내 제안 목록을 다시 받음. 지운 제안의 상세는 캐시에서 없앰 (다시 받으려다 404가 나지 않게)
 export function useDeleteProposalMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deleteProposal,
+    onSuccess: (_data, proposalId) => {
+      queryClient.removeQueries({ queryKey: queryKeys.proposal(proposalId) });
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
     },
