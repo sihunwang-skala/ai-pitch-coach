@@ -98,6 +98,26 @@ public class EngineClient {
         }
     }
 
+    /**
+     * 엔진 리포트를 통째로 지움 (DELETE /api/reports/{id}) — 영상·리포트·전사·채점까지.
+     * 우리 회차·제안을 지운 뒤(커밋 뒤) 부르는 정리 작업이라, 실패해도 예외를 던지지 않고 로그만 남긴다.
+     * 이미 없으면(404) 지운 것과 같음. 엔진이 아직 분석 중이면 409를 주는데, 우리는 분석 중인 회차를 지우지 않으므로
+     * 드문 경우(분석 제한 시간이 지나 실패 처리했는데 엔진은 아직 도는 등)라 로그만 남기고 넘어간다.
+     */
+    public void deleteReport(String engineReportId) {
+        try {
+            engineRestClient.delete()
+                    .uri("/api/reports/{id}", engineReportId)
+                    .retrieve()
+                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
+                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
+                    })
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 리포트를 지우지 못함: engineReportId={} reason={}", engineReportId, e.getMessage());
+        }
+    }
+
     // 리포트 전체 원본 — Attempt.reportJson에 그대로 저장할 문자열 (6절)
     // 엔진이 404면 "없는 리포트"(사용자가 고를 수 있는 문제)라 404로 구분하고, 그 밖의 실패(401·5xx·연결 실패·시간 초과)는 502
     public String fetchReport(String engineReportId) {

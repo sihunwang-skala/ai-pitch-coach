@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -31,8 +32,9 @@ class AttemptServiceTest {
     private final ReportAssembler reportAssembler = mock(ReportAssembler.class);
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
     private final AttemptService service = new AttemptService(
-            attemptRepository, proposalRepository, reportAssembler, videoRepository, objectStorage);
+            attemptRepository, proposalRepository, reportAssembler, videoRepository, objectStorage, engineClient);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -99,6 +101,21 @@ class AttemptServiceTest {
         verify(videoRepository).deleteAll(List.of(video));
         verify(attemptRepository).delete(uploading);
         verify(objectStorage).delete("videos/3/12/original.mp4");
+        verify(engineClient, never()).deleteReport(anyString()); // 업로드 중이던 회차는 엔진 리포트가 없음
+    }
+
+    @Test
+    void 실패한_회차를_취소하면_엔진의_실패_리포트도_지움() {
+        Attempt failed = Attempt.uploaded(proposal, 4);
+        failed.markAnalyzing("r1");
+        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
+        when(videoRepository.findAllByAttemptId(3L)).thenReturn(List.of());
+
+        service.cancelAttempt(7L, 3L);
+
+        verify(attemptRepository).delete(failed);
+        verify(engineClient).deleteReport("r1");
     }
 
     @Test
@@ -123,6 +140,20 @@ class AttemptServiceTest {
 
         assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
         assertThat(analyzing.getAnalysisRequestCount()).isEqualTo(2);
+        verify(engineClient).deleteReport("r3"); // 늦은 쪽이 만든 중복 요청은 정리
+        verify(engineClient, never()).deleteReport("r2");
+    }
+
+    @Test
+    void 다시_요청이_반영되면_예전_엔진_리포트를_지움() { // 영상 주소 만료로 실패한 r1은 더 안 씀
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+
+        service.saveReanalysis(3L, "r1", "r2");
+
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
+        verify(engineClient).deleteReport("r1");
     }
 
     @Test
