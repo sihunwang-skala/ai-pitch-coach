@@ -7,6 +7,7 @@ import { PublicLayout } from '@/layouts/PublicLayout';
 import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
+import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { OverviewPage } from '@/pages/Overview/OverviewPage';
@@ -46,7 +47,7 @@ export const router = createBrowserRouter([
           { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
           { path: 'documents', element: <OverviewPage /> }, // 인서 — 자료 올리기
           { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
-          { path: 'rehearsal', element: <PlaceholderPage name="발표 리허설" /> }, // 인서
+          { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
           { path: 'qa', element: <PlaceholderPage name="질의응답 연습" /> }, // 인서
           { path: 'qa/questions', element: <PlaceholderPage name="예상 질문 목록" /> }, // 인서
           // '리포트' 메뉴 — 탭(발표 리포트 · 질의응답 리포트 · 회차 비교)을 같이 씀
