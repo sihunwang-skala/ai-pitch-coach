@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -54,6 +55,13 @@ public class ProposalController {
     public ResponseEntity<Void> updateProposal(@PathVariable Long id,
                                                @Valid @RequestBody ProposalUpdateRequest request){
         proposalService.updateProposal(id, request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "제안 삭제")
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteProposal(@PathVariable Long id){
+        proposalService.deleteProposal(id);
         return ResponseEntity.noContent().build();
     }
 }

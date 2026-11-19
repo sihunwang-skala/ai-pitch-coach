@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ErrorCode {
     PROPOSAL_NOT_FOUND(HttpStatus.NOT_FOUND, "제안을 찾을 수 없어요"),
+    PROPOSAL_ANALYZING(HttpStatus.CONFLICT, "분석 중인 회차가 있어 지금 지울 수 없어요. 분석이 끝난 뒤 다시 시도해 주세요"),
     DOCUMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "문서를 찾을 수 없어요"),
     DOCUMENT_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 파일 형식이에요"),
     DOCUMENT_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했어요"),

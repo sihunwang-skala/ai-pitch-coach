@@ -22,6 +22,9 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     // 제안의 마지막 회차 — 다음 회차 번호 = 이 번호 + 1
     Optional<Attempt> findTopByProposalIdOrderByAttemptNoDesc(Long proposalId);
 
+    // 제안을 지울 때 그 제안의 회차 줄을 지움 (FK 때문에 제안보다 먼저, 영상 줄보다는 나중에). 영상 파일은 ProposalService가 커밋 뒤에 지움
+    void deleteAllByProposalId(Long proposalId);
+
     // 어느 회차로든 이미 가져온 엔진 리포트 id 전체 — 가져오기 후보 목록에서 빼려고 (리포트당 한 번만 가져올 수 있음)
     @Query("select a.engineReportId from Attempt a where a.engineReportId is not null")
     List<String> findAllEngineReportIds();
