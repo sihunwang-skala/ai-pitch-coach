@@ -1,5 +1,5 @@
 // src/queries/attempts.ts — 리허설 영상 올리기 + 분석 시작, 분석 상태 확인 훅
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
@@ -58,9 +58,10 @@ export function useCancelAttemptMutation(proposalId: number) {
   });
 }
 
-// 회차의 분석 상태 (UPLOADING → ANALYZING → DONE / FAILED)
-export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
-  return useQuery({
+// 회차의 분석 상태를 묻는 설정 (UPLOADING → ANALYZING → DONE / FAILED). 끝나거나 실패할 때까지 5초마다 다시 물음
+// 분석 중 창(useAttemptStatusQuery)과 헤더 알림(useQueries)이 같은 설정을 써서, 같은 회차는 한 번만 물음
+export function attemptStatusOptions(proposalId: number, attemptId: number) {
+  return queryOptions({
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
     queryFn: () => getAttemptStatus(proposalId, attemptId),
     refetchInterval: (query) => {
@@ -69,4 +70,8 @@ export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
       return 5000;
     },
   });
+}
+
+export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
+  return useQuery(attemptStatusOptions(proposalId, attemptId));
 }

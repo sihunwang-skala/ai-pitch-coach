@@ -84,6 +84,11 @@
   transition: width 1s linear; /* 1초마다 바뀌는 값이 끊기지 않고 이어져 보이게 */
 }
 
+/* 단계가 끝났을 때: 남은 길이를 빠르게 끝까지 채움 (그 뒤에 다음 동그라미가 켜짐) */
+.finishing {
+  transition: width 0.6s ease-out;
+}
+
 .label {
   font-size: var(--font-base);
   text-align: center;

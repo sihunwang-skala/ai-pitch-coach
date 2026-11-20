@@ -8,7 +8,11 @@ const ANALYSIS_RATIO = 0.5; // 분석 시간 ÷ 영상 길이
 const MIN_EXPECTED_SEC = 10; // 아주 짧은 영상에서도 막대가 한 번에 차지 않게
 const MAX_PERCENT = 90; // 진짜로 끝나기 전에는 여기서 멈춤
 
-// videoSec: 분석하는 영상의 길이(초). 모르면 null
+// 분석에 걸릴 것으로 어림한 시간(초). videoSec: 분석하는 영상의 길이(초), 모르면 null
+export function getExpectedAnalysisSec(videoSec: number | null): number {
+  return videoSec === null ? EXPECTED_SEC : Math.max(MIN_EXPECTED_SEC, videoSec * ANALYSIS_RATIO);
+}
+
 export function useFakeProgress(videoSec: number | null): number {
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -18,7 +22,6 @@ export function useFakeProgress(videoSec: number | null): number {
     return () => clearInterval(timer);
   }, []);
 
-  const expectedSec =
-    videoSec === null ? EXPECTED_SEC : Math.max(MIN_EXPECTED_SEC, videoSec * ANALYSIS_RATIO);
+  const expectedSec = getExpectedAnalysisSec(videoSec);
   return Math.min(MAX_PERCENT, Math.round((elapsedSec / expectedSec) * 100));
 }
