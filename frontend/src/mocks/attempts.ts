@@ -3,6 +3,7 @@
 import type {
   AttemptImportResponse,
   AttemptStatusResponse,
+  AttemptSummary,
   ImportCandidate,
   ReportView,
 } from '@/types/api';
@@ -62,6 +63,61 @@ export function mockGetAttemptStatus(attemptId: number): Promise<AttemptStatusRe
     }
   }
   return delay({ ...attempt.status });
+}
+
+// 회차 목록 예시: 1~3회차는 끝난 회차(가져옴·감지 없이 올린 파일·녹화), 그 뒤로 이 탭에서 만든 회차
+const MOCK_FINISHED_ATTEMPTS: AttemptSummary[] = [
+  {
+    attemptId: 1,
+    attemptNo: 1,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'ENGINE',
+    rehearsedAt: '2026-11-12T14:07:00',
+    durationSec: 312.5,
+    totalScore: 3.4,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
+  },
+  {
+    attemptId: 2,
+    attemptNo: 2,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'UPLOAD',
+    rehearsedAt: '2026-11-15T10:30:00',
+    durationSec: 287.0,
+    totalScore: 3.2,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery'], // 감지 없이 올린 파일 → 총점 항목이 2개뿐이라 1회차와 총점을 잇지 않음
+  },
+  {
+    attemptId: 3,
+    attemptNo: 3,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'RECORDING',
+    rehearsedAt: '2026-11-18T19:12:00',
+    durationSec: 296.4,
+    totalScore: 3.9,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
+  },
+];
+
+export function mockGetAttempts(): Promise<AttemptSummary[]> {
+  const created: AttemptSummary[] = [...attempts.values()]
+    .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
+    .map(({ status }) => ({
+      ...status,
+      videoSource: 'UPLOAD',
+      rehearsedAt: null,
+      durationSec: null,
+      totalScore: null,
+      rubricVersion: null,
+      totalItems: [],
+    }));
+  return delay([...MOCK_FINISHED_ATTEMPTS, ...created].sort((a, b) => a.attemptNo - b.attemptNo));
 }
 
 // 회차 취소 — 업로드 중·실패한 회차만 지울 수 있음 (서버는 그 외 409)

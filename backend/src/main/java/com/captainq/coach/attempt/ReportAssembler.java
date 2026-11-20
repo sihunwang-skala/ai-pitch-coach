@@ -41,6 +41,42 @@ public class ReportAssembler {
         return new ReportView(header(attempt, proposalTitle), cards(report), items(report), alerts(report));
     }
 
+    /**
+     * 총점에 실제로 들어간 항목 id 목록 (엔진 report.json 1.3의 total_items).
+     * 감지 결과 없이 올린 회차는 ["speech_rate", "delivery"]처럼 짧아서, 회차 비교는 이 목록이 같은 회차끼리만 총점을 잇는다.
+     * 리포트가 없는 회차(업로드 중·분석 중·실패)는 빈 목록.
+     */
+    public List<String> totalItems(Attempt attempt) {
+        if (attempt.getReportJson() == null) {
+            return List.of();
+        }
+        JsonNode report;
+        try {
+            report = parseReport(attempt);
+        } catch (BusinessException e) {
+            // 깨진 회차 하나 때문에 회차 목록 전체가 실패하지 않게 그 회차만 빈 목록 (그 회차 리포트를 열면 그때 에러)
+            return List.of();
+        }
+
+        JsonNode totalItems = report.path("total_items");
+        if (totalItems.isArray()) { // 1.3부터 엔진이 준 목록 (path()는 칸이 없어도 null이 아니라 빈 노드를 줌)
+            return texts(totalItems);
+        }
+
+        // 1.3 이전 리포트: 엔진과 같은 규칙(scoring.total_items)으로 직접 계산 — 점수가 있고 in_total이 false가 아닌 항목
+        List<String> keys = new ArrayList<>();
+        for (var entry : report.path("items").properties()) {
+            JsonNode item = entry.getValue();
+            boolean scored = item.path("score").isNumber();
+            boolean inTotal = !item.path("in_total").isBoolean() || item.path("in_total").asBoolean(); // 없으면 넣는 항목
+            if (scored && inTotal) {
+                keys.add(entry.getKey());
+            }
+        }
+        keys.sort(Comparator.comparingInt(this::orderOf)); // jsonb는 키 순서를 보존하지 않아서 ITEM_ORDER 순서로
+        return keys;
+    }
+
     // 헤더는 report.json을 다시 읽지 않고, 가져올 때 Attempt 칸으로 꺼내 둔 값을 씀
     private Header header(Attempt attempt, String proposalTitle) {
         return new Header(attempt.getId(), attempt.getAttemptNo(), proposalTitle, attempt.getRehearsedAt(),

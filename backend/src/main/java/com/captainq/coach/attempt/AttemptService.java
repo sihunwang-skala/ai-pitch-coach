@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
+import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ReportView;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
@@ -53,6 +54,17 @@ public class AttemptService {
         }
         proposal.touch();
         return AttemptStatusResponse.from(savedAttempt);
+    }
+
+    // 제안의 회차 목록 (회차 번호순) — 리포트의 회차 선택, 홈의 회차별 막대·발표 시간 추이
+    public List<AttemptSummaryResponse> getAttempts(Long proposalId) {
+        // 회차가 0개인 제안(빈 목록)과 없는 제안(404)을 화면이 구분하게. 제안 내용은 안 쓰니 있는지만 확인
+        if (!proposalRepository.existsById(proposalId)) {
+            throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        }
+        return attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId).stream()
+                .map(attempt -> AttemptSummaryResponse.from(attempt, reportAssembler.totalItems(attempt)))
+                .toList();
     }
 
     // 회차 상태 (DB 그대로). 엔진 진행 확인은 AttemptAnalysisService.refreshStatus가 이걸 읽고 판단
