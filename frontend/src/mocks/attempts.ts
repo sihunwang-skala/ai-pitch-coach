@@ -1,17 +1,31 @@
 // src/mocks/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트 응답 예시 (백엔드 API가 생기기 전까지 사용)
-// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING → 상태 확인 3번째에 DONE
+// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING
+// → 상태 확인마다 단계가 QUEUED → TRANSCRIBING → MEASURING → REPORTING → 5번째에 DONE
+// (실제 서버처럼 stage는 상태 확인에서만 옴. 만들기·분석 시작 응답은 null)
 import type {
+  AnalysisStage,
   AttemptImportResponse,
   AttemptStatusResponse,
+  AttemptSummary,
   ImportCandidate,
   ReportView,
+  VideoSource,
 } from '@/types/api';
 
-const POLLS_UNTIL_DONE = 3; // 분석 중 화면이 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 15초)
+const STAGES_WHILE_POLLING: AnalysisStage[] = ['QUEUED', 'TRANSCRIBING', 'MEASURING', 'REPORTING'];
+const POLLS_UNTIL_DONE = STAGES_WHILE_POLLING.length + 1; // 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 20초)
 
 interface MockAttempt {
   status: AttemptStatusResponse;
   polls: number;
+  videoSource: VideoSource; // 회차 목록에 그대로 나옴
+  rehearsedAt: string; // 만든 시각 (서버처럼 한국 시간, 'Z' 없이)
+}
+
+// 지금 시각을 서버 LocalDateTime 모양으로 (예 '2026-11-20T11:05:00')
+function nowLocal(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
 const attempts = new Map<number, MockAttempt>();
@@ -27,28 +41,31 @@ function findAttempt(attemptId: number): MockAttempt {
   if (found !== undefined) return found;
   // 새로고침 등으로 메모리에 없으면 이미 끝난 회차로 봄
   const restored: MockAttempt = {
-    status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null },
+    status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null, stage: null },
     polls: POLLS_UNTIL_DONE,
+    videoSource: 'UPLOAD',
+    rehearsedAt: nowLocal(),
   };
   attempts.set(attemptId, restored);
   return restored;
 }
 
-export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
+export function mockCreateAttempt(videoSource: VideoSource): Promise<AttemptStatusResponse> {
   const attemptId = nextAttemptId++;
   const status: AttemptStatusResponse = {
     attemptId,
     attemptNo: nextAttemptNo++,
     status: 'UPLOADING',
     failReason: null,
+    stage: null,
   };
-  attempts.set(attemptId, { status, polls: 0 });
+  attempts.set(attemptId, { status, polls: 0, videoSource, rehearsedAt: nowLocal() });
   return delay({ ...status });
 }
 
 export function mockStartAnalysis(attemptId: number): Promise<AttemptStatusResponse> {
   const attempt = findAttempt(attemptId);
-  attempt.status = { ...attempt.status, status: 'ANALYZING' };
+  attempt.status = { ...attempt.status, status: 'ANALYZING', stage: null };
   attempt.polls = 0;
   return delay({ ...attempt.status });
 }
@@ -57,11 +74,70 @@ export function mockGetAttemptStatus(attemptId: number): Promise<AttemptStatusRe
   const attempt = findAttempt(attemptId);
   if (attempt.status.status === 'ANALYZING') {
     attempt.polls += 1;
-    if (attempt.polls >= POLLS_UNTIL_DONE) {
-      attempt.status = { ...attempt.status, status: 'DONE' };
-    }
+    attempt.status =
+      attempt.polls >= POLLS_UNTIL_DONE
+        ? { ...attempt.status, status: 'DONE', stage: null }
+        : { ...attempt.status, stage: STAGES_WHILE_POLLING[attempt.polls - 1] ?? null };
   }
   return delay({ ...attempt.status });
+}
+
+// 회차 목록 예시: 1~3회차는 끝난 회차(가져옴·감지 없이 올린 파일·녹화), 그 뒤로 이 탭에서 만든 회차
+const MOCK_FINISHED_ATTEMPTS: AttemptSummary[] = [
+  {
+    attemptId: 1,
+    attemptNo: 1,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'ENGINE',
+    rehearsedAt: '2026-11-12T14:07:00',
+    durationSec: 312.5,
+    totalScore: 3.4,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
+  },
+  {
+    attemptId: 2,
+    attemptNo: 2,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'UPLOAD',
+    rehearsedAt: '2026-11-15T10:30:00',
+    durationSec: 287.0,
+    totalScore: 3.2,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery'], // 감지 없이 올린 파일 → 총점 항목이 2개뿐이라 1회차와 총점을 잇지 않음
+  },
+  {
+    attemptId: 3,
+    attemptNo: 3,
+    status: 'DONE',
+    failReason: null,
+    videoSource: 'RECORDING',
+    rehearsedAt: '2026-11-18T19:12:00',
+    durationSec: 296.4,
+    totalScore: 3.9,
+    rubricVersion: '0.8',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
+  },
+];
+
+export function mockGetAttempts(): Promise<AttemptSummary[]> {
+  const created: AttemptSummary[] = [...attempts.values()]
+    .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
+    .map(({ status, videoSource, rehearsedAt }) => ({
+      attemptId: status.attemptId,
+      attemptNo: status.attemptNo,
+      status: status.status,
+      failReason: status.failReason,
+      videoSource,
+      rehearsedAt,
+      durationSec: null,
+      totalScore: null,
+      rubricVersion: null,
+      totalItems: [],
+    }));
+  return delay([...MOCK_FINISHED_ATTEMPTS, ...created].sort((a, b) => a.attemptNo - b.attemptNo));
 }
 
 // 회차 취소 — 업로드 중·실패한 회차만 지울 수 있음 (서버는 그 외 409)
@@ -106,8 +182,16 @@ export function mockGetImportCandidates(): Promise<ImportCandidate[]> {
 export function mockImportFromEngine(): Promise<AttemptImportResponse> {
   const attemptId = nextAttemptId++;
   attempts.set(attemptId, {
-    status: { attemptId, attemptNo: nextAttemptNo++, status: 'DONE', failReason: null },
+    status: {
+      attemptId,
+      attemptNo: nextAttemptNo++,
+      status: 'DONE',
+      failReason: null,
+      stage: null,
+    },
     polls: POLLS_UNTIL_DONE,
+    videoSource: 'ENGINE',
+    rehearsedAt: nowLocal(),
   });
   return delay({ attemptId });
 }

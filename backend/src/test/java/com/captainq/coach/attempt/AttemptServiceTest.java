@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -89,7 +90,7 @@ class AttemptServiceTest {
     }
 
     @Test
-    void 업로드_중인_회차를_취소하면_영상_줄과_파일까지_지움() { // TODO(cancelAttempt)를 채우면 통과
+    void 업로드_중인_회차를_취소하면_영상_줄과_파일까지_지움() {
         Attempt uploading = Attempt.uploaded(proposal, 4);
         Video video = Video.requested(uploading, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
@@ -119,7 +120,7 @@ class AttemptServiceTest {
     }
 
     @Test
-    void 분석_중인_회차는_취소할_수_없음() { // TODO(cancelAttempt)를 채우면 통과
+    void 분석_중인_회차는_취소할_수_없음() {
         Attempt analyzing = Attempt.uploaded(proposal, 4);
         analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
@@ -167,6 +168,44 @@ class AttemptServiceTest {
         assertError(() -> service.saveAnalysisStarted(3L, 12L, "videos/3/12/timeline.json", "r9"),
                 ErrorCode.ATTEMPT_INVALID_STATUS);
         assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
+    }
+
+    // ── 회차 목록 ──
+
+    @Test
+    void 회차_목록은_회차_번호순으로_돌려줌() {
+        Attempt first = Attempt.imported(proposal, 1, "engine-1", "0.8", 3.2, 28.7, LocalDateTime.now(), "{}");
+        Attempt second = Attempt.uploaded(proposal, 2);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(first, second));
+        when(reportAssembler.totalItems(first)).thenReturn(List.of("speech_rate", "delivery"));
+        when(reportAssembler.totalItems(second)).thenReturn(List.of());
+
+        List<AttemptSummaryResponse> attempts = service.getAttempts(7L);
+
+        assertThat(attempts).extracting(AttemptSummaryResponse::attemptNo).containsExactly(1, 2);
+        assertThat(attempts).extracting(AttemptSummaryResponse::status)
+                .containsExactly(AttemptStatus.DONE, AttemptStatus.UPLOADING);
+        assertThat(attempts.get(0).totalItems()).containsExactly("speech_rate", "delivery");
+        assertThat(attempts.get(1).totalItems()).isEmpty();
+    }
+
+    @Test
+    void 회차가_없는_제안은_빈_목록() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of());
+
+        assertThat(service.getAttempts(7L)).isEmpty();
+    }
+
+    @Test
+    void 없는_제안의_회차_목록은_404() {
+        when(proposalRepository.findById(9L)).thenReturn(Optional.empty());
+        when(proposalRepository.existsById(9L)).thenReturn(false);
+
+        assertError(() -> service.getAttempts(9L), ErrorCode.PROPOSAL_NOT_FOUND);
     }
 
     private void assertError(Runnable call, ErrorCode expected) {

@@ -87,7 +87,7 @@ public class AttemptAnalysisService {
             if (isTemporary(e)) {
                 // 잠깐 안 닿은 것뿐 분석이 실패한 건 아님 → 다음 확인에서 다시 (제한 시간이 지났으면 실패)
                 log.warn("분석 진행 확인 실패, 다음에 다시: attemptId={} code={}", attemptId, e.getErrorCode());
-                return waitOrGiveUp(attempt);
+                return waitOrGiveUp(attempt, null); // 엔진 단계를 모르니 stage는 비움
             }
             // 엔진이 작업·리포트를 모름(재시작 등), 리포트를 읽을 수 없음 → 기다려도 안 끝나니 실패로 끝냄
             log.warn("분석 결과를 처리하지 못해 실패로 끝냄: attemptId={} code={}", attemptId, e.getErrorCode());
@@ -100,7 +100,7 @@ public class AttemptAnalysisService {
     private AttemptStatusResponse checkEngine(Attempt attempt) {
         EngineJob job = engineClient.fetchJob(attempt.getEngineReportId());
         if (job.isRunning()) {
-            return waitOrGiveUp(attempt);
+            return waitOrGiveUp(attempt, job.stage());
         }
         if (job.isDone()) {
             return finishAnalysis(attempt);
@@ -110,12 +110,12 @@ public class AttemptAnalysisService {
 
     // 아직 결과가 없음: 제한 시간 안이면 그대로 기다리고, 지났으면 실패로 끝냄 (엔진이 계속 안 닿거나 작업이 멈춘 경우)
     // 결과가 나온 회차는 여기 오지 않아서, 제한 시간 직후에 끝난 분석도 버리지 않음
-    private AttemptStatusResponse waitOrGiveUp(Attempt attempt) {
+    private AttemptStatusResponse waitOrGiveUp(Attempt attempt, String stage) {
         if (attempt.isAnalysisOverdue(analysisProperties.maxDuration(), LocalDateTime.now())) {
             log.warn("분석 제한 시간 초과: attemptId={}", attempt.getId());
             return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.ANALYSIS_FAILED);
         }
-        return AttemptStatusResponse.from(attempt);
+        return AttemptStatusResponse.of(attempt, stage); // 엔진이 알려 준 분석 단계를 화면에 그대로
     }
 
     // 다음 확인에서 다시 해 볼 만한 실패 (엔진·저장소가 잠깐 안 닿음: 연결 실패·시간 초과·5xx)

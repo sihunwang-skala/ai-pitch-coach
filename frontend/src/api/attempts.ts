@@ -3,6 +3,7 @@ import { api } from '@/api/client';
 import {
   mockCancelAttempt,
   mockCreateAttempt,
+  mockGetAttempts,
   mockGetAttemptStatus,
   mockGetImportCandidates,
   mockGetReport,
@@ -13,6 +14,7 @@ import type {
   AttemptCreateRequest,
   AttemptImportResponse,
   AttemptStatusResponse,
+  AttemptSummary,
   ImportCandidate,
   ReportView,
   VideoSource,
@@ -26,12 +28,18 @@ export function createAttempt(
   proposalId: number,
   videoSource: VideoSource,
 ): Promise<AttemptStatusResponse> {
-  if (USE_MOCK) return mockCreateAttempt();
+  if (USE_MOCK) return mockCreateAttempt(videoSource);
   const body: AttemptCreateRequest = { videoSource };
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts`, {
     method: 'POST',
     body: JSON.stringify(body),
   });
+}
+
+// 회차 목록 — 회차 번호순 (리포트의 회차 선택, 홈의 회차별 그래프)
+export function getAttempts(proposalId: number): Promise<AttemptSummary[]> {
+  if (USE_MOCK) return mockGetAttempts();
+  return api<AttemptSummary[]>(`/api/proposals/${proposalId}/attempts`);
 }
 
 // 4단계: 분석 시작 — 업로드 완료한 영상 id + 브라우저 감지 결과(timeline JSON)를 보냄

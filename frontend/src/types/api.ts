@@ -66,12 +66,13 @@ export interface DocumentResponse {
 // ───────────── 회차 · 영상 · 분석 (승민) ─────────────
 // 흐름: 회차 만들기 → 업로드 주소 받기 → S3에 직접 PUT → 업로드 완료 → 분석 시작 → 상태 확인(5초마다) → 리포트
 
-export type VideoSource = 'UPLOAD' | 'RECORDING'; // 파일 업로드 / 앱에서 바로 녹화
+// 파일 업로드 / 앱에서 바로 녹화 / 엔진 화면에서 분석한 것을 가져옴 (ENGINE은 회차 목록에서만 옴, 회차 만들기에 보내면 400)
+export type VideoSource = 'UPLOAD' | 'RECORDING' | 'ENGINE';
 export type VideoStatus = 'PENDING' | 'UPLOADED'; // 업로드 주소만 받음 / S3에 올라간 것 확인됨
 
 // 회차 만들기 요청 (POST /api/proposals/{proposalId}/attempts)
 export interface AttemptCreateRequest {
-  videoSource: VideoSource;
+  videoSource: VideoSource; // UPLOAD 또는 RECORDING (가져온 회차는 가져오기 API로만 만듦)
 }
 
 // 회차 상태 — 회차 만들기·분석 시작·상태 확인이 모두 이 모양으로 응답
@@ -79,14 +80,34 @@ export interface AttemptCreateRequest {
 // 분석 실패 이유 — 화면 문구는 코드별로, 모르는 값이 오면 기본 문구 (엔진의 원래 실패 코드는 서버 로그에만 남김)
 export type AttemptFailReason =
   | 'UPLOAD_INCOMPLETE' // 영상이 끝까지 안 올라갔거나 크기가 다름 → 다시 올리기
-  | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 분석하기
+  | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 올리기 (재분석 API 없음)
   | 'ANALYSIS_FAILED'; // 그 밖의 엔진 분석 실패 → 다시 올리기
+
+// 분석 단계 (분석 중 모달) — 엔진이 분석 중일 때만 옴. 순서: 대기 → 받아쓰기 → 지표 확인 → 리포트 만들기
+// 엔진 값을 그대로 넘겨서 모르는 값이 올 수 있음 → 모르는 값은 null처럼 처리
+export type AnalysisStage = 'QUEUED' | 'TRANSCRIBING' | 'MEASURING' | 'REPORTING';
 
 export interface AttemptStatusResponse {
   attemptId: number;
   attemptNo: number; // 제안 안에서의 회차 번호, 1부터
   status: AttemptStatus; // UPLOADING → ANALYZING → DONE / FAILED
   failReason: AttemptFailReason | null; // FAILED일 때만
+  stage: AnalysisStage | null; // 상태 확인(GET …/attempts/{attemptId})에서 분석 중일 때만. 그 외 null
+}
+
+// 회차 목록의 한 줄 (GET /api/proposals/{proposalId}/attempts → 회차 번호순, 회차가 없으면 [])
+// 리포트의 회차 선택, 제안 홈의 회차별 막대·발표 시간 추이에 씀
+export interface AttemptSummary {
+  attemptId: number;
+  attemptNo: number;
+  status: AttemptStatus;
+  failReason: AttemptFailReason | null; // FAILED일 때만
+  videoSource: VideoSource; // 감지 없이 올린 파일은 시선 지표가 없을 수 있음
+  rehearsedAt: string | null; // 연습한 시각 (한국 시간, 예 '2026-11-19T16:04:35')
+  durationSec: number | null; // 분석이 끝나야 채워짐
+  totalScore: number | null; // 분석이 끝나야 채워짐
+  rubricVersion: string | null; // 점수 비교는 같은 버전끼리만
+  totalItems: string[]; // 총점에 들어간 항목 id. 이 목록이 같은 회차끼리만 총점을 이음 (리포트가 없으면 [])
 }
 
 // 업로드 주소 받기 (POST /api/videos/uploads)

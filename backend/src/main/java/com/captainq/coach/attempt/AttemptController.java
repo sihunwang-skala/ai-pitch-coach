@@ -4,6 +4,7 @@ import com.captainq.coach.attempt.dto.AttemptCreateRequest;
 import com.captainq.coach.attempt.dto.AttemptImportRequest;
 import com.captainq.coach.attempt.dto.AttemptImportResponse;
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
+import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ImportCandidateResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,6 +42,12 @@ public class AttemptController {
                                                                @Valid @RequestBody AttemptCreateRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(attemptService.createAttempt(proposalId, request.videoSource()));
+    }
+
+    @Operation(summary = "회차 목록 (회차 번호순 — 리포트 회차 선택, 홈의 회차별 그래프)")
+    @GetMapping
+    public List<AttemptSummaryResponse> getAttempts(@PathVariable Long proposalId) {
+        return attemptService.getAttempts(proposalId);
     }
 
     @Operation(summary = "분석 시작 (올리기가 끝난 영상 + 브라우저 감지 결과 timeline)")

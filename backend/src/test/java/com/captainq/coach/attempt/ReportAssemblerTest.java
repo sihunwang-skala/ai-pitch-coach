@@ -125,6 +125,39 @@ class ReportAssemblerTest {
         assertThat(view.alerts()).isEmpty();
     }
 
+    // ── 총점에 들어간 항목 ──
+
+    @Test
+    void 총점_항목은_엔진이_준_total_items를_그대로_씀() { // 엔진 1.3부터
+        String report = """
+                {"schemaVersion": "1.3", "total_items": ["speech_rate", "delivery"], "items": {}}
+                """;
+
+        assertThat(assembler.totalItems(attempt(report))).containsExactly("speech_rate", "delivery");
+    }
+
+    @Test
+    void 총점_항목이_없는_옛_리포트는_점수가_있고_총점에_넣는_항목으로_계산() {
+        // delivery를 앞에 둠 — jsonb는 키 순서를 보존하지 않으니 ITEM_ORDER 순서로 나와야 함
+        String report = """
+                {"schemaVersion": "1.2", "items": {
+                  "delivery": {"score": 4.8},
+                  "speech_rate": {"score": 1.5, "in_total": true},
+                  "confidence": {"score": null},
+                  "structure": {"score": 1.0, "in_total": false}
+                }}
+                """;
+
+        assertThat(assembler.totalItems(attempt(report))).containsExactly("speech_rate", "delivery");
+    }
+
+    @Test
+    void 리포트가_없는_회차는_총점_항목도_빈_목록() { // 업로드 중·분석 중·실패
+        Attempt uploading = Attempt.uploaded(Proposal.builder().title("신사업 제안").build(), 4);
+
+        assertThat(assembler.totalItems(uploading)).isEmpty();
+    }
+
     private Attempt attempt(String reportJson) {
         Proposal proposal = Proposal.builder().title("신사업 제안").build();
         return Attempt.imported(proposal, 3, "engine-1", "0.6", 4.1, 303.5,
