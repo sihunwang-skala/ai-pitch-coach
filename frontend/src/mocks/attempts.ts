@@ -1,6 +1,8 @@
 // src/mocks/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트 응답 예시 (백엔드 API가 생기기 전까지 사용)
-// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING → 상태 확인 3번째에 DONE
+// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING(QUEUED)
+// → 상태 확인마다 단계가 TRANSCRIBING → MEASURING → REPORTING → 4번째에 DONE
 import type {
+  AnalysisStage,
   AttemptImportResponse,
   AttemptStatusResponse,
   AttemptSummary,
@@ -8,7 +10,8 @@ import type {
   ReportView,
 } from '@/types/api';
 
-const POLLS_UNTIL_DONE = 3; // 분석 중 화면이 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 15초)
+const STAGES_WHILE_POLLING: AnalysisStage[] = ['TRANSCRIBING', 'MEASURING', 'REPORTING'];
+const POLLS_UNTIL_DONE = STAGES_WHILE_POLLING.length + 1; // 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 20초)
 
 interface MockAttempt {
   status: AttemptStatusResponse;
@@ -28,7 +31,7 @@ function findAttempt(attemptId: number): MockAttempt {
   if (found !== undefined) return found;
   // 새로고침 등으로 메모리에 없으면 이미 끝난 회차로 봄
   const restored: MockAttempt = {
-    status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null },
+    status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null, stage: null },
     polls: POLLS_UNTIL_DONE,
   };
   attempts.set(attemptId, restored);
@@ -42,6 +45,7 @@ export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
     attemptNo: nextAttemptNo++,
     status: 'UPLOADING',
     failReason: null,
+    stage: null,
   };
   attempts.set(attemptId, { status, polls: 0 });
   return delay({ ...status });
@@ -49,7 +53,7 @@ export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
 
 export function mockStartAnalysis(attemptId: number): Promise<AttemptStatusResponse> {
   const attempt = findAttempt(attemptId);
-  attempt.status = { ...attempt.status, status: 'ANALYZING' };
+  attempt.status = { ...attempt.status, status: 'ANALYZING', stage: 'QUEUED' };
   attempt.polls = 0;
   return delay({ ...attempt.status });
 }
@@ -58,9 +62,10 @@ export function mockGetAttemptStatus(attemptId: number): Promise<AttemptStatusRe
   const attempt = findAttempt(attemptId);
   if (attempt.status.status === 'ANALYZING') {
     attempt.polls += 1;
-    if (attempt.polls >= POLLS_UNTIL_DONE) {
-      attempt.status = { ...attempt.status, status: 'DONE' };
-    }
+    attempt.status =
+      attempt.polls >= POLLS_UNTIL_DONE
+        ? { ...attempt.status, status: 'DONE', stage: null }
+        : { ...attempt.status, stage: STAGES_WHILE_POLLING[attempt.polls - 1] ?? null };
   }
   return delay({ ...attempt.status });
 }
@@ -109,7 +114,10 @@ export function mockGetAttempts(): Promise<AttemptSummary[]> {
   const created: AttemptSummary[] = [...attempts.values()]
     .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
     .map(({ status }) => ({
-      ...status,
+      attemptId: status.attemptId,
+      attemptNo: status.attemptNo,
+      status: status.status,
+      failReason: status.failReason,
       videoSource: 'UPLOAD',
       rehearsedAt: null,
       durationSec: null,
@@ -162,7 +170,13 @@ export function mockGetImportCandidates(): Promise<ImportCandidate[]> {
 export function mockImportFromEngine(): Promise<AttemptImportResponse> {
   const attemptId = nextAttemptId++;
   attempts.set(attemptId, {
-    status: { attemptId, attemptNo: nextAttemptNo++, status: 'DONE', failReason: null },
+    status: {
+      attemptId,
+      attemptNo: nextAttemptNo++,
+      status: 'DONE',
+      failReason: null,
+      stage: null,
+    },
     polls: POLLS_UNTIL_DONE,
   });
   return delay({ attemptId });

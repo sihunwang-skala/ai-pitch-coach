@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -69,7 +70,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 아직_분석_중이면_아무것도_저장하지_않음() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중", "TRANSCRIBING"));
 
         service.refreshStatus(7L, 3L);
 
@@ -79,7 +80,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 끝났으면_리포트를_받아_저장() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
         when(engineClient.fetchReport("r1")).thenReturn(DONE_REPORT);
 
         service.refreshStatus(7L, 3L);
@@ -89,7 +90,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 영상_주소가_만료되면_새_주소로_한_번_다시_요청() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
         when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
         Video video = Video.requested(attempt, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
@@ -108,7 +109,7 @@ class AttemptAnalysisServiceTest {
     @Test
     void 다시_요청한_것도_만료되면_VIDEO_URL_EXPIRED로_실패() {
         attempt.markReanalyzing("r2"); // 이미 한 번 다시 요청함
-        when(engineClient.fetchJob("r2")).thenReturn(new EngineJob("error", "MediaUrlExpired"));
+        when(engineClient.fetchJob("r2")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
         when(engineClient.fetchReport("r2")).thenReturn(EXPIRED_REPORT);
 
         service.refreshStatus(7L, 3L);
@@ -119,7 +120,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 그_밖의_실패는_ANALYSIS_FAILED() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "영상 없음"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "영상 없음", null));
         when(engineClient.fetchReport("r1")).thenReturn(FAILED_REPORT);
 
         service.refreshStatus(7L, 3L);
@@ -147,7 +148,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 끝났는데_리포트_받기가_잠깐_안_되면_그대로_두고_다음에_다시() { // 인서님 리뷰 1: 화면에 502가 가지 않게
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
         when(engineClient.fetchReport("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
 
         service.refreshStatus(7L, 3L);
@@ -157,7 +158,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 다시_요청하려는데_저장소가_잠깐_안_되면_그대로_두고_다음에_다시() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
         when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
         Video video = Video.requested(attempt, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
@@ -173,7 +174,7 @@ class AttemptAnalysisServiceTest {
 
     @Test
     void 리포트를_읽을_수_없으면_실패로_끝냄() {
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
         when(engineClient.fetchReport("r1")).thenReturn("리포트 아님");
 
         service.refreshStatus(7L, 3L);
@@ -184,7 +185,7 @@ class AttemptAnalysisServiceTest {
     @Test
     void 제한_시간이_지나도_진행_중이면_실패로_끝냄() { // 인서님 리뷰 3
         ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중", "TRANSCRIBING"));
 
         service.refreshStatus(7L, 3L);
 
@@ -204,13 +205,27 @@ class AttemptAnalysisServiceTest {
     @Test
     void 제한_시간이_지났어도_끝난_분석은_저장() {
         ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
-        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료"));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
         when(engineClient.fetchReport("r1")).thenReturn(DONE_REPORT);
 
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
         verify(attemptService, never()).saveAnalysisFailed(anyLong(), any());
+    }
+
+    @Test
+    void 분석_중이면_엔진이_알려_준_단계를_실어_보냄() { // 분석 중 모달의 단계 표시 (엔진 #66)
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "음성 특징 계산 중", "MEASURING"));
+
+        assertThat(service.refreshStatus(7L, 3L).stage()).isEqualTo("MEASURING");
+    }
+
+    @Test
+    void 엔진이_잠깐_안_닿으면_단계는_비움() {
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        assertThat(service.refreshStatus(7L, 3L).stage()).isNull();
     }
 
     @Test

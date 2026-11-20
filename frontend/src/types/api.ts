@@ -66,13 +66,13 @@ export interface DocumentResponse {
 // ───────────── 회차 · 영상 · 분석 (승민) ─────────────
 // 흐름: 회차 만들기 → 업로드 주소 받기 → S3에 직접 PUT → 업로드 완료 → 분석 시작 → 상태 확인(5초마다) → 리포트
 
-// 파일 업로드 / 앱에서 바로 녹화 / 엔진 화면에서 분석한 것을 가져옴 (ENGINE은 회차 목록에서만 옴)
+// 파일 업로드 / 앱에서 바로 녹화 / 엔진 화면에서 분석한 것을 가져옴 (ENGINE은 회차 목록에서만 옴, 회차 만들기에 보내면 400)
 export type VideoSource = 'UPLOAD' | 'RECORDING' | 'ENGINE';
 export type VideoStatus = 'PENDING' | 'UPLOADED'; // 업로드 주소만 받음 / S3에 올라간 것 확인됨
 
 // 회차 만들기 요청 (POST /api/proposals/{proposalId}/attempts)
 export interface AttemptCreateRequest {
-  videoSource: Exclude<VideoSource, 'ENGINE'>; // 가져온 회차는 가져오기 API로만 만듦
+  videoSource: VideoSource; // UPLOAD 또는 RECORDING (가져온 회차는 가져오기 API로만 만듦)
 }
 
 // 회차 상태 — 회차 만들기·분석 시작·상태 확인이 모두 이 모양으로 응답
@@ -83,11 +83,16 @@ export type AttemptFailReason =
   | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 올리기 (재분석 API 없음)
   | 'ANALYSIS_FAILED'; // 그 밖의 엔진 분석 실패 → 다시 올리기
 
+// 분석 단계 (분석 중 모달) — 엔진이 분석 중일 때만 옴. 순서: 대기 → 받아쓰기 → 지표 확인 → 리포트 만들기
+// 엔진 값을 그대로 넘겨서 모르는 값이 올 수 있음 → 모르는 값은 null처럼 처리
+export type AnalysisStage = 'QUEUED' | 'TRANSCRIBING' | 'MEASURING' | 'REPORTING';
+
 export interface AttemptStatusResponse {
   attemptId: number;
   attemptNo: number; // 제안 안에서의 회차 번호, 1부터
   status: AttemptStatus; // UPLOADING → ANALYZING → DONE / FAILED
   failReason: AttemptFailReason | null; // FAILED일 때만
+  stage: AnalysisStage | null; // 상태 확인(GET …/attempts/{attemptId})에서 분석 중일 때만. 그 외 null
 }
 
 // 회차 목록의 한 줄 (GET /api/proposals/{proposalId}/attempts → 회차 번호순, 회차가 없으면 [])

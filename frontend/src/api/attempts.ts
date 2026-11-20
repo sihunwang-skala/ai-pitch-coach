@@ -26,7 +26,7 @@ const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 // 1단계: 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (응답 status는 UPLOADING)
 export function createAttempt(
   proposalId: number,
-  videoSource: Exclude<VideoSource, 'ENGINE'>,
+  videoSource: VideoSource,
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockCreateAttempt();
   const body: AttemptCreateRequest = { videoSource };
