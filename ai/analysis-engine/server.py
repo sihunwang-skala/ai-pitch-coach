@@ -153,13 +153,13 @@ def _run(sid, media, timeline, title, url=None):
         media = MEDIA_TMP / f"{sid}{media.suffix}"
     try:
         if url:  # 분석 lock 밖에서 받는다. 받는 동안 다른 요청(실시간 자막 등)이 막히지 않게
-            job.update(step="영상 받는 중")
+            job.update(step="영상 받는 중", stage="TRANSCRIBING")  # 영상 받기도 화면에서는 "받아쓰기" 단계 (구현기록 87)
             _download(url, media)
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
             prev = previous(sid, timeline.get("project_id"), title, job["created"])
-            rep = analyze(media, timeline, title, log=lambda s: job.update(step=s),
+            rep = analyze(media, timeline, title, log=lambda s: job.update(step=s), stage=lambda s: job.update(stage=s),
                           words=json.loads(srt.read_text()) if srt.exists() else None, project=project, prev=prev,
                           live=json.loads(live_f.read_text()) if live_f.exists() and not srt.exists() else None)
         rep["id"] = sid
@@ -167,10 +167,10 @@ def _run(sid, media, timeline, title, url=None):
         rep["media"] = media.name if not url else f"media{media.suffix}"
         rep["sample"] = timeline.get("sample", False)
         (DATA / sid / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
-        job.update(status="done", step="완료")
+        job.update(status="done", step="완료", stage=None)  # stage는 running일 때만 값이 있다
     except Exception as e:
         traceback.print_exc()
-        job.update(status="error", step=str(e))
+        job.update(status="error", step=str(e), stage=None)
         # 실패도 파일로 남긴다: 서버를 다시 켜도 백엔드가 실패 이유를 받을 수 있게 (팀 요청 3절, 구현기록 35)
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
         (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
@@ -238,7 +238,8 @@ threading.Thread(target=_worker, daemon=True).start()
 
 
 def _start(sid, media, timeline, title, created, url=None):
-    jobs[sid] = {"status": "running", "step": "대기 중", "created": created}
+    # stage: 화면용 단계 코드(pipeline.STAGES). 작업 줄에 넣은 때는 QUEUED — 엔진은 한 번에 하나씩 분석한다 (구현기록 87)
+    jobs[sid] = {"status": "running", "step": "대기 중", "stage": "QUEUED", "created": created}
     work_q.put((sid, media, timeline, title, url))
 
 
@@ -459,19 +460,20 @@ def analyze_samples(kind: str = ""):
 
 
 @app.get("/api/jobs/{sid}", tags=["분석"], summary="분석 진행 상태", responses={200: {"model": D.Job}},
-         description="done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유")
+         description="done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유. "
+                     "stage는 화면용 단계 코드: running이면 QUEUED / TRANSCRIBING / MEASURING / REPORTING, done·error면 null")
 def job(sid: str):
     if sid in jobs:
         return jobs[sid]
     if (DATA / sid / "report.json").exists():
-        return {"status": "done", "step": "완료"}
+        return {"status": "done", "step": "완료", "stage": None}  # 서버를 다시 켜 메모리에 작업이 없을 때(파일로 판단)
     if (DATA / sid / "error.json").exists():
-        return {"status": "error", "step": json.loads((DATA / sid / "error.json").read_text())["error"]["message"]}
+        return {"status": "error", "step": json.loads((DATA / sid / "error.json").read_text())["error"]["message"], "stage": None}
     raise HTTPException(404)
 
 
 @app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
-         description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step만) / FAILED(실패, error). 성공 행에는 attemptId도")
+         description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step·stage만) / FAILED(실패, error). 성공 행에는 attemptId도")
 def reports():
     out = []
     for d in sorted(DATA.iterdir()):
@@ -490,7 +492,8 @@ def reports():
                         "media_deleted": bool(r.get("media_deleted")),
                         "items": {k: v["score"] for k, v in r["items"].items()}})
         elif d.name in jobs and jobs[d.name]["status"] == "running":
-            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"]})
+            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"],
+                        "stage": jobs[d.name].get("stage")})
         elif (d / "error.json").exists():
             f = json.loads((d / "error.json").read_text())
             out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")} | {"created": kst(f.get("created"))})

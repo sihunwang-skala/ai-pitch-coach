@@ -175,7 +175,7 @@
      "분석"
     ],
     "summary": "분석 진행 상태",
-    "description": "done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유",
+    "description": "done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유. stage는 화면용 단계 코드: running이면 QUEUED / TRANSCRIBING / MEASURING / REPORTING, done·error면 null",
     "operationId": "job_api_jobs__sid__get",
     "parameters": [
      {
@@ -218,7 +218,7 @@
      "리포트"
     ],
     "summary": "리포트 목록(요약)",
-    "description": "세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step만) / FAILED(실패, error). 성공 행에는 attemptId도",
+    "description": "세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step·stage만) / FAILED(실패, error). 성공 행에는 attemptId도",
     "operationId": "reports_api_reports_get",
     "responses": {
      "200": {
@@ -2018,6 +2018,27 @@
       "examples": [
        "LLM 코칭 작성 중 (qwen3:8b)"
       ]
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "QUEUED",
+         "TRANSCRIBING",
+         "MEASURING",
+         "REPORTING"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage",
+      "description": "running일 때 지금 단계: QUEUED 앞 분석 기다림 / TRANSCRIBING 영상 받기·받아쓰기 / MEASURING 말·몸·대본 지표 / REPORTING AI 판정·점수·코칭. done·error면 null",
+      "examples": [
+       "MEASURING"
+      ]
      }
     },
     "type": "object",
@@ -2502,7 +2523,7 @@
        }
       ],
       "title": "Running",
-      "description": "분석 중이면 true (이때는 id·status·step만 옴)"
+      "description": "분석 중이면 true (이때는 id·status·step·stage만 옴, stage는 Job과 같은 코드)"
      },
      "status": {
       "type": "string",
