@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router';
 import { MAX_VIDEO_BYTES } from '@/api/videos';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
-import { createEmptyTimeline } from '@/lib/media';
+import { createEmptyTimeline, readVideoDurationSec } from '@/lib/media';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useSubmitRehearsalMutation } from '@/queries/attempts';
@@ -42,19 +42,23 @@ function Upload({ proposalId }: { proposalId: number }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const submit = useSubmitRehearsalMutation(proposalId);
   const { data: compare } = useCompareQuery(proposalId);
-  const [analyzingAttemptId, setAnalyzingAttemptId] = useState<number | null>(null); // 값이 있으면 분석 중 창을 띄움
+  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
+  const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
+    null,
+  );
 
   const attempts = compare?.attempts ?? [];
   const history = [...attempts].sort((a, b) => b.attemptNo - a.attemptNo); // 최근 회차가 위로
 
-  function handleFile(file: File) {
+  async function handleFile(file: File) {
     const problem = validateVideo(file);
     setFileError(problem);
     if (problem !== null) return;
+    const videoSec = await readVideoDurationSec(file);
     // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
       { source: 'UPLOAD', video: file, fileName: file.name, timeline: createEmptyTimeline() },
-      { onSuccess: (attempt) => setAnalyzingAttemptId(attempt.attemptId) },
+      { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
     );
   }
 
@@ -177,11 +181,12 @@ function Upload({ proposalId }: { proposalId: number }) {
         </section>
       </div>
 
-      {analyzingAttemptId !== null && (
+      {analyzing !== null && (
         <AnalysisDialog
           proposalId={proposalId}
-          attemptId={analyzingAttemptId}
-          onClose={() => setAnalyzingAttemptId(null)}
+          attemptId={analyzing.attemptId}
+          videoSec={analyzing.videoSec}
+          onClose={() => setAnalyzing(null)}
         />
       )}
     </PageHero>

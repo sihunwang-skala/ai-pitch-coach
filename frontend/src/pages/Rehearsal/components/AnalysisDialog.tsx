@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
-import { useAttemptStatusQuery } from '@/queries/attempts';
+import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
 import type { AttemptFailReason } from '@/types/api';
 import { useFakeProgress } from '../useFakeProgress';
 import shared from '../shared.module.css';
@@ -34,14 +34,16 @@ function describeFail(reason: AttemptFailReason | null): string {
 interface AnalysisDialogProps {
   proposalId: number;
   attemptId: number;
+  videoSec: number | null; // 분석하는 영상의 길이(초). 진행 막대의 기준 시간에 씀
   onClose: () => void; // 창을 닫아도 분석은 서버에서 계속됨
 }
 
-export function AnalysisDialog({ proposalId, attemptId, onClose }: AnalysisDialogProps) {
+export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: AnalysisDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
-  const percent = useFakeProgress();
+  const percent = useFakeProgress(videoSec);
+  const cancel = useCancelAttemptMutation(proposalId);
   const [tipIndex, setTipIndex] = useState(0); // 지금 보여 주는 팁 번호 (0부터)
 
   // 화면에 나타날 때 창을 엶. showModal()이라서 Esc로 닫히고 포커스가 창 안에 머묾
@@ -65,6 +67,15 @@ export function AnalysisDialog({ proposalId, attemptId, onClose }: AnalysisDialo
   }, [data?.status, proposalId, attemptId, navigate]);
 
   const status = data?.status;
+
+  // 실패한 뒤 다시 하기: 실패한 회차를 지우고 그 화면으로 감 (은주 님 11/20 — 다시 하기는 지우고 새로 만드는 방식)
+  function handleRetry(to: string) {
+    // TODO(17): 실패한 회차를 지운 다음에 이동하기 (지금은 지우지 않고 이동만 해서 실패한 회차가 남음)
+    //   cancel.mutate(attemptId, { onSettled: () => navigate(to) });
+    //   onSuccess가 아니라 onSettled인 이유: 지우기가 실패해도 사용자는 다시 할 수 있어야 해서
+    //   다 쓰면 아래 navigate(to) 줄은 지우기
+    navigate(to);
+  }
   const prevTipIndex = (tipIndex - 1 + TIPS.length) % TIPS.length; // 방금 지나간 팁
 
   return (
@@ -105,14 +116,16 @@ export function AnalysisDialog({ proposalId, attemptId, onClose }: AnalysisDialo
             <button
               type="button"
               className={shared.primary}
-              onClick={() => navigate(paths.rehearsalUpload(proposalId))}
+              disabled={cancel.isPending}
+              onClick={() => handleRetry(paths.rehearsalUpload(proposalId))}
             >
               다시 올리기
             </button>
             <button
               type="button"
               className={shared.outline}
-              onClick={() => navigate(paths.rehearsal(proposalId))}
+              disabled={cancel.isPending}
+              onClick={() => handleRetry(paths.rehearsal(proposalId))}
             >
               실시간으로 발표하기
             </button>
@@ -138,7 +151,7 @@ export function AnalysisDialog({ proposalId, attemptId, onClose }: AnalysisDialo
           <h2 id="analysis-title" className={styles.title}>
             {data.attemptNo}회차 영상을 분석하고 있어요
           </h2>
-          <p className={shared.text}>보통 3~5분 걸려요. 끝나면 발표 리포트로 바로 넘어가요.</p>
+          <p className={shared.text}>끝나면 발표 리포트로 바로 넘어가요.</p>
 
           <div className={styles.progress}>
             <div className={styles.progressHead}>

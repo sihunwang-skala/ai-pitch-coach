@@ -6,6 +6,22 @@ export function createEmptyTimeline(): Blob {
   return new Blob(['{}'], { type: 'application/json' });
 }
 
+// 영상 파일의 길이(초)를 읽음. 못 읽으면 null (진행 막대의 기준 시간에만 쓰므로 실패해도 올리기는 계속함)
+export function readVideoDurationSec(file: Blob): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    const finish = (value: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => finish(Number.isFinite(video.duration) ? video.duration : null);
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
+
 export const REHEARSAL_MEDIA_CONSTRAINTS: MediaStreamConstraints = {
   video: { width: 1280, height: 720 },
   // 브라우저 기본값은 자동 음량 조절·잡음 제거가 켜져 있어서, 그대로 녹화하면 목소리 크기(dB) 지표가 틀려짐

@@ -44,7 +44,10 @@ function Live({ proposalId }: { proposalId: number }) {
   const recorder = useRecorder(stream);
   const submit = useSubmitRehearsalMutation(proposalId);
   const { data: compare } = useCompareQuery(proposalId);
-  const [analyzingAttemptId, setAnalyzingAttemptId] = useState<number | null>(null); // 값이 있으면 분석 중 창을 띄움
+  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
+  const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
+    null,
+  );
 
   // 카메라 영상을 <video>에 연결
   useEffect(() => {
@@ -59,6 +62,7 @@ function Live({ proposalId }: { proposalId: number }) {
 
   async function handleFinish() {
     const video = await recorder.stop();
+    const videoSec = recorder.elapsedSec; // 녹화한 시간 = 영상 길이
     // 녹화한 영상을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
       {
@@ -67,7 +71,7 @@ function Live({ proposalId }: { proposalId: number }) {
         fileName: 'rehearsal.webm',
         timeline: createEmptyTimeline(),
       },
-      { onSuccess: (attempt) => setAnalyzingAttemptId(attempt.attemptId) },
+      { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
     );
   }
 
@@ -169,11 +173,12 @@ function Live({ proposalId }: { proposalId: number }) {
         </p>
       </div>
 
-      {analyzingAttemptId !== null && (
+      {analyzing !== null && (
         <AnalysisDialog
           proposalId={proposalId}
-          attemptId={analyzingAttemptId}
-          onClose={() => setAnalyzingAttemptId(null)}
+          attemptId={analyzing.attemptId}
+          videoSec={analyzing.videoSec}
+          onClose={() => setAnalyzing(null)}
         />
       )}
     </PageHero>
