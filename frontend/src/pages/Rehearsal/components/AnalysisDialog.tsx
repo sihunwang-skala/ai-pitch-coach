@@ -69,12 +69,15 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
   const status = data?.status;
 
   // 실패한 뒤 다시 하기: 실패한 회차를 지우고 그 화면으로 감 (은주 님 11/20 — 다시 하기는 지우고 새로 만드는 방식)
+  // onSuccess가 아니라 onSettled: 지우기가 실패해도 사용자는 다시 할 수 있어야 함
+  // 창도 닫음: 영상 올리기 화면에서 '다시 올리기'를 누르면 같은 화면이라 이동만으로는 창이 안 사라짐
   function handleRetry(to: string) {
-    // TODO(17): 실패한 회차를 지운 다음에 이동하기 (지금은 지우지 않고 이동만 해서 실패한 회차가 남음)
-    //   cancel.mutate(attemptId, { onSettled: () => navigate(to) });
-    //   onSuccess가 아니라 onSettled인 이유: 지우기가 실패해도 사용자는 다시 할 수 있어야 해서
-    //   다 쓰면 아래 navigate(to) 줄은 지우기
-    navigate(to);
+    cancel.mutate(attemptId, {
+      onSettled: () => {
+        onClose();
+        navigate(to);
+      },
+    });
   }
   const prevTipIndex = (tipIndex - 1 + TIPS.length) % TIPS.length; // 방금 지나간 팁
 

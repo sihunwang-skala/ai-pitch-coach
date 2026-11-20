@@ -18,12 +18,21 @@ import shared from './shared.module.css';
 import styles from './RehearsalUploadPage.module.css';
 
 const ALLOWED_TYPES = ['video/mp4', 'video/quicktime']; // mp4 · mov
+
+// 파일의 종류. 윈도우 일부 브라우저는 .mov의 file.type이 빈 글자로 와서, 그때는 확장자로 정함
+function getVideoType(file: File): string {
+  if (file.type !== '') return file.type;
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.mp4')) return 'video/mp4';
+  if (name.endsWith('.mov')) return 'video/quicktime';
+  return '';
+}
 const MAX_VIDEO_GB = MAX_VIDEO_BYTES / 1024 ** 3;
 
 // 올릴 수 있는 파일인지 확인. 문제가 있으면 안내 문구, 없으면 null
 function validateVideo(file: File): string | null {
   if (file.size === 0) return '빈 파일은 올릴 수 없어요.';
-  if (!ALLOWED_TYPES.includes(file.type)) return 'mp4 · mov 파일만 올릴 수 있어요.';
+  if (!ALLOWED_TYPES.includes(getVideoType(file))) return 'mp4 · mov 파일만 올릴 수 있어요.';
   if (file.size > MAX_VIDEO_BYTES) return `${MAX_VIDEO_GB}GB보다 큰 파일은 올릴 수 없어요.`;
   return null;
 }
@@ -57,7 +66,13 @@ function Upload({ proposalId }: { proposalId: number }) {
     const videoSec = await readVideoDurationSec(file);
     // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
-      { source: 'UPLOAD', video: file, fileName: file.name, timeline: createEmptyTimeline() },
+      {
+        source: 'UPLOAD',
+        video: file,
+        fileName: file.name,
+        contentType: getVideoType(file),
+        timeline: createEmptyTimeline(),
+      },
       { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
     );
   }
