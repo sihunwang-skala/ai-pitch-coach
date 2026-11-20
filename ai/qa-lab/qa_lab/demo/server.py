@@ -2,7 +2,7 @@
 from __future__ import annotations
 import asyncio, json, time, pathlib, importlib
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import FileResponse, JSONResponse
 from ..cases.registry import CASES, status, OPT
 from ..contracts import Action, Cmd, EventType, Question
@@ -26,10 +26,10 @@ def validate(case: str, opts: dict) -> list[str]:
     return why
 
 LIVE = pathlib.Path(__file__).resolve().parents[2] / "data" / "live_runs"      # real-voice runs: local only (git-ignored)
-def save_run(sid, opts, report, passage_chars):
+def save_run(sid, opts, report, passage_chars, passage_text=""):
     import datetime
     LIVE.mkdir(parents=True, exist_ok=True)
-    (LIVE / f"{sid}.json").write_text(json.dumps({"id": sid, "saved_at": datetime.datetime.now().isoformat(timespec="seconds"), "config": opts, "passage_chars": passage_chars, "report": report, "ratings": {}}, ensure_ascii=False, indent=1, default=str))
+    (LIVE / f"{sid}.json").write_text(json.dumps({"id": sid, "saved_at": datetime.datetime.now().isoformat(timespec="seconds"), "config": opts, "passage_chars": passage_chars, "passage_text": passage_text, "report": report, "ratings": {}}, ensure_ascii=False, indent=1, default=str))
     return sid
 
 @app.get("/api/live_runs")
@@ -49,6 +49,92 @@ def live_run(rid: str):
     f = LIVE / f"{pathlib.Path(rid).name}.json"
     return json.loads(f.read_text()) if f.exists() else JSONResponse({"error": "not found"}, 404)
 
+def _grade_targets(rep: dict) -> list:
+    """Turns that have an answer, with the question each answer belongs to (stored by the session, else rebuilt from the order of the conversation)."""
+    cur = (rep.get("asked") or [""])[0]; out = []
+    for i, t in enumerate(rep.get("turns", [])):
+        if t.get("interjection"): continue
+        if t.get("stt_text"): out.append((i, t.get("answered_q") or cur))
+        if t.get("question"): cur = t["question"]
+    return out
+
+@app.post("/api/live_runs/{rid}/grade_plan")
+def grade_plan(rid: str):
+    """Which answers still need a verdict and a model answer (nothing is graded during the session: no LLM work while the person talks)."""
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    if not f.exists(): return JSONResponse({"error": "not found"}, 404)
+    d = json.loads(f.read_text()); rep = d.get("report", {})
+    if not d.get("passage_text"): return {"todo": [], "reason": "no passage text saved for this run"}
+    return {"todo": [i for i, _ in _grade_targets(rep) if not rep["turns"][i].get("model_answer") or rep["turns"][i].get("verdict_pending") or not rep["turns"][i].get("verdict")]}
+
+@app.post("/api/live_runs/{rid}/grade")
+async def grade_one(rid: str, body: dict):
+    """Grade ONE answer (verdict + reason + model answer in a single LLM call) and store it in the run file, so opening the report again costs nothing."""
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    if not f.exists(): return JSONResponse({"error": "not found"}, 404)
+    d = json.loads(f.read_text()); rep = d.get("report", {}); idx = int(body.get("i", -1)); text = d.get("passage_text") or ""
+    tg = dict(_grade_targets(rep))
+    if idx not in tg or not text: return {"ok": False}
+    from ..core.llm import make_llm
+    from ..core.passage import split_passage
+    from ..core.interjection import _kw
+    from ..core.engine import QAEngine
+    llm = make_llm(str((d.get("config") or {}).get("llm") or "ollama:phi4-mini:3.8b")); sents = split_passage(text, 40)
+    t = rep["turns"][idx]; q = tg[idx]; kw = _kw(q)
+    ref = (t.get("ref_text") or "").strip() or " ".join(x for x in sorted(sents, key=lambda z: -len(kw & _kw(z)))[:2])      # remembered source first; keyword search only for old runs
+    ref = ref[:300]
+    g = await QAEngine.grade_with(llm, ref, q, t["stt_text"])
+    t["answered_q"] = q; t["verdict"], t["why"], t["ref"], t["model_answer"] = g["verdict"], g["why"], g["ref"], g["model_answer"]; t.pop("verdict_pending", None)
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1, default=str)); return {"ok": True}
+
+def _summary_md(d: dict) -> str:
+    """One readable report per run: settings, every number, every question and answer with timings, and the verdicts. Written next to the run file so it can be shared as is."""
+    import statistics as st
+    c = d.get("config") or {}; rep = d.get("report", {}); m = rep.get("metrics", {}) or {}; mt = m.get("turns", []) or []; turns = rep.get("turns", []) or []
+    L = [f"# 실험 기록 {d.get('id','')}  ({d.get('saved_at','')})", "", "## 설정",
+         "| 항목 | 값 |", "|---|---|",
+         f"| 목소리 (TTS) | {c.get('tts','')} |", f"| 받아쓰기 (STT) | {c.get('stt','')} |", f"| 모델 (LLM) | {c.get('llm','')} |",
+         f"| 질문 방식 | {c.get('strategy','')} |", f"| 끼어들기 방식 | {c.get('interjection','')} |", f"| 답변 끝내기 | {'버튼으로 직접' if c.get('turn_mode')=='manual' else '자동 감지'} |",
+         f"| 지문 길이 | {d.get('passage_chars','')}자 |", "", "## 한눈에 보기",
+         f"- 총 소요 {m.get('wall_s','-')}초, 턴 {m.get('n_turns','-')}개, 끼어들기 {m.get('n_interjections',0)}회",
+         f"- 답변 끝 후 첫 소리: 평균 {m.get('e2e_mean_s','-')}초, 최대 {m.get('e2e_max_s','-')}초, 2초 이내 {m.get('under_2s','-')}"]
+    rows = []; stt = []; kinds = {"SWITCH": "다음 질문", "DEEPEN": "꼬리질문", "CLARIFY": "꼬리질문", "VERIFY": "꼬리질문", "CHALLENGE": "꼬리질문(모순 확인)", "REPEAT": "다시 듣기"}
+    for i, t in enumerate(turns):
+        x = mt[i] if i < len(mt) else {}; sg = x.get("stages_s", {}) or {}
+        kind = "끼어들기" if t.get("interjection") else kinds.get(str(t.get("action")), str(t.get("action") or ""))
+        s_ = sg.get("받아쓰기 완료"); g_ = sg.get("질문 첫 글자"); v_ = sg.get("음성 첫 조각"); e_ = x.get("e2e_s"); a_ = t.get("at_end") or {}
+        if s_ is not None: stt.append(s_)
+        flag = "초과" if (e_ is not None and e_ > 2) else ""
+        busy = ", ".join(k for k, v in (("보충 중", a_.get("bank_refill_running")), ("꼬리질문 작성 중", a_.get("followup_being_written"))) if v)
+        rows.append(f"| {i+1} | {kind} | {x.get('answer_chars','')} | {s_ if s_ is not None else ''} | {g_ if g_ is not None else ''} | {v_ if v_ is not None else ''} | {e_ if e_ is not None else ''} | {flag} | {a_.get('load1','')} | {busy} | {a_.get('unasked_questions','')} |")
+    if stt: L.append(f"- 받아쓰기: 평균 {round(st.mean(stt),2)}초, 중앙값 {round(st.median(stt),2)}초, 최대 {max(stt)}초 (조용할 때 기준값 약 0.5초, LLM이 같이 돌면 약 1.0초)")
+    L += ["", "## 턴별 시간 (초)", "| # | 유형 | 답변 글자 | 받아쓰기 | 질문 첫 글자 | 음성 첫 조각 | 첫 소리까지 | 2초 | 부하(1분) | 답변 끝날 때 다른 작업 | 안 물어본 질문 |", "|---|---|---|---|---|---|---|---|---|---|---|"] + rows
+    slow = [(i + 1, r) for i, r in enumerate(rows) if "| 초과 |" in r]
+    L += ["", "## 2초를 넘긴 턴", *( [f"- {n}번: " + r.split("|")[2].strip() + " / 첫 소리까지 " + r.split("|")[7].strip() + "초 / 다른 작업: " + (r.split("|")[10].strip() or "없음") for n, r in slow] or ["- 없음"] )]
+    L += ["", "## 질문과 답변 (사용자 목소리의 받아쓰기)", ""]
+    cur = (rep.get("asked") or [""])[0]; L.append(f"**AI 첫 질문**: {cur}")
+    ij_n = 0
+    for i, t in enumerate(turns):
+        if t.get("interjection"):
+            ij = (rep.get("interjections") or [])[ij_n] if ij_n < len(rep.get("interjections") or []) else {}; ij_n += 1
+            if ij.get("partial"): L += ["", f"**나 (끼어들기 전 말)**: {ij['partial']}"]
+            sec = ij.get("t_after_speech_start"); L.append(f"- ⚡ AI 끼어들기 ({round(sec) if sec is not None else '?'}초째 · {ij.get('kind','')}{' · ' + ij['reason'] if ij.get('reason') else ''}): {t.get('question','')}"); continue
+        if t.get("stt_text"):
+            L += ["", f"**나**: {t['stt_text']}"]
+            if t.get("verdict"): L.append(f"- 평가: {t['verdict']}. {t.get('why','')}")
+            if t.get("model_answer"): L.append(f"- 실제 정답(모범 답안): {t['model_answer']}")
+            elif t.get("verdict_pending") or not t.get("verdict"): L.append("- 평가와 정답: 아직 안 만들었어요 (내 실험 결과에서 상세를 열면 만들어져요)")
+        if t.get("question"): L += ["", f"**AI**: {t['question']}"]
+    return "\n".join(L) + "\n"
+
+@app.get("/api/live_runs/{rid}/summary")
+def run_summary(rid: str):
+    """Readable report text + a copy saved next to the run file (data/live_runs/<id>.summary.md) so it can be shared."""
+    f = LIVE / f"{pathlib.Path(rid).name}.json"
+    if not f.exists(): return JSONResponse({"error": "not found"}, 404)
+    md = _summary_md(json.loads(f.read_text())); out = f.with_suffix(".summary.md"); out.write_text(md)
+    return {"text": md, "path": str(out)}
+
 @app.post("/api/live_runs/{rid}/rating")
 def live_rating(rid: str, body: dict):
     f = LIVE / f"{pathlib.Path(rid).name}.json"
@@ -63,8 +149,8 @@ def live_delete(rid: str):
 
 @app.post("/api/passage")
 async def set_passage(body: dict):
-    from ..core.passage import BANK, bank_key, build_bank
-    STATE["passage"] = str(body.get("text", ""))[:30000]; llm = str(body.get("llm") or "ollama:phi4-mini:3.8b"); key = bank_key(STATE["passage"], llm)
+    from ..core.passage import BANK, bank_key, build_bank, MAX_CHARS
+    STATE["passage"] = str(body.get("text", ""))[:MAX_CHARS]; llm = str(body.get("llm") or "ollama:phi4-mini:3.8b"); key = bank_key(STATE["passage"], llm)
     if STATE["passage"].strip() and key not in BANK:                            # start preparing questions + model answers right away, in the background
         if llm.startswith("ollamax:"): await asyncio.to_thread(ensure_ext_ollama)
         asyncio.create_task(build_bank(STATE["passage"], llm))
@@ -74,10 +160,22 @@ async def set_passage(body: dict):
 def passage_status(key: str):
     from ..core.passage import BANK
     b = BANK.get(key)
-    return {"n": len(b["qs"]), "answers": sum(1 for e in b["qs"] if e["a"]), "done": b["done"]} if b else {"n": 0, "answers": 0, "done": False}
+    return {"n": len(b["qs"]), "done": b["done"], "extending": bool(b.get("extending")), "exhausted": bool(b.get("exhausted")), "rounds": b.get("rounds", 1)} if b else {"n": 0, "done": False, "extending": False, "exhausted": False, "rounds": 0}
 
 @app.get("/")
 def index(): return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store, max-age=0"})
+SAMPLES = pathlib.Path(__file__).resolve().parents[2] / "samples" / "tts"      # voice comparison samples (git-ignored)
+
+@app.get("/api/tts_samples")
+def tts_samples():
+    f = SAMPLES / "index.json"
+    return json.loads(f.read_text()) if f.exists() else {"sentences": [], "items": []}
+
+@app.get("/tts_samples/{name}")
+def tts_sample_file(name: str):
+    f = SAMPLES / pathlib.Path(name).name
+    return FileResponse(f, headers={"Cache-Control": "no-store"}) if f.exists() else JSONResponse({"error": "not found"}, 404)
+
 @app.get("/api/ui_version")
 def ui_version(): return {"v": (STATIC / "index.html").stat().st_mtime_ns}
 
@@ -86,6 +184,13 @@ def api_cases():
     return [{"id": k, "name": v["name"], "transport": v["transport"], "local_only": v["local_only"], "options": v["options"], "caps": v["caps"], **status(k)} for k, v in CASES.items()]
 @app.post("/api/validate")
 def api_validate(body: dict): return {"errors": validate(body.get("case", "B"), body)}
+@app.get("/api/key_status")
+def api_key_status():
+    """Only says whether a key is already stored (in .env or the environment). The key itself is never returned."""
+    env = pathlib.Path(__file__).resolve().parents[2] / ".env"
+    in_file = env.exists() and any(l.startswith("OPENAI_API_KEY=") and len(l.split("=", 1)[1].strip()) > 8 for l in env.read_text().splitlines())
+    return {"set": bool(in_file or os.environ.get("OPENAI_API_KEY"))}
+
 @app.post("/api/key")
 def api_key(body: dict):
     """Store OPENAI_API_KEY in git-ignored ai/qa-lab/.env (+ process env) and probe it. The value is never returned or logged."""
@@ -168,6 +273,7 @@ def api_results():
     for tag, lab in (("baseline_small", "기본: small, 침묵 0.6초"), ("spec1500_small", "미리 생성+1.5초 확인, small"), ("spec1500_turbo", "미리 생성+1.5초 확인, turbo")):
         d = J(f"real_qa_mini_t4_{tag}.json")
         if d: out["t4"].append({"label": lab, "summary": d["summary"]})
+    out["fastpath"] = J("fast_path_latency.json")                      # 0.6 s target: where the wait went and what the pre-made questions / pre-voiced sentences save
     return out
 @app.post("/api/simulate")
 async def api_simulate(body: dict):
@@ -199,6 +305,24 @@ def get_build(case, opts):
     if key not in _BUILT: _BUILT.clear(); _BUILT[key] = importlib.import_module(f"qa_lab.cases.{CASES[case]['module']}").build(opts)
     return _BUILT[key]
 
+def opts_from_query(q) -> dict:
+    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid"); opts.setdefault("tts", "supertonic:F1")
+    manual = q.get("turn", "manual") == "manual"
+    opts["turn_mode"] = "manual" if manual else "auto"
+    if not manual: opts.setdefault("confirm_ms", "1500")
+    return opts
+
+@app.get("/api/prewarm")
+async def api_prewarm(request: Request):
+    """Load the models (Whisper, voice, LLM client) for this configuration BEFORE the user presses Start, so Start itself has nothing to wait for."""
+    q = request.query_params; case = q.get("case", "B")
+    if case == "C" or case not in CASES: return {"ok": False}
+    opts = opts_from_query(q)
+    if validate(case, opts): return {"ok": False}
+    t0 = time.monotonic(); await asyncio.to_thread(get_build, case, opts)
+    print(f"[timing] prewarm models {time.monotonic()-t0:.1f}s ({opts.get('tts')})", flush=True)
+    return {"ok": True, "s": round(time.monotonic() - t0, 1)}
+
 @app.websocket("/ws/voice")
 async def ws_voice(ws: WebSocket):
     await ws.accept()
@@ -217,10 +341,7 @@ async def ws_voice(ws: WebSocket):
         finally:
             if STATE["active"] is asyncio.current_task(): STATE["active"] = None
         return
-    opts = {k: q.get(k) for k in ("llm", "stt", "tts", "strategy", "interjection") if q.get(k)}; opts.setdefault("llm", "ollama:qwen2.5:7b"); opts.setdefault("strategy", "two_track"); opts.setdefault("interjection", "hybrid")
-    manual = q.get("turn", "manual") == "manual"                        # real use: the user ends each answer with the "answer done" button
-    opts["turn_mode"] = "manual" if manual else "auto"
-    if not manual: opts.setdefault("confirm_ms", "1500")                 # auto mode: prepare early, speak only after 1.5 s of silence
+    opts = opts_from_query(q); manual = opts["turn_mode"] == "manual"   # real use: the user ends each answer with the "answer done" button
     errs = validate(case, opts)
     if not errs and str(opts.get("llm", "")).startswith("ollamax:") and not await asyncio.to_thread(ensure_ext_ollama): errs = ["외장하드(SAMSUNG) 모델을 쓰려면 외장하드가 연결돼 있어야 해요."]
     if errs: await ws.send_json({"type": "ERROR", "errors": errs}); await ws.close(); return
@@ -228,12 +349,15 @@ async def ws_voice(ws: WebSocket):
     sid = f"s{int(time.time())}"; T_START = time.monotonic(); out: asyncio.Queue = asyncio.Queue(); rt = None
     me = asyncio.current_task(); STATE["active"] = me
     try:
+        _t0 = time.monotonic(); _cached = (case, json.dumps(opts, sort_keys=True)) in _BUILT
         make_engine, make_runtime, info = await asyncio.to_thread(get_build, case, opts)
+        _t1 = time.monotonic()
         eng = make_engine(); eng.keep_going = True
         passage = (STATE.get("passage") or "").strip() if q.get("passage") == "1" else ""
         if passage:
             from ..core.passage import apply_passage
             await apply_passage(eng, passage)
+            print(f"[timing] models {'cached' if _cached else 'LOADED'} {_t1-_t0:.1f}s | first question {time.monotonic()-_t1:.1f}s", flush=True)
         else:
             for t in SEED_BANK: eng.queue.add(Question(t, source="seed", priority=.6))
         serverplay = q.get("serverplay") == "1"                    # play the AI voice on this Mac directly (afplay) -> independent of the browser's audio output
@@ -268,6 +392,7 @@ async def ws_voice(ws: WebSocket):
             else: out.put_nowait(("b", (np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes()))
         rt = make_runtime(eng, on_ev, on_aud)
         rt.sid = sid
+        rt.start_audio_prewarm()                                   # voice the prepared questions / follow-ups / interjection templates ahead of time (local voices only)
         try:                                                       # Whisper vocabulary hint: the passage's own terms (or the default RFP terms when no passage)
             if hasattr(rt.stt, "prompt"):
                 if not hasattr(rt.stt, "_default_prompt"): rt.stt._default_prompt = rt.stt.prompt
@@ -288,6 +413,7 @@ async def ws_voice(ws: WebSocket):
             if m.get("type") == "websocket.disconnect": break
             d = json.loads(m["text"]); t = d.get("type")
             if t == "ping": await ws.send_json({"type": "pong", "t0": d["t0"], "server_ts": time.monotonic()}); continue
+            if t == "ptt": rt.ptt = bool(d.get("on")); continue
             if t == "pair_label": PAIR_LABELS.append(str(d.get("label", ""))[:20]); continue
             if t == "audio_started": rt.client_played(d["server_clock_ts"]); continue
             if t == "played": eng.mark_played(int(len(eng.spoken_full) * min(1, d["seconds"] / max(d["total"], 1e-6)))); continue
@@ -305,16 +431,21 @@ async def ws_voice(ws: WebSocket):
                         prev_ = eng.cur; pa_ = eng.get_answer(prev_) if getattr(eng, "keep_going", False) else {"text": "", "src": ""}
                         eng.stop_prefetch(); eng._asked(nq)
                         await rt.speak_text(nq.text, extra={"prev_q": prev_.text if prev_ else "", "prev_answer": pa_["text"], "prev_src": pa_["src"], "skipped": True})
+                elif cmd == Cmd.START_ANSWER.value:
+                    ok_, why_ = await rt.begin_answer()
+                    if not ok_: res.update(ok=False, error=why_)
                 elif cmd == Cmd.FINISH_ANSWER.value:
                     if getattr(rt, "turn_mode", "auto") == "manual":
                         ok_, why_ = await rt.finish_answer()
                         if not ok_: res.update(ok=False, error=why_)
-                    elif not await rt.force_end(): res.update(ok=False, error="user is not speaking")
+                    else:
+                        ok_, why_ = await rt.force_end()
+                        if not ok_: res.update(ok=False, error=why_)
                 elif cmd == Cmd.END_SESSION.value:
                     out.put_nowait(("j", {"type": "REPORT_PROCESSING", "session_id": sid})); await rt.close()
                     out.put_nowait(("j", {"type": "SESSION_ENDED", "session_id": sid}))
                     report = {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}
-                    report["run_id"] = save_run(sid, opts, report, len(passage)); SAVED[0] = True
+                    report["run_id"] = save_run(sid, opts, report, len(passage), passage); SAVED[0] = True
                     out.put_nowait(("j", {"type": "REPORT_READY", "session_id": sid, "report": report}))
                     out.put_nowait(("j", {"type": "CMD_RESULT", "cmd": cmd, "ok": True})); await asyncio.sleep(0.5); await ws.close(); break
                 else: res.update(ok=False, error=f"unknown command {cmd}")
@@ -326,7 +457,7 @@ async def ws_voice(ws: WebSocket):
             if rt and rt.responses and not SAVED[0]:
                 rep = {"asked": eng.asked_texts, "turns": rt.responses, "interjections": rt.interjections, "coverage": eng.cov.report(), "partial_save": True,
                        "metrics": __import__("qa_lab.demo.metrics", fromlist=["build"]).build(rt, eng, opts, time.monotonic() - T_START, PAIR_LABELS)}
-                save_run(sid, opts, rep, len(passage))
+                save_run(sid, opts, rep, len(passage), passage)
         except Exception: pass
         try: sp_kill()
         except Exception: pass

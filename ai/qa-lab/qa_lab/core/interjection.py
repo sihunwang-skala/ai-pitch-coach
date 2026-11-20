@@ -33,8 +33,8 @@ def numeric_conflict(text: str, reqs: list[Requirement]) -> str | None:
 
 class RulePolicy:
     name = "I1_rule"
-    def __init__(self, reqs, max_secs=75, rep_th=0.3, drift_th=0.04, min_secs=3):
-        self.reqs = reqs; self.max_secs = max_secs; self.rep_th = rep_th; self.drift_th = drift_th; self.min_secs = min_secs
+    def __init__(self, reqs, max_secs=75, rep_th=0.3, drift_th=0.04, min_secs=3, off_chars=60):     # off_chars: 90 -> 60 (the 14 s transcription window holds only ~75-93 chars at normal speed, so 90 was out of reach). All thresholds here are starting values, not research-based: tune with the 10-pair false-positive / catch rates.
+        self.off_chars = off_chars; self.reqs = reqs; self.max_secs = max_secs; self.rep_th = rep_th; self.drift_th = drift_th; self.min_secs = min_secs
     def triggers(self, partial: str, question: str, elapsed: float, prior_answers: list[str]) -> Decision:
         if elapsed < self.min_secs: return Decision(False, "too early", policy=self.name)
         c = numeric_conflict(partial, self.reqs)
@@ -46,7 +46,7 @@ class RulePolicy:
                     if _unit(x) == _unit(y) and _num(x) != _num(y) and len(_kw(partial) & _kw(p)) >= 3:
                         return Decision(True, f"이전 답변 '{y}' vs 지금 '{x}'", "contradiction_prior", self.name)
         if repetition_ratio(partial) > self.rep_th: return Decision(True, "같은 설명 반복", "repetition", self.name)
-        if len(partial) > 90 and len(_kw(partial) & _kw(question)) / max(len(_kw(question)), 1) < 0.2 and elapsed > 8:
+        if len(partial) > self.off_chars and len(_kw(partial) & _kw(question)) / max(len(_kw(question)), 1) < 0.2 and elapsed > 8:
             return Decision(True, "질문과 무관한 설명 지속", "off_topic", self.name)
         if elapsed > self.max_secs: return Decision(True, f"{self.max_secs}s 초과", "overlong", self.name)
         return Decision(False, "", policy=self.name)

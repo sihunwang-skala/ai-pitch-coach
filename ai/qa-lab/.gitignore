@@ -28,3 +28,6 @@ results/log_tournament_ax.txt
 results/log_tournament_cloud*.txt
 results/log_tournament_trio.txt
 data/live_runs/
+models/
+samples/tts/
+backups/

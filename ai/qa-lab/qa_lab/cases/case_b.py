@@ -4,7 +4,7 @@ from ..core.engine import QAEngine
 from ..core.llm import make_llm
 from ..data.rfp import REQS
 from ..providers.stt import FasterWhisperSTT, OpenAISTT
-from ..providers.tts import AVSpeechTTS, SayTTS, OpenAITTS
+from ..providers.tts import AVSpeechTTS, SayTTS, OpenAITTS, SupertonicTTS
 from ..providers.vad import SileroVAD
 from .runtime import VoiceRuntime
 
@@ -15,7 +15,7 @@ def build(opts: dict):
     if model not in _STT: _STT[model] = OpenAISTT(model) if model.startswith("gpt-") else FasterWhisperSTT(model); _STT[model].warm()
     stt = _STT[model]
     tkey = 'tts:' + opts.get('tts', 'av')
-    if tkey not in _STT: _STT[tkey] = AVSpeechTTS() if opts.get('tts', 'av') in ('av', 'macos-avspeech:Yuna') else OpenAITTS(opts['tts'].split(':', 1)[1]) if str(opts.get('tts')).startswith('openai-tts') else SayTTS(); getattr(_STT[tkey], 'warm', lambda: None)()
+    if tkey not in _STT: _STT[tkey] = AVSpeechTTS() if opts.get('tts', 'av') in ('av', 'macos-avspeech:Yuna') else SupertonicTTS(opts['tts'].split(':', 1)[1]) if str(opts.get('tts')).startswith('supertonic') else OpenAITTS(opts['tts'].split(':', 1)[1]) if str(opts.get('tts')).startswith('openai-tts') else SayTTS(); getattr(_STT[tkey], 'warm', lambda: None)()
     tts = _STT[tkey]
     def make_engine(): return QAEngine(llm, REQS, deep=deep, strategy=opts.get("strategy", "hybrid"), interjection=opts.get("interjection", "hybrid"))
     def make_runtime(eng, on_event, on_audio):

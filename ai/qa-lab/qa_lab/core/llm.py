@@ -24,12 +24,12 @@ class OllamaLLM:
     def __init__(self, model="qwen2.5:7b", url=None, keep_alive="30m", tag="ollama"):
         self.model = model; self.name = f"{tag}:{model}"; self.think = "low" if model.startswith("gpt-oss") else False
         self.url = url or os.environ.get("OLLAMA_URL", "http://localhost:11434")
-        self.keep_alive = keep_alive
+        self.keep_alive = keep_alive; self.num_ctx = int(os.environ.get("QA_NUM_CTX", 4096))
         self.c = httpx.AsyncClient(timeout=900 if tag == "ollamax" else 180)      # first load of a big model from the external USB drive can take minutes
     def _body(self, system, user, max_tokens, stream, fmt=None):
         b = {"model": self.model, "stream": stream, "keep_alive": self.keep_alive,
              "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-             "options": {"temperature": 0.3, "num_predict": max_tokens, "num_ctx": 4096}}
+             "options": {"temperature": 0.3, "num_predict": max_tokens, "num_ctx": self.num_ctx}}
         if fmt: b["format"] = fmt
         if self.think is not None: b["think"] = self.think
         return b

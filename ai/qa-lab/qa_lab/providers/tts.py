@@ -1,5 +1,31 @@
 from __future__ import annotations
 import asyncio, re, tempfile, os, numpy as np, soundfile as sf
+class SupertonicTTS:
+    """Local neural TTS (Supertonic 3, ONNX, Korean). Model lives in ai/qa-lab/models/tts/supertonic-3 (git-ignored; delete or move that folder freely,
+    or point SUPERTONIC_DIR at it). One sentence chunk per call; ~46 ms PCM pieces are not needed - the runtime accepts any chunk size."""
+    local = True
+    def __init__(self, voice="F1", steps=6, speed=1.05):
+        import os, pathlib
+        self.voice = voice; self.steps = steps; self.speed = speed; self.name = f"supertonic:{voice}"
+        d = os.environ.get("SUPERTONIC_DIR") or str(pathlib.Path(__file__).resolve().parents[2] / "models" / "tts" / "supertonic-3")
+        from supertonic import TTS
+        self.tts = TTS(model_dir=d, auto_download=False); self.style = self.tts.get_voice_style(voice); self.sr = int(getattr(self.tts, "sample_rate", 44100))
+    def warm(self): self._synth("네.")
+    def _synth(self, text: str):
+        wav, _ = self.tts.synthesize(normalize_ko(text), voice_style=self.style, total_steps=self.steps, speed=self.speed, lang="ko")
+        a = np.asarray(wav).reshape(-1).astype(np.float32)
+        try:
+            from scipy.signal import resample_poly
+            from math import gcd
+            g = gcd(self.sr, 16000); return resample_poly(a, 16000 // g, self.sr // g).astype(np.float32)
+        except Exception:
+            return np.interp(np.linspace(0, len(a) - 1, max(int(len(a) * 16000 / self.sr), 1)), np.arange(len(a)), a).astype(np.float32)
+    async def stream(self, text: str):
+        a = await asyncio.to_thread(self._synth, text)
+        if len(a): yield a
+    async def synth(self, text: str):
+        return await asyncio.to_thread(self._synth, text)
+
 class OpenAITTS:
     """Cloud TTS (natural, human-like Korean). The text of each spoken sentence is sent to OpenAI - opt-in only."""
     local = False
@@ -43,7 +69,10 @@ _UNITS = {"%": "퍼센트", "ms": "밀리초", "TPS": "티피에스", "API": "�
 def normalize_ko(t: str) -> str:
     """Minimal Korean TTS normalisation: units/acronyms. Digits are left to the engine (measured separately)."""
     for k, v in _UNITS.items(): t = t.replace(k, v)
-    return t
+    from .ko_pron import to_spoken
+    t = to_spoken(t)                                                          # English words -> Hangul reading (a Korean voice otherwise switches to an English-like voice mid-sentence)
+    t = re.sub(r"['\"\u2018\u2019\u201c\u201d`]", "", t)                     # quote marks make some voices pause or mumble: speak the words plainly
+    return re.sub(r"\s+", " ", t).strip()
 
 def chunk_sentences(buf: str, first: bool) -> tuple[list[str], str]:
     """Split streamed text into speakable chunks. The first chunk is flushed early (comma / >=14 chars) to cut time-to-first-audio."""
@@ -54,6 +83,32 @@ def chunk_sentences(buf: str, first: bool) -> tuple[list[str], str]:
         end = m.end() + (14 if (first and not re.search(r"[.?!。]\s*|\n", buf)) else 0)
         out.append(buf[:end].strip()); buf = buf[end:]; first = False
     return [x for x in out if x], buf
+
+# ---- pre-synthesised audio: sentences that are known in advance (prepared questions, follow-ups, interjection templates) are voiced in the
+# background, so speaking them costs ~0 s instead of the synthesis time of the chosen voice (Supertonic F1: ~0.4 s for the first chunk, ~1.3 s for a full question).
+AUDIO_CACHE: dict = {}          # (voice name, chunk text) -> float32 PCM at 16 kHz
+def _ck(tts, text: str): return (getattr(tts, "name", type(tts).__name__), text.strip())
+def cached_audio(tts, text: str): return AUDIO_CACHE.get(_ck(tts, text))
+def speak_chunks(text: str) -> list[str]:
+    """The exact chunks the runtime speaks for a known sentence (same word-by-word feeding as VoiceRuntime._speak_stream), so cached chunks always match."""
+    buf, first, out = "", True, []
+    for w in re.findall(r"\S+\s*", text):
+        buf += w; ch, buf = chunk_sentences(buf, first)
+        for c in ch: first = False; out.append(c)
+    if buf.strip(): out.append(buf.strip())
+    return out
+async def prewarm_audio(tts, texts, busy=lambda: False) -> int:
+    """Synthesise every not-yet-cached chunk of the given sentences, in order. Local voices only (cloud voices cost money per call). Pauses while a live turn runs."""
+    if not getattr(tts, "local", False): return 0
+    n = 0
+    for t in texts:
+        for c in speak_chunks(t):
+            if _ck(tts, c) in AUDIO_CACHE: continue
+            while busy(): await asyncio.sleep(0.05)
+            try: a = await tts.synth(c)
+            except Exception: continue
+            if a is not None and len(a): AUDIO_CACHE[_ck(tts, c)] = a; n += 1
+    return n
 
 class AVSpeechTTS:
     """Local streaming TTS: macOS AVSpeechSynthesizer (Yuna) in a worker process; ~46 ms PCM chunks, 16 kHz float32.
