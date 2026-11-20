@@ -29,6 +29,10 @@ class Job(BaseModel):
     status: Literal["running", "done", "error"] = Field(description="running 분석 중 / done 끝남(리포트 있음) / error 실패")
     step: str = Field(description="지금 단계 문장(예: '전사 중 (Whisper large-v3-turbo)'), 끝나면 '완료', 실패면 이유",
                       examples=["LLM 코칭 작성 중 (qwen3:8b)"])
+    # 화면용 단계 코드 (구현기록 87, 팀 프론트 요청 11/20). step 문장은 바뀔 수 있어 화면은 이 칸을 쓴다
+    stage: Optional[Literal["QUEUED", "TRANSCRIBING", "MEASURING", "REPORTING"]] = Field(
+        None, description="running일 때 지금 단계: QUEUED 앞 분석 기다림 / TRANSCRIBING 영상 받기·받아쓰기 / "
+                          "MEASURING 말·몸·대본 지표 / REPORTING AI 판정·점수·코칭. done·error면 null", examples=["MEASURING"])
 
 
 class ReportRow(Open):
@@ -41,7 +45,7 @@ class ReportRow(Open):
     messages: Optional[list[int]] = Field(None, description="[전달한 수, 전체 수]")
     goals: Optional[list[int]] = Field(None, description="지난 회차 목표 [달성 수, 전체 수]")
     items: Optional[dict[str, Optional[float]]] = Field(None, description="항목별 점수 {speech_rate, delivery, confidence, tone_manner, structure}. null = 판단 보류")
-    running: Optional[bool] = Field(None, description="분석 중이면 true (이때는 id·status·step만 옴)")
+    running: Optional[bool] = Field(None, description="분석 중이면 true (이때는 id·status·step·stage만 옴, stage는 Job과 같은 코드)")
     status: Literal["DONE", "RUNNING", "FAILED"] = Field(description="모든 행에 있음: DONE 성공 / RUNNING 분석 중 / FAILED 실패(이때는 error가 옴)")
     attemptId: Optional[str] = Field(None, description="성공 행: POST /api/analyze에 넘긴 attempt_id 그대로")
     error: Optional[dict[str, str]] = None

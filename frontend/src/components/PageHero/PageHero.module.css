@@ -4,6 +4,20 @@
   flex-direction: column;
   flex-shrink: 0;
   min-height: 100%;
+  overflow: clip; /* 배경 층이 화면 아래로 삐져나와 스크롤이 생기지 않게 */
+  background: var(--color-surface);
+}
+
+/* 배경 층 — 스크롤해도 제자리에 붙어 있음 (본문만 그 위에서 움직임) */
+.backdrop {
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  height: 100vh;
+  height: 100dvh;
+  margin-bottom: -100vh;
+  margin-bottom: -100dvh;
+  pointer-events: none;
   /* 헤더(짙은 초록)와 이어지도록 같은 색에서 시작해 아래로 갈수록 밝아짐 */
   background:
     linear-gradient(
@@ -76,4 +90,46 @@
   flex-direction: column;
   gap: var(--space-6);
   padding: var(--space-6) var(--space-7) var(--space-8);
+}
+
+/* 태블릿 이하 — 제목 오른쪽 묶음(검색·버튼)을 제목 아래로 */
+@media (max-width: 1100px) {
+  .titleRow {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 720px) {
+  .glassQ {
+    left: auto;
+    right: calc(-1 * var(--space-8));
+    width: 200px;
+    opacity: 0.6;
+  }
+
+  .head {
+    gap: var(--space-5);
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .title {
+    font-size: var(--font-2xl);
+  }
+
+  .subtitle {
+    font-size: var(--font-md);
+  }
+
+  .titles {
+    flex-basis: 100%;
+  }
+
+  .actions {
+    flex: 1;
+  }
+
+  .body {
+    gap: var(--space-4-5);
+    padding: var(--space-5) var(--space-4) var(--space-7);
+  }
 }

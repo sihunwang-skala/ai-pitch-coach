@@ -1,0 +1,162 @@
+package com.captainq.coach.proposal;
+
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.AttemptRepository;
+import com.captainq.coach.document.Document;
+import com.captainq.coach.document.DocumentRepository;
+import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.video.Video;
+import com.captainq.coach.video.VideoRepository;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ProposalServiceTest {
+
+    private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
+    private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
+    private final DocumentRepository documentRepository = mock(DocumentRepository.class);
+    private final VideoRepository videoRepository = mock(VideoRepository.class);
+    private final DocumentStorage documentStorage = mock(DocumentStorage.class);
+    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
+    private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
+            documentRepository, videoRepository, documentStorage, objectStorage, engineClient);
+
+    @Test
+    void 제안을_지우면_딸린_영상_회차_문서를_먼저_지운다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        service.deleteProposal(7L);
+
+        InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, proposalRepository);
+        order.verify(videoRepository).deleteAll(List.of());
+        order.verify(attemptRepository).deleteAllByProposalId(7L);
+        order.verify(documentRepository).deleteAllByProposalId(7L);
+        order.verify(proposalRepository).delete(proposal);
+    }
+
+    @Test
+    void 없는_제안을_지우려_하면_PROPOSAL_NOT_FOUND() {
+        when(proposalRepository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.deleteProposal(9L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(error -> ((BusinessException) error).getErrorCode())
+                .isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
+
+        verify(attemptRepository, never()).deleteAllByProposalId(anyLong());
+        verify(proposalRepository, never()).delete(any(Proposal.class));
+    }
+
+    @Test
+    void 분석_중인_회차가_있으면_지우지_않고_409() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzing = Attempt.uploaded(null, 1);
+        analyzing.markAnalyzing("engine-1"); // UPLOADING → ANALYZING
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
+
+        assertThatThrownBy(() -> service.deleteProposal(7L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(error -> ((BusinessException) error).getErrorCode())
+                .isEqualTo(ErrorCode.PROPOSAL_ANALYZING);
+
+        verify(attemptRepository, never()).deleteAllByProposalId(anyLong());
+        verify(proposalRepository, never()).delete(any(Proposal.class));
+    }
+
+    @Test
+    void 제안을_지우면_영상과_문서_파일도_지운다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Video analyzed = video("videos/3/12/original.mp4", "videos/3/12/timeline.json");
+        Video notAnalyzed = video("videos/3/13/original.webm", null); // 분석 전이라 timeline이 없는 영상
+        when(videoRepository.findAllByAttemptProposalId(7L)).thenReturn(List.of(analyzed, notAnalyzed));
+        Document document = mock(Document.class);
+        when(document.getStorageKey()).thenReturn("proposals/7/RFP/v1.pdf");
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(document));
+
+        service.deleteProposal(7L);
+
+        verify(videoRepository).deleteAll(List.of(analyzed, notAnalyzed));
+        verify(objectStorage).delete("videos/3/12/original.mp4");
+        verify(objectStorage).delete("videos/3/12/timeline.json");
+        verify(objectStorage).delete("videos/3/13/original.webm");
+        verify(objectStorage, times(3)).delete(anyString()); // 없는 timeline 키(null)로는 지우기를 부르지 않음
+        verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
+    }
+
+    @Test
+    void 분석_중이라_막히면_파일도_지우지_않는다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzing = Attempt.uploaded(null, 1);
+        analyzing.markAnalyzing("engine-1");
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
+
+        assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
+
+        verify(objectStorage, never()).delete(anyString());
+        verify(documentStorage, never()).delete(anyString());
+    }
+
+    @Test
+    void 제안을_지우면_우리_앱에서_분석한_회차의_엔진_리포트만_지운다() { // #63 인서님 리뷰
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzed = Attempt.uploaded(null, 1);
+        analyzed.markAnalyzing("r1");
+        analyzed.markDone("r1", "0.8", 3.2, 28.7, "{}");
+        Attempt imported = Attempt.imported(null, 2, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
+        Attempt uploading = Attempt.uploaded(null, 3); // 분석 전이라 엔진 리포트가 없음
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L))
+                .thenReturn(List.of(analyzed, imported, uploading));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient).deleteReport("r1");
+        verify(engineClient, never()).deleteReport("engine-1"); // 가져온 회차의 엔진 원본은 남김
+        verify(engineClient, times(1)).deleteReport(anyString());
+    }
+
+    @Test
+    void 분석_중이라_막히면_엔진_리포트도_지우지_않는다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzing = Attempt.uploaded(null, 1);
+        analyzing.markAnalyzing("engine-1");
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
+
+        assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
+
+        verify(engineClient, never()).deleteReport(anyString());
+    }
+
+    // 키만 정해 둔 가짜 영상
+    private Video video(String storageKey, String timelineKey) {
+        Video video = mock(Video.class);
+        when(video.getStorageKey()).thenReturn(storageKey);
+        when(video.getTimelineKey()).thenReturn(timelineKey);
+        return video;
+    }
+}

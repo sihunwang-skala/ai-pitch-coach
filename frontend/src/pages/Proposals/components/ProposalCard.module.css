@@ -32,6 +32,24 @@
   color: var(--color-text-sub);
 }
 
+/* 오른쪽 위 점 세 개 */
+.more {
+  margin-left: auto;
+}
+
+.moreButton {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-item);
+  background: transparent;
+  font-size: var(--font-xl);
+  line-height: 1.2;
+  color: var(--color-text-sub);
+}
+
+.moreButton:hover {
+  background: var(--color-neutral-bg);
+}
+
 .title {
   font-size: var(--font-xl);
   font-weight: var(--font-weight-bold);

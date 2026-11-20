@@ -24,9 +24,13 @@
   white-space: nowrap;
 }
 
-.create:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
+.create {
+  cursor: pointer;
+}
+
+.newCard:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
 }
 
 .search:focus-visible,
@@ -82,7 +86,10 @@
 
 /* 맨 끝의 '새 제안 만들기' 자리 */
 .newCard {
+  display: flex;
+  flex: 1;
   flex-direction: column;
+  cursor: pointer;
   align-items: center;
   justify-content: center;
   gap: var(--space-2-5);
@@ -135,4 +142,26 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@media (max-width: 1100px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .newCard {
+    min-height: 0;
+  }
 }

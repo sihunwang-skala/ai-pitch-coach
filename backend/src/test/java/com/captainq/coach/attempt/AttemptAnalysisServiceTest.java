@@ -1,0 +1,240 @@
+package com.captainq.coach.attempt;
+
+import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineReportHeader;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.video.Video;
+import com.captainq.coach.video.VideoRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+// 상태 확인(화면 5초 + 서버 주기 확인)이 엔진 상태에 따라 맞는 일을 하는지
+class AttemptAnalysisServiceTest {
+
+    private static final String DONE_REPORT = """
+            {"schemaVersion": "1.2", "status": "DONE", "id": "r1", "rubric_version": "0.8", "total": 4.1, "duration": 300.0}
+            """;
+    private static final String EXPIRED_REPORT = """
+            {"schemaVersion": "1.2", "status": "FAILED", "id": "r1", "error": {"code": "MediaUrlExpired", "message": "만료"}}
+            """;
+    private static final String FAILED_REPORT = """
+            {"schemaVersion": "1.2", "status": "FAILED", "id": "r1", "error": {"code": "ValueError", "message": "영상 없음"}}
+            """;
+
+    private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
+    private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
+    private final VideoRepository videoRepository = mock(VideoRepository.class);
+    private final AttemptService attemptService = mock(AttemptService.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
+    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
+            videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
+            new AnalysisProperties(Duration.ofHours(2)));
+
+    private final Proposal proposal = mock(Proposal.class);
+    private Attempt attempt;
+
+    @BeforeEach
+    void setUp() {
+        when(proposal.getId()).thenReturn(7L);
+        when(proposal.getTitle()).thenReturn("신사업 제안");
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        attempt = Attempt.uploaded(proposal, 2);
+        ReflectionTestUtils.setField(attempt, "id", 3L);
+        attempt.markAnalyzing("r1");
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
+    }
+
+    @Test
+    void 아직_분석_중이면_아무것도_저장하지_않음() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중", "TRANSCRIBING"));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(engineClient, never()).fetchReport(anyString());
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 끝났으면_리포트를_받아_저장() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        when(engineClient.fetchReport("r1")).thenReturn(DONE_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
+    }
+
+    @Test
+    void 영상_주소가_만료되면_새_주소로_한_번_다시_요청() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
+        when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
+        Video video = Video.requested(attempt, "video/mp4", 100);
+        video.assignStorageKey("videos/3/12/original.mp4");
+        video.assignTimelineKey("videos/3/12/timeline.json");
+        when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
+        when(objectStorage.get("videos/3/12/timeline.json")).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
+        when(objectStorage.createDownloadUrl("videos/3/12/original.mp4")).thenReturn("https://s3/new-url");
+        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L))).thenReturn("r2");
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveReanalysis(3L, "r1", "r2"); // 바꾸기 전 id도 넘겨서 겹친 다시 요청을 거름
+        verify(attemptService, never()).saveAnalysisFailed(anyLong(), any());
+    }
+
+    @Test
+    void 다시_요청한_것도_만료되면_VIDEO_URL_EXPIRED로_실패() {
+        attempt.markReanalyzing("r2"); // 이미 한 번 다시 요청함
+        when(engineClient.fetchJob("r2")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
+        when(engineClient.fetchReport("r2")).thenReturn(EXPIRED_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.VIDEO_URL_EXPIRED);
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void 그_밖의_실패는_ANALYSIS_FAILED() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "영상 없음", null));
+        when(engineClient.fetchReport("r1")).thenReturn(FAILED_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 엔진이_작업을_모르면_실패로_끝냄() {
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 엔진이_잠깐_안_닿으면_그대로_두고_다음에_다시() {
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 끝났는데_리포트_받기가_잠깐_안_되면_그대로_두고_다음에_다시() { // 인서님 리뷰 1: 화면에 502가 가지 않게
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        when(engineClient.fetchReport("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 다시_요청하려는데_저장소가_잠깐_안_되면_그대로_두고_다음에_다시() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
+        when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
+        Video video = Video.requested(attempt, "video/mp4", 100);
+        video.assignStorageKey("videos/3/12/original.mp4");
+        video.assignTimelineKey("videos/3/12/timeline.json");
+        when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
+        when(objectStorage.get("videos/3/12/timeline.json"))
+                .thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verifyNoInteractions(attemptService);
+    }
+
+    @Test
+    void 리포트를_읽을_수_없으면_실패로_끝냄() {
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        when(engineClient.fetchReport("r1")).thenReturn("리포트 아님");
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지나도_진행_중이면_실패로_끝냄() { // 인서님 리뷰 3
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "전사 중", "TRANSCRIBING"));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지나도_엔진이_계속_안_닿으면_실패로_끝냄() {
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 제한_시간이_지났어도_끝난_분석은_저장() {
+        ReflectionTestUtils.setField(attempt, "analysisStartedAt", LocalDateTime.now().minusHours(3));
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        when(engineClient.fetchReport("r1")).thenReturn(DONE_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
+        verify(attemptService, never()).saveAnalysisFailed(anyLong(), any());
+    }
+
+    @Test
+    void 분석_중이면_엔진이_알려_준_단계를_실어_보냄() { // 분석 중 모달의 단계 표시 (엔진 #66)
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("running", "음성 특징 계산 중", "MEASURING"));
+
+        assertThat(service.refreshStatus(7L, 3L).stage()).isEqualTo("MEASURING");
+    }
+
+    @Test
+    void 엔진이_잠깐_안_닿으면_단계는_비움() {
+        when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        assertThat(service.refreshStatus(7L, 3L).stage()).isNull();
+    }
+
+    @Test
+    void 분석_중이_아니면_엔진에_묻지_않음() {
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(uploading));
+
+        service.refreshStatus(7L, 5L);
+
+        verifyNoInteractions(engineClient);
+    }
+}

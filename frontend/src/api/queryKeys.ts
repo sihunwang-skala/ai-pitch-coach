@@ -1,8 +1,13 @@
 // src/api/queryKeys.ts — 모든 queryKey는 여기서만 생성
 export const queryKeys = {
   proposals: () => ['proposals'] as const,
+  proposal: (proposalId: number) => ['proposal', proposalId] as const,
   documents: (proposalId: number) => ['documents', proposalId] as const,
+  attempts: (proposalId: number) => ['attempts', proposalId] as const,
   report: (attemptId: number) => ['report', attemptId] as const,
+  attemptStatus: (proposalId: number, attemptId: number) =>
+    ['attemptStatus', proposalId, attemptId] as const,
+  importCandidates: (proposalId: number) => ['importCandidates', proposalId] as const,
   compare: (proposalId: number | null) => ['compare', proposalId] as const,
   rubric: (version: string) => ['rubric', version] as const,
 };

@@ -14,6 +14,9 @@ export const paths = {
   documents: (proposalId: number) => `/proposals/${proposalId}/documents`,
   script: (proposalId: number) => `/proposals/${proposalId}/script`,
   rehearsal: (proposalId: number) => `/proposals/${proposalId}/rehearsal`,
+  // 발표 리허설 안 — 장치 확인(rehearsal) → 실시간 발표 / 영상 올리기 (분석 중은 그 화면 위의 창)
+  rehearsalLive: (proposalId: number) => `/proposals/${proposalId}/rehearsal/live`,
+  rehearsalUpload: (proposalId: number) => `/proposals/${proposalId}/rehearsal/upload`,
   qa: (proposalId: number) => `/proposals/${proposalId}/qa`,
   qaQuestions: (proposalId: number) => `/proposals/${proposalId}/qa/questions`,
 

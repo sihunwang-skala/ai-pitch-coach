@@ -7,9 +7,16 @@ interface MenuProps {
   triggerClassName: string; // 버튼 모양은 쓰는 쪽에서 정함
   children: ReactNode; // MenuItem 목록
   align?: 'left' | 'right'; // 메뉴가 버튼의 어느 쪽 끝에 맞춰 열리는지
+  size?: 'default' | 'wide'; // wide = 두 줄짜리 항목이 들어가는 넓은 메뉴 (제안 바꾸기)
 }
 
-export function Menu({ label, triggerClassName, children, align = 'right' }: MenuProps) {
+export function Menu({
+  label,
+  triggerClassName,
+  children,
+  align = 'right',
+  size = 'default',
+}: MenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -52,7 +59,11 @@ export function Menu({ label, triggerClassName, children, align = 'right' }: Men
         {label}
       </button>
       {isOpen && (
-        <div className={`${styles.panel} ${styles[align]}`} role="menu" onClick={handlePanelClick}>
+        <div
+          className={`${styles.panel} ${styles[align]} ${size === 'wide' ? styles.wide : ''}`}
+          role="menu"
+          onClick={handlePanelClick}
+        >
           {children}
         </div>
       )}

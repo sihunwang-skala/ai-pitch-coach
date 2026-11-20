@@ -35,7 +35,8 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.2"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.3"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+# 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -251,8 +252,16 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
     return dict(metrics_raw), list(findings_raw), {"fillers": 0, "hesitations": 0, "seconds": 0}
 
 
+# 화면용 단계 코드 (GET /api/jobs/{id}의 stage). 팀 프론트 요청(11/20): "분석 중" 모달의 3단계 표시용.
+# step(단계 문장)은 모델 이름·오류 메시지가 섞여 화면에 못 쓰므로 바뀌지 않는 코드를 따로 준다.
+#   QUEUED 앞 분석을 기다림(server._start) → TRANSCRIBING 영상 받기·소리 읽기·받아 적기
+#   → MEASURING 말·몸·대본 지표 → REPORTING AI 판정·점수·코칭·리포트 만들기
+# %는 주지 않는다: 시간 대부분이 REPORTING의 LLM이라 단계 수로 매기면 끝에서 오래 멈춘다
+STAGES = ("QUEUED", "TRANSCRIBING", "MEASURING", "REPORTING")
+
+
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
-            project=None, prev=None, reuse_words=False, live=None):
+            project=None, prev=None, reuse_words=False, live=None, stage=None):
     """리허설 하나를 처음부터 끝까지 분석해 리포트 하나를 만든다. 엔진의 중심 함수.
 
     words를 주면(사람이 고친 SRT) 전사를 건너뛴다. timeline["context"]는 발표자가 고른 상황 목록.
@@ -263,6 +272,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
       title 발표 제목, live_alerts 실시간 알림, use_llm False면 AI 단계 전부 건너뜀(규칙 점수만),
       log 진행 상황 출력 함수, words 미리 있는 단어 목록, reuse_words True면 words를 "이전 분석의 전사"로 보고 SRT 경고를 안 붙임
       live 녹화 중 실시간 받아 적기 {"words", "covered"} (2단계 A, 결정기록 23): 그 단어를 쓰고 빠진 말소리 구간만 다시 받아 적음
+      stage 단계 코드(STAGES)를 받는 함수. server가 작업 상태의 stage 칸에 넣는다. None이면 안 부름
     출력: 리포트 딕셔너리 (total 종합, items 항목 점수, metrics 지표, findings 구간 지적, messages, slides, time,
           crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간 …)
     실패해도 리포트는 나온다: AI 단계가 실패하면 경고만 남기고 규칙 점수로 낸다
@@ -275,6 +285,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # ── ③ 받아 적기 (Whisper). 단어마다 시작·끝 시각이 붙는다
     timing = {}
     t0 = time.time()
+    stage = stage or (lambda _s: None)  # 도구(remotion·reanalyze 등)는 stage를 안 넘긴다
+    stage("TRANSCRIBING")
     log("음성 읽는 중")
     wav = A.load_audio(media)
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
@@ -290,6 +302,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     timing["stt"] = round(time.time() - t0, 1)
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
+    stage("MEASURING")
     log("음성 특징 계산 중")
     am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"))
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
@@ -321,6 +334,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     exclude = timeline.get("exclude_restarts", True)
 
     # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크
+    # 여기부터 끝(점수·코칭·리포트 조립)까지 REPORTING. LLM을 안 써도(use_llm False) 같은 단계로 본다
+    stage("REPORTING")
     msgs_in = project_messages(project)
     messages = None
     if use_llm and msgs_in:
@@ -390,6 +405,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),
                    "llm_provider": llm.PROVIDER, "llm_votes": llm.VOTES},
         "total": scoring.total(items, rubric),
+        "total_items": scoring.total_items(items, rubric),  # 회차 비교에서 같은 항목으로 낸 총점끼리만 잇는 데 (형식 1.3)
         "items": items, "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
         "findings": findings, "findings_raw": findings_raw,
         "summary": coach["summary"], "questions": coach["questions"],
@@ -518,7 +534,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
         if it["rule_score"] is not None:
             it["score"] = max(1.0, min(5.0, round(it["rule_score"] + it.get("llm_adjust", 0), 1)))
-    report.update(items=items, script=script, total=scoring.total(items, rubric), context=context,
+    report.update(items=items, script=script, total=scoring.total(items, rubric),
+                  total_items=scoring.total_items(items, rubric), context=context,
                   rubric_version=rubric["version"], warnings=warnings, metrics_raw=raw,
                   metrics=metric_view(metrics, rubric), findings=findings, findings_raw=findings_raw,
                   restarts={"list": rs, "excluded": bool(exclude), "removed": removed})

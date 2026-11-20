@@ -32,6 +32,26 @@ $("project").onchange = async () => {
 const want = new URLSearchParams(location.search).get("project");
 if (want && projects.some((x) => x.id === want)) { $("project").value = want; await $("project").onchange(); }
 
+// ── 팀 앱(Spring) 저장 연동 (구현기록 85) ──
+// ?proposalId=는 RDS의 제안 id(Spring), ?project=·timeline.project_id는 엔진의 발표 건 id. 같은 발표라도 값이 다르다.
+// proposalId가 있으면 upload()가 Spring을 거쳐 S3·RDS에 저장하고, 없으면 예전처럼 엔진 /api/analyze로 바로 보낸다.
+// 엔진 발표 건은 그대로 timeline.project_id로 보낸다 → Spring이 timeline을 엔진에 그대로 넘기므로
+// 엔진은 같은 발표 건끼리 앞 회차를 찾고(server.previous) 메시지·용어·슬라이드 판정도 한다.
+// Spring 주소는 같은 출처(배포 Ingress가 /api/proposals·/api/videos를 백엔드로 보냄). 로컬 엔진만 켠 곳에서는 안 된다.
+const proposalId = (() => {
+  const v = new URLSearchParams(location.search).get("proposalId");
+  return v && /^\d+$/.test(v) ? v : null;  // Spring id는 Long. 다른 글자는 주소에 넣지 않게 거른다
+})();
+if (proposalId) {
+  $("springInfo").hidden = false;
+  $("springInfo").innerHTML = `<b>팀 앱 저장</b>: 제안 #${proposalId}의 새 회차로 S3·RDS에 저장합니다. 리포트 제목은 팀 앱이 "제안 제목 N회차"로 붙입니다. ` +
+    `앞 회차와 이어 보려면 위 발표 건도 고르세요(엔진은 발표 건으로 앞 회차를 찾음).`;
+  // 연구 모드 원자료(research.json.gz)는 Spring 분석 API가 아직 받지 않는다 → 켜도 빠지므로 아예 끈다
+  $("optResearch").checked = false;
+  $("optResearch").disabled = true;
+  $("optResearch").parentElement.title = "팀 앱 저장 모드에서는 원자료를 보낼 길이 아직 없습니다";
+}
+
 // 손 모양 인식을 켜고 끄면 모델을 다시 불러온다
 async function loadModels() {
   $("start").disabled = true;
@@ -465,28 +485,141 @@ async function upload(blob, frames, alerts, ext, caps, extra = {}) {
   const p = $("progress");
   p.hidden = false;
   p.innerHTML = "업로드 중…";
-  const fd = new FormData();
-  fd.append("title", $("title").value || "제목 없음");
-  fd.append("timeline", JSON.stringify({
+  // timeline은 두 길(엔진 직접·Spring 경유)이 같은 것을 보낸다. 브라우저 감지·실시간 자막 live_id·발표 건이 모두 여기 들어 있다
+  const timeline = {
     fps: 10, frames, alerts, script: $("script").value,
     context: [...document.querySelectorAll(".ctx:checked")].map((c) => c.value),
     live_caption: { words: caps.words.length, failed: caps.failed, skipped: caps.skipped, live_id: caps.liveId || null },
     vision: `MediaPipe ${(extra.vision_models || detector.models).join(", ")} (브라우저 Worker${extra.detect_mode === "separate" ? ", 모델별로 따로" : ""})`,
     project_id: project?.id || null, exclude_restarts: $("optRestart").checked,
     consent: { at: new Date().toISOString(), retention_days: info.retention_days, research: !!$("optResearch")?.checked }, ...extra,
-  }));
+  };
+  if (proposalId) return uploadViaSpring(blob, timeline, ext);
+  const fd = new FormData();
+  fd.append("title", $("title").value || "제목 없음");
+  fd.append("timeline", JSON.stringify(timeline));
   fd.append("file", blob, blob.name || `rehearsal${ext}`);
   const raw = $("optResearch")?.checked ? await researchBlob(extra.vision_models || detector.models) : null;
   if (raw) fd.append("research", raw, "research.json.gz");
   const res = await fetch("/api/analyze", { method: "POST", body: fd });
   const { id, detail } = await res.json().catch(() => ({}));
-  if (!res.ok || !id) { p.innerHTML = `<b style="color:var(--danger)">업로드 실패</b>: ${detail || res.status}`; return; }
+  if (!res.ok || !id) { p.innerHTML = `<b style="color:var(--bad)">업로드 실패</b>: ${detail || res.status}`; return; }
   for (;;) {
     const j = await (await fetch(`/api/jobs/${id}`)).json();
     p.innerHTML = `분석 중: <b>${j.step}</b> <span class="muted small">(3분 발표 기준 2~3분, 판정을 ${info.votes}번 물어 다수결)</span>`;
     if (j.status === "done") return (location.href = `report.html?id=${id}`);
     if (j.status === "error") return (p.innerHTML = `분석 실패: ${j.step}`);
     await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+// ── Spring 경유 저장 (구현기록 85, 백엔드 feature/attempt-analyze 기준) ──
+// ① 회차 만들기 → ② S3 올리기 주소 → ③ S3에 PUT + 완료 확인 → ④ 분석 시작(Spring이 timeline을 S3에 두고 엔진에 video_url로 맡김)
+// → ⑤ 5초마다 Spring 상태 조회. Spring은 이 조회를 받을 때 엔진 작업을 확인하고 끝났으면 report.json을 RDS에 저장한다
+//   (따로 도는 작업이 없음). 그래서 엔진 /api/jobs만 보면 RDS 저장이 안 된다.
+const SPRING_POLL_MS = 5000;  // 백엔드 AttemptController 주석의 "분석 중 화면이 5초마다"에 맞춤
+// 백엔드가 받는 형식(VideoService.EXTENSIONS). 녹화 Blob은 "video/webm;codecs=vp9,opus"처럼 코덱이 붙는다 → ; 앞만.
+// 백엔드도 138d7e0부터 코덱을 떼지만, 그 전 판에도 맞게 브라우저에서 먼저 뗀다
+const VIDEO_TYPES = { ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime" };
+const FAIL_REASONS = {  // 백엔드 AttemptFailReason. 엔진의 원래 실패 이유는 백엔드 로그에만 있다
+  UPLOAD_INCOMPLETE: "영상이 끝까지 올라가지 않았습니다",
+  VIDEO_URL_EXPIRED: "분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패했습니다",
+  ANALYSIS_FAILED: "엔진 분석이 실패했습니다(엔진 재시작으로 작업이 사라진 경우 포함)",
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function videoType(blob, ext) {
+  const base = (blob.type || "").split(";")[0].trim().toLowerCase();
+  if (Object.values(VIDEO_TYPES).includes(base)) return base;
+  const name = blob.name || "";
+  const e = (name.includes(".") ? name.slice(name.lastIndexOf(".")) : ext || "").toLowerCase();
+  return VIDEO_TYPES[e] || base || "application/octet-stream";  // 모르는 형식은 그대로 보내 백엔드가 거절 이유를 돌려주게
+}
+
+// Spring 호출. 실패면 백엔드 ErrorResponse {code, message}를 글로 바꿔 던진다(상태 번호도 붙여 둠)
+async function spring(path, opts = {}) {
+  const res = await fetch(path, { credentials: "same-origin", ...opts });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(`${body?.message || res.statusText || "요청 실패"} (${res.status}${body?.code ? " " + body.code : ""})`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+const postJson = (b) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+
+// DONE이 되면 엔진 리포트 화면(report.html?id=엔진 id)을 연다. Spring 상태 응답에는 엔진 id가 없어서
+// 엔진 리포트 목록에서 attemptId가 같은 DONE 리포트 중 가장 늦은 것을 고른다(영상 주소 만료로 다시 요청하면 같은 attemptId가 둘).
+// Spring이 DONE 응답에 engineReportId를 넣어 주면 그것을 먼저 쓴다
+async function engineReportFor(s) {
+  if (s.engineReportId) return s.engineReportId;
+  const rows = await (await fetch("/api/reports")).json();
+  const mine = rows.filter((r) => r.status === "DONE" && String(r.attemptId) === String(s.attemptId));
+  mine.sort((a, b) => (a.created < b.created ? 1 : -1));  // created는 모두 "+09:00" 붙은 같은 꼴이라 글자 비교로 순서가 맞음
+  return mine[0]?.id || null;
+}
+
+async function uploadViaSpring(blob, timeline, ext) {
+  const p = $("progress");
+  const base = `/api/proposals/${proposalId}/attempts`;
+  const say = (n, step) => (p.innerHTML = `팀 앱 저장 ${n}/5: <b>${step}</b>`);
+  let attemptId = null, started = false;
+  try {
+    say(1, "회차 만들기");
+    // 파일을 고른 경우는 File, 카메라 녹화는 MediaRecorder가 만든 Blob
+    const a = await spring(base, postJson({ videoSource: blob instanceof File ? "UPLOAD" : "RECORDING" }));
+    attemptId = a.attemptId;
+    const type = videoType(blob, ext);
+    say(2, "영상 올릴 주소 받기");
+    const up = await spring("/api/videos/uploads", postJson({
+      attemptId, fileName: blob.name || `rehearsal${ext || ".webm"}`, contentType: type, sizeBytes: blob.size }));
+    say(3, `영상 올리기 (${(blob.size / 1048576).toFixed(1)}MB)`);
+    // 받은 headers를 그대로 넣어야 서명과 맞는다(Content-Type이 서명에 들어 있음). headers가 Blob 형식보다 먼저 쓰인다
+    const put = await fetch(up.uploadUrl, { method: "PUT", headers: up.headers || { "Content-Type": type }, body: blob });
+    if (!put.ok) throw new Error(`S3에 올리기 실패 (${put.status})`);
+    await spring(`/api/videos/${up.videoId}/complete`, { method: "POST" });  // 서버가 S3에서 실제 크기를 확인
+    say(4, "분석 맡기기");
+    const fd = new FormData();  // Spring은 timeline을 파일 칸(@RequestPart)으로 받는다
+    fd.append("timeline", new Blob([JSON.stringify(timeline)], { type: "application/json" }), "timeline.json");
+    await spring(`${base}/${attemptId}/analyze?videoId=${encodeURIComponent(up.videoId)}`, { method: "POST", body: fd });
+    started = true;
+  } catch (e) {
+    // 분석을 맡기기 전에 멈춘 회차는 UPLOADING으로 남으므로 지운다(백엔드는 업로드 중·실패 회차만 지우게 해 둠)
+    if (attemptId && !started) await fetch(`${base}/${attemptId}`, { method: "DELETE", credentials: "same-origin" }).catch(() => {});
+    p.innerHTML = `<b style="color:var(--bad)">팀 앱 저장 실패</b>: ${esc(e.message)}`;
+    return;
+  }
+  const t0 = Date.now();
+  let misses = 0;
+  for (;;) {
+    let s;
+    try {
+      s = await spring(`${base}/${attemptId}`);
+      misses = 0;
+    } catch (e) {
+      // 4xx(회차 없음 등)는 기다려도 안 바뀐다. 5xx·네트워크는 잠깐일 수 있어 3번까지 다시 묻는다
+      if ((e.status >= 400 && e.status < 500) || ++misses > 3) {
+        p.innerHTML = `<b style="color:var(--bad)">상태 확인 실패</b>: ${esc(e.message)} <span class="muted small">(회차 ${attemptId})</span>`;
+        return;
+      }
+      await sleep(SPRING_POLL_MS);
+      continue;
+    }
+    if (s.status === "DONE") {
+      const id = await engineReportFor(s).catch(() => null);
+      if (id) return (location.href = `report.html?id=${id}`);
+      p.innerHTML = `팀 앱 ${s.attemptNo}회차 저장 완료. 엔진 리포트를 찾지 못해 여기서는 열지 못합니다(팀 앱 리포트에서 보세요).`;
+      return;
+    }
+    if (s.status === "FAILED") {
+      p.innerHTML = `<b style="color:var(--bad)">분석 실패</b>: ${FAIL_REASONS[s.failReason] || esc(s.failReason || "이유 없음")}`;
+      return;
+    }
+    const sec = Math.round((Date.now() - t0) / 1000);
+    p.innerHTML = `분석 중: 팀 앱 <b>${s.attemptNo}회차</b> · ${Math.floor(sec / 60)}분 ${sec % 60}초 지남 ` +
+      `<span class="muted small">(3분 발표 기준 2~3분. 이 화면이 5초마다 물을 때 결과가 팀 앱에 저장되니 끝날 때까지 열어 두세요)</span>`;
+    await sleep(SPRING_POLL_MS);
   }
 }
 

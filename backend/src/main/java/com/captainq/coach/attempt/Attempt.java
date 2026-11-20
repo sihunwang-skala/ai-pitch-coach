@@ -19,9 +19,11 @@ import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -60,6 +62,18 @@ public class Attempt extends BaseTimeEntity {
     private Double totalScore; // 목록·비교에 쓰는 총점
 
     private Double durationSec; // 영상 길이(초)
+
+    // 엔진에 분석을 요청한 횟수 (영상 주소 만료로 다시 요청하면 2)
+    // 기본값 0: 이미 회차가 있는 DB에 칸을 새로 붙일 때 기존 줄을 0으로 채움 (없으면 NOT NULL 칸 추가가 실패)
+    @ColumnDefault("0")
+    @Column(nullable = false)
+    private int analysisRequestCount;
+
+    @Enumerated(EnumType.STRING)
+    private AttemptFailReason failReason; // FAILED일 때만. 실패 화면의 이유 문구용 (다시 하기는 회차를 지우고 새로 올림)
+
+    // 엔진에 분석을 처음 요청한 시각 (한국 시간). 너무 오래 안 끝나면 실패로 끝내는 기준 — 다시 요청해도 바꾸지 않음
+    private LocalDateTime analysisStartedAt;
 
     // 실제로 연습한 시각 (한국 시간). createdAt은 "우리 DB에 저장된 시각"이라 가져오기를 하면 연습 시각과 달라짐
     private LocalDateTime rehearsedAt;
@@ -103,25 +117,50 @@ public class Attempt extends BaseTimeEntity {
     }
 
     // 분석 완료 — 엔진 결과 저장 (분석 중일 때만)
-    public void markDone(String engineReportId, String rubricVersion, Double totalScore, String reportJson) {
+    public void markDone(String engineReportId, String rubricVersion, Double totalScore, Double durationSec,
+                         String reportJson) {
         requireStatus(AttemptStatus.ANALYZING);
         this.engineReportId = engineReportId;
         this.rubricVersion = rubricVersion;
         this.totalScore = totalScore;
+        this.durationSec = durationSec;
         this.reportJson = reportJson;
         this.status = AttemptStatus.DONE;
     }
 
-    // 업로드 끝, 엔진 분석 시작 (업로드 중일 때만)
-    public void markAnalyzing() {
+    // 업로드 끝, 엔진에 분석 요청 (업로드 중일 때만). 엔진이 준 id가 곧 리포트 id
+    public void markAnalyzing(String engineReportId) {
         requireStatus(AttemptStatus.UPLOADING);
+        this.engineReportId = engineReportId;
+        this.analysisRequestCount = 1;
+        this.analysisStartedAt = LocalDateTime.now();
         this.status = AttemptStatus.ANALYZING;
     }
 
-    // 업로드·분석 실패 (끝나지 않은 회차만)
-    public void markFailed() {
+    // 영상 주소가 만료돼 엔진에 다시 요청함 (분석 중일 때만). 새 요청은 새 리포트 id를 받음
+    public void markReanalyzing(String engineReportId) {
+        requireStatus(AttemptStatus.ANALYZING);
+        this.engineReportId = engineReportId;
+        this.analysisRequestCount += 1;
+    }
+
+    // 업로드·분석 실패 (끝나지 않은 회차만). 이유를 같이 남김
+    public void markFailed(AttemptFailReason reason) {
         requireStatus(AttemptStatus.UPLOADING, AttemptStatus.ANALYZING);
         this.status = AttemptStatus.FAILED;
+        this.failReason = reason;
+    }
+
+    // 분석을 처음 요청한 뒤 maxDuration이 지났는지 (엔진이 계속 안 닿거나 작업이 멈춘 회차를 끝내려고)
+    // 이 칸이 생기기 전에 분석 중이 된 회차는 시각이 없어서 마지막 수정 시각으로 대신 봄
+    public boolean isAnalysisOverdue(Duration maxDuration, LocalDateTime now) {
+        LocalDateTime startedAt = analysisStartedAt != null ? analysisStartedAt : getUpdatedAt();
+        return startedAt != null && startedAt.plus(maxDuration).isBefore(now);
+    }
+
+    // 취소(삭제)할 수 있는 회차인지 — 영상을 올리다 그만뒀거나 실패한 회차만. 분석 중·완료는 지우지 않음
+    public boolean isCancellable() {
+        return status == AttemptStatus.UPLOADING || status == AttemptStatus.FAILED;
     }
 
     // 상태 전이 가드: 지금 상태가 허용 목록에 없으면 409 (엔진 콜백이 중복·늦게 와도 DONE·FAILED가 뒤집히지 않게)

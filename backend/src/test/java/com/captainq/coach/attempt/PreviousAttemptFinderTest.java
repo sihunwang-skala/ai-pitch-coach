@@ -58,10 +58,10 @@ class PreviousAttemptFinderTest {
         Attempt attempt = Attempt.uploaded(null, attemptNo);
         if (status == AttemptStatus.DONE) {
             // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
-            attempt.markAnalyzing();
-            attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null);
+            attempt.markAnalyzing("engine-" + attemptNo);
+            attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null, null);
         } else if (status == AttemptStatus.FAILED) {
-            attempt.markFailed();
+            attempt.markFailed(AttemptFailReason.ANALYSIS_FAILED);
         }
         return attempt;
     }

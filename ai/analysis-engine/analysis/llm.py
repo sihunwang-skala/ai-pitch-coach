@@ -409,12 +409,10 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
     for iid, it in items.items():
         lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']}/5")
         lines += [f"  - {e}" for e in it["evidence"]]
-        # 집중 지표: 점수가 가장 낮은 지표를 코드가 고른다. AI는 이 지표로 문장만 쓴다 (팀 요청 4절 9번, 구현기록 35)
-        scored = [p for p in it.get("parts", []) if p.get("score") is not None]
-        if scored:
-            w = min(scored, key=lambda p: p["score"])
-            it["focus"] = {"metric": w["metric"], "label": w["label"], "value_text": w["value_text"],
-                           "target": w["target"], "score": w["score"]}
+        # 집중 지표: 코드가 점수를 낼 때 고른 것(scoring.pick_focus). AI는 이 지표로 문장만 쓴다 (팀 요청 4절 9번, 구현기록 35·86)
+        # 항목 점수가 없거나 가장 낮은 지표도 만점이면 focus가 없다 → 프롬프트에도 안 넣는다
+        w = it.get("focus")
+        if w:
             lines.append(f"  * 집중 지표: {w['label']} {w['value_text']} ({w['target']})")
         if it["missing"]:
             lines.append(f"  - 측정 불가: {', '.join(it['missing'])}")

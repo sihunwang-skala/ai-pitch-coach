@@ -1,17 +1,25 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.video.Video;
+import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -23,7 +31,11 @@ class AttemptServiceTest {
     private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final ReportAssembler reportAssembler = mock(ReportAssembler.class);
-    private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler);
+    private final VideoRepository videoRepository = mock(VideoRepository.class);
+    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
+    private final AttemptService service = new AttemptService(
+            attemptRepository, proposalRepository, reportAssembler, videoRepository, objectStorage, engineClient);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -62,7 +74,7 @@ class AttemptServiceTest {
     @Test
     void 분석_중이면_409_기다리기() {
         Attempt analyzing = Attempt.uploaded(proposal, 1);
-        analyzing.markAnalyzing();
+        analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
 
         assertError(() -> service.getReport(7L, 3L), ErrorCode.REPORT_NOT_READY);
@@ -71,10 +83,129 @@ class AttemptServiceTest {
     @Test
     void 분석에_실패했으면_409_다시_올리기() {
         Attempt failed = Attempt.uploaded(proposal, 1);
-        failed.markFailed();
+        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
 
         assertError(() -> service.getReport(7L, 3L), ErrorCode.ATTEMPT_ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 업로드_중인_회차를_취소하면_영상_줄과_파일까지_지움() {
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        Video video = Video.requested(uploading, "video/mp4", 100);
+        video.assignStorageKey("videos/3/12/original.mp4");
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(uploading));
+        when(videoRepository.findAllByAttemptId(3L)).thenReturn(List.of(video));
+
+        service.cancelAttempt(7L, 3L);
+
+        verify(videoRepository).deleteAll(List.of(video));
+        verify(attemptRepository).delete(uploading);
+        verify(objectStorage).delete("videos/3/12/original.mp4");
+        verify(engineClient, never()).deleteReport(anyString()); // 업로드 중이던 회차는 엔진 리포트가 없음
+    }
+
+    @Test
+    void 실패한_회차를_취소하면_엔진의_실패_리포트도_지움() {
+        Attempt failed = Attempt.uploaded(proposal, 4);
+        failed.markAnalyzing("r1");
+        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
+        when(videoRepository.findAllByAttemptId(3L)).thenReturn(List.of());
+
+        service.cancelAttempt(7L, 3L);
+
+        verify(attemptRepository).delete(failed);
+        verify(engineClient).deleteReport("r1");
+    }
+
+    @Test
+    void 분석_중인_회차는_취소할_수_없음() {
+        Attempt analyzing = Attempt.uploaded(proposal, 4);
+        analyzing.markAnalyzing("engine-1");
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
+
+        assertError(() -> service.cancelAttempt(7L, 3L), ErrorCode.ATTEMPT_INVALID_STATUS);
+        verify(attemptRepository, never()).delete(any());
+        verify(objectStorage, never()).delete(anyString());
+    }
+
+    @Test
+    void 다른_확인이_먼저_다시_요청했으면_그쪽_것을_그대로_둠() { // 화면 확인과 서버 주기 확인이 겹친 경우
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        analyzing.markReanalyzing("r2"); // 먼저 온 확인이 이미 r2로 바꿈
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+
+        service.saveReanalysis(3L, "r1", "r3"); // 늦은 확인도 r1을 보고 다시 요청했음
+
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
+        assertThat(analyzing.getAnalysisRequestCount()).isEqualTo(2);
+        verify(engineClient).deleteReport("r3"); // 늦은 쪽이 만든 중복 요청은 정리
+        verify(engineClient, never()).deleteReport("r2");
+    }
+
+    @Test
+    void 다시_요청이_반영되면_예전_엔진_리포트를_지움() { // 영상 주소 만료로 실패한 r1은 더 안 씀
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+
+        service.saveReanalysis(3L, "r1", "r2");
+
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
+        verify(engineClient).deleteReport("r1");
+    }
+
+    @Test
+    void 분석_시작이_겹치면_늦은_쪽은_409() { // 인서님 리뷰: 분석 시작 두 번
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r1");
+        Video video = Video.requested(analyzing, "video/mp4", 100);
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+
+        assertError(() -> service.saveAnalysisStarted(3L, 12L, "videos/3/12/timeline.json", "r9"),
+                ErrorCode.ATTEMPT_INVALID_STATUS);
+        assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
+    }
+
+    // ── 회차 목록 ──
+
+    @Test
+    void 회차_목록은_회차_번호순으로_돌려줌() {
+        Attempt first = Attempt.imported(proposal, 1, "engine-1", "0.8", 3.2, 28.7, LocalDateTime.now(), "{}");
+        Attempt second = Attempt.uploaded(proposal, 2);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(first, second));
+        when(reportAssembler.totalItems(first)).thenReturn(List.of("speech_rate", "delivery"));
+        when(reportAssembler.totalItems(second)).thenReturn(List.of());
+
+        List<AttemptSummaryResponse> attempts = service.getAttempts(7L);
+
+        assertThat(attempts).extracting(AttemptSummaryResponse::attemptNo).containsExactly(1, 2);
+        assertThat(attempts).extracting(AttemptSummaryResponse::status)
+                .containsExactly(AttemptStatus.DONE, AttemptStatus.UPLOADING);
+        assertThat(attempts.get(0).totalItems()).containsExactly("speech_rate", "delivery");
+        assertThat(attempts.get(1).totalItems()).isEmpty();
+    }
+
+    @Test
+    void 회차가_없는_제안은_빈_목록() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of());
+
+        assertThat(service.getAttempts(7L)).isEmpty();
+    }
+
+    @Test
+    void 없는_제안의_회차_목록은_404() {
+        when(proposalRepository.findById(9L)).thenReturn(Optional.empty());
+        when(proposalRepository.existsById(9L)).thenReturn(false);
+
+        assertError(() -> service.getAttempts(9L), ErrorCode.PROPOSAL_NOT_FOUND);
     }
 
     private void assertError(Runnable call, ErrorCode expected) {

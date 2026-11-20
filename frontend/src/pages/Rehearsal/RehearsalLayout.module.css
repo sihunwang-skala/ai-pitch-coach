@@ -6,6 +6,13 @@
   background: var(--color-bg);
 }
 
+@media (max-width: 720px) {
+  .tabs {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+}
+
 .panelTitle {
   font-size: var(--font-title);
   font-weight: var(--font-weight-bold);

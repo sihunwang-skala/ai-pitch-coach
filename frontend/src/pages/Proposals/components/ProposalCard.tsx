@@ -1,6 +1,7 @@
 // src/pages/Proposals/components/ProposalCard.tsx — 내 제안 목록의 진행 중 카드 하나 (피그마 v4)
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Badge, Button } from '@/components';
+import { Badge, Button, Menu, MenuItem } from '@/components';
 import { paths } from '@/paths';
 import type { ProposalSummary } from '@/types/api';
 import {
@@ -10,6 +11,8 @@ import {
   formatMonthDay,
   formatTime,
 } from '@/utils/date';
+import { DeleteProposalDialog } from './DeleteProposalDialog';
+import { EditProposalDialog } from './EditProposalDialog';
 import styles from './ProposalCard.module.css';
 
 // v4의 준비 단계 4개 (상단 메뉴 순서와 같음)
@@ -28,6 +31,7 @@ interface ProposalCardProps {
 export function ProposalCard({ proposal }: ProposalCardProps) {
   const navigate = useNavigate();
   const flowStep = toFlowStep(proposal.currentStep);
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null); // 열려 있는 창
 
   return (
     <article className={styles.card}>
@@ -42,6 +46,15 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
             ? `발표일 ${formatKoreanDate(proposal.presentationDate)}`
             : '발표일을 아직 정하지 않았어요'}
         </span>
+        {/* 오른쪽 위 점 세 개 — 이 제안 고치기·지우기 */}
+        <div className={styles.more}>
+          <Menu label="⋯" triggerClassName={styles.moreButton}>
+            <MenuItem onClick={() => setDialog('edit')}>제안 정보 수정</MenuItem>
+            <MenuItem tone="danger" onClick={() => setDialog('delete')}>
+              이 제안 삭제
+            </MenuItem>
+          </Menu>
+        </div>
       </header>
 
       <h2 className={styles.title}>{proposal.title}</h2>
@@ -83,6 +96,17 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
           이어서 하기 →
         </Button>
       </footer>
+
+      {dialog === 'edit' && (
+        <EditProposalDialog proposalId={proposal.id} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'delete' && (
+        <DeleteProposalDialog
+          proposalId={proposal.id}
+          title={proposal.title}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </article>
   );
 }
