@@ -52,6 +52,7 @@ function Upload({ proposalId }: { proposalId: number }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const submit = useSubmitRehearsalMutation(proposalId);
   const { data: compare } = useCompareQuery(proposalId);
+  const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
   const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
     null,
@@ -65,6 +66,7 @@ function Upload({ proposalId }: { proposalId: number }) {
     setFileError(problem);
     if (problem !== null) return;
     const videoSec = await readVideoDurationSec(file);
+    setUploadRatio(0);
     // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
       {
@@ -73,6 +75,7 @@ function Upload({ proposalId }: { proposalId: number }) {
         fileName: file.name,
         contentType: getVideoType(file),
         timeline: createEmptyTimeline(),
+        onUploadProgress: setUploadRatio,
       },
       { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
     );
@@ -120,11 +123,26 @@ function Upload({ proposalId }: { proposalId: number }) {
             ↑
           </span>
           <h2 className={styles.dropTitle}>
-            {submit.isPending ? '영상을 올리고 있어요' : '발표 영상을 여기에 끌어다 놓으세요'}
+            {submit.isPending
+              ? `영상을 올리고 있어요 ${Math.round(uploadRatio * 100)}%`
+              : '발표 영상을 여기에 끌어다 놓으세요'}
           </h2>
           <p className={styles.dropText}>
             mp4 · mov 파일을 올릴 수 있어요 (최대 {MAX_VIDEO_GB}GB). 올릴 때마다 회차가 하나 늘어요.
           </p>
+
+          {submit.isPending && (
+            <span
+              className={styles.uploadBar}
+              role="progressbar"
+              aria-label="영상 올리기 진행 상황"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(uploadRatio * 100)}
+            >
+              <span className={styles.uploadFill} style={{ width: `${uploadRatio * 100}%` }} />
+            </span>
+          )}
 
           {fileError !== null && (
             <p className={shared.error} role="alert">
