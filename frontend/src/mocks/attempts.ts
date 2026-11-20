@@ -206,6 +206,8 @@ export const MOCK_REPORT: ReportView = {
     durationSec: 288.0,
     totalScore: 4.2,
     rubricVersion: '0.8',
+    presentationMinutes: 4, // 4분 48초 발표라 48초 초과로 보임
+    videoId: null, // 가짜 데이터에는 영상 파일이 없음
   },
   cards: [
     {

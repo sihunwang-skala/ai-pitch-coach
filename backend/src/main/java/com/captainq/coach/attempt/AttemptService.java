@@ -187,8 +187,13 @@ public class AttemptService {
         if (attempt.getStatus() != AttemptStatus.DONE) { // 업로드 중·분석 중
             throw new BusinessException(ErrorCode.REPORT_NOT_READY);
         }
-        // 제안 제목은 LAZY라 여기(트랜잭션 안)에서 꺼내 넘김
-        return reportAssembler.assemble(attempt, attempt.getProposal().getTitle());
+        // 제안은 LAZY라 여기(트랜잭션 안)에서 꺼내 넘김
+        Proposal proposal = attempt.getProposal();
+        // 분석에 쓴 영상 (timeline이 붙은 것). 엔진에서 가져온 회차는 우리 저장소에 영상이 없어 null
+        Long videoId = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attemptId)
+                .map(Video::getId)
+                .orElse(null);
+        return reportAssembler.assemble(attempt, proposal.getTitle(), proposal.getPresentationMinutes(), videoId);
     }
 
     // 엔진에서 받아 검사까지 끝난 리포트를 새 회차로 저장 (AttemptImportService가 엔진 호출 뒤에 부름)

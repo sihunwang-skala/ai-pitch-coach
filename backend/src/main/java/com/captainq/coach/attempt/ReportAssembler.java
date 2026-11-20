@@ -36,9 +36,10 @@ public class ReportAssembler {
 
     private final JsonMapper jsonMapper;
 
-    public ReportView assemble(Attempt attempt, String proposalTitle) {
+    public ReportView assemble(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId) {
         JsonNode report = parseReport(attempt);
-        return new ReportView(header(attempt, proposalTitle), cards(report), items(report), alerts(report));
+        return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
+                cards(report), items(report), alerts(report));
     }
 
     /**
@@ -78,9 +79,10 @@ public class ReportAssembler {
     }
 
     // 헤더는 report.json을 다시 읽지 않고, 가져올 때 Attempt 칸으로 꺼내 둔 값을 씀
-    private Header header(Attempt attempt, String proposalTitle) {
+    private Header header(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId) {
         return new Header(attempt.getId(), attempt.getAttemptNo(), proposalTitle, attempt.getRehearsedAt(),
-                attempt.getDurationSec(), attempt.getTotalScore(), attempt.getRubricVersion());
+                attempt.getDurationSec(), attempt.getTotalScore(), attempt.getRubricVersion(),
+                presentationMinutes, videoId);
     }
 
     // 지표 카드 5개 (순서 고정)

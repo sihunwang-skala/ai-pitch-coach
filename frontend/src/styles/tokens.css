@@ -137,4 +137,10 @@
   --size-drop-icon: 64px; /* 올리기 칸 동그란 아이콘 */
   --font-timer: 44px; /* 녹화 시간 큰 숫자 */
   --size-dialog-md: 560px; /* 분석 중 창 너비 */
+
+  /* 발표 리포트 */
+  --size-report-player: 560px; /* 다시 보기 영상 너비 (16:9) */
+  --font-kpi: 28px; /* 요약 카드 큰 숫자 */
+  --font-card-title: 17px; /* v4 카드 제목 */
+  --color-player-bg: #0f1217; /* 영상 칸 배경 */
 }
