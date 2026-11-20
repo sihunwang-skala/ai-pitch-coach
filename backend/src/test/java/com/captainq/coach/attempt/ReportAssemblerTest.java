@@ -125,7 +125,7 @@ class ReportAssemblerTest {
         assertThat(view.alerts()).isEmpty();
     }
 
-    // ── 총점에 들어간 항목 (TODO totalItems를 채우면 통과) ──
+    // ── 총점에 들어간 항목 ──
 
     @Test
     void 총점_항목은_엔진이_준_total_items를_그대로_씀() { // 엔진 1.3부터

@@ -1,6 +1,7 @@
 // src/mocks/attempts.ts — 회차 만들기·분석 시작·상태 확인·리포트 응답 예시 (백엔드 API가 생기기 전까지 사용)
-// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING(QUEUED)
-// → 상태 확인마다 단계가 TRANSCRIBING → MEASURING → REPORTING → 4번째에 DONE
+// 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING
+// → 상태 확인마다 단계가 QUEUED → TRANSCRIBING → MEASURING → REPORTING → 5번째에 DONE
+// (실제 서버처럼 stage는 상태 확인에서만 옴. 만들기·분석 시작 응답은 null)
 import type {
   AnalysisStage,
   AttemptImportResponse,
@@ -8,14 +9,23 @@ import type {
   AttemptSummary,
   ImportCandidate,
   ReportView,
+  VideoSource,
 } from '@/types/api';
 
-const STAGES_WHILE_POLLING: AnalysisStage[] = ['TRANSCRIBING', 'MEASURING', 'REPORTING'];
+const STAGES_WHILE_POLLING: AnalysisStage[] = ['QUEUED', 'TRANSCRIBING', 'MEASURING', 'REPORTING'];
 const POLLS_UNTIL_DONE = STAGES_WHILE_POLLING.length + 1; // 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 20초)
 
 interface MockAttempt {
   status: AttemptStatusResponse;
   polls: number;
+  videoSource: VideoSource; // 회차 목록에 그대로 나옴
+  rehearsedAt: string; // 만든 시각 (서버처럼 한국 시간, 'Z' 없이)
+}
+
+// 지금 시각을 서버 LocalDateTime 모양으로 (예 '2026-11-20T11:05:00')
+function nowLocal(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
 const attempts = new Map<number, MockAttempt>();
@@ -33,12 +43,14 @@ function findAttempt(attemptId: number): MockAttempt {
   const restored: MockAttempt = {
     status: { attemptId, attemptNo: 3, status: 'DONE', failReason: null, stage: null },
     polls: POLLS_UNTIL_DONE,
+    videoSource: 'UPLOAD',
+    rehearsedAt: nowLocal(),
   };
   attempts.set(attemptId, restored);
   return restored;
 }
 
-export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
+export function mockCreateAttempt(videoSource: VideoSource): Promise<AttemptStatusResponse> {
   const attemptId = nextAttemptId++;
   const status: AttemptStatusResponse = {
     attemptId,
@@ -47,13 +59,13 @@ export function mockCreateAttempt(): Promise<AttemptStatusResponse> {
     failReason: null,
     stage: null,
   };
-  attempts.set(attemptId, { status, polls: 0 });
+  attempts.set(attemptId, { status, polls: 0, videoSource, rehearsedAt: nowLocal() });
   return delay({ ...status });
 }
 
 export function mockStartAnalysis(attemptId: number): Promise<AttemptStatusResponse> {
   const attempt = findAttempt(attemptId);
-  attempt.status = { ...attempt.status, status: 'ANALYZING', stage: 'QUEUED' };
+  attempt.status = { ...attempt.status, status: 'ANALYZING', stage: null };
   attempt.polls = 0;
   return delay({ ...attempt.status });
 }
@@ -113,13 +125,13 @@ const MOCK_FINISHED_ATTEMPTS: AttemptSummary[] = [
 export function mockGetAttempts(): Promise<AttemptSummary[]> {
   const created: AttemptSummary[] = [...attempts.values()]
     .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
-    .map(({ status }) => ({
+    .map(({ status, videoSource, rehearsedAt }) => ({
       attemptId: status.attemptId,
       attemptNo: status.attemptNo,
       status: status.status,
       failReason: status.failReason,
-      videoSource: 'UPLOAD',
-      rehearsedAt: null,
+      videoSource,
+      rehearsedAt,
       durationSec: null,
       totalScore: null,
       rubricVersion: null,
@@ -178,6 +190,8 @@ export function mockImportFromEngine(): Promise<AttemptImportResponse> {
       stage: null,
     },
     polls: POLLS_UNTIL_DONE,
+    videoSource: 'ENGINE',
+    rehearsedAt: nowLocal(),
   });
   return delay({ attemptId });
 }

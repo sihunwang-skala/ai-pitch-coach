@@ -28,7 +28,7 @@ export function createAttempt(
   proposalId: number,
   videoSource: VideoSource,
 ): Promise<AttemptStatusResponse> {
-  if (USE_MOCK) return mockCreateAttempt();
+  if (USE_MOCK) return mockCreateAttempt(videoSource);
   const body: AttemptCreateRequest = { videoSource };
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts`, {
     method: 'POST',

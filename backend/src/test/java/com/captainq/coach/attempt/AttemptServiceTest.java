@@ -90,7 +90,7 @@ class AttemptServiceTest {
     }
 
     @Test
-    void 업로드_중인_회차를_취소하면_영상_줄과_파일까지_지움() { // TODO(cancelAttempt)를 채우면 통과
+    void 업로드_중인_회차를_취소하면_영상_줄과_파일까지_지움() {
         Attempt uploading = Attempt.uploaded(proposal, 4);
         Video video = Video.requested(uploading, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
@@ -120,7 +120,7 @@ class AttemptServiceTest {
     }
 
     @Test
-    void 분석_중인_회차는_취소할_수_없음() { // TODO(cancelAttempt)를 채우면 통과
+    void 분석_중인_회차는_취소할_수_없음() {
         Attempt analyzing = Attempt.uploaded(proposal, 4);
         analyzing.markAnalyzing("engine-1");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
@@ -170,7 +170,7 @@ class AttemptServiceTest {
         assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
     }
 
-    // ── 회차 목록 (TODO getAttempts를 채우면 통과) ──
+    // ── 회차 목록 ──
 
     @Test
     void 회차_목록은_회차_번호순으로_돌려줌() {
