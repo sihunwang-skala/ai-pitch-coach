@@ -1,0 +1,143 @@
+/* 분석 중 창 (피그마 v4 '분석 중 (모달)') — 칩·버튼은 shared.module.css */
+.dialog {
+  width: min(var(--size-dialog-md), calc(100% - var(--space-7))); /* 창보다 넓어지지 않게 */
+  max-height: calc(100% - var(--space-7));
+  overflow-y: auto;
+  padding: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font-size: var(--font-2xl);
+  line-height: 1;
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.close:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.title {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.progressHead {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.progressHead strong {
+  color: var(--color-primary);
+}
+
+.bar {
+  height: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  transition: width 1s linear; /* 1초마다 바뀌는 값이 끊기지 않고 이어져 보이게 */
+}
+
+.tip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.tipHead {
+  font-size: var(--font-base);
+  color: var(--color-primary);
+}
+
+/* 팁을 한 칸에 겹쳐 둠 — 칸 높이는 가장 긴 팁에 맞춰져서 팁이 바뀌어도 창 높이가 흔들리지 않음 */
+.tipStage {
+  display: grid;
+}
+
+/* 기다리는 팁: 안 보이고 살짝 아래에 있음 */
+.tipText {
+  grid-area: 1 / 1;
+  font-size: var(--font-lead);
+  opacity: 0;
+  transform: translateY(var(--space-2));
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s ease;
+}
+
+/* 지금 팁: 앞 팁이 빠져나간 뒤에 올라오도록 조금 늦게 시작 */
+.tipOn {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 0.25s;
+}
+
+/* 방금 지나간 팁: 위로 올라가며 흐려짐 */
+.tipPast {
+  transform: translateY(calc(var(--space-2) * -1));
+}
+
+.footnote {
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tipText {
+    transform: none;
+    transition: opacity 0.5s ease;
+  }
+
+  .barFill {
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .dialog {
+    padding: var(--space-5);
+  }
+}

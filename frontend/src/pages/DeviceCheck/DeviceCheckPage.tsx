@@ -1,9 +1,9 @@
 // pages/DeviceCheck/DeviceCheckPage.tsx — 발표 리허설 시작 전 장치 확인 (피그마 v4 '시작 전 장치 확인')
 import { useEffect, useRef } from 'react';
-import { useParams } from 'react-router';
-import { PageHero, Toast } from '@/components';
-import { useToast } from '@/hooks/useToast';
+import { useNavigate, useParams } from 'react-router';
+import { PageHero } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import { paths } from '@/paths';
 import { useDocumentsQuery } from '@/queries/documents';
 import { parseId } from '@/utils/params';
 import { useDeviceCheck, type DeviceStatus } from './useDeviceCheck';
@@ -48,7 +48,7 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const { status, stream, cameraLabel, micLabel, micLevel, retry } = useDeviceCheck();
   const { data: documents } = useDocumentsQuery(proposalId);
-  const { toast, showToast } = useToast();
+  const navigate = useNavigate();
 
   // 카메라 영상을 <video>에 연결 (srcObject는 속성으로 못 넣어서 여기서 넣음)
   useEffect(() => {
@@ -60,13 +60,12 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
   const canStart = status === 'ready';
 
   function handleStart() {
-    // TODO: 3초를 센 뒤 실시간 발표 화면으로 넘어가서 녹화 시작
-    showToast('실시간 발표 화면은 준비 중이에요');
+    // TODO: 3초를 센 뒤 넘어가기 (지금은 바로 넘어감)
+    navigate(paths.rehearsalLive(proposalId));
   }
 
   function handleSwitchToUpload() {
-    // TODO: 영상 올리기 화면으로 이동 (승민 님 화면이 생기면 연결)
-    showToast('영상 올리기 화면은 준비 중이에요');
+    navigate(paths.rehearsalUpload(proposalId));
   }
 
   // TODO: 제목 위 제안 이름 칩 (제안 홈과 같은 것)
@@ -157,12 +156,10 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
             <button type="button" className={styles.outline} onClick={handleSwitchToUpload}>
               영상 올리기로 바꾸기
             </button>
-            <p className={styles.hint}>시작을 누르면 3초 뒤에 녹화가 시작돼요</p>
+            <p className={styles.hint}>시작을 누르면 실시간 발표 화면으로 넘어가요</p>
           </div>
         </section>
       )}
-
-      {toast !== null && <Toast message={toast} />}
     </PageHero>
   );
 }

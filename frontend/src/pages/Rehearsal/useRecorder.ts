@@ -1,0 +1,72 @@
+// pages/Rehearsal/useRecorder.ts — 카메라·마이크 영상을 녹화하는 훅 (MediaRecorder)
+import { useEffect, useRef, useState } from 'react';
+
+// idle: 시작 전 / recording: 녹화 중 / paused: 일시정지 / stopped: 끝남
+export type RecorderState = 'idle' | 'recording' | 'paused' | 'stopped';
+
+interface Recorder {
+  state: RecorderState;
+  elapsedSec: number; // 녹화한 시간(초). 일시정지 중에는 멈춤
+  start: () => void;
+  togglePause: () => void; // 녹화 중 ↔ 일시정지
+  stop: () => Promise<Blob>; // 녹화를 끝내고 영상 파일을 돌려줌
+}
+
+const RECORDING_TYPE = 'video/webm'; // 브라우저가 녹화해 주는 형식
+const CHUNK_MS = 1000; // 녹화 조각을 받는 간격
+
+export function useRecorder(stream: MediaStream | null): Recorder {
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]); // 녹화 조각을 모아 두는 곳
+  const [state, setState] = useState<RecorderState>('idle');
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  // 녹화 중일 때만 시간이 흐름
+  useEffect(() => {
+    if (state !== 'recording') return;
+    const timer = setInterval(() => {
+      setElapsedSec((value) => value + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [state]);
+
+  function start() {
+    if (stream === null) return;
+    chunksRef.current = [];
+    setElapsedSec(0);
+    const recorder = new MediaRecorder(stream);
+    // 녹화 조각이 들어올 때마다 모아 둠
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunksRef.current.push(event.data);
+    };
+    recorder.start(CHUNK_MS);
+    recorderRef.current = recorder;
+    setState('recording');
+  }
+
+  function togglePause() {
+    // 실제 녹화도 같이 멈추고 이어 감
+    const recorder = recorderRef.current;
+    if (recorder !== null) {
+      if (state === 'recording') recorder.pause();
+      else recorder.resume();
+    }
+    setState((prev) => (prev === 'recording' ? 'paused' : 'recording'));
+  }
+
+  function stop(): Promise<Blob> {
+    setState('stopped');
+    const recorder = recorderRef.current;
+    // 녹화기를 만든 적이 없으면 빈 영상
+    if (recorder === null) return Promise.resolve(new Blob([], { type: RECORDING_TYPE }));
+    // 녹화기가 완전히 멈춘 뒤(마지막 조각까지 들어온 뒤)에 합쳐서 돌려줌
+    return new Promise((resolve) => {
+      recorder.onstop = () => {
+        resolve(new Blob(chunksRef.current, { type: RECORDING_TYPE }));
+      };
+      recorder.stop();
+    });
+  }
+
+  return { state, elapsedSec, start, togglePause, stop };
+}

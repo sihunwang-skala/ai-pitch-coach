@@ -15,6 +15,8 @@ import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
+import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
+import { RehearsalUploadPage } from '@/pages/Rehearsal/RehearsalUploadPage';
 
 export const router = createBrowserRouter([
   // 로그인 전 화면 — 헤더에 로고와 로그인 링크만
@@ -48,6 +50,8 @@ export const router = createBrowserRouter([
           { path: 'documents', element: <OverviewPage /> }, // 인서 — 자료 올리기
           { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
           { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
+          { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)
+          { path: 'rehearsal/upload', element: <RehearsalUploadPage /> }, // 인서 — 영상 올리기
           { path: 'qa', element: <PlaceholderPage name="질의응답 연습" /> }, // 인서
           { path: 'qa/questions', element: <PlaceholderPage name="예상 질문 목록" /> }, // 인서
           // '리포트' 메뉴 — 탭(발표 리포트 · 질의응답 리포트 · 회차 비교)을 같이 씀
