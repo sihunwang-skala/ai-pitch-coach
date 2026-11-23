@@ -164,6 +164,9 @@ def passage_status(key: str):
 
 @app.get("/")
 def index(): return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store, max-age=0"})
+
+@app.get("/v2")
+def index_v2(): return FileResponse(STATIC / "index_v2.html", headers={"Cache-Control": "no-store, max-age=0"})
 SAMPLES = pathlib.Path(__file__).resolve().parents[2] / "samples" / "tts"      # voice comparison samples (git-ignored)
 
 @app.get("/api/tts_samples")
