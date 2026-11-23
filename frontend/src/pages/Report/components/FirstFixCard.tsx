@@ -5,7 +5,7 @@ import styles from '../ReportPage.module.css';
 
 interface FirstFixCardProps {
   fix: FirstFix;
-  hasVideo: boolean; // false면(엔진에서 가져온 회차) 옮길 영상이 없어서 "그 장면 보기"를 숨김
+  hasVideo: boolean; // false면(엔진에서 가져온 회차, 영상을 끝내 못 불러옴) 옮길 영상이 없어서 "그 장면 보기"를 숨김
   onSeek: (sec: number) => void; // 영상의 그 시각으로 이동
 }
 
