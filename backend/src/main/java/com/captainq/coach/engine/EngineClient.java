@@ -14,9 +14,11 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -116,6 +118,69 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 리포트를 지우지 못함: engineReportId={} reason={}", engineReportId, e.getMessage());
         }
+    }
+
+    // ── 엔진 발표 건 (제안 하나의 "정답지": 꼭 전달할 메시지·슬라이드·스크립트·제한 시간) ──
+
+    // 발표 건 만들기 (POST /api/projects). 돌려받은 id를 제안의 engineProjectId로 저장
+    public String createProject(String title, Integer timeLimitMin) {
+        try {
+            Map<?, ?> created = engineRestClient.post()
+                    .uri("/api/projects")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(projectBody(title, timeLimitMin))
+                    .retrieve()
+                    .body(Map.class);
+            Object engineProjectId = created == null ? null : created.get("id");
+            if (engineProjectId == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return engineProjectId.toString();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 만들기 실패", e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 발표 건의 제목·제한 시간을 제안과 맞춤 (PUT, 보낸 칸만 바뀜). 엔진에 그 발표 건이 없으면(404, 엔진 데이터 초기화 등) false
+    public boolean updateProject(String engineProjectId, String title, Integer timeLimitMin) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(projectBody(title, timeLimitMin))
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (HttpClientErrorException.NotFound e) {
+            return false;
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 맞추기 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 발표 건 지우기 (DELETE /api/projects/{id}). deleteReport와 같이 커밋 뒤 정리 작업이라 실패해도 로그만
+    public void deleteProject(String engineProjectId) {
+        try {
+            engineRestClient.delete()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .retrieve()
+                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
+                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
+                    })
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건을 지우지 못함: engineProjectId={} reason={}", engineProjectId, e.getMessage());
+        }
+    }
+
+    // 발표 건 요청 본문. 제한 시간을 안 정한 제안은 null로 보내 엔진도 비워 둠 (Map.of는 null을 못 넣어서 LinkedHashMap)
+    private Map<String, Object> projectBody(String title, Integer timeLimitMin) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("title", title);
+        body.put("time_limit_min", timeLimitMin);
+        return body;
     }
 
     // 리포트 전체 원본 — Attempt.reportJson에 그대로 저장할 문자열 (6절)

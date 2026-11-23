@@ -102,6 +102,8 @@ public class ProposalService {
                 .filter(engineReportId -> engineReportId != null)
                 .toList();
 
+        String engineProjectId = proposal.getEngineProjectId(); // 줄을 지우기 전에 꺼내 둠
+
         // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서 → 제안). 순서가 바뀌면 FK 제약에 걸림
         videoRepository.deleteAll(videos);
         attemptRepository.deleteAllByProposalId(id);
@@ -113,11 +115,11 @@ public class ProposalService {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
+            if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
+                engineClient.deleteProject(engineProjectId);
+            }
         });
 
-        // 엔진 쪽: 지금은 engineProjectId를 채우는 코드가 없어 모든 제안에서 null → 지울 발표 건이 없음.
-        // 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 생기면 여기서 엔진 DELETE /api/projects/{pid}도 부를 것
-        // (그때 발표 건의 리포트도 같이 지우는지 은주 님께 확인)
     }
 
     // 다른 메서드(수정·삭제)에서도 재사용할 "엔티티 꺼내기" 도우미

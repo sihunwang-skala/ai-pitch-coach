@@ -140,6 +140,27 @@ class ProposalServiceTest {
     }
 
     @Test
+    void 제안을_지우면_엔진_발표_건도_지운다() { // 안건 6 A — 첫 분석 때 연결된 정답지
+        Proposal proposal = mock(Proposal.class);
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient).deleteProject("p1");
+    }
+
+    @Test
+    void 연결된_엔진_발표_건이_없으면_지우지_않는다() { // 분석을 한 번도 안 한 제안
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient, never()).deleteProject(anyString());
+    }
+
+    @Test
     void 분석_중이라_막히면_엔진_리포트도_지우지_않는다() {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
