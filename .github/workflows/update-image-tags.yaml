@@ -1,0 +1,53 @@
+name: Record published images
+
+on:
+  workflow_call:
+    inputs:
+      services:
+        type: string
+        required: true
+    secrets:
+      manifest-token:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Skala4FinalG3-1/g3-1-manifests
+          ref: main
+          token: ${{ secrets.manifest-token }}
+
+      - name: Record GHCR paths and tags on manifests main
+        env:
+          SERVICES: ${{ inputs.services }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            cd base
+            for service in $SERVICES; do
+              kustomize edit set image "harbor.skala-gj.com/g3-1/$service=ghcr.io/skala4finalg3-1/$service:$IMAGE_TAG"
+            done
+            kustomize build . > /dev/null
+            cd ..
+            if git diff --quiet -- base/kustomization.yaml; then
+              exit 0
+            fi
+            git add base/kustomization.yaml
+            git commit -m "deploy: record GHCR images for $SERVICES at $IMAGE_TAG"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
