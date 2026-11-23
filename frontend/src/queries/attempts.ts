@@ -58,6 +58,18 @@ export function useCancelAttemptMutation(proposalId: number) {
   });
 }
 
+// 헤더 알림에서 실패한 회차를 지울 때 씀. 여러 제안의 회차가 섞여 있어서 제안 번호도 같이 받음
+export function useCancelWatchedAttemptMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ proposalId, attemptId }: { proposalId: number; attemptId: number }) =>
+      cancelAttempt(proposalId, attemptId),
+    onSettled: (_data, _error, { proposalId }) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+    },
+  });
+}
+
 // 회차의 분석 상태를 묻는 설정 (UPLOADING → ANALYZING → DONE / FAILED). 끝나거나 실패할 때까지 5초마다 다시 물음
 // 분석 중 창(useAttemptStatusQuery)과 헤더 알림(useQueries)이 같은 설정을 써서, 같은 회차는 한 번만 물음
 export function attemptStatusOptions(proposalId: number, attemptId: number) {
@@ -65,6 +77,8 @@ export function attemptStatusOptions(proposalId: number, attemptId: number) {
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
     queryFn: () => getAttemptStatus(proposalId, attemptId),
     refetchInterval: (query) => {
+      // 물어보다 실패했으면(예: 그 사이 제안을 지워 404) 멈춤 — 안 그러면 data가 없어 끝없이 다시 물음
+      if (query.state.status === 'error') return false;
       const status = query.state.data?.status;
       if (status === 'DONE' || status === 'FAILED') return false;
       return 5000;
