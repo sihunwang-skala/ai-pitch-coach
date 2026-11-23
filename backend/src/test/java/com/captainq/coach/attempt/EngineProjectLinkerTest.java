@@ -1,6 +1,8 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,13 +11,14 @@ import org.junit.jupiter.api.Test;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 제안 ↔ 엔진 발표 건 연결 규칙 — TODO(ensureProject)를 채우면 통과
+// 제안 ↔ 엔진 발표 건 연결 규칙
 class EngineProjectLinkerTest {
 
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
@@ -69,5 +72,18 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).deleteProject("p9");
+    }
+
+    @Test
+    void 저장하다_제안이_사라졌으면_만든_발표_건을_지우고_에러를_올림() { // 첫 분석 중에 제안이 지워진 경우
+        when(proposal.getEngineProjectId()).thenReturn(null);
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
+        when(attemptService.saveEngineProjectId(7L, "p1"))
+                .thenThrow(new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+
+        assertThatThrownBy(() -> linker.ensureProject(7L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
+        verify(engineClient).deleteProject("p1");
     }
 }

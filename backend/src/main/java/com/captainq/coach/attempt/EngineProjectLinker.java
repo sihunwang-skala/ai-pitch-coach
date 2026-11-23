@@ -41,11 +41,18 @@ public class EngineProjectLinker {
     // 엔진에 새로 만들고 제안에 저장한 뒤, 제안에 실제로 남은 번호를 돌려줌
     // staleId가 null이면 처음 연결(비어 있을 때만 저장), 아니면 사라진 번호를 새 번호로 바꿈
     // 남은 번호가 내가 만든 것과 다르면 다른 요청이 먼저 연결한 것 → 내가 만든 건 엔진에서 지움
+    // 저장이 실패해도(그 사이 제안이 지워짐 = PROPOSAL_NOT_FOUND 등) 내가 만든 건 지우고 에러는 그대로 올림 → 엔진에 주인 없는 발표 건이 안 남음
     private String createAndLink(Long proposalId, Proposal proposal, String staleId) {
         String createdId = engineClient.createProject(proposal.getTitle(), proposal.getPresentationMinutes());
-        String keptId = staleId == null
-                ? attemptService.saveEngineProjectId(proposalId, createdId)
-                : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
+        String keptId;
+        try {
+            keptId = staleId == null
+                    ? attemptService.saveEngineProjectId(proposalId, createdId)
+                    : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
+        } catch (RuntimeException e) {
+            engineClient.deleteProject(createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
+            throw e;
+        }
         if (!createdId.equals(keptId)) {
             engineClient.deleteProject(createdId);
         }
