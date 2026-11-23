@@ -1,0 +1,287 @@
+/* 발표 리포트 (피그마 v4 리포트 탭 1). 카드 모양은 발표 리허설 화면과 같음 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+.title {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
+}
+
+.sub {
+  margin-top: var(--space-0-5);
+  font-size: var(--font-label);
+  color: var(--color-text-sub);
+}
+
+.error {
+  padding: var(--space-7) var(--space-8);
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+/* v4 카드: 흰 배경 + 그림자 */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.cardTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.cardHint {
+  margin-left: auto;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 먼저 고칠 것 */
+.insightTitle {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+  line-height: 32px;
+}
+
+.insightText {
+  font-size: var(--font-lead);
+  line-height: 24px;
+  color: var(--color-text-sub);
+}
+
+/* 영상 다시 보기: 왼쪽 영상, 오른쪽 문제 구간 */
+.videoBody {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+  width: 100%;
+}
+
+.playerCol {
+  display: flex;
+  flex: 0 0 min(var(--size-report-player), 100%);
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.player,
+.noVideo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-xl);
+  background: var(--color-player-bg);
+}
+
+.noVideo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  font-size: var(--font-md);
+  color: var(--color-on-primary-sub);
+  text-align: center;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.track {
+  position: relative;
+  height: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-border);
+}
+
+.progress {
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+}
+
+.mark {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mark:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.markWarn {
+  background: var(--color-warning);
+}
+
+.markGood {
+  background: var(--color-success);
+}
+
+.markNeutral {
+  background: var(--color-neutral);
+}
+
+.timeLabels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+.problems {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.problemsHead {
+  padding-bottom: var(--space-2);
+  font-size: var(--font-md);
+}
+
+.problemList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: none;
+  border-radius: var(--radius-icon);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem:hover:not(:disabled),
+.problem[aria-current='true'] {
+  background: var(--color-primary-soft);
+}
+
+.problem:disabled {
+  cursor: default;
+}
+
+.problem:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.problemTime {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.problemBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.problemTitle {
+  font-size: var(--font-md);
+}
+
+.problemTip {
+  font-size: var(--font-base);
+  line-height: 19px;
+  color: var(--color-text-sub);
+}
+
+.empty {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+/* 요약 카드 4개 */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kpi {
+  gap: var(--space-4);
+  padding: var(--space-4-5);
+}
+
+.kpiLabel {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.kpiValue {
+  font-size: var(--font-kpi);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1100px) {
+  .videoBody {
+    flex-direction: column;
+  }
+
+  .playerCol {
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .kpis {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .card {
+    padding: var(--space-4);
+  }
+
+  .cardHint {
+    display: none;
+  }
+}

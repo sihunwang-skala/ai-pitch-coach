@@ -49,10 +49,11 @@ class AttemptServiceTest {
     void 분석이_끝난_회차면_리포트를_만듦() {
         Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(done));
+        when(proposal.getPresentationMinutes()).thenReturn(15); // 가짜 제안은 정해 주지 않으면 null이 아니라 0을 돌려줌
 
         service.getReport(7L, 3L);
 
-        verify(reportAssembler).assemble(done, "신사업 제안");
+        verify(reportAssembler).assemble(done, "신사업 제안", 15, null); // 제안의 발표 시간 그대로, 가져온 회차라 영상 없음
     }
 
     @Test
@@ -68,7 +69,7 @@ class AttemptServiceTest {
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(done));
 
         assertError(() -> service.getReport(8L, 3L), ErrorCode.ATTEMPT_NOT_FOUND); // 회차 3은 제안 7의 것
-        verify(reportAssembler, never()).assemble(any(), any());
+        verify(reportAssembler, never()).assemble(any(), any(), any(), any());
     }
 
     @Test

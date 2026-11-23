@@ -22,7 +22,9 @@ public record ReportView(
             LocalDateTime rehearsedAt,  // 실제로 연습한 시각 (한국 시간)
             Double durationSec,         // 영상 길이(초)
             Double totalScore,          // 5점 만점
-            String rubricVersion
+            String rubricVersion,
+            Integer presentationMinutes, // 제한 시간(분) = 제안에 정한 발표 시간. "발표 시간 vs 제한" 카드용, 안 정했으면 null
+            Long videoId                // 다시 보기 영상 (/api/videos/{videoId}/download). 가져온 회차는 우리 저장소에 영상이 없어 null
     ) {}
 
     // 지표 카드 하나. 측정 못 한 값은 value·valueText가 null (0이 아님)

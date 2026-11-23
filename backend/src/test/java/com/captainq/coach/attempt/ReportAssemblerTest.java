@@ -42,8 +42,16 @@ class ReportAssemblerTest {
     private final ReportAssembler assembler = new ReportAssembler(JsonMapper.builder().build());
 
     @Test
+    void 헤더에_제한_시간과_다시_보기_영상을_실음() { // 발표 시간 vs 제한 카드, 영상 다시 보기
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.header().presentationMinutes()).isEqualTo(15);
+        assertThat(view.header().videoId()).isEqualTo(12L);
+    }
+
+    @Test
     void 헤더는_회차에_저장해_둔_값으로_채움() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
 
         assertThat(view.header().attemptNo()).isEqualTo(3);
         assertThat(view.header().proposalTitle()).isEqualTo("신사업 제안");
@@ -54,7 +62,7 @@ class ReportAssemblerTest {
 
     @Test
     void 구간별_피드백은_시작_시각_순이고_없는_칸은_null() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
 
         assertThat(view.alerts()).extracting("code", "startSec", "slide", "tip")
                 .containsExactly(
@@ -66,7 +74,7 @@ class ReportAssemblerTest {
 
     @Test
     void 지표_카드는_정해진_순서로_5개() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText, Card::value)
                 .containsExactly(
@@ -79,7 +87,7 @@ class ReportAssemblerTest {
 
     @Test
     void 항목_점수에_고칠_구간_수와_가장_고칠_지표가_붙음() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안");
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
 
         assertThat(view.items()).extracting(Item::key, Item::label, Item::score, Item::inTotal, Item::improveCount)
                 .containsExactly(
@@ -98,7 +106,7 @@ class ReportAssemblerTest {
                   "delivery": {"label": "전달력"}, "structure": {"label": "구성·메시지"},
                   "confidence": {"label": "시선·안정감"}, "new_item": {"label": "새 항목"},
                   "speech_rate": {"label": "발화 속도"}, "tone_manner": {"label": "톤앤매너"}}}
-                """), "신사업 제안");
+                """), "신사업 제안", 15, 12L);
 
         assertThat(view.items()).extracting(Item::key)
                 .containsExactly("speech_rate", "delivery", "confidence", "tone_manner", "structure", "new_item");
@@ -108,7 +116,7 @@ class ReportAssemblerTest {
     void pass가_없는_메시지도_누락으로_셈() { // 회차 비교와 같은 규칙
         ReportView view = assembler.assemble(attempt("""
                 {"messages": {"checks": [{"pass": true}, {"id": "M2"}]}}
-                """), "신사업 제안");
+                """), "신사업 제안", 15, 12L);
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText).contains(tuple("missing", "1곳"));
     }
@@ -117,7 +125,7 @@ class ReportAssemblerTest {
     void 지표가_없는_옛_리포트는_값이_null이고_군말은_사건_개수로_셈() {
         ReportView view = assembler.assemble(attempt("""
                 {"total": 3.8, "events": {"fillers": [{"t": 1.0}, {"t": 2.0}]}}
-                """), "신사업 제안");
+                """), "신사업 제안", 15, 12L);
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText)
                 .contains(tuple("speechRate", null), tuple("filler", "2회"), tuple("missing", null));

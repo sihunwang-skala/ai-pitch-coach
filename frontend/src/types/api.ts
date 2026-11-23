@@ -157,6 +157,8 @@ export interface ReportHeader {
   durationSec: number | null; // 영상 길이(초)
   totalScore: number | null; // 종합 점수, 5점 만점
   rubricVersion: string | null; // 평가 기준표 버전 (같은 버전끼리만 비교)
+  presentationMinutes: number | null; // 제한 시간(분) = 제안에 정한 발표 시간. 안 정했으면 null
+  videoId: number | null; // 다시 보기 영상 (videoDownloadUrl). 엔진에서 가져온 회차는 영상이 없어 null
 }
 
 export type ReportCardKey = 'speechRate' | 'gaze' | 'midPause' | 'filler' | 'missing';
