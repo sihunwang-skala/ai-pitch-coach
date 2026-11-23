@@ -95,6 +95,32 @@
   background: var(--color-on-primary);
 }
 
+/* 녹화 전에 세는 큰 숫자 — 화면 가운데 */
+.countdown {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--font-timer) * 3);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  pointer-events: none;
+}
+
+/* 제한 시간을 넘었을 때 — 시간과 막대를 경고색으로 */
+.over .time strong {
+  color: var(--color-warning-bg);
+}
+
+.over .progressFill {
+  background: var(--color-warning);
+}
+
+.overChip {
+  align-self: flex-start;
+}
+
 .actions {
   justify-content: flex-end;
 }
