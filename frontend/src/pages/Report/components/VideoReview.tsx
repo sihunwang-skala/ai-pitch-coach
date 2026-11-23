@@ -1,6 +1,6 @@
 // pages/Report/components/VideoReview.tsx — 발표 영상 다시 보기 + 문제 구간 (피그마 v4 section.card.video-review)
 // 문제 구간(목록·영상 아래 표시)을 누르면 영상이 그 시각부터 재생됨
-import { useState, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ReportAlert, ReportAlertType } from '@/types/api';
@@ -8,6 +8,10 @@ import { formatClock } from '@/utils/duration';
 import styles from '../ReportPage.module.css';
 
 type Tone = 'warn' | 'good' | 'neutral';
+
+// 영상 주소가 만료돼(서명 주소 1시간) 재생이 실패하면 다시 보기 주소를 다시 불러 새 주소를 받는 최대 횟수
+// (영상이 정말 없을 때 계속 다시 부르지 않게 제한)
+const MAX_RELOADS = 3;
 
 // 구간 종류 → 칩 (피그마의 "빠짐·범위 밖"은 핵심 키워드·지표 범위가 생기면 바꿈)
 const TYPE_CHIP: Record<ReportAlertType, { tone: Tone; text: string }> = {
@@ -50,6 +54,8 @@ export function VideoReview({
   onSeek,
 }: VideoReviewProps) {
   const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
+  const [reloads, setReloads] = useState(0); // 주소를 다시 받은 횟수
+  const resumeAtRef = useRef<number | null>(null); // 다시 받은 뒤 돌아갈 위치
   const totalSec = durationSec ?? 0;
   const hasVideo = videoId !== null;
 
@@ -79,11 +85,28 @@ export function VideoReview({
             <video
               ref={videoRef}
               className={styles.player}
-              src={videoDownloadUrl(videoId)}
+              // 서버의 다시 보기 주소는 부를 때마다 새 1시간짜리 주소로 넘겨줌(302) → 뒤에 reload를 붙여 브라우저가 다시 부르게 함
+              src={
+                reloads === 0
+                  ? videoDownloadUrl(videoId)
+                  : `${videoDownloadUrl(videoId)}?reload=${reloads}`
+              }
               controls
               preload="metadata"
               aria-label={`${attemptNo}회차 발표 영상`}
               onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
+              // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
+              onError={(event) => {
+                if (reloads >= MAX_RELOADS) return;
+                resumeAtRef.current = event.currentTarget.currentTime || currentSec;
+                setReloads((count) => count + 1);
+              }}
+              onLoadedMetadata={(event) => {
+                const resumeAt = resumeAtRef.current;
+                if (resumeAt === null) return;
+                event.currentTarget.currentTime = resumeAt;
+                resumeAtRef.current = null;
+              }}
             />
           ) : (
             <div className={styles.noVideo}>

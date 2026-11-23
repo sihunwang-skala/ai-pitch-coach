@@ -46,7 +46,9 @@ export function ReportPage() {
             {header.attemptNo}회차 · {header.proposalTitle}
           </p>
         </div>
-        {firstFix !== null && <FirstFixCard fix={firstFix} onSeek={seek} />}
+        {firstFix !== null && (
+          <FirstFixCard fix={firstFix} hasVideo={header.videoId !== null} onSeek={seek} />
+        )}
         <VideoReview
           videoRef={videoRef}
           videoId={header.videoId}
