@@ -34,6 +34,7 @@ compose.override.yaml
 .aws/
 credentials.json
 service-account*.json
+secrets.json
 *.pem
 *.key
 *.p12
