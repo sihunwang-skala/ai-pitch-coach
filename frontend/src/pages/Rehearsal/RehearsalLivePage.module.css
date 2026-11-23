@@ -108,13 +108,13 @@
   pointer-events: none;
 }
 
-/* 제한 시간을 넘었을 때 — 시간과 막대를 경고색으로 */
+/* 제한 시간을 넘었을 때 — 시간과 막대를 빨강으로 (11/23 회의: 넘으면 빨간 글씨로 알리기) */
 .over .time strong {
-  color: var(--color-warning-bg);
+  color: var(--color-danger-on-dark);
 }
 
 .over .progressFill {
-  background: var(--color-warning);
+  background: var(--color-danger);
 }
 
 .overChip {

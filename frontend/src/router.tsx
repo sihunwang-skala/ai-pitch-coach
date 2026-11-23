@@ -14,6 +14,7 @@ import { OverviewPage } from '@/pages/Overview/OverviewPage';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
+import { QaPage } from '@/pages/Qa/QaPage';
 import { ReportPage } from '@/pages/Report/ReportPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
@@ -53,7 +54,7 @@ export const router = createBrowserRouter([
           { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
           { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)
           { path: 'rehearsal/upload', element: <RehearsalUploadPage /> }, // 인서 — 영상 올리기
-          { path: 'qa', element: <PlaceholderPage name="질의응답 연습" /> }, // 인서
+          { path: 'qa', element: <QaPage /> }, // 인서 — 질의응답 연습 (실시간 음성)
           { path: 'qa/questions', element: <PlaceholderPage name="예상 질문 목록" /> }, // 인서
           // '리포트' 메뉴 — 탭(발표 리포트 · 질의응답 리포트 · 회차 비교)을 같이 씀
           {
