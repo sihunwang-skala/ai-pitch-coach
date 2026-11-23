@@ -1,0 +1,118 @@
+/* 헤더의 알림 버튼(종)과, 누르면 열리는 알림 목록 */
+.bell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-icon-button);
+  height: var(--size-icon-button);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  color: var(--color-on-primary);
+}
+
+/* 종의 오른쪽 위에 붙는 빨간 숫자 */
+.count {
+  position: absolute;
+  top: calc(var(--space-0-5) * -1);
+  right: calc(var(--space-0-5) * -1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--space-4-5);
+  height: var(--space-4-5);
+  padding: 0 var(--space-1);
+  border: var(--focus-width) solid var(--color-surface);
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  color: var(--color-on-primary);
+}
+
+.title {
+  padding: var(--space-1-5) var(--space-2) var(--space-2);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.empty {
+  padding: var(--space-3) var(--space-2) var(--space-4);
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-softer);
+}
+
+.text,
+.waiting {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-base);
+  line-height: var(--line-height-tight);
+}
+
+.text {
+  font-weight: var(--font-weight-medium);
+}
+
+.waiting {
+  color: var(--color-text-sub);
+}
+
+.action {
+  flex-shrink: 0;
+  padding: var(--space-1-5) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: var(--color-primary);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  cursor: pointer;
+}
+
+.remove {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  font-size: var(--font-xl);
+  line-height: 1;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.action:focus-visible,
+.remove:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

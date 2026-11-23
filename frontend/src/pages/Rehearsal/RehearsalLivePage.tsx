@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import { watchAnalysis } from '@/lib/analysisWatch';
 import { createEmptyTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
@@ -216,7 +217,11 @@ function Live({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           attemptId={analyzing.attemptId}
           videoSec={analyzing.videoSec}
-          onClose={() => setAnalyzing(null)}
+          onClose={(stillAnalyzing) => {
+            // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
+            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, 'RECORDING');
+            setAnalyzing(null);
+          }}
         />
       )}
     </PageHero>

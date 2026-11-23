@@ -35,7 +35,7 @@ export function getStepState(stepIndex: number, stage: AnalysisStage): StepState
 }
 
 // stepIndex번째 동그라미에서 다음 동그라미로 가는 선이 얼마나 찼는지 (0~100)
-// fakePercent는 시간으로 어림한 값(useFakeProgress, 0~90) — 지금 단계에서 나가는 선이 천천히 차오르는 데 씀
+// fakePercent는 지금 단계 안에서 시간으로 어림한 값(getStagePercent, 0~90) — 지금 단계에서 나가는 선이 천천히 차오르는 데 씀
 export function getLinePercent(
   stepIndex: number,
   stage: AnalysisStage,
@@ -45,4 +45,13 @@ export function getLinePercent(
   if (state === 'now') return fakePercent; // 지금 단계: 다음 동그라미를 향해 천천히 참
   if (state === 'done') return 100; // 끝난 단계: 지나온 선은 다 참
   return 0;
+}
+
+const MAX_STAGE_PERCENT = 90; // 단계가 진짜로 끝나기 전에는 선이 여기까지만 참
+
+// 지금 단계에 들어온 뒤 걸린 시간으로 어림한, 다음 동그라미로 가는 선의 길이 (0~90)
+// 처음에는 빨리, 갈수록 천천히 차서 단계가 오래 걸려도 멈춰 보이지 않음. 끝까지 차는 것은 단계가 진짜 끝났을 때
+// expectedStageSec: 이 단계에 걸릴 것으로 어림한 시간(초)
+export function getStagePercent(elapsedSec: number, expectedStageSec: number): number {
+  return Math.round(MAX_STAGE_PERCENT * (1 - Math.exp((-2 * elapsedSec) / expectedStageSec)));
 }

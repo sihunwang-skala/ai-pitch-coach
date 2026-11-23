@@ -37,7 +37,8 @@ interface AnalysisDialogProps {
   proposalId: number;
   attemptId: number;
   videoSec: number | null; // 분석하는 영상의 길이(초). 진행 막대의 기준 시간에 씀
-  onClose: () => void; // 창을 닫아도 분석은 서버에서 계속됨
+  // stillAnalyzing: 닫는 순간 아직 분석 중이었는지. true면 쓰는 쪽에서 계속 지켜보게 함 → 끝나면 헤더 알림에 뜸 (분석은 서버에서 계속됨)
+  onClose: (stillAnalyzing: boolean) => void;
 }
 
 export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: AnalysisDialogProps) {
@@ -72,13 +73,19 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
   // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
   const stage = toKnownStage(data?.stage);
 
+  function handleClose() {
+    // 끝났거나 실패한 게 아니면 아직 분석 중으로 봄 — 창이 뜬 직후 상태를 받기 전에 닫아도 알림이 가게
+    const stillAnalyzing = status !== 'DONE' && status !== 'FAILED';
+    onClose(stillAnalyzing);
+  }
+
   // 실패한 뒤 다시 하기: 실패한 회차를 지우고 그 화면으로 감 (은주 님 11/20 — 다시 하기는 지우고 새로 만드는 방식)
   // onSuccess가 아니라 onSettled: 지우기가 실패해도 사용자는 다시 할 수 있어야 함
   // 창도 닫음: 영상 올리기 화면에서 '다시 올리기'를 누르면 같은 화면이라 이동만으로는 창이 안 사라짐
   function handleRetry(to: string) {
     cancel.mutate(attemptId, {
       onSettled: () => {
-        onClose();
+        onClose(false); // 실패한 회차라 더 지켜볼 것이 없음
         navigate(to);
       },
     });
@@ -90,7 +97,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
       ref={dialogRef}
       className={styles.dialog}
       aria-labelledby="analysis-title"
-      onClose={onClose}
+      onClose={handleClose}
     >
       <header className={styles.header}>
         {status === 'FAILED' ? (
@@ -100,7 +107,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
         ) : (
           <span className={`${shared.chip} ${shared.info}`}>분석 중</span>
         )}
-        <button type="button" className={styles.close} aria-label="닫기" onClick={onClose}>
+        <button type="button" className={styles.close} aria-label="닫기" onClick={handleClose}>
           ×
         </button>
       </header>
@@ -161,7 +168,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
           <p className={shared.text}>끝나면 발표 리포트로 바로 넘어가요.</p>
 
           {stage !== null ? (
-            <AnalysisSteps stage={stage} fakePercent={percent} />
+            <AnalysisSteps stage={stage} videoSec={videoSec} />
           ) : (
             <span
               className={styles.bar}

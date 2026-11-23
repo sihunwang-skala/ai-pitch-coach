@@ -1,6 +1,7 @@
 // src/queries/attempts.ts — 리허설 영상 올리기 + 분석 시작, 분석 상태 확인 훅
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
+import { ApiError } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
@@ -58,15 +59,40 @@ export function useCancelAttemptMutation(proposalId: number) {
   });
 }
 
-// 회차의 분석 상태 (UPLOADING → ANALYZING → DONE / FAILED)
-export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
-  return useQuery({
+// 헤더 알림에서 실패한 회차를 지울 때 씀. 여러 제안의 회차가 섞여 있어서 제안 번호도 같이 받음
+export function useCancelWatchedAttemptMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ proposalId, attemptId }: { proposalId: number; attemptId: number }) =>
+      cancelAttempt(proposalId, attemptId),
+    onSettled: (_data, _error, { proposalId }) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+    },
+  });
+}
+
+// 상태를 물었더니 회차가 없다고 함(404) → 더 물을 것이 없음. 헤더 알림도 이 기준으로 '확인할 수 없어요'를 보여 줌
+export function isAttemptGone(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+// 회차의 분석 상태를 묻는 설정 (UPLOADING → ANALYZING → DONE / FAILED). 끝나거나 실패할 때까지 5초마다 다시 물음
+// 분석 중 창(useAttemptStatusQuery)과 헤더 알림(useQueries)이 같은 설정을 써서, 같은 회차는 한 번만 물음
+export function attemptStatusOptions(proposalId: number, attemptId: number) {
+  return queryOptions({
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
     queryFn: () => getAttemptStatus(proposalId, attemptId),
     refetchInterval: (query) => {
+      // 회차가 없어졌으면(404, 예: 그 사이 제안을 지움) 멈춤. 잠깐 끊긴 것(배포 중 5xx·네트워크)은 계속 물음
+      // — 분석 중 창도 이 설정을 써서, 오류마다 멈추면 잠깐 끊긴 뒤 분석이 끝나도 리포트로 안 넘어감
+      if (isAttemptGone(query.state.error)) return false;
       const status = query.state.data?.status;
       if (status === 'DONE' || status === 'FAILED') return false;
       return 5000;
     },
   });
+}
+
+export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
+  return useQuery(attemptStatusOptions(proposalId, attemptId));
 }
