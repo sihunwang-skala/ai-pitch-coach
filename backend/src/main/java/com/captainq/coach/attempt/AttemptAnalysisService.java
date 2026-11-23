@@ -15,7 +15,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +43,7 @@ public class AttemptAnalysisService {
     private final ObjectStorage objectStorage;
     private final JsonMapper jsonMapper;
     private final AnalysisProperties analysisProperties;
+    private final EngineProjectLinker engineProjectLinker;
 
     // 분석 시작: timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
@@ -55,7 +58,12 @@ public class AttemptAnalysisService {
             throw new BusinessException(ErrorCode.VIDEO_NOT_UPLOADED);
         }
 
-        String timelineJson = readTimeline(timeline);
+        ObjectNode timelineObject = readTimeline(timeline); // 모양부터 확인 — 잘못된 요청에 엔진 발표 건을 만들지 않게
+        // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
+        // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
+        timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
+        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건으로 채점됨
+        String timelineJson = jsonMapper.writeValueAsString(timelineObject);
         String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
         objectStorage.put(timelineKey, timelineJson.getBytes(StandardCharsets.UTF_8), "application/json");
 
@@ -160,15 +168,18 @@ public class AttemptAnalysisService {
         return attemptService.saveReanalysis(attempt.getId(), attempt.getEngineReportId(), engineReportId);
     }
 
-    // 브라우저가 보낸 timeline 파일 → 글자. JSON이 아니면 엔진이 못 읽으니 미리 400
-    private String readTimeline(MultipartFile timeline) {
+    // 브라우저가 보낸 timeline 파일 → JSON 객체. 객체가 아니면 엔진이 못 읽으니 미리 400
+    private ObjectNode readTimeline(MultipartFile timeline) {
+        JsonNode root;
         try {
-            String json = new String(timeline.getBytes(), StandardCharsets.UTF_8);
-            jsonMapper.readTree(json); // 모양만 확인
-            return json;
+            root = jsonMapper.readTree(new String(timeline.getBytes(), StandardCharsets.UTF_8));
         } catch (IOException | JacksonException e) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
+        if (!(root instanceof ObjectNode object)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        return object;
     }
 
     private EngineReportHeader parseHeader(String reportJson) {

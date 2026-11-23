@@ -67,6 +67,32 @@ public class AttemptService {
                 .toList();
     }
 
+    // ── 엔진 발표 건 번호 저장 (EngineProjectLinker가 엔진 호출 뒤에 부름). 돌려주는 값 = 제안에 실제로 남은 번호 ──
+
+    // 처음 연결: 비어 있을 때만 저장. 다른 요청이 먼저 저장했으면 그 번호를 돌려줌 (내 번호는 버려야 함)
+    @Transactional
+    public String saveEngineProjectId(Long proposalId, String engineProjectId) {
+        if (proposalRepository.linkEngineProjectIfAbsent(proposalId, engineProjectId) == 1) {
+            return engineProjectId;
+        }
+        return currentEngineProjectId(proposalId);
+    }
+
+    // 다시 연결: 엔진에서 사라진 예전 번호일 때만 새 번호로. 다른 요청이 먼저 바꿨으면 그 번호를 돌려줌
+    @Transactional
+    public String replaceEngineProjectId(Long proposalId, String staleEngineProjectId, String engineProjectId) {
+        if (proposalRepository.replaceEngineProject(proposalId, staleEngineProjectId, engineProjectId) == 1) {
+            return engineProjectId;
+        }
+        return currentEngineProjectId(proposalId);
+    }
+
+    private String currentEngineProjectId(Long proposalId) {
+        return proposalRepository.findById(proposalId)
+                .map(Proposal::getEngineProjectId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+    }
+
     // 회차 상태 (DB 그대로). 엔진 진행 확인은 AttemptAnalysisService.refreshStatus가 이걸 읽고 판단
     public AttemptStatusResponse getAttemptStatus(Long proposalId, Long attemptId) {
         return AttemptStatusResponse.from(getAttemptEntity(proposalId, attemptId));

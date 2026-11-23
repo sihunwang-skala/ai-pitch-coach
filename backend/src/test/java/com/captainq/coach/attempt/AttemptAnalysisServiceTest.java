@@ -12,6 +12,8 @@ import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,9 +52,10 @@ class AttemptAnalysisServiceTest {
     private final AttemptService attemptService = mock(AttemptService.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2)));
+            new AnalysisProperties(Duration.ofHours(2)), engineProjectLinker);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -226,6 +229,50 @@ class AttemptAnalysisServiceTest {
         when(engineClient.fetchJob("r1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
 
         assertThat(service.refreshStatus(7L, 3L).stage()).isNull();
+    }
+
+    @Test
+    void 분석을_시작하면_timeline에_엔진_발표_건_번호를_넣어_보내고_저장함() { // 안건 6 A
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        ReflectionTestUtils.setField(uploading, "id", 5L);
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(uploading));
+        Video video = Video.requested(uploading, "video/mp4", 100);
+        ReflectionTestUtils.setField(video, "id", 12L);
+        video.assignStorageKey("videos/5/12/original.mp4");
+        video.markUploaded(100);
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L))).thenReturn("r9");
+        // 브라우저가 다른 project_id를 보내도 서버가 아는 번호로 덮어씀
+        MockMultipartFile timeline = new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "{\"fps\": 10, \"project_id\": \"engine-ui\"}".getBytes(StandardCharsets.UTF_8));
+
+        service.startAnalysis(7L, 5L, 12L, timeline);
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L));
+        assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10");
+        ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
+        verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
+        assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 다시 요청할 때도 같은 발표 건
+    }
+
+    @Test
+    void timeline이_JSON_객체가_아니면_엔진에_보내지_않고_400() {
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        ReflectionTestUtils.setField(uploading, "id", 5L);
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(uploading));
+        Video video = Video.requested(uploading, "video/mp4", 100);
+        video.markUploaded(100);
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+        MockMultipartFile timeline = new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "[1, 2]".getBytes(StandardCharsets.UTF_8));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline))
+                .isInstanceOf(BusinessException.class);
+        verifyNoInteractions(engineProjectLinker); // 잘못된 요청에 엔진 발표 건을 만들지 않음
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
     }
 
     @Test
