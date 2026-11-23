@@ -11,6 +11,10 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 - ollama (기본, 온프레미스 모드): 로컬 qwen3:8b. 발표 내용이 이 컴퓨터 밖으로 나가지 않는다.
 - bedrock (클라우드 모드): AWS Bedrock의 Claude. 회사 환경(Bedrock 사설망)과 같다. anthropic 패키지와 AWS 자격 증명이 필요하다.
   AWS 계정이 없어 Bedrock 호출은 아직 실제로 시험하지 못했다 (구현기록 6).
+  11/18 최종 LLM 후보에서 뺐다(결정기록 14 추가, 구현기록 81): 계정이 없어 측정·시연 불가, 클라우드 쪽은 OpenAI로.
+  분기는 회사 환경(Bedrock 사설망)에 붙일 때를 위해 남긴다. 쓰려면 먼저 실제 계정으로 시험할 것.
+- openai (클라우드 모드): OpenAI Chat Completions API. 키는 환경 변수 OPENAI_API_KEY로만 받는다(코드·리포트·로그에 남기지 않음).
+  모델은 OPENAI_MODEL, 주소는 OPENAI_BASE_URL(같은 형식의 다른 서버도 됨). 발표 내용이 OpenAI로 나간다 (구현기록 61).
 
 이 파일의 큰 덩어리
 1. 호출 도구: call_llm(공통 입구), 토큰 어림(est_tokens·budget), Bedrock 스키마 변환(_strict)
@@ -37,10 +41,23 @@ OLLAMA_MODEL = os.environ.get("LLM_MODEL", "qwen3:8b")
 BEDROCK_MODEL = os.environ.get("BEDROCK_MODEL", "anthropic.claude-opus-5-5")
 BEDROCK_REGION = os.environ.get("AWS_REGION", "us-east-1")
 BEDROCK_EFFORT = os.environ.get("BEDROCK_EFFORT", "medium")
-CTX_TOKENS = int(os.environ.get("LLM_CTX", "8192" if PROVIDER == "ollama" else "200000"))
+OPENAI_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+CTX_TOKENS = int(os.environ.get("LLM_CTX", {"ollama": "8192", "openai": "128000"}.get(PROVIDER, "200000")))
 # 판정형 질문(구성 체크·메시지 전달)을 몇 번 물어 다수결할지. 같은 입력에도 판정이 흔들려서(결정기록 4절) 3번이 기본
 VOTES = max(1, int(os.environ.get("LLM_VOTES", "3")))
-LLM_MODEL = OLLAMA_MODEL if PROVIDER == "ollama" else BEDROCK_MODEL
+# 동시에 묻기 (구현기록 82, 속도측정_계획_GPU기간 B). 기본 off = 예전처럼 한 번에 하나씩.
+#   votes : 다수결 몇 번·나눈 묶음들을 동시에 (_ask_views 안)
+#   stages: 메시지·구성·용어 단계를 서로 동시에 (pipeline.judge_all), 단계 안은 차례
+#   all   : 둘 다
+# 왜 기본 off: Ollama 한 대(팀원 Mac)는 동시에 보내도 하나씩 처리해 오히려 느렸다(53.7 vs 72.5초).
+#   API(OpenAI)는 서버가 나눠 처리하므로 동시에 보내면 빨라질 것으로 예상 → 측정 도구(tools/measure_llm.py)로 확인 뒤 정한다
+PARALLEL = os.environ.get("LLM_PARALLEL", "off").strip().lower()
+# 한 번에 보낼 최대 요청 수. API 분당 한도(RPM)에 걸리지 않게 막는 값. 8 = 판정 질문 최대 7개(메시지 3·구성 3·용어 1)+여유
+MAX_CONCURRENCY = max(1, int(os.environ.get("LLM_MAX_CONCURRENCY", "8")))
+# 추론형 OpenAI 모델(gpt-5 계열 등)의 생각 분량. 비우면 보내지 않는다(모델 기본값). 예: none·minimal·low (구현기록 82)
+OPENAI_REASONING = os.environ.get("OPENAI_REASONING_EFFORT", "").strip()
+LLM_MODEL = {"ollama": OLLAMA_MODEL, "openai": OPENAI_MODEL}.get(PROVIDER, BEDROCK_MODEL)
 
 
 class InputTooLong(Exception):
@@ -92,6 +109,8 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
         raise InputTooLong(f"입력 약 {need}토큰 > 한도 {CTX_TOKENS}토큰")
     if PROVIDER == "bedrock":
         return _bedrock(system, user, schema, out_tokens)
+    if PROVIDER == "openai":
+        return _openai(system, user, schema, temperature, out_tokens, warn)
     token = os.environ.get("OLLAMA_API_TOKEN", "").strip()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     r = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=180, headers=headers, json={
@@ -140,6 +159,44 @@ def _bedrock(system, user, schema, out_tokens):
     if resp.stop_reason == "max_tokens":
         raise RuntimeError("Bedrock 응답이 max_tokens에서 끊김")
     return json.loads(next(b.text for b in resp.content if b.type == "text"))
+
+
+def _openai(system, user, schema, temperature, out_tokens, warn=None):
+    """OpenAI(같은 형식 서버 포함)로 한 번 묻는다. call_llm이 LLM_PROVIDER=openai일 때 부른다.
+
+    스키마는 _strict로 엄격하게 바꿔 json_schema(strict)로 보낸다. 거절·길이 끊김이면 예외.
+    temperature를 받지 않는 모델(추론형)이면 400이 오므로 temperature 없이 한 번 더 보낸다.
+    오류 문구에는 응답 본문 앞부분만 넣는다(요청 헤더의 키는 들어가지 않는다).
+    """
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("OPENAI_API_KEY가 없음 (LLM_PROVIDER=openai)")
+    body = {"model": OPENAI_MODEL, "temperature": temperature, "max_completion_tokens": max(4096, out_tokens * 2),
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": _strict(schema)}}}
+    if OPENAI_REASONING:  # 추론형 모델만. 생각 토큰도 max_completion_tokens 안에 들어가 길면 답이 끊긴다
+        body["reasoning_effort"] = OPENAI_REASONING
+    headers = {"Authorization": f"Bearer {key}"}
+    r = httpx.post(f"{OPENAI_URL}/chat/completions", timeout=180, headers=headers, json=body)
+    if r.status_code == 400 and "temperature" in r.text:
+        body.pop("temperature")
+        r = httpx.post(f"{OPENAI_URL}/chat/completions", timeout=180, headers=headers, json=body)
+    if r.status_code != 200:
+        # 401·403(키 틀림·권한 없음)은 응답 본문을 넣지 않는다: OpenAI가 본문에 키 앞부분·끝 4자리를
+        # ("sk-proj-****abcd") 되돌려 주는데, 이 문구가 리포트 warnings·로그로 나가면 키 일부가 남는다(구현기록 88, 11/23 키 노출 공지)
+        if r.status_code in (401, 403):
+            raise RuntimeError(f"OpenAI 오류 HTTP {r.status_code}: 키가 틀렸거나 권한 없음 (OPENAI_API_KEY 확인)")
+        raise RuntimeError(f"OpenAI 오류 HTTP {r.status_code}: {r.text[:300]}")
+    res = r.json()
+    ch = res["choices"][0]
+    if ch["message"].get("refusal"):
+        raise RuntimeError("OpenAI 모델이 응답을 거절함")
+    if ch.get("finish_reason") == "length":
+        raise RuntimeError("OpenAI 응답이 길이 한도에서 끊김")
+    used = (res.get("usage") or {}).get("prompt_tokens") or 0
+    if warn is not None and used >= CTX_TOKENS - out_tokens - 50:
+        warn.append(f"LLM 입력이 한도({CTX_TOKENS}토큰)에 닿음 (입력 {used}토큰)")
+    return json.loads(ch["message"]["content"])
 
 
 # ── 공통 도구 ─────────────────────────────────────────────
@@ -226,6 +283,9 @@ def _known_numbers(items, findings):
         for p in it["parts"]:
             known.update(_numbers(p["value_text"]))
             known.update(_numbers(p["target"]))
+            # 지표 이름 속 숫자도 측정 정의라 써도 된다. 예: "문장 중간 긴 멈춤(1.5초+)"의 1.5.
+            # 예전엔 빠져서 이름을 그대로 옮긴 맞는 문장까지 "측정값에 없는 숫자"로 표시됐다(구현기록 83, 모델 4개 모두에서 나옴)
+            known.update(_numbers(p.get("label", "")))
     for f in findings:
         known.update(_numbers(f["text"]))
         known.update({round(f["start"]), round(f["end"])})  # "30~40초" 같은 구간 시각
@@ -504,18 +564,34 @@ def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
     """
     res = {}
     room = budget(2048, system) - est_tokens(build_user([])) - 50
+    # 물을 것을 먼저 다 모은다: (key, 묶음) × votes, 순서 = 묶음 순서대로 묶음마다 votes개 (예전 이중 반복과 같은 순서)
+    jobs = []
     for key, sents in views:
         parts = chunks(sents, max(room, 300))
         if len(parts) > 1 and warn is not None:
             warn.append(f"전사문이 길어 {len(parts)}묶음으로 나눠 판단함 ({key})")
-        for part in parts:
-            for _ in range(votes):
-                try:
-                    res.setdefault(key, []).append((part, call_llm(system, build_user(part), schema,
-                                                                   temperature=temperature if votes == 1 else 0.3, warn=warn)))
-                except InputTooLong as e:
-                    if warn is not None:
-                        warn.append(f"LLM 입력이 너무 김, 이 묶음은 판단하지 않음: {e}")
+        jobs += [(key, part) for part in parts for _ in range(votes)]
+    temp = temperature if votes == 1 else 0.3
+
+    def ask(job):
+        key, part = job
+        try:
+            return call_llm(system, build_user(part), schema, temperature=temp, warn=warn)
+        except InputTooLong as e:
+            if warn is not None:
+                warn.append(f"LLM 입력이 너무 김, 이 묶음은 판단하지 않음: {e}")
+            return None
+
+    if PARALLEL in ("votes", "all") and len(jobs) > 1:
+        # 동시에 보내도 결과는 jobs 순서대로 받는다(map) → i // votes 규칙이 그대로. 다른 예외는 예전처럼 위로 올라간다
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(MAX_CONCURRENCY, len(jobs))) as ex:
+            answers = list(ex.map(ask, jobs))
+    else:
+        answers = [ask(j) for j in jobs]
+    for (key, part), a in zip(jobs, answers):
+        if a is not None:
+            res.setdefault(key, []).append((part, a))
     return res
 
 

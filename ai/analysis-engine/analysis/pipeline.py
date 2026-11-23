@@ -252,11 +252,11 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
     return dict(metrics_raw), list(findings_raw), {"fillers": 0, "hesitations": 0, "seconds": 0}
 
 
-# 화면용 단계 코드 (GET /api/jobs/{id}의 stage). 팀 프론트 요청(11/20): "분석 중" 모달의 3단계 표시용.
+# 화면용 단계 코드 (GET /api/jobs/{id}의 stage, 구현기록 87). 팀 프론트 요청(11/20): "분석 중" 모달의 3단계 표시용.
 # step(단계 문장)은 모델 이름·오류 메시지가 섞여 화면에 못 쓰므로 바뀌지 않는 코드를 따로 준다.
 #   QUEUED 앞 분석을 기다림(server._start) → TRANSCRIBING 영상 받기·소리 읽기·받아 적기
 #   → MEASURING 말·몸·대본 지표 → REPORTING AI 판정·점수·코칭·리포트 만들기
-# %는 주지 않는다: 시간 대부분이 REPORTING의 LLM이라 단계 수로 매기면 끝에서 오래 멈춘다
+# %는 주지 않는다: 시간 대부분이 REPORTING의 LLM이라 단계 수로 매기면 끝에서 오래 멈춘다(진행기록 372)
 STAGES = ("QUEUED", "TRANSCRIBING", "MEASURING", "REPORTING")
 
 
@@ -272,7 +272,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
       title 발표 제목, live_alerts 실시간 알림, use_llm False면 AI 단계 전부 건너뜀(규칙 점수만),
       log 진행 상황 출력 함수, words 미리 있는 단어 목록, reuse_words True면 words를 "이전 분석의 전사"로 보고 SRT 경고를 안 붙임
       live 녹화 중 실시간 받아 적기 {"words", "covered"} (2단계 A, 결정기록 23): 그 단어를 쓰고 빠진 말소리 구간만 다시 받아 적음
-      stage 단계 코드(STAGES)를 받는 함수. server가 작업 상태의 stage 칸에 넣는다. None이면 안 부름
+      stage 단계 코드(STAGES)를 받는 함수. server가 작업 상태의 stage 칸에 넣는다. None이면 안 부름 (구현기록 87)
     출력: 리포트 딕셔너리 (total 종합, items 항목 점수, metrics 지표, findings 구간 지적, messages, slides, time,
           crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간 …)
     실패해도 리포트는 나온다: AI 단계가 실패하면 경고만 남기고 규칙 점수로 낸다
@@ -333,18 +333,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     rs = restarts.detect(sents)
     exclude = timeline.get("exclude_restarts", True)
 
-    # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크
+    # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크, 용어 점검
     # 여기부터 끝(점수·코칭·리포트 조립)까지 REPORTING. LLM을 안 써도(use_llm False) 같은 단계로 본다
     stage("REPORTING")
+    # 세 단계는 서로의 결과를 쓰지 않는다 → LLM_PARALLEL=stages|all이면 동시에 (judge_all, 구현기록 82)
     msgs_in = project_messages(project)
-    messages = None
-    if use_llm and msgs_in:
-        log(f"꼭 전달할 메시지 확인 중 ({llm.LLM_MODEL}, {llm.VOTES}회 다수결)")
-        try:
-            messages = llm.judge_messages(sents, msgs_in, title, warn=warnings)
-        except Exception as e:
-            warnings.append(f"메시지 전달 확인 실패: {e}")
-    structure = judge_structure(sents, rubric, dur, title, warnings, log) if use_llm else None
+    term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
+                                   + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
+    messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log) if use_llm \
+        else (None, None, None)
     if structure:
         metrics_raw["structure_rate"] = structure["rate"]
 
@@ -363,15 +360,6 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""))
         if cross is not None and not project.get("proposal_text"):
             cross["ours"] = "발표 자료·스크립트"
-    terms = None
-    term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
-                                   + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
-    if use_llm and term_list:
-        log("용어 점검 중")
-        try:
-            terms = crosscheck.check_terms(sents, term_list, warn=warnings)
-        except Exception as e:
-            warnings.append(f"용어 점검 실패: {e}")
 
     # ── ⑨ AI 코칭: 항목 설명·다음 리허설·종합 평가. 점수는 ±1까지만, 규칙 지표를 이유로 한 조정은 버림(구현기록 33)
     experts = expert_notes(prev)
@@ -443,6 +431,46 @@ def metric_view(metrics, rubric):
     """지표 값을 화면용으로 바꾼다: {지표: {"value", "label": 이름, "text": 단위 붙인 글(예: 336음절/분)}}."""
     return {k: {"value": v, "label": rubric["metrics"][k]["label"], "text": scoring.fmt(rubric, k, v)}
             for k, v in metrics.items()}
+
+
+def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print):
+    """코칭 전 LLM 판정 세 단계(메시지 전달·구성 체크·용어 점검)를 한다. 반환 (messages, structure, terms), 실패한 단계는 None.
+
+    왜 함수로 뺐나: 측정 도구(tools/measure_llm.py)가 분석과 똑같은 판정을 묶는 방식만 바꿔 재려고 (구현기록 82).
+    순서: LLM_PARALLEL이 off·votes면 예전처럼 메시지 → 구성 → 용어 차례로. stages·all이면 세 단계를 동시에
+          (단계끼리 서로의 결과를 쓰지 않음. 코칭은 셋의 결과와 점수를 쓰므로 이 함수가 끝난 뒤에 묻는다)
+    예전에는 용어 점검이 점수 계산 뒤에 있었으나 점수와 상관없어 여기로 옮겼다(결과 같음, 단계 표시 순서만 바뀜)
+    warnings는 여러 스레드가 함께 덧붙인다(list.append는 한 번에 하나씩 들어가 안전, 순서만 섞일 수 있음)
+    """
+    def _messages():
+        if not msgs_in:
+            return None
+        log(f"꼭 전달할 메시지 확인 중 ({llm.LLM_MODEL}, {llm.VOTES}회 다수결)")
+        try:
+            return llm.judge_messages(sents, msgs_in, title, warn=warnings)
+        except Exception as e:
+            warnings.append(f"메시지 전달 확인 실패: {e}")
+            return None
+
+    def _structure():
+        return judge_structure(sents, rubric, dur, title, warnings, log)
+
+    def _terms():
+        if not term_list:
+            return None
+        log("용어 점검 중")
+        try:
+            return crosscheck.check_terms(sents, term_list, warn=warnings)
+        except Exception as e:
+            warnings.append(f"용어 점검 실패: {e}")
+            return None
+
+    if llm.PARALLEL in ("stages", "all"):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            fs = [ex.submit(f) for f in (_messages, _structure, _terms)]
+            return tuple(f.result() for f in fs)
+    return _messages(), _structure(), _terms()
 
 
 def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None):
