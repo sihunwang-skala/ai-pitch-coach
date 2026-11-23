@@ -71,8 +71,20 @@ function Live({ proposalId }: { proposalId: number }) {
   const progress = Math.min(1, recorder.elapsedSec / limitSec);
 
   // 장치 확인에서 '발표 시작'을 누르고 넘어왔으면 5초를 센 뒤 자동으로 녹화를 시작함 (주소로 바로 들어오면 버튼을 눌러야 함)
-  const cameFromDeviceCheck =
-    (location.state as { autoStart?: boolean } | null)?.autoStart === true;
+  // 처음 그릴 때 한 번만 읽어 둠 — 아래에서 주소의 표시를 지워도 지금 세는 건 이어짐
+  const [cameFromDeviceCheck] = useState(
+    () => (location.state as { autoStart?: boolean } | null)?.autoStart === true,
+  );
+
+  // 표시를 읽었으면 바로 지움. location.state는 새로고침해도 남아서, 안 지우면 새로고침할 때마다 다시 세고 혼자 녹화를 시작함
+  useEffect(() => {
+    if ((location.state as { autoStart?: boolean } | null)?.autoStart !== true) return;
+    navigate(
+      { pathname: location.pathname, search: location.search },
+      { replace: true, state: null },
+    );
+  }, [location.state, location.pathname, location.search, navigate]);
+
   const isCounting = cameFromDeviceCheck && status === 'ready' && recorder.state === 'idle';
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
