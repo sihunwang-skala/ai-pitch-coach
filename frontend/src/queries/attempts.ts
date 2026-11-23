@@ -12,6 +12,7 @@ export interface SubmitRehearsalInput {
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
   timeline: Blob; // 브라우저 감지 결과 JSON (없으면 lib/media의 createEmptyTimeline())
+  onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
 
 // 영상 하나를 올리고 분석을 시작함. 순서: 회차 만들기 → 업로드 주소 받기 → S3에 올리기 → 업로드 완료 → 분석 시작
@@ -30,7 +31,7 @@ export function useSubmitRehearsalMutation(proposalId: number) {
           contentType: input.contentType ?? input.video.type,
           sizeBytes: input.video.size,
         });
-        await putVideoToS3(upload, input.video); // 3) 받은 주소로 영상 올리기
+        await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
         await completeVideoUpload(upload.videoId); // 4) 다 올렸다고 서버에 알리기
         // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
         return await startAnalysis(proposalId, attempt.attemptId, upload.videoId, input.timeline);
