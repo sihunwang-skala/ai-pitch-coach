@@ -11,7 +11,11 @@ import {
   type WatchedAnalysis,
 } from '@/lib/analysisWatch';
 import { paths } from '@/paths';
-import { attemptStatusOptions, useCancelWatchedAttemptMutation } from '@/queries/attempts';
+import {
+  attemptStatusOptions,
+  isAttemptGone,
+  useCancelWatchedAttemptMutation,
+} from '@/queries/attempts';
 import type { AttemptStatusResponse } from '@/types/api';
 import styles from './HeaderNotifications.module.css';
 
@@ -61,7 +65,7 @@ export function HeaderNotifications() {
     return {
       ...item,
       attemptNo: attempt?.attemptNo ?? null, // 상태를 아직 못 받았으면 null
-      isError: results[index]?.isError === true, // 상태를 못 받음 (예: 그 사이 제안을 지움) → 더 묻지 않음
+      isGone: isAttemptGone(results[index]?.error), // 회차가 없어짐(404, 예: 그 사이 제안을 지움) → 더 묻지 않음. 잠깐 끊긴 건 분석 중으로 둠
       notice: attempt === undefined ? null : toNotice(item, attempt),
     };
   });
@@ -119,7 +123,7 @@ export function HeaderNotifications() {
             {row.notice === null ? (
               // 아직 분석 중 — 끝나면 이 줄이 알림으로 바뀜. 상태를 못 받으면 지우기만 할 수 있음
               <p className={styles.waiting}>
-                {row.isError
+                {row.isGone
                   ? `${row.attemptNo === null ? '' : `${row.attemptNo}회차 `}분석 상태를 확인할 수 없어요.`
                   : row.attemptNo === null
                     ? '분석 상태를 확인하고 있어요.'
