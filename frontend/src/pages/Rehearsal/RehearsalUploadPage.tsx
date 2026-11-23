@@ -222,7 +222,7 @@ function Upload({ proposalId }: { proposalId: number }) {
           videoSec={analyzing.videoSec}
           onClose={(stillAnalyzing) => {
             // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
-            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId);
+            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, 'UPLOAD');
             setAnalyzing(null);
           }}
         />
