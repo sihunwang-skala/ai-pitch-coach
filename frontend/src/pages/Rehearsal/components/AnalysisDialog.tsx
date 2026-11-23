@@ -6,7 +6,9 @@ import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
 import type { AttemptFailReason } from '@/types/api';
+import { toKnownStage } from '../analysisStage';
 import { useFakeProgress } from '../useFakeProgress';
+import { AnalysisSteps } from './AnalysisSteps';
 import shared from '../shared.module.css';
 import styles from './AnalysisDialog.module.css';
 
@@ -67,6 +69,8 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
   }, [data?.status, proposalId, attemptId, navigate]);
 
   const status = data?.status;
+  // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
+  const stage = toKnownStage(data?.stage);
 
   // 실패한 뒤 다시 하기: 실패한 회차를 지우고 그 화면으로 감 (은주 님 11/20 — 다시 하기는 지우고 새로 만드는 방식)
   // onSuccess가 아니라 onSettled: 지우기가 실패해도 사용자는 다시 할 수 있어야 함
@@ -156,11 +160,9 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
           </h2>
           <p className={shared.text}>끝나면 발표 리포트로 바로 넘어가요.</p>
 
-          <div className={styles.progress}>
-            <div className={styles.progressHead}>
-              <span>진행 상황</span>
-              <strong>{percent}%</strong>
-            </div>
+          {stage !== null ? (
+            <AnalysisSteps stage={stage} fakePercent={percent} />
+          ) : (
             <span
               className={styles.bar}
               role="progressbar"
@@ -171,7 +173,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
             >
               <span className={styles.barFill} style={{ width: `${percent}%` }} />
             </span>
-          </div>
+          )}
 
           <aside className={styles.tip}>
             <strong className={styles.tipHead}>발표 팁</strong>

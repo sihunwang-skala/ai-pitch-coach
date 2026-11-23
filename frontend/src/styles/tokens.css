@@ -137,6 +137,7 @@
   --size-drop-icon: 64px; /* 올리기 칸 동그란 아이콘 */
   --font-timer: 44px; /* 녹화 시간 큰 숫자 */
   --size-dialog-md: 560px; /* 분석 중 창 너비 */
+  --size-step-circle: 44px; /* 분석 단계 줄의 동그라미 */
 
   /* 발표 리포트 */
   --size-report-player: 560px; /* 다시 보기 영상 너비 (16:9) */
