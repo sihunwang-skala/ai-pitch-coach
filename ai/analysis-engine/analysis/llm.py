@@ -31,6 +31,8 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 import json
 import os
 import re
+import threading
+import time
 from functools import lru_cache
 
 import httpx
@@ -55,6 +57,20 @@ VOTES = max(1, int(os.environ.get("LLM_VOTES", "3")))
 PARALLEL = os.environ.get("LLM_PARALLEL", "off").strip().lower()
 # 한 번에 보낼 최대 요청 수. API 분당 한도(RPM)에 걸리지 않게 막는 값. 8 = 판정 질문 최대 7개(메시지 3·구성 3·용어 1)+여유
 MAX_CONCURRENCY = max(1, int(os.environ.get("LLM_MAX_CONCURRENCY", "8")))
+# 엔진 전체가 함께 쓰는 요청 자리 MAX_CONCURRENCY개 (구현기록 89, #71 리뷰).
+# 예전엔 한도가 _ask_views의 풀마다 따로라, LLM_PARALLEL=all이면 판정 3단계가 각자 8개씩 → 최대 24개가 한꺼번에 나갔다.
+# 이제 모든 LLM 요청(_post·Bedrock)이 이 하나를 지나서 전체 동시 요청이 MAX_CONCURRENCY를 넘지 않는다.
+# 자리는 요청을 보내는 동안만 잡는다(다시 보내기 전 기다리는 동안엔 놓아서 다른 요청이 쓴다).
+_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENCY)
+# 다시 보낼 응답: 429(분당 한도 초과)·5xx(서버 일시 오류)만. 4xx(요청이 틀림)는 다시 보내도 같아서 안 보낸다 (구현기록 89)
+RETRY_STATUS = {429, 500, 502, 503, 504}
+# 기다리는 시간(초): 첫 실패 뒤 1초, 두 번째 뒤 2초 → 최대 3번 보냄. 서버가 Retry-After를 주면 그 값(10초까지)
+# 왜 짧게: 분석 하나에 LLM 호출이 10번 안팎이라 길게 기다리면 분석 전체가 늘어난다. 2번이면 순간 몰림은 대개 넘긴다
+RETRY_WAITS = (1, 2)
+RETRY_AFTER_MAX = 10
+# temperature를 안 받는 모델(추론형)이면 첫 400 뒤로 기억해 처음부터 뺀다 (구현기록 89).
+# 예전엔 매 호출이 "보냄 → 400 → 빼고 다시"로 요청 2번이었다. 프로세스가 살아 있는 동안만 기억(모델은 환경 변수로 고정)
+_no_temperature = False
 # 추론형 OpenAI 모델(gpt-5 계열 등)의 생각 분량. 비우면 보내지 않는다(모델 기본값). 예: none·minimal·low (구현기록 82)
 OPENAI_REASONING = os.environ.get("OPENAI_REASONING_EFFORT", "").strip()
 LLM_MODEL = {"ollama": OLLAMA_MODEL, "openai": OPENAI_MODEL}.get(PROVIDER, BEDROCK_MODEL)
@@ -113,7 +129,7 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
         return _openai(system, user, schema, temperature, out_tokens, warn)
     token = os.environ.get("OLLAMA_API_TOKEN", "").strip()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    r = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=180, headers=headers, json={
+    r = _post(f"{OLLAMA_URL}/api/chat", timeout=180, headers=headers, json={
         "model": OLLAMA_MODEL, "stream": False, "think": False, "format": schema,
         # num_predict: 출력 길이 상한. 없으면 작은 모델이 목록을 끝없이 늘어놓다 시간 초과가 난다 (구현기록 9)
         "options": {"temperature": temperature, "num_ctx": CTX_TOKENS, "num_predict": out_tokens},
@@ -124,6 +140,15 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
     if warn is not None and used >= CTX_TOKENS - out_tokens - 50:
         warn.append(f"LLM 입력이 한도({CTX_TOKENS}토큰)에 닿아 앞부분이 잘렸을 수 있음 (입력 {used}토큰)")
     return json.loads(body["message"]["content"])
+
+
+def _post(url, **kw):
+    """LLM 서버로 POST 한 번. 엔진 전체 요청 자리(_SLOTS)를 하나 잡고 보낸다 (구현기록 89).
+
+    httpx.post를 그대로 부르므로 측정 도구(tools/measure_llm.py)가 httpx.post를 감싸 토큰을 세는 방식도 그대로 된다.
+    """
+    with _SLOTS:
+        return httpx.post(url, **kw)
 
 
 def _strict(schema):
@@ -150,10 +175,11 @@ def _bedrock(system, user, schema, out_tokens):
     스키마는 _strict로 엄격하게 바꿔 보낸다 (구현기록 6). 거절(refusal)이나 길이 끊김(max_tokens)이면 예외.
     아직 실제 계정으로 시험하지 못했다 (구현기록 6).
     """
-    resp = _bedrock_client().messages.create(
-        model=BEDROCK_MODEL, max_tokens=max(16000, out_tokens * 2), system=system,
-        messages=[{"role": "user", "content": user}],
-        output_config={"effort": BEDROCK_EFFORT, "format": {"type": "json_schema", "schema": _strict(schema)}})
+    with _SLOTS:  # 엔진 전체 요청 자리 (구현기록 89)
+        resp = _bedrock_client().messages.create(
+            model=BEDROCK_MODEL, max_tokens=max(16000, out_tokens * 2), system=system,
+            messages=[{"role": "user", "content": user}],
+            output_config={"effort": BEDROCK_EFFORT, "format": {"type": "json_schema", "schema": _strict(schema)}})
     if resp.stop_reason == "refusal":
         raise RuntimeError("Bedrock 모델이 응답을 거절함")
     if resp.stop_reason == "max_tokens":
@@ -161,32 +187,80 @@ def _bedrock(system, user, schema, out_tokens):
     return json.loads(next(b.text for b in resp.content if b.type == "text"))
 
 
+def _openai_post(url, headers, body):
+    """OpenAI로 POST. 429·5xx면 쉬었다가 두 번까지 다시 보낸다 (구현기록 89, #71 리뷰).
+
+    왜: 동시에 묻기(LLM_PARALLEL)를 켜면 분당 한도(429)에 걸리기 쉽고, 예전엔 한 번 실패하면
+        그 판정 단계(메시지 판정 등)가 통째로 "측정 불가"가 됐다.
+    기다림: Retry-After 헤더(초)가 있으면 그 값(RETRY_AFTER_MAX까지), 없으면 RETRY_WAITS(1초, 2초).
+    시간 초과·연결 오류는 다시 보내지 않는다(이미 180초를 기다렸고, 예외는 부르는 쪽이 "측정 불가"로 처리).
+    돌려주는 값: 마지막 응답(다 실패하면 마지막 429·5xx 응답 그대로 → _openai가 오류로 바꿈)
+    """
+    for wait in (*RETRY_WAITS, None):
+        r = _post(url, timeout=180, headers=headers, json=body)
+        if r.status_code not in RETRY_STATUS or wait is None:
+            return r
+        time.sleep(_retry_after(r, wait))
+    return r
+
+
+def _retry_after(r, default):
+    """응답의 Retry-After(초)를 0~RETRY_AFTER_MAX로, 없거나 숫자가 아니면 default."""
+    try:
+        return min(RETRY_AFTER_MAX, max(0.0, float((getattr(r, "headers", None) or {}).get("retry-after"))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _error_kind(r):
+    """OpenAI 오류 본문에서 종류·코드·칸 이름만 꺼낸다. 예: " (invalid_request_error, param=response_format)"
+
+    message는 넣지 않는다: 429 message엔 조직 번호(org-…), 401 message엔 키 조각이 들어 있다 (구현기록 88·89).
+    본문이 JSON이 아니면 빈 글자.
+    """
+    try:
+        e = r.json().get("error") or {}
+    except Exception:
+        return ""
+    parts = [str(e[k])[:60] for k in ("type", "code") if e.get(k)]
+    if e.get("param"):
+        parts.append(f"param={str(e['param'])[:60]}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _openai(system, user, schema, temperature, out_tokens, warn=None):
     """OpenAI(같은 형식 서버 포함)로 한 번 묻는다. call_llm이 LLM_PROVIDER=openai일 때 부른다.
 
     스키마는 _strict로 엄격하게 바꿔 json_schema(strict)로 보낸다. 거절·길이 끊김이면 예외.
-    temperature를 받지 않는 모델(추론형)이면 400이 오므로 temperature 없이 한 번 더 보낸다.
-    오류 문구에는 응답 본문 앞부분만 넣는다(요청 헤더의 키는 들어가지 않는다).
+    temperature를 받지 않는 모델(추론형)이면 400이 오므로 temperature 없이 한 번 더 보내고, 그 뒤로는 처음부터 뺀다.
+    429·5xx는 _openai_post가 쉬었다가 두 번까지 다시 보낸다.
+    오류 문구에는 응답 본문을 넣지 않는다(_error_kind, 구현기록 88·89).
     """
+    global _no_temperature
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("OPENAI_API_KEY가 없음 (LLM_PROVIDER=openai)")
-    body = {"model": OPENAI_MODEL, "temperature": temperature, "max_completion_tokens": max(4096, out_tokens * 2),
+    body = {"model": OPENAI_MODEL, "max_completion_tokens": max(4096, out_tokens * 2),
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": _strict(schema)}}}
+    if not _no_temperature:
+        body["temperature"] = temperature
     if OPENAI_REASONING:  # 추론형 모델만. 생각 토큰도 max_completion_tokens 안에 들어가 길면 답이 끊긴다
         body["reasoning_effort"] = OPENAI_REASONING
     headers = {"Authorization": f"Bearer {key}"}
-    r = httpx.post(f"{OPENAI_URL}/chat/completions", timeout=180, headers=headers, json=body)
-    if r.status_code == 400 and "temperature" in r.text:
+    url = f"{OPENAI_URL}/chat/completions"
+    r = _openai_post(url, headers, body)
+    if r.status_code == 400 and "temperature" in body and "temperature" in r.text:
+        _no_temperature = True  # 다음 호출부터는 처음부터 뺀다 (구현기록 89)
         body.pop("temperature")
-        r = httpx.post(f"{OPENAI_URL}/chat/completions", timeout=180, headers=headers, json=body)
+        r = _openai_post(url, headers, body)
     if r.status_code != 200:
-        # 401·403(키 틀림·권한 없음)은 응답 본문을 넣지 않는다: OpenAI가 본문에 키 앞부분·끝 4자리를
-        # ("sk-proj-****abcd") 되돌려 주는데, 이 문구가 리포트 warnings·로그로 나가면 키 일부가 남는다(구현기록 88, 11/23 키 노출 공지)
+        # 401·403(키 틀림·권한 없음): OpenAI가 본문에 키 앞부분·끝 4자리("sk-proj-****abcd")를 되돌려 준다(구현기록 88, 11/23 키 노출 공지)
         if r.status_code in (401, 403):
             raise RuntimeError(f"OpenAI 오류 HTTP {r.status_code}: 키가 틀렸거나 권한 없음 (OPENAI_API_KEY 확인)")
-        raise RuntimeError(f"OpenAI 오류 HTTP {r.status_code}: {r.text[:300]}")
+        # 그 밖의 오류도 본문(message)은 넣지 않는다: 429 본문엔 조직 번호(org-…)가 들어가고, 이 문구는
+        # 리포트 warnings로 남는다(구현기록 89, #71 리뷰). 원인을 알 수 있게 오류 종류·코드·칸 이름만 꺼낸다
+        raise RuntimeError(f"OpenAI 오류 HTTP {r.status_code}{_error_kind(r)}")
     res = r.json()
     ch = res["choices"][0]
     if ch["message"].get("refusal"):
