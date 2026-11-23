@@ -95,6 +95,7 @@ function Live({ proposalId }: { proposalId: number }) {
     const video = await recorder.stop();
     const videoSec = recorder.elapsedSec; // 녹화한 시간 = 영상 길이
     // 녹화한 영상을 올리고, 성공하면 분석 중 창을 띄움
+    setUploadRatio(0); // 지난번에 실패했으면 그때 %가 남아 있어서 0부터 다시
     submit.mutate(
       {
         source: 'RECORDING',
@@ -191,7 +192,9 @@ function Live({ proposalId }: { proposalId: number }) {
                     onClick={handleFinish}
                   >
                     {submit.isPending
-                      ? `올리는 중… ${Math.round(uploadRatio * 100)}%`
+                      ? uploadRatio >= 1
+                        ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                        : `올리는 중… ${Math.round(uploadRatio * 100)}%`
                       : '발표 끝내기'}
                   </button>
                 </>

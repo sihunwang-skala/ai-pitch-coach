@@ -124,7 +124,9 @@ function Upload({ proposalId }: { proposalId: number }) {
           </span>
           <h2 className={styles.dropTitle}>
             {submit.isPending
-              ? `영상을 올리고 있어요 ${Math.round(uploadRatio * 100)}%`
+              ? uploadRatio >= 1
+                ? '분석을 준비하고 있어요' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                : `영상을 올리고 있어요 ${Math.round(uploadRatio * 100)}%`
               : '발표 영상을 여기에 끌어다 놓으세요'}
           </h2>
           <p className={styles.dropText}>
