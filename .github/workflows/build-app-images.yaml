@@ -1,4 +1,4 @@
-name: Build and deploy frontend and backend
+name: Publish frontend and backend images
 
 on:
   push:
@@ -20,6 +20,9 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/develop'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -37,12 +40,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Login to Harbor
+      - name: Login to GHCR
         uses: docker/login-action@v4
         with:
-          registry: harbor.skala-gj.com
-          username: ${{ secrets.HARBOR_USERNAME }}
-          password: ${{ secrets.HARBOR_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push image
         uses: docker/build-push-action@v7
@@ -51,89 +54,15 @@ jobs:
           file: ./${{ matrix.service }}/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: harbor.skala-gj.com/g3-1/${{ matrix.service }}:${{ github.sha }}
+          tags: ghcr.io/skala4finalg3-1/${{ matrix.service }}:${{ github.sha }}
           cache-from: type=gha,scope=g3-1-${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=g3-1-${{ matrix.service }}
 
   update-manifests:
-    name: Update deployment image tags
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout manifests repository
-        uses: actions/checkout@v4
-        with:
-          repository: Skala4FinalG3-1/g3-1-manifests
-          ref: main
-          token: ${{ secrets.MANIFEST_TOKEN }}
-          persist-credentials: true
-          path: deployment-manifests
-
-      - name: Update tags and push
-        working-directory: deployment-manifests
-        env:
-          IMAGE_TAG: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # AI 배포나 팀원의 커밋과 겹치면 최신 main에서 다시 수정한다.
-          # 강제 push는 하지 않는다.
-          for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            git reset --hard origin/main
-
-            python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          path = Path("base/kustomization.yaml")
-          text = path.read_text(encoding="utf-8")
-          tag = os.environ["IMAGE_TAG"]
-
-          for service in ("frontend", "backend"):
-              image = f"harbor.skala-gj.com/g3-1/{service}"
-              pattern = (
-                  r"(^[ \t]*-[ \t]+name:[ \t]*"
-                  + re.escape(image)
-                  + r"[ \t]*\r?\n[ \t]+newTag:[ \t]*)[^\r\n]+"
-              )
-              text, count = re.subn(
-                  pattern,
-                  lambda match: match.group(1) + f'"{tag}"',
-                  text,
-                  flags=re.MULTILINE,
-              )
-              if count != 1:
-                  raise SystemExit(
-                      f"{service}: expected one image tag entry, found {count}"
-                  )
-
-          path.write_text(text, encoding="utf-8")
-          PY
-
-            if git diff --quiet -- base/kustomization.yaml; then
-              echo "Image tags are already up to date."
-              exit 0
-            fi
-
-            git add base/kustomization.yaml
-            git commit -m "deploy: update frontend and backend to ${IMAGE_TAG}"
-
-            if git push origin HEAD:main; then
-              echo "Manifest update completed."
-              exit 0
-            fi
-
-            echo "Push failed; retrying from latest main (${attempt}/5)."
-            sleep 3
-          done
-
-          echo "::error::Failed to push manifest changes after 5 attempts."
-          exit 1
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request'
+    uses: ./.github/workflows/update-image-tags.yaml
+    with:
+      services: frontend backend
+    secrets:
+      manifest-token: ${{ secrets.MANIFEST_TOKEN }}
