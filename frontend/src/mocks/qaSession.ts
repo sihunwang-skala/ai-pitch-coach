@@ -26,7 +26,15 @@ export function createMockQaTransport(): QaTransport {
   let partialTimer: ReturnType<typeof setInterval> | null = null;
   let interjectTimer: ReturnType<typeof setTimeout> | null = null;
   let step = 0; // PATTERN에서 지금 몇 번째인지
-  let current: QuestionKind = NORMAL;
+  // 평가위원: 새 질문마다 다음 위원으로, 꼬리질문은 같은 위원이 이어서 물음
+  const EVALUATOR_KEYS = ['security', 'tech', 'business', 'price'];
+  let evaluatorIndex = -1;
+  let currentEvaluator = EVALUATOR_KEYS[0];
+  function nextEvaluator() {
+    evaluatorIndex = (evaluatorIndex + 1) % EVALUATOR_KEYS.length;
+    currentEvaluator = EVALUATOR_KEYS[evaluatorIndex];
+    return currentEvaluator;
+  }
 
   function emit(event: QaServerEvent, ms: number) {
     const timer = setTimeout(() => {
@@ -45,12 +53,12 @@ export function createMockQaTransport(): QaTransport {
 
   // 질문 하나를 함: 생각 중 → 질문 시작 → 읽기 시작 → 다 읽음
   function ask(kind: QuestionKind, repeat: boolean) {
-    current = kind;
     emit({ type: 'AGENT_THINKING' }, 0);
     emit(
       {
         type: 'QUESTION_STARTED',
         text: '(연습용 질문)',
+        evaluator: kind.followup ? currentEvaluator : nextEvaluator(),
         ...kind,
         fu_type: kind.followup ? '더 자세히' : null,
         fu_max: FU_MAX,
@@ -69,15 +77,6 @@ export function createMockQaTransport(): QaTransport {
 
   function send(command: QaCommand) {
     if (command === 'START') ask(PATTERN[0] ?? NORMAL, false);
-    if (command === 'REPEAT_QUESTION') {
-      stopAnswering(); // 답하던 것을 멈추고 같은 질문을 다시 읽음
-      ask(current, true);
-    }
-    if (command === 'SKIP_QUESTION') {
-      stopAnswering();
-      step = Math.ceil((step + 1) / PATTERN.length) * PATTERN.length - 1; // 꼬리질문은 건너뛰고 다음 일반 질문으로
-      askNext();
-    }
     if (command === 'START_ANSWER') {
       let seconds = 0;
       partialTimer = setInterval(() => {

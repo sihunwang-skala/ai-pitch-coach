@@ -5,7 +5,7 @@ import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
 // 지금 무엇을 하는 중인지
 export type QaPhase =
   | 'idle' // 시작 전
-  | 'counting' // 시작을 누른 뒤 5초를 세는 중
+  | 'counting' // 연습 시작하기를 누른 뒤 3초를 세는 중
   | 'thinking' // AI가 질문을 준비하는 중
   | 'asking' // AI가 질문을 읽는 중 (마이크 꺼짐)
   | 'answering' // 내가 답하는 중 (녹음 중) — 질문이 끝나면 버튼 없이 바로 시작됨
@@ -20,6 +20,7 @@ export interface QaState {
   kind: QuestionKind | null; // 지금 질문의 종류. 아직 질문이 없으면 null
   followupDepth: number; // 꼬리질문이 몇 번째인지 (꼬리질문이 아니면 0)
   followupMax: number; // 꼬리질문을 최대 몇 번 잇는지
+  evaluator: string | null; // 지금 묻는 평가위원의 key (qaConfig.ts). 서버가 안 알려 주면 null
   answeredCount: number; // 끝낸 답변 수
   interjectionCount: number; // AI가 끼어든 횟수
   error: string | null;
@@ -31,6 +32,7 @@ export const INITIAL_QA_STATE: QaState = {
   kind: null,
   followupDepth: 0,
   followupMax: 3,
+  evaluator: null,
   answeredCount: 0,
   interjectionCount: 0,
   error: null,
@@ -38,7 +40,7 @@ export const INITIAL_QA_STATE: QaState = {
 
 // 화면에서 버튼을 눌러 생기는 일 (서버 신호와 구분하려고 LOCAL_을 붙임)
 export type QaLocalAction =
-  | { type: 'LOCAL_COUNTDOWN' } // 질의응답 시작하기를 누름 → 5초 세기
+  | { type: 'LOCAL_COUNTDOWN' } // 연습 시작하기를 누름 → 3초 세기
   | { type: 'LOCAL_START' } // 다 세고 연습이 시작됨
   | { type: 'LOCAL_FINISH_ANSWER' } // 답변 끝내기
   | { type: 'LOCAL_END' }; // 연습 끝내기
@@ -80,6 +82,7 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
         kind,
         followupDepth: action.fu_depth,
         followupMax: action.fu_max,
+        evaluator: action.evaluator ?? state.evaluator, // 안 알려 주면 직전 위원 그대로
         questionNo: kind === 'normal' && !action.repeat ? state.questionNo + 1 : state.questionNo,
       };
     }
@@ -106,18 +109,7 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
   }
 }
 
-// 상태 칸과 카드 제목에 보여 줄 글 (피그마 '상태 칸에 들어갈 값')
-export const PHASE_LABEL: Record<QaPhase, string> = {
-  idle: '시작 전',
-  counting: '곧 시작',
-  thinking: '질문 준비 중',
-  asking: '질문하는 중',
-  answering: '녹음 중',
-  ended: '연습 끝',
-};
-
-export const KIND_LABEL: Record<QuestionKind, string> = {
-  normal: '일반 질문',
-  followup: '꼬리질문',
-  interjection: '끼어들기',
-};
+// 남은 연습 시간(초). totalSec = 정해 둔 연습 시간, elapsedSec = 연습을 시작한 뒤 지난 시간
+export function getRemainingSec(totalSec: number, elapsedSec: number): number {
+  return Math.max(0, totalSec - elapsedSec);
+}

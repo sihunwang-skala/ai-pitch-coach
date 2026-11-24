@@ -1,0 +1,203 @@
+/* 질의응답 연습 · 시작 전 (피그마 v4) — 카드 두 개 + 맨 아래 오른쪽 버튼 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.title {
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.sub {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 진행 방법: 번호가 붙은 세 칸. 칸 사이에 화살표 */
+.steps {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3-5);
+  min-width: 0;
+  padding: var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+/* 다음 칸으로 가는 화살표 — 칸 사이 빈 자리의 가운데 */
+.step:not(:last-child)::after {
+  content: '→';
+  position: absolute;
+  top: 50%;
+  right: calc(var(--space-8) * -1);
+  width: var(--space-8);
+  font-size: var(--font-xl);
+  text-align: center;
+  color: var(--color-text-sub);
+  transform: translateY(-50%);
+}
+
+.stepNo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-step-no);
+  height: var(--size-step-no);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.stepBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.stepTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 질문을 적는 곳 — 옅은 바탕으로 아래 목록과 구분 */
+.addForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+  font-size: var(--font-md);
+  color: var(--color-text);
+}
+
+.input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.input:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.listHead {
+  padding-bottom: var(--space-2-5);
+  border-bottom: var(--border-width) solid var(--color-border);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.empty {
+  padding: var(--space-5) 0 var(--space-2);
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.question {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+/* 맨 아래 오른쪽: 연습하러 가기 */
+.cta {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.go {
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--font-title);
+}
+
+@media (max-width: 720px) {
+  .steps {
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+
+  /* 세로로 쌓이면 화살표도 아래를 향함 */
+  .step:not(:last-child)::after {
+    content: '↓';
+    top: auto;
+    right: 0;
+    bottom: calc(var(--space-5) * -1);
+    left: 0;
+    width: auto;
+    height: var(--space-5);
+    line-height: var(--space-5);
+    transform: none;
+  }
+
+  .addForm {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

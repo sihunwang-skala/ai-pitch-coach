@@ -18,7 +18,7 @@ export const paths = {
   rehearsalLive: (proposalId: number) => `/proposals/${proposalId}/rehearsal/live`,
   rehearsalUpload: (proposalId: number) => `/proposals/${proposalId}/rehearsal/upload`,
   qa: (proposalId: number) => `/proposals/${proposalId}/qa`,
-  qaQuestions: (proposalId: number) => `/proposals/${proposalId}/qa/questions`,
+  qaPractice: (proposalId: number) => `/proposals/${proposalId}/qa/practice`,
 
   // 리포트 탭 (발표 리포트 · 질의응답 리포트 · 회차 비교)
   report: (proposalId: number, attemptId: number) =>

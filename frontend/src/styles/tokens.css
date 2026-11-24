@@ -150,6 +150,7 @@
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
   --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */
   --size-wave: 44px; /* 소리 막대 높이 */
+  --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
   --color-followup-bg: #e8f0fd; /* 꼬리질문 칩 배경 (파랑) */
   --color-followup: #2563c9; /* 꼬리질문 칩 글자 */
 
