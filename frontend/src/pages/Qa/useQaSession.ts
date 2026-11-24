@@ -7,6 +7,7 @@ export function useQaSession() {
   const [state, dispatch] = useReducer(qaReducer, INITIAL_QA_STATE);
   const transportRef = useRef<QaTransport | null>(null);
   const [answerSec, setAnswerSec] = useState(0); // 이번 답변을 시작한 뒤 걸린 시간(초)
+  const [sessionSec, setSessionSec] = useState(0); // 연습을 시작한 뒤(3초를 다 센 뒤) 지난 시간(초)
 
   // 화면을 떠나면 연결을 끊음
   useEffect(() => {
@@ -21,7 +22,16 @@ export function useQaSession() {
     return () => clearInterval(timer);
   }, [isAnswering]);
 
-  // 질의응답 시작하기: 먼저 5초를 셈 (세는 숫자는 화면이 useCountdown으로 보여 주고, 다 세면 begin을 부름)
+  // 연습이 진행되는 동안 (질문 준비 · 질문 · 답변)
+  const isRunning =
+    state.phase === 'thinking' || state.phase === 'asking' || state.phase === 'answering';
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = setInterval(() => setSessionSec((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
+  // 연습 시작하기: 먼저 3초를 셈 (세는 숫자는 화면이 useCountdown으로 보여 주고, 다 세면 begin을 부름)
   const start = useCallback(() => {
     transportRef.current?.close();
     transportRef.current = null;
@@ -32,7 +42,13 @@ export function useQaSession() {
   const begin = useCallback(() => {
     const transport = createQaTransport();
     transportRef.current = transport;
+    setSessionSec(0);
     transport.onEvent((event) => {
+      // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
+      if (event.type === 'ERROR') {
+        transport.close();
+        transportRef.current = null;
+      }
       // AI가 질문을 다 읽으면 버튼 없이 바로 답변을 받기 시작함: 답변 시간을 0으로 되돌리고 서버에 알림
       // (START_ANSWER가 없어지고 서버가 알아서 듣기 시작하는 쪽으로 정해지면 send 줄만 지우면 됨)
       if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
@@ -50,14 +66,6 @@ export function useQaSession() {
     transportRef.current?.send('FINISH_ANSWER');
   }, []);
 
-  const repeatQuestion = useCallback(() => {
-    transportRef.current?.send('REPEAT_QUESTION');
-  }, []);
-
-  const skipQuestion = useCallback(() => {
-    transportRef.current?.send('SKIP_QUESTION');
-  }, []);
-
   const end = useCallback(() => {
     transportRef.current?.send('END_SESSION');
     transportRef.current?.close();
@@ -65,5 +73,5 @@ export function useQaSession() {
     dispatch({ type: 'LOCAL_END' });
   }, []);
 
-  return { state, answerSec, start, begin, finishAnswer, repeatQuestion, skipQuestion, end };
+  return { state, answerSec, sessionSec, start, begin, finishAnswer, end };
 }

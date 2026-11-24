@@ -11,7 +11,9 @@ export interface QuestionStartedEvent {
   fu_depth: number; // 꼬리질문이 몇 번째인지 (1부터). 꼬리질문이 아니면 0
   fu_max: number; // 꼬리질문을 최대 몇 번까지 잇는지 (지금 3)
   interjection: boolean; // 끼어든 뒤에 하는 질문이면 true
-  repeat: boolean; // '다시 듣기'로 같은 질문을 한 번 더 읽는 것이면 true
+  repeat: boolean; // 같은 질문을 한 번 더 읽는 것이면 true ("다시 말씀해 주세요"라고 했을 때)
+  // 지금 묻는 평가위원 (pages/Qa/qaConfig.ts의 key). 우리가 붙인 임시 칸 — 음성 쪽에 요청할 값이라 없을 수 있음
+  evaluator?: string;
 }
 
 export type QaServerEvent =
@@ -26,6 +28,6 @@ export type QaServerEvent =
   | { type: 'ERROR'; message: string };
 
 // 화면 → 서버 명령. START·FINISH_ANSWER는 확정, START_ANSWER는 미정
-// 아래 셋(REPEAT_QUESTION·SKIP_QUESTION·END_SESSION)은 임시로 붙인 이름 — 음성 담당 답을 받으면 맞춤
-export type QaCommand =
-  'START' | 'START_ANSWER' | 'FINISH_ANSWER' | 'REPEAT_QUESTION' | 'SKIP_QUESTION' | 'END_SESSION';
+// END_SESSION은 임시로 붙인 이름 — 음성 담당 답을 받으면 맞춤
+// 다시 듣기·건너뛰기 명령은 없음: 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
+export type QaCommand = 'START' | 'START_ANSWER' | 'FINISH_ANSWER' | 'END_SESSION';

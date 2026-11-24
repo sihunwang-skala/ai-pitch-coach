@@ -1,0 +1,201 @@
+// pages/Qa/QaStartPage.tsx — 질의응답 연습 · 시작 전 (피그마 v4 '질의응답 연습 — 시작 전')
+// 위: 진행 방법 세 단계 / 아래: 내가 추가한 질문 (입력 줄 + 목록) / 맨 아래 오른쪽: 연습하러 가기
+// AI가 만든 질문 목록은 보여 주지 않음 — 미리 보면 외워서 답하게 됨 (11/24)
+import { useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { PageHero } from '@/components';
+import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import {
+  addMyQuestion,
+  removeMyQuestion,
+  updateMyQuestion,
+  useMyQuestions,
+  type MyQuestion,
+} from '@/lib/myQuestions';
+import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import { paths } from '@/paths';
+import { parseId } from '@/utils/params';
+import styles from './QaStartPage.module.css';
+import { EVALUATORS, PRACTICE_MIN } from './qaConfig';
+
+// 진행 방법 — 화면에 보이는 순서 그대로
+const STEPS = [
+  { title: '연습 시작하기를 눌러요', text: '3초 뒤 AI 평가위원이 첫 질문을 해요' },
+  { title: '질문이 끝나면 바로 답해요', text: '버튼 없이 곧바로 녹음이 시작돼요' },
+  { title: '다 말하면 답변 끝내기', text: '꼬리질문이나 다음 질문으로 넘어가요' },
+];
+
+// 평가위원 이름에서 '평가위원'을 뗀 짧은 이름 (보안 · 기술 · 사업 · 가격)
+const EVALUATOR_NAMES = EVALUATORS.map((item) => item.name.replace(' 평가위원', '')).join(' · ');
+
+export function QaStartPage() {
+  const params = useParams();
+  const proposalId = parseId(params.proposalId);
+  if (proposalId === null) return <NotFoundPage />;
+  return <QaStart proposalId={proposalId} />;
+}
+
+function QaStart({ proposalId }: { proposalId: number }) {
+  const navigate = useNavigate();
+  const questions = useMyQuestions(proposalId);
+  const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
+  const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
+  const [editText, setEditText] = useState(''); // 고치는 중인 글
+
+  // 새 질문 추가 (입력 칸에서 Enter를 누르거나 '질문 추가'를 눌렀을 때)
+  function handleAdd() {
+    const text = draft.trim();
+    if (text === '') return;
+    addMyQuestion(proposalId, text);
+    setDraft('');
+  }
+
+  // '수정'을 눌렀을 때: 그 줄을 입력 칸으로 바꿈
+  function handleStartEdit(question: MyQuestion) {
+    setEditingId(question.id);
+    setEditText(question.text);
+  }
+
+  // 고치던 줄에서 '저장'을 눌렀을 때
+  function handleSaveEdit() {
+    if (editingId === null) return;
+    const text = editText.trim();
+    if (text === '') return;
+    updateMyQuestion(proposalId, editingId, text);
+    setEditingId(null);
+  }
+
+  return (
+    <PageHero
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      title="질의응답 연습"
+      subtitle="AI 평가위원이 음성으로 묻고, 발표자가 음성으로 답해요."
+    >
+      <div className={styles.page}>
+        {/* 진행 방법 */}
+        <section className={styles.card}>
+          <header className={styles.head}>
+            <h2 className={styles.title}>질의응답 연습은 이렇게 진행돼요</h2>
+            <p className={styles.sub}>
+              실제 평가 자리처럼 AI 평가위원이 목소리로 묻고, 질문이 끝나면 바로 목소리로 답하는
+              연습이에요.
+            </p>
+          </header>
+          <ol className={styles.steps}>
+            {STEPS.map((step, index) => (
+              <li key={step.title} className={styles.step}>
+                <span className={styles.stepNo} aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span className={styles.stepBody}>
+                  <strong className={styles.stepTitle}>{step.title}</strong>
+                  <span className={styles.sub}>{step.text}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+          <p className={styles.sub}>
+            AI 평가위원 {EVALUATORS.length}명({EVALUATOR_NAMES}) 중 발표 내용과 관련 있는 위원이
+            질문해요 · 연습 시간 {PRACTICE_MIN}분
+          </p>
+        </section>
+
+        {/* 내가 추가한 질문 */}
+        <section className={styles.card}>
+          <header className={styles.head}>
+            <h2 className={styles.title}>내가 추가한 질문</h2>
+            <p className={styles.sub}>
+              추가한 질문은 연습 중에 꼭 물어봐요. 추가하지 않아도 AI 평가위원이 올린 자료에서
+              질문해요.
+            </p>
+          </header>
+
+          {/* 질문을 적는 곳 */}
+          <form
+            className={styles.addForm}
+            onSubmit={(event) => {
+              event.preventDefault(); // 화면이 새로 열리는 원래 동작을 막음
+              handleAdd();
+            }}
+          >
+            <input
+              className={styles.input}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="연습 중에 꼭 받고 싶은 질문을 적어 주세요. 예) 전담 PM의 유사 사업 경험은 몇 건인가요?"
+              aria-label="추가할 질문"
+            />
+            <button type="submit" className={shared.primary} disabled={draft.trim() === ''}>
+              질문 추가
+            </button>
+          </form>
+
+          {/* 추가된 목록 */}
+          <div className={styles.list}>
+            <p className={styles.listHead}>추가한 질문 {questions.length}개</p>
+            {questions.length === 0 && <p className={styles.empty}>아직 추가한 질문이 없어요.</p>}
+            <ul className={styles.rows}>
+              {questions.map((question) => (
+                <li key={question.id} className={styles.row}>
+                  {editingId === question.id ? (
+                    <>
+                      <input
+                        className={styles.input}
+                        value={editText}
+                        onChange={(event) => setEditText(event.target.value)}
+                        aria-label="질문 고치기"
+                      />
+                      <button
+                        type="button"
+                        className={`${shared.outline} ${shared.small}`}
+                        onClick={handleSaveEdit}
+                      >
+                        저장
+                      </button>
+                      <button
+                        type="button"
+                        className={`${shared.outline} ${shared.small}`}
+                        onClick={() => setEditingId(null)}
+                      >
+                        취소
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className={styles.question}>{question.text}</span>
+                      <button
+                        type="button"
+                        className={`${shared.outline} ${shared.small}`}
+                        onClick={() => handleStartEdit(question)}
+                      >
+                        수정
+                      </button>
+                      <button
+                        type="button"
+                        className={`${shared.outline} ${shared.small} ${styles.danger}`}
+                        onClick={() => removeMyQuestion(proposalId, question.id)}
+                      >
+                        삭제
+                      </button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        <div className={styles.cta}>
+          <button
+            type="button"
+            className={`${shared.primary} ${styles.go}`}
+            onClick={() => navigate(paths.qaPractice(proposalId))}
+          >
+            연습하러 가기
+          </button>
+        </div>
+      </div>
+    </PageHero>
+  );
+}

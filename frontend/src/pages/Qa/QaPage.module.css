@@ -8,29 +8,8 @@
   margin: 0 auto;
 }
 
-/* 제목 오른쪽의 '질문 n' · '상태 …' */
-.pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-
-.pill {
-  padding: var(--space-2) var(--space-3-5);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  font-size: var(--font-base);
-  color: var(--color-text-sub);
-  white-space: nowrap;
-}
-
-.pill strong {
-  margin-left: var(--space-1);
-  color: var(--color-text);
-}
-
-/* 질문 종류 줄 */
-.kindBar {
+/* 평가위원 줄 */
+.bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -40,46 +19,75 @@
   background: var(--color-surface);
 }
 
-.kindLabel {
+.barLabel {
   margin-right: var(--space-1);
   font-size: var(--font-sm);
-  color: var(--color-text-muted);
+  color: var(--color-text-sub);
 }
 
-.kind {
-  padding: var(--space-1-5) var(--space-3);
+.evaluators {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 위원 한 명 — 앞에 동그라미. 지금 묻는 위원만 진하게 */
+.evaluator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3) var(--space-1-5) var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--color-neutral-bg);
-  font-size: var(--font-base);
-  color: var(--color-text-muted);
+  background: var(--color-primary-softer);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
   transition:
     background 0.3s ease,
     color 0.3s ease;
 }
 
-/* 지금 질문의 종류 — 음성 쪽과 같은 색: 일반(검정) · 꼬리질문(파랑) · 끼어들기(빨강) */
-.normal {
-  background: var(--color-text);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-on-primary);
+.evaluator::before {
+  content: '';
+  width: var(--space-4-5);
+  height: var(--space-4-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  transition: background 0.3s ease;
 }
 
-.followup {
-  background: var(--color-followup-bg);
+.asking {
+  background: var(--color-primary-soft);
   font-weight: var(--font-weight-bold);
-  color: var(--color-followup);
+  color: var(--color-primary);
 }
 
-.interjection {
-  background: var(--color-danger-bg);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-danger);
+.asking::before {
+  background: var(--color-primary);
 }
 
-.kindCount {
-  margin-left: auto;
-  font-size: var(--font-base);
-  font-weight: var(--font-weight-bold);
+/* 남은 시간 — 알약 안에 작은 이름 + 굵은 숫자 */
+.timeLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-softer);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.timeLeft strong {
+  font-size: var(--font-title);
+  font-variant-numeric: tabular-nums; /* 숫자가 바뀌어도 너비가 안 흔들리게 */
+  color: var(--color-text);
 }
 
 .card {
@@ -97,6 +105,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  min-height: var(--space-7); /* 녹음 중 칩이 나타나도 높이가 안 흔들리게 */
 }
 
 .cardTitle {
@@ -104,23 +113,19 @@
   font-weight: var(--font-weight-bold);
 }
 
-.intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4-5);
-}
-
-.guide {
-  display: flex;
-  flex-direction: column;
+/* 녹음 중 — 다른 칩보다 조금 크게 */
+.recChip {
   gap: var(--space-2);
-  margin: 0;
-  padding-left: var(--space-4-5);
+  padding: var(--space-1-5) var(--space-3-5);
   font-size: var(--font-md);
-  color: var(--color-text-sub);
 }
 
-/* 가운데 칸: 답변 시간 + 소리 막대 + 안내 */
+.recChip::before {
+  width: var(--space-2);
+  height: var(--space-2);
+}
+
+/* 가운데 칸: 시간(또는 세는 숫자) + 소리 막대 + 안내 */
 .stage {
   display: flex;
   flex-direction: column;
@@ -135,7 +140,7 @@
   font-size: var(--font-timer-lg);
   font-weight: var(--font-weight-bold);
   line-height: 1;
-  font-variant-numeric: tabular-nums; /* 숫자가 바뀌어도 너비가 안 흔들리게 */
+  font-variant-numeric: tabular-nums;
 }
 
 .wave {
@@ -173,9 +178,42 @@
   gap: var(--space-3);
 }
 
+/* 왼쪽에 아무것도 없을 때 버튼을 오른쪽 끝으로 */
+.right {
+  margin-left: auto;
+}
+
+/* 마이크 상태 — 버튼과 같은 높이의 가운데 */
+.mic {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.micDot {
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-success);
+}
+
+.tip {
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
 .footerText {
   font-size: var(--font-base);
   color: var(--color-text-sub);
+}
+
+.ended {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
 }
 
 @keyframes wave {
