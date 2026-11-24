@@ -303,6 +303,27 @@ export const MOCK_REPORT: ReportView = {
       focus: null,
     },
   ],
+  metricRange: {
+    measuredCount: 9,
+    outside: [
+      {
+        metric: 'gaze_front_ratio',
+        item: 'confidence',
+        label: '정면 시선',
+        valueText: '68%',
+        target: '80% 이상이면 만점',
+        score: 3.5,
+      },
+      {
+        metric: 'filler_per_min',
+        item: 'delivery',
+        label: '군말',
+        valueText: '1.4회/분',
+        target: '0.5회/분 이하면 만점',
+        score: 4.0,
+      },
+    ],
+  },
   alerts: [
     {
       code: 'FAST_SPEECH',

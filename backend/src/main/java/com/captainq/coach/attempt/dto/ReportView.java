@@ -12,6 +12,7 @@ public record ReportView(
         Header header,
         List<Card> cards,   // 지표 카드 5개, 순서 고정 (말 속도, 시선, 긴 멈춤, 군말, 내용 누락)
         List<Item> items,   // 항목 점수 (발화 속도, 전달력, 시선·안정감, 톤앤매너 …), 엔진 순서 그대로
+        MetricRange metricRange, // 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개"
         List<Alert> alerts  // 구간별 피드백, 시간순. 없으면 빈 리스트
 ) {
 
@@ -48,6 +49,21 @@ public record ReportView(
     ) {}
 
     public record Focus(String metric, String label, String valueText, String target, Double score) {}
+
+    // 지표 기준 범위. 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖 (엔진이 "가장 고칠 지표"를 고르는 규칙과 같음)
+    public record MetricRange(
+            int measuredCount,          // 잰 지표 수 (기준 안 + 밖). 0이면 화면은 "측정 불가"
+            List<RangeMetric> outside   // 기준 밖 지표, 점수가 낮은 것(기준에서 먼 것)부터. 없으면 빈 리스트
+    ) {}
+
+    public record RangeMetric(
+            String metric,      // 엔진 지표 이름 (예 "gaze_front_ratio")
+            String item,        // 어느 항목의 지표인지 (Item.key와 같은 값)
+            String label,       // 예 "정면 시선"
+            String valueText,   // 예 "68%"
+            String target,      // 예 "80% 이상이면 만점"
+            Double score        // 5점 만점, 기준 밖이라 5 미만
+    ) {}
 
     // 구간별 피드백 하나
     public record Alert(
