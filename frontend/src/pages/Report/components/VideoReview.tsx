@@ -9,9 +9,16 @@ import styles from '../ReportPage.module.css';
 
 type Tone = 'warn' | 'good' | 'neutral';
 
-// 영상 주소가 만료돼(서명 주소 1시간) 재생이 실패하면 다시 보기 주소를 다시 불러 새 주소를 받는 최대 횟수
-// (영상이 정말 없을 때 계속 다시 부르지 않게 제한)
+// 영상 주소가 만료돼(서명 주소 1시간) 재생이 실패하면 다시 보기 주소를 다시 불러 새 주소를 받음. 연달아 실패해도 되는 최대 횟수
+// 다시 받은 뒤 재생이 되면 0부터 다시 셈 → 리포트를 몇 시간 띄워 둬도 만료될 때마다 다시 받음
+// 연달아 이만큼 실패하면 영상이 정말 없는 것(예: VIDEO_NOT_UPLOADED)으로 보고 그만 부르고 안내 문구를 보여 줌
 const MAX_RELOADS = 3;
+
+// 주소를 다시 받은 뒤 돌아갈 곳: 보던 위치(초)와, 그때 재생 중이었는지
+interface Resume {
+  atSec: number;
+  play: boolean;
+}
 
 // 구간 종류 → 칩 (피그마의 "빠짐·범위 밖"은 핵심 키워드·지표 범위가 생기면 바꿈)
 const TYPE_CHIP: Record<ReportAlertType, { tone: Tone; text: string }> = {
@@ -39,6 +46,8 @@ function problemTitle(problem: ReportAlert): string {
 interface VideoReviewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   videoId: number | null; // null이면 엔진에서 가져온 회차라 영상이 없음
+  failed: boolean; // 연달아 실패해서 영상 대신 안내 문구를 보여 주는 중 (리포트의 다른 "그 장면 보기"도 끄려고 위에서 들고 있음)
+  onFailedChange: (failed: boolean) => void;
   attemptNo: number;
   durationSec: number | null;
   problems: ReportAlert[];
@@ -48,16 +57,27 @@ interface VideoReviewProps {
 export function VideoReview({
   videoRef,
   videoId,
+  failed,
+  onFailedChange,
   attemptNo,
   durationSec,
   problems,
   onSeek,
 }: VideoReviewProps) {
   const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
-  const [reloads, setReloads] = useState(0); // 주소를 다시 받은 횟수
-  const resumeAtRef = useRef<number | null>(null); // 다시 받은 뒤 돌아갈 위치
+  const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
+  const [failures, setFailures] = useState(0); // 연달아 실패한 횟수 (재생이 되면 0으로)
+  const resumeRef = useRef<Resume | null>(null); // 다시 받은 뒤 돌아갈 곳
   const totalSec = durationSec ?? 0;
   const hasVideo = videoId !== null;
+  const canSeek = hasVideo && !failed; // 영상이 있고 지금 보여 주는 중일 때만 구간을 눌러 옮길 수 있음
+
+  // 안내 문구의 "다시 불러오기": 처음부터 다시 셈. 기억해 둔 위치(resumeRef)는 그대로 둬서 보던 곳으로 돌아감
+  function retry() {
+    setFailures(0);
+    setSrcVersion((version) => version + 1);
+    onFailedChange(false);
+  }
 
   // 시각 → 막대 위 위치(%)
   function percent(sec: number): number {
@@ -74,22 +94,31 @@ export function VideoReview({
     <section className={styles.card}>
       <header className={styles.cardHead}>
         <h2 className={styles.cardTitle}>발표 영상 다시 보기</h2>
-        {hasVideo && (
+        {canSeek && (
           <span className={styles.cardHint}>문제 구간을 누르면 그 장면부터 재생돼요</span>
         )}
       </header>
 
       <div className={styles.videoBody}>
         <div className={styles.playerCol}>
-          {hasVideo ? (
+          {hasVideo && failed && (
+            <div className={`${styles.noVideo} ${styles.videoFailed}`} role="alert">
+              <p>영상을 불러오지 못했어요.</p>
+              <button type="button" className={shared.outline} onClick={retry}>
+                다시 불러오기
+              </button>
+            </div>
+          )}
+          {canSeek && (
             <video
               ref={videoRef}
               className={styles.player}
               // 서버의 다시 보기 주소는 부를 때마다 새 1시간짜리 주소로 넘겨줌(302) → 뒤에 reload를 붙여 브라우저가 다시 부르게 함
+              // (srcVersion을 0으로 되돌리지 않는 이유: 주소가 예전 것과 같아지면 브라우저가 다시 부르지 않음)
               src={
-                reloads === 0
+                srcVersion === 0
                   ? videoDownloadUrl(videoId)
-                  : `${videoDownloadUrl(videoId)}?reload=${reloads}`
+                  : `${videoDownloadUrl(videoId)}?reload=${srcVersion}`
               }
               controls
               preload="metadata"
@@ -97,24 +126,41 @@ export function VideoReview({
               onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
               // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
               onError={(event) => {
-                if (reloads >= MAX_RELOADS) return;
-                resumeAtRef.current = event.currentTarget.currentTime || currentSec;
-                setReloads((count) => count + 1);
+                if (failures >= MAX_RELOADS) {
+                  onFailedChange(true);
+                  return;
+                }
+                const video = event.currentTarget;
+                // 이미 다시 받는 중에 또 실패하면 처음 기억한 곳을 그대로 둠 (새 영상은 0초라 덮어쓰면 처음으로 돌아감)
+                resumeRef.current ??= {
+                  atSec: video.currentTime || currentSec,
+                  play: !video.paused, // 에러가 나도 paused는 그대로라 재생 중이었는지 알 수 있음
+                };
+                setFailures((count) => count + 1);
+                setSrcVersion((version) => version + 1);
               }}
               onLoadedMetadata={(event) => {
-                const resumeAt = resumeAtRef.current;
-                if (resumeAt === null) return;
-                event.currentTarget.currentTime = resumeAt;
-                resumeAtRef.current = null;
+                const resume = resumeRef.current;
+                if (resume === null) return;
+                const video = event.currentTarget;
+                video.currentTime = resume.atSec;
+                // 재생 중이었으면 이어서 재생. 브라우저가 막아도 위치는 옮겨져 있음
+                if (resume.play) void video.play().catch(() => undefined);
+                resumeRef.current = null;
+              }}
+              // 재생할 수 있게 됨 = 새 주소가 잘 됨 → 실패 횟수를 0부터 다시 셈
+              onCanPlay={() => {
+                if (failures !== 0) setFailures(0);
               }}
             />
-          ) : (
+          )}
+          {!hasVideo && (
             <div className={styles.noVideo}>
               엔진 화면에서 가져온 회차라 여기서 다시 볼 영상이 없어요.
             </div>
           )}
 
-          {hasVideo && totalSec > 0 && (
+          {canSeek && totalSec > 0 && (
             <div className={styles.timeline}>
               <div className={styles.track}>
                 <div className={styles.progress} style={{ width: `${percent(currentSec)}%` }} />
@@ -160,7 +206,7 @@ export function VideoReview({
                       type="button"
                       className={styles.problem}
                       aria-current={isPlaying(problem) || undefined}
-                      disabled={!hasVideo || startSec === null}
+                      disabled={!canSeek || startSec === null}
                       onClick={() => startSec !== null && onSeek(startSec)}
                     >
                       <span className={styles.problemTime}>
