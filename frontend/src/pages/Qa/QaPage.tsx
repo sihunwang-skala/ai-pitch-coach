@@ -62,6 +62,13 @@ function Qa({ proposalId }: { proposalId: number }) {
   const asker = EVALUATORS.find((item) => item.key === state.evaluator)?.name ?? 'AI 평가위원';
   const isSpeaking = phase === 'asking' || phase === 'answering'; // 누군가 말하는 중 (소리 막대가 움직임)
   const remainingSec = getRemainingSec(practiceMin * 60, sessionSec);
+  // 연습 시간이 다 됐는지. sessionSec는 다시 시작할 때만 0이 되므로, 끝난 뒤에도 '시간이 다 돼서 끝났는지' 알 수 있음
+  const isTimeUp = remainingSec === 0;
+
+  // 남은 시간이 0이 되면 연습을 자동으로 끝냄 (답하는 중이었어도 끝냄 — 실제 질의응답도 시간이 되면 끊김)
+  useEffect(() => {
+    if (isRunning && isTimeUp) end();
+  }, [isRunning, isTimeUp, end]);
 
   // 스페이스로 답변 끝내기 (마우스로 버튼을 찾지 않아도 되게)
   useEffect(() => {
@@ -195,6 +202,7 @@ function Qa({ proposalId }: { proposalId: number }) {
                 </p>
               )}
               <p className={shared.text}>
+                {state.error === null && isTimeUp && '연습 시간이 다 돼서 끝났어요. '}
                 답변 {state.answeredCount}개를 마쳤어요. AI 평가위원이 끼어든 횟수는{' '}
                 {state.interjectionCount}번이에요.
               </p>
