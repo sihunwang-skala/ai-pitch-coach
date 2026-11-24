@@ -15,9 +15,10 @@ import {
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { useProposalQuery } from '@/queries/proposals';
 import { parseId } from '@/utils/params';
 import styles from './QaStartPage.module.css';
-import { EVALUATORS, PRACTICE_MIN } from './qaConfig';
+import { EVALUATORS, getPracticeMin } from './qaConfig';
 
 // 진행 방법 — 화면에 보이는 순서 그대로
 const STEPS = [
@@ -39,6 +40,8 @@ export function QaStartPage() {
 function QaStart({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
   const questions = useMyQuestions(proposalId);
+  const { data: proposal } = useProposalQuery(proposalId);
+  const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
   const [editText, setEditText] = useState(''); // 고치는 중인 글
@@ -97,7 +100,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
           </ol>
           <p className={styles.sub}>
             AI 평가위원 {EVALUATORS.length}명({EVALUATOR_NAMES}) 중 발표 내용과 관련 있는 위원이
-            질문해요 · 연습 시간 {PRACTICE_MIN}분
+            질문해요 · 연습 시간 {practiceMin}분
           </p>
         </section>
 

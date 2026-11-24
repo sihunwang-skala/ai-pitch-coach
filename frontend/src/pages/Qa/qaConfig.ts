@@ -16,6 +16,11 @@ export const EVALUATORS: Evaluator[] = [
 
 export const COUNTDOWN_SEC = 3; // 연습 시작하기를 누른 뒤 세는 시간
 
-// 연습 시간(분). 제안을 만들 때 10·20·30분 중에서 고르기로 함 (11/24)
-// TODO: 제안 응답에 값이 생기면 그 값을 씀 (지금은 제안에 칸이 없어서 20분 고정)
-export const PRACTICE_MIN = 20;
+// 연습 시간(분). 제안을 만들 때 10·20·30분 중에서 고름 (11/24) → 제안 상세의 qaMinutes
+// 제안에 질의응답 시간이 없거나(옛 제안) 제안을 아직 불러오는 중이면 이 값을 씀
+export const DEFAULT_PRACTICE_MIN = 20;
+
+// 제안에 정한 질의응답 시간(분). 없으면 DEFAULT_PRACTICE_MIN
+export function getPracticeMin(qaMinutes: number | null | undefined): number {
+  return qaMinutes ?? DEFAULT_PRACTICE_MIN;
+}

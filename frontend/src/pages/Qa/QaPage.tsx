@@ -10,16 +10,16 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
+import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
 import styles from './QaPage.module.css';
-import { COUNTDOWN_SEC, EVALUATORS, PRACTICE_MIN } from './qaConfig';
+import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin } from './qaConfig';
 import { getRemainingSec, type QaPhase } from './qaSession';
 import { useMicCheck } from './useMicCheck';
 import { useQaSession } from './useQaSession';
 
 const WAVE_BARS = 28; // 소리 막대 개수
-const PRACTICE_SEC = PRACTICE_MIN * 60;
 
 // 카드 제목 — 지금 무엇을 하는 중인지. asker = 지금 묻는 평가위원 이름 (모르면 'AI 평가위원')
 function getCardTitle(phase: QaPhase, asker: string): string {
@@ -51,7 +51,9 @@ export function QaPage() {
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
   const { state, answerSec, sessionSec, start, begin, finishAnswer, end } = useQaSession();
-  const mic = useMicCheck();
+  const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
+  const { data: proposal } = useProposalQuery(proposalId);
+  const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const { phase } = state;
   const isRunning = phase === 'thinking' || phase === 'asking' || phase === 'answering';
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
@@ -59,7 +61,7 @@ function Qa({ proposalId }: { proposalId: number }) {
 
   const asker = EVALUATORS.find((item) => item.key === state.evaluator)?.name ?? 'AI 평가위원';
   const isSpeaking = phase === 'asking' || phase === 'answering'; // 누군가 말하는 중 (소리 막대가 움직임)
-  const remainingSec = getRemainingSec(PRACTICE_SEC, sessionSec);
+  const remainingSec = getRemainingSec(practiceMin * 60, sessionSec);
 
   // 스페이스로 답변 끝내기 (마우스로 버튼을 찾지 않아도 되게)
   useEffect(() => {
@@ -223,7 +225,7 @@ function Qa({ proposalId }: { proposalId: number }) {
           <div className={styles.footer}>
             <p className={styles.footerText}>
               {isRunning &&
-                `답변 ${state.answeredCount}개 저장됨 · 연습 시간 ${PRACTICE_MIN}분 중 ${formatClock(sessionSec)} 지남`}
+                `답변 ${state.answeredCount}개 저장됨 · 연습 시간 ${practiceMin}분 중 ${formatClock(sessionSec)} 지남`}
             </p>
             <button type="button" className={shared.primary} onClick={end}>
               연습 끝내기
