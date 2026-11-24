@@ -154,7 +154,7 @@ function Live({ proposalId }: { proposalId: number }) {
 
               <div className={`${styles.timeBox} ${isOverLimit ? styles.over : ''}`}>
                 {isOverLimit && (
-                  <span className={`${shared.chip} ${shared.warn} ${styles.overChip}`}>
+                  <span className={`${shared.chip} ${shared.bad} ${styles.overChip}`}>
                     제한 시간을 넘었어요
                   </span>
                 )}
