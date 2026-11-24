@@ -172,14 +172,14 @@ class ReportAssemblerTest {
             {
               "schemaVersion": "1.3",
               "items": {
-                "speech_rate": {"label": "발화 속도", "score": 4.2, "parts": [
-                  {"metric": "spm", "label": "평균 발화 속도", "value_text": "313음절/분", "target": "기준 260음절/분~350음절/분", "score": 5.0},
-                  {"metric": "fast_ratio", "label": "빠른 구간 비율", "value_text": "30%", "target": "10% 이하면 만점", "score": 3.0}
-                ]},
                 "confidence": {"label": "시선·안정감", "score": 4.0, "parts": [
                   {"metric": "gaze_front_ratio", "label": "정면 시선", "value_text": "68%", "target": "80% 이상이면 만점", "score": 3.5},
                   {"metric": "hesitation_per_min", "label": "문장 중간 긴 멈춤", "value_text": "0.0회/분", "target": "한 번도 없으면 만점", "score": 5.0},
                   {"metric": "posture_sway", "label": "몸 흔들림", "value_text": "측정 불가", "target": "어깨너비의 약 6% 이하면 만점", "score": null}
+                ]},
+                "speech_rate": {"label": "발화 속도", "score": 4.2, "parts": [
+                  {"metric": "spm", "label": "평균 발화 속도", "value_text": "313음절/분", "target": "기준 260음절/분~350음절/분", "score": 5.0},
+                  {"metric": "fast_ratio", "label": "빠른 구간 비율", "value_text": "30%", "target": "10% 이하면 만점", "score": 3.0}
                 ]},
                 "structure": {"label": "구성·메시지", "score": 2.0, "in_total": false, "parts": [
                   {"metric": "structure_rate", "label": "구성 체크 통과", "value_text": "40%", "target": "모두 통과하면 만점", "score": 2.0}
@@ -214,11 +214,27 @@ class ReportAssemblerTest {
     }
 
     @Test
+    void 범위_전달_지표_표는_잰_지표_전부를_항목_순서대로_범위_안밖과_함께() {
+        // RANGE_REPORT는 시선·안정감이 발화 속도보다 먼저 적혀 있음 (jsonb를 거치면 순서가 바뀌는 것과 같은 상황)
+        // → 표는 ITEM_ORDER(발화 속도 → … → 시선·안정감)대로, 한 항목 안은 엔진 parts 순서대로. 못 잰 지표(몸 흔들림)는 없음
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.metricRange().metrics())
+                .extracting("metric", "item", "inRange")
+                .containsExactly(
+                        tuple("spm", "speech_rate", true),
+                        tuple("fast_ratio", "speech_rate", false),
+                        tuple("gaze_front_ratio", "confidence", false),
+                        tuple("hesitation_per_min", "confidence", true));
+    }
+
+    @Test
     void 범위_parts가_없는_옛_리포트는_잰_지표_0개() { // 화면은 "측정 불가"
         ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
 
         assertThat(view.metricRange().measuredCount()).isZero();
         assertThat(view.metricRange().outside()).isEmpty();
+        assertThat(view.metricRange().metrics()).isEmpty();
     }
 
     private Attempt attempt(String reportJson) {

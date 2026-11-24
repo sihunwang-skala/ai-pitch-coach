@@ -193,20 +193,22 @@ export interface ReportItem {
   focus: ReportFocus | null;
 }
 
-// 기준 밖 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖
+// 잰 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖
 export interface ReportRangeMetric {
   metric: string | null; // 엔진 지표 이름, 예 'gaze_front_ratio'
   item: string | null; // ReportItem.key와 같은 값
   label: string | null; // 예 '정면 시선'
   valueText: string | null; // 예 '68%'
   target: string | null; // 예 '80% 이상이면 만점'
-  score: number | null; // 5점 만점 (기준 밖이라 5 미만)
+  score: number | null; // 5점 만점
+  inRange: boolean; // 기준 안이면 true → 전달 지표 표의 "범위 안 / 범위 밖"
 }
 
-// 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개"
+// 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개", 전달 지표 표
 export interface ReportMetricRange {
   measuredCount: number; // 잰 지표 수 (기준 안 + 밖). 0이면 "측정 불가"
-  outside: ReportRangeMetric[]; // 기준 밖 지표, 점수가 낮은 것(기준에서 먼 것)부터
+  outside: ReportRangeMetric[]; // 기준 밖 지표, 점수가 낮은 것(기준에서 먼 것)부터 (요약 카드)
+  metrics: ReportRangeMetric[]; // 잰 지표 전부, 항목 순서(발화 속도 → 전달력 → 시선·안정감 → 톤앤매너) (전달 지표 표)
 }
 
 export type ReportAlertType = 'improve' | 'good' | 'hold'; // 고칠 점 / 잘한 점 / 판단 보류(회색)

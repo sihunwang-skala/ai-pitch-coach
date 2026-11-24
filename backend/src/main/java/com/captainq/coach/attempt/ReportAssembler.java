@@ -183,6 +183,7 @@ public class ReportAssembler {
         // 잰 지표 = parts 중 score가 숫자인 것, 그중 IN_RANGE_SCORE 미만이 기준 밖. 기준 밖은 점수가 낮은 것(기준에서 먼 것)부터
         int measuredCount = 0;
         List<RangeMetric> outside = new ArrayList<>();
+        List<RangeMetric> metrics = new ArrayList<>();
 
         for (Map.Entry<String, JsonNode> entry : report.path("items").properties()) {
             String key = entry.getKey();
@@ -199,18 +200,23 @@ public class ReportAssembler {
                 JsonNode score = part.path("score");
                 if (score.isNumber()) {
                     measuredCount++;
-                    if (score.asDouble() < IN_RANGE_SCORE) outside.add(rangeMetric(key, part));
+                    RangeMetric metric = rangeMetric(key, part);
+                    metrics.add(metric);
+                    if (!metric.inRange()) outside.add(metric);
                 }
             }
         }
+        metrics.sort(Comparator.comparingInt(metric -> orderOf(metric.item())));
         outside.sort(Comparator.comparing(RangeMetric::score));
-        return new MetricRange(measuredCount, outside);
+        return new MetricRange(measuredCount, outside, metrics);
     }
 
-    // parts[] 하나 → 기준 밖 지표 한 줄
+    // parts[] 하나(잰 지표) → 지표 한 줄. 점수가 IN_RANGE_SCORE 이상이면 기준 안
     private RangeMetric rangeMetric(String itemKey, JsonNode part) {
+        Double score = number(part.path("score"));
         return new RangeMetric(text(part.path("metric")), itemKey, text(part.path("label")),
-                text(part.path("value_text")), text(part.path("target")), number(part.path("score")));
+                text(part.path("value_text")), text(part.path("target")), score,
+                score != null && score >= IN_RANGE_SCORE);
     }
 
     // 구간별 피드백. report.json의 findings[] → 시작 시각 순
