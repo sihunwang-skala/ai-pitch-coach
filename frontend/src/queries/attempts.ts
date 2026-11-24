@@ -9,6 +9,7 @@ import {
 } from '@/api/attempts';
 import { ApiError } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
+import { queryClient } from '@/lib/queryClient';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
 
@@ -91,7 +92,16 @@ export function isAttemptGone(error: unknown): boolean {
 export function attemptStatusOptions(proposalId: number, attemptId: number) {
   return queryOptions({
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
-    queryFn: () => getAttemptStatus(proposalId, attemptId),
+    queryFn: async () => {
+      const status = await getAttemptStatus(proposalId, attemptId);
+      // 분석이 끝났거나 실패했으면 회차 목록·회차 비교도 다시 받음 → 리포트의 회차 고르기에서 바로 고를 수 있게 (#82 리뷰)
+      // (DONE/FAILED가 되면 아래 refetchInterval이 묻기를 멈춰서 회차마다 한 번만 일어남)
+      if (status.status === 'DONE' || status.status === 'FAILED') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+      }
+      return status;
+    },
     refetchInterval: (query) => {
       // 회차가 없어졌으면(404, 예: 그 사이 제안을 지움) 멈춤. 잠깐 끊긴 것(배포 중 5xx·네트워크)은 계속 물음
       // — 분석 중 창도 이 설정을 써서, 오류마다 멈추면 잠깐 끊긴 뒤 분석이 끝나도 리포트로 안 넘어감
