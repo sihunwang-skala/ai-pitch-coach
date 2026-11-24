@@ -108,7 +108,8 @@ function toast(msg) {
 }
 
 const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const isFiller = (w) => /^(음|어|아|에|으|흠)+$/.test(w.replace(/[^가-힣]/g, ""));
+// 띄어쓰기·문장부호만 떼고 본다. 숫자·%가 붙은 '%에'는 군말이 아니다(엔진 audio.is_filler와 같은 규칙, 구현기록 92)
+const isFiller = (w) => /^(음|어|아|에|으|흠)+$/.test(w.replace(/[\s.,?!…·~\-"'“”‘’()[\]:;]/g, ""));
 
 function draw(f, front) {
   if (canvas.width !== video.videoWidth) {
