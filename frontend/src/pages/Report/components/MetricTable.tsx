@@ -14,7 +14,8 @@ export function MetricTable({ metrics }: MetricTableProps) {
     <section className={styles.card}>
       <header className={styles.cardHead}>
         <h2 className={styles.cardTitle}>전달 지표</h2>
-        <span className={styles.cardHint}>권장 범위 기준</span>
+        {/* 피그마는 '권장 범위 기준'이지만, 줄마다 보이는 기준 글('~이면 만점')과 말을 맞춤 (#84 리뷰) */}
+        <span className={styles.cardHint}>만점 기준을 채우면 범위 안</span>
       </header>
 
       {metrics.length === 0 ? (
