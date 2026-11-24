@@ -144,4 +144,5 @@
   --font-kpi: 28px; /* 요약 카드 큰 숫자 */
   --font-card-title: 17px; /* v4 카드 제목 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
+  --size-select-icon: 16px; /* 회차 고르기 화살표 */
 }

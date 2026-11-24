@@ -154,7 +154,11 @@ export function mockCancelAttempt(attemptId: number): Promise<void> {
 }
 
 export function mockGetReport(attemptId: number): Promise<ReportView> {
-  const attemptNo = attempts.get(attemptId)?.status.attemptNo ?? 3;
+  // 새로 만든 회차 → 예시 1~3회차(회차 고르기 목록과 같은 번호) → 둘 다 아니면 3
+  const attemptNo =
+    attempts.get(attemptId)?.status.attemptNo ??
+    MOCK_FINISHED_ATTEMPTS.find((attempt) => attempt.attemptId === attemptId)?.attemptNo ??
+    3;
   return delay({ ...MOCK_REPORT, header: { ...MOCK_REPORT.header, attemptId, attemptNo } });
 }
 

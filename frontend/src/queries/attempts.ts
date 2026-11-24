@@ -1,6 +1,12 @@
 // src/queries/attempts.ts — 리허설 영상 올리기 + 분석 시작, 분석 상태 확인 훅
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
+import {
+  cancelAttempt,
+  createAttempt,
+  getAttempts,
+  getAttemptStatus,
+  startAnalysis,
+} from '@/api/attempts';
 import { ApiError } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
@@ -44,6 +50,7 @@ export function useSubmitRehearsalMutation(proposalId: number) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }); // 리포트의 회차 고르기
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
     },
   });
@@ -56,6 +63,7 @@ export function useCancelAttemptMutation(proposalId: number) {
     mutationFn: (attemptId: number) => cancelAttempt(proposalId, attemptId),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }); // 리포트의 회차 고르기
     },
   });
 }
@@ -68,6 +76,7 @@ export function useCancelWatchedAttemptMutation() {
       cancelAttempt(proposalId, attemptId),
     onSettled: (_data, _error, { proposalId }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }); // 리포트의 회차 고르기
     },
   });
 }
@@ -96,4 +105,12 @@ export function attemptStatusOptions(proposalId: number, attemptId: number) {
 
 export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
   return useQuery(attemptStatusOptions(proposalId, attemptId));
+}
+
+// 회차 목록 (회차 번호순) — 리포트의 회차 고르기. 분석이 끝났는지(status)도 같이 옴
+export function useAttemptsQuery(proposalId: number) {
+  return useQuery({
+    queryKey: queryKeys.attempts(proposalId),
+    queryFn: () => getAttempts(proposalId),
+  });
 }

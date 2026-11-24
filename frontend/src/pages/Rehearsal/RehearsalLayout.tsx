@@ -2,6 +2,7 @@
 import { Outlet, useMatch, useNavigate, useParams } from 'react-router';
 import { SplitPane, Tabs, type TabItem } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
 import { paths } from '@/paths';
 import { useCompareQuery } from '@/queries/compare';
 import type { CompareAttempt } from '@/types/api';
@@ -52,11 +53,17 @@ export function RehearsalLayout() {
   return (
     <SplitPane left={<RehearsalSidePanel />}>
       <div className={styles.tabs}>
-        <Tabs
-          items={items}
-          value={isReport ? 'report' : isQaReport ? 'qa-report' : 'compare'}
-          onChange={handleTabChange}
-        />
+        <div className={styles.tabList}>
+          <Tabs
+            items={items}
+            value={isReport ? 'report' : isQaReport ? 'qa-report' : 'compare'}
+            onChange={handleTabChange}
+          />
+        </div>
+        {/* 발표 리포트 탭에서만: 오른쪽에 회차 고르기 (피그마 v4 탭 줄) */}
+        {isReport && urlAttemptId !== null && (
+          <AttemptSelect proposalId={proposalId} attemptId={urlAttemptId} />
+        )}
       </div>
       <Outlet />
     </SplitPane>
