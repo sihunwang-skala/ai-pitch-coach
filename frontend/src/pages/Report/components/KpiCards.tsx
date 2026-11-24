@@ -1,7 +1,7 @@
 // pages/Report/components/KpiCards.tsx — 요약 카드 4개 (피그마 v4 ul.kpis)
-// 지금 데이터로 채울 수 있는 건 "발표 시간"뿐. 나머지는 회의(핵심 키워드·필수 항목·지표 범위) 뒤에 채움
+// 지금 데이터로 채우는 것: 발표 시간, 범위 밖 지표. 핵심 키워드·필수 항목은 회의(안건 2·4·6) 뒤에 채움
 import shared from '@/pages/Rehearsal/shared.module.css';
-import type { ReportHeader } from '@/types/api';
+import type { ReportHeader, ReportMetricRange } from '@/types/api';
 import { formatClock, formatDuration } from '@/utils/duration';
 import styles from '../ReportPage.module.css';
 
@@ -41,16 +41,35 @@ function timeKpi(header: ReportHeader): Kpi {
   };
 }
 
-interface KpiCardsProps {
-  header: ReportHeader;
+// 기준 범위를 벗어난 지표 수. 칩에는 기준에서 가장 먼 지표 이름 (예 '정면 시선 외 1개')
+function rangeKpi(range: ReportMetricRange): Kpi {
+  const label = '범위 밖 지표';
+  if (range.measuredCount === 0) {
+    return { label, value: '–', chip: { tone: 'neutral', text: '측정 불가' } };
+  }
+  const count = range.outside.length;
+  if (count === 0) {
+    return { label, value: '0개', chip: { tone: 'good', text: '모두 기준 안' } };
+  }
+  const worst = range.outside[0].label ?? '지표';
+  return {
+    label,
+    value: `${count}개`,
+    chip: { tone: 'warn', text: count === 1 ? worst : `${worst} 외 ${count - 1}개` },
+  };
 }
 
-export function KpiCards({ header }: KpiCardsProps) {
+interface KpiCardsProps {
+  header: ReportHeader;
+  metricRange: ReportMetricRange;
+}
+
+export function KpiCards({ header, metricRange }: KpiCardsProps) {
   const kpis: Kpi[] = [
     { label: '핵심 키워드', value: '–', chip: NOT_READY },
     { label: '필수 항목 전달', value: '–', chip: NOT_READY },
     timeKpi(header),
-    { label: '범위 밖 지표', value: '–', chip: NOT_READY },
+    rangeKpi(metricRange),
   ];
 
   return (

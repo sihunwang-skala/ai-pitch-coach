@@ -1,5 +1,5 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v4 '수정안 · 리포트 — 탭 1 발표 리포트')
-// 1단계: 먼저 고칠 것 · 영상 다시 보기 + 문제 구간 · 요약 카드(발표 시간)
+// 1단계: 먼저 고칠 것 · 영상 다시 보기 + 문제 구간 · 요약 카드(발표 시간, 범위 밖 지표)
 // 핵심 키워드·필수 항목·전달 지표 범위·슬라이드별 시간·AI 코치는 회의(안건 2·3·4·6) 뒤에 채움
 import { useRef } from 'react';
 import { useParams } from 'react-router';
@@ -57,7 +57,7 @@ export function ReportPage() {
           problems={pickProblems(report.alerts)}
           onSeek={seek}
         />
-        <KpiCards header={header} />
+        <KpiCards header={header} metricRange={report.metricRange} />
       </div>
     </PaneBody>
   );
