@@ -152,4 +152,8 @@
   --size-wave: 44px; /* 소리 막대 높이 */
   --color-followup-bg: #e8f0fd; /* 꼬리질문 칩 배경 (파랑) */
   --color-followup: #2563c9; /* 꼬리질문 칩 글자 */
+
+  /* 발표 리포트 · 전달 지표 표 */
+  --size-metric-value-col: 110px; /* '값' 칸 */
+  --size-metric-state-col: 96px; /* '상태' 칸 */
 }
