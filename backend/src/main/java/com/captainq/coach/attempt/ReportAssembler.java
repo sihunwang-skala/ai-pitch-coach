@@ -6,6 +6,8 @@ import com.captainq.coach.attempt.dto.ReportView.Card;
 import com.captainq.coach.attempt.dto.ReportView.Focus;
 import com.captainq.coach.attempt.dto.ReportView.Header;
 import com.captainq.coach.attempt.dto.ReportView.Item;
+import com.captainq.coach.attempt.dto.ReportView.MetricRange;
+import com.captainq.coach.attempt.dto.ReportView.RangeMetric;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 발표 리포트 계산 규칙 — 저장해 둔 엔진 report.json(Attempt.reportJson)에서 화면에 필요한 것만 골라 ReportView로 바꾼다.
@@ -34,12 +37,15 @@ public class ReportAssembler {
     private static final List<String> ITEM_ORDER =
             List.of("speech_rate", "delivery", "confidence", "tone_manner", "structure");
 
+    // 지표 점수가 이 값이면 기준 안 (엔진 scoring.part_score: 만점 기준을 채우면 5점). 미만이면 기준 밖
+    private static final double IN_RANGE_SCORE = 5.0;
+
     private final JsonMapper jsonMapper;
 
     public ReportView assemble(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId) {
         JsonNode report = parseReport(attempt);
         return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
-                cards(report), items(report), alerts(report));
+                cards(report), items(report), metricRange(report), alerts(report));
     }
 
     /**
@@ -168,6 +174,49 @@ public class ReportAssembler {
         }
         return new Focus(text(focus.path("metric")), text(focus.path("label")), text(focus.path("value_text")),
                 text(focus.path("target")), number(focus.path("score")));
+    }
+
+    // 지표 기준 범위 (요약 카드 "범위 밖 지표"). report.json의 items.{항목}.parts[] = {metric, label, value_text, target, score}
+    // 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖. 엔진이 "가장 고칠 지표"(focus)를 고르는 규칙(scoring.pick_focus)과 같음
+    private MetricRange metricRange(JsonNode report) {
+        // 세는 항목: 총점에 들어가고(in_total이 false가 아님) 항목 점수가 있는 것 → "구성·메시지"(시험 중)와 측정 불가 항목은 뺌
+        // 잰 지표 = parts 중 score가 숫자인 것, 그중 IN_RANGE_SCORE 미만이 기준 밖. 기준 밖은 점수가 낮은 것(기준에서 먼 것)부터
+        int measuredCount = 0;
+        List<RangeMetric> outside = new ArrayList<>();
+        List<RangeMetric> metrics = new ArrayList<>();
+
+        for (Map.Entry<String, JsonNode> entry : report.path("items").properties()) {
+            String key = entry.getKey();
+            JsonNode item = entry.getValue();
+            // 총점 제외 항목: in_total 칸이 있고, 그 값이 false (칸이 없으면 총점에 들어가는 항목)
+            if (item.path("in_total").isBoolean() &&
+                    !item.path("in_total").asBoolean()) {
+                continue;
+            }
+            // 측정 불가 항목: 항목 점수가 없음
+            if (!item.path("score").isNumber()) continue;
+
+            for (JsonNode part : item.path("parts")) {
+                JsonNode score = part.path("score");
+                if (score.isNumber()) {
+                    measuredCount++;
+                    RangeMetric metric = rangeMetric(key, part);
+                    metrics.add(metric);
+                    if (!metric.inRange()) outside.add(metric);
+                }
+            }
+        }
+        metrics.sort(Comparator.comparingInt(metric -> orderOf(metric.item())));
+        outside.sort(Comparator.comparing(RangeMetric::score));
+        return new MetricRange(measuredCount, outside, metrics);
+    }
+
+    // parts[] 하나(잰 지표) → 지표 한 줄. 점수가 IN_RANGE_SCORE 이상이면 기준 안
+    private RangeMetric rangeMetric(String itemKey, JsonNode part) {
+        Double score = number(part.path("score"));
+        return new RangeMetric(text(part.path("metric")), itemKey, text(part.path("label")),
+                text(part.path("value_text")), text(part.path("target")), score,
+                score != null && score >= IN_RANGE_SCORE);
     }
 
     // 구간별 피드백. report.json의 findings[] → 시작 시각 순

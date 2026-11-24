@@ -166,6 +166,77 @@ class ReportAssemblerTest {
         assertThat(assembler.totalItems(uploading)).isEmpty();
     }
 
+    // ── 범위 밖 지표 (요약 카드). 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖 ──
+
+    private static final String RANGE_REPORT = """
+            {
+              "schemaVersion": "1.3",
+              "items": {
+                "confidence": {"label": "시선·안정감", "score": 4.0, "parts": [
+                  {"metric": "gaze_front_ratio", "label": "정면 시선", "value_text": "68%", "target": "80% 이상이면 만점", "score": 3.5},
+                  {"metric": "hesitation_per_min", "label": "문장 중간 긴 멈춤", "value_text": "0.0회/분", "target": "한 번도 없으면 만점", "score": 5.0},
+                  {"metric": "posture_sway", "label": "몸 흔들림", "value_text": "측정 불가", "target": "어깨너비의 약 6% 이하면 만점", "score": null}
+                ]},
+                "speech_rate": {"label": "발화 속도", "score": 4.2, "parts": [
+                  {"metric": "spm", "label": "평균 발화 속도", "value_text": "313음절/분", "target": "기준 260음절/분~350음절/분", "score": 5.0},
+                  {"metric": "fast_ratio", "label": "빠른 구간 비율", "value_text": "30%", "target": "10% 이하면 만점", "score": 3.0}
+                ]},
+                "structure": {"label": "구성·메시지", "score": 2.0, "in_total": false, "parts": [
+                  {"metric": "structure_rate", "label": "구성 체크 통과", "value_text": "40%", "target": "모두 통과하면 만점", "score": 2.0}
+                ]},
+                "delivery": {"label": "전달력", "score": null, "parts": [
+                  {"metric": "filler_per_min", "label": "군말", "value_text": "3.0회/분", "target": "0.5회/분 이하면 만점", "score": 2.5}
+                ]}
+              }
+            }
+            """;
+
+    @Test
+    void 범위_점수가_5점_미만인_지표만_기준_밖이고_낮은_점수부터() {
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.metricRange().outside())
+                .extracting("metric", "item", "valueText", "score")
+                .containsExactly(
+                        tuple("fast_ratio", "speech_rate", "30%", 3.0),
+                        tuple("gaze_front_ratio", "confidence", "68%", 3.5));
+    }
+
+    @Test
+    void 범위_총점에_안_들어가는_항목과_측정_불가_항목과_못_잰_지표는_세지_않음() {
+        // 셈: spm·fast_ratio(발화 속도) + gaze·hesitation(시선·안정감) = 4개
+        // 안 셈: posture_sway(못 잰 지표), structure_rate(총점 제외 항목), filler_per_min(항목 점수가 null)
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.metricRange().measuredCount()).isEqualTo(4);
+        assertThat(view.metricRange().outside()).extracting("metric")
+                .doesNotContain("structure_rate", "filler_per_min");
+    }
+
+    @Test
+    void 범위_전달_지표_표는_잰_지표_전부를_항목_순서대로_범위_안밖과_함께() {
+        // RANGE_REPORT는 시선·안정감이 발화 속도보다 먼저 적혀 있음 (jsonb를 거치면 순서가 바뀌는 것과 같은 상황)
+        // → 표는 ITEM_ORDER(발화 속도 → … → 시선·안정감)대로, 한 항목 안은 엔진 parts 순서대로. 못 잰 지표(몸 흔들림)는 없음
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.metricRange().metrics())
+                .extracting("metric", "item", "inRange")
+                .containsExactly(
+                        tuple("spm", "speech_rate", true),
+                        tuple("fast_ratio", "speech_rate", false),
+                        tuple("gaze_front_ratio", "confidence", false),
+                        tuple("hesitation_per_min", "confidence", true));
+    }
+
+    @Test
+    void 범위_parts가_없는_옛_리포트는_잰_지표_0개() { // 화면은 "측정 불가"
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+
+        assertThat(view.metricRange().measuredCount()).isZero();
+        assertThat(view.metricRange().outside()).isEmpty();
+        assertThat(view.metricRange().metrics()).isEmpty();
+    }
+
     private Attempt attempt(String reportJson) {
         Proposal proposal = Proposal.builder().title("신사업 제안").build();
         return Attempt.imported(proposal, 3, "engine-1", "0.6", 4.1, 303.5,

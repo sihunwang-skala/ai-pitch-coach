@@ -1,0 +1,245 @@
+/* 질의응답 연습 (피그마 v4 '질의응답 연습') — 가운데 좁은 카드 하나 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: var(--size-qa-narrow);
+  margin: 0 auto;
+}
+
+/* 평가위원 줄 */
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.barLabel {
+  margin-right: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.evaluators {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 위원 한 명 — 앞에 동그라미. 지금 묻는 위원만 진하게 */
+.evaluator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3) var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-softer);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+  transition:
+    background 0.3s ease,
+    color 0.3s ease;
+}
+
+.evaluator::before {
+  content: '';
+  width: var(--space-4-5);
+  height: var(--space-4-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  transition: background 0.3s ease;
+}
+
+.asking {
+  background: var(--color-primary-soft);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.asking::before {
+  background: var(--color-primary);
+}
+
+/* 남은 시간 — 알약 안에 작은 이름 + 굵은 숫자 */
+.timeLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-softer);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.timeLeft strong {
+  font-size: var(--font-title);
+  font-variant-numeric: tabular-nums; /* 숫자가 바뀌어도 너비가 안 흔들리게 */
+  color: var(--color-text);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-7);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--space-7); /* 녹음 중 칩이 나타나도 높이가 안 흔들리게 */
+}
+
+.cardTitle {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 녹음 중 — 다른 칩보다 조금 크게 */
+.recChip {
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3-5);
+  font-size: var(--font-md);
+}
+
+.recChip::before {
+  width: var(--space-2);
+  height: var(--space-2);
+}
+
+/* 가운데 칸: 시간(또는 세는 숫자) + 소리 막대 + 안내 */
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.time {
+  font-size: var(--font-timer-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.wave {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--size-wave);
+}
+
+.wave span {
+  width: var(--space-1);
+  height: 20%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-border);
+}
+
+/* 말하는 동안: 막대가 제각각 커졌다 작아짐 */
+.waveOn span {
+  background: var(--color-primary);
+  animation: wave 0.9s ease-in-out infinite;
+}
+
+.hint {
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
+.buttons,
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* 왼쪽에 아무것도 없을 때 버튼을 오른쪽 끝으로 */
+.right {
+  margin-left: auto;
+}
+
+/* 마이크 상태 — 버튼과 같은 높이의 가운데 */
+.mic {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.micDot {
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-success);
+}
+
+.tip {
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
+.footerText {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.ended {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
+}
+
+@keyframes wave {
+  0%,
+  100% {
+    height: 20%;
+  }
+
+  50% {
+    height: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waveOn span {
+    height: 60%;
+    animation: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .card {
+    padding: var(--space-4-5);
+  }
+
+  .time {
+    font-size: var(--font-timer);
+  }
+}

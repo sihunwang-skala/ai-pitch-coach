@@ -25,6 +25,7 @@
   --color-warning: #d17305;
   --color-danger-bg: #feebeb;
   --color-danger: #cc2b2b;
+  --color-danger-on-dark: #ff8a8a; /* 어두운 바탕(카메라 화면) 위의 빨간 글자 */
   --color-neutral-bg: #f1f4f4;
   --color-neutral: #5f6f74;
 
@@ -145,4 +146,16 @@
   --font-card-title: 17px; /* v4 카드 제목 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
+
+  /* 질의응답 연습 */
+  --size-qa-narrow: 920px; /* 연습 카드 너비 */
+  --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */
+  --size-wave: 44px; /* 소리 막대 높이 */
+  --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
+  --color-followup-bg: #e8f0fd; /* 꼬리질문 칩 배경 (파랑) */
+  --color-followup: #2563c9; /* 꼬리질문 칩 글자 */
+
+  /* 발표 리포트 · 전달 지표 표 */
+  --size-metric-value-col: 110px; /* '값' 칸 */
+  --size-metric-state-col: 96px; /* '상태' 칸 */
 }
