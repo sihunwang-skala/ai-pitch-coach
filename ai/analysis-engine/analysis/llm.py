@@ -408,6 +408,7 @@ SYSTEM = """너는 사내 발표 코치다. 측정값과 규칙 점수는 이미
 3. 예상 질문 3~5개를 쓴다. '질문 재료'가 주어지면 그것을 우선 쓴다: 발표 전략의 위험한 곳(RFP와 다르게 제안한 곳, 근거가 얇은 곳), 이번 발표에서 빠뜨린 메시지, RFP와 다르게 말한 숫자. 평가위원 관점(perspective)과 성향(stance: 우호/중립/공격)을 정하고, 공격적 질문을 1개 이상 넣는다. basis에는 질문의 근거(재료 번호 또는 전사문 구절)를 쓴다. q는 평가위원이 소리 내어 묻는 문장이므로 "재료1", "측정값" 같은 내부 표현을 쓰지 말고, 발표에서 말하지 않은 것을 말했다고 하지 마라. direction은 답변 방향이다.
 4. '이전 회차 전문가 의견'(시점 메모)이 주어지면 번호(n)마다 이번 발표의 같은 내용 부분에서 나아졌는지(나아짐/그대로/확인 불가)와 이유를 쓴다. 근거는 전사문과 측정값이며, AI 점수가 높다는 것은 근거가 아니다. 전사문에서 같은 내용을 찾지 못하면 확인 불가. 없으면 빈 목록.
 comment와 tip은 그 항목의 '집중 지표'(코드가 고른 가장 약한 지표)만 말한다. comment에는 집중 지표의 이름과 값을, tip에는 그 지표를 고치는 행동 하나와, 같은 항목의 구간이 있으면 그 시각(예: 30~40초)을 넣어라. 다른 항목의 지표는 쓰지 않는다(예: 전달력 tip에서 말 속도 이야기 금지).
+종합 평가(summary)는 점수가 있는 항목만 평가한다. '점수 없음(측정 불가)' 항목을 잘했다·만점이라고 쓰지 마라. 언급하려면 측정하지 못했다고만 쓴다.
 규칙: 측정값에 없는 숫자를 지어내지 마라. 숫자를 쓰면 주어진 값을 그대로 쓴다. 한국어 존댓말로 짧게 쓴다."""
 
 
@@ -517,6 +518,47 @@ def _other_item_metric(text, iid, items):
     return hit
 
 
+# 칭찬·점수 표현: 점수 없는 항목과 한 문장에 함께 나오면 "측정 안 한 항목을 평가했다"고 본다 (구현기록 94)
+PRAISE = re.compile(r"만점|5(\.0)?\s*점|훌륭|완벽|우수|뛰어|좋|잘\s*(하|했|되|됐|유지)|안정적|자연스럽")
+
+
+def _unscored_keys(it):
+    """점수 없는 항목을 가리키는 말: 항목 이름 전체와 '·'로 나눈 조각(2글자 이상). 예: '시선·안정감' → 시선안정감·시선·안정감"""
+    label = it.get("label", "")
+    keys = {norm(label)} | {norm(x) for x in label.split("·")}
+    return {k for k in keys if len(k) >= 2}
+
+
+def _guard_unscored_summary(summary, items, checks):
+    """종합 평가에서 점수 없는 항목을 칭찬·만점으로 쓴 문장을 지우고, 그 항목은 측정하지 못했다는 문장을 코드가 붙인다.
+
+    왜(구현기록 94): 프롬프트에서 근거 줄을 뺐어도 AI가 다시 쓸 수 있다. 측정하지 않은 것을 잘했다고 하면 사용자가 그대로 믿는다.
+    판단: 문장(. ! ? 로 나눔)에 점수 없는 항목 이름(_unscored_keys)과 PRAISE가 함께 있고, '측정'이라는 말이 없으면 지운다.
+    한계: 지운 문장에 점수 있는 항목 이야기가 섞여 있으면 그것도 같이 빠진다. 지운 문장은 number_check에 남겨 확인할 수 있게 한다.
+    출력: 고친 종합 평가 글. checks(목록)에 지운 문장을 더한다.
+    """
+    unscored = [it for it in items.values() if it.get("rule_score") is None]
+    if not summary or not unscored:
+        return summary
+    sents = [x for x in re.split(r"(?<=[.!?。])\s+", summary.strip()) if x]
+    kept, dropped = [], []
+    for x in sents:
+        nx = norm(x)
+        names = any(k in nx for it in unscored for k in _unscored_keys(it))
+        if names and PRAISE.search(x) and "측정" not in x:
+            dropped.append(x)
+        else:
+            kept.append(x)
+    if not dropped:
+        return summary
+    for x in dropped:
+        checks.append(f"종합 평가: 점수 없는 항목을 평가한 문장을 지움 — {x[:80]}")
+    names = ", ".join(it["label"] for it in unscored)
+    josa = "은" if (ord(names[-1]) - 0xAC00) % 28 else "는"  # 마지막 글자 받침 여부(한글 음절이 아니면 '는'으로 읽힘)
+    kept.append(f"{names}{josa} 이번에 측정하지 못해 점수에 넣지 않았어요.")
+    return " ".join(kept)
+
+
 def coach(items, findings, sentences, title, extra=None, warn=None):
     """코칭: 항목별 설명(comment)·다음 리허설에 할 일(tip)·종합 평가·예상 질문을 쓰고, 항목 점수를 ±1까지 조정한다.
 
@@ -541,6 +583,12 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
     # ── 1) 프롬프트 머리: 항목별 규칙 점수와 근거 지표, 규칙이 찾은 구간, 질문 재료·전문가 의견
     lines = []
     for iid, it in items.items():
+        if it["rule_score"] is None:
+            # 점수가 없는 항목(구현기록 94): 예전엔 "규칙 점수 None/5"와 함께 잰 지표 한두 개의 "→ 5.0점" 근거를 넣었다.
+            # AI가 이를 '만점'으로 읽어 총평에 "시선·안정감, 톤앤매너는 모두 만점"이라고 썼다(11/24 영상 9 A 조건,
+            # 동작 감지 없음). 이제 점수 없음만 알리고 근거 줄은 넣지 않는다.
+            lines.append(f"[{iid}] {it['label']} 점수 없음(측정 불가: {', '.join(it['missing']) or '재료 없음'}) — 평가하지 마라")
+            continue
         lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']}/5")
         lines += [f"  - {e}" for e in it["evidence"]]
         # 집중 지표: 코드가 점수를 낼 때 고른 것(scoring.pick_focus). AI는 이 지표로 문장만 쓴다 (팀 요청 4절 9번, 구현기록 35·86)
@@ -621,7 +669,8 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         n = f.get("n")
         if isinstance(n, int) and 1 <= n <= len(extra.get("expert", [])):
             follow.append({"note": extra["expert"][n - 1], "status": f.get("status", "확인 불가"), "reason": f.get("reason", "")})
-    return {"summary": out.get("summary", ""), "questions": qs, "number_check": checks,
+    summary = _guard_unscored_summary(out.get("summary", ""), items, checks)
+    return {"summary": summary, "questions": qs, "number_check": checks,
             "expert_followup": follow, "model": LLM_MODEL}
 
 
