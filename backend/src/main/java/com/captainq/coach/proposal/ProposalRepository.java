@@ -1,14 +1,22 @@
 package com.captainq.coach.proposal;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface ProposalRepository extends JpaRepository<Proposal, Long> {
     List<Proposal> findAllByOrderByUpdatedAtDesc(); //수정 최신순 전체 제안 조회
+
+    // 줄을 잠그고 읽음 (select ... for update) — 질의응답 질문 목록을 통째로 바꾸는 요청이 동시에 와도 한쪽씩 차례로 (QaQuestionService)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Proposal p where p.id = :id")
+    Optional<Proposal> findByIdForUpdate(@Param("id") Long id);
 
     // ── 엔진 발표 건 번호 저장 (EngineProjectLinker) ──
     // 엔티티를 읽고 고치는 대신 "조건에 맞을 때만 바꾸는" 쿼리 한 줄: 분석 시작이 동시에 두 번 와도 번호가 하나만 남게.
