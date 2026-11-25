@@ -10,6 +10,7 @@ import {
 import { ApiError } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
+import { queryClient } from '@/lib/queryClient';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
 
 export interface SubmitRehearsalInput {
@@ -91,7 +92,22 @@ export function isAttemptGone(error: unknown): boolean {
 export function attemptStatusOptions(proposalId: number, attemptId: number) {
   return queryOptions({
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
-    queryFn: () => getAttemptStatus(proposalId, attemptId),
+    queryFn: async () => {
+      const status = await getAttemptStatus(proposalId, attemptId);
+      // 분석이 끝났거나 실패했으면 회차 목록·회차 비교도 다시 받음 → 리포트의 회차 고르기에서 바로 고를 수 있게 (#82 리뷰)
+      // 끝난 상태는 다시 묻지 않으므로(아래 staleTime·refetchInterval) 보통 회차마다 한 번. 캐시가 지워진 뒤 다시 물으면 한 번 더
+      if (status.status === 'DONE' || status.status === 'FAILED') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+      }
+      return status;
+    },
+    // 끝났거나 실패한 상태는 다시 바뀌지 않음 → 계속 최신으로 봄. 헤더 알림에 끝난 회차가 남은 채 헤더가 다시 그려져도
+    // 상태를 또 묻지 않고, 그래서 회차 목록·비교도 또 받지 않음 (#85 리뷰). 분석 중이면 0 = 기본값
+    staleTime: (query) => {
+      const status = query.state.data?.status;
+      return status === 'DONE' || status === 'FAILED' ? Infinity : 0;
+    },
     refetchInterval: (query) => {
       // 회차가 없어졌으면(404, 예: 그 사이 제안을 지움) 멈춤. 잠깐 끊긴 것(배포 중 5xx·네트워크)은 계속 물음
       // — 분석 중 창도 이 설정을 써서, 오류마다 멈추면 잠깐 끊긴 뒤 분석이 끝나도 리포트로 안 넘어감
