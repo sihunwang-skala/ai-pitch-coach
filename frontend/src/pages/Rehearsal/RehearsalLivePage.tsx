@@ -8,8 +8,7 @@ import { createEmptyTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
-import { useSubmitRehearsalMutation } from '@/queries/attempts';
-import { useCompareQuery } from '@/queries/compare';
+import { useSubmitRehearsalMutation, useAttemptsQuery } from '@/queries/attempts';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -46,7 +45,7 @@ function Live({ proposalId }: { proposalId: number }) {
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
   const submit = useSubmitRehearsalMutation(proposalId);
-  const { data: compare } = useCompareQuery(proposalId);
+  const { data: attempts } = useAttemptsQuery(proposalId);
   const { data: proposal } = useProposalQuery(proposalId);
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
@@ -107,7 +106,7 @@ function Live({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           mode="live"
           attemptLabel="회차"
-          attemptNo={compare === undefined ? null : getNextAttemptNo(compare.attempts)}
+          attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
         <div className={styles.row}>

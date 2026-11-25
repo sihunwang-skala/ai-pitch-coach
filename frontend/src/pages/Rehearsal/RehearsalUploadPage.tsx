@@ -1,17 +1,17 @@
 // pages/Rehearsal/RehearsalUploadPage.tsx — 발표 리허설 · 영상 올리기 (찍어 둔 영상을 올려 분석, 피그마 v4 '영상 올리기')
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { MAX_VIDEO_BYTES } from '@/api/videos';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
-import { watchAnalysis } from '@/lib/analysisWatch';
+import { stopWatching, watchAnalysis } from '@/lib/analysisWatch';
 import { createEmptyTimeline, readVideoDurationSec } from '@/lib/media';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
-import { useSubmitRehearsalMutation } from '@/queries/attempts';
-import { useCompareQuery } from '@/queries/compare';
-import { formatMonthDay, formatTime } from '@/utils/date';
+import { useAttemptsQuery, useSubmitRehearsalMutation } from '@/queries/attempts';
+import type { AttemptSummary, VideoSource } from '@/types/api';
 import { parseId } from '@/utils/params';
+import { describeAttempt, findAnalyzing, sortNewestFirst, STATUS_CHIP } from './attemptHistory';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
@@ -51,15 +51,36 @@ function Upload({ proposalId }: { proposalId: number }) {
   const [isDragging, setIsDragging] = useState(false); // 파일을 칸 위로 끌고 온 동안 true
   const [fileError, setFileError] = useState<string | null>(null);
   const submit = useSubmitRehearsalMutation(proposalId);
-  const { data: compare } = useCompareQuery(proposalId);
+  const { data: attempts } = useAttemptsQuery(proposalId); // 회차 목록 (받기 전에는 undefined)
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
-  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
-  const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
-    null,
-  );
+  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간, source는 창을 닫은 뒤 종 알림에 넘길 올린 방식)
+  const [analyzing, setAnalyzing] = useState<{
+    attemptId: number;
+    videoSec: number | null;
+    source: VideoSource;
+  } | null>(null);
 
-  const attempts = compare?.attempts ?? [];
-  const history = [...attempts].sort((a, b) => b.attemptNo - a.attemptNo); // 최근 회차가 위로
+  const history = sortNewestFirst(attempts ?? []); // 최근 회차가 위로
+
+  // 다시 들어왔을 때(새로고침 등) 아직 분석 중인 회차가 있으면 이어서 지켜봄 → 끝나면 헤더의 알림(종)에 뜸
+  // 지금 분석 중 창으로 보고 있는 회차는 뺌 — 창과 종 알림에 같은 회차가 두 번 나오지 않게 (창을 닫으면 그때 지켜봄)
+  const openAttemptId = analyzing?.attemptId ?? null;
+  useEffect(() => {
+    if (attempts === undefined) return;
+    findAnalyzing(attempts)
+      .filter((item) => item.attemptId !== openAttemptId)
+      .forEach((item) => watchAnalysis(proposalId, item.attemptId, item.videoSource));
+  }, [attempts, proposalId, openAttemptId]);
+
+  // 목록에서 '분석 보기'를 눌렀을 때: 그 회차의 분석 중 창을 다시 띄움
+  function handleShowAnalysis(attempt: AttemptSummary) {
+    stopWatching(attempt.attemptId); // 창으로 보는 동안에는 종 알림에서 뺌 (닫으면 다시 지켜봄)
+    setAnalyzing({
+      attemptId: attempt.attemptId,
+      videoSec: attempt.durationSec,
+      source: attempt.videoSource,
+    });
+  }
 
   async function handleFile(file: File) {
     const problem = validateVideo(file);
@@ -77,7 +98,10 @@ function Upload({ proposalId }: { proposalId: number }) {
         timeline: createEmptyTimeline(),
         onUploadProgress: setUploadRatio,
       },
-      { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
+      {
+        onSuccess: (attempt) =>
+          setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' }),
+      },
     );
   }
 
@@ -107,7 +131,7 @@ function Upload({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           mode="upload"
           attemptLabel="다음 회차"
-          attemptNo={compare === undefined ? null : getNextAttemptNo(attempts)}
+          attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
         <form
@@ -198,18 +222,30 @@ function Upload({ proposalId }: { proposalId: number }) {
               {history.map((attempt) => (
                 <li key={attempt.attemptId} className={styles.item}>
                   <strong className={styles.no}>{attempt.attemptNo}회차</strong>
-                  {/* TODO: 발표 길이·올린 방식(영상 올림/실시간)·키워드 수는 응답에 없어서 뺌 (승민 님과 확인) */}
-                  <span className={styles.when}>
-                    {formatMonthDay(attempt.date)} {formatTime(attempt.date)} · 점수 {attempt.score}
+                  {/* 키워드 수는 회차 목록 응답에 없어서 뺌. 점수는 11/23 회의에서 빼기로 함 */}
+                  <span className={styles.when}>{describeAttempt(attempt)}</span>
+                  <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
+                    {STATUS_CHIP[attempt.status].text}
                   </span>
-                  <span className={`${shared.chip} ${shared.good}`}>분석 완료</span>
-                  <button
-                    type="button"
-                    className={`${shared.outline} ${shared.small}`}
-                    onClick={() => navigate(paths.report(proposalId, attempt.attemptId))}
-                  >
-                    리포트 보기
-                  </button>
+                  {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 */}
+                  {attempt.status === 'DONE' && (
+                    <button
+                      type="button"
+                      className={`${shared.outline} ${shared.small}`}
+                      onClick={() => navigate(paths.report(proposalId, attempt.attemptId))}
+                    >
+                      리포트 보기
+                    </button>
+                  )}
+                  {attempt.status === 'ANALYZING' && (
+                    <button
+                      type="button"
+                      className={`${shared.outline} ${shared.small}`}
+                      onClick={() => handleShowAnalysis(attempt)}
+                    >
+                      분석 보기
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -224,7 +260,7 @@ function Upload({ proposalId }: { proposalId: number }) {
           videoSec={analyzing.videoSec}
           onClose={(stillAnalyzing) => {
             // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
-            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, 'UPLOAD');
+            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, analyzing.source);
             setAnalyzing(null);
           }}
         />
