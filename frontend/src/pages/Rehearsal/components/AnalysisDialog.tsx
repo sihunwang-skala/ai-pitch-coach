@@ -5,8 +5,8 @@ import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
-import type { AttemptFailReason } from '@/types/api';
 import { toKnownStage } from '../analysisStage';
+import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
 import { AnalysisSteps } from './AnalysisSteps';
 import shared from '../shared.module.css';
@@ -20,18 +20,6 @@ const TIPS = [
 ];
 
 const TIP_INTERVAL_MS = 4000; // 팁 하나를 보여 주는 시간
-
-const DEFAULT_FAIL_TEXT = '영상을 분석하지 못했어요. 다시 올려 주세요.';
-
-// 실패 이유 → 화면에 보여 줄 문구 (types/api.ts의 AttemptFailReason 설명 참고)
-function describeFail(reason: AttemptFailReason | null): string {
-  if (reason === 'UPLOAD_INCOMPLETE') return '영상이 끝까지 올라가지 않았어요. 다시 올려 주세요.';
-  if (reason === 'VIDEO_URL_EXPIRED')
-    return '분석을 기다리는 시간이 길어져서 멈췄어요. 영상을 다시 올려 주세요.';
-  if (reason === 'ANALYSIS_FAILED')
-    return '영상을 분석하는 중에 문제가 생겼어요. 다시 올리거나 실시간으로 발표해 주세요.';
-  return DEFAULT_FAIL_TEXT;
-}
 
 interface AnalysisDialogProps {
   proposalId: number;

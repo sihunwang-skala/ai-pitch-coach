@@ -4,9 +4,10 @@ import type { CompareView } from '@/types/api';
 // 회차가 3개인 경우 (피그마 예시 값. 발표 점수만 5점 만점으로 바꿈)
 export const MOCK_COMPARE: CompareView = {
   attempts: [
-    { attemptId: 11, attemptNo: 1, date: '2026-11-03T10:20:00', score: 3.3 },
-    { attemptId: 12, attemptNo: 2, date: '2026-11-06T15:05:00', score: 3.6 },
-    { attemptId: 13, attemptNo: 3, date: '2026-11-09T11:45:00', score: 3.9 },
+    // 회차 id는 회차 목록 예시(mocks/attempts.ts의 1~3회차)와 같게 둠 — 막대를 누르면 같은 회차의 리포트로 감
+    { attemptId: 1, attemptNo: 1, date: '2026-11-12T14:07:00', score: 3.3 },
+    { attemptId: 2, attemptNo: 2, date: '2026-11-15T10:30:00', score: 3.6 },
+    { attemptId: 3, attemptNo: 3, date: '2026-11-18T19:12:00', score: 3.9 },
   ],
   metrics: [
     {

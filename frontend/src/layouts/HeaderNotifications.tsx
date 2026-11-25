@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 import { Menu } from '@/components';
 import {
   getWatchedAnalyses,
+  dismissWatching,
   stopWatching,
   subscribeWatchedAnalyses,
   type WatchedAnalysis,
@@ -149,7 +150,7 @@ export function HeaderNotifications() {
               type="button"
               className={styles.remove}
               aria-label="알림 지우기"
-              onClick={() => stopWatching(row.attemptId)}
+              onClick={() => dismissWatching(row.attemptId)}
             >
               ×
             </button>

@@ -4,14 +4,20 @@ import { useNavigate, useParams } from 'react-router';
 import { MAX_VIDEO_BYTES } from '@/api/videos';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
-import { stopWatching, watchAnalysis } from '@/lib/analysisWatch';
+import { resumeWatching, stopWatching, watchAnalysis } from '@/lib/analysisWatch';
 import { createEmptyTimeline, readVideoDurationSec } from '@/lib/media';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useAttemptsQuery, useSubmitRehearsalMutation } from '@/queries/attempts';
 import type { AttemptSummary, VideoSource } from '@/types/api';
 import { parseId } from '@/utils/params';
-import { describeAttempt, findAnalyzing, sortNewestFirst, STATUS_CHIP } from './attemptHistory';
+import {
+  describeAttempt,
+  describeFail,
+  findAnalyzing,
+  sortNewestFirst,
+  STATUS_CHIP,
+} from './attemptHistory';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
@@ -64,12 +70,13 @@ function Upload({ proposalId }: { proposalId: number }) {
 
   // 다시 들어왔을 때(새로고침 등) 아직 분석 중인 회차가 있으면 이어서 지켜봄 → 끝나면 헤더의 알림(종)에 뜸
   // 지금 분석 중 창으로 보고 있는 회차는 뺌 — 창과 종 알림에 같은 회차가 두 번 나오지 않게 (창을 닫으면 그때 지켜봄)
+  // 회차 목록을 다시 받을 때마다 돌지만, 사용자가 알림에서 ×로 지운 회차는 resumeWatching이 다시 올리지 않음
   const openAttemptId = analyzing?.attemptId ?? null;
   useEffect(() => {
     if (attempts === undefined) return;
     findAnalyzing(attempts)
       .filter((item) => item.attemptId !== openAttemptId)
-      .forEach((item) => watchAnalysis(proposalId, item.attemptId, item.videoSource));
+      .forEach((item) => resumeWatching(proposalId, item.attemptId, item.videoSource));
   }, [attempts, proposalId, openAttemptId]);
 
   // 목록에서 '분석 보기'를 눌렀을 때: 그 회차의 분석 중 창을 다시 띄움
@@ -77,6 +84,8 @@ function Upload({ proposalId }: { proposalId: number }) {
     stopWatching(attempt.attemptId); // 창으로 보는 동안에는 종 알림에서 뺌 (닫으면 다시 지켜봄)
     setAnalyzing({
       attemptId: attempt.attemptId,
+      // 회차 목록의 durationSec은 분석이 끝나야 채워져서 분석 중인 회차는 늘 null
+      // → 진행 막대가 영상 길이 대신 기본 길이로 어림함 (올린 직후의 창만 실제 길이를 앎)
       videoSec: attempt.durationSec,
       source: attempt.videoSource,
     });
@@ -223,11 +232,17 @@ function Upload({ proposalId }: { proposalId: number }) {
                 <li key={attempt.attemptId} className={styles.item}>
                   <strong className={styles.no}>{attempt.attemptNo}회차</strong>
                   {/* 키워드 수는 회차 목록 응답에 없어서 뺌. 점수는 11/23 회의에서 빼기로 함 */}
-                  <span className={styles.when}>{describeAttempt(attempt)}</span>
+                  <span className={styles.when}>
+                    {describeAttempt(attempt)}
+                    {/* 실패한 회차는 왜 실패했는지 한 줄 더 (다시 하려면 위 칸에 영상을 다시 올림) */}
+                    {attempt.status === 'FAILED' && (
+                      <span className={styles.fail}>{describeFail(attempt.failReason)}</span>
+                    )}
+                  </span>
                   <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
                     {STATUS_CHIP[attempt.status].text}
                   </span>
-                  {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 */}
+                  {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 (실패 이유는 위 설명 글에) */}
                   {attempt.status === 'DONE' && (
                     <button
                       type="button"
