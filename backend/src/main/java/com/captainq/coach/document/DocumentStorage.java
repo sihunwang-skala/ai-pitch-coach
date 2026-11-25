@@ -45,6 +45,31 @@ public class DocumentStorage {
         }
     }
 
+    /**
+     * 저장해 둔 파일을 통째로 읽는다 (문서는 50MB까지라 메모리에 올려도 됨).
+     * 없는 파일이거나 키가 저장 폴더 밖을 가리키면 DOCUMENT_NOT_FOUND, 읽다가 실패하면 DOCUMENT_READ_FAILED
+     */
+    public byte[] read(String storageKey) {
+        // TODO(승민): 명세 = DocumentStorageTest의 "읽기" 테스트 3개
+        //  1) 키를 저장 폴더 기준 경로로 바꾸고 정리: baseDir.resolve(storageKey).normalize()  (delete와 같음)
+        //  2) 그 경로가 저장 폴더 밖이면(startsWith(baseDir)가 아니면) 읽지 않고 DOCUMENT_NOT_FOUND
+        //     왜: 키에 "../"가 섞이면 서버의 다른 파일(설정·비밀값)을 읽어 엔진으로 내보낼 수 있음. 키는 DB에서 오지만 한 번 더 막음
+        //     로그에는 키를 찍지 않음 (delete의 log.warn 문구 참고)
+        //  3) 파일이 없으면(Files.exists가 false) DOCUMENT_NOT_FOUND
+        //  4) Files.readAllBytes로 읽어 돌려주기. IOException이 나면 log.error 남기고 DOCUMENT_READ_FAILED
+        //     힌트: save의 try-catch와 같은 모양
+        Path path = baseDir.resolve(storageKey).normalize();
+        if(!path.startsWith(baseDir) || !Files.exists(path)) {
+            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
+        }
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException e) {
+            log.error("문서 파일을 읽지 못함", e);
+            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
+        }
+    }
+
     // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
     public void delete(String storageKey) {
         Path target = baseDir.resolve(storageKey).normalize();

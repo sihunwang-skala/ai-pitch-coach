@@ -121,4 +121,27 @@ class DocumentServiceTest {
     private MockMultipartFile file(String name) {
         return new MockMultipartFile("file", name, "application/octet-stream", "내용".getBytes());
     }
+
+    @Test
+    void 최신_파일_올린_적_있으면_파일_이름_버전_내용을_돌려줌() {
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v1.pptx");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+        when(documentStorage.read("proposals/7/SLIDES/v1.pptx")).thenReturn(new byte[]{1, 2});
+
+        Optional<DocumentFile> file = service.findLatestFile(7L, DocumentType.SLIDES);
+
+        assertThat(file).hasValueSatisfying(found -> {
+            assertThat(found.fileName()).isEqualTo("발표자료.pptx");
+            assertThat(found.version()).isEqualTo(1);
+            assertThat(found.content()).isEqualTo(new byte[]{1, 2});
+        });
+    }
+
+    @Test
+    void 최신_파일_올린_적_없으면_빈_값이고_파일을_읽지_않음() {
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.empty());
+
+        assertThat(service.findLatestFile(7L, DocumentType.SLIDES)).isEmpty();
+        verify(documentStorage, never()).read(any());
+    }
 }
