@@ -27,7 +27,7 @@
 | `error` | 성공 `null`, 실패 `{"code": "예외 이름", "message": "이유(500자까지)"}` | |
 | `attemptId` | 백엔드 연습 ID 또는 `null` | `POST /api/analyze`에 form 칸 `attempt_id`로 넘기면 그대로 돌려준다 |
 | `habits` (1.2) | `{openers, endings, phrases, repeats, script_used, method, rules}` | 말버릇(대본에 없는데 반복된 말). **점수에 안 씀.** `openers[]` 문장 시작 말(`word, count, script_count, share, times`), `endings` 말끝 `{yo, nida, other, hedge: {count, script_count, flag, times}}`("~것 같습니다"), `phrases[]` 자주 쓴 말(`text`는 형태소를 띄어 쓴 것 — 화면엔 띄어쓰기를 빼고, `count, script_count, per_min, times`), `repeats[]` 같은 말 두 번(`word, t`). `times`는 초(최대 5개). `method` `"morph"`(형태소) / `"words"`(형태소 분석 실패 때 낱말). 구현기록 74 |
-| `impressions` (1.2) | `{windows, summary, rules, win}` | 30초 구간마다 행동으로 본 인상. **속마음 추정 아님, 점수에 안 씀.** `windows[]` = `{start, end, impressions: [{key, label, kind(caution/good), weak(근거 약함), cues: [{name, value, text}], basis(근거 연구)}]}`, `summary[]` = `{key, label, kind, count, share}`. key: unsure(자신 없어 보일 수 있어요)·flat(단조로워 보일 수 있어요)·tense(긴장해 보일 수 있어요, weak)·trust(믿음직해 보여요)·warm(따뜻해 보여요). 구현기록 78 |
+| `impressions` (1.2) | `{windows, summary, rules, win}` | 30초 구간마다 행동으로 본 인상. **속마음 추정 아님, 점수에 안 씀.** `windows[]` = `{start, end, impressions: [{key, label, kind(caution/good), weak(근거 약함), cues: [{name, value, text}], basis(근거 연구)}]}`, `summary[]` = `{key, label, kind, count, share}`. key: unsure(자신 없어 보일 수 있어요)·flat(단조로워 보일 수 있어요)·tense(긴장해 보일 수 있어요, weak)·trust(믿음직해 보여요)·warm(따뜻해 보여요). flat은 상반신이 보인 구간만(동작 감지가 없으면 안 나옴, 구현기록 93). 구현기록 78 |
 
 **실패한 분석** — 실패 리포트는 `report.json`이 아니라 `error.json`에 저장한다(목록·비교·도구가 report.json을 읽다 깨지지 않게).
 API에서는 똑같이 받는다.
@@ -117,7 +117,7 @@ API에서는 똑같이 받는다.
 
 ## 3-1. 군말 사건 (11/8 추가, 형식 버전은 그대로 1.0)
 
-`events.fillers[]` = `{t, end, word, source}`. `source`가 `"words"`면 받아 적은 낱말("음", "어", 대본에 없는 "그러니까"·"자" 등), `"sound"`면 받아 적기가 지운 "음·어"를 소리로 찾은 것(`word`는 `"(음·어 소리)"`). 소리로 찾는 것은 받아 적은 군말이 있는 10초 구간에서만 한다. `metrics.filler_per_min`은 둘을 합친 값 (구현기록 41).
+`events.fillers[]` = `{t, end, word, source}`. `source`가 `"words"`면 받아 적은 낱말("음", "어", 대본에 없는 "그러니까"·"자" 등), `"sound"`면 받아 적기가 지운 "음·어"를 소리로 찾은 것(`word`는 `"(음·어 소리)"`). 소리로 찾는 것은 받아 적은 군말이 있는 10초 구간에서만 한다. `metrics.filler_per_min`은 둘을 합친 값 (구현기록 41). 받아 적은 낱말은 띄어쓰기·문장부호만 떼고 군말 목록과 비교한다. 숫자·%가 붙은 낱말(예: "90 %에"의 '%에')은 군말이 아니다 (구현기록 92).
 
 ## 4. 문구 바꾼 것 (4절 3~9번)
 
