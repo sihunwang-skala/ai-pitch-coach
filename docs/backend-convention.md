@@ -32,6 +32,7 @@ com.captainq.coach
 ├─ attempt/                회차 + 가져오기 + 발표 리포트(ReportView)
 ├─ document/               개요: 문서 업로드 (RFP·제안서·발표 자료)
 ├─ compare/                회차 비교(CompareView)
+├─ qa/                     질의응답 연습 (내가 추가한 질문)
 └─ rubric/                 평가 기준 근거(RubricView)
 ```
 
