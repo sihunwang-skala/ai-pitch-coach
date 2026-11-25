@@ -15,7 +15,7 @@ import java.util.List;
 public record QaQuestionsUpdateRequest(
         @NotNull(message = "질문 목록이 없어요")
         @Size(max = 20, message = "질문은 20개까지 추가할 수 있어요")
-        List<@Valid Item> questions
+        List<@NotNull(message = "빈 질문이 섞여 있어요") @Valid Item> questions
 ) {
     public record Item(
             @NotBlank(message = "질문을 입력해 주세요")
