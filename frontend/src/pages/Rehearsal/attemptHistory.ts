@@ -1,6 +1,6 @@
 // pages/Rehearsal/attemptHistory.ts — '지난 리허설' 목록에 쓰는 계산 (회차 목록 API의 값을 화면 글자로)
 // 회차 목록: GET /api/proposals/{proposalId}/attempts (queries/attempts.ts의 useAttemptsQuery)
-import type { AttemptStatus, AttemptSummary, VideoSource } from '@/types/api';
+import type { AttemptFailReason, AttemptStatus, AttemptSummary, VideoSource } from '@/types/api';
 import { formatMonthDay, formatTime } from '@/utils/date';
 import { formatDuration } from '@/utils/duration';
 
@@ -40,4 +40,16 @@ export function describeAttempt(attempt: AttemptSummary): string {
 // 아직 분석 중인 회차만 고름 (다시 들어왔을 때 이어서 지켜볼 회차)
 export function findAnalyzing(attempts: AttemptSummary[]): AttemptSummary[] {
   return attempts.filter((item) => item.status === 'ANALYZING');
+}
+
+const DEFAULT_FAIL_TEXT = '영상을 분석하지 못했어요. 다시 올려 주세요.';
+
+// 실패 이유 → 화면에 보여 줄 문구 (분석 중 창과 '지난 리허설' 목록이 같이 씀) (types/api.ts의 AttemptFailReason 설명 참고)
+export function describeFail(reason: AttemptFailReason | null): string {
+  if (reason === 'UPLOAD_INCOMPLETE') return '영상이 끝까지 올라가지 않았어요. 다시 올려 주세요.';
+  if (reason === 'VIDEO_URL_EXPIRED')
+    return '분석을 기다리는 시간이 길어져서 멈췄어요. 영상을 다시 올려 주세요.';
+  if (reason === 'ANALYSIS_FAILED')
+    return '영상을 분석하는 중에 문제가 생겼어요. 다시 올리거나 실시간으로 발표해 주세요.';
+  return DEFAULT_FAIL_TEXT;
 }

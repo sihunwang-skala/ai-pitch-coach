@@ -122,6 +122,12 @@
   color: var(--color-text-sub);
 }
 
+.fail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-danger);
+}
+
 /* 휴대폰 — 한 줄에 다 안 들어가서 줄을 나눔 */
 @media (max-width: 720px) {
   .item {
