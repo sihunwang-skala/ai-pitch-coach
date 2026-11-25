@@ -63,8 +63,8 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
   const canStart = status === 'ready';
 
   function handleStart() {
-    // 실시간 발표 화면이 5초를 센 뒤 녹화를 시작하도록 표시를 같이 넘김
-    navigate(paths.rehearsalLive(proposalId), { state: { autoStart: true } });
+    // 실시간 발표 화면으로 감. 녹화는 그 화면에서 '발표 시작하기'를 눌러야 5초를 세고 시작함
+    navigate(paths.rehearsalLive(proposalId));
   }
 
   function handleSwitchToUpload() {
@@ -153,7 +153,7 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
               disabled={!canStart}
               onClick={handleStart}
             >
-              발표 시작
+              발표하러 가기
             </button>
             <button type="button" className={styles.outline} onClick={handleSwitchToUpload}>
               영상 올리기로 바꾸기

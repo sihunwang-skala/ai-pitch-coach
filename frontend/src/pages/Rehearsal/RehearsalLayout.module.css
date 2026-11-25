@@ -22,12 +22,15 @@
   }
 }
 
-.panelTitle {
-  font-size: var(--font-title);
-  font-weight: var(--font-weight-bold);
-}
-
-.panelText {
+/* 회차 비교를 아직 못 여는 이유 (탭 줄 오른쪽) */
+.hint {
+  flex-shrink: 0;
   font-size: var(--font-base);
   color: var(--color-text-sub);
+}
+
+@media (max-width: 720px) {
+  .tabs {
+    flex-wrap: wrap;
+  }
 }

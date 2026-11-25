@@ -108,9 +108,11 @@ export function useAttemptStatusQuery(proposalId: number, attemptId: number) {
 }
 
 // 회차 목록 (회차 번호순) — 리포트의 회차 고르기. 분석이 끝났는지(status)도 같이 옴
-export function useAttemptsQuery(proposalId: number) {
+// enabled: false면 묻지 않음 (주소의 제안 번호가 잘못됐을 때)
+export function useAttemptsQuery(proposalId: number, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.attempts(proposalId),
     queryFn: () => getAttempts(proposalId),
+    enabled: options?.enabled ?? true,
   });
 }

@@ -1,6 +1,6 @@
 // pages/Rehearsal/RehearsalLivePage.tsx — 발표 리허설 · 실시간 발표 (카메라로 녹화하며 발표, 피그마 v4 '실시간 발표')
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { watchAnalysis } from '@/lib/analysisWatch';
@@ -24,7 +24,7 @@ import shared from './shared.module.css';
 import styles from './RehearsalLivePage.module.css';
 
 const DEFAULT_LIMIT_SEC = 15 * 60; // 제안에 발표 시간이 없을 때 쓰는 제한 시간
-const COUNTDOWN_SEC = 5; // 장치 확인에서 넘어왔을 때 녹화 전에 세는 시간
+const COUNTDOWN_SEC = 5; // '발표 시작하기'를 누른 뒤 녹화 전에 세는 시간
 
 const RECORD_CHIP: Record<RecorderState, { tone: 'bad' | 'neutral'; text: string }> = {
   idle: { tone: 'neutral', text: '시작 전' },
@@ -48,7 +48,6 @@ function Live({ proposalId }: { proposalId: number }) {
   const submit = useSubmitRehearsalMutation(proposalId);
   const { data: compare } = useCompareQuery(proposalId);
   const { data: proposal } = useProposalQuery(proposalId);
-  const location = useLocation();
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
   const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
@@ -72,22 +71,9 @@ function Live({ proposalId }: { proposalId: number }) {
 
   const progress = Math.min(1, recorder.elapsedSec / limitSec);
 
-  // 장치 확인에서 '발표 시작'을 누르고 넘어왔으면 5초를 센 뒤 자동으로 녹화를 시작함 (주소로 바로 들어오면 버튼을 눌러야 함)
-  // 처음 그릴 때 한 번만 읽어 둠 — 아래에서 주소의 표시를 지워도 지금 세는 건 이어짐
-  const [cameFromDeviceCheck] = useState(
-    () => (location.state as { autoStart?: boolean } | null)?.autoStart === true,
-  );
-
-  // 표시를 읽었으면 바로 지움. location.state는 새로고침해도 남아서, 안 지우면 새로고침할 때마다 다시 세고 혼자 녹화를 시작함
-  useEffect(() => {
-    if ((location.state as { autoStart?: boolean } | null)?.autoStart !== true) return;
-    navigate(
-      { pathname: location.pathname, search: location.search },
-      { replace: true, state: null },
-    );
-  }, [location.state, location.pathname, location.search, navigate]);
-
-  const isCounting = cameFromDeviceCheck && status === 'ready' && recorder.state === 'idle';
+  // '발표 시작하기'를 눌러야 5초를 세고, 다 세면 녹화를 시작함 (화면에 들어오자마자 혼자 세지 않음)
+  const [isArmed, setIsArmed] = useState(false); // 발표 시작하기를 눌렀는지
+  const isCounting = isArmed && status === 'ready' && recorder.state === 'idle';
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
@@ -198,14 +184,28 @@ function Live({ proposalId }: { proposalId: number }) {
                       : '발표 끝내기'}
                   </button>
                 </>
+              ) : isCounting ? (
+                <>
+                  {/* 세는 중: 그만두거나, 기다리지 않고 바로 시작 */}
+                  <button
+                    type="button"
+                    className={shared.outline}
+                    onClick={() => setIsArmed(false)}
+                  >
+                    취소
+                  </button>
+                  <button type="button" className={shared.primary} onClick={recorder.start}>
+                    바로 시작
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
                   className={shared.primary}
                   disabled={status !== 'ready'}
-                  onClick={recorder.start}
+                  onClick={() => setIsArmed(true)}
                 >
-                  {isCounting ? '바로 시작' : '녹화 시작'}
+                  발표 시작하기
                 </button>
               )}
             </div>
