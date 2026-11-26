@@ -1,0 +1,97 @@
+"""POST /api/extract의 docx 읽기 시험 (구현기록 95).
+
+무엇을: analysis.messages.docx_text와 /api/extract 엔드포인트가 docx 본문을 빠짐없이, 순서대로, 표를 행 단위로 뽑는지
+입력: 이 파일이 직접 만든 작은 docx(가상 RFP 문장·평가항목 표) — 실제 자료 없음. 그 밖에 깨진 파일·hwp·doc·빈 docx
+판정: 아래 assert가 모두 통과하면 통과
+  1. 문단 순서: 제목 → 문단 → 표 → 끝 문단 순서 그대로
+  2. 표: 한 행이 "칸 | 칸 | 칸" 한 줄 (RFP 평가항목·배점 표가 숫자 대조에 쓰이게)
+  3. 글자 조각이 나뉜 문단("정답" + "률 95%")이 한 낱말로 이어짐, 탭은 공백, 줄바꿈은 줄바꿈
+  4. &amp; 같은 XML 글자가 풀림("R&D")
+  5. 머리글(header1.xml)의 글자는 안 들어감
+  6. 엔드포인트: docx는 200과 {text, pages: null, chars}, 깨진 docx·.hwp·.doc·글자 없는 docx는 400
+실행: python tools/test_extract_docx.py (엔진 폴더에서)
+"""
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from analysis.messages import docx_text  # noqa: E402
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def make_docx(body_xml, header=None):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {W}><w:body>{body_xml}<w:sectPr/></w:body></w:document>')
+        if header:
+            z.writestr("word/header1.xml", f'<w:hdr {W}><w:p><w:r><w:t>{header}</w:t></w:r></w:p></w:hdr>')
+    return buf.getvalue()
+
+
+def p(*runs, ppr=True):
+    pr = '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' if ppr else ""
+    return "<w:p>" + pr + "".join(f"<w:r>{r}</w:r>" for r in runs) + "</w:p>"
+
+
+def cell(text):
+    return f'<w:tc><w:tcPr><w:tcW w:w="2000"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>'
+
+
+BODY = (
+    p('<w:t>한빛시 AI 민원 안내 서비스 RFP</w:t>')
+    + p('<w:t xml:space="preserve">시범 운영 기간 정답</w:t>', '<w:t>률 95%</w:t>', ppr=False)
+    + p('<w:t>항목</w:t>', '<w:tab/>', '<w:t>설명</w:t>', '<w:br/>', '<w:t>둘째 줄</w:t>', ppr=False)
+    + '<w:tbl><w:tblPr><w:tblW w:w="0"/></w:tblPr>'
+    + "<w:tr>" + cell("평가항목") + cell("배점") + cell("비고") + "</w:tr>"
+    + "<w:tr>" + cell("기술 이해도") + cell("30") + cell("R&amp;D 포함") + "</w:tr>"
+    + "</w:tbl>"
+    + p('<w:t>끝 문단</w:t>', ppr=False)
+)
+
+
+def test_function():
+    t = docx_text(make_docx(BODY, header="머리글 글자"))
+    lines = t.splitlines()
+    assert lines[0] == "한빛시 AI 민원 안내 서비스 RFP", lines
+    assert lines[1] == "시범 운영 기간 정답률 95%", lines           # 3. 조각 잇기
+    assert lines[2] == "항목 설명" and lines[3] == "둘째 줄", lines   # 3. 탭·줄바꿈
+    assert lines[4] == "평가항목 | 배점 | 비고", lines                 # 2. 표 한 행 = 한 줄
+    assert lines[5] == "기술 이해도 | 30 | R&D 포함", lines            # 4. &amp; 풀기
+    assert lines[6] == "끝 문단", lines                                # 1. 순서
+    assert "머리글" not in t                                           # 5. 머리글 뺌
+    for bad, why in ((b"not a zip", "docx 파일이 아님"), (make_docx("")[:0] + b"PK\x05\x06" + b"\0" * 18, "")):
+        try:
+            docx_text(bad)
+            raise AssertionError("깨진 파일인데 통과함")
+        except ValueError as e:
+            assert why in str(e), e
+    print("함수 시험 통과:", lines)
+
+
+def test_endpoint():
+    from fastapi.testclient import TestClient
+    import server
+    c = TestClient(server.app)
+    ok = c.post("/api/extract", files={"file": ("rfp.docx", make_docx(BODY), "application/octet-stream")})
+    assert ok.status_code == 200, ok.text
+    j = ok.json()
+    assert j["pages"] is None and j["chars"] == len(j["text"]) and "기술 이해도 | 30" in j["text"], j
+    cases = [("rfp.docx", b"broken"), ("rfp.hwp", b"HWP Document File"), ("rfp.doc", b"\xd0\xcf\x11\xe0"),
+             ("empty.docx", make_docx(p("<w:t>짧음</w:t>")))]
+    for name, data in cases:
+        r = c.post("/api/extract", files={"file": (name, data, "application/octet-stream")})
+        assert r.status_code == 400, (name, r.status_code, r.text)
+        print(f"  {name}: 400 {r.json()['detail']}")
+    txt = c.post("/api/extract", files={"file": ("a.txt", "그대로 글자".encode(), "text/plain")})
+    assert txt.status_code == 200 and txt.json()["text"] == "그대로 글자"   # 원래 동작(txt) 그대로
+    print("엔드포인트 시험 통과")
+
+
+if __name__ == "__main__":
+    test_function()
+    test_endpoint()
+    print("통과")

@@ -67,6 +67,63 @@ def _paragraphs(xml):
     return [html.unescape(x).strip() for x in paras if x.strip()]
 
 
+# docx 본문(word/document.xml)을 너무 크게 풀지 않게 하는 한도. 압축을 풀면 수백 배로 커지는 파일(zip bomb)을 막는다.
+# 300쪽 RFP도 본문 XML은 보통 수십 MB 안이라 50MB로 둠(설계값, 근거 기록 없음, 구현기록 95)
+DOCX_MAX_XML = 50 * 1024 * 1024
+
+
+def docx_text(data):
+    """워드(docx) 파일 바이트에서 본문 글자를 뽑는다. 새 라이브러리 없이 zip 안의 XML을 읽는다 (구현기록 95).
+
+    왜: RFP·제안서를 백엔드가 아닌 엔진 한 곳에서 읽기로 함(백엔드 요청 11/25). 엔진에는 pdf(pypdf)만 있었다.
+        pptx도 같은 방식(zip + 정규식, pptx_slides)으로 읽고 있어 python-docx를 따로 넣지 않았다.
+    입력: docx 파일 바이트 / 출력: 글자(문단마다 줄바꿈, 표는 한 행을 " | "로 이어 한 줄)
+    읽는 법
+    - word/document.xml의 본문을 위에서부터: 표(<w:tbl>)와 문단(<w:p>)을 나온 순서대로
+    - 문단: 글자 조각(<w:t>)을 잇고, 탭(<w:tab/>)은 공백, 줄바꿈(<w:br/>)은 줄바꿈
+    - 표: 행(<w:tr>)마다 칸(<w:tc>) 글자를 " | "로 이음 — RFP의 평가항목·배점 표가 한 줄씩 남아 숫자 대조·전략에 쓰임
+    - &amp; 같은 XML 글자는 풀어서
+    빼는 것: 머리글·바닥글·각주·메모(본문이 아님), 그림 속 글자
+    한계: 표 안의 표(겹친 표)는 바깥 표 칸 하나로 합쳐짐. 예전 형식 .doc(바이너리)는 못 읽음(부르는 쪽이 막음)
+    실패: zip이 아니거나 word/document.xml이 없거나 너무 크면 ValueError(문장은 화면에 그대로 보여도 되는 말)
+    """
+    import io
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("docx 파일이 아님 (예전 형식 .doc이면 워드에서 .docx나 PDF로 다시 저장해 주세요)")
+    try:
+        info = z.getinfo("word/document.xml")
+    except KeyError:
+        raise ValueError("docx 본문(word/document.xml)이 없음")
+    if info.file_size > DOCX_MAX_XML:
+        raise ValueError("docx 본문이 너무 큼 (풀었을 때 50MB 초과)")
+    xml = z.read(info).decode("utf8", errors="replace")
+    body = xml.split("<w:body>", 1)[-1]
+
+    def para(p):
+        # 탭·줄바꿈을 먼저 글자로 바꾼 뒤 <w:t> 조각을 잇는다. <w:pPr>·<w:tblPr>는 <w:p 뒤에 '>'나 공백이 아니라서 안 걸림
+        p = re.sub(r"<w:tab/>", "<w:t>\t</w:t>", p)
+        p = re.sub(r"<w:br[^>]*/>", "<w:t>\n</w:t>", p)
+        t = "".join(re.findall(r"<w:t(?:\s[^>]*)?>(.*?)</w:t>", p, re.S))
+        return html.unescape(t).replace("\t", " ").strip()
+
+    lines = []
+    for m in re.finditer(r"<w:tbl>.*?</w:tbl>|<w:p(?:\s[^>]*)?>.*?</w:p>", body, re.S):
+        block = m.group(0)
+        if block.startswith("<w:tbl>"):
+            for row in re.findall(r"<w:tr(?:\s[^>]*)?>.*?</w:tr>", block, re.S):
+                cells = [" ".join(x for x in (para(p) for p in re.findall(r"<w:p(?:\s[^>]*)?>.*?</w:p>", c, re.S)) if x)
+                         for c in re.findall(r"<w:tc(?:\s[^>]*)?>.*?</w:tc>", row, re.S)]
+                if any(cells):
+                    lines.append(" | ".join(cells))
+        else:
+            t = para(block)
+            if t:
+                lines.append(t)
+    return "\n".join(lines).strip()
+
+
 def _rels(z, path):
     """part의 관계 파일(_rels/…rels)을 {rId: 대상 경로}로. 대상은 zip 안 전체 경로로 바꾼다."""
     d, f = path.rsplit("/", 1)
