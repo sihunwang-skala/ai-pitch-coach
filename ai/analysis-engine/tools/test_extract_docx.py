@@ -8,6 +8,9 @@
   3. 글자 조각이 나뉜 문단("정답" + "률 95%")이 한 낱말로 이어짐, 탭은 공백, 줄바꿈은 줄바꿈
   4. &amp; 같은 XML 글자가 풀림("R&D")
   5. 머리글(header1.xml)의 글자는 안 들어감
+  7. 표 안의 표: 바깥 표 행이 끊기지 않고, 안쪽 표 글자는 그 칸에 합쳐짐("기술 방안 | 보안 15 성능 15 | 30" 다음 "합계 |  | 100")
+  8. 칸 안 줄바꿈·여러 문단은 공백으로(한 행이 여러 줄로 쪼개지지 않음), 지운 글자(변경 추적)는 빠짐
+  (7·8은 정규식으로 읽던 첫 판이 HTTP 시험에서 틀린 것, 구현기록 95)
   6. 엔드포인트: docx는 200과 {text, pages: null, chars}, 깨진 docx·.hwp·.doc·글자 없는 docx는 400
 실행: python tools/test_extract_docx.py (엔진 폴더에서)
 """
@@ -53,6 +56,32 @@ BODY = (
 )
 
 
+def tc_multi(*paras):
+    return "<w:tc>" + "".join(f"<w:p><w:r>{x}</w:r></w:p>" for x in paras) + "</w:tc>"
+
+
+NESTED = (
+    "<w:tbl>"
+    + "<w:tr>" + cell("평가항목") + cell("세부 내용") + cell("배점") + "</w:tr>"
+    + "<w:tr>" + cell("사업 이해도") + tc_multi("<w:t>과업 범위</w:t><w:br/><w:t>현황 분석</w:t>", "<w:t>둘째 문단</w:t>") + cell("20") + "</w:tr>"
+    + "<w:tr>" + cell("기술 방안") + "<w:tc><w:tbl><w:tr>" + cell("보안") + cell("15") + "</w:tr><w:tr>" + cell("성능") + cell("15")
+    + "</w:tr></w:tbl><w:p/></w:tc>" + cell("30") + "</w:tr>"
+    + "<w:tr>" + cell("합계") + "<w:tc><w:p/></w:tc>" + cell("100") + "</w:tr>"
+    + "</w:tbl>"
+    + p('<w:t>표 뒤 문단</w:t>', '<w:delText>지운 글자</w:delText>', ppr=False)
+)
+
+
+def test_nested():
+    lines = docx_text(make_docx(NESTED)).splitlines()
+    assert lines == ["평가항목 | 세부 내용 | 배점",
+                     "사업 이해도 | 과업 범위 현황 분석 둘째 문단 | 20",
+                     "기술 방안 | 보안 15 성능 15 | 30",
+                     "합계 |  | 100",
+                     "표 뒤 문단"], lines
+    print("겹친 표·칸 줄바꿈 시험 통과:", lines)
+
+
 def test_function():
     t = docx_text(make_docx(BODY, header="머리글 글자"))
     lines = t.splitlines()
@@ -93,5 +122,6 @@ def test_endpoint():
 
 if __name__ == "__main__":
     test_function()
+    test_nested()
     test_endpoint()
     print("통과")
