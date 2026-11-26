@@ -60,24 +60,26 @@ public class EngineProjectLinker {
      * 버전을 남기지 않았으니 다음 분석 때 다시 보냄
      */
     private void syncSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion) {
-        // 1) 최신 발표 자료. 올린 적 없으면 할 일 없음
-        Optional<DocumentFile> latestFile = documentService.findLatestFile(proposalId, DocumentType.SLIDES);
-        if(latestFile.isEmpty()) {
-            return;
-        }
-        DocumentFile file = latestFile.get();
-
-        // 2) 이미 보낸 버전이면 할 일 없음 (sentSlidesVersion은 null일 수 있어서 Objects.equals)
-        if(Objects.equals(file.version(), sentSlidesVersion)) {
+        // 버전만 먼저 봄 (파일은 아직 안 읽음). 올린 적 없거나 이미 보낸 버전이면 할 일 없음
+        // sentSlidesVersion은 null일 수 있어서 Objects.equals
+        Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, DocumentType.SLIDES);
+        if (latestVersion.isEmpty() || Objects.equals(latestVersion.get(), sentSlidesVersion)) {
             return;
         }
 
-        // 3) 보내고 4) 보낸 버전을 기록. 보내기가 실패하면 기록하지 않고 로그만 (다음 분석 때 다시 보냄)
+        // 꺼내기·보내기·기록을 한 try에: 파일이 사라졌거나(DB 줄만 남음, 재배포 등) 못 읽어도, 엔진에 못 보내도 분석은 계속
+        // 기록은 보내기가 성공해야만 → 실패하면 다음 분석 때 다시 시도
         try {
+            Optional<DocumentFile> latestFile = documentService.findLatestFile(proposalId, DocumentType.SLIDES);
+            if (latestFile.isEmpty()) { // 버전을 본 뒤 그 사이 문서가 지워짐 (드묾)
+                return;
+            }
+            DocumentFile file = latestFile.get();
             engineClient.uploadSlides(engineProjectId, file);
             attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, file.version());
         } catch (BusinessException e) {
-            log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={}", proposalId);
+            log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
+                    proposalId, e.getErrorCode());
         }
     }
 

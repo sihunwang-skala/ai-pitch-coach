@@ -144,4 +144,13 @@ class DocumentServiceTest {
         assertThat(service.findLatestFile(7L, DocumentType.SLIDES)).isEmpty();
         verify(documentStorage, never()).read(any());
     }
+
+    @Test
+    void 최신_버전은_파일을_읽지_않고_DB_줄의_버전만_돌려줌() {
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v1.pptx");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+
+        assertThat(service.findLatestVersion(7L, DocumentType.SLIDES)).contains(1);
+        verify(documentStorage, never()).read(any());
+    }
 }

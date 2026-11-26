@@ -105,6 +105,7 @@ class EngineProjectLinkerTest {
         when(proposal.getEngineProjectId()).thenReturn(null);
         when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
         when(attemptService.saveEngineProjectId(7L, "p1")).thenReturn("p1");
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
@@ -117,10 +118,12 @@ class EngineProjectLinkerTest {
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
         when(proposal.getEngineSlidesVersion()).thenReturn(2);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
 
         linker.ensureProject(7L);
         verify(engineClient, never()).uploadSlides(anyString(), any());
+        verify(documentService, never()).findLatestFile(any(), any()); // 같은 버전이면 파일을 읽지도 않음
     }
 
     @Test
@@ -128,6 +131,7 @@ class EngineProjectLinkerTest {
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
         when(proposal.getEngineSlidesVersion()).thenReturn(1); // 예전에 v1을 보냄
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
 
         linker.ensureProject(7L);
@@ -142,6 +146,7 @@ class EngineProjectLinkerTest {
         when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
         when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
         when(proposal.getEngineSlidesVersion()).thenReturn(2); // 예전 발표 건(p1)에 보낸 버전 — 새 발표 건에는 없음
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p2");
@@ -153,10 +158,25 @@ class EngineProjectLinkerTest {
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
         when(proposal.getEngineSlidesVersion()).thenReturn(null);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
         doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).uploadSlides("p1", slidesV2);
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void 발표_자료_파일을_못_읽어도_분석은_계속하고_버전을_남기지_않음() { // DB 줄은 있는데 파일이 사라짐 (재배포 등)
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(null);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient, never()).uploadSlides(anyString(), any());
         verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
     }
 }
