@@ -87,7 +87,7 @@ def docx_text(data):
     빼는 것: 머리글·바닥글·각주·메모(본문이 아님), 지운 글자(변경 추적 <w:delText>), 그림 속 글자
     처음엔 정규식으로 읽었는데, 표 안의 표에서 바깥 표가 끊기고 칸 안 줄바꿈이 행을 쪼갰다(HTTP 시험) → XML 해석기로 바꿈
     한계: 예전 형식 .doc(바이너리)는 못 읽음(부르는 쪽이 막음), 글상자(<w:txbxContent>) 글자는 문단 안 글자로 섞여 들어감
-    실패: zip이 아니거나 word/document.xml이 없거나 너무 크거나 XML이 깨지면 ValueError(문장은 화면에 그대로 보여도 되는 말)
+    실패: zip이 아니거나 word/document.xml이 없거나 너무 크거나 압축·XML이 깨졌거나 암호가 걸려 있으면 ValueError(문장은 화면에 그대로 보여도 되는 말)
     """
     import io
     import xml.etree.ElementTree as ET
@@ -101,10 +101,13 @@ def docx_text(data):
         raise ValueError("docx 본문(word/document.xml)이 없음")
     if info.file_size > DOCX_MAX_XML:
         raise ValueError("docx 본문이 너무 큼 (풀었을 때 50MB 초과)")
+    # 압축 풀기도 try 안에서: 머리말(목록)은 멀쩡한데 압축 데이터가 깨진 파일이면 BadZipFile·zlib.error·EOFError가 나서
+    # 500이 되던 것을 400으로 (PR #91 리뷰 1)
+    import zlib
     try:
         root = ET.fromstring(z.read(info))
-    except ET.ParseError:
-        raise ValueError("docx 본문 XML이 깨져 있음")
+    except (ET.ParseError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        raise ValueError("docx 본문을 읽지 못함 (파일이 깨졌거나 암호가 걸려 있음)")
     w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     body = root.find(f"{w}body")
     if body is None:
@@ -124,7 +127,9 @@ def docx_text(data):
 
     def cell(tc):
         # 칸 안의 문단·표 글자를 모두 공백으로 이음(칸 안의 표도 여기서 함께) — 한 행이 한 줄로 남게
-        return " ".join(" ".join(para(p).split()) for p in tc.iter(f"{w}p") if para(p))
+        # 문단마다 para()를 한 번만 부름(PR #91 리뷰 2)
+        texts = (" ".join(para(p).split()) for p in tc.iter(f"{w}p"))
+        return " ".join(t for t in texts if t)
 
     lines = []
 
