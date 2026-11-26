@@ -11,6 +11,7 @@
   7. 표 안의 표: 바깥 표 행이 끊기지 않고, 안쪽 표 글자는 그 칸에 합쳐짐("기술 방안 | 보안 15 성능 15 | 30" 다음 "합계 |  | 100")
   8. 칸 안 줄바꿈·여러 문단은 공백으로(한 행이 여러 줄로 쪼개지지 않음), 지운 글자(변경 추적)는 빠짐
   (7·8은 정규식으로 읽던 첫 판이 HTTP 시험에서 틀린 것, 구현기록 95)
+  9. 목록(머리말)은 멀쩡한데 압축 데이터가 깨진 docx도 500이 아니라 ValueError → 400 (PR #91 리뷰 1)
   6. 엔드포인트: docx는 200과 {text, pages: null, chars}, 깨진 docx·.hwp·.doc·글자 없는 docx는 400
 실행: python tools/test_extract_docx.py (엔진 폴더에서)
 """
@@ -82,6 +83,30 @@ def test_nested():
     print("겹친 표·칸 줄바꿈 시험 통과:", lines)
 
 
+def corrupt_docx():
+    """목록은 그대로 두고 word/document.xml의 압축 데이터 가운데만 망가뜨린 docx (PR #91 리뷰 1)"""
+    raw = bytearray()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", f'<w:document {W}><w:body>' + p("<w:t>내용</w:t>") * 400 + "</w:body></w:document>")
+    raw = bytearray(buf.getvalue())
+    info = zipfile.ZipFile(io.BytesIO(bytes(raw))).getinfo("word/document.xml")
+    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    for i in range(start + 10, start + 40):
+        raw[i] ^= 0xFF
+    zipfile.ZipFile(io.BytesIO(bytes(raw))).namelist()  # 목록은 읽힘(머리말 멀쩡)
+    return bytes(raw)
+
+
+def test_corrupt():
+    try:
+        docx_text(corrupt_docx())
+        raise AssertionError("압축이 깨졌는데 통과함")
+    except ValueError as e:
+        assert "읽지 못함" in str(e), e
+    print("압축 깨진 docx 시험 통과")
+
+
 def test_function():
     t = docx_text(make_docx(BODY, header="머리글 글자"))
     lines = t.splitlines()
@@ -110,7 +135,7 @@ def test_endpoint():
     j = ok.json()
     assert j["pages"] is None and j["chars"] == len(j["text"]) and "기술 이해도 | 30" in j["text"], j
     cases = [("rfp.docx", b"broken"), ("rfp.hwp", b"HWP Document File"), ("rfp.doc", b"\xd0\xcf\x11\xe0"),
-             ("empty.docx", make_docx(p("<w:t>짧음</w:t>")))]
+             ("empty.docx", make_docx(p("<w:t>짧음</w:t>"))), ("corrupt.docx", corrupt_docx())]
     for name, data in cases:
         r = c.post("/api/extract", files={"file": (name, data, "application/octet-stream")})
         assert r.status_code == 400, (name, r.status_code, r.text)
@@ -123,5 +148,6 @@ def test_endpoint():
 if __name__ == "__main__":
     test_function()
     test_nested()
+    test_corrupt()
     test_endpoint()
     print("통과")
