@@ -66,6 +66,17 @@ public class DocumentService {
         return DocumentResponse.from(document);
     }
 
+    /**
+     * 그 제안에 올린 그 종류 문서의 최신 파일 (같은 종류는 한 줄이고 다시 올리면 버전만 올라가서, 그 한 줄이 최신).
+     * 올린 적 없으면 빈 Optional. 엔진 발표 건에 발표 자료(SLIDES)를 보낼 때 씀 (안건 6 ②)
+     * DB 줄만 읽고 파일은 DocumentStorage가 읽음 → 나중에 저장소를 S3로 바꿔도 이 메서드는 그대로
+     */
+    public Optional<DocumentFile> findLatestFile(Long proposalId, DocumentType type) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .map(document -> new DocumentFile(document.getFileName(), document.getVersion(),
+                        documentStorage.read(document.getStorageKey())));
+    }
+
     // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다
     private void validateFile(DocumentType type, MultipartFile file) {
         if (file.isEmpty()) {
