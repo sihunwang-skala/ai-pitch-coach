@@ -753,8 +753,9 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
 
     pptx에 발표자 노트가 있으면 "[슬라이드 N]" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면
-    그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
-    출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept}
+    그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면
+    (pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
+    출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}
     """
     pr = get_project(pid)
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
@@ -770,13 +771,19 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     pr["slide_titles"] = "\n".join(M.slide_titles(slides))
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
     notes = M.notes_script(slides)
-    kept = bool(notes) and bool((pr.get("script_text") or "").strip()) and not replace_script
+    had_script = bool((pr.get("script_text") or "").strip())
+    kept = bool(notes) and had_script and not replace_script
+    # replace_script=1 = "스크립트는 이 파일 노트를 따른다" (구현기록 96, PR #93). 팀 앱은 스크립트를 노트에서만 받아서,
+    # 노트 없는 새 버전(pdf, 노트 없는 pptx)을 올리면 예전 버전 노트가 남아 슬라이드와 어긋났다 → 이때는 비운다
+    cleared = replace_script and not notes and had_script
     if notes and not kept:
         pr["script_text"] = notes
+    elif cleared:
+        pr["script_text"] = ""
     save_project(pr)
     return {"slides": len(slides), "titles": pr["slide_titles"].splitlines(), "hidden": hidden,
             "notes_slides": sum(1 for x in slides if x.get("notes")),
-            "script_from_notes": bool(notes) and not kept, "script_kept": kept}
+            "script_from_notes": bool(notes) and not kept, "script_kept": kept, "script_cleared": cleared}
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
