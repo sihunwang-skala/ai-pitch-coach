@@ -1,5 +1,8 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -12,7 +15,11 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -24,7 +31,9 @@ class EngineProjectLinkerTest {
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final AttemptService attemptService = mock(AttemptService.class);
     private final EngineClient engineClient = mock(EngineClient.class);
-    private final EngineProjectLinker linker = new EngineProjectLinker(proposalRepository, attemptService, engineClient);
+    private final DocumentService documentService = mock(DocumentService.class); // 기본: 발표 자료 없음(빈 Optional)
+    private final EngineProjectLinker linker =
+            new EngineProjectLinker(proposalRepository, attemptService, engineClient, documentService);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -85,5 +94,69 @@ class EngineProjectLinkerTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
         verify(engineClient).deleteProject("p1");
+    }
+
+    // ── 발표 자료 (안건 6 ②): 분석을 시작할 때 최신 발표 자료를 엔진 발표 건에 보냄 ──
+
+    private final DocumentFile slidesV2 = new DocumentFile("발표자료.pptx", 2, new byte[]{1});
+
+    @Test
+    void 발표_자료_처음_연결하면_최신_발표_자료를_보내고_버전을_남김() {
+        when(proposal.getEngineProjectId()).thenReturn(null);
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
+        when(attemptService.saveEngineProjectId(7L, "p1")).thenReturn("p1");
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient).uploadSlides("p1", slidesV2);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2);
+    }
+
+    @Test
+    void 발표_자료_이미_보낸_버전이면_다시_보내지_않음() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(2);
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+
+        linker.ensureProject(7L);
+        verify(engineClient, never()).uploadSlides(anyString(), any());
+    }
+
+    @Test
+    void 발표_자료_새_버전을_올렸으면_다시_보냄() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(1); // 예전에 v1을 보냄
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+
+        linker.ensureProject(7L);
+        verify(engineClient).uploadSlides("p1", slidesV2);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2);
+    }
+
+    @Test
+    void 발표_자료_발표_건을_새로_만들었으면_예전에_보낸_버전과_상관없이_보냄() { // 엔진 데이터 초기화 등
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(false);
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
+        when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
+        when(proposal.getEngineSlidesVersion()).thenReturn(2); // 예전 발표 건(p1)에 보낸 버전 — 새 발표 건에는 없음
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p2");
+        verify(engineClient).uploadSlides("p2", slidesV2);
+    }
+
+    @Test
+    void 발표_자료_보내기가_실패해도_분석은_계속하고_버전을_남기지_않음() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(null);
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).uploadSlides("p1", slidesV2);
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
     }
 }

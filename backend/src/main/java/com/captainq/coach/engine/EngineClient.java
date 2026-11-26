@@ -6,7 +6,9 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.captainq.coach.document.DocumentFile;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -158,6 +160,42 @@ public class EngineClient {
             log.warn("엔진 발표 건 맞추기 실패: engineProjectId={}", engineProjectId, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 발표 건에 발표 자료(pptx·pdf)를 올림 (POST /api/projects/{id}/slides). 엔진이 슬라이드 글자·제목을 뽑고, pptx 노트는 스크립트로 넣음.
+     * replace_script=true: 우리 앱은 스크립트를 노트에서만 받아서, 새 버전을 보내면 스크립트도 새 노트로 바꿈
+     * (엔진 기본값은 "이미 있는 스크립트는 그대로"라 안 주면 첫 버전 노트가 계속 남음)
+     * 파일 이름은 확장자만 살려 "slides.pptx"로 보냄: 엔진은 확장자로만 구분하고, 한글 이름이 multipart에서 깨지지 않게
+     */
+    public void uploadSlides(String engineProjectId, DocumentFile file) {
+        String fileName = "slides" + extensionOf(file.fileName());
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource(file.content()) {
+            @Override
+            public String getFilename() { // multipart에 파일 이름이 있어야 엔진이 파일 칸으로 받음
+                return fileName;
+            }
+        });
+        try {
+            engineRestClient.post()
+                    .uri(builder -> builder.path("/api/projects/{id}/slides")
+                            .queryParam("replace_script", true)
+                            .build(engineProjectId))
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 발표 자료를 올리지 못함: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // "발표자료.PPTX" → ".pptx". 확장자가 없으면 빈 글자 (엔진이 400으로 거절함)
+    private String extensionOf(String fileName) {
+        int dot = fileName == null ? -1 : fileName.lastIndexOf('.');
+        return dot < 0 ? "" : fileName.substring(dot).toLowerCase();
     }
 
     // 발표 건 지우기 (DELETE /api/projects/{id}). deleteReport와 같이 커밋 뒤 정리 작업이라 실패해도 로그만

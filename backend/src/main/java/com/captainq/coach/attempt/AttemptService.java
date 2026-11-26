@@ -87,6 +87,12 @@ public class AttemptService {
         return currentEngineProjectId(proposalId);
     }
 
+    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고)
+    @Transactional
+    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, int version) {
+        proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, version);
+    }
+
     private String currentEngineProjectId(Long proposalId) {
         return proposalRepository.findById(proposalId)
                 .map(Proposal::getEngineProjectId)
