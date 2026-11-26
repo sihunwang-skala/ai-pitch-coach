@@ -1060,7 +1060,7 @@
      "발표 건"
     ],
     "summary": "발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트",
-    "description": "발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).\n\npptx에 발표자 노트가 있으면 \"[슬라이드 N]\" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면\n그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). 숨긴 슬라이드는 빼고 번호를 다시 매긴다.\n출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept}",
+    "description": "발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).\n\npptx에 발표자 노트가 있으면 \"[슬라이드 N]\" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면\n그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면\n(pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.\n출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}",
     "operationId": "upload_slides_api_projects__pid__slides_post",
     "parameters": [
      {
@@ -2605,6 +2605,11 @@
       "type": "boolean",
       "title": "Script Kept",
       "description": "노트가 있지만 이미 적은 스크립트를 그대로 뒀나"
+     },
+     "script_cleared": {
+      "type": "boolean",
+      "title": "Script Cleared",
+      "description": "replace_script=true인데 새 파일에 노트가 없어 예전 스크립트를 비웠나"
      }
     },
     "type": "object",
@@ -2614,7 +2619,8 @@
      "hidden",
      "notes_slides",
      "script_from_notes",
-     "script_kept"
+     "script_kept",
+     "script_cleared"
     ],
     "title": "SlidesUploaded"
    },

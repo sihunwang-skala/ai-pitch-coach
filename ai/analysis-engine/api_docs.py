@@ -110,6 +110,7 @@ class SlidesUploaded(BaseModel):
     notes_slides: int = Field(description="발표자 노트가 있는 슬라이드 수")
     script_from_notes: bool = Field(description="노트로 스크립트를 채웠나")
     script_kept: bool = Field(description="노트가 있지만 이미 적은 스크립트를 그대로 뒀나")
+    script_cleared: bool = Field(description="replace_script=true인데 새 파일에 노트가 없어 예전 스크립트를 비웠나")
 
 
 class Project(Open):
