@@ -67,6 +67,87 @@ def _paragraphs(xml):
     return [html.unescape(x).strip() for x in paras if x.strip()]
 
 
+# docx 본문(word/document.xml)을 너무 크게 풀지 않게 하는 한도. 압축을 풀면 수백 배로 커지는 파일(zip bomb)을 막는다.
+# 300쪽 RFP도 본문 XML은 보통 수십 MB 안이라 50MB로 둠(설계값, 근거 기록 없음, 구현기록 95)
+DOCX_MAX_XML = 50 * 1024 * 1024
+
+
+def docx_text(data):
+    """워드(docx) 파일 바이트에서 본문 글자를 뽑는다. 새 라이브러리 없이 zip 안의 XML을 파이썬 기본 XML 해석기로 읽는다 (구현기록 95).
+
+    왜: RFP·제안서를 백엔드가 아닌 엔진 한 곳에서 읽기로 함(백엔드 요청 11/25). 엔진에는 pdf(pypdf)만 있었다.
+        pptx처럼 zip을 직접 읽어 python-docx를 따로 넣지 않았다.
+    입력: docx 파일 바이트 / 출력: 글자(문단마다 줄바꿈, 표는 한 행을 " | "로 이어 한 줄)
+    읽는 법
+    - word/document.xml의 본문(<w:body>) 바로 아래를 위에서부터: 문단(<w:p>)·표(<w:tbl>)·내용 컨트롤(<w:sdt>) 순서대로
+    - 문단: 글자(<w:t>)를 잇고, 탭(<w:tab/>)은 공백, 줄바꿈(<w:br/>·<w:cr/>)은 줄바꿈
+    - 표: 행(<w:tr>)마다 칸(<w:tc>) 글자를 " | "로 이음 — RFP의 평가항목·배점 표가 한 줄씩 남아 숫자 대조·전략에 쓰임.
+      칸 안의 줄바꿈·문단은 공백으로(한 행이 여러 줄로 쪼개지지 않게), 칸 안의 표는 그 칸 글자로 합침("보안 15 성능 15")
+    - &amp; 같은 XML 글자는 해석기가 풂
+    빼는 것: 머리글·바닥글·각주·메모(본문이 아님), 지운 글자(변경 추적 <w:delText>), 그림 속 글자
+    처음엔 정규식으로 읽었는데, 표 안의 표에서 바깥 표가 끊기고 칸 안 줄바꿈이 행을 쪼갰다(HTTP 시험) → XML 해석기로 바꿈
+    한계: 예전 형식 .doc(바이너리)는 못 읽음(부르는 쪽이 막음), 글상자(<w:txbxContent>) 글자는 문단 안 글자로 섞여 들어감
+    실패: zip이 아니거나 word/document.xml이 없거나 너무 크거나 XML이 깨지면 ValueError(문장은 화면에 그대로 보여도 되는 말)
+    """
+    import io
+    import xml.etree.ElementTree as ET
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("docx 파일이 아님 (예전 형식 .doc이면 워드에서 .docx나 PDF로 다시 저장해 주세요)")
+    try:
+        info = z.getinfo("word/document.xml")
+    except KeyError:
+        raise ValueError("docx 본문(word/document.xml)이 없음")
+    if info.file_size > DOCX_MAX_XML:
+        raise ValueError("docx 본문이 너무 큼 (풀었을 때 50MB 초과)")
+    try:
+        root = ET.fromstring(z.read(info))
+    except ET.ParseError:
+        raise ValueError("docx 본문 XML이 깨져 있음")
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    body = root.find(f"{w}body")
+    if body is None:
+        return ""
+
+    def para(p):
+        # 문단 안을 순서대로 훑어 글자·탭·줄바꿈만 모은다(지운 글자 <w:delText>는 태그가 달라 안 걸림)
+        out = []
+        for el in p.iter():
+            if el.tag == f"{w}t":
+                out.append(el.text or "")
+            elif el.tag == f"{w}tab":
+                out.append(" ")
+            elif el.tag in (f"{w}br", f"{w}cr"):
+                out.append("\n")
+        return "".join(out).strip()
+
+    def cell(tc):
+        # 칸 안의 문단·표 글자를 모두 공백으로 이음(칸 안의 표도 여기서 함께) — 한 행이 한 줄로 남게
+        return " ".join(" ".join(para(p).split()) for p in tc.iter(f"{w}p") if para(p))
+
+    lines = []
+
+    def walk(parent):
+        for el in parent:
+            if el.tag == f"{w}p":
+                t = para(el)
+                if t:
+                    lines.append(t)
+            elif el.tag == f"{w}tbl":
+                for tr in el.findall(f"{w}tr"):
+                    cells = [cell(tc) for tc in tr.findall(f"{w}tc")]
+                    if any(cells):
+                        lines.append(" | ".join(cells))
+            elif el.tag == f"{w}sdt":  # 내용 컨트롤(목차 등) 안의 문단·표
+                c = el.find(f"{w}sdtContent")
+                if c is not None:
+                    walk(c)
+
+    walk(body)
+    return "\n".join(lines).strip()
+
+
 def _rels(z, path):
     """part의 관계 파일(_rels/…rels)을 {rId: 대상 경로}로. 대상은 zip 안 전체 경로로 바꾼다."""
     d, f = path.rsplit("/", 1)

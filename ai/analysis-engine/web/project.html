@@ -61,7 +61,7 @@ async function open(id) {
 
 function field(k, label, hint, rows = 8) {
   return `<details class="doc card" style="margin-top:10px" ${cur[k] ? "" : "open"}><summary>${label} <span class="muted small">${esc(hint)}${cur[k] ? ` · ${cur[k].length}자` : ""}</span></summary>
-    <div class="row small" style="margin-top:6px"><label style="cursor:pointer;text-decoration:underline">파일에서 불러오기 (PDF·TXT)<input type="file" data-load="${k}" accept=".pdf,.txt,.md,text/plain,application/pdf" hidden></label><span class="muted" data-loadmsg="${k}"></span></div>
+    <div class="row small" style="margin-top:6px"><label style="cursor:pointer;text-decoration:underline">파일에서 불러오기 (PDF·DOCX·TXT)<input type="file" data-load="${k}" accept=".pdf,.docx,.txt,.md,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label><span class="muted" data-loadmsg="${k}"></span></div>
     <textarea class="field" data-k="${k}" rows="${rows}">${esc(cur[k] || "")}</textarea></details>`;
 }
 
