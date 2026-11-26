@@ -1,12 +1,19 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 제안 ↔ 엔진 발표 건 연결 (회의 안건 6 A).
@@ -15,6 +22,7 @@ import org.springframework.stereotype.Component;
  * 분석을 시작할 때 부름 → 제안을 만들 때가 아니라서, 예전에 만든 제안도 첫 분석 때 저절로 연결됨.
  * 엔진 호출은 트랜잭션 밖, 번호 저장만 AttemptService의 트랜잭션에서 (AttemptAnalysisService와 같은 구조라 @Transactional 없음)
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class EngineProjectLinker {
@@ -22,20 +30,57 @@ public class EngineProjectLinker {
     private final ProposalRepository proposalRepository;
     private final AttemptService attemptService;
     private final EngineClient engineClient;
+    private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
 
-    // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤 돌려줌
+    // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌
     public String ensureProject(Long proposalId) {
         Proposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         String linkedId = proposal.getEngineProjectId();
 
-        if (linkedId == null) { // 처음 분석 → 새로 만들어 연결
-            return createAndLink(proposalId, proposal, null);
+        String projectId;
+        Integer sentSlidesVersion; // 이 발표 건에 이미 보낸 발표 자료 버전. 새로 만든 발표 건이면 아무것도 안 보낸 상태(null)
+        if (linkedId != null
+                && engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes())) {
+            projectId = linkedId; // 이미 연결됨 → 제목·제한 시간만 맞춤
+            sentSlidesVersion = proposal.getEngineSlidesVersion();
+        } else {
+            // 처음 분석(linkedId가 null)이거나 엔진에서 사라짐 → 새로 만들어 연결
+            projectId = createAndLink(proposalId, proposal, linkedId);
+            sentSlidesVersion = null;
         }
-        if (engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes())) {
-            return linkedId; // 이미 연결됨 → 제목·제한 시간만 맞춤
+
+        syncSlides(proposalId, projectId, sentSlidesVersion);
+        return projectId;
+    }
+
+    /**
+     * 최신 발표 자료를 엔진 발표 건에 보냄 (안건 6 ②). 이미 보낸 버전이면 건너뜀.
+     * 보내기가 실패해도 분석은 계속함: 발표 자료가 없어도 말하기 지표(속도·군말·시선)는 채점되고,
+     * 버전을 남기지 않았으니 다음 분석 때 다시 보냄
+     */
+    private void syncSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion) {
+        // 버전만 먼저 봄 (파일은 아직 안 읽음). 올린 적 없거나 이미 보낸 버전이면 할 일 없음
+        // sentSlidesVersion은 null일 수 있어서 Objects.equals
+        Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, DocumentType.SLIDES);
+        if (latestVersion.isEmpty() || Objects.equals(latestVersion.get(), sentSlidesVersion)) {
+            return;
         }
-        return createAndLink(proposalId, proposal, linkedId); // 엔진에서 사라짐 → 새로 만들어 번호를 바꿈
+
+        // 꺼내기·보내기·기록을 한 try에: 파일이 사라졌거나(DB 줄만 남음, 재배포 등) 못 읽어도, 엔진에 못 보내도 분석은 계속
+        // 기록은 보내기가 성공해야만 → 실패하면 다음 분석 때 다시 시도
+        try {
+            Optional<DocumentFile> latestFile = documentService.findLatestFile(proposalId, DocumentType.SLIDES);
+            if (latestFile.isEmpty()) { // 버전을 본 뒤 그 사이 문서가 지워짐 (드묾)
+                return;
+            }
+            DocumentFile file = latestFile.get();
+            engineClient.uploadSlides(engineProjectId, file);
+            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, file.version());
+        } catch (BusinessException e) {
+            log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
+                    proposalId, e.getErrorCode());
+        }
     }
 
     // 엔진에 새로 만들고 제안에 저장한 뒤, 제안에 실제로 남은 번호를 돌려줌

@@ -47,6 +47,10 @@ public class Proposal extends BaseTimeEntity {
     @Column(unique = true)
     private String engineProjectId;
 
+    // 엔진 발표 건에 마지막으로 보낸 발표 자료(SLIDES) 버전. 안 보냈으면 null.
+    // 같은 버전이면 분석할 때마다 다시 보내지 않으려고 (EngineProjectLinker). 발표 건을 새로 만들면 null로 돌아감
+    private Integer engineSlidesVersion;
+
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,
                      LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes){

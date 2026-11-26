@@ -67,6 +67,15 @@ public class DocumentService {
     }
 
     /**
+     * 그 제안에 올린 그 종류 문서의 최신 버전 번호만 (파일은 읽지 않음). 올린 적 없으면 빈 Optional.
+     * 엔진에 이미 보낸 버전과 같으면 파일을 읽을 필요가 없어서, 버전을 먼저 보고 다를 때만 findLatestFile을 부름
+     */
+    public Optional<Integer> findLatestVersion(Long proposalId, DocumentType type) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .map(Document::getVersion);
+    }
+
+    /**
      * 그 제안에 올린 그 종류 문서의 최신 파일 (같은 종류는 한 줄이고 다시 올리면 버전만 올라가서, 그 한 줄이 최신).
      * 올린 적 없으면 빈 Optional. 엔진 발표 건에 발표 자료(SLIDES)를 보낼 때 씀 (안건 6 ②)
      * DB 줄만 읽고 파일은 DocumentStorage가 읽음 → 나중에 저장소를 S3로 바꿔도 이 메서드는 그대로
