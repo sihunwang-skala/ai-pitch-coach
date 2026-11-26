@@ -515,8 +515,9 @@ def report(sid: str):
             return _times(json.loads(e.read_text()))
         raise HTTPException(404)
     r = json.loads(p.read_text())
-    if "total_100" not in r and "total" in r:  # 형식 1.3 이전 리포트: 저장된 총점으로 100점 칸만 채움(total_basis는 기준표가 필요해 안 채움, 구현기록 100)
+    if "total_100" not in r and "total" in r:  # 형식 1.3 이전 리포트: 저장된 점수로 100점 칸만 채움(total_basis는 기준표가 필요해 안 채움, 구현기록 100)
         r["total_100"] = scoring.total_100(r["total"])
+        scoring.add_score_100(r.get("items") or {})
     return _times(r)
 
 

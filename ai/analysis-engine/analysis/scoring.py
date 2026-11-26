@@ -188,6 +188,18 @@ def total_100(total):
     return int(round((total - 1) / 4 * 100 + 1e-9))
 
 
+def add_score_100(items):
+    """항목마다 score_100 = total_100(score)를 붙인다. 점수가 없으면(측정 불가) None (구현기록 100).
+
+    왜: 팀 Figma(수정안 v4 리포트 탭 1·3)가 총점뿐 아니라 항목 카드·회차 비교 줄도 100점으로 그린다.
+        환산 공식을 엔진 한 곳에 두어 총점·항목이 늘 같은 규칙으로 맞게(프론트가 따로 계산하지 않게).
+    언제: 최종 점수(AI ±1 조정 뒤)가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore). 구성(총점 밖)도 붙는다
+    """
+    for it in items.values():
+        it["score_100"] = total_100(it.get("score"))
+    return items
+
+
 def total_basis(items, rubric):
     """총점을 몇 개 항목으로 냈나: {"used": 들어간 항목 수, "of": 총점에 넣을 수 있는 항목 수} (구현기록 100).
 

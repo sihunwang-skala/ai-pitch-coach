@@ -2348,7 +2348,7 @@
        }
       ],
       "title": "Items",
-      "description": "항목별 {label, score, rule_score, llm_adjust, comment, tip, focus, parts[] …}"
+      "description": "항목별 {label, score, score_100, rule_score, llm_adjust, comment, tip, focus, parts[] …}. score_100 = (score − 1) ÷ 4 × 100 정수, 측정 불가면 null (형식 1.4)"
      },
      "findings": {
       "anyOf": [

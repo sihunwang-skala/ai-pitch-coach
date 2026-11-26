@@ -7,7 +7,8 @@
   1. 환산: 1.0→0, 5.0→100, 3.0→50, 4.1→78(77.5 반올림), 4.5→88(87.5), None→None
   2. total_basis: 4항목 다 있으면 {used 4, of 4}, 시선·톤앤매너 측정 불가면 {used 2, of 4} (구성은 in_total false라 of에 안 셈)
   3. rescore 뒤 리포트에 total_100 = total_100(total), total_basis.used = len(total_items), schemaVersion 1.4
-  4. GET /api/reports 목록 행과 GET /api/reports/{id}에 total_100이 있고 total과 맞음
+  4. GET /api/reports 목록 행과 GET /api/reports/{id}에 total_100이 있고 total과 맞음, 상세의 항목마다 score_100 = 환산(score)
+  5. add_score_100: 점수 4.0 → 75, 측정 불가(None) → None
 실행: .venv/bin/python tools/test_total_100.py (엔진 폴더에서)
 """
 import copy
@@ -33,6 +34,9 @@ def main():
     part = {**full, "confidence": {"score": None}, "tone_manner": {"score": None}}
     assert scoring.total_basis(part, rubric) == {"used": 2, "of": 4}, scoring.total_basis(part, rubric)
     print("2 통과: total_basis", scoring.total_basis(part, rubric))
+    its = scoring.add_score_100({"a": {"score": 4.0}, "b": {"score": None}})
+    assert its["a"]["score_100"] == 75 and its["b"]["score_100"] is None, its
+    print("5 통과: 항목 score_100")
 
     # 3. rescore (LLM 없이: 저장된 구성 체크를 그대로 쓰게 llm 모델 칸을 비우고, 파일은 안 씀)
     sess = ROOT / "data" / "sessions"
@@ -51,6 +55,7 @@ def main():
     assert out["schemaVersion"] == "1.4", out["schemaVersion"]
     assert out["total_100"] == scoring.total_100(out["total"]), (out["total"], out["total_100"])
     assert out["total_basis"]["used"] == len(out["total_items"]), (out["total_basis"], out["total_items"])
+    assert all(it["score_100"] == scoring.total_100(it["score"]) for it in out["items"].values()), out["items"]
     print(f"3 통과: rescore {sid} total {out['total']} → {out['total_100']}, basis {out['total_basis']}")
 
     # 4. API
@@ -62,6 +67,7 @@ def main():
     assert done and all(x["total_100"] == scoring.total_100(x["total"]) for x in done), done[:2]
     one = c.get(f"/api/reports/{sid}").json()
     assert one["total_100"] == scoring.total_100(one["total"]), (one.get("total"), one.get("total_100"))
+    assert all(it.get("score_100") == scoring.total_100(it.get("score")) for it in one["items"].values()), one["items"]
     print(f"4 통과: 목록 {len(done)}행·상세 total_100 (1.3 리포트는 그 자리에서 채움)")
     print("통과")
 

@@ -37,7 +37,7 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
 SCHEMA_VERSION = "1.4"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
-# 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점) 추가. 다른 칸 그대로 (구현기록 100)
+# 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -398,7 +398,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         # 100점 칸과 "몇 개 항목으로 낸 총점" (형식 1.4, 결정기록 29). 엔진 점수는 1~5 그대로, 화면에 무엇을 보일지는 프론트가 고름
         "total_100": scoring.total_100(scoring.total(items, rubric)),
         "total_basis": scoring.total_basis(items, rubric),
-        "items": items, "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
+        "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 코칭 ±1 뒤 최종 점수로 (구현기록 100)
+        "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
         "findings": findings, "findings_raw": findings_raw,
         "summary": coach["summary"], "questions": coach["questions"],
         "number_check": coach["number_check"],
@@ -581,6 +582,7 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 형식 번호는 덮어쓴다: 다시 채점하면 아래에서 habits·impressions(형식 1.2 칸)가 붙는데, setdefault로 두면 옛 리포트가
     # "1.1"로 남아 칸과 번호가 어긋났다(1117 압축 때 9개 다시 채점에서 발견, 구현기록 80)
     report["schemaVersion"] = SCHEMA_VERSION
+    scoring.add_score_100(report["items"])  # 다시 채점해 바뀐 최종 점수로 항목 100점 칸 (형식 1.4, 구현기록 100)
     report["goals"] = goals.make(report)
     # 대본이 바뀌었을 수 있으니 말버릇도 다시(대본에 없는 말인지가 달라짐, 구현기록 74)
     report["habits"] = habits.find(report["words"], timeline.get("script", ""), report["duration"])
