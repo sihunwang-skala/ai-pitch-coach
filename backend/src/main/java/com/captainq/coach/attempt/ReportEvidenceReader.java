@@ -1,0 +1,134 @@
+package com.captainq.coach.attempt;
+
+import com.captainq.coach.attempt.dto.ReportEvidence;
+import com.captainq.coach.attempt.dto.ReportEvidence.Endings;
+import com.captainq.coach.attempt.dto.ReportEvidence.Habits;
+import com.captainq.coach.attempt.dto.ReportEvidence.MessageCheck;
+import com.captainq.coach.attempt.dto.ReportEvidence.Messages;
+import com.captainq.coach.attempt.dto.ReportEvidence.NumberMismatch;
+import com.captainq.coach.attempt.dto.ReportEvidence.Numbers;
+import com.captainq.coach.attempt.dto.ReportEvidence.Opener;
+import com.captainq.coach.attempt.dto.ReportEvidence.Phrase;
+import com.captainq.coach.attempt.dto.ReportEvidence.Repeat;
+import tools.jackson.databind.JsonNode;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * report.json → 근거 카드 셋(ReportEvidence). ReportAssembler가 부름.
+ * ReportAssembler가 너무 길어져서 따로 뺌. 상태가 없어서 static 메서드만 둠 (Java의 Math 같은 유틸 클래스)
+ * 칸 설명은 ai/analysis-engine/docs/report_json_형식_1.0.md 1절(habits), analysis/crosscheck.py(check_numbers), llm.judge_messages
+ */
+final class ReportEvidenceReader {
+
+    private ReportEvidenceReader() {
+    }
+
+    static ReportEvidence read(JsonNode report) {
+        return new ReportEvidence(messages(report.path("messages")), numbers(report.path("crosscheck")),
+                habits(report.path("habits")));
+    }
+
+    // messages = {checks: [{id, text, pass, quote, t, reason …}], delivered, total} 또는 null(메시지를 안 정함)
+    private static Messages messages(JsonNode messages) {
+        JsonNode checks = messages.path("checks");
+        if (!checks.isArray() || checks.isEmpty()) {
+            return null;
+        }
+        List<MessageCheck> missed = new ArrayList<>();
+        List<MessageCheck> delivered = new ArrayList<>();
+        for (JsonNode check : checks) {
+            boolean passed = check.path("pass").asBoolean(false); // 칸이 없으면 누락으로 셈 (회차 비교와 같은 규칙)
+            MessageCheck view = new MessageCheck(text(check.path("id")), text(check.path("text")),
+                    passed ? blankToNull(text(check.path("quote"))) : null,
+                    passed ? number(check.path("t")) : null,
+                    blankToNull(text(check.path("reason"))));
+            (passed ? delivered : missed).add(view);
+        }
+        delivered.sort(Comparator.comparing(MessageCheck::startSec, Comparator.nullsLast(Comparator.naturalOrder())));
+        return new Messages(checks.size(), missed, delivered);
+    }
+
+    // crosscheck = {mismatches: [{t, said, sentence, source, doc, doc_frag, kind …}], matched, docs} 또는 null(문서 없음)
+    private static Numbers numbers(JsonNode crosscheck) {
+        if (!crosscheck.isObject()) {
+            return null;
+        }
+        List<NumberMismatch> mismatches = new ArrayList<>();
+        for (JsonNode mismatch : crosscheck.path("mismatches")) {
+            mismatches.add(new NumberMismatch(text(mismatch.path("sentence")), text(mismatch.path("said")),
+                    text(mismatch.path("kind")), text(mismatch.path("source")), text(mismatch.path("doc_frag")),
+                    text(mismatch.path("doc")), number(mismatch.path("t"))));
+        }
+        mismatches.sort(Comparator.comparing(NumberMismatch::startSec,
+                Comparator.nullsLast(Comparator.naturalOrder())));
+        return new Numbers(crosscheck.path("matched").asInt(0), mismatches);
+    }
+
+    // habits = {openers[], endings{}, phrases[], repeats[], …} (형식 1.2). 없으면 null
+    private static Habits habits(JsonNode habits) {
+        if (!habits.isObject()) {
+            return null;
+        }
+        List<Opener> openers = new ArrayList<>();
+        for (JsonNode opener : habits.path("openers")) {
+            openers.add(new Opener(text(opener.path("word")), opener.path("count").asInt(0),
+                    opener.path("script_count").asInt(0)));
+        }
+        openers.sort(Comparator.comparingInt(Opener::count).reversed());
+
+        List<Phrase> phrases = new ArrayList<>();
+        for (JsonNode phrase : habits.path("phrases")) {
+            // 엔진은 형태소를 띄어 써서 줌("말씀 드리 면") → 화면에는 띄어쓰기를 빼라고 엔진 문서에 적혀 있음
+            String text = text(phrase.path("text"));
+            phrases.add(new Phrase(text == null ? null : text.replace(" ", ""), phrase.path("count").asInt(0),
+                    phrase.path("script_count").asInt(0), number(phrase.path("per_min"))));
+        }
+        phrases.sort(Comparator.comparingInt(Phrase::count).reversed());
+
+        return new Habits(openers, phrases, repeats(habits.path("repeats")), endings(habits.path("endings")));
+    }
+
+    // repeats = [{word, t}, …] 나올 때마다 한 줄 → 같은 말끼리 세서 많은 것부터
+    private static List<Repeat> repeats(JsonNode repeats) {
+        Map<String, Integer> counts = new LinkedHashMap<>(); // 처음 나온 순서를 지켜서, 횟수가 같으면 먼저 나온 것이 앞
+        for (JsonNode repeat : repeats) {
+            String word = text(repeat.path("word"));
+            if (word != null) {
+                counts.merge(word, 1, Integer::sum);
+            }
+        }
+        return counts.entrySet().stream()
+                .map(entry -> new Repeat(entry.getKey(), entry.getValue()))
+                .sorted(Comparator.comparingInt(Repeat::count).reversed())
+                .toList();
+    }
+
+    // endings = {yo, nida, other, hedge: {count, script_count, flag, times}}. 문장이 없으면 빈 객체 → null
+    private static Endings endings(JsonNode endings) {
+        if (!endings.path("nida").isNumber() && !endings.path("yo").isNumber()) {
+            return null;
+        }
+        JsonNode hedge = endings.path("hedge");
+        return new Endings(endings.path("nida").asInt(0), endings.path("yo").asInt(0), endings.path("other").asInt(0),
+                hedge.path("count").asInt(0), hedge.path("flag").asBoolean(false));
+    }
+
+    // ── 값 꺼내기: 칸이 없거나 타입이 다르면 null (ReportAssembler와 같은 규칙) ──
+
+    private static Double number(JsonNode node) {
+        return node.isNumber() ? node.asDouble() : null;
+    }
+
+    private static String text(JsonNode node) {
+        return node.isString() ? node.asString() : null;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+}
