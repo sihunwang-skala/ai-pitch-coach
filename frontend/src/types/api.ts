@@ -193,6 +193,7 @@ export interface ReportItem {
   score100: number | null; // 100점으로 바꾼 항목 점수 ((5점 점수 − 1) ÷ 4 × 100). 측정 못 했으면 null
   focus: ReportFocus | null;
   metrics: ReportRangeMetric[]; // 이 항목에서 잰 지표 전부, 엔진 순서 (시험 중 항목도 포함). 항목 카드의 지표 줄
+  unmeasured: string[]; // 이 항목에서 못 잰 지표 이름 (예 ['몸 흔들림']). 다 쟀으면 [] → 카드 '일부만 측정'
   comment: string | null; // AI 코치 한마디. 없으면 null
   tip: string | null; // AI 코치 다음 연습 팁. 없으면 null
 }

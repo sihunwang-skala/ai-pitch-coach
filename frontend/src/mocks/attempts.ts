@@ -342,6 +342,7 @@ export const MOCK_REPORT: ReportView = {
       evidence: ['평균 발화 속도 313음절/분 (기준 270~350) → 5.0점'],
       improveCount: 2,
       metrics: metricsOf('speech_rate'),
+      unmeasured: [],
       comment: '7장 이후 빨라졌어요.',
       tip: '숫자 앞에서 한 박자 쉬어 보세요.',
       focus: {
@@ -361,6 +362,7 @@ export const MOCK_REPORT: ReportView = {
       evidence: ['군말 1.4회/분 → 4.0점'],
       improveCount: 1,
       metrics: metricsOf('delivery'),
+      unmeasured: [],
       comment: "'어…', '그…'가 13장 앞뒤에 몰렸어요.",
       tip: null,
       focus: null,
@@ -374,6 +376,7 @@ export const MOCK_REPORT: ReportView = {
       evidence: ['정면 시선 68% → 3.5점'],
       improveCount: 1,
       metrics: metricsOf('confidence'),
+      unmeasured: ['몸 흔들림'], // 일부만 잼 → 카드 아래 '재지 못한 지표: 몸 흔들림'
       comment: '화면보다 청중 쪽을 보는 시간이 길었어요.',
       tip: null,
       focus: {
@@ -393,6 +396,7 @@ export const MOCK_REPORT: ReportView = {
       evidence: [],
       improveCount: 0,
       metrics: [],
+      unmeasured: ['목소리 높낮이', '손짓 비율', '손짓 크기', '미소 비율'],
       comment: null,
       tip: null,
       focus: null,
@@ -400,7 +404,7 @@ export const MOCK_REPORT: ReportView = {
     {
       key: 'structure',
       label: '구성·메시지',
-      score: 3.0, // 시험 중이라 총점에는 안 들어감 (항목 카드 '시험 중')
+      score: 3.0, // 시험 중이라 총점에는 안 들어감 (항목 카드 '참고용')
       score100: 50,
       inTotal: false,
       evidence: [],
@@ -416,6 +420,7 @@ export const MOCK_REPORT: ReportView = {
           inRange: false,
         },
       ],
+      unmeasured: [],
       comment: '마무리 요약이 짧아요.',
       tip: null,
       focus: null,

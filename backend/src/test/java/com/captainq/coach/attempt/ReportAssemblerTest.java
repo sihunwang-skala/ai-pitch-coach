@@ -260,6 +260,7 @@ class ReportAssemblerTest {
         Item speechRate = view.items().get(0);
         assertThat(speechRate.metrics()).extracting("label", "valueText", "inRange")
                 .containsExactly(tuple("말 빠르기", "328음절/분", false), tuple("속도 변화", "12%", true)); // 못 잰 지표는 뺌
+        assertThat(speechRate.unmeasured()).containsExactly("못 잰 지표"); // 대신 이름만 따로 → 카드 "일부만 측정"
         assertThat(speechRate.comment()).isEqualTo("7장 이후 빨라졌어요.");
         assertThat(speechRate.tip()).isEqualTo("숫자 앞에서 한 박자 쉬어 보세요.");
         // 전달 지표 표(metricRange)는 총점 제외 항목을 세지 않지만, 항목 카드는 시험 중이어도 잰 값을 보여 줌
@@ -273,6 +274,7 @@ class ReportAssemblerTest {
         assertThat(view.items().get(0).comment()).isNull();
         assertThat(view.items().get(0).tip()).isNull();
         assertThat(view.items().get(0).metrics()).isEmpty();
+        assertThat(view.items().get(0).unmeasured()).isEmpty();
     }
 
     // ── 점수 영역 (피그마 v5): 100점 · 몇 개 항목 · 회차별 종합 점수 ──

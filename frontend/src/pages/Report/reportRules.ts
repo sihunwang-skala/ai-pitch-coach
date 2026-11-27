@@ -50,29 +50,37 @@ export function pickScoreTrend(score: ReportScore): ScoreTrend {
 }
 
 // 항목 카드의 상태 — 카드 색과 칩 글자
-// warn: 기준 밖 지표가 있음(노랑) · good: 잰 지표가 모두 기준 안(초록) · test: 시험 중(총점 제외) · none: 측정 불가
-export type ItemTone = 'warn' | 'good' | 'test' | 'none';
+// warn: 기준 밖 지표가 있음(노랑) · good: 다 재서 모두 기준 안(초록) · partial: 잰 지표는 기준 안인데 못 잰 지표가 있음
+// reference: 총점에 안 넣는 참고용 항목(구성·메시지, 엔진 기준표 in_total=false) · none: 측정 불가
+export type ItemTone = 'warn' | 'good' | 'partial' | 'reference' | 'none';
 
 export interface ItemStatus {
   tone: ItemTone;
-  chip: string; // 예 '범위 밖 1', '범위 안', '시험 중', '측정 불가'
+  chip: string; // 예 '기준 밖 1개', '모두 기준 안', '일부만 측정', '참고용', '측정 불가'
 }
 
-// 순서가 중요: 점수가 없으면 무엇보다 먼저 '측정 불가', 그다음 총점 제외면 '시험 중' (시험 중 항목은 범위 밖이 있어도 노랑으로 안 칠함)
-// 피그마의 '참고용'(시선·안정감)은 엔진에 그런 표시가 없어서 쓰지 않음 → 기준 밖이 없으면 '범위 안'
+// 위에서부터 먼저 맞는 것 하나:
+// 1. 점수가 없으면 '측정 불가'  2. 총점에 안 넣는 항목이면 '참고용' (기준 밖이 있어도 노랗게 안 칠함)
+// 3. 기준 밖 지표가 있으면 '기준 밖 n개'  4. 못 잰 지표가 있으면 '일부만 측정' — 엔진은 잰 비중이 절반 이상이면 점수를 내서,
+//    나머지가 기준 안이라고 초록으로 칠하면 다 잰 것처럼 보임 (인서 님 #105 리뷰 2번)  5. 그 밖은 '모두 기준 안'
 export function pickItemStatus(item: ReportItem): ItemStatus {
   if (item.score100 === null) return { tone: 'none', chip: '측정 불가' };
-  if (!item.inTotal) return { tone: 'test', chip: '시험 중' };
+  if (!item.inTotal) return { tone: 'reference', chip: '참고용' };
   const outside = item.metrics.filter((metric) => !metric.inRange).length;
-  if (outside > 0) return { tone: 'warn', chip: `범위 밖 ${outside}` };
-  return { tone: 'good', chip: '범위 안' };
+  if (outside > 0) return { tone: 'warn', chip: `기준 밖 ${outside}개` };
+  if (item.unmeasured.length > 0) return { tone: 'partial', chip: '일부만 측정' };
+  return { tone: 'good', chip: '모두 기준 안' };
 }
 
-// 항목 카드 맨 아래 한두 문장: AI 코치 한마디 + 팁, 그리고 총점에서 뺀 이유
+// 항목 카드 맨 아래 문장: AI 코치 한마디 + 팁, 그리고 총점에서 뺀 이유 · 못 잰 지표
 export function itemNote(item: ReportItem): string | null {
   const parts = [item.comment, item.tip];
-  if (item.score100 === null) parts.push('측정하지 못해 총점에서 빼요.');
-  else if (!item.inTotal) parts.push('시험 중이라 총점에서 빼요.');
+  if (item.score100 === null) {
+    parts.push('측정하지 못해 총점에서 빼요.');
+  } else {
+    if (!item.inTotal) parts.push('총점에는 넣지 않는 참고용 항목이에요.');
+    if (item.unmeasured.length > 0) parts.push(`재지 못한 지표: ${item.unmeasured.join(', ')}`);
+  }
   const note = parts.filter((part) => part !== null && part !== '').join(' ');
   return note === '' ? null : note;
 }

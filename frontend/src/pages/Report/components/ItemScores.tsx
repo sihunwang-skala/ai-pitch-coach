@@ -1,5 +1,5 @@
 // pages/Report/components/ItemScores.tsx — 항목별 점수와 근거 (피그마 v5 '항목별 점수 · 접힘/펼침')
-// 접힘: 한 줄에 항목 이름 + 100점 칩. 누르면 펼침: 항목 카드(점수 · 막대 · 상태 칩 · 잰 지표 · AI 코치 한마디)
+// 접힘: 한 줄에 항목 이름 + 100점 칩. 누르면 펼침: 항목 카드(점수 · 막대 · 상태 칩 · 잰 지표 · AI 코치 한마디 · 못 잰 지표)
 // 펼친 카드 아래의 빠뜨린 메시지 · 숫자 대조 · 내 말버릇은 다음 단계 (엔진 칸 확인 뒤)
 import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -16,61 +16,59 @@ interface ItemScoresProps {
 const CHIP_TONE: Record<ItemTone, string> = {
   warn: shared.warn,
   good: shared.good,
-  test: shared.neutral,
+  partial: shared.neutral,
+  reference: shared.neutral,
   none: shared.neutral,
 };
 
+// 접힘·펼침 모두 같은 머리 버튼 하나로 여닫음 → 누른 뒤에도 포커스가 그 버튼에 남음 (인서 님 #105 리뷰 1번)
+// 버튼은 h2 안에 둠 (h2 안에 버튼, 버튼 안에는 글자만 — 버튼 안에 제목 태그를 넣으면 안 됨)
 export function ItemScores({ items, score }: ItemScoresProps) {
   const [isOpen, setIsOpen] = useState(false);
   const panelId = useId();
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        className={`${styles.card} ${styles.collapsed}`}
-        aria-expanded={false}
-        onClick={() => setIsOpen(true)}
-      >
-        <span className={styles.title}>항목별 점수와 근거</span>
-        <span className={styles.pills}>
-          {items.map((item) => (
-            <span key={item.key} className={`${styles.pill} ${styles[pickItemStatus(item).tone]}`}>
-              <span className={styles.pillLabel}>{item.label}</span>
-              <span className={styles.pillScore}>{item.score100 ?? '–'}</span>
-            </span>
-          ))}
-        </span>
-        <span className={styles.toggle}>근거 펼쳐 보기 ⌄</span>
-      </button>
-    );
-  }
-
   return (
-    <section id={panelId} className={`${styles.card} ${styles.open}`}>
-      <header className={styles.head}>
-        <h2 className={styles.title}>
-          항목별 점수와 근거
-          {score.total100 !== null && ` · ${score.total100}점은 이렇게 나왔어요`}
-        </h2>
+    <section className={`${styles.card} ${isOpen ? styles.open : ''}`}>
+      <h2 className={styles.heading}>
         <button
           type="button"
-          className={styles.toggle}
-          aria-expanded={true}
+          className={styles.header}
+          aria-expanded={isOpen}
           aria-controls={panelId}
-          onClick={() => setIsOpen(false)}
+          onClick={() => setIsOpen((open) => !open)}
         >
-          접기 ⌃
+          <span className={styles.title}>
+            항목별 점수와 근거
+            {isOpen && score.total100 !== null && ` · ${score.total100}점은 이렇게 나왔어요`}
+          </span>
+          {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
+          {!isOpen && (
+            <span className={styles.pills}>
+              {items.map((item) => (
+                <span
+                  key={item.key}
+                  className={`${styles.pill} ${styles[pickItemStatus(item).tone]}`}
+                >
+                  <span className={styles.pillLabel}>{item.label}</span>
+                  <span className={styles.pillScore}>{item.score100 ?? '–'}</span>
+                </span>
+              ))}
+            </span>
+          )}
+          <span className={styles.toggle}>{isOpen ? '접기 ⌃' : '근거 펼쳐 보기 ⌄'}</span>
         </button>
-      </header>
-      <ul className={styles.tiles}>
-        {items.map((item) => (
-          <ItemTile key={item.key} item={item} />
-        ))}
-      </ul>
-      <p className={styles.footnote}>
-        점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.
-      </p>
+      </h2>
+      {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
+      <div id={panelId} className={styles.panel} hidden={!isOpen}>
+        <ul className={styles.tiles}>
+          {items.map((item) => (
+            <ItemTile key={item.key} item={item} />
+          ))}
+        </ul>
+        <p className={styles.footnote}>
+          점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.
+        </p>
+      </div>
     </section>
   );
 }
@@ -95,8 +93,9 @@ function ItemTile({ item }: { item: ReportItem }) {
       <div className={styles.evidence}>
         {item.metrics.length > 0 && (
           <dl className={styles.metrics}>
-            {item.metrics.map((metric) => (
-              <div key={metric.metric ?? metric.label} className={styles.metric}>
+            {/* 지표 이름(metric)은 null일 수 있어서 순서를 붙여 겹치지 않게 (인서 님 #105 리뷰 3번) */}
+            {item.metrics.map((metric, index) => (
+              <div key={`${index}-${metric.metric ?? ''}`} className={styles.metric}>
                 <dt className={styles.metricLabel}>{metric.label}</dt>
                 <dd
                   className={`${styles.metricValue} ${metric.inRange ? '' : styles.metricOutside}`}

@@ -5,9 +5,6 @@
   border-radius: var(--radius-card);
   background: var(--color-surface);
   box-shadow: 0 8px 24px var(--color-shadow);
-  color: inherit;
-  font: inherit;
-  text-align: left;
 }
 
 .title {
@@ -18,29 +15,41 @@
 
 .toggle {
   margin-left: auto;
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
   font-size: var(--font-md);
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
   white-space: nowrap;
-  cursor: pointer;
 }
 
-/* ── 접힘: 한 줄 버튼 ── */
-.collapsed {
+/* ── 머리: 접힘·펼침 모두 같은 버튼 ── */
+.heading {
+  margin: 0;
+}
+
+.header {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  width: 100%;
   padding: var(--space-4-5) var(--space-8) var(--space-4-5) var(--space-5);
+  border: none;
+  border-radius: var(--radius-card);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.collapsed:focus-visible {
+.header:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
-  outline-offset: var(--focus-width);
+  outline-offset: calc(
+    var(--focus-width) * -1
+  ); /* 카드 안쪽에 그림 (펼쳤을 때 아래 카드와 겹치지 않게) */
+}
+
+.open .header {
+  padding: var(--space-5) var(--space-5) 0;
 }
 
 .pills {
@@ -71,17 +80,15 @@
 }
 
 /* ── 펼침 ── */
-.open {
+.panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.panel[hidden] {
+  display: none; /* display: flex가 hidden 속성을 덮어쓰지 않게 */
 }
 
 .tiles {
@@ -140,7 +147,7 @@
 .barFill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: currentcolor; /* 카드 상태 색 (아래 .warn · .good · .test) */
+  background: currentcolor; /* 카드 상태 색 (아래 .warn · .good · .partial · .reference) */
 }
 
 /* 구분선 아래: 잰 지표 줄 + AI 코치 한마디 */
@@ -218,7 +225,8 @@
   color: var(--color-success);
 }
 
-.test {
+.partial,
+.reference {
   color: var(--color-primary);
 }
 
@@ -234,25 +242,32 @@
   border-color: var(--color-success-border);
 }
 
-/* 시험 중: 숫자·지표 값은 본문 색, 막대만 청록 (기준 밖 값도 노랗게 칠하지 않음) */
-.tile.test .scoreNumber,
-.tile.test .metricOutside,
-.pill.test .pillScore {
+/* 참고용 · 일부만 측정: 숫자·지표 값은 본문 색, 막대만 청록 (참고용은 기준 밖 값도 노랗게 칠하지 않음) */
+.tile.partial .scoreNumber,
+.tile.reference .scoreNumber,
+.tile.reference .metricOutside,
+.pill.partial .pillScore,
+.pill.reference .pillScore {
   color: var(--color-text);
 }
 
-.pill.test,
+.pill.partial,
+.pill.reference,
 .pill.none {
   background: var(--color-neutral-bg);
 }
 
 @media (max-width: 720px) {
-  .collapsed {
+  .header {
     flex-wrap: wrap;
     padding: var(--space-4);
   }
 
-  .open {
-    padding: var(--space-4);
+  .open .header {
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .panel {
+    padding: var(--space-3) var(--space-4) var(--space-4);
   }
 }
