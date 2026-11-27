@@ -27,9 +27,10 @@ public interface ProposalRepository extends JpaRepository<Proposal, Long> {
     @Query("update Proposal p set p.engineProjectId = :engineProjectId where p.id = :proposalId and p.engineProjectId is null")
     int linkEngineProjectIfAbsent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId);
 
-    // 엔진에서 사라진 예전 번호일 때만 새 번호로 바꿈. 새 발표 건에는 발표 자료가 없으니 보낸 버전도 비움
+    // 엔진에서 사라진 예전 번호일 때만 새 번호로 바꿈. 새 발표 건에는 발표 자료·RFP·제안서가 없으니 보낸 버전도 모두 비움
     @Modifying(clearAutomatically = true)
-    @Query("update Proposal p set p.engineProjectId = :engineProjectId, p.engineSlidesVersion = null"
+    @Query("update Proposal p set p.engineProjectId = :engineProjectId, p.engineSlidesVersion = null,"
+            + " p.engineRfpVersion = null, p.engineProposalDocVersion = null"
             + " where p.id = :proposalId and p.engineProjectId = :staleEngineProjectId")
     int replaceEngineProject(@Param("proposalId") Long proposalId, @Param("staleEngineProjectId") String staleEngineProjectId,
                              @Param("engineProjectId") String engineProjectId);
@@ -39,4 +40,15 @@ public interface ProposalRepository extends JpaRepository<Proposal, Long> {
     @Query("update Proposal p set p.engineSlidesVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
     int markEngineSlidesSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
                              @Param("version") int version);
+
+    // RFP·제안서를 글로 보낸 버전을 남김 (markEngineSlidesSent와 같은 조건)
+    @Modifying(clearAutomatically = true)
+    @Query("update Proposal p set p.engineRfpVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
+    int markEngineRfpSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
+                          @Param("version") int version);
+
+    @Modifying(clearAutomatically = true)
+    @Query("update Proposal p set p.engineProposalDocVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
+    int markEngineProposalDocSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
+                                  @Param("version") int version);
 }

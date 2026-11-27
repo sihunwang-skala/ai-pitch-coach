@@ -51,6 +51,10 @@ public class Proposal extends BaseTimeEntity {
     // 같은 버전이면 분석할 때마다 다시 보내지 않으려고 (EngineProjectLinker). 발표 건을 새로 만들면 null로 돌아감
     private Integer engineSlidesVersion;
 
+    // 엔진 발표 건에 글로 보낸 RFP·제안서 버전 (발표 자료와 같은 규칙). 엔진은 이 글로 숫자 대조·발표 전략을 만듦
+    private Integer engineRfpVersion;
+    private Integer engineProposalDocVersion;
+
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,
                      LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes){
