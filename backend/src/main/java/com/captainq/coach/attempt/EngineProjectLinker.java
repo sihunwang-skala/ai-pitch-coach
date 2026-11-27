@@ -96,12 +96,32 @@ public class EngineProjectLinker {
                 return;
             }
             DocumentFile file = latestFile.get();
-            String text = engineClient.extractText(file);
+            String text = extractTextOrEmpty(proposalId, type, file);
             engineClient.updateProjectText(engineProjectId, type, text);
             attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, file.version());
         } catch (BusinessException e) {
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 파일에서 글을 뽑음. 사용자 파일 문제(스캔 PDF·깨진 파일, DOCUMENT_TEXT_UNREADABLE)면 빈 글 (#98 리뷰 1번)
+     * 왜 빈 글로 넣고 기록까지 하나: 그냥 넘기면 엔진에 예전 버전 글이 남아 옛 RFP로 숫자 대조·질의응답을 하고,
+     * 기록이 없으니 분석할 때마다 같은 파일을 또 보내 또 거절당함 → 빈 글로 덮어 옛 글을 지우고, 이 버전은 처리한 것으로 기록.
+     * 사용자가 파일을 다시 올리면 버전이 올라가서 그때 다시 시도함
+     * 엔진 연결 실패(ENGINE_UNAVAILABLE)는 다음엔 될 수 있으니 그대로 던짐 → syncText가 기록 없이 넘어가 다음 분석 때 다시 시도
+     */
+    private String extractTextOrEmpty(Long proposalId, DocumentType type, DocumentFile file) {
+        try {
+            return engineClient.extractText(file);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() != ErrorCode.DOCUMENT_TEXT_UNREADABLE) {
+                throw e;
+            }
+            log.warn("문서에서 글을 읽지 못해 빈 글로 넣음 (다시 올리기 전까지 다시 안 보냄): proposalId={} type={}",
+                    proposalId, type);
+            return "";
         }
     }
 

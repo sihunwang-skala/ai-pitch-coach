@@ -226,16 +226,45 @@ class EngineProjectLinkerTest {
     }
 
     @Test
-    void 문서_글_글을_못_뽑으면_분석은_계속하고_넣지도_기록하지도_않음() { // 스캔 PDF·깨진 파일 (엔진 400)
+    void 문서_글_파일에서_글을_못_읽으면_빈_글로_덮고_그_버전을_기록함() { // 스캔 PDF·깨진 파일 (엔진 400, #98 리뷰 1번)
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
-        when(proposal.getEngineRfpVersion()).thenReturn(null);
+        when(proposal.getEngineRfpVersion()).thenReturn(2); // 예전에 v2 글을 보냄 → 엔진에 남아 있음
         when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
         when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
         when(engineClient.extractText(rfpV3)).thenThrow(new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE));
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient).updateProjectText("p1", DocumentType.RFP, ""); // 옛 v2 글을 지움
+        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, 3); // 다음 분석 때 같은 파일을 또 안 보냄
+    }
+
+    @Test
+    void 문서_글_엔진에_연결이_안_되면_분석은_계속하고_넣지도_기록하지도_않음() { // 다음 분석 때 다시 시도
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineRfpVersion()).thenReturn(null);
+        when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
+        when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
+        when(engineClient.extractText(rfpV3)).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).updateProjectText(anyString(), any(), anyString());
         verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), anyInt());
+    }
+
+    @Test
+    void 문서_글_발표_건을_새로_만들었으면_기록된_RFP_버전과_상관없이_다시_보냄() { // #98 리뷰 3번
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(false);
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
+        when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
+        when(proposal.getEngineRfpVersion()).thenReturn(3); // 예전 발표 건(p1)에 보낸 버전 — 새 발표 건(p2)에는 없음
+        when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
+        when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
+        when(engineClient.extractText(rfpV3)).thenReturn("평가항목 | 배점");
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p2");
+        verify(engineClient).updateProjectText("p2", DocumentType.RFP, "평가항목 | 배점");
     }
 }
