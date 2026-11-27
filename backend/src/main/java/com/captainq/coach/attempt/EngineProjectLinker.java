@@ -53,7 +53,7 @@ public class EngineProjectLinker {
     /**
      * 최신 발표 자료를 엔진 발표 건에 보냄 (안건 6 ②). 이미 보낸 버전이면 건너뜀.
      * 보내기가 실패해도 분석은 계속함: 발표 자료가 없어도 말하기 지표(속도·군말·시선)는 채점되고,
-     * 버전을 남기지 않았으니 다음 분석 때 다시 보냄
+     * 버전을 남기지 않았으니 다음 분석 때 다시 보냄 (파일을 못 읽는 경우는 uploadSlidesOrClear)
      */
     private void syncSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion) {
         // 버전만 먼저 봄 (파일은 아직 안 읽음). 올린 적 없거나 이미 보낸 버전이면 할 일 없음
@@ -71,11 +71,31 @@ public class EngineProjectLinker {
                 return;
             }
             DocumentFile file = latestFile.get();
-            engineClient.uploadSlides(engineProjectId, file);
+            uploadSlidesOrClear(proposalId, engineProjectId, file);
             attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, file.version());
         } catch (BusinessException e) {
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 발표 자료를 올림. 엔진이 못 읽는 파일(망가진 파일·글꼴이 깨진 PDF, DOCUMENT_TEXT_UNREADABLE)이면 발표 건의 발표 자료를 비움
+     * 왜 비우고 기록까지 하나 (extractTextOrEmpty와 같은 이유): 그냥 넘기면 엔진에 예전 버전 슬라이드·노트 대본이 남아
+     * 새 리허설을 옛 자료로 분석하고, 기록이 없으니 분석할 때마다 같은 파일을 또 보내 또 거절당함.
+     * 사용자가 파일을 다시 올리면 버전이 올라가서 그때 다시 시도함
+     * 엔진 연결 실패(ENGINE_UNAVAILABLE)는 그대로 던짐 → syncSlides가 기록 없이 넘어가 다음 분석 때 다시 시도
+     */
+    private void uploadSlidesOrClear(Long proposalId, String engineProjectId, DocumentFile file) {
+        try {
+            engineClient.uploadSlides(engineProjectId, file);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() != ErrorCode.DOCUMENT_TEXT_UNREADABLE) {
+                throw e;
+            }
+            log.warn("발표 자료를 읽지 못해 발표 건의 발표 자료를 비움 (다시 올리기 전까지 다시 안 보냄): proposalId={}",
+                    proposalId);
+            engineClient.clearSlides(engineProjectId); // 비우기가 실패하면(ENGINE_UNAVAILABLE) 기록 없이 다음 분석 때 다시
         }
     }
 
