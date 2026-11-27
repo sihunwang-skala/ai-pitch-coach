@@ -1,6 +1,13 @@
 // pages/Report/reportRules.ts — 발표 리포트에서 "무엇을 보여 줄지" 고르는 규칙
 // 화면 모양(컴포넌트)과 나눠 둠: 규칙만 바꿔도 화면은 그대로, 나중에 테스트하기도 쉬움
-import type { ReportAlert, ReportItem, ReportScore, ReportScorePoint } from '@/types/api';
+import type {
+  ReportAlert,
+  ReportHeader,
+  ReportItem,
+  ReportScore,
+  ReportScorePoint,
+} from '@/types/api';
+import { formatClock, formatDuration } from '@/utils/duration';
 
 // 영상 옆 "문제 구간" 목록에 넣을 구간 (누르면 그 시각부터 재생)
 // 고칠 점만 (제목이 "문제 구간"이라 잘한 점·판단 보류는 뺌), 눌러서 갈 시각이 있는 것만. 순서는 서버가 준 시작 시각 순
@@ -12,19 +19,21 @@ export function pickProblems(alerts: ReportAlert[]): ReportAlert[] {
 
 // 점수 영역에 보여 줄 "얼마나 늘었나"
 export interface ScoreTrend {
-  practiceCount: number; // 꺾은선에 찍힌 회차 수 → "3회 연습"
+  // 꺾은선에 찍힌 회차 수 → "3개 회차 비교". 실제 연습 횟수와 다를 수 있어서(기준표가 바뀌었거나 영상만 올린 회차는 빠짐)
+  // "n회 연습"이 아니라 "n개 회차 비교"로 보여 줌 (인서 님 #102 리뷰 2번)
+  pointCount: number;
   previous: { attemptNo: number; diff: number } | null; // 바로 앞 점과의 차이 → "▲ 4점 2회차보다". 없으면 칩 안 보임
   fromFirst: number | null; // 첫 점과의 차이 → "처음보다 +9점". 없으면 그 글은 안 보임
 }
 
 type ScoredPoint = ReportScorePoint & { total100: number };
 
-// 점수 영역의 "▲ 4점 2회차보다" · "3회 연습 · 처음보다 +9점"
+// 점수 영역의 "▲ 4점 2회차보다" · "3개 회차 비교 · 처음보다 +9점"
 // history는 서버가 이미 "나란히 둘 수 있는 회차"만 골라서 회차 순으로 줌 → 여기서는 차이만 계산
 export function pickScoreTrend(score: ReportScore): ScoreTrend {
-  const practiceCount = score.history.length;
+  const pointCount = score.history.length;
   const total = score.total100;
-  if (total === null) return { practiceCount, previous: null, fromFirst: null }; // 이번 점수가 없으면 비교할 게 없음
+  if (total === null) return { pointCount, previous: null, fromFirst: null }; // 이번 점수가 없으면 비교할 게 없음
 
   // 점수가 있는 점만 (총점이 없는 회차는 비교 대상이 아님). 마지막 점 = 이번 회차
   // `point is ScoredPoint`: "걸러 낸 뒤엔 total100이 number"라고 TS에 알려 줌 → 아래에서 null 검사를 또 안 해도 됨
@@ -33,7 +42,7 @@ export function pickScoreTrend(score: ReportScore): ScoreTrend {
   const first = scored[0]; // 점이 하나뿐이면 이번 회차 자신
 
   return {
-    practiceCount,
+    pointCount,
     previous:
       before === undefined ? null : { attemptNo: before.attemptNo, diff: total - before.total100 },
     fromFirst: first === undefined || first === scored.at(-1) ? null : total - first.total100,
@@ -66,4 +75,19 @@ export function itemNote(item: ReportItem): string | null {
   else if (!item.inTotal) parts.push('시험 중이라 총점에서 빼요.');
   const note = parts.filter((part) => part !== null && part !== '').join(' ');
   return note === '' ? null : note;
+}
+
+// 영상 다시 보기 제목 옆 발표 시간 칩 — 제한 시간을 넘기면 빨간 칩 (11/23 회의: 시간 초과는 빨간 글씨)
+// null이면 칩 안 보임 (발표 시간을 모름)
+export function pickTimeChip(
+  header: ReportHeader,
+): { tone: 'bad' | 'good' | 'neutral'; text: string } | null {
+  if (header.durationSec === null) return null;
+  const spentSec = Math.round(header.durationSec);
+  const spent = `발표 ${formatClock(spentSec)}`;
+  if (header.presentationMinutes === null) return { tone: 'neutral', text: spent }; // 제한 시간을 안 정한 제안
+  const overSec = spentSec - header.presentationMinutes * 60;
+  if (overSec > 0) return { tone: 'bad', text: `${spent} · ${formatDuration(overSec)} 초과` };
+  if (overSec === 0) return { tone: 'good', text: `${spent} · 딱 맞음` };
+  return { tone: 'good', text: `${spent} · ${formatDuration(-overSec)} 남음` };
 }

@@ -1,10 +1,12 @@
 // pages/Report/components/VideoReview.tsx — 발표 영상 다시 보기 + 문제 구간 (피그마 v4 section.card.video-review)
+// 제목 옆에 발표 시간 칩: 제한 시간을 넘기면 빨강 (인서 님 #102 리뷰 1번)
 // 문제 구간(목록·영상 아래 표시)을 누르면 영상이 그 시각부터 재생됨
 import { useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import type { ReportAlert, ReportAlertType } from '@/types/api';
+import type { ReportAlert, ReportAlertType, ReportHeader } from '@/types/api';
 import { formatClock } from '@/utils/duration';
+import { pickTimeChip } from '../reportRules';
 import styles from '../ReportPage.module.css';
 
 type Tone = 'warn' | 'good' | 'neutral';
@@ -48,8 +50,7 @@ interface VideoReviewProps {
   videoId: number | null; // null이면 엔진에서 가져온 회차라 영상이 없음
   failed: boolean; // 연달아 실패해서 영상 대신 안내 문구를 보여 주는 중 (리포트의 다른 "그 장면 보기"도 끄려고 위에서 들고 있음)
   onFailedChange: (failed: boolean) => void;
-  attemptNo: number;
-  durationSec: number | null;
+  header: ReportHeader; // 회차 번호 · 발표 시간 · 제한 시간
   problems: ReportAlert[];
   onSeek: (sec: number) => void;
 }
@@ -59,8 +60,7 @@ export function VideoReview({
   videoId,
   failed,
   onFailedChange,
-  attemptNo,
-  durationSec,
+  header,
   problems,
   onSeek,
 }: VideoReviewProps) {
@@ -68,7 +68,8 @@ export function VideoReview({
   const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
   const [failures, setFailures] = useState(0); // 연달아 실패한 횟수 (재생이 되면 0으로)
   const resumeRef = useRef<Resume | null>(null); // 다시 받은 뒤 돌아갈 곳
-  const totalSec = durationSec ?? 0;
+  const totalSec = header.durationSec ?? 0;
+  const timeChip = pickTimeChip(header);
   const hasVideo = videoId !== null;
   const canSeek = hasVideo && !failed; // 영상이 있고 지금 보여 주는 중일 때만 구간을 눌러 옮길 수 있음
 
@@ -94,6 +95,9 @@ export function VideoReview({
     <section className={styles.card}>
       <header className={styles.cardHead}>
         <h2 className={styles.cardTitle}>발표 영상 다시 보기</h2>
+        {timeChip !== null && (
+          <span className={`${shared.chip} ${shared[timeChip.tone]}`}>{timeChip.text}</span>
+        )}
         {canSeek && (
           <span className={styles.cardHint}>문제 구간을 누르면 그 장면부터 재생돼요</span>
         )}
@@ -122,7 +126,7 @@ export function VideoReview({
               }
               controls
               preload="metadata"
-              aria-label={`${attemptNo}회차 발표 영상`}
+              aria-label={`${header.attemptNo}회차 발표 영상`}
               onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
               // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
               onError={(event) => {

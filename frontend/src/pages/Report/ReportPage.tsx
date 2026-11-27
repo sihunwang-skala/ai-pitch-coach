@@ -59,8 +59,7 @@ function Report({ report }: { report: ReportView }) {
           videoId={header.videoId}
           failed={videoFailed}
           onFailedChange={setVideoFailed}
-          attemptNo={header.attemptNo}
-          durationSec={header.durationSec}
+          header={header}
           problems={pickProblems(report.alerts)}
           onSeek={seek}
         />
