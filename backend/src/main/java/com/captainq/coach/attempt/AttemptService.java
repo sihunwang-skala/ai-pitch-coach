@@ -236,7 +236,10 @@ public class AttemptService {
         Long videoId = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attemptId)
                 .map(Video::getId)
                 .orElse(null);
-        return reportAssembler.assemble(attempt, proposal.getTitle(), proposal.getPresentationMinutes(), videoId);
+        // 회차별 종합 점수 꺾은선에 쓸 회차를 고르려고 같은 제안의 회차 전체를 같이 넘김
+        List<Attempt> attemptsOfProposal = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId);
+        return reportAssembler.assemble(attempt, proposal.getTitle(), proposal.getPresentationMinutes(), videoId,
+                attemptsOfProposal);
     }
 
     // 엔진에서 받아 검사까지 끝난 리포트를 새 회차로 저장 (AttemptImportService가 엔진 호출 뒤에 부름)

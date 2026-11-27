@@ -50,10 +50,12 @@ class AttemptServiceTest {
         Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.8", 4.1, 300.0, LocalDateTime.now(), "{}");
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(done));
         when(proposal.getPresentationMinutes()).thenReturn(15); // 가짜 제안은 정해 주지 않으면 null이 아니라 0을 돌려줌
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(done));
 
         service.getReport(7L, 3L);
 
-        verify(reportAssembler).assemble(done, "신사업 제안", 15, null); // 제안의 발표 시간 그대로, 가져온 회차라 영상 없음
+        // 제안의 발표 시간 그대로, 가져온 회차라 영상 없음, 회차별 점수용으로 같은 제안의 회차 전체
+        verify(reportAssembler).assemble(done, "신사업 제안", 15, null, List.of(done));
     }
 
     @Test
@@ -69,7 +71,7 @@ class AttemptServiceTest {
         when(attemptRepository.findById(3L)).thenReturn(Optional.of(done));
 
         assertError(() -> service.getReport(8L, 3L), ErrorCode.ATTEMPT_NOT_FOUND); // 회차 3은 제안 7의 것
-        verify(reportAssembler, never()).assemble(any(), any(), any(), any());
+        verify(reportAssembler, never()).assemble(any(), any(), any(), any(), any());
     }
 
     @Test
