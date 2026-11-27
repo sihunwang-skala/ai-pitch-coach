@@ -19,6 +19,7 @@
 """
 import html
 import re
+from collections import Counter
 import zipfile
 from pathlib import Path
 
@@ -242,7 +243,6 @@ def hangul_garbled(text):
     방법: 깨진 글은 몇 안 되는 글자가 계속 반복된다 → 한글 GARBLE_MIN_HANGUL자 이상일 때 상위 3글자 비율 > GARBLE_TOP3_SHARE
     한계: 이렇게 '몇 글자로 몰리는' 깨짐만 잡는다. 엉뚱한 글자로 고르게 흩어지는 깨짐은 실제 예시가 없어 확인 못 함
     """
-    from collections import Counter
     h = re.findall(r"[가-힣]", text or "")
     if len(h) < GARBLE_MIN_HANGUL:
         return None

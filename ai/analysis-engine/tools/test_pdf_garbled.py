@@ -58,20 +58,30 @@ def main():
     print("2 통과: /api/extract 깨진 글 400, 정상 글 200")
 
     # 3. 발표 자료 PDF 올리기 (임시 데이터 폴더 — 실제 data/ 안 건드림)
+    # PROJECTS·DATA는 finally에서 되돌린다 — 나중에 시험을 한 번에 돌려도 다음 시험이 임시 폴더를 보지 않게 (PR #100 리뷰)
     tmp = Path(tempfile.mkdtemp())
-    server.PROJECTS, server.DATA = tmp / "projects", tmp / "sessions"
-    server.PROJECTS.mkdir()
-    server.DATA.mkdir()
-    pid = c.post("/api/projects", json={"title": "깨진 PDF 시험"}).json()["id"]
+    orig_dirs = server.PROJECTS, server.DATA
     orig_load = M.load_slides
     try:
+        server.PROJECTS, server.DATA = tmp / "projects", tmp / "sessions"
+        server.PROJECTS.mkdir()
+        server.DATA.mkdir()
+        pid = c.post("/api/projects", json={"title": "깨진 PDF 시험"}).json()["id"]
         M.load_slides = lambda path: [{"n": 1, "text": GARBLED, "notes": "", "hidden": False}]
         r = c.post(f"/api/projects/{pid}/slides", files={"file": ("slides.pdf", pdf_bytes, "application/pdf")})
         assert r.status_code == 400 and "엉뚱한 한글" in r.json()["detail"], (r.status_code, r.text)
         assert not (c.get(f"/api/projects/{pid}").json().get("slides_text") or ""), "막았는데 슬라이드 글이 저장됨"
+        print("3 통과: 발표 자료 PDF 깨진 글 400, 발표 건은 그대로")
+        # 3-1. 망가진 파일은 500이 아니라 400 (PR #100 리뷰 질문 2, 구현기록 107). 진짜 읽기 함수로 (바꿔 끼우지 않음)
+        M.load_slides = orig_load
+        for name, data in [("broken.pptx", b"not a zip"), ("broken.pdf", b"%PDF-1.4 cut"), ("empty.pdf", b"")]:
+            r = c.post(f"/api/projects/{pid}/slides", files={"file": (name, data, "application/octet-stream")})
+            assert r.status_code == 400 and "읽지 못함" in r.json()["detail"], (name, r.status_code, r.text[:200])
+        assert not (c.get(f"/api/projects/{pid}").json().get("slides_text") or ""), "망가진 파일인데 슬라이드 글이 저장됨"
+        print("3-1 통과: 망가진 pptx·pdf 400, 발표 건은 그대로")
     finally:
         M.load_slides = orig_load
-    print("3 통과: 발표 자료 PDF 깨진 글 400, 발표 건은 그대로")
+        server.PROJECTS, server.DATA = orig_dirs
 
     # 4. 실제 파일 (있을 때만)
     import os
