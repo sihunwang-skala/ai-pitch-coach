@@ -5,19 +5,21 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
-import {
-  addMyQuestion,
-  removeMyQuestion,
-  updateMyQuestion,
-  useMyQuestions,
-  type MyQuestion,
-} from '@/lib/myQuestions';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
+import type { MyQuestion } from '@/types/api';
 import { parseId } from '@/utils/params';
 import styles from './QaStartPage.module.css';
+import {
+  MAX_QUESTION_LENGTH,
+  MAX_QUESTIONS,
+  withAdded,
+  withEdited,
+  withRemoved,
+} from './myQuestionList';
 import { EVALUATORS, getPracticeMin } from './qaConfig';
 
 // 진행 방법 — 화면에 보이는 순서 그대로
@@ -39,7 +41,10 @@ export function QaStartPage() {
 
 function QaStart({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const questions = useMyQuestions(proposalId);
+  const myQuestions = useMyQuestionsQuery(proposalId); // 서버에 저장된 목록
+  const save = useSaveMyQuestionsMutation(proposalId); // 목록을 통째로 저장
+  const questions = myQuestions.data ?? []; // 받기 전에는 빈 목록
+  const isFull = questions.length >= MAX_QUESTIONS;
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
@@ -49,9 +54,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
   // 새 질문 추가 (입력 칸에서 Enter를 누르거나 '질문 추가'를 눌렀을 때)
   function handleAdd() {
     const text = draft.trim();
-    if (text === '') return;
-    addMyQuestion(proposalId, text);
-    setDraft('');
+    if (text === '' || isFull) return;
+    save.mutate(withAdded(questions, text), { onSuccess: () => setDraft('') });
   }
 
   // '수정'을 눌렀을 때: 그 줄을 입력 칸으로 바꿈
@@ -65,8 +69,12 @@ function QaStart({ proposalId }: { proposalId: number }) {
     if (editingId === null) return;
     const text = editText.trim();
     if (text === '') return;
-    updateMyQuestion(proposalId, editingId, text);
-    setEditingId(null);
+    save.mutate(withEdited(questions, editingId, text), { onSuccess: () => setEditingId(null) });
+  }
+
+  // '삭제'를 눌렀을 때
+  function handleRemove(question: MyQuestion) {
+    save.mutate(withRemoved(questions, question.id));
   }
 
   return (
@@ -128,16 +136,38 @@ function QaStart({ proposalId }: { proposalId: number }) {
               onChange={(event) => setDraft(event.target.value)}
               placeholder="연습 중에 꼭 받고 싶은 질문을 적어 주세요. 예) 전담 PM의 유사 사업 경험은 몇 건인가요?"
               aria-label="추가할 질문"
+              maxLength={MAX_QUESTION_LENGTH}
             />
-            <button type="submit" className={shared.primary} disabled={draft.trim() === ''}>
+            <button
+              type="submit"
+              className={shared.primary}
+              disabled={draft.trim() === '' || isFull || save.isPending || myQuestions.isPending}
+            >
               질문 추가
             </button>
           </form>
 
           {/* 추가된 목록 */}
           <div className={styles.list}>
-            <p className={styles.listHead}>추가한 질문 {questions.length}개</p>
-            {questions.length === 0 && <p className={styles.empty}>아직 추가한 질문이 없어요.</p>}
+            <p className={styles.listHead}>
+              추가한 질문 {questions.length}개
+              {isFull && ` · 질문은 ${MAX_QUESTIONS}개까지 추가할 수 있어요`}
+            </p>
+            {/* 목록을 못 받았을 때 / 저장을 못 했을 때 (서버가 준 문장을 그대로 보여 줌) */}
+            {myQuestions.isError && (
+              <p className={shared.error} role="alert">
+                {myQuestions.error.message}
+              </p>
+            )}
+            {save.isError && (
+              <p className={shared.error} role="alert">
+                {save.error.message}
+              </p>
+            )}
+            {myQuestions.isPending && <p className={styles.empty}>질문을 불러오고 있어요.</p>}
+            {myQuestions.isSuccess && questions.length === 0 && (
+              <p className={styles.empty}>아직 추가한 질문이 없어요.</p>
+            )}
             <ul className={styles.rows}>
               {questions.map((question) => (
                 <li key={question.id} className={styles.row}>
@@ -148,10 +178,12 @@ function QaStart({ proposalId }: { proposalId: number }) {
                         value={editText}
                         onChange={(event) => setEditText(event.target.value)}
                         aria-label="질문 고치기"
+                        maxLength={MAX_QUESTION_LENGTH}
                       />
                       <button
                         type="button"
                         className={`${shared.outline} ${shared.small}`}
+                        disabled={save.isPending}
                         onClick={handleSaveEdit}
                       >
                         저장
@@ -177,7 +209,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
                       <button
                         type="button"
                         className={`${shared.outline} ${shared.small} ${styles.danger}`}
-                        onClick={() => removeMyQuestion(proposalId, question.id)}
+                        disabled={save.isPending}
+                        onClick={() => handleRemove(question)}
                       >
                         삭제
                       </button>
