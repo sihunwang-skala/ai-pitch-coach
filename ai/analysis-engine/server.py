@@ -755,7 +755,8 @@ def update_project(pid: str, body: dict = Body(..., examples=[D.PROJECT_BODY_EXA
     return pr
 
 
-@app.post("/api/projects/{pid}/slides", tags=["발표 건"], summary="발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트", responses={200: {"model": D.SlidesUploaded}})
+@app.post("/api/projects/{pid}/slides", tags=["발표 건"], summary="발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트",
+          responses={200: {"model": D.SlidesUploaded}, 400: {"description": "사용자 파일 문제(다시 보내도 같음): pptx·pdf가 아님, 파일이 망가져 못 읽음, 깨진 글꼴 PDF"}})
 def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False):
     """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
 
@@ -763,6 +764,10 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면
     (pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
     출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}
+    400 이유(모두 사용자 파일 문제 — 같은 파일을 다시 보내도 같은 400, 발표 건은 바뀌지 않음): pptx·pdf가 아님,
+    파일이 망가져 못 읽음(zip이 아닌 pptx, 잘린 pdf 등), PDF 글자가 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106).
+    이 API가 채우는 칸은 slides_text·slide_titles·(pptx 노트가 있으면) script_text 셋뿐이다. 메시지(messages)는
+    /messages/auto를 불렀을 때만, 발표 전략은 RFP·회사 글에서 만들어 슬라이드와 무관하다 (구현기록 107)
     """
     pr = get_project(pid)
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
@@ -772,8 +777,17 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp.flush()
-        slides = M.load_slides(tmp.name)
-        hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
+        # 망가진 파일은 예전엔 500 → 백엔드가 "엔진 연결 실패"로 보고 분석 때마다 다시 보냄. 사용자 파일 문제이니 400 (PR #100 리뷰, 구현기록 107)
+        # zip이 아닌 pptx(BadZipFile), 슬라이드 XML이 빠진 pptx(KeyError), 잘린·암호 pdf(pypdf 오류) 등 읽기 중 나는 오류를 모두 400으로
+        try:
+            slides = M.load_slides(tmp.name)
+            hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
+        except Exception as e:
+            raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
+    # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
+    bad = M.hangul_garbled("\n".join(x["text"] for x in slides)) if suffix == ".pdf" else None
+    if bad:
+        raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. pptx로 올리거나 원본에서 PDF를 다시 만들어 주세요")
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
     pr["slide_titles"] = "\n".join(M.slide_titles(slides))
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
@@ -869,6 +883,7 @@ async def extract_text(file: UploadFile = File(...)):
     """RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
+    PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
     DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —
     예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
@@ -899,6 +914,10 @@ async def extract_text(file: UploadFile = File(...)):
         ok = len(re.findall(r"[가-힣A-Za-z0-9.,%()\-:/·]", text)) / max(1, len(re.sub(r"\s", "", text)))
         if ok < 0.7:
             raise HTTPException(400, f"PDF 글자가 깨져서 나옴 (정상 글자 {ok:.0%}). 글꼴 정보가 없는 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 글을 복사해 붙여 넣으세요")
+        # 정상 글자처럼 보여도 엉뚱한 한글 몇 개로 몰린 글(예: "한한한 연연연")은 깨진 글꼴 PDF (구현기록 106)
+        bad = M.hangul_garbled(text)
+        if bad:
+            raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 docx로 올려 주세요")
         return {"text": text, "pages": pages, "chars": len(text)}
     try:
         text = data.decode("utf-8")

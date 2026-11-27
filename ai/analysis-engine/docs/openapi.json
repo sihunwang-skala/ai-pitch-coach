@@ -1060,7 +1060,7 @@
      "발표 건"
     ],
     "summary": "발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트",
-    "description": "발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).\n\npptx에 발표자 노트가 있으면 \"[슬라이드 N]\" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면\n그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면\n(pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.\n출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}",
+    "description": "발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).\n\npptx에 발표자 노트가 있으면 \"[슬라이드 N]\" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면\n그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면\n(pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.\n출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}\n400 이유(모두 사용자 파일 문제 — 같은 파일을 다시 보내도 같은 400, 발표 건은 바뀌지 않음): pptx·pdf가 아님,\n파일이 망가져 못 읽음(zip이 아닌 pptx, 잘린 pdf 등), PDF 글자가 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106).\n이 API가 채우는 칸은 slides_text·slide_titles·(pptx 노트가 있으면) script_text 셋뿐이다. 메시지(messages)는\n/messages/auto를 불렀을 때만, 발표 전략은 RFP·회사 글에서 만들어 슬라이드와 무관하다 (구현기록 107)",
     "operationId": "upload_slides_api_projects__pid__slides_post",
     "parameters": [
      {
@@ -1103,6 +1103,9 @@
         }
        }
       }
+     },
+     "400": {
+      "description": "사용자 파일 문제(다시 보내도 같음): pptx·pdf가 아님, 파일이 망가져 못 읽음, 깨진 글꼴 PDF"
      },
      "422": {
       "description": "Validation Error",
@@ -1199,7 +1202,7 @@
   "/api/extract": {
    "post": {
     "summary": "Extract Text",
-    "description": "RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.\n\n출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.\nDOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —\n예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.",
+    "description": "RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.\n\n출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.\nPDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)\nDOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —\n예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.",
     "operationId": "extract_text_api_extract_post",
     "requestBody": {
      "content": {
