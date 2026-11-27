@@ -7,12 +7,21 @@ interface PageHeroProps {
   title: string;
   subtitle?: string;
   eyebrow?: ReactNode; // 제목 위 작은 줄 (제안 이름 칩 등)
+  beforeTitle?: ReactNode; // 제목 바로 왼쪽 (뒤로가기 버튼 등)
   actions?: ReactNode; // 제목 오른쪽 (검색·버튼 등)
   below?: ReactNode; // 제목 아래 (단계 줄 등)
   children: ReactNode; // 본문 (카드들)
 }
 
-export function PageHero({ title, subtitle, eyebrow, actions, below, children }: PageHeroProps) {
+export function PageHero({
+  title,
+  subtitle,
+  eyebrow,
+  beforeTitle,
+  actions,
+  below,
+  children,
+}: PageHeroProps) {
   return (
     <div className={styles.hero}>
       <div className={styles.backdrop} aria-hidden="true" />
@@ -22,7 +31,10 @@ export function PageHero({ title, subtitle, eyebrow, actions, below, children }:
         <div className={styles.titleRow}>
           <div className={styles.titles}>
             {eyebrow}
-            <h1 className={styles.title}>{title}</h1>
+            <div className={styles.titleLine}>
+              {beforeTitle}
+              <h1 className={styles.title}>{title}</h1>
+            </div>
             {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
           </div>
           {actions !== undefined && <div className={styles.actions}>{actions}</div>}

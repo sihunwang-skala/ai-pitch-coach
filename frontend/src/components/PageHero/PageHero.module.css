@@ -65,6 +65,15 @@
   gap: var(--space-3);
   flex: 1;
   min-width: 0;
+  padding-left: var(--space-3); /* 제목 묶음만 본문보다 12px 안쪽 (피그마 v4 'hgroup') */
+}
+
+/* 제목 한 줄 — beforeTitle(뒤로가기 버튼)이 있으면 제목 왼쪽에 나란히, 세로 가운데 (피그마 v4 'div.title-row') */
+.titleLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .title {
@@ -122,6 +131,7 @@
 
   .titles {
     flex-basis: 100%;
+    padding-left: 0; /* 좁은 화면에서는 본문과 같은 줄에 맞춤 */
   }
 
   .actions {

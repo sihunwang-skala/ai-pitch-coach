@@ -398,3 +398,17 @@ export interface QaSessionSummary {
   weakCount: number;
   averageAnswerSec: number | null; // 답한 질문이 없으면 null
 }
+
+// ── 질의응답 연습 · 내가 추가한 질문 ── (백엔드 PR 88)
+// GET /api/proposals/{proposalId}/qa-questions → MyQuestion[] (추가한 순서)
+// PUT /api/proposals/{proposalId}/qa-questions   요청 MyQuestionsUpdateRequest → 응답 MyQuestion[] (바뀐 목록)
+// 질문 하나씩 더하고 지우는 주소는 없음. 고칠 때마다 목록 전체를 보내서 통째로 바꿈 (빈 목록이면 모두 지움)
+// 글이 비었거나 500자 초과, 20개 초과면 400. 글 앞뒤 공백은 서버가 빼고 저장
+export interface MyQuestion {
+  id: number; // 저장할 때마다 새로 매겨질 수 있음 — 화면의 key와 '지금 고치는 줄' 표시에만 씀
+  text: string;
+}
+
+export interface MyQuestionsUpdateRequest {
+  questions: { text: string }[]; // id는 보내지 않음
+}

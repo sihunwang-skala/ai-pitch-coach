@@ -8,6 +8,19 @@
   margin: 0 auto;
 }
 
+/* 제목 왼쪽 뒤로가기 버튼 — 36px 동그라미, 반투명 흰 바탕에 흰 꺾쇠 (피그마 v4 'button.back') */
+.back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0; /* 제목이 길어도 찌그러지지 않게 */
+  width: var(--size-back-button);
+  height: var(--size-back-button);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-overlay);
+  color: var(--color-on-primary);
+}
+
 /* 평가위원 줄 */
 .bar {
   display: flex;
