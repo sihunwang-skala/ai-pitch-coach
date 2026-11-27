@@ -8,6 +8,7 @@ import type {
   AttemptStatusResponse,
   AttemptSummary,
   ImportCandidate,
+  ReportRangeMetric,
   ReportScorePoint,
   ReportView,
   VideoSource,
@@ -220,6 +221,66 @@ export function mockImportFromEngine(): Promise<AttemptImportResponse> {
   return delay({ attemptId });
 }
 
+// 잰 지표 전부 — 전달 지표(metricRange.metrics)와 항목 카드(items[].metrics)가 같이 씀
+const MOCK_RANGE_METRICS: ReportRangeMetric[] = [
+  {
+    metric: 'spm',
+    item: 'speech_rate',
+    label: '평균 발화 속도',
+    valueText: '313음절/분',
+    target: '기준 260음절/분~350음절/분',
+    score: 5.0,
+    inRange: true,
+  },
+  {
+    metric: 'fast_ratio',
+    item: 'speech_rate',
+    label: '빠른 구간 비율',
+    valueText: '8%',
+    target: '10% 이하면 만점',
+    score: 5.0,
+    inRange: true,
+  },
+  {
+    metric: 'filler_per_min',
+    item: 'delivery',
+    label: '군말',
+    valueText: '1.4회/분',
+    target: '0.5회/분 이하면 만점',
+    score: 4.0,
+    inRange: false,
+  },
+  {
+    metric: 'quiet_ratio',
+    item: 'delivery',
+    label: '작은 목소리 비율',
+    valueText: '3%',
+    target: '5% 이하면 만점',
+    score: 5.0,
+    inRange: true,
+  },
+  {
+    metric: 'gaze_front_ratio',
+    item: 'confidence',
+    label: '정면 시선',
+    valueText: '68%',
+    target: '80% 이상이면 만점',
+    score: 3.5,
+    inRange: false,
+  },
+  {
+    metric: 'hesitation_per_min',
+    item: 'confidence',
+    label: '문장 중간 긴 멈춤',
+    valueText: '0.0회/분',
+    target: '한 번도 없으면 만점',
+    score: 5.0,
+    inRange: true,
+  },
+];
+
+const metricsOf = (item: string) => MOCK_RANGE_METRICS.filter((metric) => metric.item === item);
+
 // 발표 리포트 예시 (실제 엔진 리포트 모양을 줄인 것)
 export const MOCK_REPORT: ReportView = {
   header: {
@@ -230,12 +291,12 @@ export const MOCK_REPORT: ReportView = {
     durationSec: 288.0,
     totalScore: 4.2,
     rubricVersion: '0.8',
-    presentationMinutes: 4, // 4분 48초 발표라 48초 초과로 보임
+    presentationMinutes: 4, // 4분 48초 발표라 영상 제목 옆에 '48초 초과'(빨강)로 보임
     videoId: null, // 가짜 데이터에는 영상 파일이 없음
   },
   score: {
     total100: 80, // 총점 4.2 → 80
-    basisUsed: 4,
+    basisUsed: 3,
     basisOf: 5,
     history: [],
   },
@@ -283,6 +344,10 @@ export const MOCK_REPORT: ReportView = {
       inTotal: true,
       evidence: ['평균 발화 속도 313음절/분 (기준 270~350) → 5.0점'],
       improveCount: 2,
+      metrics: metricsOf('speech_rate'),
+      unmeasured: [],
+      comment: '7장 이후 빨라졌어요.',
+      tip: '숫자 앞에서 한 박자 쉬어 보세요.',
       focus: {
         metric: 'spm',
         label: '평균 발화 속도',
@@ -299,6 +364,10 @@ export const MOCK_REPORT: ReportView = {
       inTotal: true,
       evidence: ['군말 1.4회/분 → 4.0점'],
       improveCount: 1,
+      metrics: metricsOf('delivery'),
+      unmeasured: [],
+      comment: "'어…', '그…'가 13장 앞뒤에 몰렸어요.",
+      tip: null,
       focus: null,
     },
     {
@@ -309,6 +378,10 @@ export const MOCK_REPORT: ReportView = {
       inTotal: true,
       evidence: ['정면 시선 68% → 3.5점'],
       improveCount: 1,
+      metrics: metricsOf('confidence'),
+      unmeasured: ['몸 흔들림'], // 일부만 잼 → 카드 아래 '재지 못한 지표: 몸 흔들림'
+      comment: '화면보다 청중 쪽을 보는 시간이 길었어요.',
+      tip: null,
       focus: {
         metric: 'gaze_front_ratio',
         label: '정면 시선',
@@ -320,21 +393,39 @@ export const MOCK_REPORT: ReportView = {
     {
       key: 'tone_manner',
       label: '톤앤매너',
-      score: 4.0,
-      score100: 75,
+      score: null, // 감지 결과가 없어 측정 불가 (항목 카드 '측정 불가')
+      score100: null,
       inTotal: true,
       evidence: [],
       improveCount: 0,
+      metrics: [],
+      unmeasured: ['목소리 높낮이', '손짓 비율', '손짓 크기', '미소 비율'],
+      comment: null,
+      tip: null,
       focus: null,
     },
     {
       key: 'structure',
       label: '구성·메시지',
-      score: null,
-      score100: null,
+      score: 3.0, // 시험 중이라 총점에는 안 들어감 (항목 카드 '참고용')
+      score100: 50,
       inTotal: false,
       evidence: [],
       improveCount: 0,
+      metrics: [
+        {
+          metric: 'structure_rate',
+          item: 'structure',
+          label: '구성 체크',
+          valueText: '3 / 5',
+          target: '모두 통과하면 만점',
+          score: 3.0,
+          inRange: false,
+        },
+      ],
+      unmeasured: [],
+      comment: '마무리 요약이 짧아요.',
+      tip: null,
       focus: null,
     },
   ],
@@ -360,62 +451,7 @@ export const MOCK_REPORT: ReportView = {
         inRange: false,
       },
     ],
-    metrics: [
-      {
-        metric: 'spm',
-        item: 'speech_rate',
-        label: '평균 발화 속도',
-        valueText: '313음절/분',
-        target: '기준 260음절/분~350음절/분',
-        score: 5.0,
-        inRange: true,
-      },
-      {
-        metric: 'fast_ratio',
-        item: 'speech_rate',
-        label: '빠른 구간 비율',
-        valueText: '8%',
-        target: '10% 이하면 만점',
-        score: 5.0,
-        inRange: true,
-      },
-      {
-        metric: 'filler_per_min',
-        item: 'delivery',
-        label: '군말',
-        valueText: '1.4회/분',
-        target: '0.5회/분 이하면 만점',
-        score: 4.0,
-        inRange: false,
-      },
-      {
-        metric: 'quiet_ratio',
-        item: 'delivery',
-        label: '작은 목소리 비율',
-        valueText: '3%',
-        target: '5% 이하면 만점',
-        score: 5.0,
-        inRange: true,
-      },
-      {
-        metric: 'gaze_front_ratio',
-        item: 'confidence',
-        label: '정면 시선',
-        valueText: '68%',
-        target: '80% 이상이면 만점',
-        score: 3.5,
-        inRange: false,
-      },
-      {
-        metric: 'hesitation_per_min',
-        item: 'confidence',
-        label: '문장 중간 긴 멈춤',
-        valueText: '0.0회/분',
-        target: '한 번도 없으면 만점',
-        score: 5.0,
-        inRange: true,
-      },
-    ],
+    metrics: MOCK_RANGE_METRICS,
   },
   alerts: [
     {

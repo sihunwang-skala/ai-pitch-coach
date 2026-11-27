@@ -24,6 +24,7 @@
   --color-success-border: #ccedd6;
   --color-warning-bg: #fff2db;
   --color-warning: #d17305;
+  --color-warning-border: #fde68a; /* 노란 카드 테두리 (리포트 항목 카드) */
   --color-danger-bg: #feebeb;
   --color-danger: #cc2b2b;
   --color-danger-on-dark: #ff8a8a; /* 어두운 바탕(카메라 화면) 위의 빨간 글자 */
@@ -171,4 +172,7 @@
   --size-score-round-row: 26px; /* 꺾은선 아래 회차 이름 줄 */
   --size-score-dot: 10px; /* 지난 회차 점 */
   --size-score-dot-current: 14px; /* 이번 회차 점 */
+  --font-item-score: 36px; /* 항목 카드 점수 */
+  --size-item-bar: 6px; /* 항목 카드 점수 막대 두께 */
+  --size-item-tile-min: 200px; /* 항목 카드 최소 너비 (좁으면 다음 줄로) */
 }

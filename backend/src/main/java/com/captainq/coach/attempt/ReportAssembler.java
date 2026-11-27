@@ -179,7 +179,7 @@ public class ReportAssembler {
         return new Card("missing", "내용 누락", missingCount + "곳", (double) missingCount, null, null);
     }
 
-    // 항목 점수. report.json의 items = { "speech_rate": {label, score, in_total, evidence[], focus{…}}, … }
+    // 항목 점수. report.json의 items = { "speech_rate": {label, score, in_total, evidence[], focus{…}, parts[], comment, tip}, … }
     private List<Item> items(JsonNode report) {
         List<Item> items = new ArrayList<>();
         // in_total이 없으면 총점에 들어가는 항목으로 봄 (엔진은 총점에서 뺄 때만 false를 줌)
@@ -193,11 +193,38 @@ public class ReportAssembler {
                     !item.path("in_total").isBoolean() || item.path("in_total").asBoolean(),
                     texts(item.path("evidence")), improveCount(report, key),
                     score100.isNumber() ? Integer.valueOf(score100.asInt()) : toHundred(score),
-                    focus(item.path("focus"))
+                    focus(item.path("focus")),
+                    measuredMetrics(key, item), unmeasuredLabels(item),
+                    text(item.path("comment")), text(item.path("tip"))
             ));
         }
         items.sort(Comparator.comparingInt(item -> orderOf(item.key()))); // 정렬이 안정적이라 새 항목끼리는 원래 순서 유지
         return items;
+    }
+
+    // 이 항목에서 잰 지표 전부, 엔진 parts 순서 (항목 카드의 "말 빠르기 328음절/분 · 기준 260~300" 줄)
+    // metricRange와 달리 총점 제외 항목(구성·메시지)도 넣음 — 시험 중이어도 카드에는 잰 값을 보여 줌
+    private List<RangeMetric> measuredMetrics(String itemKey, JsonNode item) {
+        List<RangeMetric> metrics = new ArrayList<>();
+        for (JsonNode part : item.path("parts")) {
+            if (part.path("score").isNumber()) { // 못 잰 지표(score가 null)는 뺌
+                metrics.add(rangeMetric(itemKey, part));
+            }
+        }
+        return metrics;
+    }
+
+    // 이 항목에서 못 잰 지표 이름 (parts 중 score가 null인 것). 엔진 items.{id}.missing과 같은 값인데,
+    // missing 칸이 없던 옛 리포트도 같게 보이도록 parts에서 직접 셈
+    // 엔진은 잰 지표 비중이 절반 이상이면 점수를 내서, 일부만 재도 점수가 있음 → 카드에 "일부만 측정"으로 알려 주려고 씀
+    private List<String> unmeasuredLabels(JsonNode item) {
+        List<String> labels = new ArrayList<>();
+        for (JsonNode part : item.path("parts")) {
+            if (!part.path("score").isNumber() && part.path("label").isString()) {
+                labels.add(part.path("label").asString());
+            }
+        }
+        return labels;
     }
 
     private int orderOf(String itemKey) {

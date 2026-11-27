@@ -130,7 +130,7 @@ function ScoreTrendCard({ history, trend }: { history: ReportScorePoint[]; trend
       <header className={styles.trendHead}>
         <h2 className={styles.cardTitle}>회차별 종합 점수</h2>
         <span className={styles.trendHint}>
-          {trend.practiceCount}회 연습
+          {trend.pointCount}개 회차 비교
           {trend.fromFirst !== null &&
             ` · 처음보다 ${trend.fromFirst > 0 ? '+' : ''}${trend.fromFirst}점`}
         </span>
