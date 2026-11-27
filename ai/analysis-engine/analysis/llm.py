@@ -808,11 +808,12 @@ def _views_for(checks, sentences, room=None):
 # 인사·맺음말 — 이것만 있는 인용은 구성 체크의 근거로 안 친다 (구현기록 99).
 # 왜: 재평가 진단에서 S5(마무리에서 핵심·요청 반복)를 "Thank you for listening." 인용으로 9번 중 6번 통과시킴.
 #     인용 확인(locate·위치)은 "그 말이 그 자리에 있다"만 보장해서, 내용이 기준과 안 맞는 인사를 못 걸렀다.
+# "감사"는 인사 꼴(감사합니다·드립니다·했습니다)만 — "보안 감사·감사 결과"(audit)의 감사는 지우지 않게 (PR #95 리뷰)
 # 방법: 인용에서 아래 표현을 지우고 남은 글자(norm 뒤)가 CLOSING_MIN_LEFT 미만이면 "인사·맺음말만 있음"으로 거절.
 #       남은 글자가 있으면("감사합니다. 승인을 부탁드립니다") 그대로 둔다 — 인사와 요청이 같이 있는 인용은 통과 가능.
 # 기준값 6글자: 한국어 짧은 요청("승인부탁드립니다" 8자)은 남고, "여러분"(3자) 같은 부스러기는 걸리는 정도. 근거 기록 없음(설계값)
 CLOSING_PHRASES = re.compile(
-    r"(감사(합니다|드립니다|했습니다)?|고맙습니다|들어\s*주셔서|경청(해\s*주셔서)?|발표를?\s*(마치겠습니다|마칩니다|시작하겠습니다)"
+    r"(감사(합니다|드립니다|했습니다)|고맙습니다|들어\s*주셔서|경청(해\s*주셔서)?|발표를?\s*(마치겠습니다|마칩니다|시작하겠습니다)"
     r"|이상입니다|질문\s*(있으시면|받겠습니다)|안녕하세요|반갑습니다|여러분"
     r"|thank\s*you(\s*(so|very)\s*much)?|thanks|for\s*(listening|your\s*attention)|that'?s\s*all|hello|good\s*(morning|afternoon))",
     re.I)
@@ -905,7 +906,10 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     # ── 1) 범위별로 votes번 묻기 (전체가 한도 안이면 한 번에)
     ask(llm_checks, votes, 0)
     # ── 2) 표가 갈린 체크만 EXTRA_VOTES번 더 (구현기록 99). 다시 물을 때 갈린 체크만 넣어 프롬프트를 줄인다
-    split = [c for c in llm_checks if 0 < sum(tally(c)[0]) < len(tally(c)[0])]
+    def is_split(c):
+        vs = tally(c)[0]  # 한 번만 세기 (PR #95 리뷰)
+        return 0 < sum(vs) < len(vs)
+    split = [c for c in llm_checks if is_split(c)]
     if split and EXTRA_VOTES:
         ask(split, EXTRA_VOTES, votes)
     # ── 3) 다수결
@@ -927,7 +931,8 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     for c in checks:
         need = c.get("requires")
         if need and need in by_id and not by_id[need]["pass"] and by_id[c["id"]]["pass"]:
-            by_id[c["id"]].update({"pass": False, "rejected": f"{need} 불통과라 판단하지 않음", "quote": ""})
+            # 판단 자체를 안 한 것이라 "판단 흔들림"(unstable)도 끈다 — 원래 2:1이었어도 리포트에 흔들림이 남지 않게 (PR #95 리뷰)
+            by_id[c["id"]].update({"pass": False, "rejected": f"{need} 불통과라 판단하지 않음", "quote": "", "unstable": False})
     rate = sum(r["pass"] for r in res) / len(res)
     return {"checks": res, "rate": rate, "model": LLM_MODEL}
 
