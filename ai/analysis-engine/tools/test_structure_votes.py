@@ -11,6 +11,8 @@
   5. 시드: 처음 3번 7·8·9, 더 물은 2번 10·11
   6. quote_must: R1 인용에 요청 표현이 없으면("제가 상주하고 공유합니다") 거절, 있으면 통과
   7. requires: R1이 불통과면 R2는 AI가 통과라 해도 불통과("R1 불통과라 판단하지 않음")
+  8. 그때 R2 표가 갈렸어도(통과 2:1이든 불통과 1:2든) unstable은 false, 이유는 "R1 불통과라 판단하지 않음"(판단 자체를 안 함)
+  9. 인사 거르기의 "감사"는 인사 꼴만 — "감사 결과 반영"(audit)은 안 거름
 실행: .venv/bin/python tools/test_structure_votes.py (엔진 폴더에서)
 """
 import sys
@@ -104,7 +106,24 @@ def main():
     finally:
         CHECKS = saved
         SENTS.pop(3)
-    print("6·7 통과: 약속은 요청 아님, R1 불통과면 R2도 불통과")
+    # 8. R2가 2:1로 갈렸어도 R1 불통과로 판단 안 한 것이면 흔들림 표시 없음 (PR #95 리뷰)
+    CHECKS = [{**r1, "label": "요청"}, {**r2, "label": "구체적"}]
+    SENTS.insert(3, {"start": 38, "end": 40, "text": "사업관리자인 제가 전담 상주하고 진척을 공유합니다"})
+    try:
+        no_r2 = {"id": "R2", "pass": False, "quote": "", "reason": "x"}
+        res, _ = run({7: [promise, yes_r2], 8: [promise, yes_r2], 9: [promise, no_r2], 10: [yes_r2], 11: [no_r2]})
+        assert res["R2"]["pass"] is False and res["R2"]["unstable"] is False, res["R2"]
+        # R2가 1:2로 진 경우(불통과지만 갈림)도 R1 불통과면 같은 처리 (PR #99 리뷰)
+        res, _ = run({7: [promise, yes_r2], 8: [promise, no_r2], 9: [promise, no_r2], 10: [no_r2], 11: [no_r2]})
+        assert res["R2"]["pass"] is False and res["R2"]["unstable"] is False, res["R2"]
+        assert res["R2"]["rejected"] == "R1 불통과라 판단하지 않음", res["R2"]
+    finally:
+        CHECKS = saved
+        SENTS.pop(3)
+    # 9. "감사"가 감사(audit) 뜻이면 인사로 거르지 않음 (PR #95 리뷰)
+    assert llm.closing_only("감사합니다") and llm.closing_only("Thank you for listening.")
+    assert not llm.closing_only("보안 감사 결과를 반영합니다") and not llm.closing_only("감사 결과 반영")
+    print("6~9 통과: 약속은 요청 아님, R1 불통과면 R2도 불통과(흔들림 표시 없음), 감사(audit)는 거르지 않음")
     print("통과")
 
 
