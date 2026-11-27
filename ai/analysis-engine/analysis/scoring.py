@@ -428,7 +428,11 @@ def attach_slides(findings, slides):
     """
     spans = sorted((s for s in (slides or []) if s.get("start") is not None), key=lambda s: s["start"])
     for f in findings:
-        f["slide"] = next((s["n"] for s in spans if s["start"] <= f["start"] < s["end"]), None) if spans else None
-        if f["slide"] is None and spans and f["start"] < spans[0]["start"]:
-            f["slide"] = spans[0]["n"]  # 첫 슬라이드 시작(예: 0.3초)보다 앞선 구간은 첫 슬라이드로 (영상 2의 0.0초 지적)
+        span = next((s for s in spans if s["start"] <= f["start"] < s["end"]), None)
+        if span is None and spans and f["start"] < spans[0]["start"]:
+            span = spans[0]
+        # 영상 순번은 제품 리포트의 실제 "N장" 라벨로 쓰지 않는다.
+        f["slide"] = None
+        if span:
+            f["slide"] = span.get("page") if span.get("source") == "video" else span["n"]
     return findings

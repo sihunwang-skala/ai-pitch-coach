@@ -25,7 +25,7 @@ COPY . .
 RUN sh tools/fetch_mediapipe.sh \
     && useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data \
-    && chown -R appuser:appuser /app
+    && chown appuser:appuser /app/data
 
 USER appuser
 RUN .venv-ocr/bin/python -c "from analysis.slide_video import korean_ocr; korean_ocr()"

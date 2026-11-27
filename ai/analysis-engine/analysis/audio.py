@@ -487,9 +487,8 @@ def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
 
 
 def slide_speech(words, start, end, voiced):
-    # 경계 단어는 시작한 장에 한 번만 센다. 발화 시간은 장 끝에서 자른다.
-    ws = [dict(w, end=min(end, w["end"])) for w in words if start <= w["start"] < end]
-    seconds, _ = speaking_time(ws, voiced=voiced)
+    # 장 경계에 걸친 어절의 음절 수와 발화 시간은 모두 시작한 장에 귀속한다.
+    seconds, ws = speaking_time(words, start=start, end=end, voiced=voiced)
     tokens = [t for w in ws for t in w["word"].split() if any(c.isalnum() for c in t)]
     count = sum(syllables(t) for t in tokens if not is_filler(t))
     return {"word_count": len(tokens), "syllable_count": count, "speech_sec": round(seconds, 2),

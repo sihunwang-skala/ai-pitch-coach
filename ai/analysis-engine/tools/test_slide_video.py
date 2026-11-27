@@ -1,5 +1,6 @@
 """영상 속 화면 선택과 자막 갱신에 대한 회귀 시험. 엔진 폴더에서 python tools/test_slide_video.py."""
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -7,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from analysis import slide_video as video
+from analysis import audio, pipeline, scoring, slide_video as video
 
 
 class SlideVideoTest(unittest.TestCase):
@@ -41,6 +42,34 @@ class SlideVideoTest(unittest.TestCase):
         self.assertFalse(video.same_text_or_build("제안발표개요기술구성도와보안설계",
                                                   "제안발표개요운영일정과담당인력",
                                                   modest_monitor_change=True))
+
+    def test_page_identity_survives_skips_revisits_and_ambiguous_text(self):
+        titles = ["공통 머리글 전화 상담 현황", "공통 머리글 운영 인력 계획", "공통 머리글 보안 시스템", "공통 머리글 최종 도입 일정"]
+        deck = [{"n": i, "text": title} for i, title in enumerate(titles, 1)]
+        readings = [titles[1], titles[3], titles[1], "공통 머리글"]
+        marks = [{"source": "video", "t": i, "n": i + 1, "ocr_text": text}
+                 for i, text in enumerate(readings)]
+        video.match_pages(marks, deck)
+        slides = pipeline.slide_info({"slides": marks}, 4, None, [], {"slide_titles": "\n".join(titles)})
+        self.assertEqual([row["page"] for row in slides], [2, 4, 2, None])
+        self.assertEqual([row["visit"] for row in slides], [1, 2, 3, 4])
+        self.assertEqual([row["title"] for row in slides], [titles[1], titles[3], titles[1], ""])
+        findings = [{"start": i + 0.5} for i in range(4)]
+        scoring.attach_slides(findings, slides)
+        self.assertEqual([f["slide"] for f in findings], [2, 4, 2, None])
+
+    def test_boundary_word_counts_time_and_syllables_on_one_page(self):
+        words = [{"start": 0.5, "end": 1.5, "word": "발표"}]
+        first = audio.slide_speech(words, 0, 1, None)
+        second = audio.slide_speech(words, 1, 2, None)
+        self.assertEqual((first["word_count"], first["speech_sec"], first["spm"]), (1, 1.0, 120))
+        self.assertEqual((second["word_count"], second["speech_sec"], second["spm"]), (0, 0, None))
+
+    def test_stalled_worker_releases_caller(self):
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "시간 제한"):
+            video.run_worker([sys.executable, "-c", "import time; time.sleep(60)"], 0.1)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_caption_and_body_changes(self):
         after = self.frame.copy()

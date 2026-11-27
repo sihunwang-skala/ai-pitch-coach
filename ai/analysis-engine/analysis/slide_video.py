@@ -1,12 +1,14 @@
-"""업로드 영상에 처음 표시된 장을 1장으로 두고 화면 전환 시각을 찾는다."""
+"""업로드 영상의 화면 전환을 찾고 OCR과 발표 자료로 장 번호를 식별한다."""
 import json
+import os
+import signal
 import re
 import subprocess
 import sys
 import tempfile
+from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
-from difflib import SequenceMatcher
 
 import numpy as np
 from scipy import ndimage
@@ -59,7 +61,7 @@ def sample_layout(media, duration):
     times = np.unique(np.round(np.linspace(0, max(0.0, duration - 0.5), 7), 1))
     for t in times:
         result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(media), "-map", "0:v:0",
+            ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-map", "0:v:0",
              "-frames:v", "1", "-vf", f"scale={WIDTH}:{HEIGHT}:flags=area",
              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
             capture_output=True, timeout=30, check=True,
@@ -153,6 +155,8 @@ def korean_ocr():
         use_textline_orientation=False,
         device="cpu",
         cpu_threads=1,
+        text_det_limit_type="max",
+        text_det_limit_side_len=960,
         enable_mkldnn=False,
     )
 
@@ -163,9 +167,9 @@ def ocr(media, t, bounds=None):
         y, x = bounds
         filters.append(f"crop=iw*{x.stop-x.start}/{WIDTH}:ih*{y.stop-y.start}/{HEIGHT}:"
                        f"iw*{x.start}/{WIDTH}:ih*{y.start}/{HEIGHT}")
-    filters.append("scale=w='min(1280,2*iw)':h=-2")
+    filters.append("scale=w='min(960,2*iw)':h=-2")
     frame = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(media), "-frames:v", "1",
+        ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-frames:v", "1",
          "-an", "-vf", ",".join(filters), "-f", "image2pipe", "-c:v", "png", "-"],
         capture_output=True, timeout=30, check=True,
     )
@@ -192,23 +196,63 @@ def same_text_or_build(before, after, modest_monitor_change=False):
     return len(after) >= 0.9 * len(before) and retained >= 0.9
 
 
-def detect(media, duration):
-    # OCR 의존성과 모델 메모리는 분석 회차별 자식 프로세스에만 둔다.
+def text_pairs(text):
+    text = re.sub(r"[^가-힣a-z0-9]", "", text.lower())
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def match_pages(marks, deck):
+    # OCR에서 빠진 본문과 카메라에 잡힌 여분의 글자를 모두 허용한다.
+    pages = [(page["n"], text_pairs(page["text"])) for page in deck]
+    for mark in marks:
+        observed = text_pairs(mark.pop("ocr_text", ""))
+        scores = []
+        for number, expected in pages:
+            shared = len(observed & expected)
+            if shared >= 6:
+                score = shared / min(len(observed), len(expected))
+                scores.append((score, number))
+        scores.sort(reverse=True)
+        # 공통 머리글처럼 두 장이 비슷하면 실제 장 번호를 확정하지 않는다.
+        if scores and scores[0][0] >= 0.4 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.12):
+            mark["page"] = scores[0][1]
+    return marks
+
+
+def detect(media, duration, deck=()):
     script = Path(__file__).resolve()
     python = script.parents[1] / ".venv-ocr" / "bin" / "python"
+    timeout = max(60, min(600, 45 + duration))
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "slides.json"
-        result = subprocess.run(
-            [str(python), str(script), str(media), str(duration), str(output)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-        )
-        if result.returncode:
-            details = result.stderr.strip().splitlines()
-            raise ValueError(details[-1] if details else f"PaddleOCR 종료 코드 {result.returncode}")
-        return json.loads(output.read_text())
+        args = [str(python), str(script), str(media), str(duration), str(output)]
+        if deck:
+            args.append("--match-pages")
+        run_worker(args, timeout)
+        return match_pages(json.loads(output.read_text()), deck)
 
 
-def detect_frames(media, duration):
+def run_worker(args, timeout):
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        args, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True,
+    ) as process:
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # 매 프레임을 공급하는 ffmpeg까지 정리한 뒤 다른 분석에 lock을 돌려준다.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise ValueError(f"슬라이드 분석 시간 제한({timeout:.0f}초) 초과") from None
+        if process.returncode:
+            errors.seek(max(0, errors.tell() - 2048))
+            details = errors.read().decode(errors="replace").strip().splitlines()
+            raise ValueError(details[-1] if details else f"PaddleOCR 종료 코드 {process.returncode}")
+
+
+def detect_frames(media, duration, match_deck=False):
     bounds = sample_layout(media, duration)
     compare = monitor_difference if bounds else difference
     threshold = 2.9 if bounds else MIN_CHANGE
@@ -217,7 +261,7 @@ def detect_frames(media, duration):
     before_transition = None
     window = []
     pixels = WIDTH * HEIGHT * 3
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(media), "-map", "0:v:0", "-an",
+    cmd = ["ffmpeg", "-v", "error", "-threads", "4", "-filter_threads", "1", "-nostdin", "-i", str(media), "-map", "0:v:0", "-an",
            "-vf", f"fps=10:start_time=0:round=up,scale={WIDTH}:{HEIGHT}:flags=area",
            "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
@@ -259,6 +303,7 @@ def detect_frames(media, duration):
                     elif pending is not None and compare(pending[1], frame) < max(threshold * 0.65, changed * 0.15):
                         if reference_text is None:
                             reference_text = ocr(media, reference_t, bounds)
+                            marks[-1]["ocr_text"] = reference_text
                         text = ocr(media, i / 10, bounds)
                         # 큰 화면 교체는 같은 제목을 쓰는 도표 장 사이에서도 발생한다.
                         if (not bounds and changed > 0.18) or not same_text_or_build(
@@ -271,7 +316,7 @@ def detect_frames(media, duration):
                                 marks.pop()
                                 before_transition = None
                             else:
-                                marks.append({"n": len(marks) + 1, "t": onset})
+                                marks.append({"n": len(marks) + 1, "t": onset, "ocr_text": text})
                                 before_transition = reference
                         reference, reference_t, reference_text = frame, i / 10, text
                         pending = None
@@ -294,9 +339,11 @@ def detect_frames(media, duration):
             # 오디오 길이에 도달했거나 OCR 오류가 나면 ffmpeg의 남은 출력을 기다리지 않는다.
             if process.poll() is None:
                 process.kill()
+    if match_deck and len(marks) == 1 and "ocr_text" not in marks[0]:
+        marks[0]["ocr_text"] = ocr(media, reference_t, bounds)
     return marks
 
 
 if __name__ == "__main__":
-    media_path, seconds, result_path = sys.argv[1:]
-    Path(result_path).write_text(json.dumps(detect_frames(Path(media_path), float(seconds))))
+    media_path, seconds, result_path = sys.argv[1:4]
+    Path(result_path).write_text(json.dumps(detect_frames(Path(media_path), float(seconds), "--match-pages" in sys.argv[4:])))

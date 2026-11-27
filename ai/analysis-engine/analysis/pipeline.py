@@ -28,6 +28,7 @@ from . import audio as A
 from . import clock
 from . import crosscheck, goals, habits, impressions, llm, motion, qa, restarts, scoring
 from . import script as S
+from . import messages as deck_messages
 from . import slide_video
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,7 +124,7 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
     if not marks:
         return None
     # ── 2) 첫 슬라이드는 0초부터 (인사말이 대본과 달라 첫 줄이 늦게 잡혀도)
-    titles = [t.strip() for t in ((project or {}).get("slide_titles") or "").splitlines() if t.strip()]
+    titles = [t.strip() for t in ((project or {}).get("slide_titles") or "").splitlines()]
     if marks[0]["t"] > 0.5:
         if marks[0].get("n", 1) == 1:
             marks = [{**marks[0], "t": 0.0}] + marks[1:]  # 1번 슬라이드는 처음부터 (인사말이 대본과 다를 수 있음)
@@ -133,8 +134,15 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
     out = []
     for i, m in enumerate(marks):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else duration
-        n = m.get("n", i + 1)
-        out.append({"n": n, "title": titles[n - 1] if 0 < n <= len(titles) else "", "start": round(m["t"], 1),
+        visit = m.get("n", i + 1)
+        n = m.get("page") or visit
+        title = titles[n - 1] if 0 < n <= len(titles) else ""
+        identity = {}
+        if m.get("source") == "video":
+            identity = {"source": "video", "visit": visit, "page": m.get("page")}
+            if identity["page"] is None:
+                title = ""
+        out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
                     "end": round(end, 1), "dur": round(end - m["t"], 1),
                     "messages": [c["id"] for c in (messages or {}).get("checks", [])
                                  if c["pass"] and c["t"] is not None and m["t"] <= c["t"] < end],
@@ -387,17 +395,21 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     video_marks = []
     if timeline.get("slide_video") and not timeline.get("slides"):
         log("영상 슬라이드 전환 확인 중")
+        started = time.monotonic()
         try:
-            video_marks = slide_video.detect(media, dur)
+            deck = deck_messages.parse_slides_text((project or {}).get("slides_text"))
+            video_marks = slide_video.detect(media, dur, deck)
+            for mark in video_marks:
+                mark["source"] = "video"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
+        finally:
+            timing["slide_video"] = round(time.monotonic() - started, 2)
     slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
     slides = slide_info(slide_timeline, dur, messages, findings, project, words)
     for slide in slides or []:
         if slide["start"] is None:
             continue
-        if video_marks:
-            slide["source"] = "video"
         slide.update(A.slide_speech(words, slide["start"], slide["end"], levels[1]))
 
     # ── ⑩ 리포트로 묶기
