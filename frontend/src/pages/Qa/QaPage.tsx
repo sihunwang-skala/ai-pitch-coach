@@ -1,20 +1,23 @@
 // pages/Qa/QaPage.tsx — 질의응답 연습 화면 (피그마 v4 '질의응답 연습'). AI가 목소리로 묻고, 목소리로 답함
 // 버튼은 셋: 연습 시작하기 → (누르면 사라지고 3초를 셈) → 답변 끝내기 · 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
-import { useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router';
-import { PageHero } from '@/components';
+import { useEffect, useState } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router';
+import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
+import { QaDoneDialog } from './components/QaDoneDialog';
 import styles from './QaPage.module.css';
 import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin } from './qaConfig';
+import { isQaLocked } from './qaLock';
 import { getRemainingSec, type QaPhase } from './qaSession';
 import { useMicCheck } from './useMicCheck';
 import { useQaSession } from './useQaSession';
@@ -45,12 +48,23 @@ export function QaPage() {
   const params = useParams();
   const proposalId = parseId(params.proposalId);
   if (proposalId === null) return <NotFoundPage />;
+  return <QaGate proposalId={proposalId} />;
+}
+
+// 연습 화면을 그리기 전에 잠겼는지부터 봄
+// Qa를 먼저 그리면 화면이 뜨자마자 마이크 권한을 묻기 때문에, 잠긴 제안인데 권한 창이 뜰 수 있음 (승민 님 #101 리뷰)
+function QaGate({ proposalId }: { proposalId: number }) {
+  const attempts = useAttemptsQuery(proposalId);
+  if (attempts.isPending) return <Loading />;
+  // 잠겨 있는데 주소로 바로 들어왔으면 시작 전 화면으로 돌려보냄 (거기서 잠김 화면을 보여 줌)
+  if (isQaLocked(attempts.data)) return <Navigate to={paths.qa(proposalId)} replace />;
   return <Qa proposalId={proposalId} />;
 }
 
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const { state, answerSec, sessionSec, start, begin, finishAnswer, end } = useQaSession();
+  const { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } =
+    useQaSession();
   const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
@@ -84,6 +98,16 @@ function Qa({ proposalId }: { proposalId: number }) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [phase, finishAnswer]);
+
+  // 끝냈을 때 창을 닫았는지. 닫으면 창 뒤의 '연습을 마쳤어요' 카드(다시 연습하기)가 보임
+  const [isDoneClosed, setIsDoneClosed] = useState(false);
+  const isDoneOpen = phase === 'ended' && state.error === null && !isDoneClosed;
+
+  // '다시 연습하기'를 눌렀을 때
+  function handleRetry() {
+    setIsDoneClosed(false);
+    start();
+  }
 
   // 제목 왼쪽 뒤로가기: 시작 전 화면(진행 방법 + 내가 추가한 질문)으로 돌아감 (피그마 v4 'button.back')
   // 연습 중에 눌러도 됨 — 화면을 떠나면 useQaSession이 음성 통로를 닫음
@@ -240,7 +264,7 @@ function Qa({ proposalId }: { proposalId: number }) {
                 >
                   질의응답 리포트 보기
                 </button>
-                <button type="button" className={shared.outline} onClick={start}>
+                <button type="button" className={shared.outline} onClick={handleRetry}>
                   다시 연습하기
                 </button>
               </div>
@@ -267,6 +291,17 @@ function Qa({ proposalId }: { proposalId: number }) {
           </div>
         )}
       </div>
+
+      {/* 연습을 끝냈을 때 창 */}
+      {isDoneOpen && (
+        <QaDoneDialog
+          proposalId={proposalId}
+          answeredCount={state.answeredCount}
+          totalAnswerSec={totalAnswerSec}
+          isTimeUp={isTimeUp}
+          onClose={() => setIsDoneClosed(true)}
+        />
+      )}
     </PageHero>
   );
 }

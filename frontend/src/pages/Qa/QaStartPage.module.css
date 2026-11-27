@@ -147,23 +147,95 @@
   list-style: none;
 }
 
+/* 질문 한 줄 (피그마 '내 질문 줄') — 높이 40. 오른쪽에 연필·휴지통 */
 .row {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-3) 0;
+  gap: var(--space-3);
+  min-height: var(--size-question-row);
   border-bottom: var(--border-width) solid var(--color-border);
 }
 
 .question {
   flex: 1;
   min-width: 0;
+  padding: var(--space-2) 0; /* 글이 길어 두 줄이 되어도 위아래 선에 붙지 않게 */
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
 }
 
-.danger {
+.icons {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+/* 연필·휴지통: 테두리 없는 32px 네모 버튼 */
+.iconButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-row-button);
+  height: var(--size-row-button);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--color-danger-bg);
   color: var(--color-danger);
+}
+
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.iconButton:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 고치는 중: 입력 칸 + 취소(✕) · 저장(✓) 아이콘 버튼 */
+.editForm {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.editInput {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: calc(var(--size-question-row) - var(--space-0-5)); /* 줄 높이 40 안에 들어가게 38 */
+  padding: 0 var(--space-3-5);
+  border: var(--border-width-strong) solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  caret-color: var(--color-primary);
+}
+
+.editInput:focus-visible {
+  outline: 0; /* 테두리가 이미 진한 청록이라 따로 선을 두르지 않음 */
+}
+
+/* 저장(✓): 주요 동작이라 청록으로 */
+.save {
+  color: var(--color-primary);
 }
 
 /* 맨 아래 오른쪽: 연습하러 가기 */

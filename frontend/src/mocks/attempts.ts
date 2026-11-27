@@ -123,7 +123,10 @@ const MOCK_FINISHED_ATTEMPTS: AttemptSummary[] = [
   },
 ];
 
-export function mockGetAttempts(): Promise<AttemptSummary[]> {
+// 1~3번 제안은 예시 회차(끝난 발표 3개)가 있고, 그 밖(4번 · 새로 만든 제안)은 없음 → 질의응답 연습 잠김 화면을 볼 수 있음
+// 이 모드에서 새로 만든 회차는 제안을 가리지 않고 모든 제안에 보임 (연습용이라 제안별로 나누지 않음)
+export function mockGetAttempts(proposalId: number): Promise<AttemptSummary[]> {
+  const finished = proposalId <= 3 ? MOCK_FINISHED_ATTEMPTS : [];
   const created: AttemptSummary[] = [...attempts.values()]
     .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
     .map(({ status, videoSource, rehearsedAt }) => ({
@@ -138,7 +141,7 @@ export function mockGetAttempts(): Promise<AttemptSummary[]> {
       rubricVersion: null,
       totalItems: [],
     }));
-  return delay([...MOCK_FINISHED_ATTEMPTS, ...created].sort((a, b) => a.attemptNo - b.attemptNo));
+  return delay([...finished, ...created].sort((a, b) => a.attemptNo - b.attemptNo));
 }
 
 // 회차 취소 — 업로드 중·실패한 회차만 지울 수 있음 (서버는 그 외 409)

@@ -5,6 +5,8 @@ import styles from './Menu.module.css';
 interface MenuProps {
   label: ReactNode; // 버튼 안에 보이는 내용
   triggerClassName: string; // 버튼 모양은 쓰는 쪽에서 정함
+  triggerLabel?: string; // 버튼 안의 글만으로 뜻을 알기 어려울 때 읽어 줄 이름 (예: '나' 동그라미)
+  panelClassName?: string; // 열리는 메뉴의 모양을 덧입힐 때
   children: ReactNode; // MenuItem 목록
   align?: 'left' | 'right'; // 메뉴가 버튼의 어느 쪽 끝에 맞춰 열리는지
   size?: 'default' | 'wide'; // wide = 두 줄짜리 항목이 들어가는 넓은 메뉴 (제안 바꾸기)
@@ -13,6 +15,8 @@ interface MenuProps {
 export function Menu({
   label,
   triggerClassName,
+  triggerLabel,
+  panelClassName = '',
   children,
   align = 'right',
   size = 'default',
@@ -52,6 +56,7 @@ export function Menu({
       <button
         type="button"
         className={`${styles.trigger} ${triggerClassName}`}
+        aria-label={triggerLabel}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
@@ -60,7 +65,7 @@ export function Menu({
       </button>
       {isOpen && (
         <div
-          className={`${styles.panel} ${styles[align]} ${size === 'wide' ? styles.wide : ''}`}
+          className={`${styles.panel} ${styles[align]} ${size === 'wide' ? styles.wide : ''} ${panelClassName}`}
           role="menu"
           onClick={handlePanelClick}
         >

@@ -3,15 +3,17 @@
 // AI가 만든 질문 목록은 보여 주지 않음 — 미리 보면 외워서 답하게 됨 (11/24)
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { PageHero } from '@/components';
+import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
 import type { MyQuestion } from '@/types/api';
 import { parseId } from '@/utils/params';
+import { QaLocked } from './components/QaLocked';
 import styles from './QaStartPage.module.css';
 import {
   MAX_QUESTION_LENGTH,
@@ -21,6 +23,7 @@ import {
   withRemoved,
 } from './myQuestionList';
 import { EVALUATORS, getPracticeMin } from './qaConfig';
+import { isQaLocked } from './qaLock';
 
 // 진행 방법 — 화면에 보이는 순서 그대로
 const STEPS = [
@@ -46,6 +49,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const questions = myQuestions.data ?? []; // 받기 전에는 빈 목록
   const isFull = questions.length >= MAX_QUESTIONS;
   const { data: proposal } = useProposalQuery(proposalId);
+  const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
@@ -91,6 +95,11 @@ function QaStart({ proposalId }: { proposalId: number }) {
   function handleRemove(question: MyQuestion) {
     save.mutate(withRemoved(questions, question.id));
   }
+
+  // 회차 목록을 받는 동안에는 기다림 — 시작 전 화면이 잠깐 보였다가 잠김 화면으로 바뀌지 않게
+  if (attempts.isPending) return <Loading />;
+  // 끝낸 발표 리허설이 없으면 시작 전 화면 대신 잠김 화면 (판단은 qaLock.ts)
+  if (isQaLocked(attempts.data)) return <QaLocked proposalId={proposalId} />;
 
   return (
     <PageHero
@@ -193,49 +202,72 @@ function QaStart({ proposalId }: { proposalId: number }) {
               {questions.map((question) => (
                 <li key={question.id} className={styles.row}>
                   {editingId === question.id ? (
-                    <>
+                    // 고치는 중: 입력 칸 + 취소(✕) → 저장(✓). 보통 줄의 연필·휴지통과 같은 아이콘 버튼
+                    <form
+                      className={styles.editForm}
+                      onSubmit={(event) => {
+                        event.preventDefault(); // 화면이 새로 열리는 원래 동작을 막음
+                        handleSaveEdit();
+                      }}
+                    >
                       <input
-                        className={styles.input}
+                        className={styles.editInput}
                         value={editText}
                         onChange={(event) => setEditText(event.target.value)}
+                        // Esc를 누르면 고치기를 그만둠
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') handleCancelEdit();
+                        }}
                         aria-label="질문 고치기"
                         maxLength={MAX_QUESTION_LENGTH}
+                        autoFocus
                       />
-                      <button
-                        type="button"
-                        className={`${shared.outline} ${shared.small}`}
-                        disabled={save.isPending}
-                        onClick={handleSaveEdit}
-                      >
-                        저장
-                      </button>
-                      <button
-                        type="button"
-                        className={`${shared.outline} ${shared.small}`}
-                        onClick={handleCancelEdit}
-                      >
-                        취소
-                      </button>
-                    </>
+                      <div className={styles.icons}>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label="고치기 취소"
+                          title="취소"
+                          onClick={handleCancelEdit}
+                        >
+                          <CloseIcon />
+                        </button>
+                        <button
+                          type="submit"
+                          className={`${styles.iconButton} ${styles.save}`}
+                          aria-label="고친 질문 저장"
+                          title="저장"
+                          disabled={save.isPending || editText.trim() === ''}
+                        >
+                          <CheckIcon />
+                        </button>
+                      </div>
+                    </form>
                   ) : (
                     <>
                       <span className={styles.question}>{question.text}</span>
-                      <button
-                        type="button"
-                        className={`${shared.outline} ${shared.small}`}
-                        onClick={() => handleStartEdit(question)}
-                        disabled={isEditing}
-                      >
-                        수정
-                      </button>
-                      <button
-                        type="button"
-                        className={`${shared.outline} ${shared.small} ${styles.danger}`}
-                        disabled={save.isPending || isEditing}
-                        onClick={() => handleRemove(question)}
-                      >
-                        삭제
-                      </button>
+                      <div className={styles.icons}>
+                        <button
+                          type="button"
+                          className={styles.iconButton}
+                          aria-label="질문 수정"
+                          title="수정"
+                          onClick={() => handleStartEdit(question)}
+                          disabled={isEditing}
+                        >
+                          <EditIcon />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.iconButton} ${styles.danger}`}
+                          aria-label="질문 삭제"
+                          title="삭제"
+                          disabled={save.isPending || isEditing}
+                          onClick={() => handleRemove(question)}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </div>
                     </>
                   )}
                 </li>
@@ -255,5 +287,71 @@ function QaStart({ proposalId }: { proposalId: number }) {
         </div>
       </div>
     </PageHero>
+  );
+}
+
+// 연필 (수정) — 피그마 '내 질문 줄'의 16px 아이콘. 색은 버튼의 글자 색을 따름
+function EditIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path
+        d="M10.5 2.5L13.5 5.5L5.5 13.5H2.5V10.5L10.5 2.5Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M9 4L12 7" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+// 휴지통 (삭제)
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path d="M2.5 4H13.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M6 4V2.5H10V4" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path
+        d="M3.8 4L4.6 13.5H11.4L12.2 4"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.6 6.8V11M9.4 6.8V11"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// 체크 (저장)
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path
+        d="M3 8.5L6.5 12L13 4.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// 가위표 (취소)
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path
+        d="M4 4L12 12M12 4L4 12"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
