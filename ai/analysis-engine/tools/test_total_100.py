@@ -6,7 +6,7 @@
 판정: 아래 assert 모두 통과
   1. 환산: 1.0→0, 5.0→100, 3.0→50, 4.1→78(77.5 반올림), 4.5→88(87.5), None→None
   2. total_basis: 4항목 다 있으면 {used 4, of 4}, 시선·톤앤매너 측정 불가면 {used 2, of 4} (구성은 in_total false라 of에 안 셈)
-  3. rescore 뒤 리포트에 total_100 = total_100(total), total_basis.used = len(total_items), schemaVersion 1.4
+  3. rescore 뒤 리포트에 total_100 = total_100(total), total_basis.used = len(total_items), 현재 schemaVersion
   4. GET /api/reports 목록 행과 GET /api/reports/{id}에 total_100이 있고 total과 맞음, 상세의 항목마다 score_100 = 환산(score)
   5. add_score_100: 점수 4.0 → 75, 측정 불가(None) → None
 실행: .venv/bin/python tools/test_total_100.py (엔진 폴더에서)
@@ -52,7 +52,7 @@ def main():
     r = copy.deepcopy(rep)
     r["models"] = {**r.get("models", {}), "llm": None}
     out = pipeline.rescore(r, {**tl, "context": rep.get("context", [])}, log=lambda m: None)
-    assert out["schemaVersion"] == "1.4", out["schemaVersion"]
+    assert out["schemaVersion"] == pipeline.SCHEMA_VERSION, out["schemaVersion"]
     assert out["total_100"] == scoring.total_100(out["total"]), (out["total"], out["total_100"])
     assert out["total_basis"]["used"] == len(out["total_items"]), (out["total_basis"], out["total_items"])
     assert all(it["score_100"] == scoring.total_100(it["score"]) for it in out["items"].values()), out["items"]

@@ -69,6 +69,7 @@ $("optHands").onchange = () => !running && loadModels();
 
 $("mode").onchange = () => {
   $("screen").classList.toggle("mirror", $("mode").value === "camera");
+  $("slideVideoOption").hidden = $("mode").value !== "file";
   if ($("mode").value === "file") $("file").click();
 };
 $("file").onchange = () => {
@@ -365,7 +366,7 @@ async function start() {
 }
 
 function lockInputs() {
-  for (const id of ["mode", "title", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart", "optResearch"]) $(id).disabled = true;  // 연구 모드도 녹화 중에 못 바꿈(원자료가 중간부터만 남지 않게)
+  for (const id of ["mode", "title", "optSlideVideo", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart", "optResearch"]) $(id).disabled = true;  // 연구 모드도 녹화 중에 못 바꿈(원자료가 중간부터만 남지 않게)
   document.querySelectorAll(".ctx").forEach((c) => (c.disabled = true));
 }
 
@@ -456,7 +457,7 @@ async function analyzeFile() {
   running = false;
   $("rec").hidden = true;
   await upload(file, frames, [], "", { words: [], failed: 0, skipped: 0 },
-               { fast_file: true, detect_mode: TOGETHER ? "together" : "separate", vision_models: models,
+               { fast_file: true, slide_video: $("optSlideVideo").checked, detect_mode: TOGETHER ? "together" : "separate", vision_models: models,
                  detect_sec: Math.round((performance.now() - t0) / 100) / 10 });
 }
 

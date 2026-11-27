@@ -3,7 +3,7 @@
  "info": {
   "title": "발표 코칭 분석 엔진 API",
   "description": "영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. 칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C",
-  "version": "report 형식 1.4"
+  "version": "report 형식 1.5"
  },
  "paths": {
   "/lan-login": {
@@ -1931,7 +1931,7 @@
        }
       ],
       "title": "Slide",
-      "description": "구간이 시작한 슬라이드 번호 (대본이 없으면 null)"
+      "description": "구간이 시작한 장 번호. 영상 OCR에서 자료의 장을 식별할 수 없으면 null"
      },
      "tip": {
       "type": "string",
@@ -2394,7 +2394,22 @@
        }
       ],
       "title": "Slides",
-      "description": "슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}"
+      "description": "슬라이드별 {n, visit(영상 구간 순번), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}"
+     },
+     "timing": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "number"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timing",
+      "description": "단계별 소요 시간(초). slide_video는 OCR 시간 초과와 실패도 포함"
      },
      "goals": {
       "anyOf": [

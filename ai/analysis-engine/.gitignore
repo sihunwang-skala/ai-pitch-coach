@@ -11,3 +11,4 @@ web/vendor/
 
 # 예시 음성 (tools/make_sample.py로 다시 생성)
 samples/*/audio.wav
+.venv-ocr/
