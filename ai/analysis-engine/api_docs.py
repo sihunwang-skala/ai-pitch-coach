@@ -41,6 +41,7 @@ class ReportRow(Open):
     created: str = Field(description="접수 시각 (ISO, 한국 시간 +09:00. 예: 2026-11-09T14:07:12+09:00)")
     duration: Optional[float] = Field(None, description="영상 길이(초)")
     total: Optional[float] = Field(None, description="종합 점수 1~5")
+    total_100: Optional[int] = Field(None, description="종합 점수를 100점으로: (total − 1) ÷ 4 × 100, 정수. total이 null이면 null (형식 1.4)")
     project_id: Optional[str] = None
     messages: Optional[list[int]] = Field(None, description="[전달한 수, 전체 수]")
     goals: Optional[list[int]] = Field(None, description="지난 회차 목표 [달성 수, 전체 수]")
@@ -84,7 +85,9 @@ class Report(Open):
     prev_id: Optional[str] = Field(None, description="같은 발표 건의 앞 회차 리포트 id")
     rubric_version: Optional[str] = None
     total: Optional[float] = None
-    items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, rule_score, llm_adjust, comment, tip, focus, parts[] …}")
+    total_100: Optional[int] = Field(None, description="종합 점수를 100점으로: (total − 1) ÷ 4 × 100, 정수 (형식 1.4)")
+    total_basis: Optional[dict[str, int]] = Field(None, description="총점을 낸 항목 수 {used, of}. 예: 감지 없이 올리면 {used: 2, of: 4} (형식 1.4)")
+    items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, score_100, rule_score, llm_adjust, comment, tip, focus, parts[] …}. score_100 = (score − 1) ÷ 4 × 100 정수, 측정 불가면 null (형식 1.4)")
     findings: Optional[list[Finding]] = None
     messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
     slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}")

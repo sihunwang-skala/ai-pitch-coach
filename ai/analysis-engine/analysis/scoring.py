@@ -174,6 +174,42 @@ def total(items, rubric):
     return round(sum(xs) / len(xs), 1) if xs else None
 
 
+def total_100(total):
+    """총점(1~5)을 100점으로 바꾼다: (총점 − 1) ÷ 4 × 100, 정수로 반올림. 총점이 없으면 None (결정기록 29, 구현기록 100).
+
+    왜: 사용자 화면에서 점수 차이가 더 잘 보이게 100점으로 보여 줄 수 있게(고도화 1번). 엔진 안의 점수·기준표·회차 비교는
+        1~5 그대로 두고 이 칸만 더한다. 화면에 1~5와 100 중 무엇을 크게 보일지는 프론트가 고른다.
+    방법: 리포트에 적힌 총점(소수 첫째 자리)으로 계산해 두 칸이 늘 서로 맞게 한다(예: 4.1 → 77.5 → 78, 5.0 → 100, 1.0 → 0).
+          1점 = 0점인 이유: 1~5 척도의 바닥을 0으로 둬야 "만점의 몇 %"로 읽힌다(점수 × 20이면 최저가 20점이 됨).
+    한계: 1~5 사이를 직선으로 늘린 것일 뿐 더 정밀해지는 건 아니다(총점 0.1 = 2.5점). 근거 있는 공식 환산표는 없음(PSCR·NCA도 없음)
+    """
+    if total is None:
+        return None
+    return int(round((total - 1) / 4 * 100 + 1e-9))
+
+
+def add_score_100(items):
+    """항목마다 score_100 = total_100(score)를 붙인다. 점수가 없으면(측정 불가) None (구현기록 100).
+
+    왜: 팀 Figma(수정안 v4 리포트 탭 1·3)가 총점뿐 아니라 항목 카드·회차 비교 줄도 100점으로 그린다.
+        환산 공식을 엔진 한 곳에 두어 총점·항목이 늘 같은 규칙으로 맞게(프론트가 따로 계산하지 않게).
+    언제: 최종 점수(AI ±1 조정 뒤)가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore). 구성(총점 밖)도 붙는다
+    """
+    for it in items.values():
+        it["score_100"] = total_100(it.get("score"))
+    return items
+
+
+def total_basis(items, rubric):
+    """총점을 몇 개 항목으로 냈나: {"used": 들어간 항목 수, "of": 총점에 넣을 수 있는 항목 수} (구현기록 100).
+
+    왜: 영상 감지(frames) 없이 올리면 시선·안정감·톤앤매너가 측정 불가라 총점이 2개 항목 평균이 되고 5.0이 쉽게 나온다.
+        화면에 "4개 중 2개 항목으로 낸 점수"를 함께 보여 착시를 막으려고(고도화 1번). used 목록 자체는 total_items
+    """
+    of = sum(1 for it in rubric["items"].values() if it.get("in_total", True))
+    return {"used": len(total_items(items, rubric)), "of": of}
+
+
 def _overlap(a0, a1, b0, b1):
     """두 구간 [a0, a1]과 [b0, b1]이 겹치는 길이(초). 안 겹치면 0."""
     return max(0, min(a1, b1) - max(a0, b0))

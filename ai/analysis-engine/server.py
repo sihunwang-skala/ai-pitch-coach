@@ -32,6 +32,7 @@ from analysis import llm, qa, strategy
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
+from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data" / "sessions"
@@ -487,6 +488,8 @@ def reports():
             out.append({"id": r["id"], "status": r.get("status") or "DONE", "attemptId": r.get("attemptId"),
                         "title": r["title"], "created": kst(r["created"]),
                         "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
+                        # 100점 칸(형식 1.4, 구현기록 100). 1.3 이전 리포트는 칸이 없어 총점으로 바로 계산
+                        "total_100": r.get("total_100", scoring.total_100(r["total"])),
                         "project_id": r.get("project_id"), "split": _meta(d).get("split"),
                         "messages": [m["delivered"], m["total"]] if m else None,
                         "goals": [sum(g["status"] == "달성" for g in gr), len(gr)] if gr else None,
@@ -511,7 +514,11 @@ def report(sid: str):
         if e.exists():  # 실패한 분석: status "FAILED"와 error만 든 리포트
             return _times(json.loads(e.read_text()))
         raise HTTPException(404)
-    return _times(json.loads(p.read_text()))
+    r = json.loads(p.read_text())
+    if "total_100" not in r and "total" in r:  # 형식 1.3 이전 리포트: 저장된 점수로 100점 칸만 채움(total_basis는 기준표가 필요해 안 채움, 구현기록 100)
+        r["total_100"] = scoring.total_100(r["total"])
+        scoring.add_score_100(r.get("items") or {})
+    return _times(r)
 
 
 def _times(r):
