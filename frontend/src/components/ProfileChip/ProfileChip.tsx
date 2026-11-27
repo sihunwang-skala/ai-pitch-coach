@@ -1,4 +1,6 @@
-// components/ProfileChip/ProfileChip.tsx — 헤더 오른쪽 프로필 (누르면 내 정보·로그아웃 메뉴)
+// components/ProfileChip/ProfileChip.tsx — 헤더 오른쪽 '나' 동그라미 (누르면 계정 메뉴. 피그마 '계정 메뉴 (‘나’ 아이콘)')
+// 메뉴: 이름 · 이메일 · 역할 칩 / 계정 설정 · 알림 설정 · 로그아웃
+// 피그마의 요금제 칩과 '요금제 바꾸기'는 넣지 않음 — 계정이 정해져 있고 요금제가 없음
 import { Menu } from '@/components/Menu/Menu';
 import { MenuItem } from '@/components/Menu/MenuItem';
 import styles from './ProfileChip.module.css';
@@ -13,28 +15,22 @@ interface ProfileChipProps {
 export function ProfileChip({ name, role, email, onLogout }: ProfileChipProps) {
   return (
     <Menu
-      triggerClassName={styles.chip}
-      label={
-        <>
-          <span className={styles.avatar} aria-hidden="true">
-            {name.slice(0, 1)}
-          </span>
-          <span className={styles.who}>
-            <span className={styles.name}>{name}</span>
-            <span className={styles.role}>{role}</span>
-          </span>
-          <span aria-hidden="true">⌄</span>
-        </>
-      }
+      triggerClassName={styles.avatar}
+      triggerLabel={`내 계정 (${name})`}
+      panelClassName={styles.panel}
+      label="나"
     >
       <div className={styles.info}>
-        <p className={styles.infoName}>{name}</p>
-        <p className={styles.infoSub}>
-          {email} · {role}
-        </p>
+        <p className={styles.name}>{name}</p>
+        <p className={styles.email}>{email}</p>
       </div>
-      {/* 내 정보 화면은 아직 없음 */}
-      <MenuItem disabled>내 정보</MenuItem>
+      <div className={styles.chipRow}>
+        <span className={styles.chip}>{role}</span>
+      </div>
+      <hr className={styles.line} />
+      {/* 계정 설정 · 알림 설정 화면은 아직 없음 */}
+      <MenuItem disabled>계정 설정</MenuItem>
+      <MenuItem disabled>알림 설정</MenuItem>
       <MenuItem tone="danger" disabled={onLogout === undefined} onClick={onLogout}>
         로그아웃
       </MenuItem>

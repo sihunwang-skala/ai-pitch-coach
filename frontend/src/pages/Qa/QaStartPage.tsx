@@ -198,7 +198,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
               {questions.map((question) => (
                 <li key={question.id} className={styles.row}>
                   {editingId === question.id ? (
-                    // 고치는 중: 입력 칸 + 취소 → 저장 (저장만 진한 배경)
+                    // 고치는 중: 입력 칸 + 취소(✕) → 저장(✓). 보통 줄의 연필·휴지통과 같은 아이콘 버튼
                     <form
                       className={styles.editForm}
                       onSubmit={(event) => {
@@ -218,20 +218,24 @@ function QaStart({ proposalId }: { proposalId: number }) {
                         maxLength={MAX_QUESTION_LENGTH}
                         autoFocus
                       />
-                      <div className={styles.editButtons}>
+                      <div className={styles.icons}>
                         <button
                           type="button"
-                          className={`${styles.rowButton} ${styles.cancel}`}
+                          className={styles.iconButton}
+                          aria-label="고치기 취소"
+                          title="취소"
                           onClick={handleCancelEdit}
                         >
-                          취소
+                          <CloseIcon />
                         </button>
                         <button
                           type="submit"
-                          className={`${styles.rowButton} ${styles.save}`}
+                          className={`${styles.iconButton} ${styles.save}`}
+                          aria-label="고친 질문 저장"
+                          title="저장"
                           disabled={save.isPending || editText.trim() === ''}
                         >
-                          저장
+                          <CheckIcon />
                         </button>
                       </div>
                     </form>
@@ -311,6 +315,35 @@ function TrashIcon() {
       />
       <path
         d="M6.6 6.8V11M9.4 6.8V11"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// 체크 (저장)
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path
+        d="M3 8.5L6.5 12L13 4.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// 가위표 (취소)
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+      <path
+        d="M4 4L12 12M12 4L4 12"
         stroke="currentColor"
         strokeWidth="1.5"
         strokeLinecap="round"

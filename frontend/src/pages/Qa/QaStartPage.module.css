@@ -200,13 +200,12 @@
   cursor: not-allowed;
 }
 
-.iconButton:focus-visible,
-.rowButton:focus-visible {
+.iconButton:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
 }
 
-/* 고치는 중: 입력 칸 + 취소 · 저장 */
+/* 고치는 중: 입력 칸 + 취소(✕) · 저장(✓) 아이콘 버튼 */
 .editForm {
   display: flex;
   flex: 1;
@@ -226,7 +225,6 @@
   background: var(--color-surface);
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-control);
   color: var(--color-text);
   caret-color: var(--color-primary);
 }
@@ -235,37 +233,9 @@
   outline: 0; /* 테두리가 이미 진한 청록이라 따로 선을 두르지 않음 */
 }
 
-.editButtons {
-  display: flex;
-  flex-shrink: 0;
-  gap: var(--space-2);
-}
-
-.rowButton {
-  padding: var(--control-pad-y) var(--space-4);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-size: var(--font-base);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-control);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.cancel {
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-
+/* 저장(✓): 주요 동작이라 청록으로 */
 .save {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-primary);
-}
-
-.rowButton:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  color: var(--color-primary);
 }
 
 /* 맨 아래 오른쪽: 연습하러 가기 */
