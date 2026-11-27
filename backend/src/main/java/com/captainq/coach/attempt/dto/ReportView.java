@@ -10,6 +10,7 @@ import java.util.List;
  */
 public record ReportView(
         Header header,
+        Score score,        // 점수 영역: 이번 발표 점수(100점) · 회차별 종합 점수 (피그마 v5 div.score-summary)
         List<Card> cards,   // 지표 카드 5개, 순서 고정 (말 속도, 시선, 긴 멈춤, 군말, 내용 누락)
         List<Item> items,   // 항목 점수 (발화 속도, 전달력, 시선·안정감, 톤앤매너 …), 엔진 순서 그대로
         MetricRange metricRange, // 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개", 전달 지표 표
@@ -45,8 +46,20 @@ public record ReportView(
             boolean inTotal,        // 총점에 들어가는 항목인지 (false면 "시험 중: 총점 제외")
             List<String> evidence,  // 점수 근거 문장
             int improveCount,       // 이 항목의 고칠 구간 수 (alerts 중 type이 improve인 것)
+            Integer score100,       // 100점으로 바꾼 항목 점수 (엔진 score_100, 없으면 score로 같은 식 계산). 측정 못 했으면 null
             Focus focus             // 이 항목에서 가장 고칠 지표. 없으면 null
     ) {}
+
+    // 점수 영역. 100점 = (5점 총점 − 1) ÷ 4 × 100, 반올림 (엔진 scoring.total_100과 같은 식, #96)
+    public record Score(
+            Integer total100,           // 이번 회차 100점. 총점이 없으면 null
+            Integer basisUsed,          // 총점에 들어간 항목 수 → "측정한 3개 항목 평균"
+            Integer basisOf,            // 총점에 넣을 수 있는 항목 수 (엔진 형식 1.4부터). 그 전 리포트면 null
+            List<ScorePoint> history    // 이번 회차와 같은 기준으로 비교할 수 있는 회차들, 회차 순 (이번 회차 포함)
+    ) {}
+
+    // 회차별 종합 점수 꺾은선의 점 하나. "▲4점 2회차보다"·"처음보다 +9점"은 프론트가 이 목록으로 계산
+    public record ScorePoint(Long attemptId, int attemptNo, Integer total100) {}
 
     public record Focus(String metric, String label, String valueText, String target, Double score) {}
 

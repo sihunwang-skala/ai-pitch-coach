@@ -8,6 +8,7 @@ import type {
   AttemptStatusResponse,
   AttemptSummary,
   ImportCandidate,
+  ReportScorePoint,
   ReportView,
   VideoSource,
 } from '@/types/api';
@@ -153,13 +154,29 @@ export function mockCancelAttempt(attemptId: number): Promise<void> {
   return delay(undefined);
 }
 
+// 회차별 종합 점수 예시 (지금 회차 점은 mockGetReport가 붙임)
+const MOCK_SCORE_HISTORY: ReportScorePoint[] = [
+  { attemptId: 1, attemptNo: 1, total100: 69 },
+  { attemptId: 2, attemptNo: 2, total100: 74 },
+];
+
 export function mockGetReport(attemptId: number): Promise<ReportView> {
   // 새로 만든 회차 → 예시 1~3회차(회차 고르기 목록과 같은 번호) → 둘 다 아니면 3
   const attemptNo =
     attempts.get(attemptId)?.status.attemptNo ??
     MOCK_FINISHED_ATTEMPTS.find((attempt) => attempt.attemptId === attemptId)?.attemptNo ??
     3;
-  return delay({ ...MOCK_REPORT, header: { ...MOCK_REPORT.header, attemptId, attemptNo } });
+  // 회차별 종합 점수: 이 회차까지만 (서버처럼). 1회차뿐이면 점 하나, 새로 만든 회차면 예시 점 뒤에 이어짐
+  const history = MOCK_SCORE_HISTORY.filter((point) => point.attemptNo < attemptNo).concat({
+    attemptId,
+    attemptNo,
+    total100: MOCK_REPORT.score.total100,
+  });
+  return delay({
+    ...MOCK_REPORT,
+    header: { ...MOCK_REPORT.header, attemptId, attemptNo },
+    score: { ...MOCK_REPORT.score, history },
+  });
 }
 
 export const MOCK_IMPORT_CANDIDATES: ImportCandidate[] = [
@@ -213,6 +230,12 @@ export const MOCK_REPORT: ReportView = {
     presentationMinutes: 4, // 4분 48초 발표라 48초 초과로 보임
     videoId: null, // 가짜 데이터에는 영상 파일이 없음
   },
+  score: {
+    total100: 80, // 총점 4.2 → 80
+    basisUsed: 4,
+    basisOf: 5,
+    history: [],
+  },
   cards: [
     {
       key: 'speechRate',
@@ -253,6 +276,7 @@ export const MOCK_REPORT: ReportView = {
       key: 'speech_rate',
       label: '발화 속도',
       score: 4.7,
+      score100: 93,
       inTotal: true,
       evidence: ['평균 발화 속도 313음절/분 (기준 270~350) → 5.0점'],
       improveCount: 2,
@@ -268,6 +292,7 @@ export const MOCK_REPORT: ReportView = {
       key: 'delivery',
       label: '전달력',
       score: 4.1,
+      score100: 78,
       inTotal: true,
       evidence: ['군말 1.4회/분 → 4.0점'],
       improveCount: 1,
@@ -277,6 +302,7 @@ export const MOCK_REPORT: ReportView = {
       key: 'confidence',
       label: '시선·안정감',
       score: 3.6,
+      score100: 65,
       inTotal: true,
       evidence: ['정면 시선 68% → 3.5점'],
       improveCount: 1,
@@ -292,6 +318,7 @@ export const MOCK_REPORT: ReportView = {
       key: 'tone_manner',
       label: '톤앤매너',
       score: 4.0,
+      score100: 75,
       inTotal: true,
       evidence: [],
       improveCount: 0,
@@ -301,6 +328,7 @@ export const MOCK_REPORT: ReportView = {
       key: 'structure',
       label: '구성·메시지',
       score: null,
+      score100: null,
       inTotal: false,
       evidence: [],
       improveCount: 0,

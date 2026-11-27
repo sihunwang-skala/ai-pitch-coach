@@ -1,17 +1,15 @@
-// pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v4 '수정안 · 리포트 — 탭 1 발표 리포트')
-// 1단계: 먼저 고칠 것 · 영상 다시 보기 + 문제 구간 · 요약 카드(발표 시간, 범위 밖 지표) · 전달 지표 표
-// 핵심 키워드·필수 항목·슬라이드별 시간·AI 코치는 회의(안건 2·3·4·6) 뒤에 채움
+// pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v5 '리포트 — 탭 1 발표 리포트')
+// 지금: 영상 다시 보기 + 문제 구간 · 점수 영역(이번 발표 점수, 회차별 종합 점수)
+// 다음: 항목별 점수와 근거(펼치면 빠뜨린 메시지 · 숫자 대조 · 내 말버릇) · 장별 시간 막대 · 다음 연습 배너
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { Loading, PaneBody } from '@/components';
 import { useReportQuery } from '@/queries/report';
 import type { ReportView } from '@/types/api';
 import { parseId } from '@/utils/params';
-import { FirstFixCard } from './components/FirstFixCard';
-import { KpiCards } from './components/KpiCards';
-import { MetricTable } from './components/MetricTable';
+import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
-import { pickFirstFix, pickProblems } from './reportRules';
+import { pickProblems } from './reportRules';
 import styles from './ReportPage.module.css';
 
 export function ReportPage() {
@@ -45,7 +43,6 @@ function Report({ report }: { report: ReportView }) {
   }
 
   const { header } = report;
-  const firstFix = pickFirstFix(report);
 
   return (
     <PaneBody>
@@ -56,13 +53,6 @@ function Report({ report }: { report: ReportView }) {
             {header.attemptNo}회차 · {header.proposalTitle}
           </p>
         </div>
-        {firstFix !== null && (
-          <FirstFixCard
-            fix={firstFix}
-            hasVideo={header.videoId !== null && !videoFailed}
-            onSeek={seek}
-          />
-        )}
         <VideoReview
           videoRef={videoRef}
           videoId={header.videoId}
@@ -73,8 +63,7 @@ function Report({ report }: { report: ReportView }) {
           problems={pickProblems(report.alerts)}
           onSeek={seek}
         />
-        <KpiCards header={header} metricRange={report.metricRange} />
-        <MetricTable metrics={report.metricRange.metrics} />
+        <ScoreSummary score={report.score} />
       </div>
     </PaneBody>
   );

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -43,7 +44,7 @@ class ReportAssemblerTest {
 
     @Test
     void 헤더에_제한_시간과_다시_보기_영상을_실음() { // 발표 시간 vs 제한 카드, 영상 다시 보기
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.header().presentationMinutes()).isEqualTo(15);
         assertThat(view.header().videoId()).isEqualTo(12L);
@@ -51,7 +52,7 @@ class ReportAssemblerTest {
 
     @Test
     void 헤더는_회차에_저장해_둔_값으로_채움() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.header().attemptNo()).isEqualTo(3);
         assertThat(view.header().proposalTitle()).isEqualTo("신사업 제안");
@@ -62,7 +63,7 @@ class ReportAssemblerTest {
 
     @Test
     void 구간별_피드백은_시작_시각_순이고_없는_칸은_null() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.alerts()).extracting("code", "startSec", "slide", "tip")
                 .containsExactly(
@@ -74,7 +75,7 @@ class ReportAssemblerTest {
 
     @Test
     void 지표_카드는_정해진_순서로_5개() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText, Card::value)
                 .containsExactly(
@@ -87,7 +88,7 @@ class ReportAssemblerTest {
 
     @Test
     void 항목_점수에_고칠_구간_수와_가장_고칠_지표가_붙음() {
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.items()).extracting(Item::key, Item::label, Item::score, Item::inTotal, Item::improveCount)
                 .containsExactly(
@@ -106,7 +107,7 @@ class ReportAssemblerTest {
                   "delivery": {"label": "전달력"}, "structure": {"label": "구성·메시지"},
                   "confidence": {"label": "시선·안정감"}, "new_item": {"label": "새 항목"},
                   "speech_rate": {"label": "발화 속도"}, "tone_manner": {"label": "톤앤매너"}}}
-                """), "신사업 제안", 15, 12L);
+                """), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.items()).extracting(Item::key)
                 .containsExactly("speech_rate", "delivery", "confidence", "tone_manner", "structure", "new_item");
@@ -116,7 +117,7 @@ class ReportAssemblerTest {
     void pass가_없는_메시지도_누락으로_셈() { // 회차 비교와 같은 규칙
         ReportView view = assembler.assemble(attempt("""
                 {"messages": {"checks": [{"pass": true}, {"id": "M2"}]}}
-                """), "신사업 제안", 15, 12L);
+                """), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText).contains(tuple("missing", "1곳"));
     }
@@ -125,7 +126,7 @@ class ReportAssemblerTest {
     void 지표가_없는_옛_리포트는_값이_null이고_군말은_사건_개수로_셈() {
         ReportView view = assembler.assemble(attempt("""
                 {"total": 3.8, "events": {"fillers": [{"t": 1.0}, {"t": 2.0}]}}
-                """), "신사업 제안", 15, 12L);
+                """), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.cards()).extracting(Card::key, Card::valueText)
                 .contains(tuple("speechRate", null), tuple("filler", "2회"), tuple("missing", null));
@@ -193,7 +194,7 @@ class ReportAssemblerTest {
 
     @Test
     void 범위_점수가_5점_미만인_지표만_기준_밖이고_낮은_점수부터() {
-        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.metricRange().outside())
                 .extracting("metric", "item", "valueText", "score")
@@ -206,7 +207,7 @@ class ReportAssemblerTest {
     void 범위_총점에_안_들어가는_항목과_측정_불가_항목과_못_잰_지표는_세지_않음() {
         // 셈: spm·fast_ratio(발화 속도) + gaze·hesitation(시선·안정감) = 4개
         // 안 셈: posture_sway(못 잰 지표), structure_rate(총점 제외 항목), filler_per_min(항목 점수가 null)
-        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.metricRange().measuredCount()).isEqualTo(4);
         assertThat(view.metricRange().outside()).extracting("metric")
@@ -217,7 +218,7 @@ class ReportAssemblerTest {
     void 범위_전달_지표_표는_잰_지표_전부를_항목_순서대로_범위_안밖과_함께() {
         // RANGE_REPORT는 시선·안정감이 발화 속도보다 먼저 적혀 있음 (jsonb를 거치면 순서가 바뀌는 것과 같은 상황)
         // → 표는 ITEM_ORDER(발화 속도 → … → 시선·안정감)대로, 한 항목 안은 엔진 parts 순서대로. 못 잰 지표(몸 흔들림)는 없음
-        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(RANGE_REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.metricRange().metrics())
                 .extracting("metric", "item", "inRange")
@@ -230,11 +231,103 @@ class ReportAssemblerTest {
 
     @Test
     void 범위_parts가_없는_옛_리포트는_잰_지표_0개() { // 화면은 "측정 불가"
-        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L);
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
 
         assertThat(view.metricRange().measuredCount()).isZero();
         assertThat(view.metricRange().outside()).isEmpty();
         assertThat(view.metricRange().metrics()).isEmpty();
+    }
+
+    // ── 점수 영역 (피그마 v5): 100점 · 몇 개 항목 · 회차별 종합 점수 ──
+
+    @Test
+    void 점수_형식_14는_엔진이_준_항목_수와_항목_100점을_씀() {
+        String report = """
+                {"schemaVersion": "1.4", "total_basis": {"used": 3, "of": 4},
+                 "items": {"speech_rate": {"label": "발화 속도", "score": 3.9, "score_100": 72}}}
+                """;
+
+        ReportView view = assembler.assemble(attempt(report), "신사업 제안", 15, 12L, List.of());
+
+        assertThat(view.score().total100()).isEqualTo(78); // 회차 총점 4.1 → (4.1−1)÷4×100 = 77.5 → 78
+        assertThat(view.score().basisUsed()).isEqualTo(3);
+        assertThat(view.score().basisOf()).isEqualTo(4);
+        assertThat(view.items()).extracting(Item::score100).containsExactly(72);
+    }
+
+    @Test
+    void 점수_옛_리포트는_항목_100점을_같은_식으로_계산하고_넣을_수_있는_항목_수는_null() {
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
+
+        assertThat(view.score().basisUsed()).isEqualTo(1); // 점수가 있고 총점에 넣는 항목 = 발화 속도 하나
+        assertThat(view.score().basisOf()).isNull();
+        assertThat(view.items()).extracting(Item::key, Item::score100)
+                .containsExactly(tuple("speech_rate", 93), tuple("structure", null)); // 4.7 → 92.5 → 93, 측정 불가는 null
+    }
+
+    @Test
+    void 점수_100점_환산은_1점이_0점_5점이_100점() {
+        assertThat(ReportAssembler.toHundred(1.0)).isZero();
+        assertThat(ReportAssembler.toHundred(5.0)).isEqualTo(100);
+        assertThat(ReportAssembler.toHundred(3.0)).isEqualTo(50);
+        assertThat(ReportAssembler.toHundred(4.1)).isEqualTo(78); // 77.5 — 컴퓨터 소수 오차로 77이 되면 안 됨
+        assertThat(ReportAssembler.toHundred(null)).isNull();
+    }
+
+    // ── 회차별 종합 점수에 넣을 회차 (scoreHistory) ──
+
+    private static final String TWO_ITEMS = """
+            {"total_items": ["speech_rate", "delivery"]}
+            """;
+    private static final String FOUR_ITEMS = """
+            {"total_items": ["speech_rate", "delivery", "confidence", "tone_manner"]}
+            """;
+
+    private Attempt done(int attemptNo, String rubricVersion, double totalScore, String reportJson) {
+        return Attempt.imported(Proposal.builder().title("신사업 제안").build(), attemptNo, "engine-" + attemptNo,
+                rubricVersion, totalScore, 300.0, LocalDateTime.of(2026, 11, 20 + attemptNo, 10, 0), reportJson);
+    }
+
+    @Test
+    void 회차별_점수_끝난_회차만_지금_회차까지_회차_순으로() {
+        Attempt first = done(1, "0.9", 3.8, FOUR_ITEMS);
+        Attempt second = done(2, "0.9", 4.0, FOUR_ITEMS);
+        Attempt third = done(3, "0.9", 4.1, FOUR_ITEMS);
+        Attempt fourth = done(4, "0.9", 4.5, FOUR_ITEMS); // 지금(3회차)보다 뒤
+        Attempt analyzing = Attempt.uploaded(Proposal.builder().title("신사업 제안").build(), 5);
+
+        List<Attempt> history = assembler.scoreHistory(third, List.of(analyzing, fourth, third, first, second));
+
+        assertThat(history).extracting(Attempt::getAttemptNo).containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void 회차별_점수_기준표_버전이_다르면_뺌() { // #95처럼 기준이 바뀐 뒤 첫 회차부터 다시 쌓임
+        Attempt old = done(1, "0.8", 3.8, FOUR_ITEMS);
+        Attempt current = done(2, "0.9", 4.0, FOUR_ITEMS);
+
+        assertThat(assembler.scoreHistory(current, List.of(old, current)))
+                .extracting(Attempt::getAttemptNo).containsExactly(2);
+    }
+
+    @Test
+    void 회차별_점수_총점에_들어간_항목이_다르면_뺌() { // 영상만 올린 회차(2개 항목 평균)는 잇지 않음
+        Attempt uploadOnly = done(1, "0.9", 4.6, TWO_ITEMS);
+        Attempt current = done(2, "0.9", 4.0, FOUR_ITEMS);
+
+        assertThat(assembler.scoreHistory(current, List.of(uploadOnly, current)))
+                .extracting(Attempt::getAttemptNo).containsExactly(2);
+    }
+
+    @Test
+    void 회차별_점수_응답에는_회차마다_100점이_실림() {
+        Attempt first = done(1, "0.9", 3.8, FOUR_ITEMS);
+        Attempt current = done(2, "0.9", 4.1, FOUR_ITEMS);
+
+        ReportView view = assembler.assemble(current, "신사업 제안", 15, 12L, List.of(first, current));
+
+        assertThat(view.score().history()).extracting("attemptNo", "total100")
+                .containsExactly(tuple(1, 70), tuple(2, 78)); // 3.8 → 70, 4.1 → 77.5 → 78
     }
 
     private Attempt attempt(String reportJson) {

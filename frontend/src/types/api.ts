@@ -190,6 +190,7 @@ export interface ReportItem {
   inTotal: boolean; // false면 "시험 중: 총점 제외"
   evidence: string[]; // 점수 근거 문장
   improveCount: number; // 이 항목의 고칠 구간 수
+  score100: number | null; // 100점으로 바꾼 항목 점수 ((5점 점수 − 1) ÷ 4 × 100). 측정 못 했으면 null
   focus: ReportFocus | null;
 }
 
@@ -225,8 +226,26 @@ export interface ReportAlert {
   tip: string | null;
 }
 
+// 회차별 종합 점수 꺾은선의 점 하나
+export interface ReportScorePoint {
+  attemptId: number;
+  attemptNo: number;
+  total100: number | null; // 그 회차 100점
+}
+
+// 점수 영역 (피그마 v5 div.score-summary). 100점 = (5점 총점 − 1) ÷ 4 × 100, 반올림 (엔진 total_100과 같은 식)
+export interface ReportScore {
+  total100: number | null; // 이번 회차 100점. 총점이 없으면 null
+  basisUsed: number; // 총점에 들어간 항목 수 → "측정한 3개 항목 평균"
+  basisOf: number | null; // 총점에 넣을 수 있는 항목 수 (엔진 형식 1.4부터). 옛 리포트면 null
+  // 이번 회차와 같은 기준으로 나란히 둘 수 있는 회차들, 회차 순, 이번 회차 포함
+  // (끝난 회차 · 이번 회차 이하 · 기준표 버전 같음 · 총점에 들어간 항목 같음 — 서버가 골라서 줌)
+  history: ReportScorePoint[];
+}
+
 export interface ReportView {
   header: ReportHeader;
+  score: ReportScore;
   cards: ReportCard[];
   items: ReportItem[];
   metricRange: ReportMetricRange;
