@@ -1,0 +1,250 @@
+/* 점수 영역 (피그마 v5 div.score-summary) */
+.summary {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ── 이번 발표 점수 ── */
+.totalCard {
+  flex: 0 0 var(--size-score-card);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--size-score-card);
+  padding: var(--pane-pad-y) var(--space-5);
+}
+
+.totalCard .cardTitle {
+  align-self: stretch;
+}
+
+.donut {
+  position: relative;
+  width: var(--size-score-donut);
+  height: var(--size-score-donut);
+}
+
+.donutTrack {
+  fill: none;
+  stroke: var(--color-border);
+}
+
+.donutValue {
+  fill: none;
+  stroke: var(--color-primary);
+}
+
+/* 도넛 가운데 "78 / 100" */
+.donutText {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.donutNumber {
+  font-size: var(--font-score);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.1;
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.donutMax {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+/* "▲ 4점 2회차보다" */
+.chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.chipStrong {
+  font-weight: var(--font-weight-bold);
+}
+
+.chipUp {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.chipDown {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.chipSame {
+  background: var(--color-neutral-bg);
+  color: var(--color-neutral);
+}
+
+.basis {
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+/* ── 회차별 종합 점수 ── */
+.trendCard {
+  flex: 1;
+  justify-content: center;
+  gap: var(--space-3);
+  height: var(--size-score-card);
+  padding: var(--space-6);
+}
+
+.trendHead {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.trendHint {
+  margin-left: auto;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* 꺾은선 칸: 왼쪽 눈금 글자 자리(36px) + 그림 */
+.chart {
+  position: relative;
+  width: 100%;
+  height: var(--size-score-chart);
+}
+
+.grid {
+  position: absolute;
+  right: 0;
+  left: var(--size-score-axis);
+  height: var(--border-width);
+  background: var(--color-border);
+}
+
+.gridLabel {
+  position: absolute;
+  right: calc(100% + var(--space-2));
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+  transform: translateY(-50%);
+}
+
+.plot {
+  position: absolute;
+  inset: 0 0 0 var(--size-score-axis);
+}
+
+.lineSvg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(var(--size-score-chart) - var(--size-score-round-row));
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.areaTop {
+  stop-color: var(--color-primary);
+  stop-opacity: 0.16;
+}
+
+.areaBottom {
+  stop-color: var(--color-primary);
+  stop-opacity: 0;
+}
+
+.points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 점·글자는 left(%)·top(px)으로 놓고, 자기 크기의 절반만큼 당겨 가운데를 맞춤 */
+.dot,
+.value,
+.round {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+.dot {
+  width: var(--size-score-dot);
+  height: var(--size-score-dot);
+  border: var(--focus-width) solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+.value {
+  margin-top: calc(var(--space-4-5) * -1); /* 점 위 */
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.round {
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* 이번 회차: 큰 점 · 진한 글자 */
+.current .dot {
+  width: var(--size-score-dot-current);
+  height: var(--size-score-dot-current);
+  background: var(--color-primary);
+}
+
+.current .value {
+  margin-top: calc(var(--space-5) * -1);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.current .round {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+}
+
+@media (max-width: 720px) {
+  .summary {
+    flex-direction: column;
+  }
+
+  .totalCard {
+    flex-basis: auto;
+  }
+}

@@ -142,7 +142,6 @@
 
   /* 발표 리포트 */
   --size-report-player: 560px; /* 다시 보기 영상 너비 (16:9) */
-  --font-kpi: 28px; /* 요약 카드 큰 숫자 */
   --font-card-title: 17px; /* v4 카드 제목 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
@@ -155,7 +154,13 @@
   --color-followup-bg: #e8f0fd; /* 꼬리질문 칩 배경 (파랑) */
   --color-followup: #2563c9; /* 꼬리질문 칩 글자 */
 
-  /* 발표 리포트 · 전달 지표 표 */
-  --size-metric-value-col: 110px; /* '값' 칸 */
-  --size-metric-state-col: 96px; /* '상태' 칸 */
+  /* 발표 리포트 · 점수 영역 (피그마 v5) */
+  --size-score-card: 260px; /* 점수 카드 높이 · 이번 발표 점수 카드 너비 */
+  --size-score-donut: 136px; /* 100점 도넛 */
+  --font-score: 48px; /* 도넛 가운데 점수 */
+  --size-score-chart: 174px; /* 꺾은선 칸 높이 */
+  --size-score-axis: 36px; /* 꺾은선 왼쪽 눈금 글자 자리 */
+  --size-score-round-row: 26px; /* 꺾은선 아래 회차 이름 줄 */
+  --size-score-dot: 10px; /* 지난 회차 점 */
+  --size-score-dot-current: 14px; /* 이번 회차 점 */
 }
