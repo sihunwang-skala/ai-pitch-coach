@@ -168,6 +168,9 @@ public class EngineClient {
      * replace_script=true: 우리 앱은 스크립트를 노트에서만 받아서, 새 버전을 보내면 스크립트도 새 노트로 바꿈
      * (엔진 기본값은 "이미 있는 스크립트는 그대로"라 안 주면 첫 버전 노트가 계속 남음)
      * 파일 이름은 확장자만 살려 "slides.pptx"로 보냄: 엔진은 확장자로만 구분하고, 한글 이름이 multipart에서 깨지지 않게
+     * 엔진 400(pptx·pdf가 아님, 망가진 파일, 글꼴이 깨진 PDF, #100)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE
+     * (extractText와 같은 코드 — 같은 파일을 다시 보내도 또 400). 그 밖의 실패는 ENGINE_UNAVAILABLE.
+     * 400이면 엔진 발표 건은 바뀌지 않음 → 예전 버전 슬라이드가 남아 있으니 부르는 쪽이 clearSlides로 비움
      */
     public void uploadSlides(String engineProjectId, DocumentFile file) {
         String fileName = "slides" + extensionOf(file.fileName());
@@ -187,8 +190,29 @@ public class EngineClient {
                     .body(form)
                     .retrieve()
                     .toBodilessEntity();
+        } catch (HttpClientErrorException.BadRequest e) {
+            log.warn("엔진이 발표 자료를 읽지 못함 (사용자 파일 문제): engineProjectId={}", engineProjectId);
+            throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
         } catch (RestClientException e) {
             log.warn("엔진 발표 건에 발표 자료를 올리지 못함: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 건의 발표 자료를 비움 (PUT /api/projects/{id}). 발표 자료 올리기가 채우는 칸은 이 셋뿐 (#100 은주님 답)
+     * 읽지 못하는 새 버전을 올렸을 때, 엔진에 남은 예전 버전 슬라이드·노트 대본으로 분석하지 않게 하려고 씀
+     */
+    public void clearSlides(String engineProjectId) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("slides_text", "", "slide_titles", "", "script_text", ""))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건의 발표 자료를 비우지 못함: engineProjectId={}", engineProjectId, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

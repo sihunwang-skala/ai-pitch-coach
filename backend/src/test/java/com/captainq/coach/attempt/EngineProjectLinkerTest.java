@@ -163,6 +163,7 @@ class EngineProjectLinkerTest {
         doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).uploadSlides("p1", slidesV2);
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
+        verify(engineClient, never()).clearSlides(anyString()); // 연결 실패는 파일 문제가 아니라 비우지 않음
         verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
     }
 
@@ -177,6 +178,34 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).uploadSlides(anyString(), any());
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
+    }
+
+    @Test
+    void 발표_자료_파일을_엔진이_못_읽으면_발표_건의_발표_자료를_비우고_그_버전을_기록함() { // 망가진 파일·글꼴이 깨진 PDF (#100)
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(1); // 예전에 v1을 보냄 → 엔진에 남아 있음
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+        doThrow(new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE)).when(engineClient).uploadSlides("p1", slidesV2);
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient).clearSlides("p1"); // 옛 v1 슬라이드·대본을 지움
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2); // 다음 분석 때 같은 파일을 또 안 보냄
+    }
+
+    @Test
+    void 발표_자료_비우기도_실패하면_버전을_남기지_않음() { // 다음 분석 때 다시 시도
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(proposal.getEngineSlidesVersion()).thenReturn(1);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+        doThrow(new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE)).when(engineClient).uploadSlides("p1", slidesV2);
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).clearSlides("p1");
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
     }
 
