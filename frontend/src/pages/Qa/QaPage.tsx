@@ -1,5 +1,5 @@
 // pages/Qa/QaPage.tsx — 질의응답 연습 화면 (피그마 v4 '질의응답 연습'). AI가 목소리로 묻고, 목소리로 답함
-// 버튼은 셋: 연습 시작하기 → (누르면 사라지고 3초를 셈) → 답변 끝내기 · 연습 끝내기
+// 버튼은 셋: 연습 시작하기 → (누르면 사라지고 3초를 셈) → 답변 끝내기 · 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
 import { useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -85,9 +85,35 @@ function Qa({ proposalId }: { proposalId: number }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [phase, finishAnswer]);
 
+  // 제목 왼쪽 뒤로가기: 시작 전 화면(진행 방법 + 내가 추가한 질문)으로 돌아감 (피그마 v4 'button.back')
+  // 연습 중에 눌러도 됨 — 화면을 떠나면 useQaSession이 음성 통로를 닫음
+  function handleBack() {
+    navigate(paths.qa(proposalId));
+  }
+
   return (
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      beforeTitle={
+        <button
+          type="button"
+          className={styles.back}
+          aria-label="내 질문으로 돌아가기"
+          onClick={handleBack}
+        >
+          {/* 왼쪽 꺾쇠 (16px) */}
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="M10 3 5 8l5 5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      }
       title="질의응답 연습"
       subtitle="AI 평가위원이 음성으로 묻고, 발표자가 음성으로 답해요."
     >
