@@ -3,13 +3,14 @@
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { PageHero } from '@/components';
+import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -47,6 +48,16 @@ export function QaPage() {
   const params = useParams();
   const proposalId = parseId(params.proposalId);
   if (proposalId === null) return <NotFoundPage />;
+  return <QaGate proposalId={proposalId} />;
+}
+
+// 연습 화면을 그리기 전에 잠겼는지부터 봄
+// Qa를 먼저 그리면 화면이 뜨자마자 마이크 권한을 묻기 때문에, 잠긴 제안인데 권한 창이 뜰 수 있음 (승민 님 #101 리뷰)
+function QaGate({ proposalId }: { proposalId: number }) {
+  const attempts = useAttemptsQuery(proposalId);
+  if (attempts.isPending) return <Loading />;
+  // 잠겨 있는데 주소로 바로 들어왔으면 시작 전 화면으로 돌려보냄 (거기서 잠김 화면을 보여 줌)
+  if (isQaLocked(attempts.data)) return <Navigate to={paths.qa(proposalId)} replace />;
   return <Qa proposalId={proposalId} />;
 }
 
@@ -103,9 +114,6 @@ function Qa({ proposalId }: { proposalId: number }) {
   function handleBack() {
     navigate(paths.qa(proposalId));
   }
-
-  // 잠겨 있는데 주소로 바로 들어왔으면 시작 전 화면으로 돌려보냄 (거기서 잠김 화면을 보여 줌)
-  if (isQaLocked(proposal)) return <Navigate to={paths.qa(proposalId)} replace />;
 
   return (
     <PageHero

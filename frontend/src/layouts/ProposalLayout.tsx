@@ -4,14 +4,14 @@ import { Layout, TopNav, type NavItem } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { isQaLocked } from '@/pages/Qa/qaLock';
 import { paths } from '@/paths';
-import { useProposalQuery } from '@/queries/proposals';
+import { useAttemptsQuery } from '@/queries/attempts';
 import { parseId } from '@/utils/params';
 import { HeaderProfile } from './HeaderProfile';
 
 const QA_LOCKED_HINT = '발표 리허설을 1번 끝내면 열려요';
 
 // 상단 메뉴 순서는 피그마 v4와 같음. 발표 스크립트는 선택 단계
-// isQaLocked: 발표를 한 번도 안 해서 질의응답 연습이 잠겼는지 → 자물쇠와 안내가 붙음 (눌러서 들어가면 잠김 화면)
+// isQaLocked: 끝낸 발표가 없어서 질의응답 연습이 잠겼는지 → 자물쇠와 안내가 붙음 (눌러서 들어가면 잠김 화면)
 function buildNavItems(proposalId: number, isQaLocked: boolean): NavItem[] {
   return [
     { key: 'home', label: '홈', to: paths.home(proposalId) },
@@ -60,15 +60,15 @@ export function ProposalLayout() {
   );
 }
 
-// 가운데 메뉴. 제안 상세를 받아 질의응답 연습이 잠겼는지 봄 (받는 중에는 잠기지 않은 것으로 보여 줌)
+// 가운데 메뉴. 회차 목록을 받아 질의응답 연습이 잠겼는지 봄 (받는 중에는 잠기지 않은 것으로 보여 줌)
 function ProposalNav({ proposalId }: { proposalId: number }) {
   const { pathname } = useLocation();
-  const { data: proposal } = useProposalQuery(proposalId);
+  const { data: attempts } = useAttemptsQuery(proposalId);
 
   return (
     <TopNav
       current={findCurrentKey(pathname)}
-      items={buildNavItems(proposalId, isQaLocked(proposal))}
+      items={buildNavItems(proposalId, isQaLocked(attempts))}
     />
   );
 }

@@ -3,11 +3,12 @@
 // AI가 만든 질문 목록은 보여 주지 않음 — 미리 보면 외워서 답하게 됨 (11/24)
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { PageHero } from '@/components';
+import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
 import type { MyQuestion } from '@/types/api';
@@ -48,6 +49,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const questions = myQuestions.data ?? []; // 받기 전에는 빈 목록
   const isFull = questions.length >= MAX_QUESTIONS;
   const { data: proposal } = useProposalQuery(proposalId);
+  const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
@@ -94,8 +96,10 @@ function QaStart({ proposalId }: { proposalId: number }) {
     save.mutate(withRemoved(questions, question.id));
   }
 
-  // 발표 리허설을 한 번도 안 했으면 시작 전 화면 대신 잠김 화면 (판단은 qaLock.ts의 68번)
-  if (isQaLocked(proposal)) return <QaLocked proposalId={proposalId} />;
+  // 회차 목록을 받는 동안에는 기다림 — 시작 전 화면이 잠깐 보였다가 잠김 화면으로 바뀌지 않게
+  if (attempts.isPending) return <Loading />;
+  // 끝낸 발표 리허설이 없으면 시작 전 화면 대신 잠김 화면 (판단은 qaLock.ts)
+  if (isQaLocked(attempts.data)) return <QaLocked proposalId={proposalId} />;
 
   return (
     <PageHero
