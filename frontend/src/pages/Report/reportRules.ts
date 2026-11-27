@@ -1,6 +1,6 @@
 // pages/Report/reportRules.ts — 발표 리포트에서 "무엇을 보여 줄지" 고르는 규칙
 // 화면 모양(컴포넌트)과 나눠 둠: 규칙만 바꿔도 화면은 그대로, 나중에 테스트하기도 쉬움
-import type { ReportAlert, ReportScore, ReportScorePoint } from '@/types/api';
+import type { ReportAlert, ReportItem, ReportScore, ReportScorePoint } from '@/types/api';
 
 // 영상 옆 "문제 구간" 목록에 넣을 구간 (누르면 그 시각부터 재생)
 // 고칠 점만 (제목이 "문제 구간"이라 잘한 점·판단 보류는 뺌), 눌러서 갈 시각이 있는 것만. 순서는 서버가 준 시작 시각 순
@@ -38,4 +38,32 @@ export function pickScoreTrend(score: ReportScore): ScoreTrend {
       before === undefined ? null : { attemptNo: before.attemptNo, diff: total - before.total100 },
     fromFirst: first === undefined || first === scored.at(-1) ? null : total - first.total100,
   };
+}
+
+// 항목 카드의 상태 — 카드 색과 칩 글자
+// warn: 기준 밖 지표가 있음(노랑) · good: 잰 지표가 모두 기준 안(초록) · test: 시험 중(총점 제외) · none: 측정 불가
+export type ItemTone = 'warn' | 'good' | 'test' | 'none';
+
+export interface ItemStatus {
+  tone: ItemTone;
+  chip: string; // 예 '범위 밖 1', '범위 안', '시험 중', '측정 불가'
+}
+
+// 순서가 중요: 점수가 없으면 무엇보다 먼저 '측정 불가', 그다음 총점 제외면 '시험 중' (시험 중 항목은 범위 밖이 있어도 노랑으로 안 칠함)
+// 피그마의 '참고용'(시선·안정감)은 엔진에 그런 표시가 없어서 쓰지 않음 → 기준 밖이 없으면 '범위 안'
+export function pickItemStatus(item: ReportItem): ItemStatus {
+  if (item.score100 === null) return { tone: 'none', chip: '측정 불가' };
+  if (!item.inTotal) return { tone: 'test', chip: '시험 중' };
+  const outside = item.metrics.filter((metric) => !metric.inRange).length;
+  if (outside > 0) return { tone: 'warn', chip: `범위 밖 ${outside}` };
+  return { tone: 'good', chip: '범위 안' };
+}
+
+// 항목 카드 맨 아래 한두 문장: AI 코치 한마디 + 팁, 그리고 총점에서 뺀 이유
+export function itemNote(item: ReportItem): string | null {
+  const parts = [item.comment, item.tip];
+  if (item.score100 === null) parts.push('측정하지 못해 총점에서 빼요.');
+  else if (!item.inTotal) parts.push('시험 중이라 총점에서 빼요.');
+  const note = parts.filter((part) => part !== null && part !== '').join(' ');
+  return note === '' ? null : note;
 }

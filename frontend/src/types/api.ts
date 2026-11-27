@@ -192,6 +192,9 @@ export interface ReportItem {
   improveCount: number; // 이 항목의 고칠 구간 수
   score100: number | null; // 100점으로 바꾼 항목 점수 ((5점 점수 − 1) ÷ 4 × 100). 측정 못 했으면 null
   focus: ReportFocus | null;
+  metrics: ReportRangeMetric[]; // 이 항목에서 잰 지표 전부, 엔진 순서 (시험 중 항목도 포함). 항목 카드의 지표 줄
+  comment: string | null; // AI 코치 한마디. 없으면 null
+  tip: string | null; // AI 코치 다음 연습 팁. 없으면 null
 }
 
 // 잰 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖

@@ -1,0 +1,258 @@
+/* 항목별 점수와 근거 (피그마 v5 '항목별 점수 · 접힘/펼침') */
+.card {
+  width: 100%;
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.title {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.toggle {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ── 접힘: 한 줄 버튼 ── */
+.collapsed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4-5) var(--space-8) var(--space-4-5) var(--space-5);
+  cursor: pointer;
+}
+
+.collapsed:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.pillLabel {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.pillScore {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ── 펼침 ── */
+.open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--size-item-tile-min), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.tileLabel {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.scoreNumber {
+  font-size: var(--font-item-score);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.scoreMax {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.bar {
+  width: 100%;
+  height: var(--size-item-bar);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.barFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: currentcolor; /* 카드 상태 색 (아래 .warn · .good · .test) */
+}
+
+/* 구분선 아래: 잰 지표 줄 + AI 코치 한마디 */
+.evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding-top: var(--space-1-5);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.metrics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+}
+
+/* 한 줄: 이름 ··· 값 / 그 아래 기준 */
+.metric {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-1);
+  row-gap: var(--space-1-5);
+}
+
+.metricLabel,
+.metricValue {
+  font-size: var(--font-sm);
+}
+
+.metricLabel {
+  color: var(--color-text-sub);
+}
+
+.metricValue {
+  margin: 0;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  text-align: right;
+}
+
+/* 기준 밖 값은 카드 상태 색 */
+.metricOutside {
+  color: inherit;
+}
+
+.metricTarget {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+.note {
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--color-text-sub);
+}
+
+.footnote {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* ── 상태 색: 카드 글자 색(color)을 점수 숫자 · 막대 · 기준 밖 값이 같이 씀 ── */
+.warn {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.good {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.test {
+  color: var(--color-primary);
+}
+
+.none {
+  color: var(--color-text-sub);
+}
+
+.tile.warn {
+  border-color: var(--color-warning-border);
+}
+
+.tile.good {
+  border-color: var(--color-success-border);
+}
+
+/* 시험 중: 숫자·지표 값은 본문 색, 막대만 청록 (기준 밖 값도 노랗게 칠하지 않음) */
+.tile.test .scoreNumber,
+.tile.test .metricOutside,
+.pill.test .pillScore {
+  color: var(--color-text);
+}
+
+.pill.test,
+.pill.none {
+  background: var(--color-neutral-bg);
+}
+
+@media (max-width: 720px) {
+  .collapsed {
+    flex-wrap: wrap;
+    padding: var(--space-4);
+  }
+
+  .open {
+    padding: var(--space-4);
+  }
+}

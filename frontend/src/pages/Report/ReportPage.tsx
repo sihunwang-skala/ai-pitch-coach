@@ -1,12 +1,13 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v5 '리포트 — 탭 1 발표 리포트')
-// 지금: 영상 다시 보기 + 문제 구간 · 점수 영역(이번 발표 점수, 회차별 종합 점수)
-// 다음: 항목별 점수와 근거(펼치면 빠뜨린 메시지 · 숫자 대조 · 내 말버릇) · 장별 시간 막대 · 다음 연습 배너
+// 지금: 영상 다시 보기 + 문제 구간 · 점수 영역(이번 발표 점수, 회차별 종합 점수) · 항목별 점수와 근거
+// 다음: 펼친 근거 아래 빠뜨린 메시지 · 숫자 대조 · 내 말버릇 · 장별 시간 막대 · 다음 연습 배너
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { Loading, PaneBody } from '@/components';
 import { useReportQuery } from '@/queries/report';
 import type { ReportView } from '@/types/api';
 import { parseId } from '@/utils/params';
+import { ItemScores } from './components/ItemScores';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
 import { pickProblems } from './reportRules';
@@ -64,6 +65,7 @@ function Report({ report }: { report: ReportView }) {
           onSeek={seek}
         />
         <ScoreSummary score={report.score} />
+        <ItemScores items={report.items} score={report.score} />
       </div>
     </PaneBody>
   );
