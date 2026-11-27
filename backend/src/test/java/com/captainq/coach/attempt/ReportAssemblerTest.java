@@ -238,6 +238,43 @@ class ReportAssemblerTest {
         assertThat(view.metricRange().metrics()).isEmpty();
     }
 
+    // ── 항목 카드 (피그마 v5 항목별 점수와 근거): 잰 지표 줄 · AI 코치 한마디 ──
+
+    @Test
+    void 항목마다_잰_지표와_코치_한마디를_싣고_시험_중_항목도_지표를_보여_줌() {
+        String report = """
+                {"items": {
+                  "speech_rate": {"label": "발화 속도", "score": 3.9,
+                    "comment": "7장 이후 빨라졌어요.", "tip": "숫자 앞에서 한 박자 쉬어 보세요.",
+                    "parts": [
+                      {"metric": "spm", "label": "말 빠르기", "value_text": "328음절/분", "target": "기준 260~300", "score": 3.5},
+                      {"metric": "fast_ratio", "label": "속도 변화", "value_text": "12%", "target": "20% 이하면 만점", "score": 5.0},
+                      {"metric": "pause", "label": "못 잰 지표", "value_text": null, "target": "…", "score": null}]},
+                  "structure": {"label": "구성·메시지", "score": 3.0, "in_total": false,
+                    "parts": [{"metric": "structure_rate", "label": "구성 체크", "value_text": "3 / 5", "target": "모두 통과하면 만점", "score": 3.0}]}
+                }}
+                """;
+
+        ReportView view = assembler.assemble(attempt(report), "신사업 제안", 15, 12L, List.of());
+
+        Item speechRate = view.items().get(0);
+        assertThat(speechRate.metrics()).extracting("label", "valueText", "inRange")
+                .containsExactly(tuple("말 빠르기", "328음절/분", false), tuple("속도 변화", "12%", true)); // 못 잰 지표는 뺌
+        assertThat(speechRate.comment()).isEqualTo("7장 이후 빨라졌어요.");
+        assertThat(speechRate.tip()).isEqualTo("숫자 앞에서 한 박자 쉬어 보세요.");
+        // 전달 지표 표(metricRange)는 총점 제외 항목을 세지 않지만, 항목 카드는 시험 중이어도 잰 값을 보여 줌
+        assertThat(view.items().get(1).metrics()).extracting("label").containsExactly("구성 체크");
+    }
+
+    @Test
+    void 코치_한마디가_없는_리포트는_null이고_지표가_없으면_빈_목록() { // LLM이 꺼져 있었거나 옛 리포트
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
+
+        assertThat(view.items().get(0).comment()).isNull();
+        assertThat(view.items().get(0).tip()).isNull();
+        assertThat(view.items().get(0).metrics()).isEmpty();
+    }
+
     // ── 점수 영역 (피그마 v5): 100점 · 몇 개 항목 · 회차별 종합 점수 ──
 
     @Test

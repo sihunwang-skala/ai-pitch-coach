@@ -47,7 +47,10 @@ public record ReportView(
             List<String> evidence,  // 점수 근거 문장
             int improveCount,       // 이 항목의 고칠 구간 수 (alerts 중 type이 improve인 것)
             Integer score100,       // 100점으로 바꾼 항목 점수 (엔진 score_100, 없으면 score로 같은 식 계산). 측정 못 했으면 null
-            Focus focus             // 이 항목에서 가장 고칠 지표. 없으면 null
+            Focus focus,            // 이 항목에서 가장 고칠 지표. 없으면 null
+            List<RangeMetric> metrics, // 이 항목에서 잰 지표 전부 (총점 제외 항목도 포함). 항목 카드의 지표 줄
+            String comment,         // AI 코치 한마디 (엔진 LLM). 꺼져 있거나 못 만들었으면 null
+            String tip              // AI 코치 다음 연습 팁. 없으면 null
     ) {}
 
     // 점수 영역. 100점 = (5점 총점 − 1) ÷ 4 × 100, 반올림 (엔진 scoring.total_100과 같은 식, #96)
