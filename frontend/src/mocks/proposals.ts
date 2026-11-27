@@ -97,7 +97,8 @@ export function mockGetProposal(id: number): Promise<ProposalDetailResponse> {
     currentStep: summary.currentStep,
     status: summary.status,
     engineProjectId: null,
-    latestAttemptId: null,
+    // 1~3번 제안은 발표를 해 본 제안, 그 밖(4번 · 새로 만든 제안)은 발표 0회 → 질의응답 연습 잠김 화면을 볼 수 있음
+    latestAttemptId: id <= 3 ? 1 : null,
     createdAt: summary.lastWorkedAt,
     updatedAt: summary.lastWorkedAt,
   });

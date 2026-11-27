@@ -153,6 +153,13 @@
   --size-wave: 44px; /* 소리 막대 높이 */
   --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
   --size-back-button: 36px; /* 제목 왼쪽 뒤로가기 동그란 버튼 */
+  --size-question-row: 40px; /* 내가 추가한 질문 한 줄 높이 */
+  --size-row-button: 32px; /* 질문 줄의 연필·휴지통 버튼 */
+  --border-width-strong: 1.5px; /* 고치는 중인 입력 칸 테두리 */
+  --line-height-control: 1.2; /* 질문 줄 안의 입력 칸·버튼 (줄 높이 40을 넘지 않게) */
+  --font-locked-title: 24px; /* 잠김 화면 카드 제목 */
+  --size-locked-step: 220px; /* 잠김 화면의 단계 칸 너비 */
+  --size-dialog-lg: 720px; /* 연습을 끝냈을 때 창 너비 */
   --color-followup-bg: #e8f0fd; /* 꼬리질문 칩 배경 (파랑) */
   --color-followup: #2563c9; /* 꼬리질문 칩 글자 */
 

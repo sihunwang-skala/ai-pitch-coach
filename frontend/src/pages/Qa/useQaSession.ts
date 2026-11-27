@@ -8,6 +8,8 @@ export function useQaSession() {
   const transportRef = useRef<QaTransport | null>(null);
   const [answerSec, setAnswerSec] = useState(0); // 이번 답변을 시작한 뒤 걸린 시간(초)
   const [sessionSec, setSessionSec] = useState(0); // 연습을 시작한 뒤(3초를 다 센 뒤) 지난 시간(초)
+  // 이번 연습에서 답변한 시간을 모두 더한 값(초) — 끝냈을 때 창의 '평균 답변 시간'에 씀
+  const [totalAnswerSec, setTotalAnswerSec] = useState(0);
 
   // 화면을 떠나면 연결을 끊음
   useEffect(() => {
@@ -18,7 +20,10 @@ export function useQaSession() {
   useEffect(() => {
     if (!isAnswering) return;
     // 답하는 동안 1초마다 답변 시간을 올림 (0으로 되돌리는 건 begin에서 질문이 끝날 때)
-    const timer = setInterval(() => setAnswerSec((value) => value + 1), 1000);
+    const timer = setInterval(() => {
+      setAnswerSec((value) => value + 1);
+      setTotalAnswerSec((value) => value + 1);
+    }, 1000);
     return () => clearInterval(timer);
   }, [isAnswering]);
 
@@ -43,6 +48,7 @@ export function useQaSession() {
     const transport = createQaTransport();
     transportRef.current = transport;
     setSessionSec(0);
+    setTotalAnswerSec(0);
     transport.onEvent((event) => {
       // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
       if (event.type === 'ERROR') {
@@ -73,5 +79,5 @@ export function useQaSession() {
     dispatch({ type: 'LOCAL_END' });
   }, []);
 
-  return { state, answerSec, sessionSec, start, begin, finishAnswer, end };
+  return { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end };
 }
