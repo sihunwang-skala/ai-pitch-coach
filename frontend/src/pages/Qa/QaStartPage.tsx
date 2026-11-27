@@ -50,12 +50,21 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
   const [editText, setEditText] = useState(''); // 고치는 중인 글
+  // 한 줄을 고치는 중인지. 고치는 동안에는 질문 추가와 다른 줄의 수정·삭제를 꺼 둠
+  // (저장할 때마다 서버가 id를 새로 매겨서, 그때 다른 줄을 저장하면 고치던 칸과 적던 글이 사라짐)
+  const isEditing = editingId !== null;
 
   // 새 질문 추가 (입력 칸에서 Enter를 누르거나 '질문 추가'를 눌렀을 때)
   function handleAdd() {
     const text = draft.trim();
     if (text === '' || isFull) return;
     save.mutate(withAdded(questions, text), { onSuccess: () => setDraft('') });
+  }
+
+  // 새 질문 입력 칸의 글이 바뀔 때. 지난 저장 실패 문구가 남아 있으면 지움
+  function handleDraftChange(value: string) {
+    setDraft(value);
+    if (save.isError) save.reset();
   }
 
   // '수정'을 눌렀을 때: 그 줄을 입력 칸으로 바꿈
@@ -70,6 +79,12 @@ function QaStart({ proposalId }: { proposalId: number }) {
     const text = editText.trim();
     if (text === '') return;
     save.mutate(withEdited(questions, editingId, text), { onSuccess: () => setEditingId(null) });
+  }
+
+  // 고치던 줄에서 '취소'를 눌렀을 때. 지난 저장 실패 문구도 같이 지움
+  function handleCancelEdit() {
+    setEditingId(null);
+    save.reset();
   }
 
   // '삭제'를 눌렀을 때
@@ -133,7 +148,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
             <input
               className={styles.input}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => handleDraftChange(event.target.value)}
               placeholder="연습 중에 꼭 받고 싶은 질문을 적어 주세요. 예) 전담 PM의 유사 사업 경험은 몇 건인가요?"
               aria-label="추가할 질문"
               maxLength={MAX_QUESTION_LENGTH}
@@ -141,7 +156,13 @@ function QaStart({ proposalId }: { proposalId: number }) {
             <button
               type="submit"
               className={shared.primary}
-              disabled={draft.trim() === '' || isFull || save.isPending || myQuestions.isPending}
+              disabled={
+                draft.trim() === '' ||
+                isFull ||
+                save.isPending ||
+                myQuestions.isPending ||
+                isEditing
+              }
             >
               질문 추가
             </button>
@@ -191,7 +212,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
                       <button
                         type="button"
                         className={`${shared.outline} ${shared.small}`}
-                        onClick={() => setEditingId(null)}
+                        onClick={handleCancelEdit}
                       >
                         취소
                       </button>
@@ -203,13 +224,14 @@ function QaStart({ proposalId }: { proposalId: number }) {
                         type="button"
                         className={`${shared.outline} ${shared.small}`}
                         onClick={() => handleStartEdit(question)}
+                        disabled={isEditing}
                       >
                         수정
                       </button>
                       <button
                         type="button"
                         className={`${shared.outline} ${shared.small} ${styles.danger}`}
-                        disabled={save.isPending}
+                        disabled={save.isPending || isEditing}
                         onClick={() => handleRemove(question)}
                       >
                         삭제
