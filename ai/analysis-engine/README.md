@@ -66,6 +66,8 @@ cd ai/analysis-engine
 | `OPENAI_REASONING_EFFORT` | 없음 | 추론형 OpenAI 모델(gpt-5 계열)의 생각 분량(`none`·`minimal`·`low`…) |
 | `LLM_CTX` | `8192` (openai면 `128000`, bedrock이면 `200000`) | LLM 입력 한도(토큰). 넘으면 나눠 묻고 리포트에 경고 |
 | `LLM_VOTES` | `3` | 판정형 질문(메시지 전달·구성 체크)을 몇 번 물어 다수결할지 |
+| `LLM_EXTRA_VOTES` | `2` | 구성 체크 표가 갈렸을 때(2:1)만 더 물을 표 수 → 5표 다수결. `0`이면 더 묻지 않음 |
+| `LLM_SEED` | `7` | 판정·코칭의 고정 시드. 다수결 i번째 판단은 시드+i → 같은 입력이면 같은 점수. `off`면 시드 없이(예전 동작). OpenAI는 "최대한 같게"(보장 아님) |
 | `LLM_PARALLEL` | `off` | LLM을 동시에 묻기: `off`(차례로) / `votes`(다수결을 동시에) / `stages`(메시지·구성·용어 단계를 동시에) / `all` |
 | `LLM_MAX_CONCURRENCY` | `8` | 엔진 전체에서 동시에 나가는 LLM 요청 수 한도 |
 | `BEDROCK_MODEL` | `anthropic.claude-opus-5-5` | bedrock일 때 모델 ID(실제 ID는 AWS 계정에서 확인 필요) |

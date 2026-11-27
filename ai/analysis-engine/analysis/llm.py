@@ -74,6 +74,15 @@ _no_temperature = False
 # 추론형 OpenAI 모델(gpt-5 계열 등)의 생각 분량. 비우면 보내지 않는다(모델 기본값). 예: none·minimal·low (구현기록 82)
 OPENAI_REASONING = os.environ.get("OPENAI_REASONING_EFFORT", "").strip()
 LLM_MODEL = {"ollama": OLLAMA_MODEL, "openai": OPENAI_MODEL}.get(PROVIDER, BEDROCK_MODEL)
+# 판정·코칭의 고정 시드 (구현기록 98). 같은 입력이면 같은 답 → 같은 영상을 다시 채점해도 같은 점수(재평가 안정성).
+# 왜: 다수결은 temperature 0.3으로 세 번 묻는데(0이면 세 번 다 같아 다수결 의미가 없음, 구현기록 3), 시드가 없어
+#     다시 돌릴 때마다 경계에 있는 체크가 2:1 ↔ 1:2로 뒤집혔다(재평가: 90초 영상 구성 1.8 vs 3.4, 5분 영상 5.0·5.0·4.3, 구현기록 97).
+# 방법: 다수결 i번째 판단은 시드 LLM_SEED+i → 세 판단은 서로 다르고(다수결 의미 유지), 다시 돌리면 세 판단이 그대로.
+#       표가 갈리면 지금처럼 unstable("판단 흔들림")로 남아 '경계에 있는 판단'이라는 정보는 사라지지 않는다.
+# off면 예전처럼 시드 없이. 질문 만들기(qa·strategy·메시지 추출)는 다양해야 해서 시드를 안 준다.
+# 한계: Ollama는 같은 기계·모델·설정에서만 같다. OpenAI seed는 "최대한 같게"라 완전히 같다고 보장하지 않는다.
+_seed_env = os.environ.get("LLM_SEED", "7").strip().lower()
+SEED = None if _seed_env in ("", "off", "none") else int(_seed_env)
 
 
 class InputTooLong(Exception):
@@ -103,7 +112,7 @@ def budget(out_tokens=2048, system=""):
     return CTX_TOKENS - out_tokens - est_tokens(system) - 200
 
 
-def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
+def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None, seed=None):
     """LLM을 한 번 부르고 JSON 답을 돌려준다. 모든 LLM 호출이 이 함수 하나를 지난다.
 
     입력
@@ -111,6 +120,7 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
     - schema: 답의 JSON 형식. 모델이 이 형식으로만 답하게 고정한다(Ollama format, Bedrock json_schema)
     - temperature: 답의 흔들림. 판정은 0~0.3, 질문 만들기는 0.5
     - out_tokens: 출력 길이 상한 / warn: 경고를 쌓을 리스트(리포트에 보임)
+    - seed: 고정 시드(정수)면 같은 입력에 같은 답. None이면 안 보냄. Bedrock은 시드가 없어 무시 (구현기록 98)
     출력: schema 모양의 딕셔너리
 
     안전장치
@@ -126,13 +136,16 @@ def call_llm(system, user, schema, temperature=0.2, out_tokens=2048, warn=None):
     if PROVIDER == "bedrock":
         return _bedrock(system, user, schema, out_tokens)
     if PROVIDER == "openai":
-        return _openai(system, user, schema, temperature, out_tokens, warn)
+        return _openai(system, user, schema, temperature, out_tokens, warn, seed)
     token = os.environ.get("OLLAMA_API_TOKEN", "").strip()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    # num_predict: 출력 길이 상한. 없으면 작은 모델이 목록을 끝없이 늘어놓다 시간 초과가 난다 (구현기록 9)
+    opts = {"temperature": temperature, "num_ctx": CTX_TOKENS, "num_predict": out_tokens}
+    if seed is not None:
+        opts["seed"] = seed  # 같은 시드·입력·모델이면 같은 답 (구현기록 98)
     r = _post(f"{OLLAMA_URL}/api/chat", timeout=180, headers=headers, json={
         "model": OLLAMA_MODEL, "stream": False, "think": False, "format": schema,
-        # num_predict: 출력 길이 상한. 없으면 작은 모델이 목록을 끝없이 늘어놓다 시간 초과가 난다 (구현기록 9)
-        "options": {"temperature": temperature, "num_ctx": CTX_TOKENS, "num_predict": out_tokens},
+        "options": opts,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     r.raise_for_status()
     body = r.json()
@@ -228,7 +241,7 @@ def _error_kind(r):
     return f" ({', '.join(parts)})" if parts else ""
 
 
-def _openai(system, user, schema, temperature, out_tokens, warn=None):
+def _openai(system, user, schema, temperature, out_tokens, warn=None, seed=None):
     """OpenAI(같은 형식 서버 포함)로 한 번 묻는다. call_llm이 LLM_PROVIDER=openai일 때 부른다.
 
     스키마는 _strict로 엄격하게 바꿔 json_schema(strict)로 보낸다. 거절·길이 끊김이면 예외.
@@ -245,6 +258,8 @@ def _openai(system, user, schema, temperature, out_tokens, warn=None):
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": _strict(schema)}}}
     if not _no_temperature:
         body["temperature"] = temperature
+    if seed is not None:
+        body["seed"] = seed  # OpenAI는 "최대한 같게"(보장 아님) (구현기록 98)
     if OPENAI_REASONING:  # 추론형 모델만. 생각 토큰도 max_completion_tokens 안에 들어가 길면 답이 끊긴다
         body["reasoning_effort"] = OPENAI_REASONING
     headers = {"Authorization": f"Bearer {key}"}
@@ -622,7 +637,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         schema = copy.deepcopy(SCHEMA)
         schema["properties"]["questions"]["items"]["properties"]["perspective"] = {"type": "string", "enum": extra["personas"]}
     # ── 3) AI에 한 번 묻기
-    out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn)
+    out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn, seed=SEED)  # 같은 리포트면 같은 ±1·문장 (구현기록 98)
 
     # ── 4) 항목마다 조정 확인(±1, 구성 금지, 이중 감점 버림) → 점수 확정, 문장 속 숫자 대조
     known = _known_numbers(items, findings)
@@ -675,7 +690,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
 
 
 # ── 판정형 질문 (나눠 묻기 + 다수결) ───────────────────────
-def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
+def _ask_views(system, schema, build_user, views, warn, votes, temperature=0, seed_offset=0):
     """views: [(key, sentences)] 를 각각 votes번 묻는다. 반환 {key: [응답, ...]}.
     한 view가 한도를 넘으면 더 잘게 나눠 묻는다.
 
@@ -684,6 +699,7 @@ def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
     출력: {key: [(묶음 문장, 응답), ...]} — 묶음 순서대로, 묶음마다 votes개씩 (그래서 i // votes = 묶음 번호, i % votes = 몇 번째 판단)
     다수결(votes>1)이면 temperature 0.3: 0이면 같은 답만 세 번 나와 다수결의 의미가 없다 (구현기록 3).
     한 묶음이 그래도 너무 길면(InputTooLong) 그 묶음은 건너뛰고 경고만 남긴다.
+    seed_offset: 표가 갈려 더 물을 때(judge_structure) 앞의 판단과 다른 시드를 쓰려고. 3표 뒤 2표 더 → 시드 +3·+4 (구현기록 99)
     """
     res = {}
     room = budget(2048, system) - est_tokens(build_user([])) - 50
@@ -693,13 +709,15 @@ def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
         parts = chunks(sents, max(room, 300))
         if len(parts) > 1 and warn is not None:
             warn.append(f"전사문이 길어 {len(parts)}묶음으로 나눠 판단함 ({key})")
-        jobs += [(key, part) for part in parts for _ in range(votes)]
+        # 세 번째 값 = 몇 번째 판단인지(v). 시드를 SEED+v로 줘서 판단끼리는 다르고 다시 돌리면 같게 (구현기록 98)
+        jobs += [(key, part, v) for part in parts for v in range(votes)]
     temp = temperature if votes == 1 else 0.3
 
     def ask(job):
-        key, part = job
+        key, part, v = job
         try:
-            return call_llm(system, build_user(part), schema, temperature=temp, warn=warn)
+            return call_llm(system, build_user(part), schema, temperature=temp, warn=warn,
+                            seed=None if SEED is None else SEED + seed_offset + v)
         except InputTooLong as e:
             if warn is not None:
                 warn.append(f"LLM 입력이 너무 김, 이 묶음은 판단하지 않음: {e}")
@@ -712,7 +730,7 @@ def _ask_views(system, schema, build_user, views, warn, votes, temperature=0):
             answers = list(ex.map(ask, jobs))
     else:
         answers = [ask(j) for j in jobs]
-    for (key, part), a in zip(jobs, answers):
+    for (key, part, _), a in zip(jobs, answers):
         if a is not None:
             res.setdefault(key, []).append((part, a))
     return res
@@ -787,6 +805,28 @@ def _views_for(checks, sentences, room=None):
     return [(w, sl[w] or sentences, cs) for w, cs in groups.items()]
 
 
+# 인사·맺음말 — 이것만 있는 인용은 구성 체크의 근거로 안 친다 (구현기록 99).
+# 왜: 재평가 진단에서 S5(마무리에서 핵심·요청 반복)를 "Thank you for listening." 인용으로 9번 중 6번 통과시킴.
+#     인용 확인(locate·위치)은 "그 말이 그 자리에 있다"만 보장해서, 내용이 기준과 안 맞는 인사를 못 걸렀다.
+# 방법: 인용에서 아래 표현을 지우고 남은 글자(norm 뒤)가 CLOSING_MIN_LEFT 미만이면 "인사·맺음말만 있음"으로 거절.
+#       남은 글자가 있으면("감사합니다. 승인을 부탁드립니다") 그대로 둔다 — 인사와 요청이 같이 있는 인용은 통과 가능.
+# 기준값 6글자: 한국어 짧은 요청("승인부탁드립니다" 8자)은 남고, "여러분"(3자) 같은 부스러기는 걸리는 정도. 근거 기록 없음(설계값)
+CLOSING_PHRASES = re.compile(
+    r"(감사(합니다|드립니다|했습니다)?|고맙습니다|들어\s*주셔서|경청(해\s*주셔서)?|발표를?\s*(마치겠습니다|마칩니다|시작하겠습니다)"
+    r"|이상입니다|질문\s*(있으시면|받겠습니다)|안녕하세요|반갑습니다|여러분"
+    r"|thank\s*you(\s*(so|very)\s*much)?|thanks|for\s*(listening|your\s*attention)|that'?s\s*all|hello|good\s*(morning|afternoon))",
+    re.I)
+CLOSING_MIN_LEFT = 6
+# 표가 갈렸을 때(2:1) 더 물을 표 수. 3표 다수결은 한 표만 바뀌어도 결과가 뒤집혀 재평가 때 흔들렸다(구현기록 97·98).
+# 갈린 경우에만 2표 더 → 5표 다수결. 안 갈리면 추가 호출 0. 0이면 예전과 같음 (구현기록 99)
+EXTRA_VOTES = max(0, int(os.environ.get("LLM_EXTRA_VOTES", "2")))
+
+
+def closing_only(quote):
+    """인용이 인사·맺음말뿐이면 True (구현기록 99). 예: "Thank you for listening." → True, "감사합니다. 예산 승인을 부탁드립니다" → False"""
+    return len(norm(CLOSING_PHRASES.sub("", quote))) < CLOSING_MIN_LEFT
+
+
 def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     """구성 체크(결론 먼저·근거 차례·전환 알림·끝에서 반복 등)를 판정한다. 결과는 구성 점수가 되지만 종합 점수에는 넣지 않는다.
 
@@ -796,7 +836,9 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     AI 체크: votes번(기본 3) 물어 다수결. 한 번의 판단마다 코드가 확인한다
     - 인용이 전사문에 있나(locate) → 없으면 "인용이 전사문에 없음"
     - 위치: where=start면 인용 시각이 앞 30% 안, where=end면 끝 25% 안 (결정기록 4)
+    - 인용이 인사·맺음말뿐이면("Thank you for listening.") → "인사·맺음말만 있음" (closing_only, 구현기록 99)
     - 확인을 통과한 판단만 "통과 1표". 과반이면 통과. 표가 갈리면 unstable(리포트에 "판단 흔들림")
+    - 갈린 체크가 있으면 EXTRA_VOTES표(기본 2) 더 물어 5표 다수결 (구현기록 99)
     - 다수결에서 졌으면 통과 인용을 보여 주지 않고 "다수결 n/m"으로 적는다
     규칙 체크(method="rule"): _marker_check로 센다(AI 안 씀).
     응답이 없으면 그 체크는 "응답 없음"으로 불통과.
@@ -812,23 +854,26 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     first, last = sentences[0]["start"], sentences[-1]["end"]
     span = max(last - first, 1e-6)
     answers = {c["id"]: [] for c in llm_checks}  # 체크마다 [(묶음 번호, 판단 번호, 응답)]
-    # ── 1) 범위별로 votes번 묻기 (전체가 한도 안이면 한 번에)
+    asked = {c["id"]: 0 for c in llm_checks}  # 체크마다 물은 판단 수. 모델이 그 체크를 빠뜨린 판단은 예전처럼 불통과 1표
     room = budget(2048, STRUCTURE_SYSTEM) - 600
-    for where, view, cs in _views_for(llm_checks, sentences, room):
-        rules = "\n".join(f"{c['id']}. {c['label']}: {c['rule']}" for c in cs)
-        build = lambda part, rules=rules: (f"발표 제목: {title}\n발표 길이: {duration:.0f}초\n\n체크 항목:\n{rules}\n\n전사문:\n"
-                                           + fmt_sents(part))
-        got = _ask_views(STRUCTURE_SYSTEM, STRUCTURE_SCHEMA, build, [(where, view)], warn, votes)
-        for i, (part, out) in enumerate(got.get(where, [])):
-            for x in out.get("checks", []):
-                if x.get("id") in answers:
-                    answers[x["id"]].append((i // votes, i % votes, x))
-    # ── 2) 체크마다 판단을 하나씩 코드로 확인(인용 있나, 위치 맞나) → 다수결
-    res = []
-    for c in checks:
-        if c["id"] in rule_res:
-            res.append(rule_res[c["id"]])
-            continue
+
+    def ask(cs_all, n, offset):
+        """cs_all 체크를 범위별로 n번 묻고 answers에 판단 번호 offset부터 붙인다(더 묻기도 같은 함수)."""
+        for where, view, cs in _views_for(cs_all, sentences, room):
+            rules = "\n".join(f"{c['id']}. {c['label']}: {c['rule']}" for c in cs)
+            build = lambda part, rules=rules: (f"발표 제목: {title}\n발표 길이: {duration:.0f}초\n\n체크 항목:\n{rules}\n\n전사문:\n"
+                                               + fmt_sents(part))
+            got = _ask_views(STRUCTURE_SYSTEM, STRUCTURE_SCHEMA, build, [(where, view)], warn, n, seed_offset=offset)
+            want = {c["id"] for c in cs}
+            for cid in want:
+                asked[cid] = max(asked[cid], offset + n)
+            for i, (part, out) in enumerate(got.get(where, [])):
+                for x in out.get("checks", []):
+                    if x.get("id") in want:
+                        answers[x["id"]].append((i // n, offset + i % n, x))
+
+    def tally(c):
+        """체크 하나의 판단들을 코드로 확인(인용 있나, 위치 맞나, 인사뿐인가) → (표 목록, 대표 판단)."""
         per_vote = {}
         best = None
         for _, v, x in answers[c["id"]]:
@@ -838,6 +883,12 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
             why = ""
             if said and t is None:
                 why = "인용이 전사문에 없음"
+            elif said and closing_only(x.get("quote", "")):
+                why = "인사·맺음말만 있음"  # 구현기록 99
+            elif said and c.get("quote_must") and not re.search(c["quote_must"], x.get("quote", "")):
+                # 기준표가 정한 표현이 인용에 없으면 거절 (구현기록 99). 예: R1 요청 — 8B가 "제가 상주하고 공유합니다" 같은
+                # 발표자 약속을 요청으로 통과시켜, 요청 표현(요청·부탁·승인·주시기 바랍니다 등)이 인용에 있어야 하게 함
+                why = c.get("quote_must_why", "기준 표현이 인용에 없음")
             elif said and c["where"] == "start" and rel > 0.3:
                 why = f"앞 30%가 아님 ({t:.0f}초)"
             elif said and c["where"] == "end" and rel < 0.75:
@@ -848,13 +899,35 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
                     "reason": _clean_reason(x.get("reason", "")), "rejected": why}
             if best is None or (ok and not best["pass"]) or (said and not best["llm_pass"] and not best["pass"]):
                 best = cand
-        vs = [per_vote.get(v, False) for v in range(votes)] if answers[c["id"]] else []
+        vs = [per_vote.get(v, False) for v in range(asked[c["id"]])] if answers[c["id"]] else []
+        return vs, best
+
+    # ── 1) 범위별로 votes번 묻기 (전체가 한도 안이면 한 번에)
+    ask(llm_checks, votes, 0)
+    # ── 2) 표가 갈린 체크만 EXTRA_VOTES번 더 (구현기록 99). 다시 물을 때 갈린 체크만 넣어 프롬프트를 줄인다
+    split = [c for c in llm_checks if 0 < sum(tally(c)[0]) < len(tally(c)[0])]
+    if split and EXTRA_VOTES:
+        ask(split, EXTRA_VOTES, votes)
+    # ── 3) 다수결
+    res = []
+    for c in checks:
+        if c["id"] in rule_res:
+            res.append(rule_res[c["id"]])
+            continue
+        vs, best = tally(c)
         passed = bool(vs) and sum(vs) * 2 > len(vs)
         best = best or {"llm_pass": False, "pass": False, "quote": "", "t": None, "reason": "응답 없음", "rejected": ""}
         if not passed and best["pass"]:  # 다수결에서 졌으면 통과 인용을 내리지 않는다
             best = {**best, "pass": False, "rejected": f"다수결 {sum(vs)}/{len(vs)}"}
         res.append({"id": c["id"], "label": c["label"], **best, "pass": passed, "votes": vs,
                     "unstable": 0 < sum(vs) < len(vs), "method": "llm"})
+    # 앞 체크가 불통과면 판단하지 않는 체크 (rubric requires, 구현기록 99). 예: R2 "요청이 구체적임"은 R1 "요청을 분명히 말함"이
+    # 불통과인데 같은 약속 문장으로 통과한 일이 있어(재평가 진단, 영상9), 요청이 없으면 구체성도 불통과로 둔다
+    by_id = {r["id"]: r for r in res}
+    for c in checks:
+        need = c.get("requires")
+        if need and need in by_id and not by_id[need]["pass"] and by_id[c["id"]]["pass"]:
+            by_id[c["id"]].update({"pass": False, "rejected": f"{need} 불통과라 판단하지 않음", "quote": ""})
     rate = sum(r["pass"] for r in res) / len(res)
     return {"checks": res, "rate": rate, "model": LLM_MODEL}
 
