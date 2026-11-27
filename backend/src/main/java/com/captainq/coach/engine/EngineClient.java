@@ -1,6 +1,7 @@
 package com.captainq.coach.engine;
 
 import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
@@ -188,6 +189,62 @@ public class EngineClient {
                     .toBodilessEntity();
         } catch (RestClientException e) {
             log.warn("엔진 발표 건에 발표 자료를 올리지 못함: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * RFP·제안서 파일에서 글자를 뽑음 (POST /api/extract, #91). 엔진은 파일을 저장하지 않고 글만 돌려줌.
+     * 엔진이 확장자(.pdf·.docx)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
+     * 엔진 400(스캔 PDF·깨진 파일·hwp 등)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE, 그 밖의 실패는 ENGINE_UNAVAILABLE
+     * 뽑은 글(RFP·제안서 본문)은 로그에 찍지 않음
+     */
+    public String extractText(DocumentFile file) {
+        String fileName = "document" + extensionOf(file.fileName());
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource(file.content()) {
+            @Override
+            public String getFilename() {
+                return fileName;
+            }
+        });
+        try {
+            Map<?, ?> extracted = engineRestClient.post()
+                    .uri("/api/extract")
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .body(Map.class);
+            Object text = extracted == null ? null : extracted.get("text");
+            if (text == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return text.toString();
+        } catch (HttpClientErrorException.BadRequest e) {
+            log.warn("엔진이 문서 글자를 읽지 못함 (사용자 파일 문제)");
+            throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 문서 글자 뽑기 실패", e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 발표 건에 RFP 글(rfp_text)·제안서 글(proposal_text)을 넣음 (PUT, 보낸 칸만 바뀜)
+    public void updateProjectText(String engineProjectId, DocumentType type, String text) {
+        String field = switch (type) {
+            case RFP -> "rfp_text";
+            case PROPOSAL_DOC -> "proposal_text";
+            default -> throw new IllegalArgumentException("글로 보내는 문서가 아님: " + type);
+        };
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of(field, text))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 문서 글을 넣지 못함: engineProjectId={} field={}", engineProjectId, field, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

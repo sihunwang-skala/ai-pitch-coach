@@ -38,19 +38,15 @@ public class EngineProjectLinker {
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         String linkedId = proposal.getEngineProjectId();
 
-        String projectId;
-        Integer sentSlidesVersion; // 이 발표 건에 이미 보낸 발표 자료 버전. 새로 만든 발표 건이면 아무것도 안 보낸 상태(null)
-        if (linkedId != null
-                && engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes())) {
-            projectId = linkedId; // 이미 연결됨 → 제목·제한 시간만 맞춤
-            sentSlidesVersion = proposal.getEngineSlidesVersion();
-        } else {
-            // 처음 분석(linkedId가 null)이거나 엔진에서 사라짐 → 새로 만들어 연결
-            projectId = createAndLink(proposalId, proposal, linkedId);
-            sentSlidesVersion = null;
-        }
+        // 이미 연결된 발표 건을 그대로 쓰는지 (제목·제한 시간만 맞춤). 아니면 처음 분석이거나 엔진에서 사라져서 새로 만듦
+        boolean reused = linkedId != null
+                && engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes());
+        String projectId = reused ? linkedId : createAndLink(proposalId, proposal, linkedId);
 
-        syncSlides(proposalId, projectId, sentSlidesVersion);
+        // 자료를 최신으로 맞춤. 이미 보낸 버전 = 그대로 쓰는 발표 건이면 기록된 버전, 새로 만든 발표 건이면 아무것도 안 보낸 상태(null)
+        syncSlides(proposalId, projectId, reused ? proposal.getEngineSlidesVersion() : null);
+        syncText(proposalId, projectId, DocumentType.RFP, reused ? proposal.getEngineRfpVersion() : null);
+        syncText(proposalId, projectId, DocumentType.PROPOSAL_DOC, reused ? proposal.getEngineProposalDocVersion() : null);
         return projectId;
     }
 
@@ -80,6 +76,52 @@ public class EngineProjectLinker {
         } catch (BusinessException e) {
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 최신 RFP·제안서를 글로 바꿔 엔진 발표 건에 넣음 (rfp_text·proposal_text, #91). 이미 보낸 버전이면 건너뜀.
+     * 엔진은 이 글로 "RFP와 숫자가 다르게 말한 곳"·발표 전략을 만듦. 없어도 리포트는 나옴 → 실패해도 분석은 계속 (syncSlides와 같음)
+     */
+    private void syncText(Long proposalId, String engineProjectId, DocumentType type, Integer sentVersion) {
+        // 버전만 먼저 봄. 올린 적 없거나 이미 보낸 버전이면 할 일 없음
+        Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, type);
+        if (latestVersion.isEmpty() || Objects.equals(latestVersion.get(), sentVersion)) {
+            return;
+        }
+        // 꺼내기·글 뽑기·넣기·기록을 한 try에: 어디서 실패해도 분석은 계속, 기록은 다 성공해야만
+        try {
+            Optional<DocumentFile> latestFile = documentService.findLatestFile(proposalId, type);
+            if (latestFile.isEmpty()) {
+                return;
+            }
+            DocumentFile file = latestFile.get();
+            String text = extractTextOrEmpty(proposalId, type, file);
+            engineClient.updateProjectText(engineProjectId, type, text);
+            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, file.version());
+        } catch (BusinessException e) {
+            log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
+                    proposalId, type, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 파일에서 글을 뽑음. 사용자 파일 문제(스캔 PDF·깨진 파일, DOCUMENT_TEXT_UNREADABLE)면 빈 글 (#98 리뷰 1번)
+     * 왜 빈 글로 넣고 기록까지 하나: 그냥 넘기면 엔진에 예전 버전 글이 남아 옛 RFP로 숫자 대조·질의응답을 하고,
+     * 기록이 없으니 분석할 때마다 같은 파일을 또 보내 또 거절당함 → 빈 글로 덮어 옛 글을 지우고, 이 버전은 처리한 것으로 기록.
+     * 사용자가 파일을 다시 올리면 버전이 올라가서 그때 다시 시도함
+     * 엔진 연결 실패(ENGINE_UNAVAILABLE)는 다음엔 될 수 있으니 그대로 던짐 → syncText가 기록 없이 넘어가 다음 분석 때 다시 시도
+     */
+    private String extractTextOrEmpty(Long proposalId, DocumentType type, DocumentFile file) {
+        try {
+            return engineClient.extractText(file);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() != ErrorCode.DOCUMENT_TEXT_UNREADABLE) {
+                throw e;
+            }
+            log.warn("문서에서 글을 읽지 못해 빈 글로 넣음 (다시 올리기 전까지 다시 안 보냄): proposalId={} type={}",
+                    proposalId, type);
+            return "";
         }
     }
 

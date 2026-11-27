@@ -3,6 +3,7 @@ package com.captainq.coach.attempt;
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ReportView;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
@@ -91,6 +92,16 @@ public class AttemptService {
     @Transactional
     public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, int version) {
         proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, version);
+    }
+
+    // 엔진 발표 건에 RFP·제안서를 글로 보냈음: 종류별로 보낸 버전을 남김
+    @Transactional
+    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type, int version) {
+        switch (type) {
+            case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, version);
+            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, version);
+            default -> throw new IllegalArgumentException("글로 보내는 문서가 아님: " + type); // 발표 자료는 saveEngineSlidesVersion
+        }
     }
 
     private String currentEngineProjectId(Long proposalId) {
