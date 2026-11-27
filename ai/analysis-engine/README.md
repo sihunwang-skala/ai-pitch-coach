@@ -37,6 +37,10 @@ ollama serve &        # 이미 켜져 있으면 생략
 ollama pull qwen3:8b
 # 4. 브라우저 감지 모델(web/vendor/에 받음, 이후 인터넷 불필요)
 sh tools/fetch_mediapipe.sh
+# 5. 업로드 영상의 PPT 분석용 한국어 PaddleOCR (CPU)
+uv venv --python 3.12 .venv-ocr
+uv pip install --python .venv-ocr/bin/python -r requirements-ocr.txt
+.venv-ocr/bin/python -c "from analysis.slide_video import korean_ocr; korean_ocr()"
 ```
 
 ## 실행

@@ -19,6 +19,7 @@ v0.5 이후 (11/6, 결정기록 13·구현기록 31~33)
 """
 import copy
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from . import audio as A
 from . import clock
 from . import crosscheck, goals, habits, impressions, llm, motion, qa, restarts, scoring
 from . import script as S
+from . import slide_video
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -35,9 +37,11 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.4"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.5"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
 # 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
+
+# 1.5: slides[]에 영상 감지 출처와 장별 발화량·시간·속도 추가
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -305,7 +309,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     stage("MEASURING")
     log("음성 특징 계산 중")
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"))
+    levels = A.voiced_mask(wav)
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels)
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
     mm, mser, mev, warnings = motion.analyze_motion(timeline.get("frames", []), rubric, dur)
@@ -379,6 +384,22 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
             warnings.append(f"LLM 단계 실패, 규칙 점수만 표시: {e}")
         timing["llm"] = round(time.time() - t1, 1)
 
+    video_marks = []
+    if timeline.get("slide_video") and not timeline.get("slides"):
+        log("영상 슬라이드 전환 확인 중")
+        try:
+            video_marks = slide_video.detect(media, dur)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
+    slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
+    slides = slide_info(slide_timeline, dur, messages, findings, project, words)
+    for slide in slides or []:
+        if slide["start"] is None:
+            continue
+        if video_marks:
+            slide["source"] = "video"
+        slide.update(A.slide_speech(words, slide["start"], slide["end"], levels[1]))
+
     # ── ⑩ 리포트로 묶기
     report = {
         # 맨 위 칸: 백엔드가 비동기로 받아 저장할 때 쓴다 (팀 요청 3절, 구현기록 35). 실패 리포트는 server._run이 따로 쓴다
@@ -412,7 +433,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),
-        "slides": slide_info(timeline, dur, messages, findings, project, words),
+        "slides": slides,
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": {**timing, "total": round(time.time() - t0, 1)},
     }

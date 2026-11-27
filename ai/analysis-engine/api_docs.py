@@ -90,7 +90,7 @@ class Report(Open):
     items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, score_100, rule_score, llm_adjust, comment, tip, focus, parts[] …}. score_100 = (score − 1) ÷ 4 × 100 정수, 측정 불가면 null (형식 1.4)")
     findings: Optional[list[Finding]] = None
     messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
-    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}")
+    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}")
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
 

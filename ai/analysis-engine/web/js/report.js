@@ -174,14 +174,17 @@ const termCard = TM ? `<div class="card" style="margin-top:14px"><b>공식 용�
 
 const SL = r.slides;
 const slideEst = SL && SL.some((x) => x.estimated);
+const slideSpeech = SL?.some((x) => x.word_count != null);
 const slideSkip = SL ? SL.filter((x) => x.skipped) : [];
 const slideCard = SL ? `<div class="card" style="margin-top:14px"><b>슬라이드별 시간</b>
+  ${SL.some((x) => x.source === "video") ? '<span class="muted small">영상 화면 전환 기준</span>' : ""}
   ${slideEst ? '<span class="muted small">— 넘긴 시각 기록이 없어 스크립트의 [슬라이드 N] 대사를 처음 말한 시각으로 추정</span>' : ""}
   ${slideSkip.length ? `<div style="margin-top:6px"><span class="pill bad">말하지 않은 슬라이드 ${slideSkip.map((x) => x.n).join(", ")}</span> <span class="muted small">스크립트의 그 슬라이드 대사를 하나도 찾지 못함 (빠뜨렸거나 크게 바꿔 말함)</span></div>` : ""}
-  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작</th><th>길이</th>${slideEst ? "<th>대사</th>" : ""}<th>전달한 메시지</th><th>고칠 점</th></tr>
+  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작–끝 (초)</th><th>화면 표시 시간 (초)</th>${slideSpeech ? "<th>어절</th><th>음절</th><th>발화 시간</th><th>말빠르기 (음절/분)</th>" : ""}${slideEst ? "<th>대사</th>" : ""}<th>전달한 메시지</th><th>고칠 점</th></tr>
   ${SL.map((x) => x.skipped
-    ? `<tr><td>${x.n}</td><td>${esc(x.title)}</td><td colspan="2"><span class="pill bad">말하지 않음</span></td>${slideEst ? `<td class="num">0/${x.lines}</td>` : ""}<td>–</td><td></td></tr>`
-    : `<tr data-t="${x.start}" style="cursor:pointer"><td>${x.n}</td><td>${esc(x.title)}</td><td class="num">${fmtT(x.start)}</td><td class="num">${fmtT(x.dur)}</td>
+    ? `<tr><td>${x.n}</td><td>${esc(x.title)}</td><td colspan="${slideSpeech ? 6 : 2}"><span class="pill bad">말하지 않음</span></td>${slideEst ? `<td class="num">0/${x.lines}</td>` : ""}<td>–</td><td></td></tr>`
+    : `<tr data-t="${x.start}" style="cursor:pointer"><td>${x.n}</td><td>${esc(x.title)}</td><td class="num">${x.start}–${x.end}</td><td class="num">${x.dur}</td>
+    ${slideSpeech ? `<td>${x.word_count ?? "–"}</td><td>${x.syllable_count ?? "–"}</td><td>${x.speech_sec ?? "–"}초</td><td>${x.spm ?? "–"}</td>` : ""}
     ${slideEst ? `<td class="num">${x.spoken}/${x.lines}</td>` : ""}<td>${x.messages.join(", ") || "–"}</td><td class="num">${x.improve || ""}</td></tr>`).join("")}</table></div>` : "";
 
 // 전문가(팀원) 채점 vs AI (기능 4 뒷부분)
