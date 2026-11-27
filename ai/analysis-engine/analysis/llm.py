@@ -930,7 +930,8 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     by_id = {r["id"]: r for r in res}
     for c in checks:
         need = c.get("requires")
-        if need and need in by_id and not by_id[need]["pass"] and by_id[c["id"]]["pass"]:
+        # R2가 통과였든 1:2로 진(불통과지만 갈린) 경우든 같게 — 판단 자체를 안 한 것으로 (PR #99 리뷰)
+        if need and need in by_id and not by_id[need]["pass"]:
             # 판단 자체를 안 한 것이라 "판단 흔들림"(unstable)도 끈다 — 원래 2:1이었어도 리포트에 흔들림이 남지 않게 (PR #95 리뷰)
             by_id[c["id"]].update({"pass": False, "rejected": f"{need} 불통과라 판단하지 않음", "quote": "", "unstable": False})
     rate = sum(r["pass"] for r in res) / len(res)
