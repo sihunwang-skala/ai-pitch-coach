@@ -224,6 +224,32 @@ def notes_script(slides):
     return "\n\n".join(f"[슬라이드 {s['n']}]\n" + TIME_CUE.sub("", s.get("notes", "")).strip() for s in slides).strip()
 
 
+# 깨진 글꼴 PDF 찾기 기준 (구현기록 106). 한글이 이만큼 이상일 때만 본다 — 너무 짧은 글은 몇 글자가 반복될 수 있어서
+GARBLE_MIN_HANGUL = 100
+# 많이 나온 한글 3개가 전체 한글에서 차지하는 비율이 이보다 크면 깨진 글로 본다.
+# 근거(11/27 실측): 글꼴 정보가 없는 PDF(이 컴퓨터 셸의 LibreOffice로 만든 것)는 pypdf가 "한한한 연연연 사사"처럼 뽑아
+#   상위 3글자 비율 1.00(서로 다른 한글 3개). 정상 PDF 31개(실제 공공 RFP 84쪽·Chrome·문서 PDF)는 0.06~0.12(서로 다른 한글 210~586개).
+#   0.5는 두 무리 사이 한가운데보다 정상 쪽에서 훨씬 멀리 둔 값(정상 문서를 잘못 막지 않게)
+GARBLE_TOP3_SHARE = 0.5
+
+
+def hangul_garbled(text):
+    """PDF에서 뽑은 글이 엉뚱한 한글로 깨졌는지. 깨졌으면 상위 3글자 비율(0~1), 아니면 None (구현기록 106).
+
+    왜: 예전 확인(정상 글자 비율 70%)은 "한글·영문·숫자인가"만 봐서, 글꼴 정보가 깨진 PDF가 한글을 엉뚱한 한글로 바꿔도 통과했다.
+        공공 RFP는 한글(hwp)에서 바꾼 PDF가 많고, 백엔드가 RFP·제안서를 자동으로 보내면(PR #98) 그 글이 rfp_text로 들어가
+        숫자 대조·발표 전략이 쓰레기 글을 근거로 돈다.
+    방법: 깨진 글은 몇 안 되는 글자가 계속 반복된다 → 한글 GARBLE_MIN_HANGUL자 이상일 때 상위 3글자 비율 > GARBLE_TOP3_SHARE
+    한계: 이렇게 '몇 글자로 몰리는' 깨짐만 잡는다. 엉뚱한 글자로 고르게 흩어지는 깨짐은 실제 예시가 없어 확인 못 함
+    """
+    from collections import Counter
+    h = re.findall(r"[가-힣]", text or "")
+    if len(h) < GARBLE_MIN_HANGUL:
+        return None
+    share = sum(n for _, n in Counter(h).most_common(3)) / len(h)
+    return share if share > GARBLE_TOP3_SHARE else None
+
+
 def pdf_slides(path):
     """슬라이드 PDF: 쪽 하나 = 슬라이드 하나.
 

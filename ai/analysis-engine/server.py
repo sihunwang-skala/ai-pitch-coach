@@ -774,6 +774,10 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
         tmp.flush()
         slides = M.load_slides(tmp.name)
         hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
+    # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
+    bad = M.hangul_garbled("\n".join(x["text"] for x in slides)) if suffix == ".pdf" else None
+    if bad:
+        raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. pptx로 올리거나 원본에서 PDF를 다시 만들어 주세요")
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
     pr["slide_titles"] = "\n".join(M.slide_titles(slides))
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
@@ -869,6 +873,7 @@ async def extract_text(file: UploadFile = File(...)):
     """RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
+    PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
     DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —
     예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
@@ -899,6 +904,10 @@ async def extract_text(file: UploadFile = File(...)):
         ok = len(re.findall(r"[가-힣A-Za-z0-9.,%()\-:/·]", text)) / max(1, len(re.sub(r"\s", "", text)))
         if ok < 0.7:
             raise HTTPException(400, f"PDF 글자가 깨져서 나옴 (정상 글자 {ok:.0%}). 글꼴 정보가 없는 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 글을 복사해 붙여 넣으세요")
+        # 정상 글자처럼 보여도 엉뚱한 한글 몇 개로 몰린 글(예: "한한한 연연연")은 깨진 글꼴 PDF (구현기록 106)
+        bad = M.hangul_garbled(text)
+        if bad:
+            raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 docx로 올려 주세요")
         return {"text": text, "pages": pages, "chars": len(text)}
     try:
         text = data.decode("utf-8")
