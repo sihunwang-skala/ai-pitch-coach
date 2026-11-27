@@ -1,15 +1,19 @@
 // pages/Report/components/ItemScores.tsx — 항목별 점수와 근거 (피그마 v5 '항목별 점수 · 접힘/펼침')
 // 접힘: 한 줄에 항목 이름 + 100점 칩. 누르면 펼침: 항목 카드(점수 · 막대 · 상태 칩 · 잰 지표 · AI 코치 한마디 · 못 잰 지표)
-// 펼친 카드 아래의 빠뜨린 메시지 · 숫자 대조 · 내 말버릇은 다음 단계 (엔진 칸 확인 뒤)
+// 펼친 아래: 근거 카드 셋(빠뜨린 메시지 · 숫자 대조 · 내 말버릇, EvidenceCards)
 import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import type { ReportItem, ReportScore } from '@/types/api';
+import type { ReportEvidence, ReportItem, ReportScore } from '@/types/api';
 import { itemNote, pickItemStatus, type ItemTone } from '../reportRules';
+import { EvidenceCards } from './EvidenceCards';
 import styles from './ItemScores.module.css';
 
 interface ItemScoresProps {
   items: ReportItem[]; // 서버가 정한 순서 (발화 속도 → 전달력 → 시선·안정감 → 톤앤매너 → 구성·메시지)
   score: ReportScore;
+  evidence: ReportEvidence; // 펼친 아래 근거 카드 셋
+  canSeek: boolean; // 영상이 있고 보여 주는 중이면 true → 근거 카드의 시각 버튼을 누를 수 있음
+  onSeek: (sec: number) => void;
 }
 
 // 상태 → 칩 색 (발표 리허설 화면과 같은 칩)
@@ -23,7 +27,7 @@ const CHIP_TONE: Record<ItemTone, string> = {
 
 // 접힘·펼침 모두 같은 머리 버튼 하나로 여닫음 → 누른 뒤에도 포커스가 그 버튼에 남음 (인서 님 #105 리뷰 1번)
 // 버튼은 h2 안에 둠 (h2 안에 버튼, 버튼 안에는 글자만 — 버튼 안에 제목 태그를 넣으면 안 됨)
-export function ItemScores({ items, score }: ItemScoresProps) {
+export function ItemScores({ items, score, evidence, canSeek, onSeek }: ItemScoresProps) {
   const [isOpen, setIsOpen] = useState(false);
   const panelId = useId();
 
@@ -68,6 +72,9 @@ export function ItemScores({ items, score }: ItemScoresProps) {
         <p className={styles.footnote}>
           점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.
         </p>
+        <hr className={styles.divider} />
+        <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
+        <EvidenceCards evidence={evidence} canSeek={canSeek} onSeek={onSeek} />
       </div>
     </section>
   );

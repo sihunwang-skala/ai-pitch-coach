@@ -1,0 +1,210 @@
+/* 근거 카드 셋 (피그마 v5 div.row.checks): 빠뜨린 메시지 · 숫자 대조 · 내 말버릇 */
+.row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+/* 제목 위 짧은 색 막대 */
+.accent {
+  width: var(--size-evidence-accent);
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+}
+
+.accentDanger {
+  background: var(--color-danger);
+}
+
+.accentWarn {
+  background: var(--color-warning);
+}
+
+.accentPrimary {
+  background: var(--color-primary);
+}
+
+.title {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.sub,
+.empty,
+.boxText,
+.time {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.empty {
+  line-height: var(--line-height);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 한 건씩 담는 상자 */
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding: var(--space-3-5) var(--space-4);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-lg);
+}
+
+.boxDanger {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-bg);
+}
+
+.boxGood {
+  border-color: var(--color-success-border);
+  background: var(--color-success-bg);
+  font-size: var(--font-base);
+  color: var(--color-success);
+}
+
+.boxPlain {
+  background: var(--color-primary-softer);
+}
+
+.boxHead,
+.boxFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.quote {
+  font-size: var(--font-title);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+}
+
+.quoteSm {
+  min-width: 0;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+}
+
+/* "▶ 장면 보기 · 06:58" */
+.seek,
+.more {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-base);
+  color: var(--color-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seek {
+  font-weight: var(--font-weight-bold);
+}
+
+.more {
+  font-weight: var(--font-weight-medium);
+}
+
+.seek:focus-visible,
+.more:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+  border-radius: var(--radius-sm);
+}
+
+/* 전달한 메시지 한 줄 */
+.delivered {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.deliveredText {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 말버릇 한 줄: “그래서” 대본에는 2번 ··· 18번 */
+.habit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.habitValue {
+  margin-left: auto;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+/* 말끝 비율 막대 */
+.endings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+}
+
+.endingBar {
+  display: flex;
+  gap: var(--space-0-5);
+  width: 100%;
+  height: var(--space-2);
+}
+
+.endingBar > span {
+  flex-basis: 0;
+  border-radius: var(--radius-xs);
+}
+
+.endingNida {
+  background: var(--color-primary);
+}
+
+.endingYo {
+  background: var(--color-hero-mid);
+}
+
+.endingOther {
+  background: var(--color-border);
+}
+
+@media (max-width: 1100px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

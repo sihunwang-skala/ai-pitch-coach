@@ -247,6 +247,55 @@ export interface ReportScore {
   history: ReportScorePoint[];
 }
 
+// ── 근거 카드 셋 (항목별 점수를 펼친 아래: 빠뜨린 메시지 · 숫자 대조 · 내 말버릇) ──
+export interface ReportMessageCheck {
+  id: string | null; // 예 'M1'
+  text: string | null; // 메시지 문장 (자료 올리기에서 적은 것)
+  quote: string | null; // 말한 문장 인용. 빠뜨렸으면 null
+  startSec: number | null; // 말한 시각. 빠뜨렸거나 위치를 못 찾았으면 null
+  reason: string | null; // AI가 판단한 이유
+}
+
+export interface ReportMessages {
+  total: number;
+  missed: ReportMessageCheck[]; // 빠뜨린 메시지
+  delivered: ReportMessageCheck[]; // 전달한 메시지, 말한 시각 순
+}
+
+export interface ReportNumberMismatch {
+  sentence: string | null; // 숫자를 말한 문장
+  said: string | null; // 말한 숫자 조각 (예 '6개월')
+  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름)
+  source: string | null; // '제안서' / 'RFP' / '발표 자료·스크립트'
+  docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
+  docSentence: string | null; // 문서 쪽 문장
+  startSec: number | null;
+}
+
+export interface ReportNumbers {
+  matched: number; // 문서와 맞은 숫자 수
+  mismatches: ReportNumberMismatch[]; // 다른 숫자, 말한 시각 순
+}
+
+export interface ReportHabits {
+  openers: { word: string | null; count: number; scriptCount: number }[]; // 문장 시작 말, 많이 쓴 것부터
+  phrases: { text: string | null; count: number; scriptCount: number; perMin: number | null }[]; // 자주 쓴 말
+  repeats: { word: string | null; count: number }[]; // 같은 말 두 번
+  endings: {
+    nida: number; // '~니다'로 끝난 문장 수
+    yo: number; // '~요'
+    other: number;
+    hedgeCount: number; // '~것 같습니다' 횟수
+    hedgeFlag: boolean; // 대본보다 많아 알려 줄 만한지 (엔진 판단)
+  } | null;
+}
+
+export interface ReportEvidence {
+  messages: ReportMessages | null; // 꼭 전달할 메시지를 안 정했으면 null
+  numbers: ReportNumbers | null; // 제안서·RFP 없이 분석했으면 null
+  habits: ReportHabits | null; // 옛 리포트면 null
+}
+
 export interface ReportView {
   header: ReportHeader;
   score: ReportScore;
@@ -254,6 +303,7 @@ export interface ReportView {
   items: ReportItem[];
   metricRange: ReportMetricRange;
   alerts: ReportAlert[];
+  evidence: ReportEvidence;
 }
 
 // ─────────────────────────────────────────────────────────────
