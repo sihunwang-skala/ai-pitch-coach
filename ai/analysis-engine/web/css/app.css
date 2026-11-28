@@ -111,3 +111,9 @@ label.f { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2)
 .evs { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .ev { font-size: 12px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line, #ccc); cursor: pointer; font-variant-numeric: tabular-nums; }
 .ev:hover { background: var(--bad-soft); }
+
+.visit-row, .visit-toggle { cursor: pointer; }
+.visit-toggle::before { content: "▸ "; }
+.visit-toggle[aria-expanded="true"]::before { content: "▾ "; }
+.visit-sentence { display: block; width: 100%; text-align: left; margin-top: 4px; }
+.visit-sentence .num { margin-right: 0.5em; }
