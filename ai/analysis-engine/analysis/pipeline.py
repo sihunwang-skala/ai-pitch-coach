@@ -38,11 +38,12 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.5"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.6"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
 # 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
 
 # 1.5: slides[]에 영상 감지 출처와 장별 발화량·시간·속도 추가
+# 1.6: 영상 구간별 slide_id와 재방문을 묶은 slide_totals 추가
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -130,16 +131,20 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
             marks = [{**marks[0], "t": 0.0}] + marks[1:]  # 1번 슬라이드는 처음부터 (인사말이 대본과 다를 수 있음)
         else:
             marks = [{"n": 1, "t": 0.0}] + marks
-    # ── 3) 슬라이드마다 [시작, 다음 슬라이드 시작) 구간에서 전달한 메시지와 고칠 점을 센다
+    # ── 3) 장별 발표 구간에서 메시지와 고칠 점을 센다. 빠르게 넘긴 구간은 제외한다.
     out = []
     for i, m in enumerate(marks):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else duration
+        if m.get("source") == "video" and "end" in m:
+            end = min(end, m["end"])
         visit = m.get("n", i + 1)
         n = m.get("page") or visit
         title = titles[n - 1] if 0 < n <= len(titles) else ""
         identity = {}
         if m.get("source") == "video":
             identity = {"source": "video", "visit": visit, "page": m.get("page")}
+            if "slide_id" in m:
+                identity["slide_id"] = m["slide_id"]
             if identity["page"] is None:
                 title = ""
         out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
@@ -163,6 +168,25 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
                             "estimated": True, "skipped": True})
         out.sort(key=lambda o: o["n"])
     return out
+
+
+def slide_totals(slides):
+    groups = {}
+    for slide in slides or []:
+        if "slide_id" not in slide:
+            continue
+        group = groups.setdefault(slide["slide_id"], {
+            "slide_id": slide["slide_id"], "page": slide["page"], "visits": [],
+            "dur": 0.0, "word_count": 0, "syllable_count": 0, "speech_sec": 0.0,
+        })
+        group["visits"].append(slide["visit"])
+        for key in ("dur", "word_count", "syllable_count", "speech_sec"):
+            group[key] += slide[key]
+    for group in groups.values():
+        group["dur"] = round(group["dur"], 1)
+        group["speech_sec"] = round(group["speech_sec"], 2)
+        group["spm"] = round(60 * group["syllable_count"] / group["speech_sec"]) if group["speech_sec"] else None
+    return list(groups.values())
 
 
 def expert_notes(prev):
@@ -445,7 +469,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),
-        "slides": slides,
+        "slides": slides, "slide_totals": slide_totals(slides),
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": {**timing, "total": round(time.time() - t0, 1)},
     }
