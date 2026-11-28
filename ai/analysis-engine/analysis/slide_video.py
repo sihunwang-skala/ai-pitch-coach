@@ -1,4 +1,5 @@
 """업로드 영상의 화면 전환을 찾고 OCR과 발표 자료로 장 번호를 식별한다."""
+import base64
 import json
 import os
 import signal
@@ -29,7 +30,15 @@ def caption_only(changed):
 
 def difference(a, b):
     changed = np.max(np.abs(a - b), axis=2) > 32
-    return 0.0 if caption_only(changed) else float(changed.mean())
+    if caption_only(changed):
+        return 0.0
+    # 숫자 한 자리 변경도 OCR 후보로 보낸다. 최종 전환은 안정된 프레임에서 검증한다.
+    fraction = float(changed.mean())
+    if 0 < fraction < MIN_CHANGE:
+        tiles = changed.reshape(21, 10, 32, 10).mean(axis=(1, 3))
+        if tiles.max() >= 0.12:
+            return MIN_CHANGE
+    return fraction
 
 
 def monitor_bounds(frame, level=170):
@@ -201,11 +210,59 @@ def text_pairs(text):
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
+def layout_signature(frame):
+    # 전체 밝기보다 글자·도형의 위치를 비교한다. 작은 격자로 저장해 장수에 따른 메모리를 제한한다.
+    gray = frame.mean(axis=2)
+    detail = np.abs(gray - ndimage.gaussian_filter(gray, 2))
+    rows = np.array_split(detail, min(16, detail.shape[0]))
+    grid = [np.mean(cell) for row in rows for cell in np.array_split(row, min(24, row.shape[1]), axis=1)]
+    return np.round(grid, 1).tolist()
+
+
+def chart_thumbnail(frame):
+    # OCR 정보가 적은 장의 색상과 막대 끝 위치를 보존한다.
+    from PIL import Image
+    small = Image.fromarray(frame.astype(np.uint8)).resize((128, 80), Image.Resampling.BOX)
+    return base64.b64encode(small.tobytes()).decode("ascii")
+
+
+def near_identical_chart(left, right):
+    if left is None or right is None:
+        return False
+    delta = np.max(np.abs(left - right), axis=2)
+    # 전체 평균에 묻히는 막대 한 개나 숫자 하나의 변경도 국소적으로 확인한다.
+    tiles = delta.reshape(20, 4, 32, 4).mean(axis=(1, 3))
+    return tiles.max() < 12 and delta.mean() < 2
+
+
+def bar_changed(left, right):
+    # 막대 높이가 바뀌면 끝부분에 채워진 사각형이 남는다. 글자 획은 대부분 빈 칸이다.
+    changed = np.max(np.abs(left - right), axis=2) > 32
+    labels, _ = ndimage.label(changed)
+    for label, box in enumerate(ndimage.find_objects(labels), 1):
+        if box is None:
+            continue
+        region = labels[box] == label
+        if min(region.shape) >= 2 and region.size >= 24 and region.mean() >= 0.9:
+            return True
+    return False
+
+
+def unpack_thumbnail(packed):
+    return np.frombuffer(base64.b64decode(packed), np.uint8).reshape(80, 128, 3).astype(np.int16)
+
+
+def changed_numbers(before, after):
+    return (re.sub(r"\d+", "#", before) == re.sub(r"\d+", "#", after)
+            and re.findall(r"\d+", before) != re.findall(r"\d+", after))
+
+
 def match_pages(marks, deck):
     # OCR에서 빠진 본문과 카메라에 잡힌 여분의 글자를 모두 허용한다.
     pages = [(page["n"], text_pairs(page["text"])) for page in deck]
-    for mark in marks:
-        observed = text_pairs(mark.pop("ocr_text", ""))
+    texts = [mark.pop("ocr_text", "") for mark in marks]
+    readings = [text_pairs(text) for text in texts]
+    for mark, observed in zip(marks, readings):
         scores = []
         for number, expected in pages:
             shared = len(observed & expected)
@@ -216,7 +273,60 @@ def match_pages(marks, deck):
         # 공통 머리글처럼 두 장이 비슷하면 실제 장 번호를 확정하지 않는다.
         if scores and scores[0][0] >= 0.4 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.12):
             mark["page"] = scores[0][1]
+    group_visits(marks, readings, texts)
     return marks
+
+
+def group_visits(marks, readings, texts):
+    # 자료에서 확인된 장 번호를 우선한다. 자료가 없으면 화면 배치와 본문이 함께 맞아야 합친다.
+    thumbnails = []
+    layouts = []
+    for mark in marks:
+        packed = mark.pop("chart_thumbnail", None)
+        thumbnails.append(unpack_thumbnail(packed) if packed else None)
+        values = np.asarray(mark.pop("layout", []), dtype=float)
+        if values.size:
+            values -= values.mean()
+        norm = np.linalg.norm(values)
+        layouts.append(values / norm if norm else None)
+    groups = {}
+    for i in sorted(range(len(marks)), key=lambda i: marks[i].get("page") is None):
+        page = marks[i].get("page")
+        if page is not None:
+            key = ("page", page)
+        else:
+            candidates = []
+            for group, members in groups.items():
+                best = 0.0
+                for j in members:
+                    if layouts[i] is None or layouts[j] is None:
+                        continue
+                    visual = float(layouts[i] @ layouts[j])
+                    if changed_numbers(texts[i], texts[j]):
+                        continue
+                    if thumbnails[i] is not None and thumbnails[j] is not None:
+                        if bar_changed(thumbnails[i], thumbnails[j]):
+                            continue
+                        if max(len(readings[i]), len(readings[j])) <= 12 and visual >= 0.95 and near_identical_chart(thumbnails[i], thumbnails[j]):
+                            best = max(best, visual)
+                        if max(len(readings[i]), len(readings[j])) <= 12:
+                            continue
+                    overlap = len(readings[i] & readings[j])
+                    text = 2 * overlap / max(1, len(readings[i]) + len(readings[j]))
+                    if visual >= 0.75 and text >= 0.5 and overlap >= 6:
+                        best = max(best, (visual + text) / 2)
+                if best:
+                    candidates.append((best, group))
+            candidates.sort(reverse=True)
+            key = ("observed", i)
+            if candidates and (len(candidates) == 1 or candidates[0][0] - candidates[1][0] >= 0.08):
+                key = candidates[0][1]
+        groups.setdefault(key, []).append(i)
+    for slide_id, (key, members) in enumerate(sorted(groups.items(), key=lambda item: min(item[1])), 1):
+        for i in members:
+            marks[i]["slide_id"] = slide_id
+            if key[0] == "page":
+                marks[i]["page"] = key[1]
 
 
 def detect(media, duration, deck=()):
@@ -259,6 +369,9 @@ def detect_frames(media, duration, match_deck=False):
     marks = []
     reference = reference_text = pending = None
     before_transition = None
+    change_start = None  # 첫 화면 이탈 시각. 최종 도착 시각(pending)과 별도로 추적한다.
+    browsing = False
+    away_start = None
     window = []
     pixels = WIDTH * HEIGHT * 3
     cmd = ["ffmpeg", "-v", "error", "-threads", "4", "-filter_threads", "1", "-nostdin", "-i", str(media), "-map", "0:v:0", "-an",
@@ -284,50 +397,83 @@ def detect_frames(media, duration, match_deck=False):
                         outside = outside[::6, ::6]
                         background = small[outside]
                     if np.mean(np.abs(small[outside] - background) > 32) > 0.45:
+                        if away_start is None:
+                            away_start = i / 10
                         pending = None
                         window.clear()
                         i += 1
                         continue
+                    away_start = None
                 if reference is None:
                     reference_t = i / 10
                     marks.append({"n": 1, "t": 0.0})
                 if bounds:
+                    raw_slide = frame[bounds]
                     frame = monitor_features(frame, bounds)
+                else:
+                    raw_slide = frame
                 if reference is None:
                     reference = frame
+                    marks[-1]["layout"] = layout_signature(raw_slide)
+                    reference_thumbnail = chart_thumbnail(raw_slide)
                 window.append((i / 10, frame))
                 if i % STEP == 0:
                     changed = compare(reference, frame)
                     if changed < threshold:
+                        # 원래 화면으로 복귀하면 손 가림과 초점 변화도 함께 기각한다.
+                        change_start = None
+                        browsing = False
                         pending = None
                     elif pending is not None and compare(pending[1], frame) < max(threshold * 0.65, changed * 0.15):
                         if reference_text is None:
                             reference_text = ocr(media, reference_t, bounds)
                             marks[-1]["ocr_text"] = reference_text
+                            if not bounds or len(text_pairs(reference_text)) <= 12:
+                                marks[-1]["chart_thumbnail"] = reference_thumbnail
                         text = ocr(media, i / 10, bounds)
                         # 큰 화면 교체는 같은 제목을 쓰는 도표 장 사이에서도 발생한다.
-                        if (not bounds and changed > 0.18) or not same_text_or_build(
-                                reference_text, text, bool(bounds) and changed < 2 * threshold):
+                        thumbnail = chart_thumbnail(raw_slide)
+                        bar_change = not bounds and bar_changed(unpack_thumbnail(reference_thumbnail), unpack_thumbnail(thumbnail))
+                        sparse = max(len(text_pairs(reference_text)), len(text_pairs(text))) <= 12
+                        numeric_change = changed_numbers(reference_text, text)
+                        local_only = not bounds and changed == MIN_CHANGE
+                        # 작은 영역만 달라진 후보는 숫자 교체를 읽었을 때만 채택한다.
+                        transition = numeric_change or bar_change or (not local_only and (
+                            (sparse and reference_text == text) or (not bounds and changed > 0.18) or not same_text_or_build(
+                                reference_text, text, bool(bounds) and changed < 2 * threshold)))
+                        if transition:
                             onset = pending[0]
                             # 잠깐 가림·초점 이동 뒤 직전 화면으로 복귀하면 그 짧은 구간을 취소한다.
                             if (bounds and before_transition is not None and len(marks) > 1
                                     and onset - marks[-1]["t"] < 1.5
                                     and compare(before_transition, frame) < threshold * 0.7):
                                 marks.pop()
+                                marks[-1].pop("end", None)
                                 before_transition = None
                             else:
-                                marks.append({"n": len(marks) + 1, "t": onset, "ocr_text": text})
+                                if browsing and change_start is not None and change_start < onset:
+                                    marks[-1]["end"] = change_start
+                                marks.append({"n": len(marks) + 1, "t": onset, "ocr_text": text, "layout": layout_signature(raw_slide)})
+                                if not bounds or len(text_pairs(text)) <= 12:
+                                    marks[-1]["chart_thumbnail"] = thumbnail
                                 before_transition = reference
+                        change_start = None
+                        browsing = False
+                        reference_thumbnail = thumbnail
                         reference, reference_t, reference_text = frame, i / 10, text
                         pending = None
                     else:
                         start = next(t for t, f in window if compare(reference, f) >= threshold)
                         onset = start
-                        if bounds and pending is not None:
+                        if change_start is None:
+                            change_start = start
+                        if pending is not None:
                             # 초점만 흔들리면 최초 시각을 보존한다. 연속 넘김이면 새로 도착한 장의 시각을 찾는다.
                             if compare(pending[1], frame) < threshold:
-                                onset = pending[0]
+                                if bounds or browsing:
+                                    onset = pending[0]
                             else:
+                                browsing = True
                                 onset = next((t for t, f in window if compare(f, frame) < threshold * 0.65),
                                              i / 10)
                         pending = (onset, frame)
@@ -339,6 +485,12 @@ def detect_frames(media, duration, match_deck=False):
             # 오디오 길이에 도달했거나 OCR 오류가 나면 ffmpeg의 남은 출력을 기다리지 않는다.
             if process.poll() is None:
                 process.kill()
+    # EOF까지 정상 발표 화면이 돌아오지 않은 경우에만 마지막 장을 조기에 닫는다.
+    sustained_loss = away_start is not None and i / 10 - away_start >= 1.0
+    if marks and (sustained_loss or browsing):
+        end = change_start if change_start is not None else away_start
+        if end is not None and end > marks[-1]["t"]:
+            marks[-1]["end"] = end
     if match_deck and len(marks) == 1 and "ocr_text" not in marks[0]:
         marks[0]["ocr_text"] = ocr(media, reference_t, bounds)
     return marks
