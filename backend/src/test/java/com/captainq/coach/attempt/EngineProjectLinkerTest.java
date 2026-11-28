@@ -6,11 +6,15 @@ import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.KeyMessageService;
+import com.captainq.coach.keymessage.KeyMessageSource;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,8 +36,9 @@ class EngineProjectLinkerTest {
     private final AttemptService attemptService = mock(AttemptService.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final DocumentService documentService = mock(DocumentService.class); // 기본: 발표 자료 없음(빈 Optional)
+    private final KeyMessageService keyMessageService = mock(KeyMessageService.class); // 기본: 메시지 없음(빈 목록)
     private final EngineProjectLinker linker =
-            new EngineProjectLinker(proposalRepository, attemptService, engineClient, documentService);
+            new EngineProjectLinker(proposalRepository, attemptService, engineClient, documentService, keyMessageService);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -295,5 +300,40 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p2");
         verify(engineClient).updateProjectText("p2", DocumentType.RFP, "평가항목 | 배점");
+    }
+
+    // ── 꼭 전달할 메시지: 버전 기록 없이 분석마다 보냄 ──
+
+    @Test
+    void 분석마다_저장된_메시지를_엔진에_보냄() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        List<KeyMessage> messages = List.of(KeyMessage.of(proposal, 0, "보안 인증 확보", KeyMessageSource.USER, null));
+        when(keyMessageService.findForEngine(7L)).thenReturn(messages);
+
+        linker.ensureProject(7L);
+
+        verify(engineClient).updateProjectMessages("p1", messages);
+    }
+
+    @Test
+    void 메시지가_없어도_빈_목록을_보내_엔진에_남은_메시지를_지움() { // 자동 추출이 엔진에 저장해 둔 것·예전 목록
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(keyMessageService.findForEngine(7L)).thenReturn(List.of());
+
+        linker.ensureProject(7L);
+
+        verify(engineClient).updateProjectMessages("p1", List.of());
+    }
+
+    @Test
+    void 메시지를_못_보내도_분석은_계속함() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
+                .when(engineClient).updateProjectMessages(anyString(), any());
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
     }
 }

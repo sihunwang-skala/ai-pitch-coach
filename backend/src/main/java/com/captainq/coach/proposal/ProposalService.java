@@ -12,6 +12,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
+import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
@@ -36,6 +37,7 @@ public class ProposalService {
     private final DocumentRepository documentRepository;
     private final VideoRepository videoRepository;
     private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
+    private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
@@ -106,11 +108,12 @@ public class ProposalService {
 
         String engineProjectId = proposal.getEngineProjectId(); // 줄을 지우기 전에 꺼내 둠
 
-        // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문 → 제안). 순서가 바뀌면 FK 제약에 걸림
+        // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문·메시지 → 제안). 순서가 바뀌면 FK 제약에 걸림
         videoRepository.deleteAll(videos);
         attemptRepository.deleteAllByProposalId(id);
         documentRepository.deleteAllByProposalId(id);
         qaQuestionRepository.deleteAllByProposalId(id);
+        keyMessageRepository.deleteAllByProposalId(id);
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
