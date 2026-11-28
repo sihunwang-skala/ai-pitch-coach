@@ -8,7 +8,7 @@ import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
-import com.captainq.coach.keymessage.dto.KeyMessageSuggestion;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
@@ -311,7 +311,7 @@ public class EngineClient {
      * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES. 그 밖의 실패(AI 오류 500, 2분 초과)는 ENGINE_UNAVAILABLE
      * 오래 걸려서 engineSlowRestClient로 부름
      */
-    public List<KeyMessageSuggestion> suggestMessages(String engineProjectId) {
+    public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
         EngineMessageSuggestions response;
         try {
             response = engineSlowRestClient.post()
@@ -329,7 +329,7 @@ public class EngineClient {
         }
         return response.messages().stream()
                 .filter(item -> item.text() != null && !item.text().isBlank())
-                .map(item -> new KeyMessageSuggestion(item.text().strip(), item.why(), item.slide()))
+                .map(item -> new KeyMessageSuggestionResponse(item.text().strip(), item.why(), item.slide()))
                 .toList();
     }
 

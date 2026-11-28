@@ -2,7 +2,7 @@ package com.captainq.coach.keymessage;
 
 import com.captainq.coach.attempt.EngineProjectLinker;
 import com.captainq.coach.engine.EngineClient;
-import com.captainq.coach.keymessage.dto.KeyMessageSuggestion;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +19,7 @@ public class KeyMessageSuggester {
     private final EngineProjectLinker engineProjectLinker;
     private final EngineClient engineClient;
 
-    public List<KeyMessageSuggestion> suggest(Long proposalId) {
+    public List<KeyMessageSuggestionResponse> suggest(Long proposalId) {
         // 엔진은 자기 발표 건의 발표 자료·스크립트에서 뽑음 → 먼저 발표 건을 연결하고 최신 발표 자료를 보내 둠
         // (없는 제안이면 여기서 PROPOSAL_NOT_FOUND)
         String engineProjectId = engineProjectLinker.ensureProject(proposalId);

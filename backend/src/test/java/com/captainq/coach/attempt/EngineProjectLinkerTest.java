@@ -308,7 +308,7 @@ class EngineProjectLinkerTest {
     void 분석마다_저장된_메시지를_엔진에_보냄() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
-        List<KeyMessage> messages = List.of(KeyMessage.of(proposal, 0, "보안 인증 확보", KeyMessageSource.USER, null));
+        List<KeyMessage> messages = List.of(KeyMessage.added(proposal, 0, "보안 인증 확보", KeyMessageSource.USER, null));
         when(keyMessageService.findForEngine(7L)).thenReturn(messages);
 
         linker.ensureProject(7L);

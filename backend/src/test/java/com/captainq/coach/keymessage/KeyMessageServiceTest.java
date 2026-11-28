@@ -26,7 +26,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 꼭 전달할 메시지 — updateMessages의 TODO가 명세
+// 꼭 전달할 메시지 목록 조회·저장 (GET·PUT)
 class KeyMessageServiceTest {
 
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
@@ -114,8 +114,8 @@ class KeyMessageServiceTest {
     void 조회는_화면_순서대로() {
         when(proposalRepository.existsById(7L)).thenReturn(true);
         when(keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(7L)).thenReturn(List.of(
-                KeyMessage.of(proposal, 0, "첫째", KeyMessageSource.USER, null),
-                KeyMessage.of(proposal, 1, "둘째", KeyMessageSource.AUTO, "근거")));
+                KeyMessage.added(proposal, 0, "첫째", KeyMessageSource.USER, null),
+                KeyMessage.added(proposal, 1, "둘째", KeyMessageSource.AUTO, "근거")));
 
         assertThat(service.getMessages(7L)).extracting(KeyMessageResponse::text).containsExactly("첫째", "둘째");
     }

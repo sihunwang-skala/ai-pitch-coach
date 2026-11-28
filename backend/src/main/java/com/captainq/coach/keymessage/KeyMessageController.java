@@ -1,7 +1,7 @@
 package com.captainq.coach.keymessage;
 
 import com.captainq.coach.keymessage.dto.KeyMessageResponse;
-import com.captainq.coach.keymessage.dto.KeyMessageSuggestion;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import com.captainq.coach.keymessage.dto.KeyMessagesUpdateRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,7 +43,7 @@ public class KeyMessageController {
     // 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음. 오래 걸릴 수 있음(최대 2분). 발표 자료가 없으면 409 KEY_MESSAGE_NEEDS_SLIDES
     @Operation(summary = "꼭 전달할 메시지 자동 추출 후보 (저장 안 함 — 고른 뒤 PUT으로 저장)")
     @PostMapping("/auto")
-    public List<KeyMessageSuggestion> suggest(@PathVariable Long proposalId) {
+    public List<KeyMessageSuggestionResponse> suggest(@PathVariable Long proposalId) {
         return keyMessageSuggester.suggest(proposalId);
     }
 }

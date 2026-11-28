@@ -39,29 +39,21 @@ public class KeyMessageService {
     // 목록 전체를 보낸 목록으로 바꾸고, 바뀐 목록을 돌려줌. 빈 글·300자 초과·10개 초과·출처 없음은 요청 DTO 검사에서 이미 400
     @Transactional
     public List<KeyMessageResponse> updateMessages(Long proposalId, KeyMessagesUpdateRequest request) {
-        // TODO(승민): QaQuestionService.updateQuestions와 같은 순서로. 명세 = KeyMessageServiceTest
-        //  1) 제안을 잠그고 읽기 (proposalRepository.findByIdForUpdate) — 없으면 PROPOSAL_NOT_FOUND, 아무것도 지우지 않음
-        //     왜 잠그나: 빠르게 두 번 저장하면 두 요청이 동시에 "지우고 넣기"를 해서 메시지가 두 벌 남을 수 있음
-        //  2) 그 제안의 메시지를 모두 지우기 (deleteAllByProposalId)
-        //  3) 보낸 순서대로 KeyMessage.of(제안, 순서 번호, 글, 출처, 근거)를 만들어 한 목록에 모으기
-        //     - 글은 앞뒤 공백을 뺌 (strip)
-        //     - 근거(why)도 앞뒤 공백을 빼고, 비었으면(null이거나 공백뿐) null로 — 화면이 "근거 없음"을 null 하나로만 보게
-        //  4) saveAll로 한 번에 저장하고, 저장된 목록을 KeyMessageResponse로 바꿔 돌려주기
+        // 제안을 잠그고 읽음 — 빠르게 두 번 저장해서 두 요청이 동시에 "지우고 넣기"를 하면 메시지가 두 벌 남을 수 있음 → 한쪽씩 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         keyMessageRepository.deleteAllByProposalId(proposalId);
 
+        // 보낸 순서대로 새 메시지를 만들어 한 목록에 모은 뒤 한 번에 저장 (순서 번호가 필요해서 인덱스 for)
         List<KeyMessagesUpdateRequest.Item> items = request.messages();
         List<KeyMessage> messages = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             KeyMessagesUpdateRequest.Item item = items.get(i);
+            // 근거가 없거나 공백뿐이면 null — 화면이 "근거 없음"을 null 하나로만 보게
             String why = item.why() == null || item.why().isBlank() ? null : item.why().strip();
-            messages.add(KeyMessage.of(proposal, i,
-                    item.text().strip(),
-                    item.source(),
-                    why));
+            messages.add(KeyMessage.added(proposal, i, item.text().strip(), item.source(), why));
         }
-        List<KeyMessage> saved = keyMessageRepository.saveAll(messages);
+        List<KeyMessage> saved = keyMessageRepository.saveAll(messages); // 저장된 목록 (DB가 id를 채워 줌)
         return saved.stream()
                 .map(KeyMessageResponse::from)
                 .toList();

@@ -23,16 +23,17 @@ public class RestClientConfig {
 
     @Bean
     public RestClient engineRestClient(RestClient.Builder builder, EngineProperties engineProperties) {
-        return engineClient(builder, engineProperties, ENGINE_READ_TIMEOUT);
+        return buildEngineRestClient(builder, engineProperties, ENGINE_READ_TIMEOUT);
     }
 
     // 오래 걸리는 엔진 호출용 (EngineClient.suggestMessages). 주소·인증은 같고 응답 제한 시간만 김
     @Bean
     public RestClient engineSlowRestClient(RestClient.Builder builder, EngineProperties engineProperties) {
-        return engineClient(builder, engineProperties, ENGINE_SLOW_READ_TIMEOUT);
+        return buildEngineRestClient(builder, engineProperties, ENGINE_SLOW_READ_TIMEOUT);
     }
 
-    private RestClient engineClient(RestClient.Builder builder, EngineProperties engineProperties, Duration readTimeout) {
+    private RestClient buildEngineRestClient(RestClient.Builder builder, EngineProperties engineProperties,
+                                             Duration readTimeout) {
         // 제한 시간이 없으면 엔진이 멈췄을 때 요청이 끝없이 기다리면서 서버 스레드를 붙잡음
         // 시간을 넘기면 RestClientException이 나서 EngineClient가 ENGINE_UNAVAILABLE(502)로 바꿈
         HttpClient httpClient = HttpClient.newBuilder()

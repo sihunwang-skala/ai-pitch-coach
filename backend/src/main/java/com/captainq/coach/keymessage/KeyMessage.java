@@ -64,7 +64,8 @@ public class KeyMessage extends BaseTimeEntity {
         this.why = why;
     }
 
-    public static KeyMessage of(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why) {
+    // 목록 저장으로 추가된 메시지 (QaQuestion.added와 같은 이름). 출처는 사용자가 고른 값이라 인자로 받음
+    public static KeyMessage added(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why) {
         return new KeyMessage(proposal, orderNo, text, source, why);
     }
 }

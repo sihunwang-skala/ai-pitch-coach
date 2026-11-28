@@ -4,7 +4,7 @@ import com.captainq.coach.attempt.EngineProjectLinker;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.keymessage.dto.KeyMessageSuggestion;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -28,7 +28,7 @@ class KeyMessageSuggesterTest {
 
     @Test
     void 발표_건을_먼저_맞춘_뒤_그_발표_건에서_뽑은_후보를_돌려줌() {
-        List<KeyMessageSuggestion> suggestions = List.of(new KeyMessageSuggestion("6개월 안에 전환", "일정 슬라이드", 3));
+        List<KeyMessageSuggestionResponse> suggestions = List.of(new KeyMessageSuggestionResponse("6개월 안에 전환", "일정 슬라이드", 3));
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(engineClient.suggestMessages("p1")).thenReturn(suggestions);
 

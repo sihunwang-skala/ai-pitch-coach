@@ -116,8 +116,8 @@ class EngineClientTest {
 
     @Test
     void 메시지는_순서대로_글_출처_근거를_보내고_근거가_없으면_빈_글() {
-        KeyMessage typed = KeyMessage.of(null, 0, "보안 인증 확보", KeyMessageSource.USER, null);
-        KeyMessage auto = KeyMessage.of(null, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표");
+        KeyMessage typed = KeyMessage.added(null, 0, "보안 인증 확보", KeyMessageSource.USER, null);
+        KeyMessage auto = KeyMessage.added(null, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표");
         server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
                 .andExpect(request -> assertThat(bodyOf(request)).isEqualTo(Map.of("messages", List.of(
                         Map.of("text", "보안 인증 확보", "source", "직접 입력", "why", ""),
