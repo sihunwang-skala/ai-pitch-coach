@@ -3,13 +3,9 @@
 // 판정 규칙과 기준값은 Cue와 같게 두고, 우리 10Hz 프레임 형식(detect.js)에 맞게 옮겼다.
 // 같은 판정을 서버에서도 하므로 analysis/script.py와 함께 고친다 (tools/test_script.py가 둘을 대조).
 
-export const BODY_GESTURES = { raise: "손 들기", spread: "양손 펼치기", extend: "팔 뻗기" };
-export const HAND_GESTURES = { open_palm: "손바닥 펼침", pointing_up: "검지 들기" };
-export const GESTURES = { ...BODY_GESTURES, ...HAND_GESTURES };
-export const FACE_COEFFICIENTS = [
-  ["mouthSmileLeft", "왼쪽 입꼬리"], ["mouthSmileRight", "오른쪽 입꼬리"], ["eyeBlinkLeft", "왼쪽 눈 감김"],
-  ["eyeBlinkRight", "오른쪽 눈 감김"], ["jawOpen", "입 벌어짐"], ["browInnerUp", "눈썹 올라감"],
-];
+// 손짓 종류·손 모양 판정과 이름표는 감지 Worker도 쓰므로 vision/gesture-core.js로 옮겼다(고도화 22번). 예전 import가 그대로 되게 다시 내보낸다.
+import { BODY_GESTURES, HAND_GESTURES, GESTURES } from "./vision/gesture-core.js";
+export { BODY_GESTURES, HAND_GESTURES, GESTURES, FACE_COEFFICIENTS, classifyPose, interpretHands } from "./vision/gesture-core.js";
 export const STATUS = {
   on_time: ["제때 함", "good"], early: ["일찍 함", "warn"], late: ["늦게 함", "warn"], held: ["앞 동작 유지", "info"],
   missing: ["안 함", "bad"], unknown: ["확인 불가", "info"], speech_missing: ["대사 못 찾음", "info"],
@@ -28,49 +24,6 @@ export function parseScript(text) {
       const key = m && aliases[m[1]];
       return { id: `G${String(i + 1).padStart(2, "0")}`, text: (m ? m[2] : line).replace(/\/+/g, " ").trim(), gesture: key || "none", invalid: !!m && !key };
     });
-}
-
-// ── 몸 제스처 (Pose 33점 → 손 들기/양손 펼치기/팔 뻗기) ──────────────
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-function angle(a, b, c) {
-  const u = { x: a.x - b.x, y: a.y - b.y }, v = { x: c.x - b.x, y: c.y - b.y };
-  return (Math.acos(Math.max(-1, Math.min(1, (u.x * v.x + u.y * v.y) / (Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y) || 1)))) * 180) / Math.PI;
-}
-export function classifyPose(landmarks, aspect = 1) {
-  if (!landmarks?.length) return { kind: null, observable: false, quality: 0 };
-  const p = landmarks.map((x) => ({ ...x, x: x.x * aspect }));
-  const visible = (i) => p[i] && (p[i].visibility ?? 0) >= 0.6 && p[i].x >= 0 && p[i].x <= aspect && p[i].y >= 0 && p[i].y <= 1;
-  if (!visible(11) || !visible(12)) return { kind: null, observable: false, quality: 0 };
-  const scale = dist(p[11], p[12]);
-  if (scale < 0.06) return { kind: null, observable: false, quality: 0 };
-  const arms = [[11, 13, 15], [12, 14, 16]].map(([s, e, w]) => ({ s: p[s], e: p[e], w: p[w], visible: [s, e, w].every(visible) }));
-  const mid = (p[11].x + p[12].x) / 2;
-  for (const a of arms) {
-    a.raised = a.visible && a.w.y < a.s.y - scale * 0.28;
-    a.out = a.visible && (a.w.x - mid) * (a.s.x - mid) > 0 && Math.abs(a.w.x - a.s.x) > scale * 0.48 && Math.abs(a.w.y - a.s.y) < scale * 0.85;
-    a.extended = a.out && angle(a.s, a.e, a.w) > 145 && dist(a.w, a.s) > scale * 0.9;
-  }
-  const observable = arms.every((a) => a.visible);
-  const spread = observable && arms.every((a) => a.out) && dist(arms[0].w, arms[1].w) > scale * 2.1;
-  const kind = spread ? "spread" : arms.some((a) => a.raised) ? "raise" : arms.some((a) => a.extended) ? "extend" : null;
-  return { kind, observable, quality: Math.min(...[11, 12, 13, 14, 15, 16].filter(visible).map((i) => p[i].visibility ?? 0)) };
-}
-
-// ── 손 모양 (Gesture Recognizer → 손바닥 펼침/검지 들기) ─────────────
-const inFrame = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
-export function interpretHands(hands, threshold = 0.65) {
-  const categories = { Open_Palm: "open_palm", Pointing_Up: "pointing_up" };
-  const detected = hands.map((h) => {
-    const xs = h.landmarks.map((p) => p.x), ys = h.landmarks.map((p) => p.y);
-    const usable = h.landmarks.length === 21 && h.landmarks.every(inFrame) && Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= 0.04;
-    return { ...h, usable, kind: usable && h.score >= threshold ? categories[h.category] || null : null };
-  });
-  return {
-    kinds: [...new Set(detected.map((h) => h.kind).filter(Boolean))],
-    // 한 손이 안 보이는 것은 '두 손 다 안 했다'는 근거가 아니다
-    observable: detected.length === 2 && detected.every((h) => h.usable && h.score >= threshold),
-    scores: Object.fromEntries(Object.keys(HAND_GESTURES).map((k) => [k, Math.max(0, ...detected.filter((h) => h.kind === k).map((h) => h.score))])),
-  };
 }
 
 // 프레임 → 동작 구간. 몸(g)과 손(hk)은 따로 센다. 0.5초 넘게 끊기면 다른 동작.
