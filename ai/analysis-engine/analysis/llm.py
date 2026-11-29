@@ -25,7 +25,8 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 기준값 한눈에
 - CTX_TOKENS 8192 (Ollama 기본 입력 한도, 구현기록 2) / Bedrock 200000
 - VOTES 3 (같은 입력에도 판정이 흔들림, 결정기록 4·구현기록 3)
-- MIN_OVERLAP 0.3 (메시지 전달 낱말 겹침, 구현기록 8 — 예시 하나로 정한 값이라 실제 리허설로 다시 맞춰야 함)
+- MIN_OVERLAP 0.0 (메시지 전달 낱말 겹침으로 거르지 않음. 예전 0.3이 바꿔 말한 메시지를 빠뜨림으로 만들어 없앰, 구현기록 104·114)
+- 메시지 속 숫자 확인: 메시지에 숫자가 있으면 인용 앞뒤에 같은 숫자가 있어야 전달 (구현기록 114)
 - 호출 시간 제한 180초 (구현기록 9)
 """
 import json
@@ -968,9 +969,42 @@ def _overlap(message, quote, sentences, t):
     return len(ms & stems(read_english(ctx))) / len(ms)
 
 
-# 메시지 전달로 인정하는 최소 낱말 겹침. 예시 하나로 정한 값(빠뜨린 M3 20%, 전달한 M2 38%·M1 83%, 구현기록 8).
-# 실제 리허설로 다시 맞춰야 한다: 자동 추출 메시지가 길면 말했어도 넘기 어렵다(최인서 M3 11%, 구현기록 33)
-MIN_OVERLAP = 0.3
+# 메시지 전달로 인정하는 최소 낱말 겹침. 예전 0.3(예시 하나로 정한 값, 구현기록 8)은 바꿔 말하거나 나눠 말한 메시지를
+# 빠뜨림으로 만들었다(11/27 녹화01 M2·M3, 시험 세트 배포 모델 34/50 → 0이면 41/50). 06에서 먼저 없앤 결정(구현기록 104)을
+# 팀 저장소에 옮김(구현기록 114). 겹침 값(overlap)은 계속 계산해 리포트에 참고로 남기고, 지어낸 인용은 계속 막는다
+MIN_OVERLAP = 0.0
+
+
+# 메시지 숫자 확인에서 빼는 단위: 하나씩 들어 말하는 것을 세는 단위 (_missing_numbers 설명)
+ENUM_UNITS = ("곳", "개")
+
+
+def _missing_numbers(message, quote, sentences, t):
+    """메시지에 든 '숫자 + 단위' 중 인용(+앞 1문장·뒤 1문장)에 없는 것의 원문 조각 목록. 메시지에 숫자가 없으면 [].
+
+    왜: 낱말 겹침을 끈 뒤 "일부만·주제만" 말한 것을 거를 장치가 AI 판단뿐이었다. 11/27 녹화01에서 M5 "정답률 90%에
+        못 미치는 항목은 확대하지 않는다"를 '90%' 없이 말했고(인용 "기대에 못 미치는 항목은 확대하지 않습니다"),
+        M6 "대기 시간을 7분에서 3분 안쪽으로"를 주제만 말했는데(인용 "대기 시간이 길다는 불만") AI는 둘 다 전달로 봄
+        (구현기록 105 끝·114). 제안 발표의 메시지는 숫자가 약속의 핵심이라, 숫자를 빼면 전달이 아니다
+    방법: crosscheck.numbers_in으로 메시지·문맥의 숫자를 읽어(한글 숫자 "여섯 달" = 6개월, "구십 퍼센트" = 90%,
+        "일 년" = 1년) 값과 단위가 같은 것이 문맥에 있는지 본다.
+        - 문맥 = 인용 + 인용 문장 앞 3문장·뒤 3문장. 처음엔 앞뒤 1문장이었는데 시험 세트(tools/message_testset.py)에서
+          나눠 말한 메시지(두 문장 사이에 다른 문장 2개)의 숫자를 놓쳐 맞게 전달한 것을 빠뜨림으로 만듦(2건, 구현기록 114)
+        - 값 1("한 곳", "1개")과 100%는 보지 않는다. "하나의 저장소로", "모든 통화를"처럼 숫자 없이 말하는 게 보통이라
+          (시험 세트 2건 잘못 빠뜨림). 약속의 핵심인 숫자(90%, 7분→3분, 370통)는 이런 말로 바꾸기 어렵다
+        - 곳·개(ENUM_UNITS)는 보지 않는다. "세 곳에서 같은 답"을 "전화든 누리집이든 메신저든"처럼 하나씩 들어 말하면
+          숫자가 없다(11/27 녹화01 M2 — 정답 전달인데 빠뜨림으로 나옴, 구현기록 114)
+        - "백 개 중 아흔다섯 개" = 95% 같은 비율 바꿔 말하기는 못 읽는다(시험 세트 1건 잘못 빠뜨림, 남은 한계)
+    """
+    from .crosscheck import numbers_in
+    want = [(v, u, f) for v, u, f in numbers_in(message)
+            if v != 1 and not (u == "%" and v == 100) and u not in ENUM_UNITS]
+    if not want:
+        return []
+    i = next((k for k, s in enumerate(sentences) if s["start"] == t), None)
+    ctx = " ".join([quote] + ([s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else []))
+    have = numbers_in(ctx)
+    return [frag for v, u, frag in want if not any(abs(v - hv) < 1e-6 and u == hu for hv, hu, _ in have)]
 
 
 def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=False):
@@ -982,8 +1016,10 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
 
     AI는 votes번(기본 3) 묻는다. 한 번의 판단마다 코드가 확인한다
     1. 인용이 전사문에 있나(locate, norm 뒤 6글자 이상) → 없으면 "인용이 전사문에 없음"
-    2. 메시지와 인용(+다음 문장)의 낱말 겹침이 MIN_OVERLAP(30%) 이상인가 → 아니면 "낱말이 거의 겹치지 않음"
-    둘 다 통과한 판단만 "전달함 1표". 과반이면 전달함. 표가 갈리면 unstable.
+    2. 메시지와 인용(+다음 문장)의 낱말 겹침이 MIN_OVERLAP 이상인가 → 아니면 "낱말이 거의 겹치지 않음"
+       (지금 0이라 거르지 않음, 겹침 값은 참고로 남김)
+    3. 메시지에 숫자가 있으면 인용 앞뒤에 같은 숫자가 있나 → 없으면 "메시지의 숫자 … 를 말하지 않음(일부만)"
+    모두 통과한 판단만 "전달함 1표". 과반이면 전달함. 표가 갈리면 unstable.
     다시 묻기: 메시지 절반 이상이 "인용이 전사문에 없음"이면 모델이 메시지 문장을 인용으로 베낀 것으로 보고
     주의 문구를 붙여 한 번만 더 묻는다(영상 2·3·7이 0/4로 나온 일, 구현기록 33).
     """
@@ -1012,6 +1048,10 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
             ov = _overlap(m["text"], x.get("quote", ""), sentences, t) if said and t is not None else None
             if ov is not None and ov < MIN_OVERLAP:
                 why = f"인용한 문장이 메시지와 낱말이 거의 겹치지 않음 ({ov:.0%}, 다른 내용일 수 있음)"
+            if said and t is not None and not why:
+                miss = _missing_numbers(m["text"], x.get("quote", ""), sentences, t)
+                if miss:  # 숫자가 약속의 핵심 — 빼고 말했으면 일부만 전달 (구현기록 114)
+                    why = f"메시지의 숫자({', '.join(miss)})를 말하지 않음 — 일부만 전달"
             ok = said and not why
             per_vote[v] = per_vote.get(v, False) or ok
             cand = {"llm_pass": said, "pass": ok, "quote": x.get("quote", "") if said else "", "t": t,
