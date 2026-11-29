@@ -296,6 +296,27 @@ export interface ReportEvidence {
   habits: ReportHabits | null; // 옛 리포트면 null
 }
 
+// ── 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래) ──
+export interface ReportSlideSpan {
+  n: number; // 장 번호 (발표 자료 쪽수)
+  title: string | null;
+  startSec: number | null; // 말하지 않고 넘긴 장이면 null
+  endSec: number | null;
+  durationSec: number | null; // 이 장에 쓴 시간 → 칸 너비
+  improveCount: number; // 고칠 점 수 → 1개 이상이면 장을 주황으로
+  spm: number | null; // 이 장의 평균 말 속도
+  skipped: boolean; // 대사를 하나도 말하지 않은 장 (추정일 때만)
+  speedBars: (number | null)[]; // barSec초마다 평균 말 속도. 말이 없던 칸은 null
+}
+
+export interface ReportSlideTimeline {
+  durationSec: number | null; // 영상 길이 → 아래 눈금
+  fastSpm: number; // 이보다 빠른 막대는 주황
+  barSec: number; // 막대 하나가 몇 초인지
+  estimated: boolean; // 장 구분을 대본으로 추정했는지
+  slides: ReportSlideSpan[]; // 장 번호 순
+}
+
 export interface ReportView {
   header: ReportHeader;
   score: ReportScore;
@@ -304,6 +325,7 @@ export interface ReportView {
   metricRange: ReportMetricRange;
   alerts: ReportAlert[];
   evidence: ReportEvidence;
+  slideTimeline: ReportSlideTimeline | null; // 장 구분 없이 분석했으면 null
 }
 
 // ─────────────────────────────────────────────────────────────

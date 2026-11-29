@@ -51,7 +51,7 @@ public class ReportAssembler {
         return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
                 score(attempt, report, attemptsOfProposal),
                 cards(report), items(report), metricRange(report), alerts(report),
-                ReportEvidenceReader.read(report));
+                ReportEvidenceReader.read(report), SlideTimelineReader.read(report));
     }
 
     /**

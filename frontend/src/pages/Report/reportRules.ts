@@ -7,6 +7,7 @@ import type {
   ReportItem,
   ReportScore,
   ReportScorePoint,
+  ReportView,
 } from '@/types/api';
 import { formatClock, formatDuration } from '@/utils/duration';
 
@@ -148,4 +149,72 @@ export function endingShares(
   const nida = Math.round((endings.nida / total) * 100);
   const yo = Math.round((endings.yo / total) * 100);
   return { nida, yo, other: Math.max(0, 100 - nida - yo) }; // 반올림 때문에 합이 101이 되지 않게
+}
+
+// ── 다음 연습 배너 ──
+
+// 구간 지적 code → 배너 칩에 쓸 짧은 말 (엔진 report_json 형식 2절 code 목록)
+const FOCUS_LABEL: Record<string, string> = {
+  FAST_SPEECH: '말 빠르기',
+  SLOW_SPEECH: '말 느림',
+  FILLER: '군말 줄이기',
+  MID_PAUSE: '중간 멈춤',
+  LONG_SILENCE: '긴 침묵',
+  GAZE_AWAY: '청중 보기',
+  FACE_TOUCH: '얼굴 만지기',
+  BODY_SWAY: '몸 흔들림',
+  QUIET_VOICE: '목소리 크기',
+  TRAILING_DROP: '말끝 흐림',
+};
+
+const MAX_FOCUS = 3; // 피그마 배너의 칩 수
+
+export interface NextFocus {
+  title: string; // 큰 글씨 한 줄
+  chips: string[]; // 예 ['7장 · 말 빠르기', '빠뜨린 메시지 · 보안 인증']
+}
+
+// 이 장(또는 장 없이 전체)에서 가장 많이 나온 고칠 점의 짧은 말. 모르는 code뿐이면 null
+function topFocusLabel(alerts: ReportAlert[]): string | null {
+  const counts = new Map<string, number>();
+  for (const alert of alerts) {
+    if (alert.type !== 'improve' || alert.code === null || !(alert.code in FOCUS_LABEL)) continue;
+    counts.set(alert.code, (counts.get(alert.code) ?? 0) + 1);
+  }
+  let top: string | null = null;
+  for (const [code, count] of counts) {
+    if (top === null || count > (counts.get(top) ?? 0)) top = code; // 같으면 먼저 나온 것 (Map은 넣은 순서를 지킴)
+  }
+  return top === null ? null : FOCUS_LABEL[top];
+}
+
+// 배너 "다음 연습 · 4회차 / 7장 · 11장 · 13장만 다시 신경 쓰면 돼요"
+// 1. 고칠 점이 많은 장 최대 3개 (장 번호 순으로 보여 줌). 칩 = "n장 · 그 장에서 가장 많은 고칠 점"
+// 2. 자리가 남으면 빠뜨린 메시지 하나 (어느 장인지는 엔진이 아직 안 줌)
+// 3. 장 구분이 없으면 전체에서 가장 많은 고칠 점 하나로
+export function pickNextFocus(report: ReportView): NextFocus {
+  const slides = (report.slideTimeline?.slides ?? [])
+    .filter((slide) => slide.improveCount > 0)
+    .sort((a, b) => b.improveCount - a.improveCount || a.n - b.n)
+    .slice(0, MAX_FOCUS)
+    .sort((a, b) => a.n - b.n);
+
+  const chips = slides.map((slide) => {
+    const label = topFocusLabel(report.alerts.filter((alert) => alert.slide === slide.n));
+    return `${slide.n}장 · ${label ?? `고칠 점 ${slide.improveCount}개`}`;
+  });
+  const missed = report.evidence.messages?.missed[0]?.text;
+  if (chips.length < MAX_FOCUS && missed) chips.push(`빠뜨린 메시지 · ${missed}`);
+
+  if (slides.length > 0) {
+    return {
+      title: `${slides.map((slide) => `${slide.n}장`).join(' · ')}만 다시 신경 쓰면 돼요`,
+      chips,
+    };
+  }
+  const overall = topFocusLabel(report.alerts);
+  if (overall !== null)
+    return { title: `${overall}부터 다시 신경 써 봐요`, chips: [overall, ...chips] };
+  if (chips.length > 0) return { title: '빠뜨린 메시지부터 챙겨 봐요', chips };
+  return { title: '이번처럼만 하면 돼요', chips: [] };
 }
