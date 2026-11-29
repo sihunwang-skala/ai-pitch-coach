@@ -1,0 +1,57 @@
+# 분석 엔진 자동 시험 — PR·develop push 때 LLM·실제 영상 없이 도는 엔진 시험을 돌린다.
+# 왜: 엔진 규칙(숫자 대조·메시지 판정·화면 전환 등)을 고칠 때 다른 시험이 깨졌는지 사람이 손으로 돌려야만 알았다.
+#     이미지 빌드(build-analysis.yaml)와 따로 둬서 빌드·배포 흐름은 건드리지 않는다.
+# 무엇을 돌리나: ai/analysis-engine/tools/run_tests.sh (건너뛰는 시험과 이유는 그 파일 위 설명)
+name: Test analysis engine
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "ai/analysis-engine/**"
+      - ".github/workflows/test-analysis.yaml"
+  push:
+    branches: [develop]
+    paths:
+      - "ai/analysis-engine/**"
+      - ".github/workflows/test-analysis.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-analysis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ai/analysis-engine
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ai/analysis-engine/requirements.txt
+
+      - name: Set up Node (web/js 시험)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # pillow: test_slide_video가 차트 비교에 씀(서버 requirements엔 없고 OCR 이미지에만 있음)
+      - name: Install
+        run: pip install -r requirements.txt pillow
+
+      - name: Run engine tests
+        env:
+          PYTHON: python
+        run: bash tools/run_tests.sh
