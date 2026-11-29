@@ -338,8 +338,32 @@ LOGIN = """<!doctype html><meta charset=utf-8><meta name=viewport content="width
 <button style="margin-top:10px;padding:8px 16px">들어가기</button></form>{msg}</body>"""
 
 
+# ── 백엔드↔엔진 공유 토큰 (고도화 25번, 11/29 종합 검토 7-2)
+# 왜: 배포에서 Ingress(hello.yaml)가 엔진 /api를 밖으로 그대로 열어 두어, 팀 공용 basic auth만 알면 모든 사용자의
+#     리포트·전사문을 읽고 지울 수 있었다. 엔진 인증이 없고 백엔드↔엔진 사이에도 확인이 없었다.
+# 방법: ENGINE_TOKEN이 있으면 /api/·/docs-files/ 요청은 X-Engine-Token 헤더가 같아야 한다(다르거나 없으면 401).
+#       백엔드는 같은 값을 engine.token(환경 변수 ENGINE_TOKEN)으로 받아 모든 엔진 호출에 붙인다(RestClientConfig).
+#       비어 있으면(로컬 8001·8002, 엔진 개발 화면) 예전과 똑같이 확인하지 않는다 → 켜는 시점은 배포 Secret으로 정한다.
+# 예외: k8s 확인(startup·readiness·liveness)이 토큰 없이 부르는 GET /api/rubric — 채점 기준표라 사용자 데이터가 없다.
+# 주의: 엔진 개발 화면(/web)은 브라우저라 헤더를 못 붙인다 → 토큰을 켠 배포에서는 화면이 API를 못 부른다(의도: 밖에서 못 쓰게).
+#       LAN_PASSWORD(같은 와이파이 공유)와 같이 켜지 않는다.
+ENGINE_TOKEN = os.environ.get("ENGINE_TOKEN") or None
+TOKEN_FREE = {("GET", "/api/rubric"), ("HEAD", "/api/rubric")}
+
+
+def _needs_token(request: Request) -> bool:
+    path = request.url.path
+    if not (path.startswith("/api/") or path.startswith("/docs-files/")):
+        return False
+    return (request.method, path) not in TOKEN_FREE
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
+    if ENGINE_TOKEN and _needs_token(request):
+        given = request.headers.get("x-engine-token", "")
+        if not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
+            return JSONResponse({"detail": "엔진 토큰 필요"}, 401)
     host = request.headers.get("host", "").split(":")[0]
     if LAN_HOSTS and host not in LAN_HOSTS:
         return JSONResponse({"detail": "허용되지 않은 주소"}, 403)
