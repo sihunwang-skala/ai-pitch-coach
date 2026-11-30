@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ReportEvidence, ReportHabits, ReportMessages, ReportNumbers } from '@/types/api';
 import { formatClock } from '@/utils/duration';
-import { endingShares, pickHabitRows } from '../reportRules';
+import { endingShares, numberKindChip, pickHabitRows } from '../reportRules';
 import styles from './EvidenceCards.module.css';
 
 interface EvidenceCardsProps {
@@ -168,37 +168,36 @@ function NumbersCard({
         </p>
       ) : (
         <ul className={styles.list}>
-          {numbers.mismatches.map((mismatch, index) => (
-            <li key={index} className={`${styles.box} ${styles.boxPlain}`}>
-              <span className={styles.boxHead}>
-                <strong className={styles.quoteSm}>“{mismatch.sentence ?? mismatch.said}”</strong>
-                {mismatch.kind !== null && (
-                  <span
-                    className={`${shared.chip} ${mismatch.kind === '틀림' ? shared.bad : shared.warn}`}
-                  >
-                    {mismatch.kind}
-                  </span>
-                )}
-              </span>
-              {/* 엉뚱한 문장과 짝지었을 수 있어서 문서 쪽 문장도 같이 보여 줌 (사용자가 직접 판단) */}
-              {mismatch.docSentence !== null && (
-                <span className={styles.docSentence}>“{mismatch.docSentence}”</span>
-              )}
-              <span className={styles.boxFoot}>
-                <span className={styles.boxText}>
-                  문서: {mismatch.source ?? '–'} · {mismatch.docFragment ?? '–'}
+          {numbers.mismatches.map((mismatch, index) => {
+            const chip = mismatch.kind === null ? null : numberKindChip(mismatch.kind);
+            return (
+              <li key={index} className={`${styles.box} ${styles.boxPlain}`}>
+                <span className={styles.boxHead}>
+                  <strong className={styles.quoteSm}>“{mismatch.sentence ?? mismatch.said}”</strong>
+                  {chip !== null && (
+                    <span className={`${shared.chip} ${shared[chip.tone]}`}>{chip.text}</span>
+                  )}
                 </span>
-                {mismatch.startSec !== null && (
-                  <SeekButton
-                    sec={mismatch.startSec}
-                    label="보기"
-                    canSeek={canSeek}
-                    onSeek={onSeek}
-                  />
+                {/* 엉뚱한 문장과 짝지었을 수 있어서 문서 쪽 문장도 같이 보여 줌 (사용자가 직접 판단) */}
+                {mismatch.docSentence !== null && (
+                  <span className={styles.docSentence}>“{mismatch.docSentence}”</span>
                 )}
-              </span>
-            </li>
-          ))}
+                <span className={styles.boxFoot}>
+                  <span className={styles.boxText}>
+                    문서: {mismatch.source ?? '–'} · {mismatch.docFragment ?? '–'}
+                  </span>
+                  {mismatch.startSec !== null && (
+                    <SeekButton
+                      sec={mismatch.startSec}
+                      label="보기"
+                      canSeek={canSeek}
+                      onSeek={onSeek}
+                    />
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Card>
