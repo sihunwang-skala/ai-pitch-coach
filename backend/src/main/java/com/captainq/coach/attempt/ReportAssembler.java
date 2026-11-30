@@ -51,7 +51,7 @@ public class ReportAssembler {
         return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
                 score(attempt, report, attemptsOfProposal),
                 cards(report), items(report), metricRange(report), alerts(report),
-                ReportEvidenceReader.read(report));
+                ReportEvidenceReader.read(report), SlideTimelineReader.read(report));
     }
 
     /**
@@ -301,12 +301,14 @@ public class ReportAssembler {
         List<Alert> alerts = new ArrayList<>();
         for (JsonNode finding : report.path("findings")) {
             JsonNode slide = finding.path("slide");
+            Double start = number(finding.path("start"));
+            Integer engineSlide = slide.isNumber() ? slide.asInt() : null;
             alerts.add(new Alert(
                     text(finding.path("code")),
                     text(finding.path("type")),
                     text(finding.path("item")),
-                    slide.isNumber() ? slide.asInt() : null,
-                    number(finding.path("start")),
+                    SlideTimelineReader.pageAt(report.path("slides"), engineSlide, start), // 영상에서 찾은 장은 쪽 번호로
+                    start,
                     number(finding.path("end")),
                     text(finding.path("text")),
                     text(finding.path("tip"))));

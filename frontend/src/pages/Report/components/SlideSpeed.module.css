@@ -1,0 +1,124 @@
+/* 장별 시간 · 말 빠르기 (피그마 v5 div.slide-speed + axis + slide-legend) */
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  overflow-x: auto; /* 장이 많은데 화면이 좁으면 가로로 밀어 봄 */
+}
+
+.slides {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-0-5);
+  min-width: max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 칸 자리: 너비는 flex-grow(쓴 시간)로, 너무 짧은 장도 번호는 보이게 최소 너비 */
+.slot {
+  flex-basis: 0;
+  min-width: var(--size-slide-min);
+}
+
+.slide {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.slide:disabled {
+  cursor: default;
+}
+
+.slide:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 막대 칸 */
+.speed {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-0-5);
+  height: var(--size-slide-speed);
+  padding: var(--space-1-5) var(--space-0-5) 0;
+}
+
+.bar {
+  flex: 1 1 0;
+  min-width: 1px;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: var(--color-chart-muted);
+}
+
+.fast {
+  background: var(--color-warning);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--size-slide-label);
+  background: var(--color-primary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+/* 고칠 점이 있는 장 */
+.warn {
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.warn .label {
+  background: var(--color-warning);
+}
+
+/* 말하지 않고 넘긴 장 */
+.skipped {
+  border: var(--border-width) dashed var(--color-border);
+  background: var(--color-surface);
+}
+
+.skipped .label {
+  background: var(--color-border);
+  color: var(--color-text-sub);
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.legendBar {
+  width: var(--space-1);
+  height: var(--space-3);
+  border-radius: var(--radius-xs);
+  background: var(--color-chart-muted);
+}
+
+.legendBar.fast {
+  background: var(--color-warning);
+}

@@ -1,12 +1,14 @@
 // pages/Report/components/VideoReview.tsx — 발표 영상 다시 보기 + 문제 구간 (피그마 v4 section.card.video-review)
 // 제목 옆에 발표 시간 칩: 제한 시간을 넘기면 빨강 (인서 님 #102 리뷰 1번)
+// 아래에 장별 시간 · 말 빠르기 (SlideSpeed)
 // 문제 구간(목록·영상 아래 표시)을 누르면 영상이 그 시각부터 재생됨
 import { useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import type { ReportAlert, ReportAlertType, ReportHeader } from '@/types/api';
+import type { ReportAlert, ReportAlertType, ReportHeader, ReportSlideTimeline } from '@/types/api';
 import { formatClock } from '@/utils/duration';
 import { pickTimeChip } from '../reportRules';
+import { SlideSpeed } from './SlideSpeed';
 import styles from '../ReportPage.module.css';
 
 type Tone = 'warn' | 'good' | 'neutral';
@@ -52,6 +54,7 @@ interface VideoReviewProps {
   onFailedChange: (failed: boolean) => void;
   header: ReportHeader; // 회차 번호 · 발표 시간 · 제한 시간
   problems: ReportAlert[];
+  slideTimeline: ReportSlideTimeline | null; // 장별 시간 · 말 빠르기. 장 구분 없이 분석했으면 null → 안 보임
   onSeek: (sec: number) => void;
 }
 
@@ -62,6 +65,7 @@ export function VideoReview({
   onFailedChange,
   header,
   problems,
+  slideTimeline,
   onSeek,
 }: VideoReviewProps) {
   const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
@@ -231,6 +235,10 @@ export function VideoReview({
           )}
         </div>
       </div>
+
+      {slideTimeline !== null && (
+        <SlideSpeed timeline={slideTimeline} canSeek={canSeek} onSeek={onSeek} />
+      )}
     </section>
   );
 }
