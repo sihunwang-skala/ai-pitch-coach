@@ -223,6 +223,7 @@ function Live({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           attemptId={analyzing.attemptId}
           videoSec={analyzing.videoSec}
+          source="RECORDING"
           onClose={(stillAnalyzing) => {
             // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
             if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, 'RECORDING');

@@ -1,0 +1,25 @@
+package com.captainq.coach.coach;
+
+import com.captainq.coach.attempt.AttemptService;
+import com.captainq.coach.coach.dto.CoachAnswerResponse;
+import com.captainq.coach.engine.EngineClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+/**
+ * AI 코치 대화창 — 리포트 하나를 근거로 질문 하나에 답 하나 (엔진 #125). 대화는 저장하지 않음.
+ * 엔진 호출(LLM, 보통 2~3초)이라 트랜잭션 밖 (컨벤션 6절): 회차 확인만 AttemptService의 짧은 읽기로
+ */
+@Service
+@RequiredArgsConstructor
+public class CoachService {
+
+    private final AttemptService attemptService;
+    private final EngineClient engineClient;
+
+    public CoachAnswerResponse ask(Long proposalId, Long attemptId, String question) {
+        // 리포트 화면과 같은 규칙: 분석 중이면 REPORT_NOT_READY, 실패면 ATTEMPT_ANALYSIS_FAILED
+        String engineReportId = attemptService.getReportEngineId(proposalId, attemptId);
+        return CoachAnswerResponse.from(engineClient.askCoach(engineReportId, question.strip()));
+    }
+}

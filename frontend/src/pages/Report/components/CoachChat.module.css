@@ -1,0 +1,270 @@
+/* AI 코치 대화창 (리포트 오른쪽 아래). 화면에 붙어 있어서 리포트를 스크롤해도 그 자리 */
+
+/* 닫혀 있을 때: 동그란 버튼 */
+.fab {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 15; /* 메뉴(10) 위, 토스트(20) 아래 */
+  padding: var(--space-3-5) 22px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+  font: inherit;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  cursor: pointer;
+}
+
+.fab:focus-visible,
+.close:focus-visible,
+.suggestion:focus-visible,
+.send:focus-visible,
+.seek:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 열렸을 때: 오른쪽 아래 창. 머리·대화·입력칸을 구분선 없이 간격(14)으로만 나눔 (피그마) */
+.panel {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  width: min(var(--size-coach-panel), calc(100vw - 2 * var(--space-4)));
+  height: min(560px, calc(100vh - 2 * var(--space-8)));
+  padding: var(--space-4-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-coach-panel);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-coach-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+/* 주고받은 글 (넘치면 이 안에서만 스크롤) */
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.empty {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 예시 질문 칩 (비어 있을 때·마지막 답 아래) */
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion {
+  padding: 7px var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font: inherit;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* 내 질문: 오른쪽 */
+.question {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--font-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 코치 답: 왼쪽 */
+.answer {
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 92%;
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+  font-size: var(--font-md);
+}
+
+.answerText {
+  line-height: var(--line-height);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 리포트로 답할 수 없는 질문 */
+.unanswerable {
+  color: var(--color-text-sub);
+}
+
+.waiting {
+  color: var(--color-text-muted);
+}
+
+.failed {
+  border: var(--border-width) solid var(--color-danger-border);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.refs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border-top: var(--border-width) solid var(--color-border);
+  list-style: none;
+}
+
+.ref {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  font-size: var(--font-base);
+}
+
+.seek {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.time,
+.otherSlide {
+  color: var(--color-text-muted);
+}
+
+.slide {
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-sm);
+  color: var(--color-primary);
+}
+
+.quote {
+  color: var(--color-text-sub);
+}
+
+/* AI가 지어냈을 수 있는 숫자·말 */
+.unverified {
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+  font-size: var(--font-sm);
+  color: var(--color-warning);
+}
+
+/* 둥근 한 줄 칸 안에 입력 + 보내기 글자 버튼 (피그마) */
+.inputBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-softer);
+}
+
+.inputBox:focus-within {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: 0;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-md);
+}
+
+.input:focus {
+  outline: none; /* 바깥 둥근 칸(.inputBox:focus-within)이 포커스를 보여 줌 */
+}
+
+.send {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 리포트 PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
+@media print {
+  .fab,
+  .panel {
+    display: none;
+  }
+}

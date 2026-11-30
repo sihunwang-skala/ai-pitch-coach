@@ -1,0 +1,99 @@
+// pages/Documents/components/KeywordsCard.tsx — '2. 핵심 키워드 정리' 카드 (피그마 section.card.keywords)
+// 위: 입력 칸과 추가 버튼 / 아래: 키워드 줄들 (칩 · 글 · ✕). 줄이 많으면 목록 안에서만 스크롤
+import { useState, type FormEvent } from 'react';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import type { KeyMessage } from '@/types/api';
+import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS, getSourceChip } from '../keywordList';
+import styles from './cards.module.css';
+
+interface KeywordsCardProps {
+  keywords: KeyMessage[];
+  isSaving: boolean; // 저장하는 중이면 추가·지우기를 잠깐 막음
+  errorMessage: string | null; // 저장에 실패했을 때 서버가 준 문장
+  onAdd: (text: string) => void;
+  onRemove: (id: number) => void;
+}
+
+export function KeywordsCard({
+  keywords,
+  isSaving,
+  errorMessage,
+  onAdd,
+  onRemove,
+}: KeywordsCardProps) {
+  const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
+  const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
+
+  // Enter를 누르거나 추가 버튼을 눌렀을 때
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); // 화면이 새로고침되지 않게
+    const trimmed = text.trim();
+    if (trimmed === '' || isFull) return;
+    onAdd(trimmed);
+    setText('');
+  }
+
+  return (
+    <section className={`${styles.card} ${styles.loose}`}>
+      <header className={styles.head}>
+        <h2 className={styles.title}>2. 핵심 키워드 정리</h2>
+        <span className={styles.countChip}>{keywords.length}개</span>
+      </header>
+
+      <form className={styles.keywordForm} onSubmit={handleSubmit}>
+        <input
+          className={styles.keywordInput}
+          type="text"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="핵심 키워드를 짧은 문장으로 입력하고 Enter를 누르세요 (예: 전담 PM 배정으로 일정 관리)"
+          aria-label="핵심 키워드"
+          maxLength={MAX_KEYWORD_LENGTH}
+        />
+        <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
+          추가
+        </button>
+      </form>
+
+      {errorMessage !== null && (
+        <p className={shared.error} role="alert">
+          {errorMessage}
+        </p>
+      )}
+
+      <ul className={styles.keywords}>
+        {keywords.map((keyword) => {
+          const chip = getSourceChip(keyword.source);
+          return (
+            <li key={keyword.id} className={styles.keyword}>
+              <span className={`${styles.sourceChip} ${styles[chip.tone]}`}>{chip.text}</span>
+              <span className={styles.keywordText}>{keyword.text}</span>
+              <button
+                type="button"
+                className={styles.removeButton}
+                aria-label={`${keyword.text} 지우기`}
+                disabled={isSaving}
+                onClick={() => onRemove(keyword.id)}
+              >
+                <CloseIcon />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 3.5l7 7M10.5 3.5l-7 7"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

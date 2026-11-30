@@ -60,6 +60,33 @@ def numbers():
     print("   리뷰 반영: '몇 백 명'·'수 십 번' 건너뜀, '점수90점' = 90, '120명 여러분'·'6개월 여정'은 어림 아님")
 
 
+def mixed():
+    """④ 섞인 표기·띄어 쓴 큰 수 읽기 (구현기록 129, T4 ①). 예전 값은 설계 문서 T4 ① 표: 100·100·7000·6000·3000·없음·없음"""
+    want = {"3백 통": (300, "건"), "천 2백 통": (1200, "건"), "3천5백 명": (3500, "명"), "2만 7천 명": (27000, "명"),
+            "만 육천 명": (16000, "명"), "만 삼천 명": (13000, "명"), "일 점 오 배": (1.5, "배"), "20인": (20, "명"),
+            # 예전부터 맞던 것은 그대로
+            "만육천 명": (16000, "명"), "천이백 통": (1200, "건"), "3천 명": (3000, "명"), "삼백 통": (300, "건"),
+            "1,200건": (1200, "건"), "삼 점 오 배": (3.5, "배"), "1,200만 원": (12000000, "원"), "천만 원": (10000000, "원"),
+            "천 이백 삼십 명": (1230, "명"), "상담원 20인 이상": (20, "명")}
+    for text, (v, u) in want.items():
+        got = crosscheck.numbers_in(text)
+        assert len(got) == 1 and got[0][0] == v and got[0][1] == u, (text, got)
+    print(f"④ 통과: 섞인 표기 {len(want)}개 모두 맞는 값 (3백 통 = 300, 2만 7천 명 = 27000, 일 점 오 배 = 1.5배, 20인 = 20명 …)")
+    # 잘못 이어 읽지 않기: 조사 '만'을 1만으로, '인'이 든 낱말을 사람 수로, 자릿수 순서가 틀린 것을 숫자로
+    assert [x[0] for x in crosscheck.numbers_in("이것만 3천 명")] == [3000.0]
+    assert crosscheck.numbers_in("오인식 확인") == [] and crosscheck.numbers_in("백인") == []
+    assert crosscheck.numbers_in("이 분야") == [] and crosscheck.numbers_in("수백 명") == []
+    assert crosscheck.numbers_at("3백여 명")[0][3] is True
+    print("   조사 '만'·'오인식'·'백인'·'이 분야'·'수백'은 숫자로 안 읽음, '3백여 명'은 어림")
+    # 대조까지: 섞인 표기로 받아 적힌 데모 숫자도 틀림으로 잡고(설계 E1), 같은 값은 맞음으로
+    assert flagged("반복 문의 절반을 AI가 맡으면 하루 3백 통의 전화 상담이 감소합니다.") == ["3백 통"]
+    assert not flagged("한빛시 민원 콜센터에는 하루 평균 천 2백 통의 전화가 들어옵니다.")
+    print("   대조: '3백 통'(제안서 370통) 틀림, '천 2백 통'(1,200건) 맞음")
+    assert [crosscheck.sino_read(x) for x in (300, 400, 370, 1200, 16000, 10000)] == [
+        "삼백", "사백", "삼백칠십", "천이백", "만육천", "만"]
+    print("   sino_read: 300 삼백, 1200 천이백, 16000 만육천")
+
+
 def judge(answer, transcript):
     def fake(system, user, schema, temperature=0.2, out_tokens=2048, warn=None, seed=None):
         return {"checks": [answer]}
@@ -96,5 +123,6 @@ def messages():
 
 if __name__ == "__main__":
     numbers()
+    mixed()
     messages()
     print("모두 통과")

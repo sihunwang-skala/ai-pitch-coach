@@ -9,6 +9,7 @@ interface PageHeroProps {
   eyebrow?: ReactNode; // 제목 위 작은 줄 (제안 이름 칩 등)
   beforeTitle?: ReactNode; // 제목 바로 왼쪽 (뒤로가기 버튼 등)
   actions?: ReactNode; // 제목 오른쪽 (검색·버튼 등)
+  actionsAtBottom?: boolean; // actions를 제목 줄의 아래쪽에 맞춤 (기본은 위쪽)
   below?: ReactNode; // 제목 아래 (단계 줄 등)
   children: ReactNode; // 본문 (카드들)
 }
@@ -19,6 +20,7 @@ export function PageHero({
   eyebrow,
   beforeTitle,
   actions,
+  actionsAtBottom = false,
   below,
   children,
 }: PageHeroProps) {
@@ -37,7 +39,11 @@ export function PageHero({
             </div>
             {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
           </div>
-          {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+          {actions !== undefined && (
+            <div className={`${styles.actions} ${actionsAtBottom ? styles.bottom : ''}`}>
+              {actions}
+            </div>
+          )}
         </div>
         {below}
       </div>

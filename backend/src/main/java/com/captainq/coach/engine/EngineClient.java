@@ -2,6 +2,7 @@ package com.captainq.coach.engine;
 
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
+import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
@@ -41,7 +42,7 @@ public class EngineClient {
 
     // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
     private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
-    private final RestClient engineSlowRestClient;  // AI를 부르는 호출 (응답 2분): 메시지 자동 추출
+    private final RestClient engineSlowRestClient;  // AI를 부르는 호출 (응답 2분): 메시지 자동 추출, AI 코치
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
     public List<EngineReportRow> fetchReports() {
@@ -62,12 +63,16 @@ public class EngineClient {
      * 영상은 파일 대신 저장소 받기 주소(video_url)로 넘기고, 엔진이 자기 차례에 그 주소에서 받는다.
      * 돌려받은 id가 곧 리포트 id (GET /api/reports/{id}).
      */
-    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId) {
+    // idempotencyKey: 같은 접수를 다시 보내면 엔진이 기존 작업 id를 돌려줌 (Attempt.nextAnalysisRequestKey, #133).
+    // 이 칸을 모르는 엔진은 무시함 (그때는 다시 보내면 작업이 하나 더 생김)
+    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId,
+                                  String idempotencyKey) {
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
         form.add("video_url", textPart(videoUrl));
         form.add("timeline", textPart(timelineJson));   // 엔진은 파일이 아니라 글자 칸으로 받음
         form.add("title", textPart(title));
         form.add("attempt_id", textPart(String.valueOf(attemptId))); // 리포트의 attemptId로 그대로 돌아옴
+        form.add("idempotency_key", textPart(idempotencyKey));
         try {
             Map<?, ?> accepted = engineRestClient.post()
                     .uri("/api/analyze")
@@ -419,6 +424,37 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 리포트 원본 호출 실패: engineReportId={}", engineReportId, e); // 리포트 내용은 찍지 않음 (7절)
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * AI 코치에게 묻기 (POST /api/reports/{id}/ask, 엔진 #125). 보통 2~3초인데 LLM 동시 요청 제한에 걸리면 기다려서 느린 클라이언트로.
+     * 엔진 오류 → 사용자 문구: 413(리포트+질문이 모델 한도 초과) → COACH_INPUT_TOO_LONG / 404 → ENGINE_REPORT_NOT_FOUND
+     * 그 밖(403 토큰 꺼짐·503 LLM 실패·시간 초과·연결 실패)은 사용자가 할 수 있는 게 "잠시 뒤 다시"뿐이라 COACH_UNAVAILABLE 하나로
+     * 질문·답·인용은 로그에 찍지 않음 (전사문이 섞임, 보안 가이드 7절)
+     */
+    public EngineCoachAnswer askCoach(String engineReportId, String question) {
+        try {
+            EngineCoachAnswer answer = engineSlowRestClient.post()
+                    .uri("/api/reports/{id}/ask", engineReportId)
+                    .body(Map.of("question", question))
+                    .retrieve()
+                    .body(EngineCoachAnswer.class);
+            if (answer == null) {
+                throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+            }
+            return answer;
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) {
+                throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
+            }
+            log.warn("AI 코치 호출 실패: engineReportId={} status={}", engineReportId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         }
     }
 }

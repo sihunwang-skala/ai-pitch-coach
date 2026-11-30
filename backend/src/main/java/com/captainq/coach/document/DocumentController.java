@@ -22,12 +22,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DocumentController {
 
-    private final DocumentService documentService;
+    private final DocumentUploader documentUploader; // 쪽 수 세기(트랜잭션 밖) → DocumentService(트랜잭션)
 
     @Operation(summary = "개요 - 올린 문서 목록")
     @GetMapping
     public List<DocumentResponse> getDocuments(@PathVariable Long proposalId) {
-        return documentService.getDocuments(proposalId);
+        return documentUploader.getDocuments(proposalId);
     }
 
     // 프론트가 FormData로 type·file 두 칸을 보냄 (frontend/src/api/document.ts)
@@ -37,6 +37,6 @@ public class DocumentController {
     public DocumentResponse uploadDocument(@PathVariable Long proposalId,
                                            @RequestParam DocumentType type,
                                            @RequestPart("file") MultipartFile file) {
-        return documentService.uploadDocument(proposalId, type, file);
+        return documentUploader.uploadDocument(proposalId, type, file);
     }
 }

@@ -30,7 +30,7 @@ from analysis import audio as A
 from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
-from analysis import coach_chat, llm, qa, strategy
+from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -295,11 +295,95 @@ def _failed(sid, title, created, timeline, e):
             "project_id": timeline.get("project_id")}
 
 
+def _new_sid():
+    return datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+
+
+# ── 같은 접수를 두 번 받지 않기: 멱등 키 (#133 지원 리뷰 → 승민 요청 11/30, 구현기록 174) ─────────────────
+# 왜: 엔진이 접수했는데 응답만 사라지면 백엔드가 같은 요청을 다시 보낸다. 예전엔 그때마다 새 작업이 생겨 같은 회차를
+#     두 번 분석했다(GPU·시간 두 배, 리포트 두 개).
+# 방법: POST /api/analyze의 폼 칸 idempotency_key(백엔드는 attempt-{회차}-video-{영상}-{번호}(11/30 20:01 승민), 영상 주소
+#     만료로 새로 접수하면 번호가 바뀌어 다른 키). 엔진은 모양을 보지 않고 글자 그대로 비교만 한다. 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 돌려준다(상태가 실패여도 —
+#     다시 분석할지는 백엔드가 새 키로 정함). 키가 없으면 예전처럼 매번 새 작업.
+# 저장: 세션 폴더를 만들자마자 IDEM_FILE에 키를 쓴다(meta.json은 영상 복사 뒤에 써서, 그 사이에 엔진이 죽으면 키를 잃음).
+#     엔진을 다시 켜면 처음 쓸 때 세션 폴더들을 한 번 읽어 키 → id 표를 다시 만든다. 세션을 지우면(DELETE) 폴더가 없으니
+#     그 키는 새 작업으로 받는다.
+# 동시에 같은 키 두 개: idem_lock 안에서 표를 보고 id를 먼저 정해 표에 넣은 뒤 lock을 푼다 → 둘째 요청은 같은 id를 받는다.
+#     영상 복사(최대 수백 MB)는 lock 밖이라 다른 키의 접수를 막지 않는다. 접수가 실패하면 표에서 뺀다.
+#     복사가 끝나기 전 둘째 요청이 받은 id는 잠깐(복사하는 동안) GET /api/jobs에서 404일 수 있다. 첫 요청이 그 뒤 실패하면
+#     둘째가 받은 id는 끝내 404 — 첫 요청이 실패 응답을 받은 백엔드가 같은 키로 다시 보내면 새로 접수된다(드묾, 리뷰 3).
+IDEM_FILE = "idempotency_key.txt"
+IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-5-1" 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
+idem_lock = threading.Lock()
+idem_ids: dict | None = None  # 키 → 세션 id. None = 아직 안 읽음(엔진 켠 뒤 처음 쓸 때 DATA에서 다시 만듦)
+idem_pending: set = set()  # id는 정했지만 접수(폴더 만들기·영상 복사)가 아직 안 끝난 세션. 이 사이 같은 키도 같은 id로
+
+
+def _idem_index():
+    """키 → 세션 id 표. idem_lock 안에서 부른다. 같은 키가 폴더 둘에 있으면(있으면 안 되지만) 접수를 끝낸 회차 중 먼저 만든 것."""
+    global idem_ids
+    if idem_ids is None:
+        idem_ids = {}
+        for d in sorted(DATA.iterdir()):
+            try:
+                if not (d / IDEM_FILE).is_file():
+                    continue
+                with (d / IDEM_FILE).open(encoding="utf-8", newline="") as f:
+                    k = f.read()
+            except (OSError, UnicodeDecodeError):
+                continue  # 키 파일 하나가 깨져도 나머지 회차는 읽는다
+            # 같은 키가 둘이면 접수를 끝낸(meta.json 있는) 회차를 고른다 — 접수 중 엔진이 죽어 남은 반쪽 폴더보다 (리뷰 1)
+            old = idem_ids.get(k)
+            if k and (old is None or (not (DATA / old / "meta.json").exists() and (d / "meta.json").exists())):
+                idem_ids[k] = d.name
+    return idem_ids
+
+
+def _idem_claim(key):
+    """(세션 id, 새로 정했나). 같은 키의 회차가 남아 있으면 그 id와 False, 없으면 새 id를 표에 넣고 True."""
+    with idem_lock:
+        ids = _idem_index()
+        sid = ids.get(key)
+        if sid and (sid in idem_pending or (DATA / sid).is_dir()):
+            return sid, False
+        sid = ids[key] = _new_sid()
+        idem_pending.add(sid)
+        return sid, True
+
+
+def _idem_done(key, sid, ok):
+    """접수가 끝나면 진행 중 표시를 풀고, 실패했으면 키도 표에서 뺀다 — 같은 키로 다시 보내면 새로 접수되게."""
+    with idem_lock:
+        idem_pending.discard(sid)
+        if not ok and idem_ids is not None and idem_ids.get(key) == sid:
+            del idem_ids[key]
+
+
 def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None,
-           research: UploadFile | None = None):
-    sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+           research: UploadFile | None = None, sid: str | None = None, idem_key: str | None = None):
+    sid = sid or _new_sid()
     d = DATA / sid
     d.mkdir()
+    if not idem_key:
+        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
+    # 키 있는 접수: 영상 복사보다 먼저 키를 남기고(위 설명 "저장"), 접수가 중간에 실패하면 폴더째 지운다.
+    # 안 지우면 키 파일이 든 반쪽 폴더가 남아, 같은 키로 다시 접수한 정상 회차보다 먼저 만든 것이라 엔진을 다시 켰을 때
+    # 그 실패 폴더 id를 돌려준다 (#PR 독립 리뷰 1, 구현기록 174)
+    try:
+        _write_text(d / IDEM_FILE, idem_key)
+        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
+    except Exception:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+
+
+def _write_text(p, text):
+    """키 파일 쓰기·읽기는 utf-8·줄바꿈 그대로(newline="") — 다시 켰을 때 글자가 바뀌면 같은 키를 못 알아봄"""
+    with p.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
         media = d / f"media{_check_media_url(url)}"
     elif upload is not None:
@@ -598,7 +682,32 @@ async def analyze_upload(request: Request):
     research = form.get("research")
     research = research if hasattr(research, "file") else None
     from starlette.concurrency import run_in_threadpool
-    return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url, research)}
+    # 멱등 키 (위 _idem_claim 설명, 구현기록 174). 입력 검사(영상·주소)를 다 통과한 뒤에 본다
+    raw_key = form.get("idempotency_key")
+    if raw_key is not None and not isinstance(raw_key, str):  # 파일로 온 칸: str()은 객체 주소라 매번 다른 키가 됨 → 막음
+        raise HTTPException(400, "idempotency_key는 글자 칸이어야 함")
+    key = (raw_key or "").strip() or None
+    if not key:
+        return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url, research)}
+    if len(key) > IDEM_MAX:
+        raise HTTPException(400, f"idempotency_key가 {IDEM_MAX}자를 넘음")
+    if any(ord(c) < 32 or ord(c) == 127 for c in key):  # 줄바꿈 등 제어 문자: 파일에 남겼다 읽을 때 바뀔 수 있어 막음 (리뷰 4)
+        raise HTTPException(400, "idempotency_key에 제어 문자가 있음")
+    # 첫 호출은 세션 폴더를 다 읽으므로 이벤트 루프 밖에서 (리뷰 5)
+    sid, new = await run_in_threadpool(_idem_claim, key)
+    if not new:
+        logging.info("같은 멱등 키로 다시 접수: %s → %s (새 작업 안 만듦)", key, sid)
+        return {"id": sid}
+    # 접수 실패(예외)일 때만 키를 놓는다. 요청이 취소돼도(클라이언트 끊김·종료) run_in_threadpool은 스레드를 끝까지 돌려
+    # 작업이 이미 줄에 들어갔을 수 있으니 키를 붙잡아 둔다 — 놓으면 백엔드 재시도가 같은 회차를 또 접수함 (리뷰 2)
+    try:
+        await run_in_threadpool(_queue, None, file, timeline, title, url, research, sid, key)
+    except Exception:
+        _idem_done(key, sid, ok=False)
+        raise
+    finally:
+        _idem_done(key, sid, ok=True)  # 진행 중 표시만 푼다(이미 뺀 키는 그대로)
+    return {"id": sid}
 
 
 EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"
@@ -930,7 +1039,18 @@ def verify(rubric: str = ""):
 
 # ── 발표 건 API ──────────────────────────────────────────────
 PROJECT_FIELDS = ("title", "bid_type", "domain", "time_limit_min", "rfp_text", "company_text", "competitor_text",
-                  "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text")
+                  "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text",
+                  # 규정 점검 입력칸 (구현기록 140, 결정기록 35 — 엔진 API·저장만, 입력 화면은 프론트 몫)
+                  # presenter_name·presenter_role·pm_name: RC1 PM 발표(엔진은 얼굴·목소리로 PM인지 모름 → 입력끼리 대조)
+                  # company_names: RC3 회사 식별(회사명·약칭·제품명·대표자명), competitor_names: RC4 경쟁사 실명
+                  # qa_time_limit_min: RC2 질의응답 시간(분). 발표 제한(time_limit_min)과 나눠 넣음
+                  "presenter_name", "presenter_role", "pm_name", "company_names", "competitor_names", "qa_time_limit_min",
+                  # score_items: 사람이 넣는 배점표(글, "평가 항목 | 서류 배점 | 발표 배점" 한 줄씩) — RFP 표를 코드가 확실히 못 읽을 때(trust false) 대신 씀
+                  # (strategy.manual_score_table, 구현기록 132). 실제 RFP 3개 중 3개가 표를 못 읽어 필요
+                  "score_items")
+PERSON_FIELDS = ("presenter_name", "presenter_role", "pm_name")
+NAME_LIST_FIELDS = ("company_names", "competitor_names")
+NAME_MAX, NAME_LIST_MAX = 60, 30  # 이름 한 개 글자 수·목록 개수 상한 (저장 파일이 커지지 않게, 설계값)
 
 
 @app.get("/api/projects", tags=["발표 건"], summary="발표 건 목록")
@@ -961,8 +1081,15 @@ def _apply_project(pr, body):
         if k == "messages":
             v = [{"id": f"M{i + 1}", "text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
                   "why": m.get("why", "")} for i, m in enumerate(v or []) if str(m.get("text", "")).strip()][:10]
-        elif k == "time_limit_min":
+        elif k in ("time_limit_min", "qa_time_limit_min"):
             v = float(v) if v not in (None, "") else None
+            if v is not None and v <= 0:
+                v = None  # 0·음수 분은 "제한 없음"으로 (RC2가 0으로 나누지 않게)
+        elif k in PERSON_FIELDS:
+            v = str(v or "").strip()[:NAME_MAX]
+        elif k in NAME_LIST_FIELDS:
+            # 목록(["큐랩", "QLab"])이든 쉼표·줄바꿈 글("큐랩, QLab")이든 받아 목록으로 저장 — 나누는 규칙은 rules.names_list와 같음
+            v = [x[:NAME_MAX] for x in rules.names_list(v)][:NAME_LIST_MAX]
         elif k == "bid_type":
             v = v if v in qa.load_personas()["bid_types"] else "모름"
         elif k == "domain":
@@ -1041,16 +1168,58 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
-def auto_messages(pid: str):
-    """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없으면 버린다."""
+def auto_messages(pid: str, save: bool = False, runs: int = 1):
+    """슬라이드·스크립트·제안서에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
+
+    제안서·RFP(11/30, 자료 올리기 화면 요청): 제안서(proposal_text)는 슬라이드처럼 근거로 쓰고(그 메시지는 slide null, doc "제안서"),
+      RFP(rfp_text)는 평가 항목 참고로만 넣는다(RFP 문장 인용 후보는 버려짐). 발표 자료·스크립트가 없어도 제안서가 있으면 뽑는다.
+      RFP만 있으면 400 — 우리 주장(제안서·발표 자료)이 없어 메시지가 될 근거가 없다
+
+    출력: {messages, dropped, model, warn, saved, quality}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
+      예: "발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …", "대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …"
+      quality = 후보마다 품질 경고(msgquality, 점수 밖 "확인해 보세요", 구현기록 156)
+    ?save: 기본 false = 후보만 돌려주고 발표 건 메시지는 그대로 둔다. 저장은 사용자가 고른 것만 PUT /api/projects/{pid}로
+      (백엔드 key-messages, 엔진 개발 화면은 '저장' 버튼). 예전엔 누를 때마다 저장된 메시지(사용자가 고친 것 포함)를 후보로 덮어썼고,
+      백엔드가 2분에 끊어도 엔진은 끝까지 돌아 저장했다(#107 리뷰). ?save=true면 예전처럼 저장. saved 칸에 저장했는지
+    ?runs=N(1~5, 기본 1): N번 시드를 바꿔 뽑아 2번 이상 나온 메시지만(messages.extract_multi, 구현기록 158). 메시지마다 count·confidence.
+      LLM 호출이 N배라 오래 걸린다 — 백엔드 2분 제한을 넘을 수 있어 화면에서 고를 때만
+    503: 엔진이 리허설 분석(또는 다른 LLM·받아 적기 작업) 중이면 기다리지 않고 바로 돌려준다(구현기록 159). 예전엔 분석 lock을
+         기다려 몇 분 걸렸고 백엔드 2분 제한에 끊겼다. Retry-After 30초. 발표 건 메시지는 바뀌지 않는다
+    413: 나눠도 모델 입력 한도에 못 넣음(llm.InputTooLong). 예전엔 잡지 않아 500이었다 — Ollama 8,192토큰에서 15~20분 발표 (구현기록 127)
+         같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다
+    """
     pr = get_project(pid)
     slides = M.parse_slides_text(pr.get("slides_text", ""))
-    if not slides and not pr.get("script_text"):
-        raise HTTPException(400, "발표 자료나 스크립트를 먼저 넣으세요")
-    with lock:  # 분석 작업과 LLM을 겹쳐 쓰지 않게
-        r = M.extract(slides, pr.get("script_text", ""))
-    pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
-    save_project(pr)
+    proposal, rfp = (pr.get("proposal_text") or "").strip(), (pr.get("rfp_text") or "").strip()
+    if not slides and not (pr.get("script_text") or "").strip() and not proposal:
+        if rfp:
+            raise HTTPException(400, "RFP만으로는 우리 메시지를 뽑을 수 없습니다. 제안서나 발표 자료를 올려 주세요")
+        raise HTTPException(400, "발표 자료·스크립트·제안서 중 하나를 먼저 넣으세요")
+    if not 1 <= runs <= M.MULTI_RUNS:
+        raise HTTPException(400, f"runs는 1~{M.MULTI_RUNS}")
+    warn = []
+    # 분석 중이면 즉시 503: 접수 뒤 영상 받기·받아 적기 단계(QUEUED가 아닌 running)이거나 lock을 누가 쥐고 있으면.
+    # lock은 기다리지 않고 잡아 본다(blocking=False) — 잡았으면 끝날 때 반드시 놓는다
+    busy = any(j.get("status") == "running" and j.get("stage") not in (None, "QUEUED") for j in jobs.values())
+    if busy or not lock.acquire(blocking=False):
+        raise HTTPException(503, "엔진이 리허설 분석 중이라 지금은 메시지를 뽑지 못합니다. 분석이 끝난 뒤 다시 눌러 주세요",
+                            headers={"Retry-After": "30"})
+    try:
+        if runs > 1:
+            r = M.extract_multi(slides, pr.get("script_text", ""), runs=runs, warn=warn, proposal=proposal, rfp=rfp)
+        else:
+            r = M.extract(slides, pr.get("script_text", ""), warn=warn, proposal=proposal, rfp=rfp)
+    except llm.InputTooLong as e:
+        # 413 Content Too Large: 요청(발표 자료)이 커서 처리 못 함. 문장은 사용자에게 그대로 보여도 되는 말
+        raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드·대본·제안서를 줄여 다시 올려 주세요 ({e})"[:300])
+    finally:
+        lock.release()
+    from analysis import msgquality  # 후보 품질 경고(점수 밖, 구현기록 156)
+    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""))
+    r["saved"] = save
+    if save:
+        pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+        save_project(pr)
     return r
 
 

@@ -24,6 +24,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
@@ -207,5 +208,57 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    // ── AI 코치 (#125) ──
+
+    @Test
+    void AI_코치_답을_화면_이름으로_바꿔_돌려줌() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().string("{\"question\":\"어디부터 고칠까요?\"}"))
+                .andRespond(withSuccess("""
+                        {"answerable": true, "answer": "7장부터 천천히 말해 보세요.",
+                         "refs": [{"quote": "구축 기간은 6개월입니다", "t": 418.2, "slide": 7, "slide_in_answer": true}],
+                         "dropped_refs": 0, "unverified_numbers": ["30%"], "unverified_quotes": [], "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var answer = engineClient.askCoach("r1", "어디부터 고칠까요?");
+
+        assertThat(answer.answerable()).isTrue();
+        assertThat(answer.refs()).extracting("quote", "t", "slide", "slideInAnswer")
+                .containsExactly(tuple("구축 기간은 6개월입니다", 418.2, 7, true));
+        assertThat(answer.unverifiedNumbers()).containsExactly("30%");
+    }
+
+    @Test
+    void AI_코치_엔진_413이면_질문을_줄이라는_COACH_INPUT_TOO_LONG() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask"))
+                .andRespond(withStatus(HttpStatus.CONTENT_TOO_LARGE));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_INPUT_TOO_LONG);
+    }
+
+    @Test
+    void AI_코치_엔진_토큰이_꺼져_403이거나_LLM_실패_503이면_COACH_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    @Test
+    void AI_코치_엔진에_리포트가_없으면_ENGINE_REPORT_NOT_FOUND() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
     }
 }
