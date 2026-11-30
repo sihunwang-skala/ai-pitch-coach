@@ -398,14 +398,19 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 예전엔 stt·llm(코칭)만 있어서 리포트가 늦을 때 어느 단계 때문인지 몰랐다
     timer.start("audio")
     levels = A.voiced_mask(wav)
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels)
+    prosody = {"pitch_range_st": None}
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody)
     timer.stop("audio")
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
     timer.start("motion")
-    mm, mser, mev, warnings = motion.analyze_motion(timeline.get("frames", []), rubric, dur)
+    raw_frames = timeline.get("frames") or []
+    frames = [f for f in raw_frames if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
+              and (f.get("people") is None or isinstance(f["people"], (int, float)))]
+    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur)
+    if len(raw_frames) != len(frames):
+        warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
     timer.stop("motion")
-    frames = timeline.get("frames", [])
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
     timer.start("script")
@@ -581,6 +586,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     timer.stop("habits")
     # 청중에게 어떻게 보일 수 있나(30초 구간, 점수에는 안 씀, 구현기록 78)
     report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
+    # 톤앤매너 고도화: 기본 채점이 끝난 뒤 비교 지표만 더한다.
+    from . import scenes
+    try:
+        report.update(scenes.build(report, rubric, frames, wav, levels, (prev or {}).get("report"), project, prosody))
+    except Exception as exc:
+        # 선택 지표의 실패는 격리하고 이미 완성된 기본 리포트를 보존한다.
+        report["warnings"].append(f"톤앤매너 비교 지표를 계산하지 못했습니다 ({type(exc).__name__}).")
     report["timing"] = timer.result()
     return report
 

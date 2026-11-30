@@ -406,6 +406,15 @@ def frame_db(audio, hop=0.01, win=0.025):
     return 20 * np.log10(np.maximum(rms, 1e-6))
 
 
+def speech_window(words, duration):
+    """첫말 직전과 마지막 말 직후의 여유를 포함하되 매체 길이 안에서 평가한다."""
+    if not words:
+        return {"start": None, "end": None, "reason": "발화 시각 없음"}
+    # [설계값] 시작 직전 호흡과 말끝을 포함하고 녹화 준비 시간은 제외한다.
+    return {"start": max(0, words[0]["start"] - 1), "end": min(duration, words[-1]["end"] + 1.5),
+            "reason": "첫 발화와 마지막 발화 시각"}
+
+
 def pitch_track(audio):
     """20ms 간격 기본 주파수(목소리 높이, Hz). 목소리가 없는 곳은 nan.
 
@@ -602,7 +611,7 @@ def pause_events(words, voiced, seg):
     return hes, (long_sil if long_sec is not None else None)
 
 
-def analyze_audio(audio, words, rules, script=None, levels=None):
+def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
     입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
@@ -709,6 +718,14 @@ def analyze_audio(audio, words, rules, script=None, levels=None):
         m["pitch_std_st"] = float(np.std(st))
     else:
         m["pitch_std_st"] = None
+
+    # 같은 pYIN 결과로 계산해 추가 추론 없이 발표 구간의 억양 폭을 남긴다.
+    win = speech_window(words, dur)
+    if prosody is not None and win["start"] is not None:
+        region = f0[int(win["start"] * 50):int(win["end"] * 50)]
+        hz = region[np.isfinite(region) & (region > 0)]
+        if len(hz) > 50:
+            prosody["pitch_range_st"] = float(np.ptp(np.percentile(12 * np.log2(hz), [10, 90])))
 
     # ── 9) 1초 간격 그래프용 시계열
     n = int(np.ceil(dur))
