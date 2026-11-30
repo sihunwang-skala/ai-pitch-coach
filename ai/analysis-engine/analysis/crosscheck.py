@@ -20,9 +20,11 @@ SMALL = {"십": 10, "백": 100, "천": 1000}
 BIG = {"만": 10 ** 4, "억": 10 ** 8, "조": 10 ** 12}
 NATIVE = {"한": 1, "하나": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "석": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6,
           "일곱": 7, "여덟": 8, "아홉": 9, "열": 10, "스무": 20, "스물": 20, "서른": 30, "마흔": 40, "쉰": 50}
-UNITS = {"%": "%", "퍼센트": "%", "프로": "%", "개월": "개월", "달": "개월", "명": "명", "통": "통", "분": "분",
+UNITS = {"%": "%", "퍼센트": "%", "프로": "%", "개월": "개월", "달": "개월", "명": "명", "통": "건", "분": "분",
          "시간": "시간", "일": "일", "년": "년", "건": "건", "개": "개", "원": "원", "배": "배", "초": "초", "곳": "곳",
          "주": "주", "회": "회", "번": "회", "대": "대", "점": "점", "페이지": "쪽", "쪽": "쪽", "TPS": "TPS"}
+# 통 → 건: 전화 "1200통"과 문서 표 "1,200건"은 같은 것을 센 말. 따로 두면 같은 값을 못 찾고 같은 줄의 다른 숫자
+# (370통)와 비교해 "틀림"을 냈다(11/27 녹화 6편 오탐 6건, 구현기록 114)
 UNIT_RE = "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True))
 SINO_RE = "[영공일이삼사오육륙칠팔구십백천만억조]+"
 NATIVE_RE = "|".join(sorted(NATIVE, key=len, reverse=True))
@@ -52,15 +54,55 @@ def native_value(s):
     return NATIVE[m.group(1)] + (NATIVE[m.group(2)] if m.group(2) else 0)
 
 
-# '숫자 + 단위' 찾기: ① 아라비아 숫자(1,200·3.5, 뒤에 만·억·천 가능) ② 한자어 수(삼 점 오 처럼 소수 가능) ③ 고유어 수
+# '숫자 + 단위' 찾기: ① 아라비아 숫자(1,200·3.5, 뒤에 만·억·천 가능, "370여 통"의 '여'도 — 어림으로 봄, 구현기록 114) ② 한자어 수(삼 점 오 처럼 소수 가능) ③ 고유어 수
 # 단위가 붙은 숫자만 잡는다(단위 없는 숫자는 무엇을 센 것인지 몰라 비교할 수 없음)
 NUM_RE = re.compile(
-    rf"(?P<dig>\d[\d,]*(?:\.\d+)?)\s*(?P<big>[만억천]?)\s*(?P<u1>{UNIT_RE})"
+    rf"(?P<dig>\d[\d,]*(?:\.\d+)?)\s*(?P<big>[만억천]?)\s*(?P<yeo>여\s*)?(?P<u1>{UNIT_RE})"
     rf"|(?P<sino>{SINO_RE})(?:\s*점\s*(?P<frac>[영공일이삼사오육칠팔구]+))?\s*(?P<u2>{UNIT_RE})"
     rf"|(?P<nat>(?:{NATIVE_RE})(?:\s?(?:{NATIVE_RE}))?)\s*(?P<u3>{UNIT_RE})")
 
 
+# 어림수 앞 글자: "수십 번"·"몇백 명"은 정해진 값이 아니다. 예전엔 '십 번'만 떼어 10회로 읽어 문서의 "두 번"과
+# 비교함(11/27 녹화 6편 오탐 7건, 구현기록 114)
+VAGUE_BEFORE = ("수", "몇")
+# 사람을 세는 "분": "상담사 2분"은 2명. 고유어 수("두 분")는 원래 사람으로 봤지만 아라비아 숫자는 시간으로 읽어
+# "대기 7분"과 비교함(오탐 2건, 구현기록 114). 바로 앞 낱말이 사람을 가리킬 때만 사람으로 바꾼다(나머지 "2분"은 시간)
+PERSON_WORDS = ("상담사", "상담원", "직원", "담당자", "공무원", "위원", "선생님", "교사", "어르신", "사람", "인력", "관리자")
+# 어림 표시: 앞에 "약·대략·거의", 뒤에 "가량·정도·여·남짓". 말한 값이 문서 값의 ±5% 안이면 맞은 것으로 친다
+# (예: "약 60%" ↔ 문서 62%, 차이 3.2%). 5%는 근거 기록 없음 — 어림으로 말하는 반올림 폭(60↔62, 1200↔1,180)을 덮을 만큼
+APPROX_BEFORE = ("약", "대략", "거의", "대충")
+# "여"는 뒤에 한글이 붙지 않을 때만("300통 여" X, "6개월 여정"·"120명 여러분" 아님). "50여 명"은 NUM_RE의 yeo로 따로 잡는다 (PR #111 리뷰 4)
+APPROX_AFTER = re.compile(r"^\s*(가량|정도|여(?![가-힣])|남짓|쯤)")
+APPROX_TOL = 0.05
+# 상대 기간: "다음 두 달", "마지막 두 달"은 일정표의 누적 월(3~4개월, 5~6개월)과 같은 값이 될 수 없다 → 비교하지 않는다
+# (11/27 녹화 6편 오탐 7건, 구현기록 114). "앞으로 6개월"·"여섯 달 안에"는 약속한 기간이라 그대로 비교한다
+RELATIVE_BEFORE = ("다음", "마지막", "남은", "나머지", "그다음", "이어서", "그다음에")
+
+
+def _prev_word(text, start):
+    """start 앞의 낱말 하나(조사 떼지 않음). 없으면 ""."""
+    w = text[:start].split()
+    return w[-1] if w else ""
+
+
+def numbers_at(text):
+    """numbers_in과 같은 규칙으로 찾되 자리와 어림 표시까지: [(값, 단위, 원문 조각, 어림인가, 상대 기간인가)].
+    check_numbers가 말한 숫자 쪽에 쓴다(문서 쪽은 numbers_in으로 충분)."""
+    out = []
+    for v, unit, frag, a, b in _scan(text):
+        prev = _prev_word(text, a)
+        approx = prev in APPROX_BEFORE or bool(APPROX_AFTER.match(text[b:])) or bool(re.search(r"\d\s*[만억천]?\s*여", frag))
+        relative = unit == "개월" and prev in RELATIVE_BEFORE
+        out.append((v, unit, frag, approx, relative))
+    return out
+
+
 def numbers_in(text):
+    """문장 속 '숫자 + 단위' 목록 [(값, 단위, 원문 조각)]. 규칙은 _scan 설명."""
+    return [(v, u, f) for v, u, f, _, _ in _scan(text)]
+
+
+def _scan(text):
     """문장 속 '숫자 + 단위' 목록: [(값, 단위, 원문 조각)].
 
     예: "하루 평균 천이백 통" → [(1200.0, "통", "천이백 통")], "6개월" → [(6.0, "개월", "6개월")]
@@ -68,16 +110,26 @@ def numbers_in(text):
     규칙 (구현기록 5·7):
     - 한 글자 한자어 수(영·공·이·사·오·일·구)는 건너뛴다. '운영 시간'의 '영', '이 분야'를 숫자로 읽지 않으려고. 대신 진짜 "이 분"(2분)도 놓친다
     - 고유어 수 + "분"은 사람("두 분")으로 본다
+    출력 칸 끝 두 개는 원문에서의 시작·끝 자리(numbers_at이 앞뒤 낱말을 볼 때 씀)
+    - 어림수("수십 번", "몇백 명")는 건너뛴다 / 사람 낱말 뒤 "N분"은 사람(명)으로 본다 (구현기록 114)
     """
     out = []
     for m in NUM_RE.finditer(text):
+        # "수십 번"·"몇백 명"·띄어 쓴 "몇 백 명"·"수 십 번" — 정해진 값이 아님. 한자어 수(sino)가 십·백·천·만으로 시작할 때만:
+        # 아라비아 숫자("점수90점")는 sino가 없어 건너뛰지 않는다 (PR #111 리뷰 2: 예전 `(sino or "")[:1] in ...`은 ""라 늘 참이었음)
+        # 앞 낱말까지 보는 이유: Whisper가 "몇 백"·"수 십"으로 띄어 적을 때가 있다 (PR #111 리뷰 3)
+        sino = m.group("sino")
+        vague = m.start() > 0 and (text[m.start() - 1] in VAGUE_BEFORE or _prev_word(text, m.start()) in VAGUE_BEFORE)
+        if vague and sino and sino[0] in "십백천만":
+            continue
         if m.group("dig"):
             v = float(m.group("dig").replace(",", ""))
             v *= {"만": 1e4, "억": 1e8, "천": 1e3}.get(m.group("big"), 1)
             unit = m.group("u1")
         elif m.group("sino"):
             s = m.group("sino")
-            if len(s) == 1 and s in "영공이사오일구":
+            if len(s) == 1 and s in "영공이사오일구" and not (s in "일이삼사오" and m.group("u2") in ("년", "개월")):
+                # "일 년"·"이 년"은 기간으로 읽는다(메시지 숫자 확인에서 "일 년 동안 남겨 둡니다"를 놓침, 구현기록 114)
                 continue  # '운영 시간'의 '영', '이 분야', '사 일' 같은 일반 낱말과 헷갈리는 한 글자 (진짜 '이 분'도 놓친다)
             v = float(sino_value(s))
             if m.group("frac"):
@@ -90,7 +142,9 @@ def numbers_in(text):
                 continue
             if unit == "분":  # 고유어 수 + 분은 사람("두 분")이다. 시간은 한자어 수("이 분")로 읽는다
                 unit = "명"
-        out.append((v, UNITS[unit], m.group(0)))
+        if unit == "분" and _prev_word(text, m.start()).startswith(PERSON_WORDS):
+            unit = "명"  # "상담사 2분의 검토 시간" — 사람 2명
+        out.append((v, UNITS[unit], m.group(0), m.start(), m.end()))
     return out
 
 
@@ -142,15 +196,19 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
     # ── 2) 말한 숫자마다 같은 항목 후보를 찾고, 같은 값이 있는지 본다
     found, ok = [], 0
     for s in sentences:
-        nums = numbers_in(s["text"])
+        nums = numbers_at(s["text"])
         if not nums:
             continue
         st = stems(s["text"])
-        for v, unit, frag in nums:
+        for v, unit, frag, approx, relative in nums:
+            if relative:
+                continue  # "다음 두 달" — 일정표 누적 월과 비교할 수 없음 (구현기록 114)
             cands = [(len(st & d["stems"]), d) for d in docs if any(u == unit for _, u, _ in d["nums"])]
             cands = [(o, d) for o, d in cands if o >= 1]
+            # 같은 값으로 치는 폭: 어림으로 말했으면("약 60%") 문서 값의 ±5%, 아니면 정확히 같아야 함
+            tol = (lambda dv: abs(dv) * APPROX_TOL) if approx else (lambda dv: 1e-6)
             # 낱말이 하나라도 겹치는 문서 문장 중 같은 값이 있으면 맞는 것으로 친다 (제안서·RFP 어느 쪽이든)
-            if not cands or any(abs(dv - v) < 1e-6 for _, d in cands for dv, du, _ in d["nums"] if du == unit):
+            if not cands or any(abs(dv - v) <= tol(dv) for _, d in cands for dv, du, _ in d["nums"] if du == unit):
                 ok += bool(cands)
                 continue
             # ── 3) 같은 값이 없으면 문서마다 가장 많이 겹친 문장과 비교해 남긴다.
