@@ -541,6 +541,13 @@ def filler_marker(word, script_tokens):
     return script_tokens is not None and w in FILLER_MARKERS and script_tokens.get(w, 0) == 0
 
 
+def same_filler(t0, t1, f, margin=0.3):
+    """소리로 찾은 구간 [t0, t1]이 받아 적은 군말 f({t, end}) ±margin초와 겹치면 같은 군말(True).
+    예전엔 시작 시각 t0만 [f.t−0.3, f.end+0.3] 안인지 봐서, 단어 시각이 늦게 찍힌 "음"(22.28초)보다 0.43초 일찍 시작해
+    그 "음"까지 이어지는 같은 소리(21.85~22.4초)를 다른 군말로 한 번 더 셌다(군말 12개를 넣은 시험 녹음, 10 → 9)."""
+    return t0 <= f.get("end", f["t"]) + margin and t1 >= f["t"] - margin
+
+
 def filler_sounds(audio, voiced, fillers, win=10.0):
     """받아 적기가 지운 "음·어"를 소리로 찾는다(받아 적기에 군말이 이미 보인 10초 구간에서만).
 
@@ -584,7 +591,10 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
         if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
             continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
         t0, t1 = a / 100, b / 100
-        if int(t0 // win) in gate and not any(f["t"] - 0.3 <= t0 <= f.get("end", f["t"]) + 0.3 for f in fillers):
+        # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
+        # 예전엔 시작 시각 t0만 봐서, 받아 적기의 단어 시각이 늦게 찍힌 "음"(22.28초)보다 0.43초 일찍 시작한 같은 소리(21.85초)를
+        # 다른 군말로 한 번 더 셌다(군말 12개를 넣은 시험 녹음). 분당 군말 → 전달력 점수에 이어지므로 따로 PR로 영향을 잼
+        if int(t0 // win) in gate and not any(same_filler(t0, t1, f) for f in fillers):
             out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
     return out
 
