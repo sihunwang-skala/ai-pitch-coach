@@ -184,7 +184,7 @@ function NumbersCard({
               )}
               <span className={styles.boxFoot}>
                 <span className={styles.boxText}>
-                  {mismatch.source ?? '문서'} · {mismatch.docFragment ?? '–'}
+                  문서: {mismatch.source ?? '–'} · {mismatch.docFragment ?? '–'}
                 </span>
                 {mismatch.startSec !== null && (
                   <SeekButton

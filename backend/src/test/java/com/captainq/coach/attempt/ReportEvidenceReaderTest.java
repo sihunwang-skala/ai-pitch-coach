@@ -44,14 +44,21 @@ class ReportEvidenceReaderTest {
                    "quote": "기대에 못 미치는 항목은 확대하지 않습니다", "t": 200.0,
                    "reason": "확대 기준을 말함", "rejected": "메시지의 숫자(90%)를 말하지 않음 — 일부만 전달"},
                   {"id": "M2", "text": "여섯 달 안에 전환", "pass": false, "reason": "말함", "rejected": "다수결 1/3"},
-                  {"id": "M3", "text": "내부 서버 처리", "pass": false, "reason": "언급 없음", "rejected": ""}
+                  {"id": "M3", "text": "내부 서버 처리", "pass": false, "reason": "언급 없음", "rejected": ""},
+                  {"id": "M4", "text": "상담 대기 줄이기", "pass": false, "reason": "말함", "rejected": "인용이 전사문에 없음"},
+                  {"id": "M5", "text": "보안 점검 통과", "pass": false, "reason": "말함",
+                   "rejected": "인용한 문장이 메시지와 낱말이 거의 겹치지 않음 (20%, 다른 내용일 수 있음)"},
+                  {"id": "M6", "text": "운영비 절감", "pass": false, "reason": "말함", "rejected": "처음 보는 이유"}
                 ]}}
                 """);
 
         assertThat(evidence.messages().missed()).extracting("id", "quote", "reason")
-                .containsExactly(tuple("M1", null, "메시지의 숫자(90%)를 말하지 않음 — 일부만 전달"),
+                .containsExactly(tuple("M1", null, "메시지의 숫자(90%)를 말하지 않아서 일부만 전달했어요."),
                         tuple("M2", null, "AI 판단이 엇갈려서 말하지 않은 것으로 셌어요."),
-                        tuple("M3", null, "언급 없음"));
+                        tuple("M3", null, "언급 없음"),
+                        tuple("M4", null, "AI가 말했다고 한 문장을 발표에서 찾지 못했어요."),
+                        tuple("M5", null, "AI가 고른 문장이 메시지와 다른 내용으로 보여요."),
+                        tuple("M6", null, "처음 보는 이유")); // 모르는 글은 그대로
     }
 
     @Test
