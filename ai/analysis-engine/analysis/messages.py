@@ -417,12 +417,28 @@ def _group(parts, room):
 DEADLINE_RE = re.compile(r"(?<![\d.])(\d{1,2})\s*(월(?!\s*요)|분기)")
 # 근거 쪽 범위 "3~4개월"·"3-4개월": numbers_in은 단위가 붙은 뒤 숫자(4개월)만 읽어, 메시지의 "3개월"을 지어낸 것으로
 # 잘못 볼 수 있다 → 범위 앞 숫자도 같은 단위로 읽는다 (crosscheck 고치지 않고 여기서만)
-# 배율(만·억·천)도 같이 읽는다 (PR #126 리뷰 1, 구현기록 167): "3~4억 원"의 앞 3은 3억이다. 예전엔 배율을 빼고 3원으로 읽어
-# "운영비 3억 원"을 지어낸 숫자로 버리고 "운영비 3원"은 통과시켰다. 앞 숫자에 배율이 직접 붙었으면("3억~4억 원") 그것을,
-# 없으면 뒤 숫자의 배율을 쓴다. 그룹: 1 앞 숫자, 2 앞 배율, 3 뒤 배율, 4 단위
-RANGE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([만억천]?)\s*[~∼〜\-–]\s*(?=\d[\d,]*(?:\.\d+)?\s*([만억천]?)\s*("
+# 배율(만·억·천)도 같이 읽는다 (PR #126 리뷰 1·3, 구현기록 167): "3~4억 원"의 앞 3은 3억이다. 예전엔 배율을 빼고 3원으로 읽어
+# "운영비 3억 원"을 지어낸 숫자로 버리고 "운영비 3원"은 통과시켰다.
+# 그런데 뒤 배율을 무조건 붙이면 "5,000~1만 원"의 앞을 5,000만 원으로 읽는다(리뷰 3, 지원 11/30 17:12). 범위는 앞 ≤ 뒤라서
+# 앞에 붙일 배율 후보(뒤 배율 → 그보다 작은 만 → 1) 중 앞 값이 뒤 값을 넘지 않는 가장 큰 것을 쓴다:
+#   "3~4억" → 3억, "5,000~1만" → 5,000, "9,000~1억" → 9,000만(관용 표기), "10~20만" → 10만
+# 앞에 배율이 직접 붙었으면("3억~4억 원") 그것을 쓴다. 그룹: 1 앞 숫자, 2 앞 배율, 3 뒤 숫자, 4 뒤 배율, 5 단위
+RANGE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([만억천]?)\s*[~∼〜\-–]\s*(?=(\d[\d,]*(?:\.\d+)?)\s*([만억천]?)\s*("
                       + crosscheck.UNIT_RE + r"))")
 RANGE_MULT = {"만": 1e4, "억": 1e8, "천": 1e3}  # crosscheck._scan의 아라비아 숫자 배율과 같은 값
+
+
+def _range_front(m):
+    """RANGE_RE 한 건의 앞 숫자 값 (배율 포함). 규칙은 RANGE_RE 위 주석."""
+    num = lambda t: float(t.replace(",", ""))  # noqa: E731
+    front, back = num(m.group(1)), num(m.group(3)) * RANGE_MULT.get(m.group(4), 1)
+    if m.group(2):
+        return front * RANGE_MULT[m.group(2)]
+    big = RANGE_MULT.get(m.group(4), 1)
+    for mult in sorted({big, 1e4 if big > 1e4 else 1, 1}, reverse=True):
+        if front * mult <= back:
+            return front * mult
+    return front
 
 
 def _deadlines(text):
@@ -456,8 +472,7 @@ def made_up_numbers(message, evidence):
     if not want:
         return []
     have = [(v, u) for v, u, _ in crosscheck.numbers_in(hide(evidence))]
-    have += [(float(m.group(1).replace(",", "")) * RANGE_MULT.get(m.group(2) or m.group(3), 1), crosscheck.UNITS[m.group(4)])
-             for m in RANGE_RE.finditer(evidence or "")]
+    have += [(_range_front(m), crosscheck.UNITS[m.group(5)]) for m in RANGE_RE.finditer(evidence or "")]
     have += [(v, u) for v, u, _ in _deadlines(evidence)]
     out = []
     for v, u, frag, approx in want:
