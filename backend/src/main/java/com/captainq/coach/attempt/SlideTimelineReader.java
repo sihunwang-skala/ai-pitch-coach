@@ -73,8 +73,9 @@ final class SlideTimelineReader {
     }
 
     /**
-     * 구간 지적(findings[].slide)의 장 번호를 쪽 번호로. 엔진은 지적 시작 시각이 든 장의 n을 넣는데,
-     * 영상에서 찾은 장은 n이 쪽 번호가 아닐 수 있어서(page()) 그 장을 시각으로 다시 찾아 page를 씀.
+     * 예전 리포트용: 구간 지적(findings[].slide)의 장 번호를 쪽 번호로.
+     * 11/27 전 엔진은 지적 시작 시각이 든 장의 n을 넣었는데, 영상에서 찾은 장은 n이 쪽 번호가 아닐 수 있어서(page())
+     * 그 장을 시각으로 다시 찾아 page를 씀. 지금 엔진은 처음부터 page를 넣어서(scoring.attach_slides) 같은 값이 나옴.
      * 영상에서 찾은 장이 아니거나 시각으로 못 찾으면 엔진 값 그대로
      */
     static Integer pageAt(JsonNode slides, Integer engineSlide, Double startSec) {
