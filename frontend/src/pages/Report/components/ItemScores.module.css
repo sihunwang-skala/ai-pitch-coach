@@ -209,6 +209,18 @@
   color: var(--color-text-sub);
 }
 
+.divider {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.subheading {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
 .footnote {
   font-size: var(--font-sm);
   color: var(--color-text-sub);

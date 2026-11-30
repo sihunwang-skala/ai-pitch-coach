@@ -3,9 +3,12 @@ package com.captainq.coach.engine;
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
@@ -19,8 +22,12 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
 
+import java.net.SocketTimeoutException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +38,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EngineClient {
 
-    private final RestClient engineRestClient; // RestClientConfig의 빈 이름과 맞춤
+    // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
+    private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
+    private final RestClient engineSlowRestClient;  // AI를 부르는 호출 (응답 2분): 메시지 자동 추출
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
     public List<EngineReportRow> fetchReports() {
@@ -271,6 +280,86 @@ public class EngineClient {
             log.warn("엔진 발표 건에 문서 글을 넣지 못함: engineProjectId={} field={}", engineProjectId, field, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 발표 건의 꼭 전달할 메시지를 우리 목록으로 바꿈 (PUT /api/projects/{id}, messages 칸만).
+     * 엔진은 보낸 순서대로 M1, M2 …로 번호를 매기고, 분석 때 이 메시지를 말했는지 판정함. 빈 목록이면 엔진 메시지도 비움
+     * 메시지 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
+     */
+    public void updateProjectMessages(String engineProjectId, List<KeyMessage> messages) {
+        List<Map<String, String>> body = messages.stream()
+                .map(message -> {
+                    Map<String, String> item = new LinkedHashMap<>();
+                    item.put("text", message.getText());
+                    item.put("source", message.getSource().engineLabel());
+                    item.put("why", message.getWhy() == null ? "" : message.getWhy()); // 엔진은 why가 없으면 ""로 둠
+                    return item;
+                })
+                .toList();
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("messages", body))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 메시지를 넣지 못함: engineProjectId={} count={}", engineProjectId, messages.size(), e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
+     * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
+     * 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않으려고 분석이 끝날 때까지 기다렸다 뽑음(server.auto_messages의 lock)
+     * → 분석이 돌고 있으면 늦어짐. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠. 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
+     * 오래 걸려서 engineSlowRestClient로 부름
+     */
+    public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
+        EngineMessageSuggestions response;
+        try {
+            response = engineSlowRestClient.post()
+                    .uri("/api/projects/{id}/messages/auto", engineProjectId)
+                    .retrieve()
+                    .body(EngineMessageSuggestions.class);
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new BusinessException(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
+                throw new BusinessException(ErrorCode.ENGINE_BUSY);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+        if (response == null || response.messages() == null) {
+            return List.of();
+        }
+        return response.messages().stream()
+                .filter(item -> item.text() != null && !item.text().isBlank())
+                .map(item -> new KeyMessageSuggestionResponse(item.text().strip(), item.why(), item.slide()))
+                .toList();
+    }
+
+    // 응답을 기다리다 제한 시간이 지났는지. RestClient는 I/O 오류를 ResourceAccessException으로 감싸서, 원인을 따라가며 찾음
+    // (JDK HttpClient = HttpTimeoutException, 다른 요청 팩토리 = SocketTimeoutException)
+    // 연결 시간 초과(HttpConnectTimeoutException)는 HttpTimeoutException의 하위 타입이지만 엔진에 아예 못 닿은 것이라
+    // "다른 분석 중"(ENGINE_BUSY)이 아님 → 빼서 ENGINE_UNAVAILABLE로
+    private static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpConnectTimeoutException) {
+                return false;
+            }
+            if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // "발표자료.PPTX" → ".pptx". 확장자가 없으면 빈 글자 (엔진이 400으로 거절함)

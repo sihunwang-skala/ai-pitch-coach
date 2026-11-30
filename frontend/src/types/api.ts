@@ -247,6 +247,77 @@ export interface ReportScore {
   history: ReportScorePoint[];
 }
 
+// ── 근거 카드 셋 (항목별 점수를 펼친 아래: 빠뜨린 메시지 · 숫자 대조 · 내 말버릇) ──
+export interface ReportMessageCheck {
+  id: string | null; // 예 'M1'
+  text: string | null; // 메시지 문장 (자료 올리기에서 적은 것)
+  quote: string | null; // 말한 문장 인용. 빠뜨렸으면 null
+  startSec: number | null; // 말한 시각. 빠뜨렸거나 위치를 못 찾았으면 null
+  reason: string | null; // AI가 판단한 이유
+}
+
+export interface ReportMessages {
+  total: number;
+  missed: ReportMessageCheck[]; // 빠뜨린 메시지
+  delivered: ReportMessageCheck[]; // 전달한 메시지, 말한 시각 순
+}
+
+export interface ReportNumberMismatch {
+  sentence: string | null; // 숫자를 말한 문장
+  said: string | null; // 말한 숫자 조각 (예 '6개월')
+  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름)
+  source: string | null; // '제안서' / 'RFP' / '발표 자료·스크립트'
+  docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
+  docSentence: string | null; // 문서 쪽 문장
+  startSec: number | null;
+}
+
+export interface ReportNumbers {
+  matched: number; // 문서와 맞은 숫자 수
+  mismatches: ReportNumberMismatch[]; // 다른 숫자, 말한 시각 순
+}
+
+export interface ReportHabits {
+  openers: { word: string | null; count: number; scriptCount: number }[]; // 문장 시작 말, 많이 쓴 것부터
+  phrases: { text: string | null; count: number; scriptCount: number; perMin: number | null }[]; // 자주 쓴 말
+  repeats: { word: string | null; count: number }[]; // 같은 말 두 번
+  endings: {
+    nida: number; // '~니다'로 끝난 문장 수
+    yo: number; // '~요'
+    other: number;
+    hedgeCount: number; // '~것 같습니다' 횟수
+    hedgeFlag: boolean; // 대본보다 많아 알려 줄 만한지 (엔진 판단)
+  } | null;
+}
+
+export interface ReportEvidence {
+  messages: ReportMessages | null; // 꼭 전달할 메시지를 안 정했으면 null
+  numbers: ReportNumbers | null; // 제안서·RFP 없이 분석했으면 null
+  habits: ReportHabits | null; // 옛 리포트면 null
+}
+
+// ── 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래) ──
+export interface ReportSlideSpan {
+  order: number; // 1부터, 목록 안 순서. 같은 장이 두 번 나올 수 있어서 칸 key로 씀
+  page: number | null; // 발표 자료 쪽 번호. 영상에서 장을 찾았는데 몇 쪽인지 모르면 null → "?장"
+  title: string | null;
+  startSec: number | null; // 말하지 않고 넘긴 장이면 null
+  endSec: number | null;
+  durationSec: number | null; // 이 장에 쓴 시간 → 칸 너비
+  improveCount: number; // 고칠 점 수 → 1개 이상이면 장을 주황으로
+  spm: number | null; // 이 장의 평균 말 속도
+  skipped: boolean; // 대사를 하나도 말하지 않은 장 (추정일 때만)
+  speedBars: (number | null)[]; // barSec초마다 평균 말 속도. 말이 없던 칸은 null
+}
+
+export interface ReportSlideTimeline {
+  durationSec: number | null; // 영상 길이 → 아래 눈금
+  fastSpm: number; // 이보다 빠른 막대는 주황
+  barSec: number; // 막대 하나가 몇 초인지
+  estimated: boolean; // 장 구분을 대본으로 추정했는지
+  slides: ReportSlideSpan[]; // 발표한 순서 (대본으로 추정했으면 장 번호 순). 같은 장으로 돌아가면 두 번 나옴
+}
+
 export interface ReportView {
   header: ReportHeader;
   score: ReportScore;
@@ -254,6 +325,8 @@ export interface ReportView {
   items: ReportItem[];
   metricRange: ReportMetricRange;
   alerts: ReportAlert[];
+  evidence: ReportEvidence;
+  slideTimeline: ReportSlideTimeline | null; // 장 구분 없이 분석했으면 null
 }
 
 // ─────────────────────────────────────────────────────────────

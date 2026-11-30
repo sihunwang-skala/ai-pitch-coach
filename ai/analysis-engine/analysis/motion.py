@@ -3,7 +3,7 @@
 모델은 "점 찍기(감지)"만 하고, 이 파일의 규칙 코드가 그 점으로 시선·손짓·흔들림·얼굴 만지기·미소를 판정한다.
 기준값은 모두 rubric.json의 motion_rules에 있다(이 파일에는 숫자를 직접 쓰지 않는 것이 원칙, 예외는 각 함수 설명에 적음).
 
-프레임 형식 (web/js/detect.js와 같음, 좌표는 화면 대비 0~1)
+프레임 형식 (web/js/vision/vision.worker.js가 만듦, 좌표는 화면 대비 0~1)
   t, face, yaw, pitch, smile, pose, nose, ls, rs (어깨), lw, rw (손목), lwVis, rwVis
   - t: 영상 시작부터 초, face/pose: 얼굴·상반신을 찾았는지(True/False)
   - yaw/pitch: 얼굴 방향 각도(°, 좌우/위아래), smile: 입꼬리 수치(0~1)

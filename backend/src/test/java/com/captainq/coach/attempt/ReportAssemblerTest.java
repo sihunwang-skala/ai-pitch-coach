@@ -277,6 +277,15 @@ class ReportAssemblerTest {
         assertThat(view.items().get(0).unmeasured()).isEmpty();
     }
 
+    @Test
+    void 근거_카드_셋을_같이_실음() { // 자세한 규칙은 ReportEvidenceReaderTest
+        ReportView view = assembler.assemble(attempt(REPORT), "신사업 제안", 15, 12L, List.of());
+
+        assertThat(view.evidence().messages().total()).isEqualTo(3);
+        assertThat(view.evidence().messages().missed()).hasSize(2);
+        assertThat(view.evidence().numbers()).isNull(); // REPORT에는 crosscheck가 없음
+    }
+
     // ── 점수 영역 (피그마 v5): 100점 · 몇 개 항목 · 회차별 종합 점수 ──
 
     @Test

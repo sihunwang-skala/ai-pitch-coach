@@ -10,6 +10,8 @@ import type {
   ImportCandidate,
   ReportRangeMetric,
   ReportScorePoint,
+  ReportSlideSpan,
+  ReportSlideTimeline,
   ReportView,
   VideoSource,
 } from '@/types/api';
@@ -281,6 +283,63 @@ const MOCK_RANGE_METRICS: ReportRangeMetric[] = [
 
 const metricsOf = (item: string) => MOCK_RANGE_METRICS.filter((metric) => metric.item === item);
 
+// 장별 시간 · 말 빠르기 예시: 장마다 [쓴 시간(초), 기본 말 속도, 고칠 점 수]. 막대는 5초마다, 장 안에서 조금씩 흔들리게
+const MOCK_SLIDE_PLAN: [number, number, number][] = [
+  [8, 330, 1],
+  [16, 300, 0],
+  [24, 290, 0],
+  [38, 315, 2],
+  [20, 300, 0],
+  [18, 340, 0],
+  [50, 390, 2],
+  [14, 360, 0],
+  [16, 290, 0],
+  [18, 345, 0],
+  [10, 380, 1],
+  [12, 300, 0],
+  [26, 280, 0],
+  [18, 295, 0],
+];
+
+function mockSlideTimeline(): ReportSlideTimeline {
+  let startSec = 0;
+  const slides: ReportSlideSpan[] = MOCK_SLIDE_PLAN.map(
+    ([durationSec, spm, improveCount], index) => {
+      const bars = Array.from({ length: Math.ceil(durationSec / 5) }, (_, bar) =>
+        bar === 1 && index === 4 ? null : spm + ((bar * 37 + index * 13) % 50) - 25,
+      );
+      const slide = {
+        order: index + 1,
+        page: index + 1,
+        title: index === 0 ? '표지' : null,
+        startSec,
+        endSec: startSec + durationSec,
+        durationSec,
+        improveCount,
+        spm,
+        skipped: false,
+        speedBars: bars,
+      };
+      startSec += durationSec;
+      return slide;
+    },
+  );
+  // 15장: 대사를 말하지 않고 넘긴 장
+  slides.push({
+    order: 15,
+    page: 15,
+    title: null,
+    startSec: null,
+    endSec: null,
+    durationSec: 0,
+    improveCount: 0,
+    spm: null,
+    skipped: true,
+    speedBars: [],
+  });
+  return { durationSec: startSec, fastSpm: 350, barSec: 5, estimated: true, slides };
+}
+
 // 발표 리포트 예시 (실제 엔진 리포트 모양을 줄인 것)
 export const MOCK_REPORT: ReportView = {
   header: {
@@ -495,4 +554,79 @@ export const MOCK_REPORT: ReportView = {
       tip: null,
     },
   ],
+  // 근거 카드 셋 (가상 예시)
+  evidence: {
+    messages: {
+      total: 5,
+      missed: [
+        {
+          id: 'M3',
+          text: '보안 인증(ISMS-P) 확보',
+          quote: null,
+          startSec: null,
+          reason: '보안 이야기는 했지만 인증 이름은 말하지 않았어요.',
+        },
+      ],
+      delivered: [
+        {
+          id: 'M1',
+          text: '6개월 안에 전환',
+          quote: '여섯 달 안에 바꾸겠습니다',
+          startSec: 42.5,
+          reason: null,
+        },
+        {
+          id: 'M2',
+          text: '내부 서버 처리',
+          quote: '내부 서버에서 처리하고',
+          startSec: 96.0,
+          reason: null,
+        },
+        {
+          id: 'M4',
+          text: '24시간 응대',
+          quote: '밤낮없이 바로 답하는',
+          startSec: 150.2,
+          reason: null,
+        },
+        {
+          id: 'M5',
+          text: '반복 문의 62%',
+          quote: '육십이 퍼센트는',
+          startSec: 201.8,
+          reason: null,
+        },
+      ],
+    },
+    numbers: {
+      matched: 6,
+      mismatches: [
+        {
+          sentence: '상담원 120명이 함께 씁니다',
+          said: '120명',
+          kind: '질문 나올 수 있음',
+          source: 'RFP',
+          docFragment: '150명',
+          docSentence: '상담원 150명 규모로 운영한다',
+          startSec: 250.0,
+        },
+        {
+          sentence: '구축 기간은 6개월입니다',
+          said: '6개월',
+          kind: '틀림',
+          source: '제안서',
+          docFragment: '7개월',
+          docSentence: '구축 기간은 7개월로 한다',
+          startSec: 418.0,
+        },
+      ],
+    },
+    habits: {
+      openers: [{ word: '그래서', count: 18, scriptCount: 2 }],
+      phrases: [{ text: '말씀드리면', count: 4, scriptCount: 0, perMin: 0.8 }],
+      repeats: [{ word: '이', count: 1 }],
+      endings: { nida: 29, yo: 17, other: 4, hedgeCount: 6, hedgeFlag: true },
+    },
+  },
+  slideTimeline: mockSlideTimeline(),
 };

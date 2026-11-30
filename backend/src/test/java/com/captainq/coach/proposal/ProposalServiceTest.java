@@ -9,6 +9,7 @@ import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.qa.QaQuestionRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
@@ -37,25 +38,28 @@ class ProposalServiceTest {
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final QaQuestionRepository qaQuestionRepository = mock(QaQuestionRepository.class);
+    private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, qaQuestionRepository, documentStorage, objectStorage, engineClient);
+            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, documentStorage, objectStorage,
+            engineClient);
 
     @Test
-    void 제안을_지우면_딸린_영상_회차_문서_질문을_먼저_지운다() {
+    void 제안을_지우면_딸린_영상_회차_문서_질문_메시지를_먼저_지운다() {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
 
         service.deleteProposal(7L);
 
         InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, qaQuestionRepository,
-                proposalRepository);
+                keyMessageRepository, proposalRepository);
         order.verify(videoRepository).deleteAll(List.of());
         order.verify(attemptRepository).deleteAllByProposalId(7L);
         order.verify(documentRepository).deleteAllByProposalId(7L);
         order.verify(qaQuestionRepository).deleteAllByProposalId(7L);
+        order.verify(keyMessageRepository).deleteAllByProposalId(7L); // 빠지면 메시지가 있는 제안은 FK에 걸려 못 지움
         order.verify(proposalRepository).delete(proposal);
     }
 

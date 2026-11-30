@@ -14,7 +14,9 @@ public record ReportView(
         List<Card> cards,   // 지표 카드 5개, 순서 고정 (말 속도, 시선, 긴 멈춤, 군말, 내용 누락)
         List<Item> items,   // 항목 점수 (발화 속도, 전달력, 시선·안정감, 톤앤매너 …), 엔진 순서 그대로
         MetricRange metricRange, // 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개", 전달 지표 표
-        List<Alert> alerts  // 구간별 피드백, 시간순. 없으면 빈 리스트
+        List<Alert> alerts, // 구간별 피드백, 시간순. 없으면 빈 리스트
+        ReportEvidence evidence, // 근거 카드 셋: 빠뜨린 메시지 · 숫자 대조 · 내 말버릇 (항목별 점수를 펼친 아래)
+        SlideTimeline slideTimeline // 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래). 장 구분이 없으면 null
 ) {
 
     public record Header(
