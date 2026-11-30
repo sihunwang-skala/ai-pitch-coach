@@ -51,6 +51,19 @@ class RestClientConfigTest {
         assertThat(receivedToken.get()).isEqualTo("s3cret");
     }
 
+    // #107에서 엔진 클라이언트가 둘(보통 30초·느린 2분)로 나뉨 → 토큰이 공통 메서드(buildEngineRestClient)에 있어야
+    // 메시지 자동 추출(느린 클라이언트)도 토큰을 붙인다. 빠지면 토큰을 켠 배포에서 자동 추출만 401 (#113 리뷰, 승민)
+    @Test
+    void 느린_엔진_클라이언트에도_토큰이_붙는다() {
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        RestClient slow = new RestClientConfig().engineSlowRestClient(RestClient.builder(),
+                new EngineProperties(baseUrl, "", "", "s3cret"));
+
+        slow.get().uri("/api/reports").retrieve().toBodilessEntity();
+
+        assertThat(receivedToken.get()).isEqualTo("s3cret");
+    }
+
     @Test
     void 토큰이_비어_있으면_헤더를_붙이지_않는다() {
         client("").get().uri("/api/reports").retrieve().toBodilessEntity();
