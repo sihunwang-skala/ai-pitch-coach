@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis.audio import FILLERS, FILLER_MARKERS
-from analysis.crosscheck import numbers_in
+from analysis import crosscheck
 
 
 def seconds(stamp):
@@ -44,7 +44,12 @@ def read_cues(path):
 
 
 def tokens(text):
-    numbers = [(value, unit) for value, unit, _ in numbers_in(text)]
+    numbers = []
+    for value, unit, fragment, start, _ in crosscheck._scan(text):
+        # 앞 한글 낱말에 붙은 '만'은 조사다. 원문 위치를 확인해 같은 문장의 독립된 '만 개'는 보존한다.
+        if fragment.startswith("만") and start > 0 and "가" <= text[start - 1] <= "힣":
+            continue
+        numbers.append((value, unit))
     fillers = [word for word in re.findall(r"\w+", text) if word in FILLERS or word in FILLER_MARKERS]
     return numbers, fillers
 

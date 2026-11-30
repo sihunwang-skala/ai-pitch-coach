@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from stt_eval import assess, edits, evaluate, measurements, metric_values, read_cues, summarize, term_mentions
+from stt_eval import assess, edits, evaluate, measurements, metric_values, read_cues, summarize, term_mentions, tokens
 
 
 def main():
@@ -18,6 +18,14 @@ def main():
     assert second["numbers"] == dict(matched=[(3, "개월")], missing=[], extra=[])
     assert second["fillers"] == dict(matched=["어"], missing=[], extra=[])
     assert [word["word"] for word in result["outside_words"]] == ["끝"]
+
+    for text, counts in [
+        ("뒤에만 개선했습니다.", []),
+        ("오전에만 개방합니다.", []),
+        ("자료 1만 개를 확인했습니다.", [(10000, "개")]),
+        ("뒤에만 개선했습니다. 만 개와 일만 개입니다.", [(10000, "개"), (10000, "개")]),
+    ]:
+        assert tokens(text)[0] == counts, text
 
     reference = [{"start": 0, "end": 2, "reference": "기존 300건, 목표 370건"}]
     for hypothesis, accuracy, precision, recall, inserted in [
