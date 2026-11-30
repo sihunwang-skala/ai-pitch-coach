@@ -8,9 +8,9 @@ import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
+import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
-import { OverviewPage } from '@/pages/Overview/OverviewPage';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
@@ -50,7 +50,7 @@ export const router = createBrowserRouter([
         element: <ProposalLayout />,
         children: [
           { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
-          { path: 'documents', element: <OverviewPage /> }, // 인서 — 자료 올리기
+          { path: 'documents', element: <DocumentsPage /> }, // 인서 — 자료 올리기
           { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
           { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
           { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)

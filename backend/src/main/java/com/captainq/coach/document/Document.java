@@ -75,4 +75,16 @@ public class Document extends BaseTimeEntity {
         this.pageCount = null;
         this.extractStatus = ExtractStatus.PENDING;
     }
+
+    // 파일을 열어 쪽·장 수를 셌음. 셀 수 없는 파일(쪽 수 정보가 없는 docx)이면 pageCount는 null
+    public void markExtracted(Integer pageCount) {
+        this.pageCount = pageCount;
+        this.extractStatus = ExtractStatus.DONE;
+    }
+
+    // 파일을 열지 못함 (이 기능 전에 올려서 업로드 때 걸러지지 않은 망가진 파일)
+    public void markExtractFailed() {
+        this.pageCount = null;
+        this.extractStatus = ExtractStatus.FAILED;
+    }
 }
