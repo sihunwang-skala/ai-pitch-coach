@@ -337,8 +337,9 @@ class AttemptServiceTest {
     void 멱등_키는_처음_접수는_1_주소_만료로_다시_접수하면_2() {
         Attempt attempt = Attempt.uploaded(proposal, 1);
         org.springframework.test.util.ReflectionTestUtils.setField(attempt, "id", 5L);
-        assertThat(attempt.nextAnalysisRequestKey()).isEqualTo("attempt-5-1");
+        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("attempt-5-video-12-1");
+        assertThat(attempt.nextAnalysisRequestKey(13L)).isEqualTo("attempt-5-video-13-1"); // 다른 영상이면 다른 키 (#133 인서 님)
         attempt.markAnalyzing("r1");
-        assertThat(attempt.nextAnalysisRequestKey()).isEqualTo("attempt-5-2");
+        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("attempt-5-video-12-2");
     }
 }

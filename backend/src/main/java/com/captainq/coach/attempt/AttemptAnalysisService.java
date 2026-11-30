@@ -68,7 +68,7 @@ public class AttemptAnalysisService {
         String engineReportId;
         String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
         // 엔진이 접수하고 응답만 사라져도, 다시 시작하면 같은 키라 엔진이 같은 작업을 돌려줌 (작업이 둘 생기지 않게)
-        String requestKey = attempt.nextAnalysisRequestKey();
+        String requestKey = attempt.nextAnalysisRequestKey(videoId);
         try {
             engineReportId = requestEngine(proposalId, attempt, video, timelineObject, timelineKey, requestKey);
         } catch (RuntimeException e) {
@@ -186,7 +186,7 @@ public class AttemptAnalysisService {
         // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey());
+                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey(video.getId()));
         log.info("영상 주소 만료로 분석 다시 요청: attemptId={}", attempt.getId());
         return attemptService.saveReanalysis(attempt.getId(), attempt.getEngineReportId(), engineReportId);
     }
