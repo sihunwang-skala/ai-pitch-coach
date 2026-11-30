@@ -588,7 +588,7 @@ def _term_status(r):
         return TERM_USED
     if re.search(r"[a-z]", phonetic.comparison_key(r["term"])):
         return ST_UNSURE
-    if r["variants"] and all(v["status"] == ST_UNSURE for v in r["variants"]):
+    if r["variants"] and all(v.get("status") == ST_UNSURE for v in r["variants"]):
         return ST_UNSURE
     return TERM_NOT_USED
 
