@@ -28,10 +28,40 @@
   color: var(--color-header);
 }
 
-/* 잠긴 메뉴 */
+/* 잠긴 메뉴 — 자물쇠 + 글자를 흐리게. 마우스를 올리거나 키보드로 가면 아래에 이유가 뜸 */
 .locked {
-  color: var(--color-on-primary-muted);
-  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+/* 지금 보고 있는 화면이 아닐 때만 흐리게 (흰 알약 위에서는 또렷하게) */
+.locked:not(.current) {
+  color: var(--color-on-primary-dim);
+}
+
+.hint {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 50%;
+  z-index: 10;
+  display: none;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-text);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  color: var(--color-on-primary);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.locked:hover .hint,
+.locked:focus-visible .hint {
+  display: block;
 }
 
 @media (max-width: 720px) {

@@ -37,6 +37,31 @@ class ReportEvidenceReaderTest {
     }
 
     @Test
+    void 빠뜨린_메시지의_이유는_엔진이_뒤집은_이유를_먼저_씀() {
+        ReportEvidence evidence = read("""
+                {"messages": {"checks": [
+                  {"id": "M1", "text": "정답률 90%에 못 미치면 확대하지 않음", "pass": false, "llm_pass": true,
+                   "quote": "기대에 못 미치는 항목은 확대하지 않습니다", "t": 200.0,
+                   "reason": "확대 기준을 말함", "rejected": "메시지의 숫자(90%)를 말하지 않음 — 일부만 전달"},
+                  {"id": "M2", "text": "여섯 달 안에 전환", "pass": false, "reason": "말함", "rejected": "다수결 1/3"},
+                  {"id": "M3", "text": "내부 서버 처리", "pass": false, "reason": "언급 없음", "rejected": ""},
+                  {"id": "M4", "text": "상담 대기 줄이기", "pass": false, "reason": "말함", "rejected": "인용이 전사문에 없음"},
+                  {"id": "M5", "text": "보안 점검 통과", "pass": false, "reason": "말함",
+                   "rejected": "인용한 문장이 메시지와 낱말이 거의 겹치지 않음 (20%, 다른 내용일 수 있음)"},
+                  {"id": "M6", "text": "운영비 절감", "pass": false, "reason": "말함", "rejected": "처음 보는 이유"}
+                ]}}
+                """);
+
+        assertThat(evidence.messages().missed()).extracting("id", "quote", "reason")
+                .containsExactly(tuple("M1", null, "메시지의 숫자(90%)를 말하지 않아서 일부만 전달했어요."),
+                        tuple("M2", null, "AI 판단이 엇갈려서 말하지 않은 것으로 셌어요."),
+                        tuple("M3", null, "언급 없음"),
+                        tuple("M4", null, "AI가 말했다고 한 문장을 발표에서 찾지 못했어요."),
+                        tuple("M5", null, "AI가 고른 문장이 메시지와 다른 내용으로 보여요."),
+                        tuple("M6", null, "처음 보는 이유")); // 모르는 글은 그대로
+    }
+
+    @Test
     void 메시지를_정하지_않았으면_메시지_카드는_null() {
         assertThat(read("{\"messages\": null}").messages()).isNull();
         assertThat(read("{\"messages\": {\"checks\": []}}").messages()).isNull();
@@ -61,16 +86,30 @@ class ReportEvidenceReaderTest {
     }
 
     @Test
+    void 제안서_없이_분석했으면_우리_문서는_발표_자료와_스크립트로_보여_줌() {
+        ReportEvidence evidence = read("""
+                {"crosscheck": {"matched": 1, "ours": "발표 자료·스크립트", "mismatches": [
+                  {"t": 10.0, "said": "6개월", "kind": "틀림", "source": "제안서", "doc_frag": "7개월"},
+                  {"t": 20.0, "said": "120명", "kind": "질문 나올 수 있음", "source": "RFP", "doc_frag": "150명"}
+                ]}}
+                """);
+
+        assertThat(evidence.numbers().mismatches()).extracting("source")
+                .containsExactly("발표 자료·스크립트", "RFP"); // RFP 쪽은 그대로
+    }
+
+    @Test
     void 문서_없이_분석했으면_숫자_대조_카드는_null() {
         assertThat(read("{\"crosscheck\": null}").numbers()).isNull();
     }
 
     @Test
-    void 말버릇은_많이_쓴_것부터_어구는_띄어쓰기를_빼고_같은_말_두_번은_말끼리_셈() {
+    void 말버릇_시작말은_많이_쓴_것부터_어구는_엔진_순서에_띄어쓰기를_빼고_같은_말_두_번은_말끼리_셈() {
         ReportEvidence evidence = read("""
                 {"habits": {
                   "openers": [{"word": "이제", "count": 4, "script_count": 0}, {"word": "그래서", "count": 18, "script_count": 2}],
-                  "phrases": [{"text": "말씀 드리 면", "count": 5, "script_count": 1, "per_min": 0.8}],
+                  "phrases": [{"text": "말씀 드리 면", "count": 5, "script_count": 1, "per_min": 0.8},
+                              {"text": "고객 센터", "count": 9, "script_count": 8, "per_min": 1.4}],
                   "repeats": [{"word": "이", "t": 10.0}, {"word": "저", "t": 20.0}, {"word": "이", "t": 30.0}],
                   "endings": {"nida": 29, "yo": 17, "other": 4, "hedge": {"count": 6, "script_count": 1, "flag": true}}
                 }}
@@ -79,7 +118,8 @@ class ReportEvidenceReaderTest {
         ReportEvidence.Habits habits = evidence.habits();
         assertThat(habits.openers()).extracting("word", "count", "scriptCount")
                 .containsExactly(tuple("그래서", 18, 2), tuple("이제", 4, 0));
-        assertThat(habits.phrases()).extracting("text", "perMin").containsExactly(tuple("말씀드리면", 0.8));
+        assertThat(habits.phrases()).extracting("text", "perMin") // 엔진 순서 그대로 (대본보다 더 쓴 횟수 순)
+                .containsExactly(tuple("말씀드리면", 0.8), tuple("고객센터", 1.4));
         assertThat(habits.repeats()).extracting("word", "count").containsExactly(tuple("이", 2), tuple("저", 1));
         assertThat(habits.endings()).extracting("nida", "yo", "other", "hedgeCount", "hedgeFlag")
                 .containsExactly(29, 17, 4, 6, true);

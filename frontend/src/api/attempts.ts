@@ -38,7 +38,7 @@ export function createAttempt(
 
 // 회차 목록 — 회차 번호순 (리포트의 회차 선택, 홈의 회차별 그래프)
 export function getAttempts(proposalId: number): Promise<AttemptSummary[]> {
-  if (USE_MOCK) return mockGetAttempts();
+  if (USE_MOCK) return mockGetAttempts(proposalId);
   return api<AttemptSummary[]>(`/api/proposals/${proposalId}/attempts`);
 }
 

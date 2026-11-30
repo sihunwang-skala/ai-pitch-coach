@@ -62,7 +62,7 @@ class Finding(BaseModel):
                                   "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
     value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
     baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
-    slide: Optional[int] = Field(None, description="구간이 시작한 슬라이드 번호 (대본이 없으면 null)")
+    slide: Optional[int] = Field(None, description="구간이 시작한 장 번호. 영상 OCR에서 자료의 장을 식별할 수 없으면 null")
     tip: str = Field(description="고치는 방법 한 줄")
     direction: Optional[Literal["down", "up", "side"]] = Field(None, description="GAZE_AWAY만: 벗어난 방향")
     events: list[dict[str, Any]] = Field(default_factory=list, description=(
@@ -90,7 +90,9 @@ class Report(Open):
     items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, score_100, rule_score, llm_adjust, comment, tip, focus, parts[] …}. score_100 = (score − 1) ÷ 4 × 100 정수, 측정 불가면 null (형식 1.4)")
     findings: Optional[list[Finding]] = None
     messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
-    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}")
+    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, visit(영상 구간 순번), slide_id(재방문을 묶은 화면 번호), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}")
+    slide_totals: Optional[list[dict[str, Any]]] = Field(None, description="영상의 고유 화면별 합계 {slide_id, page, visits, dur, word_count, syllable_count, speech_sec, spm}. spm은 총 발화 시간 기준.")
+    timing: Optional[dict[str, float]] = Field(None, description="단계별 소요 시간(초). slide_video는 OCR 시간 초과와 실패도 포함")
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
 

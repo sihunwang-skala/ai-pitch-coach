@@ -298,7 +298,8 @@ export interface ReportEvidence {
 
 // ── 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래) ──
 export interface ReportSlideSpan {
-  n: number; // 장 번호 (발표 자료 쪽수)
+  order: number; // 1부터, 목록 안 순서. 같은 장이 두 번 나올 수 있어서 칸 key로 씀
+  page: number | null; // 발표 자료 쪽 번호. 영상에서 장을 찾았는데 몇 쪽인지 모르면 null → "?장"
   title: string | null;
   startSec: number | null; // 말하지 않고 넘긴 장이면 null
   endSec: number | null;
@@ -314,7 +315,7 @@ export interface ReportSlideTimeline {
   fastSpm: number; // 이보다 빠른 막대는 주황
   barSec: number; // 막대 하나가 몇 초인지
   estimated: boolean; // 장 구분을 대본으로 추정했는지
-  slides: ReportSlideSpan[]; // 장 번호 순
+  slides: ReportSlideSpan[]; // 발표한 순서 (대본으로 추정했으면 장 번호 순). 같은 장으로 돌아가면 두 번 나옴
 }
 
 // ── 제안 홈 (GET /api/proposals/{id}/home) — 숫자만 오고, 카드 문구·배지는 pages/ProposalHome/homeRules.ts가 정함 ──
@@ -521,4 +522,18 @@ export interface QaSessionSummary {
   answeredCount: number; // 건너뛴 질문은 빼고 셈
   weakCount: number;
   averageAnswerSec: number | null; // 답한 질문이 없으면 null
+}
+
+// ── 질의응답 연습 · 내가 추가한 질문 ── (백엔드 PR 88)
+// GET /api/proposals/{proposalId}/qa-questions → MyQuestion[] (추가한 순서)
+// PUT /api/proposals/{proposalId}/qa-questions   요청 MyQuestionsUpdateRequest → 응답 MyQuestion[] (바뀐 목록)
+// 질문 하나씩 더하고 지우는 주소는 없음. 고칠 때마다 목록 전체를 보내서 통째로 바꿈 (빈 목록이면 모두 지움)
+// 글이 비었거나 500자 초과, 20개 초과면 400. 글 앞뒤 공백은 서버가 빼고 저장
+export interface MyQuestion {
+  id: number; // 저장할 때마다 새로 매겨질 수 있음 — 화면의 key와 '지금 고치는 줄' 표시에만 씀
+  text: string;
+}
+
+export interface MyQuestionsUpdateRequest {
+  questions: { text: string }[]; // id는 보내지 않음
 }

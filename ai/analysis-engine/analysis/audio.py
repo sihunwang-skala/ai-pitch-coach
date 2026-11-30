@@ -486,6 +486,15 @@ def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
     return max(total, 0.0), ws
 
 
+def slide_speech(words, start, end, voiced):
+    # 장 경계에 걸친 어절의 음절 수와 발화 시간은 모두 시작한 장에 귀속한다.
+    seconds, ws = speaking_time(words, start=start, end=end, voiced=voiced)
+    tokens = [t for w in ws for t in w["word"].split() if any(c.isalnum() for c in t)]
+    count = sum(syllables(t) for t in tokens if not is_filler(t))
+    return {"word_count": len(tokens), "syllable_count": count, "speech_sec": round(seconds, 2),
+            "spm": round(60 * count / seconds) if seconds > 0 else None}
+
+
 def quiet_sentences(words, db, voiced, thr_db):
     """문장 평균 음량(목소리 프레임만)이 문장들의 중앙값보다 thr_db 이상 작은 문장.
     기준 6dB는 실제 영상에서 "작게 말하기"를 하나도 못 잡아 3.5dB로 낮췄다 (구현기록 28).
@@ -593,7 +602,7 @@ def pause_events(words, voiced, seg):
     return hes, (long_sil if long_sec is not None else None)
 
 
-def analyze_audio(audio, words, rules, script=None):
+def analyze_audio(audio, words, rules, script=None, levels=None):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
     입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
@@ -620,7 +629,7 @@ def analyze_audio(audio, words, rules, script=None):
     관련 기록: 결정기록 10·11, 구현기록 25·28
     """
     dur = len(audio) / SR
-    db, voiced = voiced_mask(audio)
+    db, voiced = levels if levels is not None else voiced_mask(audio)
     f0 = pitch_track(audio)
     seg = rules["segments"]
 

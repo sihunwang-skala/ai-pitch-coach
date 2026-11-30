@@ -49,6 +49,17 @@
   color: var(--color-text-sub);
 }
 
+/* 숫자 대조: 짝지은 문서 쪽 문장. 길면 두 줄까지만 */
+.docSentence {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
 .empty {
   line-height: var(--line-height);
 }

@@ -1,0 +1,68 @@
+/* 질의응답 연습 잠김 카드 (피그마 'section.card.locked') — 모두 가운데 정렬. 칩·버튼은 shared.module.css */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-8);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  text-align: center;
+}
+
+/* 자물쇠를 담는 동그라미 */
+.iconWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-drop-icon);
+  height: var(--size-drop-icon);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.title {
+  font-size: var(--font-locked-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.text {
+  font-size: var(--font-lead);
+  line-height: var(--space-5);
+  color: var(--color-text-sub);
+}
+
+/* 네 단계 — 가로로 한 줄 */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: var(--size-locked-step);
+  padding: var(--space-4) var(--tab-pad-x);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+/* 지금 해야 하는 단계 */
+.current {
+  background: var(--color-primary-soft);
+}
+
+.stepTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}

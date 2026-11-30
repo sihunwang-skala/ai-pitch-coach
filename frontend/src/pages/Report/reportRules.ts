@@ -1,12 +1,14 @@
 // pages/Report/reportRules.ts — 발표 리포트에서 "무엇을 보여 줄지" 고르는 규칙
 // 화면 모양(컴포넌트)과 나눠 둠: 규칙만 바꿔도 화면은 그대로, 나중에 테스트하기도 쉬움
 import type {
+  AttemptSummary,
   ReportAlert,
   ReportHabits,
   ReportHeader,
   ReportItem,
   ReportScore,
   ReportScorePoint,
+  ReportSlideSpan,
   ReportView,
 } from '@/types/api';
 import { formatClock, formatDuration } from '@/utils/duration';
@@ -188,27 +190,68 @@ function topFocusLabel(alerts: ReportAlert[]): string | null {
   return top === null ? null : FOCUS_LABEL[top];
 }
 
+// 배너 "다음 연습 · n회차"의 n = 이 제안의 마지막 회차 번호 + 1 (서버 AttemptService.nextAttemptNo와 같은 규칙)
+// 지난 회차 리포트를 볼 때도 맞게 하려고 지금 보는 회차 번호가 아니라 회차 목록으로 셈. 목록을 아직 못 받았으면 null
+export function nextAttemptNo(attempts: AttemptSummary[] | undefined): number | null {
+  if (attempts === undefined) return null;
+  return attempts.reduce((last, attempt) => Math.max(last, attempt.attemptNo), 0) + 1;
+}
+
+// 다음 연습 후보 장. 같은 장으로 돌아가 두 번 나온 구간은 하나로 합침
+interface FocusSlide {
+  page: number | null; // 몇 쪽인지 모르는 구간이면 null
+  order: number; // 처음 나온 구간의 순서 (고칠 점 수가 같을 때 앞선 것 먼저)
+  improveCount: number; // 합친 구간들의 고칠 점 수 합
+}
+
+// 고칠 점이 있는 장만, 쪽 번호가 같으면 합침. 쪽을 모르는 구간은 서로 같은 장인지 알 수 없어 합치지 않음
+export function groupFocusSlides(slides: ReportSlideSpan[]): FocusSlide[] {
+  const byPage = new Map<number, FocusSlide>();
+  const unknown: FocusSlide[] = [];
+  for (const slide of slides) {
+    if (slide.improveCount === 0) continue;
+    const focus = { page: slide.page, order: slide.order, improveCount: slide.improveCount };
+    if (slide.page === null) {
+      unknown.push(focus);
+      continue;
+    }
+    const same = byPage.get(slide.page);
+    if (same) same.improveCount += slide.improveCount;
+    else byPage.set(slide.page, focus);
+  }
+  return [...byPage.values(), ...unknown];
+}
+
+// 보여 줄 때는 장 번호 순, 모르는 장은 뒤로
+function byPage(a: FocusSlide, b: FocusSlide): number {
+  return (a.page ?? Infinity) - (b.page ?? Infinity) || a.order - b.order;
+}
+
 // 배너 "다음 연습 · 4회차 / 7장 · 11장 · 13장만 다시 신경 쓰면 돼요"
-// 1. 고칠 점이 많은 장 최대 3개 (장 번호 순으로 보여 줌). 칩 = "n장 · 그 장에서 가장 많은 고칠 점"
+// 1. 고칠 점이 많은 장 최대 3개 (같은 장은 합쳐서 셈, 장 번호 순으로 보여 줌). 칩 = "n장 · 그 장에서 가장 많은 고칠 점"
 // 2. 자리가 남으면 빠뜨린 메시지 하나 (어느 장인지는 엔진이 아직 안 줌)
 // 3. 장 구분이 없으면 전체에서 가장 많은 고칠 점 하나로
 export function pickNextFocus(report: ReportView): NextFocus {
-  const slides = (report.slideTimeline?.slides ?? [])
-    .filter((slide) => slide.improveCount > 0)
-    .sort((a, b) => b.improveCount - a.improveCount || a.n - b.n)
+  const slides = groupFocusSlides(report.slideTimeline?.slides ?? [])
+    .sort((a, b) => b.improveCount - a.improveCount || a.order - b.order)
     .slice(0, MAX_FOCUS)
-    .sort((a, b) => a.n - b.n);
+    .sort(byPage);
+  const name = (slide: FocusSlide) => `${slide.page ?? '?'}장`;
 
   const chips = slides.map((slide) => {
-    const label = topFocusLabel(report.alerts.filter((alert) => alert.slide === slide.n));
-    return `${slide.n}장 · ${label ?? `고칠 점 ${slide.improveCount}개`}`;
+    // 구간 지적의 slide는 엔진의 n이라, 쪽을 모르는 구간에선 쪽 번호가 아님 → 그때는 개수만
+    const label =
+      slide.page === null
+        ? null
+        : topFocusLabel(report.alerts.filter((alert) => alert.slide === slide.page));
+    return `${name(slide)} · ${label ?? `고칠 점 ${slide.improveCount}개`}`;
   });
   const missed = report.evidence.messages?.missed[0]?.text;
   if (chips.length < MAX_FOCUS && missed) chips.push(`빠뜨린 메시지 · ${missed}`);
 
   if (slides.length > 0) {
     return {
-      title: `${slides.map((slide) => `${slide.n}장`).join(' · ')}만 다시 신경 쓰면 돼요`,
+      title: `${slides.map(name).join(' · ')}만 다시 신경 쓰면 돼요`,
       chips,
     };
   }
