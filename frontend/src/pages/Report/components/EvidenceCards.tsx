@@ -52,7 +52,9 @@ function SeekButton({
   if (!canSeek) return <span className={styles.time}>{time}</span>;
   return (
     <button type="button" className={styles.seek} onClick={() => onSeek(sec)}>
-      ▶ {label} · {time}
+      {/* 종이에서는 누를 수 없어서 "▶ 장면 보기 ·"는 빼고 시각만 남김 (@media print) */}
+      <span className={styles.seekLabel}>▶ {label} · </span>
+      {time}
     </button>
   );
 }
@@ -108,28 +110,28 @@ function MessagesCard({
                 aria-expanded={isDeliveredOpen}
                 onClick={() => setIsDeliveredOpen((open) => !open)}
               >
-                전달한 메시지 {messages.delivered.length}개 {isDeliveredOpen ? '접기 ⌃' : '보기 ⌄'}
+                전달한 메시지 {messages.delivered.length}개{' '}
+                <span className={styles.moreToggle}>{isDeliveredOpen ? '접기 ⌃' : '보기 ⌄'}</span>
               </button>
-              {isDeliveredOpen && (
-                <ul className={styles.list}>
-                  {messages.delivered.map((message, index) => (
-                    <li key={`${index}-${message.id ?? ''}`} className={styles.delivered}>
-                      <span className={styles.deliveredText}>{message.text}</span>
-                      {message.quote !== null && (
-                        <span className={styles.boxText}>“{message.quote}”</span>
-                      )}
-                      {message.startSec !== null && (
-                        <SeekButton
-                          sec={message.startSec}
-                          label="장면 보기"
-                          canSeek={canSeek}
-                          onSeek={onSeek}
-                        />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {/* 접혀 있어도 그려 두고 hidden으로만 숨김 → 인쇄할 때는 CSS로 펼쳐서 같이 찍힘 */}
+              <ul className={`${styles.list} ${styles.deliveredList}`} hidden={!isDeliveredOpen}>
+                {messages.delivered.map((message, index) => (
+                  <li key={`${index}-${message.id ?? ''}`} className={styles.delivered}>
+                    <span className={styles.deliveredText}>{message.text}</span>
+                    {message.quote !== null && (
+                      <span className={styles.boxText}>“{message.quote}”</span>
+                    )}
+                    {message.startSec !== null && (
+                      <SeekButton
+                        sec={message.startSec}
+                        label="장면 보기"
+                        canSeek={canSeek}
+                        onSeek={onSeek}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
             </>
           )}
         </>

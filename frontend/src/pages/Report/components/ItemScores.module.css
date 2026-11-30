@@ -283,3 +283,31 @@
     padding: var(--space-3) var(--space-4) var(--space-4);
   }
 }
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 접혀 있어도 펼친 모양으로 찍음
+   패널 내용은 접혀 있어도 그려져 있고 hidden으로만 가려져 있어서 CSS만으로 펼침 (화면의 여닫기 상태는 그대로) */
+@media print {
+  .panel[hidden] {
+    display: flex;
+  }
+
+  .pills,
+  .toggle {
+    display: none; /* 접힌 줄의 칩·"근거 펼쳐 보기"는 펼친 내용과 겹침 */
+  }
+
+  .card {
+    box-shadow: none;
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  /* 새 쪽에서 시작: 1쪽 = 영상·점수 요약, 2쪽부터 = 항목별 근거
+     (제목만 앞 장 끝에 홀로 남는 일을 break-after: avoid로 막으려 했는데 Chrome이 grid 앞에서는 안 지킴) */
+  .card {
+    break-before: page;
+  }
+
+  .tile {
+    break-inside: avoid;
+  }
+}

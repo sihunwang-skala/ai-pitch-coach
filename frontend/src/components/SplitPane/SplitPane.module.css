@@ -86,3 +86,21 @@
     padding-right: var(--space-4);
   }
 }
+
+/* 인쇄할 때 — 왼쪽 패널·아래 고정 줄은 빼고 본문만, 안쪽 스크롤을 풀어 여러 장으로 (styles/print.css) */
+@media print {
+  .left,
+  .footer {
+    display: none;
+  }
+
+  .pane {
+    display: block;
+  }
+
+  .content {
+    overflow: visible;
+    padding: 0;
+    background: none;
+  }
+}

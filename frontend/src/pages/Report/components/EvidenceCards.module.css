@@ -219,3 +219,49 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 전달한 메시지 목록 — display: flex가 hidden 속성을 덮어쓰지 않게 */
+.deliveredList[hidden] {
+  display: none;
+}
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 접힌 "전달한 메시지"도 펼치고, 누르는 글은 빼고 시각만 */
+@media print {
+  .deliveredList[hidden] {
+    display: flex;
+  }
+
+  .moreToggle,
+  .seekLabel {
+    display: none;
+  }
+
+  .more {
+    color: var(--color-text); /* "전달한 메시지 n개"는 종이에서 목록 제목 */
+    break-after: avoid;
+  }
+
+  .card {
+    box-shadow: none;
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  .endings {
+    display: block; /* flex 안에서는 Chrome이 break-inside를 안 지켜서 블록으로 */
+    break-inside: avoid; /* 말끝 막대와 설명이 두 장으로 갈리지 않게 */
+  }
+
+  .endings > * + * {
+    margin-top: var(--space-1-5);
+  }
+
+  .seek {
+    font-weight: var(--font-weight-regular);
+    color: var(--color-text-sub);
+  }
+
+  .box,
+  .delivered {
+    break-inside: avoid;
+  }
+}

@@ -6,7 +6,7 @@
      비슷한 문장(_similar)은 한 묶음(variants), 1번만 나온 메시지는 dropped에 "5번 중 1번만", 순서는 횟수 많은 순
   2. 대표 문장의 근거 구절 확인: 이미 회차 안 _check를 통과하므로 정상 자료에선 그대로 — quote_in이 거짓이면 버리는지 확인
   3. LLM_SEED=off(SEED None) → 모든 회차 시드 None, extract(seed=…) 기본값은 llm.SEED 그대로(test_extract_seed와 같은 뜻)
-  4. 서버 ?save=false: 후보를 돌려주고 발표 건 메시지는 그대로, saved false, quality 칸 / 기본 save=true는 예전처럼 저장
+  4. 서버 기본·?save=false: 후보를 돌려주고 발표 건 메시지는 그대로, saved false, quality 칸 / ?save=true만 저장
   5. 서버 503: 분석 lock을 누가 쥐고 있거나 분석 작업이 받아 적는 중이면 기다리지 않고 바로 503(+Retry-After), 메시지 그대로.
      lock은 503 뒤에도·정상 뒤에도 풀려 있음
   6. 서버 ?runs=3: extract_multi로, 메시지에 count. runs=9는 400
@@ -119,9 +119,12 @@ def t4_save_false():
     assert j["saved"] is False and [m["text"] for m in j["messages"]] == [A["text"], B["text"]], j
     assert j["quality"] and len(j["quality"]["messages"]) == 2, j["quality"]
     assert [m["text"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["사용자가 직접 넣은 메시지"]
+    # 기본(save 없음)도 저장하지 않는다 — 사용자가 정한 메시지를 덮어쓰지 않게(#123·#129 리뷰). 저장은 ?save=true일 때만
     r = c.post(f"/api/projects/{pid}/messages/auto")
+    assert r.json()["saved"] is False and [m["text"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["사용자가 직접 넣은 메시지"]
+    r = c.post(f"/api/projects/{pid}/messages/auto?save=true")
     assert r.json()["saved"] is True and [m["id"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["M1", "M2"]
-    print("4 통과: save=false 후보만(저장 그대로), 기본은 예전처럼 저장, quality 칸")
+    print("4 통과: 기본·save=false는 후보만(저장 그대로), save=true만 저장, quality 칸")
     return server, c, pid, tmp
 
 

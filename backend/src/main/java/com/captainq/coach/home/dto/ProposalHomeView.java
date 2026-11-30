@@ -10,7 +10,7 @@ import java.util.List;
  */
 public record ProposalHomeView(
         Integer presentationMinutes,    // 제한 시간(분). 안 정했으면 null
-        Integer slidePageCount,         // 올린 발표 자료의 장 수. 안 올렸으면 null, 올렸는데 장 수를 아직 모르면 0
+        Integer slidePageCount,         // 올린 발표 자료의 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
         boolean slidesUploaded,         // 발표 자료를 올렸는지 (단계 ① 완료)
         boolean analyzing,              // 분석 중인 회차가 있는지 (단계 ③ "분석 중")
         List<HomeAttempt> attempts,     // 분석이 끝난 회차들, 회차 순 (카드 막대 · 회차별 발표 시간)

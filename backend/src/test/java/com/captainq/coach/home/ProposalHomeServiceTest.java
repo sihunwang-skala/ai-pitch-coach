@@ -4,6 +4,7 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.attempt.ReportDigest;
 import com.captainq.coach.attempt.ReportDigestReader;
+import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.global.exception.BusinessException;
@@ -66,5 +67,41 @@ class ProposalHomeServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
         verify(documentRepository, never()).findByProposalIdAndType(9L, DocumentType.SLIDES);
+    }
+
+    @Test
+    void 영상을_올리는_중이어도_분석_중으로_봐서_첫_리허설을_권하지_않음() { // #115 리뷰 1
+        Attempt uploading = Attempt.uploaded(proposal, 1); // 방금 만든 회차, 아직 UPLOADING
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(uploading));
+
+        ProposalHomeView home = service.getHome(7L);
+
+        assertThat(home.analyzing()).isTrue();
+        assertThat(home.todos()).extracting("title").doesNotContain("첫 리허설 하기");
+    }
+
+    @Test
+    void 오래전에_올리다_그만둔_회차는_올리는_중이_아님() { // 탭을 닫으면 UPLOADING이 그대로 남음
+        Attempt abandoned = Attempt.uploaded(proposal, 1);
+        LocalDateTime later = LocalDateTime.now().plus(ProposalHomeService.UPLOAD_IN_PROGRESS).plusMinutes(1);
+
+        assertThat(abandoned.isUploadInProgress(ProposalHomeService.UPLOAD_IN_PROGRESS, LocalDateTime.now())).isTrue();
+        assertThat(abandoned.isUploadInProgress(ProposalHomeService.UPLOAD_IN_PROGRESS, later)).isFalse();
+    }
+
+    @Test
+    void 발표_자료를_올렸는데_장_수를_모르면_장_수는_null() { // #115 리뷰 2: 0을 "모름"으로 쓰지 않음
+        Document slides = mock(Document.class);
+        // 장 수 추출 전 = null. 직접 정해야 함: mock은 Integer 같은 숫자 감싼 타입에 null이 아니라 0을 돌려줌
+        when(slides.getPageCount()).thenReturn(null);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of());
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+
+        ProposalHomeView home = service.getHome(7L);
+
+        assertThat(home.slidesUploaded()).isTrue();
+        assertThat(home.slidePageCount()).isNull();
     }
 }

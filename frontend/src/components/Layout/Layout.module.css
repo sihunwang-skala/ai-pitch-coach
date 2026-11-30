@@ -102,3 +102,19 @@
     padding: var(--space-3) var(--space-4);
   }
 }
+
+/* 인쇄할 때 — 헤더(로고·메뉴)는 빼고, 안쪽 스크롤을 풀어 내용이 여러 장으로 이어지게 (styles/print.css) */
+@media print {
+  .layout {
+    height: auto;
+  }
+
+  .header {
+    display: none;
+  }
+
+  .main {
+    overflow: visible;
+    background: none;
+  }
+}
