@@ -30,7 +30,7 @@ from analysis import audio as A
 from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
-from analysis import coach_chat, llm, qa, strategy
+from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -930,7 +930,18 @@ def verify(rubric: str = ""):
 
 # ── 발표 건 API ──────────────────────────────────────────────
 PROJECT_FIELDS = ("title", "bid_type", "domain", "time_limit_min", "rfp_text", "company_text", "competitor_text",
-                  "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text")
+                  "proposal_text", "terms", "slide_titles", "messages", "slides_text", "script_text",
+                  # 규정 점검 입력칸 (구현기록 140, 결정기록 35 — 엔진 API·저장만, 입력 화면은 프론트 몫)
+                  # presenter_name·presenter_role·pm_name: RC1 PM 발표(엔진은 얼굴·목소리로 PM인지 모름 → 입력끼리 대조)
+                  # company_names: RC3 회사 식별(회사명·약칭·제품명·대표자명), competitor_names: RC4 경쟁사 실명
+                  # qa_time_limit_min: RC2 질의응답 시간(분). 발표 제한(time_limit_min)과 나눠 넣음
+                  "presenter_name", "presenter_role", "pm_name", "company_names", "competitor_names", "qa_time_limit_min",
+                  # score_items: 사람이 넣는 배점표(글, "평가 항목 | 서류 배점 | 발표 배점" 한 줄씩) — RFP 표를 코드가 확실히 못 읽을 때(trust false) 대신 씀
+                  # (strategy.manual_score_table, 구현기록 132). 실제 RFP 3개 중 3개가 표를 못 읽어 필요
+                  "score_items")
+PERSON_FIELDS = ("presenter_name", "presenter_role", "pm_name")
+NAME_LIST_FIELDS = ("company_names", "competitor_names")
+NAME_MAX, NAME_LIST_MAX = 60, 30  # 이름 한 개 글자 수·목록 개수 상한 (저장 파일이 커지지 않게, 설계값)
 
 
 @app.get("/api/projects", tags=["발표 건"], summary="발표 건 목록")
@@ -961,8 +972,15 @@ def _apply_project(pr, body):
         if k == "messages":
             v = [{"id": f"M{i + 1}", "text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
                   "why": m.get("why", "")} for i, m in enumerate(v or []) if str(m.get("text", "")).strip()][:10]
-        elif k == "time_limit_min":
+        elif k in ("time_limit_min", "qa_time_limit_min"):
             v = float(v) if v not in (None, "") else None
+            if v is not None and v <= 0:
+                v = None  # 0·음수 분은 "제한 없음"으로 (RC2가 0으로 나누지 않게)
+        elif k in PERSON_FIELDS:
+            v = str(v or "").strip()[:NAME_MAX]
+        elif k in NAME_LIST_FIELDS:
+            # 목록(["큐랩", "QLab"])이든 쉼표·줄바꿈 글("큐랩, QLab")이든 받아 목록으로 저장 — 나누는 규칙은 rules.names_list와 같음
+            v = [x[:NAME_MAX] for x in rules.names_list(v)][:NAME_LIST_MAX]
         elif k == "bid_type":
             v = v if v in qa.load_personas()["bid_types"] else "모름"
         elif k == "domain":
@@ -1041,11 +1059,19 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
-def auto_messages(pid: str):
+def auto_messages(pid: str, save: bool = False, runs: int = 1):
     """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
 
-    출력: {messages, dropped, model, warn}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
+    출력: {messages, dropped, model, warn, saved, quality}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
       예: "발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …", "대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …"
+      quality = 후보마다 품질 경고(msgquality, 점수 밖 "확인해 보세요", 구현기록 156)
+    ?save: 기본 false = 후보만 돌려주고 발표 건 메시지는 그대로 둔다. 저장은 사용자가 고른 것만 PUT /api/projects/{pid}로
+      (백엔드 key-messages, 엔진 개발 화면은 '저장' 버튼). 예전엔 누를 때마다 저장된 메시지(사용자가 고친 것 포함)를 후보로 덮어썼고,
+      백엔드가 2분에 끊어도 엔진은 끝까지 돌아 저장했다(#107 리뷰). ?save=true면 예전처럼 저장. saved 칸에 저장했는지
+    ?runs=N(1~5, 기본 1): N번 시드를 바꿔 뽑아 2번 이상 나온 메시지만(messages.extract_multi, 구현기록 158). 메시지마다 count·confidence.
+      LLM 호출이 N배라 오래 걸린다 — 백엔드 2분 제한을 넘을 수 있어 화면에서 고를 때만
+    503: 엔진이 리허설 분석(또는 다른 LLM·받아 적기 작업) 중이면 기다리지 않고 바로 돌려준다(구현기록 159). 예전엔 분석 lock을
+         기다려 몇 분 걸렸고 백엔드 2분 제한에 끊겼다. Retry-After 30초. 발표 건 메시지는 바뀌지 않는다
     413: 나눠도 모델 입력 한도에 못 넣음(llm.InputTooLong). 예전엔 잡지 않아 500이었다 — Ollama 8,192토큰에서 15~20분 발표 (구현기록 127)
          같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다
     """
@@ -1053,15 +1079,31 @@ def auto_messages(pid: str):
     slides = M.parse_slides_text(pr.get("slides_text", ""))
     if not slides and not pr.get("script_text"):
         raise HTTPException(400, "발표 자료나 스크립트를 먼저 넣으세요")
+    if not 1 <= runs <= M.MULTI_RUNS:
+        raise HTTPException(400, f"runs는 1~{M.MULTI_RUNS}")
     warn = []
-    with lock:  # 분석 작업과 LLM을 겹쳐 쓰지 않게
-        try:
+    # 분석 중이면 즉시 503: 접수 뒤 영상 받기·받아 적기 단계(QUEUED가 아닌 running)이거나 lock을 누가 쥐고 있으면.
+    # lock은 기다리지 않고 잡아 본다(blocking=False) — 잡았으면 끝날 때 반드시 놓는다
+    busy = any(j.get("status") == "running" and j.get("stage") not in (None, "QUEUED") for j in jobs.values())
+    if busy or not lock.acquire(blocking=False):
+        raise HTTPException(503, "엔진이 리허설 분석 중이라 지금은 메시지를 뽑지 못합니다. 분석이 끝난 뒤 다시 눌러 주세요",
+                            headers={"Retry-After": "30"})
+    try:
+        if runs > 1:
+            r = M.extract_multi(slides, pr.get("script_text", ""), runs=runs, warn=warn)
+        else:
             r = M.extract(slides, pr.get("script_text", ""), warn=warn)
-        except llm.InputTooLong as e:
-            # 413 Content Too Large: 요청(발표 자료)이 커서 처리 못 함. 문장은 사용자에게 그대로 보여도 되는 말
-            raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드나 대본을 줄여 다시 올려 주세요 ({e})"[:300])
-    pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
-    save_project(pr)
+    except llm.InputTooLong as e:
+        # 413 Content Too Large: 요청(발표 자료)이 커서 처리 못 함. 문장은 사용자에게 그대로 보여도 되는 말
+        raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드나 대본을 줄여 다시 올려 주세요 ({e})"[:300])
+    finally:
+        lock.release()
+    from analysis import msgquality  # 후보 품질 경고(점수 밖, 구현기록 156)
+    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""))
+    r["saved"] = save
+    if save:
+        pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+        save_project(pr)
     return r
 
 
