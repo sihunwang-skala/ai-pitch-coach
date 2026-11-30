@@ -42,6 +42,7 @@ try:
         check("헤더 없이 발표 건 만들기", c.post("/api/projects", json={"title": "t"}).status_code, 401)
         check("k8s 확인 GET /api/rubric은 토큰 없이", c.get("/api/rubric").status_code, 200)
         check("POST /api/rubric은 예외 아님", c.post("/api/rubric").status_code, 401)
+        check("HEAD /api/rubric도 예외 아님(probe는 GET만)", c.head("/api/rubric").status_code, 401)
         check("헤더 없이 /docs-files", c.get("/docs-files/x.md").status_code, 401)
         check("화면 파일 /web은 확인 안 함", c.get("/web/index.html").status_code, 200)
         check("401 본문", c.get("/api/reports").json(), {"detail": "엔진 토큰 필요"})

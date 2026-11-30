@@ -348,7 +348,9 @@ LOGIN = """<!doctype html><meta charset=utf-8><meta name=viewport content="width
 # 주의: 엔진 개발 화면(/web)은 브라우저라 헤더를 못 붙인다 → 토큰을 켠 배포에서는 화면이 API를 못 부른다(의도: 밖에서 못 쓰게).
 #       LAN_PASSWORD(같은 와이파이 공유)와 같이 켜지 않는다.
 ENGINE_TOKEN = os.environ.get("ENGINE_TOKEN") or None
-TOKEN_FREE = {("GET", "/api/rubric"), ("HEAD", "/api/rubric")}
+# GET만: k8s probe(startup·readiness·liveness)는 httpGet = GET. 처음엔 HEAD도 넣었는데 /api/rubric은 GET 라우트만 있어
+# HEAD는 토큰과 상관없이 405 → 예외에 둘 이유가 없어 뺌(#113 리뷰, 구현기록 120)
+TOKEN_FREE = {("GET", "/api/rubric")}
 
 
 def _needs_token(request: Request) -> bool:
