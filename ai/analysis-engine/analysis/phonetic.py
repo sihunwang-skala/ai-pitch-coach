@@ -49,7 +49,7 @@ def read_english(text):
 # 비교할 때만 쓰는 구성 낱말. 이 표와 WORDS를 조합해 새 복합 용어의 발음을 만든다.
 # read_word는 음절 수·말버릇 계산에도 쓰이므로 그 경로의 읽기는 유지한다.
 _PART_READINGS = {**WORDS, "net": "넷", "work": "워크", "network": "네트워크",
-                  "web": "웹", "server": "서버", "flow": "플로", "sync": "싱크",
+                  "city": "시티", "web": "웹", "server": "서버", "flow": "플로", "sync": "싱크",
                   "cache": "캐시", "stack": "스택", "mesh": "메시"}
 _DIGITS = ("제로", "원", "투", "쓰리", "포", "파이브", "식스", "세븐", "에이트", "나인")
 _ENGLISH = re.compile(r"[A-Za-z][A-Za-z0-9]*")
@@ -143,8 +143,12 @@ def find(term, text, thr=SOUND_MIN):
         literal = sound(term)
         if literal and literal in sound(text):
             return 1.0, literal
-        return 0.0, ""
-    t, w = sound(term), sound(text)
+        # 숫자 약어는 글자 하나만 달라도 다른 이름(B2B/B2C, N2SF 등)이다.
+        if not re.fullmatch(r"[가-힣0-9]+", key) or re.search(r"\d", term):
+            return 0.0, ""
+        t, w = key, whole
+    else:
+        t, w = sound(term), sound(text)
     if not t or not w:
         return 0.0, ""
     if t in w:
@@ -168,8 +172,13 @@ def same(a, b, thr=SOUND_MIN):
         if a.strip().upper() == "N2SF" or b.strip().upper() == "N2SF":
             other = b if a.strip().upper() == "N2SF" else a
             return bool(_N2_SHORT.fullmatch(other.strip()))
-        return read_english(a).lower().replace(" ", "") == read_english(b).lower().replace(" ", "")
-    sa, sb = sound(a), sound(b)
+        if sound(a) and sound(a) == sound(b):
+            return True
+        sa, sb = comparison_key(a), comparison_key(b)
+        if re.search(r"[a-z]", sa + sb) or re.search(r"\d", a + b):
+            return False
+    else:
+        sa, sb = sound(a), sound(b)
     if not sa or not sb:
         return False
     if sa == sb:

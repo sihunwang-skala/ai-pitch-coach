@@ -5,7 +5,7 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from analysis import crosscheck, phonetic, pipeline, scenes
+from analysis import crosscheck, phonetic, pipeline, rules, scenes
 
 
 def main():
@@ -17,11 +17,19 @@ def main():
     assert [row["used"] for row in result["terms"]] == [True, True, True, False, False, False]
     assert sentences == original
     for term, utterance in [("N2SF", "엔 투 에스 에프"), ("B2B", "비2비"), ("B2B", "비 투 비"),
-                            ("CloudFlow", "클라우드 플로"), ("DataOps", "데이터 옵스")]:
+                            ("Edge Cache", "엣지 캐쉬"), ("datamesh", "데이터 메쉬"),
+                            ("SmartCity", "스마트시티"), ("smart city", "스마트시티"),
+                            ("CloudFlow", "클라우드 플로우"), ("CloudFlow", "클라우드 플로"), ("DataOps", "데이터 옵스")]:
         assert phonetic.same(term, utterance) and phonetic.find(term, utterance)[0]
     for term, utterance in [("N2SF", "엔투비"), ("N2SF", "엔투에스지"), ("N3SF", "엔투"),
                             ("quuxplatform", "플랫폼"), ("B2B", "비투씨")]:
         assert not phonetic.find(term, utterance)[0] and not phonetic.same(term, utterance)
+    with patch.object(crosscheck.llm, "_ask_views", return_value={}):
+        unresolved = crosscheck.check_terms(sentences, ["quuxplatform"])
+    assert unresolved["terms"][0]["status"] == crosscheck.ST_UNSURE
+    card = rules.check_terms_group(unresolved)
+    assert card["status"] == rules.ST_SKIP and not card["items"]
+    assert crosscheck._used("quuxplatform", [{"text": "quuxplatform"}])
     assert not crosscheck._near("QuuxPlatform", "FrooPlatform")
     assert phonetic.read_word("B2B") == "비2비"
 
