@@ -944,6 +944,46 @@ def build(project, report, prev_report=None, msgs_in=None):
             "prev_count": prev_count,
             "resolve_rate": round(len(resolved) / prev_count, 3) if prev_count else None,
             "top5_stability": stability, "estimated_last": True, "llm": False}
-    return {"qa_materials": kept, "qa_materials_info": info, "qa_cards": cards,
-            "evaluator_view": evaluator_view(reqs, kept, report.get("messages"), sents, project),
-            "backup_slides": backup_slides(kept, report.get("slides"), project)}
+    out = {"qa_materials": kept, "qa_materials_info": info, "qa_cards": cards,
+           "evaluator_view": evaluator_view(reqs, kept, report.get("messages"), sents, project),
+           "backup_slides": backup_slides(kept, report.get("slides"), project)}
+    if report.get("questions"):
+        out["questions"] = link_questions(report["questions"], kept)
+    return out
+
+
+QUESTION_LINK_MIN = 3  # 리포트 예상 질문 ↔ 질문 재료를 같은 질문으로 볼 낱말 겹침 수 [설계값 — 질문 글이 재료보다 길어 LINK_MIN 2보다 높게]
+
+
+def link_questions(questions, materials):
+    """리포트 예상 질문(코칭 LLM, questions[])마다 가장 가까운 질문 재료를 찾아 원문 확인된 근거를 붙인다 (결정 7·결정기록 40).
+
+    왜: 예상 질문의 basis("재료2; 전사문 170초 …")는 LLM이 쓴 글이라 원문과 맞대 보지 않았다. 질문 재료는 근거마다 원문 일치를
+        확인했으므로, 같은 주제의 재료가 있으면 그 근거를 쓰고, 없으면 "근거 확인 안 됨"으로 정직하게 표시한다.
+    같은 질문: 질문 글 ↔ 재료 질문 글의 낱말 겹침이 QUESTION_LINK_MIN 이상(재료와 같은 숫자가 질문에 있으면 LINK_MIN 2 이상)인 것 중
+      가장 많이 겹친 재료. 재료 질문에 숫자가 있으면 그 숫자가 질문에도 있어야 함. 근거 인용(긴 발화·문서 문장)은 겹침에 넣지 않는다 —
+      11/30 데모 점검에서 인용까지 넣었더니 "개인정보 재식별" 질문이 "370통" 재료에 붙었다 (구현기록 172)
+    출력: 질문 복사본에 material_id · evidence_refs(재료 것 그대로) · basis_status("질문 재료 근거" / "근거 확인 안 됨") 추가.
+          원래 칸(perspective·stance·q·direction·basis)은 그대로 — 화면이 깨지지 않게 칸만 더함
+    """
+    out = []
+    for q in questions or []:
+        if not isinstance(q, dict):
+            out.append(q)
+            continue
+        text = q.get("q") or ""
+        qn = {(round(v, 6), u) for v, u, _ in C.numbers_in(text)}
+        best, best_o = None, 0
+        for m in materials or []:
+            mn = {(round(v, 6), u) for v, u, _ in C.numbers_in(m.get("question", ""))}
+            if mn and not (mn & qn):
+                continue  # 재료가 숫자 질문인데 그 숫자가 이 질문에 없음 → 다른 질문
+            o = _overlap(text, m.get("question", ""))
+            need = LINK_MIN if (mn & qn) else QUESTION_LINK_MIN
+            if o >= need and o > best_o:
+                best, best_o = m, o
+        if best is not None:
+            out.append({**q, "material_id": best["id"], "evidence_refs": best.get("evidence_refs", []), "basis_status": "질문 재료 근거"})
+        else:
+            out.append({**q, "material_id": None, "evidence_refs": [], "basis_status": "근거 확인 안 됨"})
+    return out

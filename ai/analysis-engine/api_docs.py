@@ -99,6 +99,7 @@ class Report(Open):
     rule_checks: Optional[dict[str, Any]] = Field(None, description="규정 점검 {in_score: false, flagged, skipped, checks[]{id RC1~RC6, label, "
                                                   "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
                                                   "발표 건이 없으면 null (형식 1.8)")
+    questions: list[dict[str, Any]] = Field(default=[], description="리포트 예상 질문 {perspective, stance, q, direction, basis(LLM이 쓴 글)} + 형식 1.8: material_id(가장 가까운 질문 재료 id 또는 null), evidence_refs(그 재료의 원문 확인된 근거), basis_status 질문 재료 근거/근거 확인 안 됨")
     qa_materials: list[dict[str, Any]] = Field(default=[], description="질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], "
                                               "evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, "
                                               "priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)")
