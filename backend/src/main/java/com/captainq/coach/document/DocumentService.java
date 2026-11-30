@@ -7,17 +7,14 @@ import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -32,33 +29,25 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final ProposalRepository proposalRepository;
     private final DocumentStorage documentStorage;
-    private final DocumentPageCounter documentPageCounter;
 
-    // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트
-    // 쪽 수를 세기 전에 올린 파일(PENDING)은 여기서 한 번 세서 저장 → 예전에 올린 파일이 계속 "준비 중"으로 남지 않게
-    @Transactional
+    // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트 (쪽 수를 세기 전에 올린 파일은 DocumentUploader가 먼저 셈)
     public List<DocumentResponse> getDocuments(Long proposalId) {
         getProposalEntity(proposalId); // 없는 제안이면 404
-        List<Document> documents = documentRepository.findAllByProposalId(proposalId);
-        for (Document document : documents) {
-            if (document.getExtractStatus() == ExtractStatus.PENDING) {
-                countSavedFile(document);
-            }
-        }
-        return documents.stream()
+        return documentRepository.findAllByProposalId(proposalId)
+                .stream()
                 .map(DocumentResponse::from)
                 .toList();
     }
 
-    // 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다
+    /**
+     * 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다.
+     * 확장자 검사(validateFile)와 쪽 수 세기는 DocumentUploader가 트랜잭션 전에 끝내고 pageCount로 넘김
+     * (큰 파일을 여는 동안 DB 연결을 붙잡지 않게). 셀 수 없는 파일이면 pageCount는 null
+     */
     @Transactional
-    public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
+    public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
         Proposal proposal = getProposalEntity(proposalId);
-        validateFile(type, file);
-
         String originalName = file.getOriginalFilename();
-        // 저장하기 전에 열어 봄: 못 여는 파일이면 여기서 DOCUMENT_BROKEN으로 멈춰서, 이전에 올린 파일이 그대로 남음
-        Integer pageCount = documentPageCounter.count(originalName, readBytes(file));
         Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
 
         Document document;
@@ -81,6 +70,37 @@ public class DocumentService {
     }
 
     /**
+     * 쪽 수를 세기 전에 올린 문서(PENDING) — 이 기능 전에 올린 파일. 없는 제안이면 404.
+     * DocumentUploader가 이 목록의 파일을 트랜잭션 밖에서 세고 saveCount·saveCountFailed로 저장함
+     */
+    public List<UncountedDocument> findUncounted(Long proposalId) {
+        getProposalEntity(proposalId);
+        return documentRepository.findAllByProposalId(proposalId).stream()
+                .filter(document -> document.getExtractStatus() == ExtractStatus.PENDING)
+                .map(document -> new UncountedDocument(document.getId(), document.getVersion(),
+                        document.getFileName(), document.getStorageKey()))
+                .toList();
+    }
+
+    // 센 쪽 수를 저장. 세는 사이에 새 파일로 바뀌었으면(버전이 다름) 그 파일은 올릴 때 이미 셌으니 건드리지 않음
+    @Transactional
+    public void saveCount(Long documentId, int version, Integer pageCount) {
+        findStillUncounted(documentId, version).ifPresent(document -> document.markExtracted(pageCount));
+    }
+
+    // 파일을 열지 못함 → FAILED("올리기 실패" 칩). 버전 확인은 saveCount와 같음
+    @Transactional
+    public void saveCountFailed(Long documentId, int version) {
+        findStillUncounted(documentId, version).ifPresent(Document::markExtractFailed);
+    }
+
+    private Optional<Document> findStillUncounted(Long documentId, int version) {
+        return documentRepository.findById(documentId)
+                .filter(document -> document.getVersion() == version
+                        && document.getExtractStatus() == ExtractStatus.PENDING);
+    }
+
+    /**
      * 그 제안에 올린 그 종류 문서의 최신 버전 번호만 (파일은 읽지 않음). 올린 적 없으면 빈 Optional.
      * 엔진에 이미 보낸 버전과 같으면 파일을 읽을 필요가 없어서, 버전을 먼저 보고 다를 때만 findLatestFile을 부름
      */
@@ -100,8 +120,8 @@ public class DocumentService {
                         documentStorage.read(document.getStorageKey())));
     }
 
-    // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다
-    private void validateFile(DocumentType type, MultipartFile file) {
+    // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다 (DocumentUploader가 쪽 수를 세기 전에 부름)
+    static void validateFile(DocumentType type, MultipartFile file) {
         if (file.isEmpty()) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
         }
@@ -120,29 +140,6 @@ public class DocumentService {
         }
         if (!allowed) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
-        }
-    }
-
-    // 예전에 올린 파일을 저장소에서 읽어 쪽 수를 셈. 못 열면 FAILED("올리기 실패" 칩)
-    // 저장소에서 못 읽은 것(DOCUMENT_READ_FAILED)은 파일 문제가 아닐 수 있어서 PENDING 그대로 두고 다음에 다시 셈
-    private void countSavedFile(Document document) {
-        try {
-            byte[] content = documentStorage.read(document.getStorageKey());
-            document.markExtracted(documentPageCounter.count(document.getFileName(), content));
-        } catch (BusinessException e) {
-            if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
-                document.markExtractFailed();
-            } else {
-                log.warn("예전에 올린 문서의 쪽 수를 세지 못함: documentId={} error={}", document.getId(), e.getErrorCode());
-            }
-        }
-    }
-
-    private byte[] readBytes(MultipartFile file) {
-        try {
-            return file.getBytes();
-        } catch (IOException e) {
-            throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
         }
     }
 
