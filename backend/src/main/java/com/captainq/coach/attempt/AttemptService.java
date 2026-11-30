@@ -159,7 +159,7 @@ public class AttemptService {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL);
         }
         attempt.claimAnalysis(now);
-        return AnalysisClaim.claimed();
+        return AnalysisClaim.acquired();
     }
 
     // 엔진 요청이 실패하면 선점을 풀어 줌 → 사용자가 같은 회차를 바로 다시 시작할 수 있음

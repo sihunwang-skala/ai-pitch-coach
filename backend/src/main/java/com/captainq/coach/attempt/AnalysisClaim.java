@@ -8,7 +8,8 @@ import com.captainq.coach.attempt.dto.AttemptStatusResponse;
  */
 public record AnalysisClaim(boolean claimed, AttemptStatusResponse current) {
 
-    public static AnalysisClaim claimed() {
+    // 이름이 claimed()가 아닌 이유: record는 칸 claimed의 조회 메서드 claimed()를 자동으로 만들어서 같은 이름을 쓸 수 없음
+    public static AnalysisClaim acquired() {
         return new AnalysisClaim(true, null);
     }
 

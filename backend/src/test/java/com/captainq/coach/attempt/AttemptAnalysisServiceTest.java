@@ -267,7 +267,7 @@ class AttemptAnalysisServiceTest {
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
         when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L))).thenReturn("r9");
-        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.claimed());
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired());
         // 브라우저가 다른 project_id를 보내도 서버가 아는 번호로 덮어씀
         MockMultipartFile timeline = new MockMultipartFile("timeline", "timeline.json", "application/json",
                 "{\"fps\": 10, \"project_id\": \"engine-ui\"}".getBytes(StandardCharsets.UTF_8));
@@ -353,7 +353,7 @@ class AttemptAnalysisServiceTest {
     @Test
     void 엔진_요청이_실패하면_선점을_풀고_오류를_그대로() {
         uploadedAttemptWithVideo();
-        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.claimed());
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired());
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://s3/get");
         when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L)))
