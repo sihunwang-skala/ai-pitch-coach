@@ -2,6 +2,8 @@
 
 실행: .venv/bin/uvicorn server:app --port 8000   →  http://localhost:8000
 """
+import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -42,6 +44,7 @@ for d in (DATA, PROJECTS, QA):
     d.mkdir(parents=True, exist_ok=True)
 # 영상 보관 기간(일). 지나면 영상만 지우고 수치·전사문은 남긴다 (과제 설명서 진행 가이드: 촬영 동의·보관·삭제)
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
+RETENTION_CHECK_SECONDS = 3600
 # 영상 주소로 받기 (백엔드가 발급한 S3 presigned GET, 구현기록 60). 아무 주소나 받으면 엔진이 내부망을 대신 열어 주게 되므로
 # 팀 버킷의 정해진 경로만 받는다: <버킷>.s3[.<리전>].amazonaws.com/<접두어>… 또는 s3[.<리전>].amazonaws.com/<버킷>/<접두어>…
 MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "skala-gj-finalproj-g3-1")
@@ -59,8 +62,30 @@ MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".m4a", ".mp3", ".wav"}
 
 import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
 
-# version: Swagger 맨 위에 보이는 형식 번호. 손으로 적으면 1.1에 멈춰 있어서(11/23 확인) SCHEMA_VERSION을 그대로 씀
-app = FastAPI(title="발표 코칭 분석 엔진 API", version=f"report 형식 {SCHEMA_VERSION}", openapi_tags=D.TAGS,
+
+@asynccontextmanager
+async def lifespan(app):
+    # 첫 정리를 끝낸 뒤 복구 작업이 분석 잠금을 잡도록 한다.
+    purge_old_media()
+    _resume_unfinished()
+    stop = asyncio.Event()
+
+    async def maintain_retention():
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=RETENTION_CHECK_SECONDS)
+            except asyncio.TimeoutError:
+                await asyncio.to_thread(purge_old_media)
+
+    task = asyncio.create_task(maintain_retention())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+app = FastAPI(lifespan=lifespan, title="발표 코칭 분석 엔진 API", version=f"report 형식 {SCHEMA_VERSION}", openapi_tags=D.TAGS,
               description="영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: "
                           "POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. "
                           "칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C")
@@ -326,15 +351,47 @@ def _start(sid, media, timeline, title, created, url=None):
 
 
 def _resume_unfinished():
-    """서버가 분석 도중 꺼졌던 세션을 다시 분석한다 (영상이 0바이트면 건너뜀)."""
+    """완료되지 않은 직접 업로드를 다시 접수한다. 회차 하나의 손상은 그 회차 안에서 처리한다."""
     for d in sorted(DATA.iterdir()):
-        media = next(d.glob("media.*"), None)
-        if (d / "report.json").exists() or (d / "error.json").exists() or not media or media.stat().st_size == 0:
-            continue
-        meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
-        sid = d.name
-        created = kst(meta.get("created") or datetime.strptime(sid[:15], "%Y%m%d-%H%M%S").isoformat())
-        _start(sid, media, json.loads((d / "timeline.json").read_text()), meta.get("title", "제목 없음"), created)
+        title, created, timeline = "제목 없음", clock.now(), {}
+        try:
+            if not d.is_dir() or (d / "report.json").exists() or (d / "error.json").exists():
+                continue
+            meta = _meta(d)
+            if not isinstance(meta, dict):
+                raise ValueError("meta.json 형식 오류")
+            if meta.get("source_url"):
+                continue  # S3 다운로드 주소 재발급은 백엔드 담당
+            title = meta.get("title") or title
+            created = _session_created(d, meta)
+            media = next(d.glob("media.*"), None)
+            if not media or not media.is_file() or media.stat().st_size == 0:
+                raise ValueError("복구할 영상 없음")
+            saved = json.loads((d / "timeline.json").read_text())
+            if not isinstance(saved, dict):
+                raise ValueError("timeline.json 형식 오류")
+            timeline = saved
+            _start(d.name, media, timeline, title, created)
+        except (ValueError, OverflowError, RecursionError, OSError) as exc:
+            logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
+            failure = _failed(d.name, title, created, timeline, exc)
+            try:
+                tmp = d / "error.json.tmp"
+                tmp.write_text(json.dumps(failure, ensure_ascii=False))
+                tmp.replace(d / "error.json")
+            except OSError:
+                logging.exception("리허설 복구 실패 기록 저장 불가: %s", d.name)
+
+
+def _session_created(d, meta):
+    value = meta.get("created")
+    if isinstance(value, str):
+        try:
+            datetime.fromisoformat(value)
+            return kst(value)
+        except ValueError:
+            pass
+    return kst(datetime.strptime(d.name[:15], "%Y%m%d-%H%M%S").isoformat())
 
 
 # ── 발표 건 ─────────────────────────────────────────────────
@@ -358,19 +415,37 @@ def _meta(d):
 def previous(sid, project_id, title, created):
     """같은 발표 건(없으면 같은 제목)의 바로 앞 회차 리포트와 그 회차의 채점."""
     best = None
+    best_time = None
+    cutoff = datetime.fromisoformat(kst(created))
     for d in DATA.iterdir():
         p = d / "report.json"
         if d.name == sid or not p.exists():
             continue
-        r = json.loads(p.read_text())
-        same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
-        # 시각은 kst()로 맞춰 비교한다: 예전 값은 시간대 표시가 없고 새 값은 +09:00이라 문자열로 바로 비교하면 틀린다
-        if same and kst(r["created"]) < kst(created) and (best is None or kst(r["created"]) > kst(best["created"])):
-            best = r
+        try:
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict) or r.get("id") != d.name:
+                raise ValueError("회차 리포트 ID 오류")
+            same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
+            if not same:
+                continue
+            report_time = datetime.fromisoformat(kst(r["created"]))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
+            continue
+        if report_time < cutoff and (best_time is None or report_time > best_time):
+            best, best_time = r, report_time
     if not best:
         return None
     rd = DATA / best["id"] / "ratings"
-    ratings = [json.loads(f.read_text()) for f in sorted(rd.glob("*.json"))] if rd.exists() else []
+    ratings = []
+    for f in sorted(rd.glob("*.json")):
+        try:
+            rating = json.loads(f.read_text())
+            if not isinstance(rating, dict):
+                raise ValueError("채점 형식 오류")
+            ratings.append(rating)
+        except (ValueError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 채점 건너뜀: %s/%s (%s)", best["id"], f.name, type(exc).__name__)
     return {"report": best, "ratings": ratings}
 
 
@@ -380,10 +455,22 @@ def purge_old_media():
         return
     now = datetime.now(KST)
     for d in DATA.iterdir():
-        created = kst(_meta(d).get("created"))
-        media = next(d.glob("media.*"), None) or ((d / RESEARCH_FILE) if (d / RESEARCH_FILE).exists() else None)
-        if media and created and (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS and (d / "report.json").exists():
-            _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
+        try:
+            if jobs.get(d.name, {}).get("status") == "running":
+                continue
+            if not ((d / "report.json").is_file() or (d / "error.json").is_file()):
+                continue
+            if not (next(d.glob("media.*"), None) or (d / RESEARCH_FILE).is_file()):
+                continue
+            try:
+                meta = _meta(d)
+            except (ValueError, RecursionError):
+                meta = {}  # 복구 실패 회차도 회차 번호의 접수 시각으로 보관 기간을 계산한다.
+            created = _session_created(d, meta if isinstance(meta, dict) else {})
+            if (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS:
+                _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
+        except (ValueError, OverflowError, RecursionError, OSError):
+            logging.exception("리허설 보관 기간 정리 실패: %s", d.name)
 
 
 RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 점·얼굴 계수, 구현기록 75)
@@ -392,18 +479,19 @@ RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 
 def _delete_media(d, why, research=True):
     """영상(과 연구 모드 원자료)을 지운다. research=False는 S3 영상 임시 파일만 지울 때(원자료는 보관 기간까지 남김)."""
     for m in d.glob("media.*"):
-        m.unlink()
+        m.unlink(missing_ok=True)
     if research:
         (d / RESEARCH_FILE).unlink(missing_ok=True)
     p = d / "report.json"
     if p.exists():
-        r = json.loads(p.read_text())
-        r["media_deleted"] = {"at": clock.now(), "why": why}
-        p.write_text(json.dumps(r, ensure_ascii=False))
-
-
-_resume_unfinished()
-purge_old_media()
+        with lock:  # 주기 정리와 대본 재채점이 서로의 리포트 변경을 덮어쓰지 않도록 한다.
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict):
+                raise ValueError("report.json 형식 오류")
+            r["media_deleted"] = {"at": clock.now(), "why": why}
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(r, ensure_ascii=False))
+            tmp.replace(p)
 
 
 # ── 같은 와이파이의 팀원 접속 (tools/serve_lan.py가 LAN_PASSWORD를 넣고 HTTPS로 띄울 때만 켜짐) ──
@@ -750,19 +838,19 @@ def get_script(sid: str):
 @app.post("/api/reports/{sid}/script", tags=["리포트"], summary="스크립트·발표 상황 바꿔 다시 채점(받아 적기 재사용)")
 def update_script(sid: str, body: dict = Body(...)):
     """대본·상황을 바꿔 태그 판정과 점수를 다시 계산한다 (전사·코칭 생략, 새 구성 체크만 LLM)."""
-    r = _report(sid)
-    d = DATA / sid
-    tl = json.loads((d / "timeline.json").read_text())
-    if "script" in body:
-        tl["script"] = str(body["script"])[:20000]
-    if "context" in body:
-        tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
-    if "exclude_restarts" in body:
-        tl["exclude_restarts"] = bool(body["exclude_restarts"])
-    (d / "timeline.json").write_text(json.dumps(tl))
-    with lock:  # 구성 체크에서 LLM을 쓸 수 있어 분석 작업과 겹치지 않게
+    with lock:
+        r = _report(sid)
+        d = DATA / sid
+        tl = json.loads((d / "timeline.json").read_text())
+        if "script" in body:
+            tl["script"] = str(body["script"])[:20000]
+        if "context" in body:
+            tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
+        if "exclude_restarts" in body:
+            tl["exclude_restarts"] = bool(body["exclude_restarts"])
+        (d / "timeline.json").write_text(json.dumps(tl))
         r = rescore(r, tl, project=load_project(r.get("project_id")))
-    (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
+        (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
     return {"ok": True}
 
 
