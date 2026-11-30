@@ -313,7 +313,7 @@ def _new_sid():
 #     복사가 끝나기 전 둘째 요청이 받은 id는 잠깐(복사하는 동안) GET /api/jobs에서 404일 수 있다. 첫 요청이 그 뒤 실패하면
 #     둘째가 받은 id는 끝내 404 — 첫 요청이 실패 응답을 받은 백엔드가 같은 키로 다시 보내면 새로 접수된다(드묾, 리뷰 3).
 IDEM_FILE = "idempotency_key.txt"
-IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-5-1" 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
+IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-{회차}-video-{영상}-{번호}"(예 "attempt-5-video-15-1") 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
 idem_lock = threading.Lock()
 idem_ids: dict | None = None  # 키 → 세션 id. None = 아직 안 읽음(엔진 켠 뒤 처음 쓸 때 DATA에서 다시 만듦)
 idem_pending: set = set()  # id는 정했지만 접수(폴더 만들기·영상 복사)가 아직 안 끝난 세션. 이 사이 같은 키도 같은 id로
