@@ -2,6 +2,8 @@
 import argparse
 from collections import Counter, defaultdict
 from random import Random
+from difflib import SequenceMatcher
+from itertools import groupby
 import unicodedata
 
 import numpy as np
@@ -28,11 +30,15 @@ def read_cues(path):
     content = path.read_text(encoding="utf-8-sig").strip()
     if not content:
         raise ValueError("정답 SRT에 발화가 없습니다.")
-    for block in re.split(r"\n\s*\n", content):
-        index, interval, *lines = block.splitlines()
-        start, end = map(seconds, interval.split(" --> "))
-        if not lines or end <= start or (cues and start < cues[-1]["end"]):
-            raise ValueError(f"SRT {index}번의 구간과 본문을 확인해 주세요.")
+    for n, block in enumerate(re.split(r"\n\s*\n", content), 1):
+        parts = block.splitlines()
+        try:
+            index, interval, *lines = parts
+            start, end = map(seconds, interval.split(" --> "))
+            if not index.isdecimal() or not lines or end <= start or (cues and start < cues[-1]["end"]):
+                raise ValueError()
+        except ValueError as exc:
+            raise ValueError(f"SRT {n}번 블록의 번호·시각·본문을 확인해 주세요.") from exc
         cues.append(dict(start=start, end=end, reference=" ".join(lines)))
     return cues
 
@@ -81,28 +87,52 @@ def number_alignment(reference, recognized):
     return detail, inserted
 
 
+def compare_text(reference, recognized):
+    nums, fillers = tokens(reference)
+    got_nums, got_fillers = tokens(recognized)
+    numbers, inserted = number_alignment(nums, got_nums)
+    return dict(reference=reference, recognized=recognized, numbers=numbers, inserted_numbers=inserted,
+                fillers=difference(fillers, got_fillers))
+
+
+def assign_words(cues, words):
+    """같은 낱말이 같은 순서로 나오는 곳을 먼저 잇고 나머지는 겹친 시간으로 배정한다."""
+    expected = [(characters(token), i) for i, cue in enumerate(cues) for token in cue["reference"].split()]
+    anchors = {}
+    matcher = SequenceMatcher(None, [token for token, _ in expected],
+                              [characters(w["word"]) for w in words], autojunk=False)
+    for ref, hyp, size in matcher.get_matching_blocks():
+        for offset in range(size):
+            anchors[hyp + offset] = expected[ref + offset][1]
+
+    owners = []
+    for j, w in enumerate(words):
+        start, end = w["start"], w.get("end", w["start"])
+        def distance(c):
+            return max(c["start"] - end, start - c["end"], 0)
+        anchor = anchors.get(j)
+        # [설계값] 1초 이내면 사람이 찍은 경계의 오차로 본다. 멀리 반복된 낱말은 끌어오지 않는다.
+        if anchor is not None and distance(cues[anchor]) <= 1:
+            owners.append(anchor)
+            continue
+        def rank(i):
+            c = cues[i]
+            overlap = max(0, min(c["end"], end) - max(c["start"], start))
+            return (-overlap, distance(c), abs((start + end) - (c["start"] + c["end"])))
+        best = min(range(len(cues)), key=rank)
+        owners.append(best if distance(cues[best]) <= 1 else None)
+    return owners
+
+
 def evaluate(cues, words):
-    # 경계 단어는 시작 시각이 속한 발화에 한 번만 넣고, 정답 밖에서 나온 말도 보존한다.
-    rows = []
-    outside = []
-    grouped = [[] for _ in cues]
-    index = 0
-    for word in sorted(words, key=lambda w: w["start"]):
-        start = word["start"]
-        while index < len(cues) and start >= cues[index]["end"]:
-            index += 1
-        if index < len(cues) and start >= cues[index]["start"]:
-            grouped[index].append(word["word"].strip())
-        else:
-            outside.append(word)
-    for cue, parts in zip(cues, grouped):
-        recognized = " ".join(parts)
-        nums, fillers = tokens(cue["reference"])
-        got_nums, got_fillers = tokens(recognized)
-        numbers, inserted = number_alignment(nums, got_nums)
-        rows.append(dict(**cue, recognized=recognized, numbers=numbers, inserted_numbers=inserted,
-                         fillers=difference(fillers, got_fillers)))
-    return dict(utterances=rows, outside_words=outside)
+    words = sorted(words, key=lambda w: w["start"])
+    owners = assign_words(cues, words)
+    grouped = defaultdict(list)
+    for word, owner in zip(words, owners):
+        grouped[owner].append(word)
+    rows = [dict(cue, **compare_text(cue["reference"], " ".join(w["word"].strip() for w in grouped[i])))
+            for i, cue in enumerate(cues)]
+    return dict(utterances=rows, outside_words=grouped[None], word_owners=owners)
 
 
 def characters(text, hangul=False):
@@ -112,6 +142,8 @@ def characters(text, hangul=False):
 
 def edits(reference, hypothesis):
     """최소 편집 거리와 그 경로의 삽입 수. 동률이면 삽입이 적은 경로를 고른다."""
+    if reference == hypothesis:
+        return 0, 0
     prev = [(n, n) for n in range(len(hypothesis) + 1)]
     for i, original in enumerate(reference, 1):
         row = [(i, 0)]
@@ -173,13 +205,13 @@ def metric_values(c):
             "filler_precision": ratio(c["fillers_matched"], c["fillers_matched"] + c["fillers_extra"])}
 
 
-def summarize(units, repetitions):
+def summarize(units, repetitions, recording_counts=None):
     def aggregate(sample):
         counts = Counter()
         for unit in sample:
             counts.update(unit)
         return metric_values(counts)
-    point = aggregate(units)
+    point = aggregate(units if recording_counts is None else recording_counts)
     if not units:
         return {k: {"value": None, "ci95": None} for k in point}
     draws = defaultdict(list)
@@ -197,7 +229,7 @@ def assess(srt, report, terms, uncertain):
     unknown = set(uncertain) - set(range(1, len(cues) + 1))
     if unknown:
         raise ValueError(f"없는 발화 순번: {sorted(unknown)}")
-    words = json.loads(report.read_text(encoding="utf-8"))["words"]
+    words = sorted(json.loads(report.read_text(encoding="utf-8"))["words"], key=lambda w: w["start"])
     result = evaluate(cues, words)
     units = []
     for i, row in enumerate(result["utterances"], 1):
@@ -214,9 +246,28 @@ def assess(srt, report, terms, uncertain):
             gaps[nearest].append(word["word"].strip())
         for i, group in gaps.items():
             hyp = " ".join(group)
-            nums, fl = tokens(hyp)
-            synthetic = dict(reference="", recognized=hyp, numbers=difference([], nums), inserted_numbers=len(nums), fillers=difference([], fl))
-            units[i].update(measurements(synthetic, terms))
+            units[i].update(measurements(compare_text("", hyp), terms))
+    # 전체 지표는 평가 가능한 연속 구간의 글을 연결해 계산한다. 단어 경계·SRT 경계를 넘는 오류도 한 번만 센다.
+    # 불확실 구간 양편은 분리해 제외된 말의 앞뒤가 하나의 숫자나 용어로 이어지지 않게 한다.
+    segments = {}
+    for valid_run, run in groupby(enumerate(cues), key=lambda pair: pair[0]+1 not in uncertain):
+        indices = [i for i, _ in run]
+        if valid_run:
+            for i in indices:
+                segments[i] = indices[0]
+    refs, hyps = defaultdict(list), defaultdict(list)
+    for i, group in segments.items():
+        refs[group].append(cues[i]["reference"])
+    for word, owner in zip(words, result.pop("word_owners")):
+        if owner is None and segments:
+            t = word["start"]
+            owner = min(segments, key=lambda i: max(cues[i]["start"] - t, t - cues[i]["end"], 0))
+        if owner in segments:
+            hyps[segments[owner]].append(word["word"].strip())
+    total = Counter()
+    for group, lines in refs.items():
+        total.update(measurements(compare_text(" ".join(lines), " ".join(hyps[group])), terms))
+    result["recording_counts"] = total
     return result, units
 
 
@@ -250,14 +301,16 @@ def main():
         cases = [dict(srt=args.srt, report=args.report)]
     else:
         parser.error("SRT와 리포트 한 쌍 또는 --manifest가 필요합니다")
-    groups, results = defaultdict(list), []
+    groups, totals, results = defaultdict(list), defaultdict(list), []
     for case in cases:
         labels = case.get("labels", {})
         detail, units = assess(base / case["srt"], base / case["report"], case.get("terms", {}),
                                case.get("uncertain", []))
+        condition = tuple(sorted(labels.items()))
+        totals[condition].append(detail.pop("recording_counts"))
         results.append(dict(srt=str(case["srt"]), labels=labels, **detail))
-        groups[tuple(sorted(labels.items()))].extend(units)
-    summary = [dict(labels=dict(labels), utterances=len(units), metrics=summarize(units, args.bootstrap))
+        groups[condition].extend(units)
+    summary = [dict(labels=dict(labels), utterances=len(units), metrics=summarize(units, args.bootstrap, totals[labels]))
                for labels, units in groups.items()]
     if args.markdown:
         args.markdown.write_text(markdown(summary) + "\n", encoding="utf-8")

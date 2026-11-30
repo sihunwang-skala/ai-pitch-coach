@@ -10,7 +10,7 @@ def main():
     folder = Path(__file__).parent / "fixtures" / "stt_eval"
     cues = read_cues(folder / "reference.srt")
     words = json.loads((folder / "report.json").read_text())["words"]
-    result = evaluate(cues, words + [dict(start=5.5, end=5.7, word="끝")])
+    result = evaluate(cues, words + [dict(start=7, end=7.2, word="끝")])
     first, second = result["utterances"]
     assert first["numbers"]["missing"] == [(370, "건")]
     assert first["numbers"]["extra"] == [(300, "건")]
@@ -47,6 +47,26 @@ def main():
 
     assert all(v["value"] is None for v in summarize([], 10).values())
     with TemporaryDirectory() as tmp:
+        srt = Path(tmp) / "shifted.srt"
+        srt.write_text("1")
+        try:
+            read_cues(srt)
+        except ValueError as exc:
+            assert "1번 블록" in str(exc)
+        else:
+            raise AssertionError("깨진 SRT")
+        srt.write_text("1\n00:00:00,500 --> 00:00:01,500\n첫 300건\n\n2\n00:00:01,500 --> 00:00:02,500\n어 마지막")
+        sample = [dict(start=t, end=t+.2, word=w) for t,w in [(0,"첫"),(.4,"300건"),(1,"어"),(1.5,"마지막")]]
+        hyp = Path(tmp) / "shifted.json"
+        hyp.write_text(json.dumps({"words": sample}))
+        detail, units = assess(srt, hyp, {}, [])
+        metrics = metric_values(detail["recording_counts"])
+        assert metrics["cer"] == 0 and metrics["filler_recall"] == metrics["number_recall"] == 1
+        assert all(u["all_errors"] == 0 for u in units)
+        sample.append(dict(start=4, end=4.2, word="끝"))
+        hyp.write_text(json.dumps({"words": sample}))
+        detail, _ = assess(srt, hyp, {}, [2])
+        assert detail["recording_counts"]["all_insert"] == 1 and detail["recording_counts"]["fillers_matched"] == 0
         report = Path(tmp) / "report.json"
         report.write_text(json.dumps({"words": words + [dict(start=6, end=6.5, word="RFP")]}))
         _, units = assess(folder / "reference.srt", report, {"RFP": ["알에프피"]}, [])
