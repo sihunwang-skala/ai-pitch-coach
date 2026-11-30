@@ -71,7 +71,8 @@ PERSON_WORDS = ("상담사", "상담원", "직원", "담당자", "공무원", "�
 # 어림 표시: 앞에 "약·대략·거의", 뒤에 "가량·정도·여·남짓". 말한 값이 문서 값의 ±5% 안이면 맞은 것으로 친다
 # (예: "약 60%" ↔ 문서 62%, 차이 3.2%). 5%는 근거 기록 없음 — 어림으로 말하는 반올림 폭(60↔62, 1200↔1,180)을 덮을 만큼
 APPROX_BEFORE = ("약", "대략", "거의", "대충")
-APPROX_AFTER = re.compile(r"^\s*(가량|정도|여|남짓|쯤)")
+# "여"는 뒤에 한글이 붙지 않을 때만("300통 여" X, "6개월 여정"·"120명 여러분" 아님). "50여 명"은 NUM_RE의 yeo로 따로 잡는다 (PR #111 리뷰 4)
+APPROX_AFTER = re.compile(r"^\s*(가량|정도|여(?![가-힣])|남짓|쯤)")
 APPROX_TOL = 0.05
 # 상대 기간: "다음 두 달", "마지막 두 달"은 일정표의 누적 월(3~4개월, 5~6개월)과 같은 값이 될 수 없다 → 비교하지 않는다
 # (11/27 녹화 6편 오탐 7건, 구현기록 114). "앞으로 6개월"·"여섯 달 안에"는 약속한 기간이라 그대로 비교한다
@@ -114,8 +115,13 @@ def _scan(text):
     """
     out = []
     for m in NUM_RE.finditer(text):
-        if m.start() > 0 and text[m.start() - 1] in VAGUE_BEFORE and (m.group("sino") or "")[:1] in "십백천만":
-            continue  # "수십 번"·"몇백 명" — 정해진 값이 아님
+        # "수십 번"·"몇백 명"·띄어 쓴 "몇 백 명"·"수 십 번" — 정해진 값이 아님. 한자어 수(sino)가 십·백·천·만으로 시작할 때만:
+        # 아라비아 숫자("점수90점")는 sino가 없어 건너뛰지 않는다 (PR #111 리뷰 2: 예전 `(sino or "")[:1] in ...`은 ""라 늘 참이었음)
+        # 앞 낱말까지 보는 이유: Whisper가 "몇 백"·"수 십"으로 띄어 적을 때가 있다 (PR #111 리뷰 3)
+        sino = m.group("sino")
+        vague = m.start() > 0 and (text[m.start() - 1] in VAGUE_BEFORE or _prev_word(text, m.start()) in VAGUE_BEFORE)
+        if vague and sino and sino[0] in "십백천만":
+            continue
         if m.group("dig"):
             v = float(m.group("dig").replace(",", ""))
             v *= {"만": 1e4, "억": 1e8, "천": 1e3}.get(m.group("big"), 1)

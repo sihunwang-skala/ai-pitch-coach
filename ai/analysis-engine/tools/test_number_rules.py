@@ -52,6 +52,12 @@ def numbers():
     assert crosscheck.numbers_in("수십 번") == [] and crosscheck.numbers_in("몇백 명") == []
     assert crosscheck.numbers_in("상담사 2분")[0][1] == "명" and crosscheck.numbers_in("대기 7분")[0][1] == "분"
     print("   어림수 건너뜀, '상담사 2분' = 명, '대기 7분' = 분")
+    # PR #111 리뷰 2~4: 띄어 쓴 어림수는 건너뛰고, 아라비아 숫자는 앞이 '수'여도 읽고, 뒤 낱말 첫 글자 '여'는 어림 아님
+    assert crosscheck.numbers_in("몇 백 명") == [] and crosscheck.numbers_in("수 십 번") == []
+    assert [x[0] for x in crosscheck.numbers_in("점수90점")] == [90.0]
+    assert crosscheck.numbers_at("120명 여러분께")[0][3] is False and crosscheck.numbers_at("6개월 여정")[0][3] is False
+    assert crosscheck.numbers_at("300통 정도")[0][3] is True and crosscheck.numbers_at("50여 명")[0][3] is True
+    print("   리뷰 반영: '몇 백 명'·'수 십 번' 건너뜀, '점수90점' = 90, '120명 여러분'·'6개월 여정'은 어림 아님")
 
 
 def judge(answer, transcript):
