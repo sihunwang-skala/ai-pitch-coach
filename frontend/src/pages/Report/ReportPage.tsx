@@ -1,16 +1,20 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v5 '리포트 — 탭 1 발표 리포트')
 // 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 항목별 점수와 근거(펼치면 근거 카드 셋) → 다음 연습 배너
+// "PDF로 저장" = 브라우저 인쇄 창(window.print)에서 PDF로 저장. 종이에 맞는 모양은 각 CSS의 @media print가 맡음
 import { useRef, useState } from 'react';
+import shared from '@/pages/Rehearsal/shared.module.css';
 import { useParams } from 'react-router';
 import { Loading, PaneBody } from '@/components';
 import { useReportQuery } from '@/queries/report';
 import type { ReportView } from '@/types/api';
+import { formatKoreanDate } from '@/utils/date';
 import { parseId } from '@/utils/params';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
-import { pickProblems } from './reportRules';
+import { pickProblems, printTitle } from './reportRules';
+import { usePrintTitle } from './usePrintTitle';
 import styles from './ReportPage.module.css';
 
 export function ReportPage() {
@@ -44,15 +48,32 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
   }
 
   const { header } = report;
+  usePrintTitle(printTitle(header));
 
   return (
     <PaneBody>
       <div className={styles.page}>
-        <div>
-          <h1 className={styles.title}>발표 리포트</h1>
-          <p className={styles.sub}>
-            {header.attemptNo}회차 · {header.proposalTitle}
-          </p>
+        <div className={styles.head}>
+          <div>
+            <h1 className={styles.title}>발표 리포트</h1>
+            <p className={styles.sub}>
+              {header.attemptNo}회차 · {header.proposalTitle}
+              {/* 종이에는 탭 줄의 회차 고르기(날짜)가 안 나와서 연습한 날을 붙임 */}
+              {header.rehearsedAt !== null && (
+                <span className={styles.printOnly}>
+                  {' '}
+                  · {formatKoreanDate(header.rehearsedAt)} 연습
+                </span>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className={`${shared.outline} ${styles.printButton}`}
+            onClick={() => window.print()}
+          >
+            PDF로 저장
+          </button>
         </div>
         <VideoReview
           videoRef={videoRef}

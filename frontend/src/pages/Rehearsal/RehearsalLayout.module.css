@@ -34,3 +34,10 @@
     flex-wrap: wrap;
   }
 }
+
+/* 인쇄할 때 — 탭·회차 고르기는 종이에서 누를 수 없어서 뺌 (회차는 리포트 제목 아래에 나옴) */
+@media print {
+  .tabs {
+    display: none;
+  }
+}

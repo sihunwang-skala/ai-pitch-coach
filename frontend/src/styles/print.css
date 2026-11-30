@@ -1,0 +1,24 @@
+/* styles/print.css — 인쇄할 때만 (리포트 "PDF로 저장" = 브라우저 인쇄 창에서 PDF로 저장)
+   화면 틀은 창 높이에 맞춰 안쪽만 스크롤되게 돼 있어서(html·body·#root height: 100%), 그대로 찍으면 첫 장만 나옴
+   → 높이를 풀어 내용 전체가 여러 장으로 이어지게 함. 틀 안쪽 스크롤은 각 틀(Layout·SplitPane)의 @media print에서 풂 */
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+
+  body {
+    min-width: 0; /* 화면용 최소 너비 때문에 종이에 맞추려고 글자가 작아지지 않게 */
+    background: var(--color-surface);
+    /* 칩·막대 색은 뜻이 있어서(빨강 = 고칠 점) 브라우저가 배경색을 빼지 않게 함 */
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
