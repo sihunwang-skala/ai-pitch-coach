@@ -5,6 +5,9 @@
 // 같은 방식의 본보기: pages/Qa/myQuestionList.ts
 import type { KeyMessage, KeyMessageItem, KeyMessageSource } from '@/types/api';
 
+export const MAX_KEYWORDS = 10; // 서버가 받는 최대 개수 (넘으면 400)
+export const MAX_KEYWORD_LENGTH = 300; // 키워드 하나의 최대 글자 수 (넘으면 400)
+
 // 줄 왼쪽 칩의 글과 모양 (모양 이름은 cards.module.css의 .recommend · .user)
 export interface SourceChip {
   text: string;

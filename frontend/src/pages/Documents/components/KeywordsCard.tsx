@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { KeyMessage } from '@/types/api';
-import { getSourceChip } from '../keywordList';
+import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS, getSourceChip } from '../keywordList';
 import styles from './cards.module.css';
 
 interface KeywordsCardProps {
@@ -22,12 +22,13 @@ export function KeywordsCard({
   onRemove,
 }: KeywordsCardProps) {
   const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
+  const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
 
   // Enter를 누르거나 추가 버튼을 눌렀을 때
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); // 화면이 새로고침되지 않게
     const trimmed = text.trim();
-    if (trimmed === '') return;
+    if (trimmed === '' || isFull) return;
     onAdd(trimmed);
     setText('');
   }
@@ -47,8 +48,9 @@ export function KeywordsCard({
           onChange={(event) => setText(event.target.value)}
           placeholder="핵심 키워드를 짧은 문장으로 입력하고 Enter를 누르세요 (예: 전담 PM 배정으로 일정 관리)"
           aria-label="핵심 키워드"
+          maxLength={MAX_KEYWORD_LENGTH}
         />
-        <button type="submit" className={styles.addButton} disabled={isSaving}>
+        <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
           추가
         </button>
       </form>
