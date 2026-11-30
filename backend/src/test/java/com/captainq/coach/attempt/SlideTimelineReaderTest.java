@@ -2,6 +2,7 @@ package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.SlideTimeline;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -74,9 +75,37 @@ class SlideTimelineReaderTest {
         assertThat(timeline.durationSec()).isEqualTo(20.0);
         assertThat(timeline.fastSpm()).isEqualTo(350);
         assertThat(timeline.estimated()).isTrue(); // 한 장이라도 추정이면 추정
-        assertThat(timeline.slides()).extracting("n", "title", "improveCount", "spm", "skipped")
-                .containsExactly(tuple(1, "표지", 2, 330, false), tuple(2, null, 0, null, true)); // 빈 제목은 null
+        assertThat(timeline.slides()).extracting("order", "page", "title", "improveCount", "spm", "skipped")
+                .containsExactly(tuple(1, 1, "표지", 2, 330, false), tuple(2, 2, null, 0, null, true)); // 빈 제목은 null
         assertThat(timeline.slides().get(1).speedBars()).isEmpty();
+    }
+
+    @Test
+    void 영상에서_찾은_장은_page로_쪽을_정하고_모르면_null_돌아간_장은_두_번() {
+        SlideTimeline timeline = read("""
+                {"slides": [
+                  {"source": "video", "visit": 1, "page": 3, "n": 3, "start": 0.0, "end": 5.0, "dur": 5.0},
+                  {"source": "video", "visit": 2, "page": null, "n": 2, "start": 5.0, "end": 9.0, "dur": 4.0},
+                  {"source": "video", "visit": 3, "page": 3, "n": 3, "start": 9.0, "end": 12.0, "dur": 3.0}
+                ]}
+                """);
+
+        assertThat(timeline.slides()).extracting("order", "page")
+                .containsExactly(tuple(1, 3), tuple(2, null), tuple(3, 3)); // n=2는 쪽이 아니라 구간 번호(visit)
+    }
+
+    @Test
+    void 구간_지적의_장은_영상에서_찾은_장이면_쪽_번호로_바꾸고_모르면_null() {
+        JsonNode slides = JSON.readTree("""
+                [{"source": "video", "page": 3, "n": 3, "start": 0.0, "end": 5.0},
+                 {"source": "video", "page": null, "n": 2, "start": 5.0, "end": 9.0},
+                 {"n": 4, "start": 9.0, "end": 12.0}]
+                """);
+
+        assertThat(SlideTimelineReader.pageAt(slides, 3, 1.0)).isEqualTo(3);
+        assertThat(SlideTimelineReader.pageAt(slides, 2, 6.0)).isNull();      // n=2는 구간 번호라 버림
+        assertThat(SlideTimelineReader.pageAt(slides, 4, 10.0)).isEqualTo(4); // 영상이 아닌 장은 엔진 값 그대로
+        assertThat(SlideTimelineReader.pageAt(slides, 7, null)).isEqualTo(7);
     }
 
     @Test

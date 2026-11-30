@@ -13,11 +13,16 @@ interface SlideSpeedProps {
 
 const MAX_BAR_SPM = 450; // 막대 높이 100% = 분당 450음절 (엔진이 말이 빠르다고 보는 최대치 fast_abs_max)
 
+// 칸 아래 장 번호. 영상에서 장을 찾았는데 몇 쪽인지 모르면 "?"
+function pageLabel(slide: ReportSlideSpan): string {
+  return slide.page === null ? '?' : String(slide.page);
+}
+
 // 칸에 마우스를 올리면 보이는 설명, 화면 읽기 도구가 읽는 이름
 function describe(slide: ReportSlideSpan): string {
-  if (slide.skipped) return `${slide.n}장 · 말하지 않고 넘어감`;
+  if (slide.skipped) return `${pageLabel(slide)}장 · 말하지 않고 넘어감`;
   return [
-    `${slide.n}장`,
+    slide.page === null ? '몇 장인지 모르는 구간' : `${slide.page}장`,
     slide.title,
     slide.durationSec === null ? null : formatDuration(Math.round(slide.durationSec)),
     slide.spm === null ? null : `평균 분당 ${slide.spm}음절`,
@@ -36,7 +41,7 @@ export function SlideSpeed({ timeline, canSeek, onSeek }: SlideSpeedProps) {
           const tone = slide.skipped ? styles.skipped : slide.improveCount > 0 ? styles.warn : '';
           return (
             <li
-              key={slide.n}
+              key={slide.order} // 같은 장으로 돌아가면 page가 겹침
               className={styles.slot}
               // 칸 너비를 쓴 시간에 비례하게 (flex-grow). 건너뛴 장은 최소 너비만
               style={{ flexGrow: slide.skipped ? 0 : (slide.durationSec ?? 0) }}
@@ -60,7 +65,7 @@ export function SlideSpeed({ timeline, canSeek, onSeek }: SlideSpeedProps) {
                     />
                   ))}
                 </span>
-                <span className={styles.label}>{slide.n}</span>
+                <span className={styles.label}>{pageLabel(slide)}</span>
               </button>
             </li>
           );

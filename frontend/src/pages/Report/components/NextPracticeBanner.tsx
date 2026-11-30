@@ -3,8 +3,9 @@
 // 무엇을 고를지는 reportRules.pickNextFocus
 import { Link } from 'react-router';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import type { ReportView } from '@/types/api';
-import { pickNextFocus } from '../reportRules';
+import { nextAttemptNo, pickNextFocus } from '../reportRules';
 import styles from './NextPracticeBanner.module.css';
 
 interface NextPracticeBannerProps {
@@ -14,11 +15,14 @@ interface NextPracticeBannerProps {
 
 export function NextPracticeBanner({ proposalId, report }: NextPracticeBannerProps) {
   const focus = pickNextFocus(report);
+  // 회차 목록은 리포트 위 회차 고르기와 같은 캐시라 보통 다시 묻지 않음
+  const { data: attempts } = useAttemptsQuery(proposalId);
+  const nextNo = nextAttemptNo(attempts);
 
   return (
     <section className={styles.banner} aria-labelledby="next-practice-title">
       <div className={styles.body}>
-        <p className={styles.eyebrow}>다음 연습 · {report.header.attemptNo + 1}회차</p>
+        <p className={styles.eyebrow}>다음 연습{nextNo !== null && ` · ${nextNo}회차`}</p>
         <h2 id="next-practice-title" className={styles.title}>
           {focus.title}
         </h2>

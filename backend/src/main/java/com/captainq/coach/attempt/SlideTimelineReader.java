@@ -30,11 +30,13 @@ final class SlideTimelineReader {
         List<Double> perSecondSpm = perSecond(report.path("series").path("spm"));
         List<SlideSpan> spans = new ArrayList<>();
         boolean estimated = false;
+        int order = 0;
         for (JsonNode slide : slides) {
+            order++;
             Double start = number(slide.path("start"));
             Double end = number(slide.path("end"));
             JsonNode spm = slide.path("spm");
-            spans.add(new SlideSpan(slide.path("n").asInt(0), blankToNull(text(slide.path("title"))), start, end,
+            spans.add(new SlideSpan(order, page(slide), blankToNull(text(slide.path("title"))), start, end,
                     number(slide.path("dur")), slide.path("improve").asInt(0),
                     spm.isNumber() ? Integer.valueOf(spm.asInt()) : null,
                     slide.path("skipped").asBoolean(false),
@@ -68,6 +70,33 @@ final class SlideTimelineReader {
             bars.add(count == 0 ? null : (int) Math.round(sum / count));
         }
         return bars;
+    }
+
+    /**
+     * 구간 지적(findings[].slide)의 장 번호를 쪽 번호로. 엔진은 지적 시작 시각이 든 장의 n을 넣는데,
+     * 영상에서 찾은 장은 n이 쪽 번호가 아닐 수 있어서(page()) 그 장을 시각으로 다시 찾아 page를 씀.
+     * 영상에서 찾은 장이 아니거나 시각으로 못 찾으면 엔진 값 그대로
+     */
+    static Integer pageAt(JsonNode slides, Integer engineSlide, Double startSec) {
+        if (startSec == null) {
+            return engineSlide;
+        }
+        for (JsonNode slide : slides) {
+            Double start = number(slide.path("start"));
+            Double end = number(slide.path("end"));
+            if (start != null && end != null && start <= startSec && startSec < end) {
+                return "video".equals(text(slide.path("source"))) ? page(slide) : engineSlide;
+            }
+        }
+        return engineSlide;
+    }
+
+    // 발표 자료 쪽 번호. 모르면 null
+    // 영상에서 장을 찾은 구간(source = "video", 형식 1.6)은 n이 쪽 번호가 아닐 수 있음: 쪽을 못 알아보면 엔진이 n에
+    // 몇 번째 구간인지(visit)를 넣음 → page 칸을 따로 봄. 같은 장으로 돌아가면 같은 page가 두 번 나옴 (엔진 pipeline.slide_info)
+    private static Integer page(JsonNode slide) {
+        JsonNode page = "video".equals(text(slide.path("source"))) ? slide.path("page") : slide.path("n");
+        return page.isNumber() ? page.asInt() : null;
     }
 
     // series.spm = [값, 값, null, …] (1초마다) → List<Double>, 숫자가 아니면 null

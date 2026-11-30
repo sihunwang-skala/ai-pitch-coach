@@ -12,11 +12,12 @@ public record SlideTimeline(
         int fastSpm,            // 이보다 빠른 구간은 주황 (기준표 발화 속도 만점 범위의 위쪽 끝)
         int barSec,             // 막대 하나가 몇 초인지 (speedBars 칸 하나)
         boolean estimated,      // 장 구분을 대본으로 추정했는지 (업로드 영상). 화면에 "추정" 안내
-        List<SlideSpan> slides  // 장 번호 순 (건너뛴 장은 시각이 null)
+        List<SlideSpan> slides  // 엔진 순서: 발표한 시각 순, 대본으로 추정했으면 장 번호 순 (건너뛴 장은 시각 null). 같은 장으로 돌아가면 두 번 나옴
 ) {
 
     public record SlideSpan(
-            int n,                  // 장 번호 (발표 자료 쪽수)
+            int order,              // 1부터, 목록 안 순서. 같은 장이 두 번 나올 수 있어서 화면은 이것으로 칸을 구분
+            Integer page,           // 발표 자료 쪽 번호. 영상에서 장을 찾았는데 몇 쪽인지 못 알아보면 null → 화면 "?장"
             String title,           // 장 제목. 모르면 null
             Double startSec,        // 시작 시각. 말하지 않고 넘긴 장이면 null
             Double endSec,

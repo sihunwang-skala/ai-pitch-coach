@@ -306,7 +306,8 @@ function mockSlideTimeline(): ReportSlideTimeline {
         bar === 1 && index === 4 ? null : spm + ((bar * 37 + index * 13) % 50) - 25,
       );
       const slide = {
-        n: index + 1,
+        order: index + 1,
+        page: index + 1,
         title: index === 0 ? '표지' : null,
         startSec,
         endSec: startSec + durationSec,
@@ -322,7 +323,8 @@ function mockSlideTimeline(): ReportSlideTimeline {
   );
   // 15장: 대사를 말하지 않고 넘긴 장
   slides.push({
-    n: 15,
+    order: 15,
+    page: 15,
     title: null,
     startSec: null,
     endSec: null,
