@@ -1,7 +1,7 @@
 // pages/Script/components/EditorCard.tsx — 가운데 카드 (피그마 article.card.editor)
 // 위: 제목 + 'AI 초안' 칩 / 큰 장표 / 스크립트 입력 칸 + AI로 고치기 / 아래: 키워드 칩 · 저장 상태 · 다음 장
 // 장을 바꾸면 ScriptPage가 key를 바꿔 이 카드를 새로 만듦 → 쓰던 글(state)이 그 장의 글로 다시 시작됨
-import { useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
 import { REWRITE_TOOLS, getSaveText, getSlideHeading } from '../scriptSlides';
@@ -11,11 +11,13 @@ interface EditorCardProps {
   slide: ScriptSlide; // 지금 쓰는 장 (저장된 값)
   total: number; // 전체 장 수
   isSaving: boolean;
+  isSaveFailed: boolean; // 이 장의 마지막 저장이 실패했는지
   isRewriting: boolean; // AI가 고치는 중이면 입력 칸과 버튼을 잠깐 막음
   errorMessage: string | null; // 저장·AI로 고치기에 실패했을 때 서버가 준 문장
   hasNext: boolean; // 다음 장이 있는지 (마지막 장이면 false)
   onSave: (text: string) => void;
-  onRewrite: (mode: ScriptRewriteMode, onDone: (text: string) => void) => void; // 끝나면 onDone(고친 글)
+  // 지금 쓴 글(draft)을 넘김 → 저장 안 된 글이면 먼저 저장하고 고침. 고친 글을 돌려주고, 실패하면 null
+  onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<string | null>;
   onNext: () => void;
 }
 
@@ -23,6 +25,7 @@ export function EditorCard({
   slide,
   total,
   isSaving,
+  isSaveFailed,
   isRewriting,
   errorMessage,
   hasNext,
@@ -31,22 +34,37 @@ export function EditorCard({
   onNext,
 }: EditorCardProps) {
   const [draft, setDraft] = useState(slide.text);
+  // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
+  const [undoText, setUndoText] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setDraft(event.target.value);
+    setUndoText(null); // 고친 글을 손보기 시작하면 되돌리기는 없앰
   }
 
   // 입력 칸에서 나갈 때 (다른 곳을 누르거나 Tab) 저장 — 저장 버튼이 따로 없음
   function handleBlur() {
+    if (isRewriting) return; // 고치는 중에는 ScriptPage가 저장까지 맡음
     if (draft !== slide.text) onSave(draft);
   }
 
-  // 'AI로 고치기' 버튼을 눌렀을 때
-  function handleRewrite(mode: ScriptRewriteMode) {
-    onRewrite(mode, (text) => {
-      setDraft(text);
-      onSave(text);
-    });
+  // 'AI로 고치기' 버튼을 눌렀을 때 — 고친 글은 입력 칸에만 넣고, 저장은 평소처럼 칸에서 나갈 때
+  async function handleRewrite(mode: ScriptRewriteMode) {
+    const before = draft;
+    const text = await onRewrite(mode, before);
+    if (text === null || text === before) return; // 실패했거나 바뀐 것이 없음
+    setUndoText(before);
+    setDraft(text);
+    textareaRef.current?.focus(); // 칸에 들어가 있어야 나갈 때 저장됨
+  }
+
+  // '되돌리기' — 고치기 전의 글로 돌리고 그 글을 저장 (고친 글이 이미 저장됐을 수 있어서 늘 저장)
+  function handleUndo() {
+    if (undoText === null) return;
+    setDraft(undoText);
+    setUndoText(null);
+    onSave(undoText);
   }
 
   return (
@@ -86,15 +104,27 @@ export function EditorCard({
                 key={tool.mode}
                 type="button"
                 className={styles.tool}
-                disabled={isRewriting || isSaving}
+                disabled={isRewriting}
                 onClick={() => handleRewrite(tool.mode)}
               >
                 {tool.label}
               </button>
             ))}
+            {undoText !== null && (
+              <button
+                type="button"
+                className={styles.tool}
+                disabled={isRewriting}
+                onMouseDown={(event) => event.preventDefault()} // 입력 칸에서 나가지 않게 (나가면 고친 글이 먼저 저장됨)
+                onClick={handleUndo}
+              >
+                되돌리기
+              </button>
+            )}
           </div>
         </header>
         <textarea
+          ref={textareaRef}
           className={styles.textarea}
           value={draft}
           readOnly={isRewriting}
@@ -114,8 +144,15 @@ export function EditorCard({
         <span className={`${shared.chip} ${shared.info} ${styles.chip}`}>
           키워드 {slide.keywordCount}개 포함
         </span>
-        <span className={styles.saved}>{getSaveText(isSaving)}</span>
-        <button type="button" className={styles.nextButton} disabled={!hasNext} onClick={onNext}>
+        <span className={styles.saved}>
+          {getSaveText(isSaving, isSaveFailed, draft !== slide.text)}
+        </span>
+        <button
+          type="button"
+          className={styles.nextButton}
+          disabled={!hasNext || isRewriting}
+          onClick={onNext}
+        >
           다음 장 →
         </button>
       </footer>

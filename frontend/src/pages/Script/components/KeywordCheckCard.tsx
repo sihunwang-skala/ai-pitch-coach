@@ -11,13 +11,15 @@ interface KeywordCheckCardProps {
 
 export function KeywordCheckCard({ keywords }: KeywordCheckCardProps) {
   const includedCount = countIncluded(keywords);
-  const isAllIncluded = includedCount === keywords.length;
+  // 키워드가 하나도 없으면 '0 / 0'에 색을 넣지 않음 (다 넣은 것처럼 초록으로 보이지 않게)
+  const ratioTone =
+    keywords.length === 0 ? '' : includedCount === keywords.length ? shared.good : shared.warn;
 
   return (
     <aside className={`${styles.card} ${styles.check}`}>
       <header className={styles.head}>
         <h2 className={styles.title}>키워드 반영</h2>
-        <span className={`${styles.ratio} ${isAllIncluded ? shared.good : shared.warn}`}>
+        <span className={`${styles.ratio} ${ratioTone}`}>
           {includedCount} / {keywords.length}
         </span>
       </header>

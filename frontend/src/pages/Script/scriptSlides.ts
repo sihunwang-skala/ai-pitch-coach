@@ -27,6 +27,10 @@ export function getNextSlideNo(slides: ScriptSlide[], currentNo: number): number
 }
 
 // 스크립트 아래 오른쪽 글 (피그마 '자동 저장됨')
-export function getSaveText(isSaving: boolean): string {
-  return isSaving ? '저장 중…' : '자동 저장됨';
+// 저장 중 → 저장 못 함(실패) → 저장 전(쓴 글이 저장된 글과 다름) → 자동 저장됨 순서로 봄
+export function getSaveText(isSaving: boolean, isSaveFailed: boolean, isDirty: boolean): string {
+  if (isSaving) return '저장 중…';
+  if (isSaveFailed) return '저장 못 함';
+  if (isDirty) return '저장 전';
+  return '자동 저장됨';
 }

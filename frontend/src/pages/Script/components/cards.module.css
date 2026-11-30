@@ -251,6 +251,11 @@
   cursor: not-allowed;
 }
 
+/* AI가 고치는 중 — 다른 장으로 못 감 */
+.thumb:disabled {
+  cursor: not-allowed;
+}
+
 .textarea {
   flex: 1;
   min-height: var(--size-script-text);

@@ -14,5 +14,6 @@ export function downloadText(fileName: string, text: string) {
   link.href = url;
   link.download = fileName;
   link.click();
-  URL.revokeObjectURL(url);
+  // 바로 지우면 일부 브라우저에서 내려받기가 취소될 수 있어서 한 박자 뒤에 지움
+  setTimeout(() => URL.revokeObjectURL(url));
 }

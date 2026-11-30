@@ -7,10 +7,11 @@ import styles from './cards.module.css';
 interface SlideListProps {
   slides: ScriptSlide[];
   currentNo: number; // 지금 쓰는 장
+  disabled: boolean; // AI가 고치는 중이면 다른 장으로 못 가게 막음
   onSelect: (slideNo: number) => void;
 }
 
-export function SlideList({ slides, currentNo, onSelect }: SlideListProps) {
+export function SlideList({ slides, currentNo, disabled, onSelect }: SlideListProps) {
   return (
     <nav className={`${styles.card} ${styles.slides}`} aria-label="장표">
       <header className={styles.head}>
@@ -29,6 +30,7 @@ export function SlideList({ slides, currentNo, onSelect }: SlideListProps) {
                   type="button"
                   className={`${styles.thumb} ${isCurrent ? styles.current : ''}`}
                   aria-current={isCurrent ? 'true' : undefined}
+                  disabled={disabled}
                   onClick={() => onSelect(slide.slideNo)}
                 >
                   <span className={styles.thumbNo}>{slide.slideNo}</span>

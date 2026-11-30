@@ -37,7 +37,11 @@ function Script({ proposalId }: { proposalId: number }) {
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
   const [selectedNo, setSelectedNo] = useState<number | null>(null);
 
+  // AI로 고치는 중 (고치기 전에 하는 저장까지). 이 동안은 다른 장으로 못 가게 막음 — 답이 안 보이는 장에 들어가지 않게
+  const [isRewriting, setIsRewriting] = useState(false);
+
   function handleSelect(slideNo: number) {
+    if (isRewriting) return;
     setSelectedNo(slideNo);
   }
 
@@ -54,13 +58,26 @@ function Script({ proposalId }: { proposalId: number }) {
     saveSlide.mutate({ slideNo: current.slideNo, text });
   }
 
-  function handleRewrite(mode: ScriptRewriteMode, onDone: (text: string) => void) {
-    if (current === undefined) return;
-    rewrite.mutate(
-      { slideNo: current.slideNo, mode },
-      { onSuccess: (slide) => onDone(slide.text) },
-    );
+  // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
+  // 실패하면 null (문구는 아래 errorMessage가 보여 줌)
+  async function handleRewrite(mode: ScriptRewriteMode, draft: string): Promise<string | null> {
+    if (current === undefined || isRewriting) return null;
+    const slideNo = current.slideNo;
+    setIsRewriting(true);
+    try {
+      if (draft !== current.text) await saveSlide.mutateAsync({ slideNo, text: draft });
+      const slide = await rewrite.mutateAsync({ slideNo, mode });
+      return slide.text;
+    } catch {
+      return null;
+    } finally {
+      setIsRewriting(false);
+    }
   }
+
+  // 실패 문구는 그 장에서만 보여 줌 (다른 장으로 가도 남아 있지 않게)
+  const saveError = saveSlide.variables?.slideNo === current?.slideNo ? saveSlide.error : null;
+  const rewriteError = rewrite.variables?.slideNo === current?.slideNo ? rewrite.error : null;
 
   function handleNext() {
     if (nextNo !== null) handleSelect(nextNo);
@@ -92,14 +109,20 @@ function Script({ proposalId }: { proposalId: number }) {
         <p className={shared.text}>발표 자료를 올리면 스크립트 초안이 여기에 보여요.</p>
       ) : (
         <div className={styles.row}>
-          <SlideList slides={slides} currentNo={current.slideNo} onSelect={handleSelect} />
+          <SlideList
+            slides={slides}
+            currentNo={current.slideNo}
+            disabled={isRewriting}
+            onSelect={handleSelect}
+          />
           <EditorCard
             key={current.slideNo}
             slide={current}
             total={slides.length}
             isSaving={saveSlide.isPending}
-            isRewriting={rewrite.isPending}
-            errorMessage={saveSlide.error?.message ?? rewrite.error?.message ?? null}
+            isSaveFailed={saveError !== null}
+            isRewriting={isRewriting}
+            errorMessage={saveError?.message ?? rewriteError?.message ?? null}
             hasNext={nextNo !== null}
             onSave={handleSave}
             onRewrite={handleRewrite}
