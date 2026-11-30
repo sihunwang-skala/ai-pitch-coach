@@ -42,7 +42,11 @@ export interface VisionFrame {
 export interface InitOptions {
   /** 손 모양 인식까지 돌릴지(기본 true) */
   hands?: boolean;
-  /** 자세 모델 크기(기본 lite) */
+  /**
+   * 자세 모델 크기(기본 lite).
+   * 팀 앱(프론트 이미지, fetch-mediapipe.sh)은 pose_landmarker_lite·face_landmarker·gesture_recognizer만 받아 둔다 →
+   * 앱에서는 'lite'만 쓴다. 'full'·'heavy'는 엔진 개발 화면용이라 앱에서 고르면 모델 파일이 없어 404 (PR #110 리뷰 4)
+   */
   pose?: 'lite' | 'full' | 'heavy';
   /** 모델 하나만 올림(영상 파일을 모델마다 따로 훑을 때) */
   only?: 'face' | 'pose' | 'hand' | null;
