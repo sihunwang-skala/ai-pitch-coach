@@ -179,6 +179,17 @@ class EngineClientTest {
     }
 
     @Test
+    void 메시지_자동_추출_엔진이_분석_중이라_503이면_ENGINE_BUSY() { // 엔진 #129: 분석 중이면 기다리지 않고 바로 503
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "30")
+                        .contentType(MediaType.APPLICATION_JSON).body("{\"detail\": \"엔진이 리허설 분석 중\"}"));
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
+    }
+
+    @Test
     void 메시지_자동_추출_연결_시간_초과면_바쁨이_아니라_ENGINE_UNAVAILABLE() { // 엔진에 아예 못 닿음 (HttpTimeoutException의 하위 타입)
         server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
             throw new HttpConnectTimeoutException("connect timed out");

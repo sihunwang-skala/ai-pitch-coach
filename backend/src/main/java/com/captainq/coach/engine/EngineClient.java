@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
@@ -313,8 +314,9 @@ public class EngineClient {
     /**
      * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
      * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
-     * 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않으려고 분석이 끝날 때까지 기다렸다 뽑음(server.auto_messages의 lock)
-     * → 분석이 돌고 있으면 늦어짐. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠. 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
+     * 엔진 503 또는 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않음. #129부터는 분석 중이면 기다리지 않고 바로 503,
+     * 그 전 엔진은 분석이 끝날 때까지 기다렸다 뽑아서 2분을 넘김. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠.
+     * 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
      * 오래 걸려서 engineSlowRestClient로 부름
      */
     public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
@@ -335,6 +337,9 @@ public class EngineClient {
             }
             log.warn("엔진 메시지 자동 추출 실패: engineProjectId={} status={}", engineProjectId, e.getStatusCode().value());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            // 엔진이 리허설 분석 중 (#129, Retry-After 30초). 발표 건 메시지는 그대로라 잠시 뒤 다시 누르면 됨
+            throw new BusinessException(ErrorCode.ENGINE_BUSY);
         } catch (ResourceAccessException e) {
             if (isTimeout(e)) {
                 log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
