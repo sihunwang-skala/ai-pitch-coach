@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import audio as A
 from . import llm
+from .crosscheck import SURE_STATUSES
 from .retrieve import pick
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -151,6 +152,10 @@ def make_questions(project, last_report=None, n=6, warn=None):
             if not c["pass"]:
                 materials.append(f"지난 리허설에서 빠뜨린 메시지: {c['text']}")
         for m in (last_report.get("crosscheck") or {}).get("mismatches", []):
+            # 보류한 숫자(확인해 보세요·고쳐 말함·판정 불가)는 받아 적기 오류·바로 고친 말일 수 있어 재료로 안 씀
+            # (구현기록 131, pipeline.coach_materials와 같은 규칙. 예전 리포트는 kind가 틀림·질문 나올 수 있음뿐이라 그대로 들어감)
+            if m.get("kind") not in SURE_STATUSES:
+                continue
             materials.append(f"발표에서 {m['said']}라고 말했지만 {m['source']}에는 \"{m['doc']}\"")
     focus = persona_reqs(people, st)
     who = "\n".join(f"- {p['id']}: {p['name']} ({p['perspective']}) — {p['style']}"

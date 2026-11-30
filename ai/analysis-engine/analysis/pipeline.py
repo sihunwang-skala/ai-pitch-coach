@@ -38,12 +38,16 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.6"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.7"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
 # 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
 
 # 1.5: slides[]에 영상 감지 출처와 장별 발화량·시간·속도 추가
 # 1.6: 영상 구간별 slide_id와 재방문을 묶은 slide_totals 추가
+# 1.7: 숫자·용어 판정 상태 추가(구현기록 130·131). crosscheck.mismatches[]에 status·base_kind·checks·prob,
+#      kind에 새 값 3개("확인해 보세요"·"고쳐 말함 — 확인해 보세요"·"판정 불가 — 사람 확인"), terms.terms[]·variants[]에 status(·prob).
+#      지운 칸·이름 바뀐 칸 없음. 백엔드는 kind를 글자 그대로 넘기고 schemaVersion은 "1."로 시작만 보며, 프론트 kind 타입은 string이라
+#      새 값도 그대로 보인다(빨강은 '틀림'만). 새 값에 맞춘 화면 문구·enum은 프론트 몫
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -268,12 +272,22 @@ def coach_materials(strategy, messages, cross):
     """코칭 LLM과 예상 질문에 넘길 재료 문장을 모은다 (꼬리 질문 담당 팀원에게도 이 재료를 넘긴다).
 
     입력: strategy 발표 전략(risks), messages 메시지 판정, cross 숫자 대조
-    출력: 문장 목록 — 전략의 위험한 곳 최대 5개, 빠뜨린 메시지, RFP와 다르게 말한 숫자 최대 3개
+    출력: 문장 목록 — 전략의 위험한 곳 최대 5개, 빠뜨린 메시지, 제안서와 다르게 말한 숫자("틀림") 최대 3개,
+          RFP와 다르게 말한 숫자("질문 나올 수 있음") 최대 3개
+    제안서와 다른 숫자 (구현기록 131, QM1 ①): 예전엔 RFP와 다른 숫자만 넣어서 데모의 "하루 300통 ↔ 제안서 370통"이
+      재료로 가지 않았다 → "어느 숫자가 맞습니까?" 질문이 나온다는 보장이 없었음. 평가위원이 가장 먼저 짚을 곳이라
+      (말과 제안서가 어긋남) RFP 차이보다 앞에 둔다. 각 3개 상한은 RFP 쪽 예전 값과 맞춤(근거 기록 없음)
+    보류한 숫자는 넣지 않는다: kind가 "확인해 보세요"·"고쳐 말함 — 확인해 보세요"·"판정 불가 — 사람 확인"이면 받아 적기
+      오류이거나 발표자가 바로 고친 것일 수 있어, 그걸로 질문을 만들면 근거 없는 질문이 된다 (crosscheck.SURE_STATUSES만)
     """
     m = [f"위험한 곳: {r['text']} ({r.get('why', '')})" for r in (strategy or {}).get("risks", [])][:5]
     m += [f"이번 발표에서 빠뜨린 메시지 {c['id']}: {c['text']}" for c in (messages or {}).get("checks", []) if not c["pass"]]
-    m += [f"발표에서 '{x['said']}'라고 말했지만 RFP에는 \"{x['doc']}\"" for x in (cross or {}).get("mismatches", [])
-          if x["source"] == "RFP"][:3]
+    sure = [x for x in (cross or {}).get("mismatches", []) if x.get("kind") in crosscheck.SURE_STATUSES]
+    # 제안서가 없으면 "우리 문서"는 발표 자료·스크립트(cross["ours"]) — 재료 문장에도 실제 문서 이름을 쓴다
+    ours = (cross or {}).get("ours") or "제안서"
+    m += [f"{ours} \"{x['doc'][:80]}\"에는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'"
+          f"({int(x['t'] // 60)}분 {int(x['t'] % 60)}초)" for x in sure if x["source"] == "제안서"][:3]
+    m += [f"발표에서 '{x['said']}'라고 말했지만 RFP에는 \"{x['doc']}\"" for x in sure if x["source"] == "RFP"][:3]
     return m
 
 
@@ -418,7 +432,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
                                    + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
     if use_llm:  # judge 칸은 LLM을 쓸 때만 생긴다
         timer.start("judge")  # 메시지·구성·용어 AI 판정(코칭은 llm)
-        messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log)
+        messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log, words=words)
         timer.stop("judge")
     else:
         messages, structure, terms = None, None, None
@@ -437,7 +451,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     ours = (project or {}).get("proposal_text") or "\n".join(
         x for x in ((project or {}).get("slides_text", ""), (project or {}).get("script_text", "")) if x)
     if project and (ours or project.get("rfp_text")):
-        cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""))
+        # words: 숫자 단어의 받아 적기 확신값으로 "판정 불가" 상태를 정할 때 (구현기록 131)
+        cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""), words=words)
         if cross is not None and not project.get("proposal_text"):
             cross["ours"] = "발표 자료·스크립트"
 
@@ -538,7 +553,7 @@ def metric_view(metrics, rubric):
             for k, v in metrics.items()}
 
 
-def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print):
+def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print, words=None):
     """코칭 전 LLM 판정 세 단계(메시지 전달·구성 체크·용어 점검)를 한다. 반환 (messages, structure, terms), 실패한 단계는 None.
 
     왜 함수로 뺐나: 측정 도구(tools/measure_llm.py)가 분석과 똑같은 판정을 묶는 방식만 바꿔 재려고 (구현기록 82).
@@ -565,7 +580,8 @@ def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print
             return None
         log("용어 점검 중")
         try:
-            return crosscheck.check_terms(sents, term_list, warn=warnings)
+            # words: 다른 이름 단어의 확신값으로 "판정 불가" 상태를 정할 때 (구현기록 131). 측정 도구는 안 넘겨도 됨(상태만 덜 채워짐)
+            return crosscheck.check_terms(sents, term_list, warn=warnings, words=words)
         except Exception as e:
             warnings.append(f"용어 점검 실패: {e}")
             return None

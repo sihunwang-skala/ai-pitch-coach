@@ -915,13 +915,24 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
 def auto_messages(pid: str):
-    """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없으면 버린다."""
+    """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
+
+    출력: {messages, dropped, model, warn}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
+      예: "발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …", "대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …"
+    413: 나눠도 모델 입력 한도에 못 넣음(llm.InputTooLong). 예전엔 잡지 않아 500이었다 — Ollama 8,192토큰에서 15~20분 발표 (구현기록 127)
+         같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다
+    """
     pr = get_project(pid)
     slides = M.parse_slides_text(pr.get("slides_text", ""))
     if not slides and not pr.get("script_text"):
         raise HTTPException(400, "발표 자료나 스크립트를 먼저 넣으세요")
+    warn = []
     with lock:  # 분석 작업과 LLM을 겹쳐 쓰지 않게
-        r = M.extract(slides, pr.get("script_text", ""))
+        try:
+            r = M.extract(slides, pr.get("script_text", ""), warn=warn)
+        except llm.InputTooLong as e:
+            # 413 Content Too Large: 요청(발표 자료)이 커서 처리 못 함. 문장은 사용자에게 그대로 보여도 되는 말
+            raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드나 대본을 줄여 다시 올려 주세요 ({e})"[:300])
     pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
     save_project(pr)
     return r
