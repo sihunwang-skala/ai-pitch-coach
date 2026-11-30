@@ -17,6 +17,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * report.json → 근거 카드 셋(ReportEvidence). ReportAssembler가 부름.
@@ -26,6 +28,8 @@ import java.util.Map;
 final class ReportEvidenceReader {
 
     private static final String OUR_DOCUMENT = "제안서"; // 엔진 crosscheck가 우리 문서 쪽에 붙이는 이름
+    // 엔진 글 "메시지의 숫자(90%, 7개월)를 말하지 않음 — 일부만 전달"에서 괄호 안 숫자
+    private static final Pattern MISSED_NUMBER = Pattern.compile("^메시지의 숫자\\((.+)\\)를 말하지 않음");
 
     private ReportEvidenceReader() {
     }
@@ -62,8 +66,26 @@ final class ReportEvidenceReader {
         if (rejected == null) {
             return blankToNull(text(check.path("reason")));
         }
-        // "다수결 1/3" = 여러 번 물어 과반이 못 됨. 그대로 보여 주면 뜻을 모름
-        return rejected.startsWith("다수결") ? "AI 판단이 엇갈려서 말하지 않은 것으로 셌어요." : rejected;
+        return userReason(rejected);
+    }
+
+    // 엔진 rejected는 개발자용 글이라("다수결 1/3", "인용이 전사문에 없음" 등) 그대로 보여 주면 뜻을 모름 → 사용자 말로 바꿈.
+    // 엔진 글이 바뀌어도 화면이 비지 않게, 모르는 글은 그대로 내림 (엔진 llm.judge_messages의 why)
+    private static String userReason(String rejected) {
+        if (rejected.startsWith("다수결")) { // 여러 번 물었는데 "말했다"가 과반이 못 됨
+            return "AI 판단이 엇갈려서 말하지 않은 것으로 셌어요.";
+        }
+        if (rejected.startsWith("인용이 전사문에 없음")) { // AI가 낸 인용이 실제 발표에 없음 (지어낸 인용)
+            return "AI가 말했다고 한 문장을 발표에서 찾지 못했어요.";
+        }
+        if (rejected.contains("낱말이 거의 겹치지 않음")) { // 인용은 있지만 메시지와 다른 내용
+            return "AI가 고른 문장이 메시지와 다른 내용으로 보여요.";
+        }
+        Matcher number = MISSED_NUMBER.matcher(rejected);
+        if (number.find()) { // 메시지는 말했는데 숫자를 빠뜨림 (#111)
+            return "메시지의 숫자(" + number.group(1) + ")를 말하지 않아서 일부만 전달했어요.";
+        }
+        return rejected;
     }
 
     // crosscheck = {mismatches: [{t, said, sentence, source, doc, doc_frag, kind …}], matched, docs, ours?} 또는 null(문서 없음)
