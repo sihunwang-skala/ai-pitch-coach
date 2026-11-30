@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -41,6 +42,8 @@ class RecoveryRetentionTest(unittest.TestCase):
         (malformed / "meta.json").write_text("{")
         empty = self.session(2, 3)
         (empty / "media.wav").write_bytes(b"")
+        corrupt_report = self.session(3, 5)
+        (corrupt_report / "report.json").write_text("{")
         healthy = self.session(1, 4)
         with wave.open(str(healthy / "media.wav"), "wb") as wav:
             wav.setparams((1, 2, 16000, 0, "NONE", ""))
@@ -68,6 +71,33 @@ with TestClient(server.app) as client:
         stamps = [p.stat().st_mtime_ns for p in files]
         subprocess.run(args, cwd=ROOT, env=env, check=True, timeout=30)
         self.assertEqual(stamps, [p.stat().st_mtime_ns for p in files])
+
+    def test_startup_ready_while_recovery_holds_analysis_lock(self):
+        expired = self.session(31, 1)
+        (expired / "report.json").write_text("{}")
+        entered, release = threading.Event(), threading.Event()
+
+        def slow_analysis():
+            with server.lock:
+                entered.set()
+                self.released_early = not release.wait(5)
+
+        worker = threading.Thread(target=slow_analysis)
+
+        def resume():
+            worker.start()
+            self.assertTrue(entered.wait(5))
+
+        try:
+            with patch.object(server, "_resume_unfinished", resume), TestClient(server.app) as client:
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(client.get("/api/rubric").status_code, 200)
+                self.assertFalse((expired / "media.wav").exists())
+                release.set()
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(self.released_early)
 
     def test_expiry(self):
         failed, success, recent, running, research = [self.session(days, i) for i, days in

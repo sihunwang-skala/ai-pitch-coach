@@ -65,8 +65,9 @@ import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않�
 
 @asynccontextmanager
 async def lifespan(app):
-    _resume_unfinished()
+    # 첫 정리를 끝낸 뒤 복구 작업이 분석 잠금을 잡도록 한다.
     purge_old_media()
+    _resume_unfinished()
     stop = asyncio.Event()
 
     async def maintain_retention():
@@ -414,19 +415,37 @@ def _meta(d):
 def previous(sid, project_id, title, created):
     """같은 발표 건(없으면 같은 제목)의 바로 앞 회차 리포트와 그 회차의 채점."""
     best = None
+    best_time = None
+    cutoff = datetime.fromisoformat(kst(created))
     for d in DATA.iterdir():
         p = d / "report.json"
         if d.name == sid or not p.exists():
             continue
-        r = json.loads(p.read_text())
-        same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
-        # 시각은 kst()로 맞춰 비교한다: 예전 값은 시간대 표시가 없고 새 값은 +09:00이라 문자열로 바로 비교하면 틀린다
-        if same and kst(r["created"]) < kst(created) and (best is None or kst(r["created"]) > kst(best["created"])):
-            best = r
+        try:
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict) or r.get("id") != d.name:
+                raise ValueError("회차 리포트 ID 오류")
+            same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
+            if not same:
+                continue
+            report_time = datetime.fromisoformat(kst(r["created"]))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
+            continue
+        if report_time < cutoff and (best_time is None or report_time > best_time):
+            best, best_time = r, report_time
     if not best:
         return None
     rd = DATA / best["id"] / "ratings"
-    ratings = [json.loads(f.read_text()) for f in sorted(rd.glob("*.json"))] if rd.exists() else []
+    ratings = []
+    for f in sorted(rd.glob("*.json")):
+        try:
+            rating = json.loads(f.read_text())
+            if not isinstance(rating, dict):
+                raise ValueError("채점 형식 오류")
+            ratings.append(rating)
+        except (ValueError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 채점 건너뜀: %s/%s (%s)", best["id"], f.name, type(exc).__name__)
     return {"report": best, "ratings": ratings}
 
 
