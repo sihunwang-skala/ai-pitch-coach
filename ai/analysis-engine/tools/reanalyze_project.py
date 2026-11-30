@@ -51,6 +51,8 @@ def main():
         media = next(d.glob("media.*"))
         rep = analyze(media, tl, old["title"], words=old["words"], reuse_words=True, project=project,
                       prev=previous(sid, pid, old["created"]), log=lambda s: None)
+        # 저장된 전사를 재사용하므로 같은 전사의 제외 기록도 이어 쓴다.
+        rep["dropped_segments"] = old.get("dropped_segments", [])
         rep.update(id=sid, created=old["created"], media=media.name, sample=False)
         (d / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
         m = rep.get("messages") or {}
