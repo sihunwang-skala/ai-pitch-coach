@@ -69,6 +69,12 @@ public class Attempt extends BaseTimeEntity {
     @Column(nullable = false)
     private int analysisRequestCount;
 
+    // 분석 시작을 맡은 요청이 엔진을 부르기 직전에 적는 시각 (선점). 같은 회차를 두 요청이 같이 시작해 엔진이 두 번 돌지 않게
+    // (AttemptService.claimAnalysis). 엔진을 부르다 서버가 꺼지면 남을 수 있어서, 오래된 선점은 없는 것으로 봄
+    private LocalDateTime analysisClaimedAt;
+    // 선점한 요청의 표시(UUID). 선점이 만료돼 다른 요청이 넘겨받은 뒤, 예전 요청이 늦게 끝나 남의 선점을 풀거나 저장하지 않게 (#133 지원 님 P2)
+    private String analysisClaimToken;
+
     @Enumerated(EnumType.STRING)
     private AttemptFailReason failReason; // FAILED일 때만. 실패 화면의 이유 문구용 (다시 하기는 회차를 지우고 새로 올림)
 
@@ -131,6 +137,8 @@ public class Attempt extends BaseTimeEntity {
     // 업로드 끝, 엔진에 분석 요청 (업로드 중일 때만). 엔진이 준 id가 곧 리포트 id
     public void markAnalyzing(String engineReportId) {
         requireStatus(AttemptStatus.UPLOADING);
+        this.analysisClaimedAt = null; // 선점은 분석 중이 되면 끝
+        this.analysisClaimToken = null;
         this.engineReportId = engineReportId;
         this.analysisRequestCount = 1;
         this.analysisStartedAt = LocalDateTime.now();
@@ -156,6 +164,40 @@ public class Attempt extends BaseTimeEntity {
     public boolean isAnalysisOverdue(Duration maxDuration, LocalDateTime now) {
         LocalDateTime startedAt = analysisStartedAt != null ? analysisStartedAt : getUpdatedAt();
         return startedAt != null && startedAt.plus(maxDuration).isBefore(now);
+    }
+
+    // 다른 요청이 분석 시작을 선점하고 엔진을 부르는 중인지. claimTimeout보다 오래된 선점은 버려진 것으로 봄
+    public boolean isAnalysisClaimed(Duration claimTimeout, LocalDateTime now) {
+        return analysisClaimedAt != null && analysisClaimedAt.plus(claimTimeout).isAfter(now);
+    }
+
+    // 분석 시작 선점 (올리는 중인 회차만). 이 요청이 엔진을 부름. token = 이 요청의 표시
+    public void claimAnalysis(LocalDateTime now, String token) {
+        requireStatus(AttemptStatus.UPLOADING);
+        this.analysisClaimedAt = now;
+        this.analysisClaimToken = token;
+    }
+
+    // 지금 선점이 이 표시의 것인지 (만료됐어도 아무도 넘겨받지 않았으면 그대로 내 것)
+    public boolean isAnalysisClaimedBy(String token) {
+        return status == AttemptStatus.UPLOADING && token != null && token.equals(analysisClaimToken);
+    }
+
+    // 엔진 요청이 실패해서 선점을 풀어 줌 → 같은 회차를 다시 시작할 수 있음. 내 선점일 때만 (넘겨받은 요청의 선점은 그대로)
+    public void releaseAnalysisClaim(String token) {
+        if (isAnalysisClaimedBy(token)) {
+            this.analysisClaimedAt = null;
+            this.analysisClaimToken = null;
+        }
+    }
+
+    /**
+     * 엔진 분석 접수의 멱등 키 = "attempt-{회차 id}-{접수 번호}" (#133 지원 님 P1).
+     * 같은 접수를 다시 보내면(엔진은 접수했는데 응답만 사라짐 → 사용자가 다시 시작) 같은 키라 엔진이 기존 작업 id를 돌려줌.
+     * 영상 주소 만료로 새로 접수할 때는 접수 번호가 하나 늘어 새 키 → 새 작업 (analysisRequestCount: 처음 0 → 접수 뒤 1 → 다시 접수 뒤 2)
+     */
+    public String nextAnalysisRequestKey() {
+        return "attempt-" + id + "-" + (analysisRequestCount + 1);
     }
 
     // 영상을 올리는 중인지 (제안 홈 "분석 중" 표시). 올리다 탭을 닫으면 지워 줄 곳이 없어 UPLOADING이 그대로 남음

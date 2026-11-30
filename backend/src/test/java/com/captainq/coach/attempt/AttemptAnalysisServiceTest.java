@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineReportHeader;
@@ -58,7 +59,7 @@ class AttemptAnalysisServiceTest {
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2)), engineProjectLinker);
+            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -104,7 +105,7 @@ class AttemptAnalysisServiceTest {
         when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
         when(objectStorage.get("videos/3/12/timeline.json")).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
         when(objectStorage.createDownloadUrl("videos/3/12/original.mp4")).thenReturn("https://s3/new-url");
-        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L))).thenReturn("r2");
+        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L), eq("attempt-3-2"))).thenReturn("r2");
 
         service.refreshStatus(7L, 3L);
 
@@ -121,7 +122,7 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.VIDEO_URL_EXPIRED);
-        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test
@@ -142,7 +143,7 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.VIDEO_TOO_LONG);
-        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test
@@ -265,7 +266,8 @@ class AttemptAnalysisServiceTest {
         when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
-        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L))).thenReturn("r9");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r9");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
         // 브라우저가 다른 project_id를 보내도 서버가 아는 번호로 덮어씀
         MockMultipartFile timeline = new MockMultipartFile("timeline", "timeline.json", "application/json",
                 "{\"fps\": 10, \"project_id\": \"engine-ui\"}".getBytes(StandardCharsets.UTF_8));
@@ -273,7 +275,7 @@ class AttemptAnalysisServiceTest {
         service.startAnalysis(7L, 5L, 12L, timeline);
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L));
+        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("attempt-5-1"));
         assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10");
         ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
@@ -294,7 +296,7 @@ class AttemptAnalysisServiceTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline))
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(engineProjectLinker); // 잘못된 요청에 엔진 발표 건을 만들지 않음
-        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test
@@ -305,5 +307,101 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 5L);
 
         verifyNoInteractions(engineClient);
+    }
+
+    // ── 분석 시작 선점 ──
+
+    private Attempt uploadedAttemptWithVideo() {
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        ReflectionTestUtils.setField(uploading, "id", 5L);
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(uploading));
+        Video video = Video.requested(uploading, "video/mp4", 100);
+        ReflectionTestUtils.setField(video, "id", 12L);
+        video.assignStorageKey("videos/5/12/original.mp4");
+        video.markUploaded(100);
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+        return uploading;
+    }
+
+    private static MockMultipartFile timeline() {
+        return new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "{\"fps\": 10}".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void 이미_시작된_회차를_또_시작하면_엔진을_부르지_않고_지금_상태() { // 지원 님: 중복 요청에는 기존 상태
+        Attempt analyzing = Attempt.uploaded(proposal, 4);
+        analyzing.markAnalyzing("r1");
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(analyzing));
+
+        assertThat(service.startAnalysis(7L, 5L, 12L, timeline()).status()).isEqualTo(AttemptStatus.ANALYZING);
+        verifyNoInteractions(engineClient);
+        verify(attemptService, never()).claimAnalysis(anyLong());
+    }
+
+    @Test
+    void 다른_요청이_먼저_선점했으면_엔진을_부르지_않음() { // 같은 회차 요청이 동시에 옴 → 늦은 쪽
+        Attempt uploading = uploadedAttemptWithVideo();
+        AttemptStatusResponse current = AttemptStatusResponse.from(uploading);
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.alreadyStarted(current));
+
+        assertThat(service.startAnalysis(7L, 5L, 12L, timeline())).isSameAs(current);
+        verifyNoInteractions(engineProjectLinker);
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void 엔진_요청이_실패하면_선점을_풀고_오류를_그대로() {
+        uploadedAttemptWithVideo();
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString()))
+                .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+        verify(attemptService).releaseAnalysisClaim(5L, "t1");
+        verify(attemptService, never()).saveAnalysisStarted(anyLong(), anyString(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void 엔진이_접수하고_응답만_사라져도_다시_시작하면_같은_멱등_키로_보내_첫_작업_id를_저장() { // #133 지원 님 P1
+        uploadedAttemptWithVideo();
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://s3/get");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"), AnalysisClaim.acquired("t2"));
+        // 1번째: 엔진은 접수했지만 응답이 사라짐(연결 끊김) → 2번째: 같은 키라 엔진이 처음 작업 id r1을 돌려줌
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString()))
+                .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
+                .thenReturn("r1");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline()))
+                .isInstanceOf(BusinessException.class);
+        verify(attemptService).releaseAnalysisClaim(5L, "t1"); // 다시 시작할 수 있게 풀기
+        service.startAnalysis(7L, 5L, 12L, timeline());
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(engineClient, org.mockito.Mockito.times(2))
+                .requestAnalysis(anyString(), anyString(), anyString(), eq(5L), keys.capture());
+        assertThat(keys.getAllValues()).containsExactly("attempt-5-1", "attempt-5-1"); // 같은 접수 = 같은 키
+        verify(attemptService).saveAnalysisStarted(eq(5L), eq("t2"), eq(12L), anyString(), eq("r1"));
+    }
+
+    @Test
+    void 저장이_막히면_내_선점만_풀고_오류를_그대로() { // 선점이 만료돼 다른 요청이 넘겨받은 경우
+        uploadedAttemptWithVideo();
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://s3/get");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("A"));
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r1");
+        when(attemptService.saveAnalysisStarted(eq(5L), eq("A"), anyLong(), anyString(), anyString()))
+                .thenThrow(new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline()))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_INVALID_STATUS);
+        verify(attemptService).releaseAnalysisClaim(5L, "A"); // A 표시로만 → 넘겨받은 B의 선점은 그대로 (AttemptServiceTest)
     }
 }
