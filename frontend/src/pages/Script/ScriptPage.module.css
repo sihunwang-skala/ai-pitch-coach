@@ -1,0 +1,70 @@
+/* 발표 스크립트 (피그마 v4) — 왼쪽: 장표 / 가운데: 큰 장표 + 스크립트 / 오른쪽: 키워드 반영 */
+/* 제목 오른쪽 '스크립트 내보내기' — 어두운 배경 위의 반투명 버튼 */
+.exportButton {
+  padding: var(--space-3) var(--space-4-5);
+  border: var(--border-width) solid var(--color-on-dark-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-on-dark-chip);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.exportButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.exportButton:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 세 카드의 높이를 가운데 카드에 맞춤 */
+.row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-6);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-6);
+  width: var(--size-script-side);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  padding-top: var(--space-6);
+}
+
+.liveButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* '실시간 발표' 앞 빨간 점 */
+.recDot {
+  width: var(--space-2-5);
+  height: var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-required);
+}
+
+@media (max-width: 1100px) {
+  .row {
+    flex-direction: column;
+  }
+
+  .side {
+    width: auto;
+  }
+}

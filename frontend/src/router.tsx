@@ -20,6 +20,7 @@ import { ReportPage } from '@/pages/Report/ReportPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
 import { RehearsalUploadPage } from '@/pages/Rehearsal/RehearsalUploadPage';
+import { ScriptPage } from '@/pages/Script/ScriptPage';
 
 export const router = createBrowserRouter([
   // 로그인 전 화면 — 헤더에 로고와 로그인 링크만
@@ -51,7 +52,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
           { path: 'documents', element: <DocumentsPage /> }, // 인서 — 자료 올리기
-          { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
+          { path: 'script', element: <ScriptPage /> }, // 인서 — 발표 스크립트
           { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
           { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)
           { path: 'rehearsal/upload', element: <RehearsalUploadPage /> }, // 인서 — 영상 올리기
