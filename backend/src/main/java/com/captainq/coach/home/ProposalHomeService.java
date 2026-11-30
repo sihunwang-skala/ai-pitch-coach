@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,6 +28,9 @@ import java.util.Optional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ProposalHomeService {
+
+    // 이 시간 안에 만든 UPLOADING 회차만 "올리는 중"으로 봄. 업로드 주소 유효 15분(storage.upload-url-ttl) + 올리는 시간 여유
+    static final Duration UPLOAD_IN_PROGRESS = Duration.ofMinutes(30);
 
     private final ProposalRepository proposalRepository;
     private final AttemptRepository attemptRepository;
@@ -42,12 +47,15 @@ public class ProposalHomeService {
                 .filter(attempt -> attempt.getStatus() == AttemptStatus.DONE)
                 .map(reportDigestReader::read)
                 .toList();
-        boolean analyzing = attempts.stream().anyMatch(attempt -> attempt.getStatus() == AttemptStatus.ANALYZING);
+        // 올리는 중도 같이 셈: 영상을 올리는 동안 홈에 "첫 리허설 하기"가 뜨지 않게 (#115 리뷰 1)
+        LocalDateTime now = LocalDateTime.now();
+        boolean analyzing = attempts.stream().anyMatch(attempt -> attempt.getStatus() == AttemptStatus.ANALYZING
+                || attempt.isUploadInProgress(UPLOAD_IN_PROGRESS, now));
         ReportDigest latest = digests.isEmpty() ? null : digests.getLast();
 
         Optional<Document> slides = documentRepository.findByProposalIdAndType(proposalId, DocumentType.SLIDES);
-        Integer slidePageCount = slides.map(document -> document.getPageCount() == null ? 0 : document.getPageCount())
-                .orElse(null);
+        // 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded가 알려 줌). 0을 "모름"으로 쓰지 않음 (#115 리뷰 2)
+        Integer slidePageCount = slides.map(Document::getPageCount).orElse(null);
 
         return new ProposalHomeView(
                 proposal.getPresentationMinutes(), slidePageCount, slides.isPresent(), analyzing,

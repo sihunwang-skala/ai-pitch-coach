@@ -185,18 +185,28 @@ export function homeTimeBars(home: ProposalHomeView): HomeTimeBar[] {
   }));
 }
 
+// 회차별 발표 시간(초, 반올림, 회차 순) → 막대 아래 줄 앞에 붙는 흐름 한 마디. 끝에 공백 하나 (뒤 문장과 이어 붙임)
+// 예: [600, 560, 520] → '회차마다 줄고 있어요. '
+// TODO(승민): 규칙 채우기 (#115 리뷰 4 — 지금은 처음·마지막만 비교해서, 같아도 "길어졌어요", 중간에 늘어도 "회차마다 줄고")
+//   1. 회차가 2개 미만이면 '' (비교할 게 없음)
+//   2. 모든 회차가 바로 앞 회차보다 짧으면 → '회차마다 줄고 있어요. '
+//   3. 그렇지 않고 마지막이 처음보다 짧으면 → '처음보다 줄었어요. '
+//   4. 마지막이 처음보다 길면 → '처음보다 길어졌어요. '
+//   5. 마지막과 처음이 같으면 → '처음과 같아요. '
+//   힌트: "모든 이웃 쌍이 줄었나"는 secs.every((sec, i) => i === 0 || …)로 한 줄
+export function timeTrend(secs: number[]): string {
+  // 임시 — 지금 동작 그대로. 위 규칙대로 바꾸기
+  if (secs.length < 2) return '';
+  return secs[secs.length - 1] < secs[0] ? '회차마다 줄고 있어요. ' : '처음보다 길어졌어요. ';
+}
+
 // 막대 아래 한 줄
 export function homeTimeNote(home: ProposalHomeView): string {
   const timed = home.attempts.filter((attempt) => attempt.durationSec !== null);
   if (timed.length === 0) return '리허설을 하면 회차별 발표 시간이 여기에 쌓여요.';
   const lastSec = Math.round(timed[timed.length - 1].durationSec ?? 0);
   const limitSec = home.presentationMinutes === null ? null : home.presentationMinutes * 60;
-  const trend =
-    timed.length < 2
-      ? ''
-      : lastSec < Math.round(timed[0].durationSec ?? 0)
-        ? '회차마다 줄고 있어요. '
-        : '처음보다 길어졌어요. ';
+  const trend = timeTrend(timed.map((attempt) => Math.round(attempt.durationSec ?? 0)));
   if (limitSec === null) return `${trend}제안에 발표 시간을 정하면 제한과 비교해 드려요.`.trim();
   const last = timed[timed.length - 1].attemptNo;
   return lastSec > limitSec

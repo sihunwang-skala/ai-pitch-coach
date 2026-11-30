@@ -12,6 +12,7 @@ import java.util.List;
 final class HomeTodoPlanner {
 
     static final int MAX_TODOS = 3; // 피그마 카드 줄 수
+    static final int MAX_TITLE_MESSAGE_LENGTH = 20; // 할 일 제목에 넣는 메시지 글자 수. 넘으면 자르고 "…" (카드 한 줄)
 
     private HomeTodoPlanner() {
     }
@@ -35,7 +36,7 @@ final class HomeTodoPlanner {
         }
         if (latest != null) {
             if (latest.firstMissedMessage() != null) {
-                todos.add(new HomeTodo("‘" + latest.firstMissedMessage() + "’ 꼭 말하기",
+                todos.add(new HomeTodo("‘" + shorten(latest.firstMissedMessage()) + "’ 꼭 말하기",
                         "지난 리허설에서 빠뜨린 메시지예요.", "리허설 시작", HomeTodoTarget.REHEARSAL));
             }
             // 발표 시간·제한 시간 둘 다 있어야 비교 (Integer·Double이 null이면 숫자로 바꾸는 순간 NullPointerException)
@@ -52,6 +53,14 @@ final class HomeTodoPlanner {
         }
         // 위가 먼저라 앞에서부터 MAX_TODOS개만. copyOf: 잘라 낸 목록(subList)은 원래 목록에 기대고 있어서 따로 떼어 냄
         return List.copyOf(todos.subList(0, Math.min(MAX_TODOS, todos.size())));
+    }
+
+    // 메시지가 길면 앞 MAX_TITLE_MESSAGE_LENGTH자 + "…" (#115 리뷰 3). 자른 끝의 공백은 뺌 ("보안 인증 …" 대신 "보안 인증…")
+    static String shorten(String message) {
+        String text = message.strip();
+        return text.length() <= MAX_TITLE_MESSAGE_LENGTH
+                ? text
+                : text.substring(0, MAX_TITLE_MESSAGE_LENGTH).stripTrailing() + "…";
     }
 
     // 초 → "1분 20초" (0분이면 "20초", 딱 맞으면 "3분") — 프론트 utils/duration.formatDuration과 같은 글자

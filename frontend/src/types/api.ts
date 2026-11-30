@@ -340,7 +340,7 @@ export interface HomeTodo {
 
 export interface ProposalHomeView {
   presentationMinutes: number | null; // 제한 시간(분)
-  slidePageCount: number | null; // 발표 자료 장 수. 안 올렸으면 null, 장 수를 아직 모르면 0
+  slidePageCount: number | null; // 발표 자료 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
   slidesUploaded: boolean;
   analyzing: boolean; // 분석 중인 회차가 있는지
   attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
