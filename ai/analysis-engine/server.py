@@ -28,7 +28,7 @@ from analysis import audio as A
 from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
-from analysis import llm, qa, strategy
+from analysis import coach_chat, llm, qa, strategy
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -678,6 +678,45 @@ def _report(sid):
     if not p.exists():
         raise HTTPException(404)
     return json.loads(p.read_text())
+
+
+@app.post("/api/reports/{sid}/ask", tags=["리포트"], summary="AI 코치에게 묻기(리포트 근거, 질문 하나에 답 하나, 저장 안 함)",
+          responses={400: {"description": "질문이 비었거나 너무 김"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 리포트"},
+                     409: {"description": "분석이 실패한 회차(리포트 없음)"}, 413: {"description": "입력이 모델 한도를 넘음"},
+                     503: {"description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"}})
+def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를 먼저 고치면 좋을까요?"}])):
+    """리포트 하나를 근거로 발표자 질문 하나에 답한다(analysis/coach_chat.py). 대화는 저장하지 않는다.
+
+    요청: {"question": "1~500자"}
+    응답: {"answerable": 리포트로 답할 수 있었나, "answer": 답, "refs": [{"quote": 발표자가 한 말(전사문에 그대로 있는 것만), "t": 초, "slide": 그때 장 번호(모르면 null), "slide_in_answer": 답이 장을 하나만 말했을 때 그 장과 같은가(false면 다른 장의 말, 장을 둘 이상 말하면 null)}],
+           "dropped_refs": 전사문에 없어 버린 인용 수, "unverified_numbers": 리포트·전사문·질문에 없는 숫자(화면이 '확인 필요' 표시에 씀),
+           "unverified_quotes": 답 글에 따옴표로 쓴 말 중 전사문·리포트에 없는 것,
+           "transcript_trimmed": 전사문을 줄여 넣었나, "model"}
+    분석 lock은 잡지 않는다: 분석이 도는 동안에도 답하게(LLM 동시 요청은 llm의 LLM_MAX_CONCURRENCY가 막음).
+    사용량 한도는 백엔드가 센다(팀 결정 11/30).
+    ENGINE_TOKEN이 없으면 꺼져 있다(403): 토큰이 없으면 Ingress를 지난 요청이 백엔드(회차 소유권·사용량 한도)를 거치지 않고
+    유료 LLM을 부를 수 있다(#125 리뷰). 토큰이 있으면 위 엔진 토큰 확인(401)을 지난 요청만 여기 온다"""
+    if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다
+        raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    q = (body.get("question") if isinstance(body, dict) else None) or ""
+    q = q.strip() if isinstance(q, str) else ""
+    if not q:
+        raise HTTPException(400, "질문을 적어 주세요")
+    if len(q) > coach_chat.MAX_QUESTION:
+        raise HTTPException(400, f"질문은 {coach_chat.MAX_QUESTION}자 이하로 적어 주세요")
+    p = DATA / sid / "report.json"
+    if not p.exists():
+        if (DATA / sid / "error.json").exists():
+            raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
+        raise HTTPException(404)
+    try:
+        return coach_chat.ask(json.loads(p.read_text()), q)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
 
 @app.get("/api/reports/{sid}/srt")
