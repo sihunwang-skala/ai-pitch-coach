@@ -82,6 +82,7 @@ cd ai/analysis-engine
 | `STT_COMPUTE` | cuda면 `float16`, cpu면 `int8` | 받아 적기 계산 정밀도 |
 | `STT_GPU_URL` | 없음 | 있으면 받아 적기를 GPU 서버(`whisper_server.py`)로 보냄. 실패·바쁨이면 이 컴퓨터 CPU로 |
 | `STT_TERMS` | 꺼짐 | `1`이면 발표 건 용어를 받아 적기 힌트로 넣음(효과가 없어 기본은 끔) |
+| `STT_DOUBLE_CHECK` | 꺼짐 | `1`이면 최초 분석에서 숫자·공식 용어 구간만 같은 모델(온도 0, 빔 1)로 재전사한다. 값·단위나 용어가 다르면 원본 `words[].double_check`에 “확인해 보세요”를 추가한다. SRT·재채점·빈 재전사에는 새 표시를 만들지 않는다. |
 | `RETENTION_DAYS` | `30` | 영상 보관 일수. 지나면 영상만 지우고 점수·전사문은 남김. `0`이면 안 지움 |
 | `MEDIA_BUCKET`, `MEDIA_PREFIX` | `skala-gj-finalproj-g3-1`, `videos/` | `video_url`(S3 presigned GET)로 받을 때 허용하는 버킷·경로 |
 | `MEDIA_URL_HOSTS` | 없음 | 로컬 시험용. 여기 적은 호스트와 정확히 같으면 버킷 검사 생략 |
