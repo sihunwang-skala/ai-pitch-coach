@@ -42,7 +42,7 @@ export function UploadCard({ documents, uploadingType, uploadError, onUpload }: 
             key={row.key}
             row={row}
             document={findDocument(documents, row.type)}
-            isUploading={row.type !== null && uploadingType === row.type}
+            isUploading={uploadingType === row.type}
             disabled={uploadingType !== null} // 하나를 올리는 동안에는 모든 줄의 버튼을 꺼 둠
             errorMessage={
               uploadError !== null && uploadError.type === row.type ? uploadError.message : null
@@ -74,13 +74,12 @@ function UploadRow({
 }: UploadRowProps) {
   const inputRef = useRef<HTMLInputElement>(null); // 숨겨 둔 파일 선택 칸 (버튼을 누르면 대신 눌러 줌)
   const chip = document === undefined ? null : getStatusChip(document.extractStatus);
-  const canUpload = row.type !== null; // 서버에 종류가 없는 줄은 올릴 수 없음
 
   // 파일 선택 창에서 파일을 골랐을 때
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (file === undefined || row.type === null) return;
+    if (file === undefined) return;
     onUpload(row.type, file);
   }
 
@@ -114,7 +113,7 @@ function UploadRow({
         <button
           type="button"
           className={styles.rowButton}
-          disabled={disabled || !canUpload}
+          disabled={disabled}
           onClick={() => inputRef.current?.click()}
         >
           {getButtonText(isUploading, document !== undefined)}

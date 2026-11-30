@@ -1,10 +1,10 @@
 // pages/Documents/documentRows.ts — '1. 자료 올리기' 카드의 줄 정보와 화면에 보일 글을 만드는 계산
-// (피그마 v3-B · 자료 올리기) 올리는 종류가 RFP·제안서·발표 자료에서 → 발표 자료, 예상 질문·답변으로 바뀜
+// (피그마 v3-B · 자료 올리기) 발표 자료 · RFP · 제안서 세 줄. RFP·제안서는 숫자 대조와 예상 질문의 재료라 선택으로 둠
 import type { DocumentResponse, DocumentType, ExtractStatus } from '@/types/api';
 
 export interface UploadRowMeta {
   key: string;
-  type: DocumentType | null; // 서버에 보낼 종류. null이면 서버에 아직 그 종류가 없어서 올릴 수 없음
+  type: DocumentType; // 서버에 보낼 종류
   badge: string; // 왼쪽 네모 안 글자
   label: string;
   hint: string; // 이름 아래 설명
@@ -24,14 +24,22 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     unit: '장',
   },
   {
-    // 서버의 문서 종류에 '예상 질문·답변'이 아직 없음 → 승민 님과 타입을 정한 뒤 type을 채움
-    key: 'qa',
-    type: null,
-    badge: 'Q&A',
-    label: '예상 질문·답변 (선택)',
-    hint: '질의응답 연습의 기본 질문이 돼요',
-    accept: '.xlsx,.csv',
-    unit: '문항',
+    key: 'rfp',
+    type: 'RFP',
+    badge: 'RFP',
+    label: 'RFP (선택)',
+    hint: '예상 질문을 뽑는 재료가 돼요',
+    accept: '.pdf,.docx', // 서버 DocumentService의 허용 확장자와 같음
+    unit: '쪽',
+  },
+  {
+    key: 'proposal',
+    type: 'PROPOSAL_DOC',
+    badge: '제안',
+    label: '제안서 (선택)',
+    hint: '말한 숫자를 맞춰 보는 기준이 돼요',
+    accept: '.pdf,.docx',
+    unit: '쪽',
   },
 ];
 
@@ -41,13 +49,12 @@ export interface StatusChip {
   tone: 'good' | 'neutral' | 'bad';
 }
 
-// 목록에서 그 종류의 문서를 찾음. 아직 안 올렸거나 type이 null이면 undefined
+// 목록에서 그 종류의 문서를 찾음. 아직 안 올렸으면 undefined
 export function findDocument(
   documents: DocumentResponse[],
-  type: DocumentType | null,
+  type: DocumentType,
 ): DocumentResponse | undefined {
-  if (type === null) return undefined;
-  return documents.find((documents) => documents.type === type);
+  return documents.find((document) => document.type === type);
 }
 
 // 파일 이름 옆에 분량을 붙인 글. 예) '03_발표자료_v1.pptx · 18장'
@@ -63,7 +70,7 @@ export function getStatusChip(status: ExtractStatus): StatusChip {
   return { text: '올리기 실패', tone: 'bad' };
 }
 
-// 줄들 가운데 올린 것이 몇 개인지 ('2개 중 N개 올림'의 N)
+// 줄들 가운데 올린 것이 몇 개인지 ('3개 중 N개 올림'의 N)
 export function countUploaded(documents: DocumentResponse[]): number {
   return UPLOAD_ROWS.filter((row) => findDocument(documents, row.type) !== undefined).length;
 }
