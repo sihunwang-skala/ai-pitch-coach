@@ -25,6 +25,8 @@ import java.util.Map;
  */
 final class ReportEvidenceReader {
 
+    private static final String OUR_DOCUMENT = "제안서"; // 엔진 crosscheck가 우리 문서 쪽에 붙이는 이름
+
     private ReportEvidenceReader() {
     }
 
@@ -46,22 +48,40 @@ final class ReportEvidenceReader {
             MessageCheck view = new MessageCheck(text(check.path("id")), text(check.path("text")),
                     passed ? blankToNull(text(check.path("quote"))) : null,
                     passed ? number(check.path("t")) : null,
-                    blankToNull(text(check.path("reason"))));
+                    passed ? blankToNull(text(check.path("reason"))) : missedReason(check));
             (passed ? delivered : missed).add(view);
         }
         delivered.sort(Comparator.comparing(MessageCheck::startSec, Comparator.nullsLast(Comparator.naturalOrder())));
         return new Messages(checks.size(), missed, delivered);
     }
 
-    // crosscheck = {mismatches: [{t, said, sentence, source, doc, doc_frag, kind …}], matched, docs} 또는 null(문서 없음)
+    // 빠뜨린 메시지의 이유. AI는 "말했다"고 했는데 엔진이 코드로 확인해서 뒤집은 경우(인용이 전사문에 없음 · 메시지의 숫자를 빠뜨림 등)
+    // reason에는 AI의 "전달했다" 설명이 남아 있어서 rejected를 먼저 씀 (엔진 llm.judge_messages)
+    private static String missedReason(JsonNode check) {
+        String rejected = blankToNull(text(check.path("rejected")));
+        if (rejected == null) {
+            return blankToNull(text(check.path("reason")));
+        }
+        // "다수결 1/3" = 여러 번 물어 과반이 못 됨. 그대로 보여 주면 뜻을 모름
+        return rejected.startsWith("다수결") ? "AI 판단이 엇갈려서 말하지 않은 것으로 셌어요." : rejected;
+    }
+
+    // crosscheck = {mismatches: [{t, said, sentence, source, doc, doc_frag, kind …}], matched, docs, ours?} 또는 null(문서 없음)
     private static Numbers numbers(JsonNode crosscheck) {
         if (!crosscheck.isObject()) {
             return null;
         }
+        // 제안서가 없으면 엔진은 발표 자료 + 스크립트를 "우리 문서"로 쓰는데, mismatch.source에는 그래도 "제안서"라고 적음.
+        // 그때 crosscheck.ours = "발표 자료·스크립트"가 붙어서 그 값으로 바꿈 (엔진 pipeline.py ⑥)
+        String ours = blankToNull(text(crosscheck.path("ours")));
         List<NumberMismatch> mismatches = new ArrayList<>();
         for (JsonNode mismatch : crosscheck.path("mismatches")) {
+            String source = text(mismatch.path("source"));
+            if (ours != null && OUR_DOCUMENT.equals(source)) {
+                source = ours;
+            }
             mismatches.add(new NumberMismatch(text(mismatch.path("sentence")), text(mismatch.path("said")),
-                    text(mismatch.path("kind")), text(mismatch.path("source")), text(mismatch.path("doc_frag")),
+                    text(mismatch.path("kind")), source, text(mismatch.path("doc_frag")),
                     text(mismatch.path("doc")), number(mismatch.path("t"))));
         }
         mismatches.sort(Comparator.comparing(NumberMismatch::startSec,
@@ -88,7 +108,7 @@ final class ReportEvidenceReader {
             phrases.add(new Phrase(text == null ? null : text.replace(" ", ""), phrase.path("count").asInt(0),
                     phrase.path("script_count").asInt(0), number(phrase.path("per_min"))));
         }
-        phrases.sort(Comparator.comparingInt(Phrase::count).reversed());
+        // 순서는 엔진 그대로 (대본보다 더 쓴 횟수 = count - script_count 순). count로 다시 줄 세우면 대본에 있는 말이 앞에 옴
 
         return new Habits(openers, phrases, repeats(habits.path("repeats")), endings(habits.path("endings")));
     }
