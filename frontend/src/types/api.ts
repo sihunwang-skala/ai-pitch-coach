@@ -537,3 +537,23 @@ export interface MyQuestion {
 export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
+
+// ── 핵심 키워드 (꼭 전달할 메시지) — 자료 올리기 화면의 '2. 핵심 키워드 정리' ──
+// GET /api/proposals/{proposalId}/key-messages → KeyMessage[]
+// PUT /api/proposals/{proposalId}/key-messages   요청 KeyMessagesUpdateRequest → 응답 KeyMessage[] (바뀐 목록)
+// 하나씩 더하고 지우는 주소는 없음. 바꿀 때마다 목록 전체를 보내서 통째로 바꿈
+// (11/25 승민 님과 정한 모양. 백엔드는 아직 없어서 지금은 가짜 데이터로만 움직임)
+export type KeyMessageSource = 'AUTO' | 'USER'; // AUTO: AI가 발표 자료에서 뽑음(추천) / USER: 직접 추가
+
+export interface KeyMessage {
+  id: number;
+  text: string;
+  slide: number | null; // 그 내용이 나오는 장. 없으면 null
+  quote: string | null;
+  why: string | null;
+  source: KeyMessageSource;
+}
+
+export interface KeyMessagesUpdateRequest {
+  messages: { text: string; slide: number | null }[]; // id·source는 보내지 않음
+}
