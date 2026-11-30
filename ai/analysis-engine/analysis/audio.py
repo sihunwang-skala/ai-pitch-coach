@@ -20,7 +20,7 @@ import httpx
 import librosa
 import numpy as np
 import soundfile as sf
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 SR = 16000
 MAX_GPU_AUDIO_BYTES = 60 * 60 * SR * 4
@@ -81,7 +81,28 @@ class DroppedSegment(BaseModel):
 class Transcription(BaseModel):
     words: list[TranscribedWord]
     # 구형 GPU 응답에는 필드가 없다. 기존 단어는 그대로 재사용한다.
-    dropped_segments: list[DroppedSegment] = Field(default_factory=list)
+    dropped_segments: list[DroppedSegment] | None = None
+
+
+class DropLog:
+    """이번 분석의 전사 호출들이 실제로 제공한 제외 기록만 모은다."""
+    def __init__(self):
+        self.entries = []
+        self.observed = False
+        self.missing = False
+
+    def record(self, segments):
+        if segments is None:
+            self.missing = True
+        else:
+            self.observed = True
+            self.entries.extend(segments)
+
+    def result(self):
+        # 일부 조각만 기록 가능하면 관측한 사건은 보존하되 빈 결과로 0건을 단정하지 않는다.
+        if self.entries or (self.observed and not self.missing):
+            return self.entries
+        return None
 
 
 def load_audio(media: Path) -> np.ndarray:
@@ -201,7 +222,9 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
             LOG.info("Whisper transcription used GPU")
             _mark_used(GPU_SERVER_DEVICE)
             if dropped_segments is not None:
-                dropped_segments.extend(segment.model_dump() for segment in words.dropped_segments)
+                dropped_segments.record(None if words.dropped_segments is None else [
+                    dict(segment.model_dump(), text=segment.text.strip(), prob=round(segment.prob, 2))
+                    for segment in words.dropped_segments])
             return [word.model_dump() for word in words.words]
         except (httpx.HTTPError, ValidationError) as exc:
             LOG.info("Whisper GPU request failed (%s); using local transcription", type(exc).__name__)
@@ -219,18 +242,21 @@ def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwo
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []
+    excluded = []
     for s in segs:
         reason = hallucination_reason(s.text, s.no_speech_prob, s.avg_logprob)
         if reason is not None:
             if dropped_segments is not None:
-                dropped_segments.append({"t0": round(offset + s.start, 2), "t1": round(offset + s.end, 2),
-                                         "text": s.text, "reason": reason, "prob": s.no_speech_prob})
+                excluded.append({"t0": round(offset + s.start, 2), "t1": round(offset + s.end, 2),
+                                         "text": s.text.strip(), "reason": reason, "prob": round(s.no_speech_prob, 2)})
             continue
         for w in s.words or []:
             text = w.word.strip()
             if text:
                 words.append({"start": round(offset + w.start, 2), "end": round(offset + w.end, 2),
                               "word": text, "prob": round(w.probability, 3)})
+    if dropped_segments is not None:
+        dropped_segments.record(excluded)
     return words
 
 
@@ -321,12 +347,14 @@ def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print, *,
     out = list(words)
     for a, b in groups:
         lo, hi = max(0.0, a - 1.5), min(len(audio) / SR, b + 1.5)
-        chunk_drops = []
+        chunk_drops = DropLog()
         got = transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo, prompt=None if b - a >= 5 else False,
                          dropped_segments=chunk_drops)
         if dropped_segments is not None:
             # 문맥을 위해 재전사한 양끝의 중복 기록은 제외한다. 원문에 대응하는 실제 시각은 보존한다.
-            dropped_segments.extend(s for s in chunk_drops if a <= (s["t0"] + s["t1"]) / 2 < b)
+            records = chunk_drops.result()
+            dropped_segments.record(None if records is None else [
+                s for s in records if a <= (s["t0"] + s["t1"]) / 2 <= b])
         new = []
         for w in got:
             if not a <= _mid(w) <= b:
