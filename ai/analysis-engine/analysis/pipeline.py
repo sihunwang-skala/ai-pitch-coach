@@ -544,6 +544,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     timer.stop("habits")
     # 청중에게 어떻게 보일 수 있나(30초 구간, 점수에는 안 씀, 구현기록 78)
     report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
+    # 톤앤매너 고도화: 기본 채점이 끝난 뒤 비교 지표만 더한다.
+    from . import scenes
+    report.update(scenes.build(report, rubric, frames, wav, levels, (prev or {}).get("report"), project))
+    report["events"].pop("pitch_range_st", None)
     report["timing"] = timer.result()
     return report
 

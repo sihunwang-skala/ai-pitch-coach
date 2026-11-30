@@ -1,0 +1,8 @@
+{
+  "version": "1.0-candidate",
+  "note": "사람 채점 전 비교용 설계값. 기존 기준표의 지표별 환산 곡선을 재사용한다.",
+  "weights": {
+    "delivery": {"filler_per_min": 0.25, "hesitation_per_min": 0.25, "quiet_ratio": 0.25, "trailing_drop_db": 0.25},
+    "tone_manner": {"script_gesture_rate": 1.0}
+  }
+}
