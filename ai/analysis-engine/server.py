@@ -933,7 +933,11 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
 def auto_messages(pid: str, save: bool = True, runs: int = 1):
-    """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
+    """슬라이드·스크립트·제안서에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
+
+    제안서·RFP(11/30, 자료 올리기 화면 요청): 제안서(proposal_text)는 슬라이드처럼 근거로 쓰고(그 메시지는 slide null, doc "제안서"),
+      RFP(rfp_text)는 평가 항목 참고로만 넣는다(RFP 문장 인용 후보는 버려짐). 발표 자료·스크립트가 없어도 제안서가 있으면 뽑는다.
+      RFP만 있으면 400 — 우리 주장(제안서·발표 자료)이 없어 메시지가 될 근거가 없다
 
     출력: {messages, dropped, model, warn, saved, quality}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
       예: "발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …", "대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …"
@@ -949,8 +953,11 @@ def auto_messages(pid: str, save: bool = True, runs: int = 1):
     """
     pr = get_project(pid)
     slides = M.parse_slides_text(pr.get("slides_text", ""))
-    if not slides and not pr.get("script_text"):
-        raise HTTPException(400, "발표 자료나 스크립트를 먼저 넣으세요")
+    proposal, rfp = (pr.get("proposal_text") or "").strip(), (pr.get("rfp_text") or "").strip()
+    if not slides and not (pr.get("script_text") or "").strip() and not proposal:
+        if rfp:
+            raise HTTPException(400, "RFP만으로는 우리 메시지를 뽑을 수 없습니다. 제안서나 발표 자료를 올려 주세요")
+        raise HTTPException(400, "발표 자료·스크립트·제안서 중 하나를 먼저 넣으세요")
     if not 1 <= runs <= M.MULTI_RUNS:
         raise HTTPException(400, f"runs는 1~{M.MULTI_RUNS}")
     warn = []
@@ -962,12 +969,12 @@ def auto_messages(pid: str, save: bool = True, runs: int = 1):
                             headers={"Retry-After": "30"})
     try:
         if runs > 1:
-            r = M.extract_multi(slides, pr.get("script_text", ""), runs=runs, warn=warn)
+            r = M.extract_multi(slides, pr.get("script_text", ""), runs=runs, warn=warn, proposal=proposal, rfp=rfp)
         else:
-            r = M.extract(slides, pr.get("script_text", ""), warn=warn)
+            r = M.extract(slides, pr.get("script_text", ""), warn=warn, proposal=proposal, rfp=rfp)
     except llm.InputTooLong as e:
         # 413 Content Too Large: 요청(발표 자료)이 커서 처리 못 함. 문장은 사용자에게 그대로 보여도 되는 말
-        raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드나 대본을 줄여 다시 올려 주세요 ({e})"[:300])
+        raise HTTPException(413, f"발표 자료가 길어 나눠서 뽑으려 했지만 한 묶음도 모델 입력 한도에 넣지 못했습니다. 슬라이드·대본·제안서를 줄여 다시 올려 주세요 ({e})"[:300])
     finally:
         lock.release()
     from analysis import msgquality  # 후보 품질 경고(점수 밖, 구현기록 156)
