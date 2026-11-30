@@ -1,5 +1,6 @@
 // pages/Rehearsal/attemptHistory.ts — '지난 리허설' 목록에 쓰는 계산 (회차 목록 API의 값을 화면 글자로)
 // 회차 목록: GET /api/proposals/{proposalId}/attempts (queries/attempts.ts의 useAttemptsQuery)
+import { MAX_VIDEO_MIN } from '@/api/videos';
 import type { AttemptFailReason, AttemptStatus, AttemptSummary, VideoSource } from '@/types/api';
 import { formatMonthDay, formatTime } from '@/utils/date';
 import { formatDuration } from '@/utils/duration';
@@ -45,10 +46,20 @@ export function findAnalyzing(attempts: AttemptSummary[]): AttemptSummary[] {
 const DEFAULT_FAIL_TEXT = '영상을 분석하지 못했어요. 다시 올려 주세요.';
 
 // 실패 이유 → 화면에 보여 줄 문구 (분석 중 창과 '지난 리허설' 목록이 같이 씀) (types/api.ts의 AttemptFailReason 설명 참고)
-export function describeFail(reason: AttemptFailReason | null): string {
+// source: 실시간 발표(RECORDING)는 올린 파일이 아니라 줄이거나 mp4로 바꿀 수 없어서, 길이·읽기 실패 문구를 따로 씀 (#122 인서 님 리뷰)
+export function describeFail(reason: AttemptFailReason | null, source: VideoSource): string {
+  const recorded = source === 'RECORDING';
   if (reason === 'UPLOAD_INCOMPLETE') return '영상이 끝까지 올라가지 않았어요. 다시 올려 주세요.';
   if (reason === 'VIDEO_URL_EXPIRED')
     return '분석을 기다리는 시간이 길어져서 멈췄어요. 영상을 다시 올려 주세요.';
+  if (reason === 'VIDEO_TOO_LONG')
+    return recorded
+      ? `발표가 ${MAX_VIDEO_MIN}분보다 길어서 분석하지 않았어요. ${MAX_VIDEO_MIN}분 안에 끝내 주세요.`
+      : `영상이 ${MAX_VIDEO_MIN}분보다 길어서 분석하지 않았어요. ${MAX_VIDEO_MIN}분 안으로 줄여서 다시 올려 주세요.`;
+  if (reason === 'VIDEO_UNREADABLE')
+    return recorded
+      ? '녹화한 영상을 읽지 못했어요. 다시 발표해 주세요.'
+      : '영상 파일을 읽지 못했어요. mp4로 저장해서 다시 올려 주세요.';
   if (reason === 'ANALYSIS_FAILED')
     return '영상을 분석하는 중에 문제가 생겼어요. 다시 올리거나 실시간으로 발표해 주세요.';
   return DEFAULT_FAIL_TEXT;

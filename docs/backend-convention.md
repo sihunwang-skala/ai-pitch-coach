@@ -241,3 +241,12 @@ public enum ErrorCode {
 - IntelliJ 기본 포맷터(들여쓰기 4칸). 커밋 전에 `⌥⌘L`(정렬), `⌃⌥O`(안 쓰는 import 정리)
 - `import ...*` 처럼 한꺼번에 가져오기 대신 하나씩 import
 - 테스트는 중간점검까지 **계산 규칙 클래스만** 단위 테스트를 씁니다 (배지·우선순위·직전 회차 찾기). 입력이 같으면 결과가 같아야 하는 부분이라 테스트 효과가 큽니다.
+
+## 10. DB 스키마 바꾸기
+
+- 표·칸은 지금처럼 `ddl-auto: update`가 엔티티를 보고 만들고 더합니다.
+- `update`가 **못 하는 것**만 Flyway 마이그레이션(`src/main/resources/db/migration/V{번호}__{설명}.sql`)으로 씁니다. 서버가 뜰 때 Hibernate보다 먼저, 파일마다 한 번만 돕니다.
+  - 대표 예: **enum에 값을 더할 때.** Hibernate가 `@Enumerated(STRING)` 칸에 만든 허용 값 CHECK 제약(`표_칸_check`)을 `update`는 고치지 않아서, 이미 있는 DB에 새 값이 안 들어갑니다 → 그 제약을 새 값까지 넣어 바꾸는 파일을 추가 (예: `V1__attempt_fail_reason_add_video_values.sql`, `V2__attempt_video_source_add_engine.sql`)
+  - 표가 아직 없는 새 DB에서도 돌기 때문에 `to_regclass('표')`로 표가 있을 때만 바꿉니다. 새 DB는 Hibernate가 새 값까지 든 제약으로 만듭니다.
+- 이미 머지된 마이그레이션 파일은 고치지 않습니다(Flyway가 체크섬으로 막음). 바꿀 게 있으면 다음 번호로 새 파일.
+- 마이그레이션은 Testcontainers 시험(임시 PostgreSQL, Docker 필요)으로 옛 DB·새 DB·다시 켜기를 확인합니다 (`AttemptFailReasonMigrationTest`).

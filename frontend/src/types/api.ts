@@ -81,6 +81,8 @@ export interface AttemptCreateRequest {
 export type AttemptFailReason =
   | 'UPLOAD_INCOMPLETE' // 영상이 끝까지 안 올라갔거나 크기가 다름 → 다시 올리기
   | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 올리기 (재분석 API 없음)
+  | 'VIDEO_TOO_LONG' // 영상이 길이 상한(MAX_VIDEO_MIN)을 넘음 → 줄여서 다시 올리기
+  | 'VIDEO_UNREADABLE' // 엔진이 영상 길이를 재지 못함(깨진 파일 등) → mp4로 다시 올리기
   | 'ANALYSIS_FAILED'; // 그 밖의 엔진 분석 실패 → 다시 올리기
 
 // 분석 단계 (분석 중 모달) — 엔진이 분석 중일 때만 옴. 순서: 대기 → 받아쓰기 → 지표 확인 → 리포트 만들기
