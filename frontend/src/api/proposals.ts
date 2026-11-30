@@ -4,6 +4,7 @@ import type {
   ProposalCreateRequest,
   ProposalCreateResponse,
   ProposalDetailResponse,
+  ProposalHomeView,
   ProposalSummary,
   ProposalUpdateRequest,
 } from '@/types/api';
@@ -14,6 +15,7 @@ import {
   mockGetProposal,
   mockUpdateProposal,
 } from '@/mocks/proposals';
+import { mockGetProposalHome } from '@/mocks/proposalHome';
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
@@ -53,4 +55,10 @@ export function deleteProposal(proposalId: number): Promise<void> {
   return api<void>(`/api/proposals/${proposalId}`, {
     method: 'DELETE',
   });
+}
+
+// 제안 홈 - GET /api/proposals/{id}/home (준비 단계 · 끝난 회차 숫자 · 이어서 할 일)
+export function getProposalHome(proposalId: number): Promise<ProposalHomeView> {
+  if (USE_MOCK) return mockGetProposalHome(proposalId);
+  return api<ProposalHomeView>(`/api/proposals/${proposalId}/home`);
 }

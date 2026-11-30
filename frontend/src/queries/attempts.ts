@@ -99,6 +99,7 @@ export function attemptStatusOptions(proposalId: number, attemptId: number) {
       if (status.status === 'DONE' || status.status === 'FAILED') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) }); // 홈 숫자·할 일
       }
       return status;
     },
