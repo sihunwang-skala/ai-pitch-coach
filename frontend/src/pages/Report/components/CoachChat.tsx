@@ -1,6 +1,7 @@
 // pages/Report/components/CoachChat.tsx — AI 코치 대화창 (리포트 오른쪽 아래 버튼 → 창)
 // 이 회차 리포트를 근거로 질문 하나에 답 하나 (엔진 #125). 대화는 이 화면에서만 기억하고 서버에 저장하지 않음
 // 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트의 다른 "장면 보기"와 같은 onSeek)
+// 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach). 피그마는 모든 화면에 버튼이 있지만 답의 근거가 회차 리포트라 리포트에만 둠
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MAX_COACH_QUESTION } from '@/api/coach';
 import { useAskCoachMutation } from '@/queries/coach';
@@ -30,13 +31,20 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
   const [turns, setTurns] = useState<Turn[]>([]);
   const ask = useAskCoachMutation(proposalId, attemptId);
   const titleId = useId();
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const fabRef = useRef<HTMLButtonElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const nextIdRef = useRef(1);
+  const wasOpenedRef = useRef(false); // 한 번이라도 열었는지 (처음 화면을 열 때 버튼에 포커스를 주지 않게)
 
-  // 열면 바로 질문을 쓸 수 있게
+  // 열면 바로 질문을 쓸 수 있게, 닫으면 포커스를 버튼으로 돌려줌 → 키보드로 다시 열기 쉽게 (#134 리뷰 4)
   useEffect(() => {
-    if (isOpen) inputRef.current?.focus();
+    if (isOpen) {
+      wasOpenedRef.current = true;
+      inputRef.current?.focus();
+    } else if (wasOpenedRef.current) {
+      fabRef.current?.focus();
+    }
   }, [isOpen]);
 
   // 새 질문·답이 붙으면 맨 아래로
@@ -67,18 +75,22 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
     send(draft);
   }
 
-  // Enter = 보내기, Shift+Enter = 줄 바꿈. 한글 조합 중(isComposing)에는 보내지 않음 (마지막 글자가 두 번 들어감)
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+  // Enter = 보내기. 한글 조합 중(isComposing)에는 보내지 않음 (마지막 글자가 두 번 들어감)
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send(draft);
     }
   }
 
+  // 예시 질문 칩: 비어 있을 때와 마지막 답 아래에 (피그마). 이미 물은 질문은 빼고, 답을 기다리는 동안은 숨김
+  const asked = new Set(turns.map((turn) => turn.question));
+  const suggestions = ask.isPending ? [] : COACH_SUGGESTIONS.filter((q) => !asked.has(q));
+
   if (!isOpen) {
     return (
-      <button type="button" className={styles.fab} onClick={() => setIsOpen(true)}>
-        ✦ AI 코치에게 묻기
+      <button type="button" ref={fabRef} className={styles.fab} onClick={() => setIsOpen(true)}>
+        ✦ AI 코치
       </button>
     );
   }
@@ -93,40 +105,17 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
       }}
     >
       <header className={styles.head}>
-        <div>
-          <h2 id={titleId} className={styles.title}>
-            AI 코치
-          </h2>
-          <p className={styles.sub}>이 리포트를 근거로 답해요. 대화는 저장되지 않아요.</p>
-        </div>
-        <button
-          type="button"
-          className={styles.close}
-          aria-label="AI 코치 닫기"
-          onClick={() => setIsOpen(false)}
-        >
-          ✕
+        <h2 id={titleId} className={styles.title}>
+          AI 코치
+        </h2>
+        <button type="button" className={styles.close} onClick={() => setIsOpen(false)}>
+          닫기
         </button>
       </header>
 
       <div className={styles.log} ref={logRef} aria-live="polite">
         {turns.length === 0 && (
-          <div className={styles.empty}>
-            <p>발표에 대해 궁금한 걸 물어보세요.</p>
-            <ul className={styles.suggestions}>
-              {COACH_SUGGESTIONS.map((suggestion) => (
-                <li key={suggestion}>
-                  <button
-                    type="button"
-                    className={styles.suggestion}
-                    onClick={() => send(suggestion)}
-                  >
-                    {suggestion}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <p className={styles.empty}>이 리포트를 근거로 답해요. 대화는 저장되지 않아요.</p>
         )}
         {turns.map((turn) => (
           <div key={turn.id} className={styles.turn}>
@@ -144,24 +133,37 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
             )}
           </div>
         ))}
+        {suggestions.length > 0 && (
+          <ul className={styles.suggestions} aria-label="예시 질문">
+            {suggestions.map((suggestion) => (
+              <li key={suggestion}>
+                <button
+                  type="button"
+                  className={styles.suggestion}
+                  onClick={() => send(suggestion)}
+                >
+                  {suggestion}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
+      {/* 피그마: 둥근 한 줄 칸 안에 "보내기". 500자는 서버·엔진 한도 */}
       <form className={styles.form} onSubmit={handleSubmit}>
-        <textarea
-          ref={inputRef}
-          className={styles.input}
-          value={draft}
-          rows={2}
-          maxLength={MAX_COACH_QUESTION}
-          placeholder="예: 어디를 먼저 고치면 좋을까요?"
-          aria-label="AI 코치에게 물을 질문"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={handleKeyDown}
-        />
-        <div className={styles.formFoot}>
-          <span className={styles.count}>
-            {draft.length}/{MAX_COACH_QUESTION}
-          </span>
+        <div className={styles.inputBox}>
+          <input
+            ref={inputRef}
+            type="text"
+            className={styles.input}
+            value={draft}
+            maxLength={MAX_COACH_QUESTION}
+            placeholder="이 리포트에 대해 물어보기"
+            aria-label="AI 코치에게 물을 질문"
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+          />
           <button
             type="submit"
             className={styles.send}

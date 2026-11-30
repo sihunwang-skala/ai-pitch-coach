@@ -46,7 +46,7 @@
 
 .head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-4-5);
@@ -58,12 +58,6 @@
   font-weight: var(--font-weight-bold);
 }
 
-.sub {
-  margin-top: var(--space-0-5);
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-}
-
 .close {
   flex-shrink: 0;
   padding: var(--space-1) var(--space-2);
@@ -71,6 +65,7 @@
   border-radius: var(--radius-sm);
   background: none;
   font: inherit;
+  font-size: var(--font-base);
   color: var(--color-text-sub);
   cursor: pointer;
 }
@@ -88,32 +83,28 @@
 }
 
 .empty {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  font-size: var(--font-md);
+  font-size: var(--font-base);
   color: var(--color-text-sub);
 }
 
+/* 예시 질문 칩 (비어 있을 때·마지막 답 아래) */
 .suggestions {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .suggestion {
-  width: 100%;
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
   border: var(--border-width) solid var(--color-primary-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--color-surface);
   font: inherit;
-  font-size: var(--font-base);
+  font-size: var(--font-sm);
   color: var(--color-primary);
-  text-align: left;
   cursor: pointer;
 }
 
@@ -227,43 +218,45 @@
 }
 
 .form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
   padding: var(--space-3) var(--space-4-5) var(--space-4);
   border-top: var(--border-width) solid var(--color-border);
 }
 
-.input {
-  width: 100%;
-  padding: var(--space-2-5) var(--space-3);
+/* 둥근 한 줄 칸 안에 입력 + 보내기 (피그마) */
+.inputBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
   border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-md);
-  font: inherit;
-  font-size: var(--font-md);
-  resize: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
 }
 
-.input:focus-visible {
+.inputBox:focus-within {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: 0;
 }
 
-.formFoot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-md);
 }
 
-.count {
-  font-size: var(--font-sm);
-  color: var(--color-text-muted);
+.input:focus {
+  outline: none; /* 바깥 둥근 칸(.inputBox:focus-within)이 포커스를 보여 줌 */
 }
 
 .send {
+  flex-shrink: 0;
   padding: var(--space-2) var(--space-4);
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--color-accent);
   color: var(--color-on-primary);
   font: inherit;
