@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from stt_eval import assess, edits, evaluate, read_cues, summarize, term_mentions
+from stt_eval import assess, edits, evaluate, measurements, metric_values, read_cues, summarize, term_mentions
 
 
 def main():
@@ -18,6 +18,19 @@ def main():
     assert second["numbers"] == dict(matched=[(3, "개월")], missing=[], extra=[])
     assert second["fillers"] == dict(matched=["어"], missing=[], extra=[])
     assert [word["word"] for word in result["outside_words"]] == ["끝"]
+
+    reference = [{"start": 0, "end": 2, "reference": "기존 300건, 목표 370건"}]
+    for hypothesis, accuracy, precision, recall, inserted in [
+        ("기존 370건, 목표 300건", 0, 0, 0, 0),
+        ("기존 300건, 추가 900건, 목표 370건", 2/3, 2/3, 1, 1),
+        ("기존 300건, 목표 370명", .5, .5, .5, 0),
+        ("기존 300건", .5, 1, .5, 0),
+    ]:
+        row = evaluate(reference, [{"word": hypothesis, "start": 0}])["utterances"][0]
+        metrics = metric_values(measurements(row, {}))
+        assert metrics["number_value_unit_accuracy"] == accuracy
+        assert metrics["number_precision"] == precision and metrics["number_recall"] == recall
+        assert metrics["inserted_numbers"] == inserted
 
     assert edits("가나", "가다라") == (2, 1)
     assert term_mentions("RFP와 알에프피, RAID", {"RFP": ["알에프피"], "AI": []}) == ["RFP", "RFP"]

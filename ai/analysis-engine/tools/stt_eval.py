@@ -50,6 +50,37 @@ def difference(reference, recognized):
                 extra=list((actual - expected).elements()))
 
 
+def number_alignment(reference, recognized):
+    """숫자·단위 쌍을 발화 순서로 정렬한다. 비용 동률이면 같은 위치의 대체를 우선한다."""
+    height, width = len(reference), len(recognized)
+    cost = [list(range(width + 1))]
+    for i, expected in enumerate(reference, 1):
+        row = [i]
+        for j, actual in enumerate(recognized, 1):
+            row.append(min(cost[-1][j - 1] + (expected != actual),
+                           cost[-1][j] + 1, row[-1] + 1))
+        cost.append(row)
+    aligned = []
+    i, j = height, width
+    while i or j:
+        if i and j and cost[i][j] == cost[i-1][j-1] + (reference[i-1] != recognized[j-1]):
+            aligned.append((reference[i-1], recognized[j-1]))
+            i -= 1
+            j -= 1
+        elif i and cost[i][j] == cost[i-1][j] + 1:
+            aligned.append((reference[i-1], None))
+            i -= 1
+        else:
+            aligned.append((None, recognized[j-1]))
+            j -= 1
+    aligned.reverse()
+    detail = dict(matched=[a for a, b in aligned if a == b],
+                  missing=[a for a, b in aligned if a is not None and a != b],
+                  extra=[b for a, b in aligned if b is not None and a != b])
+    inserted = sum(a is None for a, b in aligned)
+    return detail, inserted
+
+
 def evaluate(cues, words):
     # 경계 단어는 시작 시각이 속한 발화에 한 번만 넣고, 정답 밖에서 나온 말도 보존한다.
     rows = []
@@ -68,7 +99,8 @@ def evaluate(cues, words):
         recognized = " ".join(parts)
         nums, fillers = tokens(cue["reference"])
         got_nums, got_fillers = tokens(recognized)
-        rows.append(dict(**cue, recognized=recognized, numbers=difference(nums, got_nums),
+        numbers, inserted = number_alignment(nums, got_nums)
+        rows.append(dict(**cue, recognized=recognized, numbers=numbers, inserted_numbers=inserted,
                          fillers=difference(fillers, got_fillers)))
     return dict(utterances=rows, outside_words=outside)
 
@@ -120,6 +152,7 @@ def measurements(row, terms):
     for kind in ("numbers", "fillers", "terms"):
         for k, v in row[kind].items():
             counts[kind + "_" + k] = len(v)
+    counts["numbers_inserted"] = row["inserted_numbers"]
     return counts
 
 
@@ -132,7 +165,10 @@ def metric_values(c):
             "cer_hangul": ratio(c["ko_errors"], c["ko_length"]),
             "insertion_rate": ratio(c["all_insert"], c["all_length"]),
             "term_recall": recall("terms"), "unspoken_term_mentions": c["terms_extra"],
-            "number_value_unit_accuracy": recall("numbers"),
+            "number_value_unit_accuracy": ratio(c["numbers_matched"], c["numbers_matched"] + c["numbers_missing"] + c["numbers_inserted"]),
+            "number_recall": recall("numbers"),
+            "number_precision": ratio(c["numbers_matched"], c["numbers_matched"] + c["numbers_extra"]),
+            "inserted_numbers": c["numbers_inserted"],
             "filler_recall": recall("fillers"),
             "filler_precision": ratio(c["fillers_matched"], c["fillers_matched"] + c["fillers_extra"])}
 
@@ -179,7 +215,7 @@ def assess(srt, report, terms, uncertain):
         for i, group in gaps.items():
             hyp = " ".join(group)
             nums, fl = tokens(hyp)
-            synthetic = dict(reference="", recognized=hyp, numbers=difference([], nums), fillers=difference([], fl))
+            synthetic = dict(reference="", recognized=hyp, numbers=difference([], nums), inserted_numbers=len(nums), fillers=difference([], fl))
             units[i].update(measurements(synthetic, terms))
     return result, units
 
