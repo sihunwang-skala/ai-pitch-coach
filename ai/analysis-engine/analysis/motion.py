@@ -225,7 +225,8 @@ def slide_events(pose, r):
         slide_ref_max_sec 안이면 '참조'(보고 돌아옴), 넘으면 '오래 봄'(슬라이드 보며 말함)
       - 도는 방향의 부호: 크게 돈 장면들의 중앙 부호(한 영상 안에서 화면은 한쪽에만 있다는 가정)
     기준값은 모두 [설계값], 가리키기 정답은 아직 없다(구현기록 179 확인 안 한 것).
-    출력: {"side": "left"|"right", "points": [{start,end}], "looks": [{start,end,kind: "ref"|"long"}]}
+    출력: {"side": "left"|"right", "points": [{start,end}], "looks": [{start,end,kind}] (몸이 돌고 얼굴도 정면이 아님 — 슬라이드를 봄),
+          "turns": [{start,end,kind}] (몸만 돎 — 가리키고 돌아오기 순서용)}, kind = "ref"(slide_ref_max_sec 안) | "long"
     """
     if r.get("slide_turn_deg") is None or not any("tw" in f for f in pose):
         return None
@@ -251,11 +252,17 @@ def slide_events(pose, r):
     base = float(np.median(tw))
     big = [x - base for x in tw if abs(x - base) >= r["slide_turn_deg"]]
     sgn = float(np.sign(np.median(big))) if big else 1.0
-    looks = _runs(pose, lambda f: f.get("tw") is not None and (f["tw"] - base) * sgn >= r["slide_turn_deg"], 1.0)
-    for lk in looks:
+    # 몸은 돌아 있어도 얼굴이 청중(정면) 쪽이면 슬라이드를 보는 것이 아니다(구현기록 183: 녹화05 181초 — 몸은 비스듬, 얼굴은 카메라).
+    # 얼굴을 못 찾은 장면(슬라이드 쪽으로 크게 돌면 흔함)은 몸 방향만으로 본다
+    looks = _runs(pose, lambda f: f.get("tw") is not None and (f["tw"] - base) * sgn >= r["slide_turn_deg"]
+                  and not (f.get("face") and f.get("yaw") is not None and gaze_front(f, r)), 1.0)
+    # turns = 몸만 돈 구간(얼굴 방향 안 봄). "가리키고 돌아왔다"(SLIDE_REF)의 순서는 몸이 돌았다 정면으로 돌아오는 것으로 본다 —
+    # 얼굴을 청중에 둔 채 몸만 돌려 가리키는 것(녹화02 264초)도 좋은 동작이라, 얼굴로 거른 looks로는 그 돌림이 잘려 칭찬을 못 했다
+    turns = _runs(pose, lambda f: f.get("tw") is not None and (f["tw"] - base) * sgn >= r["slide_turn_deg"], 1.0)
+    for lk in looks + turns:
         lk["kind"] = "ref" if lk["end"] - lk["start"] <= r["slide_ref_max_sec"] else "long"
     points = _runs(pose, lambda f: pointing(f, side), 0.5)
-    return {"side": "right" if side > 0 else "left", "points": points, "looks": looks}
+    return {"side": "right" if side > 0 else "left", "points": points, "looks": looks, "turns": turns}
 
 
 def analyze_motion(frames, rules, duration):

@@ -154,5 +154,33 @@ rate = {"rate_windows": [{"start": w, "end": w + 10, "spm": 300} for w in range(
 f7 = [f for f in segs(rate, {}, 70) if f["code"] == "FAST_SPEECH"]
 check("속도 → 사실만 '이 구간 말 속도 약 420음절/분 · 이번 발표 평균 300'", f7 and f7[0]["text"] == "이 구간 말 속도 약 420음절/분 · 이번 발표 평균 300")
 
+# 13-1) 몸은 돌았어도 얼굴이 정면(청중)이면 슬라이드 보기가 아님
+fs = seq(20)
+for f in fs[30:80]:
+    f["tw"] = 35.0
+for f in fs[30:55]:
+    f["face"], f["yaw"], f["pitch"] = False, None, None          # 3~5.5초: 크게 돌아 얼굴 못 찾음 → 슬라이드 쪽
+for f in fs[55:80]:
+    f["yaw"], f["pitch"] = 0.0, 0.0                              # 5.5~8초: 몸은 돌았지만 얼굴은 정면
+for f in fs[:30] + fs[80:]:
+    f["yaw"], f["pitch"] = 0.0, 0.0
+lk = motion.slide_events(fs, R)["looks"]
+check("얼굴이 정면인 2.5초는 빼고 3~5.5초만 슬라이드 쪽", len(lk) == 1 and abs(lk[0]["end"] - 5.5) < 0.15)
+
+# 14) 말한 시간 따로, 가리키기·몸 돌림 순서 (구현기록 183)
+mev4 = {"slide": {"side": "right", "points": [], "looks": [{"start": 3.0, "end": 10.0, "kind": "long", "speech_ratio": 0.6, "speech_sec": 4.2}]}}
+f8 = [f for f in segs({}, mev4) if f["code"] == "SLIDE_STARE"]
+check("돌린 7초 중 말한 4.2초를 따로", f8 and f8[0]["text"] == "슬라이드 쪽으로 몸을 돌린 7.0초 중 4.2초 동안 말했어요")
+ok_order = {"slide": {"side": "right", "points": [{"start": 21.0, "end": 22.0}], "looks": [{"start": 20.5, "end": 23.0, "kind": "ref"}]}}
+f9 = [f for f in segs({}, ok_order) if f["code"] == "SLIDE_REF"]
+check("돌고 → 가리키고 → 1초 뒤 돌아옴 → 칭찬, 순서 기록", f9 and f9[0]["events"][0]["point"] == [21.0, 22.0] and f9[0]["events"][0]["turn"] == [20.5, 23.0])
+face_front = {"slide": {"side": "right", "points": [{"start": 21.0, "end": 22.0}], "looks": [],
+              "turns": [{"start": 20.5, "end": 23.0, "kind": "ref"}]}}
+check("얼굴은 청중에 둔 채 몸만 돌려 가리키고 돌아옴 → 칭찬", any(f["code"] == "SLIDE_REF" for f in segs({}, face_front)))
+late_point = {"slide": {"side": "right", "points": [{"start": 25.0, "end": 26.0}], "looks": [{"start": 20.5, "end": 22.5, "kind": "ref"}]}}
+check("이미 돌아온 뒤 가리킴 → 칭찬 안 함", not any(f["code"] == "SLIDE_REF" for f in segs({}, late_point)))
+early_point = {"slide": {"side": "right", "points": [{"start": 15.0, "end": 16.0}], "looks": [{"start": 20.5, "end": 22.5, "kind": "ref"}]}}
+check("돌기 4초 전에 가리킴(다른 동작) → 칭찬 안 함", not any(f["code"] == "SLIDE_REF" for f in segs({}, early_point)))
+
 print(f"\n통과 {ok} / 실패 {fail}")
 sys.exit(1 if fail else 0)

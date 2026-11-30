@@ -404,6 +404,8 @@
     "window_sec": 10,
     "pause_skip_contexts": ["end"],
     "slide_stare_speech": 0.5,
+    "ref_lead_sec": 1.0,
+    "slide_ref_back_sec": 3.0,
     "fast_spm": 380,
     "fast_rel": 1.25,
     "fast_abs_max": 450,

@@ -280,7 +280,10 @@ def _segment_text(f):
     if c == "FACE_NOT_VISIBLE":
         return f"얼굴이 화면에 안 보여요 ({v:.0f}초): 이 구간 시선·표정은 판단 보류"
     if c == "SLIDE_STARE":
-        return f"슬라이드 쪽으로 몸을 돌린 채 {v:.1f}초 동안 말했어요"
+        spoke = f.get("_spoke")
+        if spoke is None:
+            return f"슬라이드 쪽으로 몸을 돌린 채 {v:.1f}초 동안 말했어요"
+        return f"슬라이드 쪽으로 몸을 돌린 {v:.1f}초 중 {spoke:.1f}초 동안 말했어요"
     if c == "SLIDE_REF":
         return f"슬라이드를 가리키고 바로 청중으로 돌아왔어요 (가리키기 {v:.0f}번)"
     return f"이 구간에서 손 움직임이 {v}회 감지됐어요"
@@ -300,6 +303,8 @@ def _derive(m):
         m["_swings"] = sum(uniq.values())
         if m["_swings"] <= 1:
             m["_type"] = "hold"
+    if c == "SLIDE_STARE" and ev and all("speech_sec" in e for e in ev):
+        m["_spoke"] = round(sum({(e["start"], e["end"]): e["speech_sec"] for e in ev}.values()), 1)
     if c in ("MID_PAUSE", "LONG_SILENCE"):
         top = max(ev, key=lambda e: e["end"] - e["start"]) if ev else {}
         m["_ctx"] = top.get("context")
@@ -431,7 +436,8 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         longs = [x for x in sl.get("looks", []) if x["kind"] == "long" and a <= x["start"] < b
                  and x.get("speech_ratio", 1.0) >= seg.get("slide_stare_speech", 0.5)]
         if longs:
-            add("SLIDE_STARE", a, b, round(sum(x["end"] - x["start"] for x in longs), 1), events=[_span(x) for x in longs])
+            add("SLIDE_STARE", a, b, round(sum(x["end"] - x["start"] for x in longs), 1),
+                events=[{**_span(x), **({"speech_sec": x["speech_sec"]} if "speech_sec" in x else {})} for x in longs])
         touch = [x for x in motion_ev.get("face_touches", []) if a <= x["start"] < b]
         if touch:
             add("FACE_TOUCH", a, b, len(touch), events=[{**_span(x), **({"kind": x["kind"]} if "kind" in x else {})} for x in touch])
@@ -440,10 +446,21 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         has_issue = any(f["start"] == a and SEGMENT_ITEM[f["code"]][1] in ("improve", "hold") for f in found)
         if not has_issue and len(g) >= 2 and (not rw or 270 <= rw["spm"] <= 360):
             add("GOOD_GESTURE", a, b, len(g), events=[{"t": round(float(x["t"]), 2)} for x in g])
-        pts = [x for x in sl.get("points", []) if a <= x["start"] < b]
-        refs = [x for x in sl.get("looks", []) if _overlap(a, b, x["start"], x["end"]) > 0]
-        if not has_issue and pts and refs and all(x["kind"] == "ref" for x in refs):
-            add("SLIDE_REF", a, b, len(pts), events=[_span(x) for x in pts])
+        # SLIDE_REF 순서 확인(구현기록 183): "가리키고 돌아왔다"는 ① 가리키기가 몸을 돌린 동안(또는 돌기 직전 ref_lead_sec 안)에
+        #   시작하고 ② 그 몸 돌림이 '참조'(짧게)이며 ③ 가리키기가 끝난 뒤 slide_ref_max_sec 안에 몸이 정면으로 돌아온 짝만.
+        #   예전(180)은 같은 창에 가리키기와 짧은 보기가 있기만 하면 순서와 상관없이 칭찬했다.
+        #   몸 돌림은 turns(얼굴 방향을 안 봄) — 얼굴은 청중에 둔 채 몸만 돌려 가리켜도 칭찬한다
+        pairs = []
+        for p in (x for x in sl.get("points", []) if a <= x["start"] < b):
+            lk = next((l for l in sl.get("turns", sl.get("looks", [])) if l["kind"] == "ref"
+                       and l["start"] - seg.get("ref_lead_sec", 1.0) <= p["start"] <= l["end"]
+                       and l["end"] <= p["end"] + seg.get("slide_ref_back_sec", 3.0)), None)
+            if lk:
+                pairs.append({"start": round(float(min(p["start"], lk["start"])), 2), "end": round(float(lk["end"]), 2),
+                              "point": [round(float(p["start"]), 2), round(float(p["end"]), 2)],
+                              "turn": [round(float(lk["start"]), 2), round(float(lk["end"]), 2)]})
+        if not has_issue and pairs:
+            add("SLIDE_REF", a, b, len(pairs), events=pairs)
         t += win
 
     # ── 이웃한 같은 code를 하나로 묶는다

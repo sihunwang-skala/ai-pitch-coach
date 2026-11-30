@@ -444,6 +444,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         span = max(lk["end"] - lk["start"], 1e-6)
         said = sum(max(0.0, min(w["end"], lk["end"]) - max(w["start"], lk["start"])) for w in words)
         lk["speech_ratio"] = round(min(said / span, 1.0), 2)
+        lk["speech_sec"] = round(min(said, span), 1)  # 돌린 시간 중 실제로 말한 초 — 문구는 이것을 따로 쓴다(구현기록 183)
 
     # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크, 용어 점검
     # 여기부터 끝(점수·코칭·리포트 조립)까지 REPORTING. LLM을 안 써도(use_llm False) 같은 단계로 본다
