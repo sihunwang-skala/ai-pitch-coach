@@ -151,7 +151,7 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
       </div>
 
       {/* 피그마: 둥근 한 줄 칸 안에 "보내기". 500자는 서버·엔진 한도 */}
-      <form className={styles.form} onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit}>
         <div className={styles.inputBox}>
           <input
             ref={inputRef}
