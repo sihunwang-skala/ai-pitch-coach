@@ -21,6 +21,7 @@ engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service
   base-url: ${ENGINE_BASE_URL:http://localhost:8000}   # 은주's analysis engine
   username: ${ENGINE_USERNAME:}   # 비어 있으면 인증 없이 호출 (로컬 엔진)
   password: ${ENGINE_PASSWORD:}
+  token: ${ENGINE_TOKEN:}   # 엔진과 같은 비밀 값. 비어 있으면 안 붙임(로컬 엔진). 배포는 Secret으로 엔진·백엔드에 같은 값
 
 springdoc:
   swagger-ui:

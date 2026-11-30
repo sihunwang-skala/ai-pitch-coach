@@ -52,6 +52,11 @@ public class RestClientConfig {
             builder.defaultHeaders(h ->
                     h.setBasicAuth(engineProperties.username(), engineProperties.password()));
         }
+        // 엔진 공유 토큰 — 엔진이 ENGINE_TOKEN을 켜면 이 헤더 없이는 401 (엔진 server.py protect, 고도화 25번)
+        // 왜: 엔진 /api가 Ingress로 밖에 열려 있어도 백엔드가 아닌 곳에서는 못 부르게. 비어 있으면 안 붙임(로컬 엔진)
+        if (StringUtils.hasText(engineProperties.token())) {
+            builder.defaultHeader(EngineProperties.TOKEN_HEADER, engineProperties.token());
+        }
         return builder.build();
     }
 }
