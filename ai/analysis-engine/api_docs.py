@@ -100,6 +100,7 @@ class Report(Open):
                                                   "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
                                                   "발표 건이 없으면 null (형식 1.8)")
     questions: list[dict[str, Any]] = Field(default=[], description="리포트 예상 질문 {perspective, stance, q, direction, basis(LLM이 쓴 글)} + 형식 1.8: material_id(가장 가까운 질문 재료 id 또는 null), evidence_refs(그 재료의 원문 확인된 근거), basis_status 질문 재료 근거/근거 확인 안 됨")
+    prosody: Optional[dict[str, Any]] = Field(None, description="비교용 운율·유창성(점수 밖, v0.9 점수와 무관) {pitch_range_st(화자 맞춤 범위로 옥타브 오류를 거른 높낮이 10–90 백분위 폭, 반음), pitch_range_raw_st(거르기 전), pitch_octave_suspect_ratio, pauses{threshold_sec 0.25, count, within(절 안쪽), between(. ? ! , 뒤 경계), per_min, within_per_min, median_sec, long_count(2초 이상), count_100ms}, articulation{rate, unit 음절/초, syllables, span_sec, excluded_pause_sec, phonation_sec, pause_min_sec}, loudness_variation{sd_db, range_db, steps, step_sec 0.1}}. 말이 없으면 각 값 null")
     qa_materials: list[dict[str, Any]] = Field(default=[], description="질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], "
                                               "evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, "
                                               "priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)")

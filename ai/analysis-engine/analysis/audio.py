@@ -584,7 +584,9 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
         if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
             continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
         t0, t1 = a / 100, b / 100
-        if int(t0 // win) in gate and not any(f["t"] - 0.3 <= t0 <= f.get("end", f["t"]) + 0.3 for f in fillers):
+        # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
+        # 예전엔 시작 시각 t0만 봐서, 단어 시각이 늦게 찍힌 "음"보다 0.43초 일찍 시작한 같은 소리를 한 번 더 셌다(군말 시험 녹음)
+        if int(t0 // win) in gate and not any(t0 <= f.get("end", f["t"]) + 0.3 and t1 >= f["t"] - 0.3 for f in fillers):
             out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
     return out
 
@@ -609,6 +611,75 @@ def pause_events(words, voiced, seg):
             #   그 밖은 길어야 3.3초 → 3.5초면 넣은 것 3개를 다 잡고 그 밖은 0개. 점수에는 안 쓰고 구간 지적만(결정기록 20)
             long_sil.append({"start": round(s0, 2), "end": round(s1, 2), "after": prev[-1]["word"]})
     return hes, (long_sil if long_sec is not None else None)
+
+
+# ── 비교용 유창성·운율 지표 (점수 밖, v0.9 점수 그대로 — 수요일 사람 채점과 맞대 볼 지표) ──────────────
+# 근거: reports/음절 단위 운율 유창성 지표.md(06 분석엔진, 11/30 조사)
+PAUSE_MIN_SEC = 0.25  # [연구] 쉼으로 셀 최소 길이 — De Jong & Bosker 2013 "250ms가 좋은 선택"(쉼 횟수가 숙달도와 가장 잘 맞음),
+#                       Suzuki·Kormos·Uchihara 2021 메타분석에서 200/250/400ms 사이 상관 차이 없음(−.56/−.57/−.57)
+PAUSE_NORM_SEC = 0.10  # [연구] 한국어 규준 비교용 — 이나라 외 2017(412명 낭독, 조음속도 6.0음절/초)이 100ms 쉼 기준
+LONG_PAUSE_SEC = 2.0   # [설계값] "아주 긴 쉼" 따로 세기 — 문헌 기준 없음, 사람 채점과 맞대 볼 값
+LOUD_STEP_SEC = 0.10   # [설계값] 강약 변화를 볼 단위 — 음절(평소 0.2초) 반쯤, 10ms 프레임은 자음·모음 차이까지 섞여 너무 잘다
+
+
+def fluency_prosody(words, db, voiced, start=None, end=None):
+    """쉼·조음 속도·발화 중 강약 변화 (점수에 안 씀, report.prosody에 더함).
+
+    입력: words 받아 적은 단어(start·end·word), db·voiced = voiced_mask 결과(10ms 프레임), start·end 볼 구간(초, None이면 첫말~끝말)
+    출력: {"pauses": {...}, "articulation": {...}, "loudness_variation": {...}} — 단어가 없으면 각 값 None
+      pauses: 첫말~끝말 사이 PAUSE_MIN_SEC(0.25초) 이상 무음
+        count·per_min(말한 시간 1분당), within·between(쉼 앞 단어가 . ? ! , 로 끝나면 절·문장 경계(between), 아니면 절 안쪽(within).
+        받아 적기가 연결어미 뒤("…하고,")에 쉼표를 찍으므로 쉼표를 절 경계로 본다 — 처음엔 . ? !만 봐서 녹화01 쉼 111개 중 80개가 "안쪽"),
+        median_sec(쉼 길이 분포가 한쪽으로 치우쳐 평균 대신 중앙값), long_count(2초 이상), count_100ms(한국어 규준 비교용)
+        왜 안쪽·경계를 나누나: 메타분석에서 절 중간 쉼(−.72)이 절 사이 쉼(−.48)보다 유창성 평가와 강하게 이어짐(유의, Q=4.01)
+      articulation: 조음 속도 = 군말 뺀 음절 수 ÷ (첫말~끝말 시간 − 0.25초 이상 쉼 합)
+        rate(음절/초)·unit·syllables·span_sec·excluded_pause_sec·phonation_sec·pause_min_sec를 함께 남겨 기존 spm(1초 이상 멈춤만 뺌,
+        음절/분)과 단위·뺀 시간이 다름을 비교할 수 있게 한다. 한국어 낭독 규준 약 6.0음절/초(청년 6.7, 100ms 쉼 기준)
+      loudness_variation: 말하는 동안의 강약 변화 — 목소리 프레임 dB를 0.1초씩 중앙값으로 묶어
+        sd_db(표준편차)·range_db(10~90 백분위 폭)·steps(묶음 수). 상대값이라 마이크 음량·거리와 무관(같은 dB 이동은 표준편차를 안 바꿈).
+        마이크 품질(scenes.capture의 말소리-바탕 대비)·핵심 문장 강조(scenes 장면 카드)와 다른 것: 그 둘은 소리 크기 수준·특정 문장,
+        이것은 발화 전체의 오르내림 폭. 근거: Van Zant & Berger 2020(JPSP, 실험) 음량 변동이 설득(β=.06)·지각된 자신감을 거쳐 효과
+    """
+    out = {"pauses": None, "articulation": None, "loudness_variation": None}
+    ws = [w for w in words or [] if (start is None or w["end"] > start) and (end is None or w["start"] < end)]
+    if not ws:
+        return out
+    a, b = ws[0]["start"], ws[-1]["end"]
+    span = max(b - a, 0.0)
+    gaps = silences(voiced, PAUSE_MIN_SEC, a, b)
+    starts = [(w["start"], w["word"].strip()) for w in ws]
+
+    def between(t):
+        # 쉼 직전에 "시작한" 단어를 본다 — 받아 적기는 단어 끝 시각을 뒤 침묵까지 늘이는 일이 많아 "끝 시각 ≤ 쉼 시작"으로 찾으면
+        # "들어옵니다. ▮"처럼 분명한 문장 끝도 그 앞 단어를 잡아 안쪽 쉼으로 잘못 셌다(녹화01 확인)
+        prev = [wd for st, wd in starts if st < t]
+        return bool(prev) and prev[-1][-1:] in ".?!,"
+
+    excl = sum(e - s for s, e in gaps)
+    phon = max(span - excl, 0.0)
+    durs = sorted(e - s for s, e in gaps)
+    within = sum(1 for s, _ in gaps if not between(s))
+    out["pauses"] = {"threshold_sec": PAUSE_MIN_SEC, "count": len(gaps), "within": within, "between": len(gaps) - within,
+                     "per_min": round(len(gaps) / (phon / 60), 2) if phon > 0 else None,
+                     "within_per_min": round(within / (phon / 60), 2) if phon > 0 else None,
+                     "median_sec": round(float(np.median(durs)), 3) if durs else None,
+                     "long_count": sum(1 for d in durs if d >= LONG_PAUSE_SEC), "long_threshold_sec": LONG_PAUSE_SEC,
+                     "count_100ms": len(silences(voiced, PAUSE_NORM_SEC, a, b))}
+    syl = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
+    out["articulation"] = {"rate": round(syl / phon, 2) if phon > 0 else None, "unit": "음절/초", "syllables": syl,
+                           "span_sec": round(span, 2), "excluded_pause_sec": round(excl, 2), "phonation_sec": round(phon, 2),
+                           "pause_min_sec": PAUSE_MIN_SEC}
+    step = int(LOUD_STEP_SEC * 100)
+    meds = []
+    for i in range(int(a * 100), min(int(b * 100), len(db)), step):
+        x = db[i:i + step][voiced[i:i + step]]
+        if len(x) >= step // 2:  # 묶음의 절반 이상이 목소리일 때만(쉼·숨소리 묶음은 뺌)
+            meds.append(float(np.median(x)))
+    if len(meds) >= 20:  # 말한 시간 2초 이상
+        out["loudness_variation"] = {"sd_db": round(float(np.std(meds)), 2),
+                                     "range_db": round(float(np.ptp(np.percentile(meds, [10, 90]))), 2),
+                                     "steps": len(meds), "step_sec": LOUD_STEP_SEC}
+    return out
 
 
 def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
@@ -725,7 +796,20 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         region = f0[int(win["start"] * 50):int(win["end"] * 50)]
         hz = region[np.isfinite(region) & (region > 0)]
         if len(hz) > 50:
-            prosody["pitch_range_st"] = float(np.ptp(np.percentile(12 * np.log2(hz), [10, 90])))
+            # 화자 맞춤 범위로 옥타브 오류를 걸러 낸 뒤 10–90 백분위 폭(반음). 범위 = [0.75×하위 25%, 1.5×상위 25%]
+            # (2단계 화자 맞춤 F0 범위 권고, 06 reports/음절 단위 운율 유창성 지표.md 3장). 왜: pYIN이 찾는 가장 낮은 값(70Hz) 근처로
+            # 절반 높이를 잘못 잡는 일이 있어, 녹화01(중앙 227Hz)에서 11%가 70~85Hz로 잡혀 폭이 21.6반음 → 걸러 내면 7.1반음.
+            # 걸러 내기 전 값(pitch_range_raw_st)·걸러 낸 비율(pitch_octave_suspect_ratio)도 남겨 비교할 수 있게 한다.
+            # 점수에 쓰는 pitch_std_st(v0.9)는 그대로 둔다 — 같은 걸러 내기를 1.0 기준표 후보 때 함께 판단
+            q25, q75 = np.percentile(hz, [25, 75])
+            kept = hz[(hz >= 0.75 * q25) & (hz <= 1.5 * q75)]
+            prosody["pitch_range_raw_st"] = round(float(np.ptp(np.percentile(12 * np.log2(hz), [10, 90]))), 2)
+            prosody["pitch_octave_suspect_ratio"] = round(1 - len(kept) / len(hz), 3)
+            base = kept if len(kept) > 50 else hz
+            prosody["pitch_range_st"] = float(np.ptp(np.percentile(12 * np.log2(base), [10, 90])))
+    if prosody is not None:
+        # 비교용 쉼·조음 속도·강약 변화 (점수 밖, v0.9 그대로 — 수요일 사람 채점과 맞대 볼 지표). 높낮이 폭은 위 pitch_range_st 재사용
+        prosody.update(fluency_prosody(words, db, voiced))
 
     # ── 9) 1초 간격 그래프용 시계열
     n = int(np.ceil(dur))
