@@ -6,6 +6,7 @@
   ③ 답 속 숫자가 리포트·전사문·질문에 없으면 unverified_numbers로 알리는지
   ④ 긴 전사문은 한도 안으로 줄이고(transcript_trimmed), 요약·질문만으로 넘치면 413
   ⑤ 엔드포인트: 빈 질문·긴 질문 400, 없는 리포트 404, 실패한 회차 409, LLM 실패 503, 저장 안 함(세션 폴더 그대로)
+  ⑥ 엔진 토큰: 서버에 ENGINE_TOKEN이 없으면 꺼짐(403), 요청 토큰이 없거나 다르면 401 — 모두 LLM 0번, 맞는 토큰만 200
 방법: 실제 LLM 없이 — llm.call_llm을 정해진 답을 돌려주는 대역으로 바꾼다. 리포트는 시험용으로 만든다
 실행: .venv/bin/python tools/test_coach_chat.py
 """
@@ -103,6 +104,12 @@ try:
     llm.call_llm = lambda *a, **k: {"answerable": True, "answer": "1장에서 이렇게 말했습니다.",
                                     "refs": [{"quote": "하루 전화 상담이 삼백 통 감소합니다."}]}
     check("같은 장이면 True", coach_chat.ask(REPORT, "1장?")["refs"][0]["slide_in_answer"], True)
+    # 답이 장을 둘 이상 말하면 인용별 대조를 못 하므로 None(#125 리뷰 사례: "5장에서 A라고 했고 1장에서는 빨랐다", A는 실제 1장 말)
+    llm.call_llm = lambda *a, **k: {"answerable": True, "answer": "5장에서 이렇게 말했고 1장에서는 말이 빨랐습니다.",
+                                    "refs": [{"quote": "하루 전화 상담이 삼백 통 감소합니다."}]}
+    got = coach_chat.ask(REPORT, "?")["refs"][0]
+    check("장을 둘 이상 말하면 slide_in_answer None", got["slide_in_answer"], None)
+    check("그때도 코드가 찾은 장은 그대로", got["slide"], 1)
     # 답 글의 따옴표 인용: 전사문·리포트에 없으면 알림, 메시지 문장(리포트 요약)·전사문이면 통과
     llm.call_llm = lambda *a, **k: {"answerable": True, "refs": [],
                                     "answer": '발표자는 "정답률 기준을 반드시 지키겠습니다"라고 했고 "정답률 90% 못 미치면 확대 안 함"이 빠졌으며 "하루 전화 상담이 삼백 통 감소합니다"라고 했습니다.'}
@@ -133,32 +140,48 @@ try:
     orig = server.DATA, getattr(server, "ENGINE_TOKEN", "")
     with tempfile.TemporaryDirectory() as d:
         server.DATA = Path(d)
-        server.ENGINE_TOKEN = ""
+        server.ENGINE_TOKEN = "s3cret"
+        H = {"X-Engine-Token": "s3cret"}
         (server.DATA / "ok").mkdir()
         (server.DATA / "ok" / "report.json").write_text(json.dumps(REPORT, ensure_ascii=False))
         (server.DATA / "bad").mkdir()
         (server.DATA / "bad" / "error.json").write_text("{}")
         before = sorted(p.name for p in (server.DATA / "ok").iterdir())
-        r = c.post("/api/reports/ok/ask", json={"question": "숫자 틀린 곳이 있나요?"})
+        r = c.post("/api/reports/ok/ask", headers=H, json={"question": "숫자 틀린 곳이 있나요?"})
         check("정상 200", r.status_code, 200)
         check("응답 칸", sorted(r.json()), sorted(["answerable", "answer", "refs", "dropped_refs", "unverified_numbers",
                                                    "unverified_quotes", "transcript_trimmed", "model"]))
         check("저장 안 함(세션 폴더 그대로)", sorted(p.name for p in (server.DATA / "ok").iterdir()), before)
-        check("빈 질문 400", c.post("/api/reports/ok/ask", json={"question": "  "}).status_code, 400)
-        check("질문 아님(숫자) 400", c.post("/api/reports/ok/ask", json={"question": 3}).status_code, 400)
-        check("501자 400", c.post("/api/reports/ok/ask", json={"question": "가" * 501}).status_code, 400)
-        check("없는 리포트 404", c.post("/api/reports/none/ask", json={"question": "왜요?"}).status_code, 404)
-        check("실패한 회차 409", c.post("/api/reports/bad/ask", json={"question": "왜요?"}).status_code, 409)
+        check("빈 질문 400", c.post("/api/reports/ok/ask", headers=H, json={"question": "  "}).status_code, 400)
+        check("질문 아님(숫자) 400", c.post("/api/reports/ok/ask", headers=H, json={"question": 3}).status_code, 400)
+        check("501자 400", c.post("/api/reports/ok/ask", headers=H, json={"question": "가" * 501}).status_code, 400)
+        check("없는 리포트 404", c.post("/api/reports/none/ask", headers=H, json={"question": "왜요?"}).status_code, 404)
+        check("실패한 회차 409", c.post("/api/reports/bad/ask", headers=H, json={"question": "왜요?"}).status_code, 409)
+
+        # 엔진 토큰: 서버에 없으면 꺼짐(403), 요청에 없거나 다르면 401 — 셋 다 LLM 0번. 맞으면 200(#125 리뷰)
+        calls = []
+        llm.call_llm = lambda *a, **k: calls.append(1) or {"answerable": True, "answer": "답", "refs": []}
+        for name, token, hdr, want in (("서버 토큰 없음", None, H, 403), ("요청 토큰 없음", "s3cret", {}, 401),
+                                       ("요청 토큰 다름", "s3cret", {"X-Engine-Token": "wrong"}, 401)):
+            server.ENGINE_TOKEN = token
+            calls.clear()
+            code = c.post("/api/reports/ok/ask", headers=hdr, json={"question": "왜요?"}).status_code
+            check(f"{name} → {want}", code, want)
+            check(f"{name} → LLM 0번", len(calls), 0)
+        server.ENGINE_TOKEN = "s3cret"
+        calls.clear()
+        check("맞는 토큰 → 200", c.post("/api/reports/ok/ask", headers=H, json={"question": "왜요?"}).status_code, 200)
+        check("맞는 토큰 → LLM 1번", len(calls), 1)
 
         def boom(*a, **k):
             raise ConnectionError("LLM 꺼짐")
         llm.call_llm = boom
-        check("LLM 실패 503", c.post("/api/reports/ok/ask", json={"question": "왜요?"}).status_code, 503)
+        check("LLM 실패 503", c.post("/api/reports/ok/ask", headers=H, json={"question": "왜요?"}).status_code, 503)
 
         def too_long(*a, **k):
             raise llm.InputTooLong("넘침")
         llm.call_llm = too_long
-        check("입력 넘침 413", c.post("/api/reports/ok/ask", json={"question": "왜요?"}).status_code, 413)
+        check("입력 넘침 413", c.post("/api/reports/ok/ask", headers=H, json={"question": "왜요?"}).status_code, 413)
     server.DATA, server.ENGINE_TOKEN = orig
 finally:
     llm.call_llm = real_call

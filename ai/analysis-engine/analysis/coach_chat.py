@@ -147,7 +147,7 @@ def ask(report, question, warn=None):
 
     입력: report.json 딕셔너리, 질문(앞뒤 공백 없는 1~MAX_QUESTION자 — server가 확인), warn 경고 목록
     출력: {"answerable", "answer", "refs": [{"quote", "t", "slide": 그때 장 번호(모르면 None),
-                                             "slide_in_answer": 답이 말한 장과 같은가(답에 장 번호가 없거나 장을 모르면 None)}],
+                                             "slide_in_answer": 답이 말한 장과 같은가(답이 장을 하나만 말했을 때만, 아니면 None)}],
            "dropped_refs": 버린 인용 수,
            "unverified_numbers": [리포트·전사문·질문에 없는 숫자],
            "unverified_quotes": [답 글에 따옴표로 쓴 말 중 전사문·리포트에 없는 것], "transcript_trimmed": 전사문을 줄였나, "model"}
@@ -181,9 +181,12 @@ def ask(report, question, warn=None):
         refs.append({"quote": quote, "t": round(t, 1), "slide": slide_at(report, t)})
     # 답이 장 번호를 말했는데 인용이 다른 장의 말이면 표시한다(slide_in_answer False). 지우지 않고 화면이 "이 말은 6장" 등으로 보이게.
     # 실제 모델이 5장(198~225초) 질문에 226초(6장) 문장을 5장의 말로 3번 다 붙였다 — 장 경계 근처에서 프롬프트만으로는 못 막음
+    # 답이 서로 다른 장을 둘 이상 말하면 어느 인용이 어느 장 주장인지 글만으로는 못 정한다 → None(#125 리뷰).
+    # 예: "5장에서 A라고 했고 6장에서는 빨랐다"인데 A가 실제 6장 말이면, "말한 장 중 하나와 같음"으로는 True가 돼 버린다.
+    # 그때 화면은 코드가 찾은 refs[].slide를 그대로 보여 주면 된다
     said = {int(n) for n in re.findall(r"(\d+)\s*장", res.get("answer") or "")}
     for ref in refs:
-        ref["slide_in_answer"] = None if not said or ref["slide"] is None else ref["slide"] in said
+        ref["slide_in_answer"] = None if len(said) != 1 or ref["slide"] is None else ref["slide"] in said
     dropped += max(0, len(res.get("refs") or []) - MAX_REFS)
     answer = (res.get("answer") or "").strip()
     # 답 속 숫자가 리포트 요약·전사문·질문에 있는가. 0.1 차이까지만 같다고 본다(소수 반올림).
