@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,6 +32,18 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
 
     // 분석 중인 회차 전체 — 화면이 닫혀도 서버가 주기적으로 엔진 진행을 확인하려고 (AnalysisStatusPoller)
     List<Attempt> findAllByStatus(AttemptStatus status);
+
+    // 분석 시작 요청을 한 줄로 세움 (트랜잭션이 끝나면 저절로 풀리는 PostgreSQL 잠금).
+    // 왜: 진행 중인 분석 수를 세고 선점하는 사이에 다른 회차 요청이 끼어들면 둘 다 "1건이라 괜찮음"으로 보고 3건이 됨
+    // pg_advisory_xact_lock은 반환 타입이 void라 바로 SELECT하면 Hibernate가 못 읽어서 바깥에서 1을 고름
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(:key)) AS locked", nativeQuery = true)
+    Integer lockAnalysisStart(@Param("key") long key);
+
+    // 진행 중인 분석 수 = 분석 중 + 엔진을 부르려고 선점한 올리는 중 회차 (선점이 since보다 최근인 것만)
+    @Query("select count(a) from Attempt a where a.status = :analyzing"
+            + " or (a.status = :uploading and a.analysisClaimedAt > :since)")
+    long countAnalysesInFlight(@Param("analyzing") AttemptStatus analyzing, @Param("uploading") AttemptStatus uploading,
+                               @Param("since") LocalDateTime since);
 
     // 줄을 잠그고 읽음 (select ... for update) — 화면 확인과 서버 주기 확인이 동시에 저장하려 해도 한쪽씩 차례로
     @Lock(LockModeType.PESSIMISTIC_WRITE)

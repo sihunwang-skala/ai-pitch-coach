@@ -20,6 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,6 +36,10 @@ public class AttemptService {
     private final VideoRepository videoRepository;
     private final ObjectStorage objectStorage;
     private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
+    private final AnalysisProperties analysisProperties;
+
+    // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
+    static final long ANALYSIS_START_LOCK = 31_0001L;
 
     // 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (업로드 중 상태로 시작)
     @Transactional
@@ -129,6 +135,40 @@ public class AttemptService {
         video.assignTimelineKey(timelineKey);
         attempt.markAnalyzing(engineReportId);
         return AttemptStatusResponse.from(attempt);
+    }
+
+    /**
+     * 분석 시작 선점 — 엔진을 부르기 전에 짧은 트랜잭션으로 (컨벤션: 엔진 호출은 트랜잭션 밖).
+     * 1) 분석 시작 요청을 한 줄로 세움 (DB 잠금) → 아래 확인과 선점 사이에 다른 요청이 끼어들지 않음
+     * 2) 같은 회차가 이미 시작됐거나(올리는 중이 아님) 다른 요청이 선점 중이면 지금 상태만 돌려줌 — 한도에서 세지 않음
+     * 3) 팀 전체 진행 중 분석이 maxInFlight건이면 429 ANALYSIS_QUEUE_FULL (로그인 전 사용량 제한, 지원 님 요청)
+     * 4) 아니면 선점 시각을 적음 → 이 요청이 엔진을 부름
+     */
+    @Transactional
+    public AnalysisClaim claimAnalysis(Long attemptId) {
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        LocalDateTime now = LocalDateTime.now();
+        Duration claimTimeout = analysisProperties.claimTimeout();
+        if (attempt.getStatus() != AttemptStatus.UPLOADING || attempt.isAnalysisClaimed(claimTimeout, now)) {
+            return AnalysisClaim.alreadyStarted(AttemptStatusResponse.from(attempt));
+        }
+        long inFlight = attemptRepository.countAnalysesInFlight(
+                AttemptStatus.ANALYZING, AttemptStatus.UPLOADING, now.minus(claimTimeout));
+        if (inFlight >= analysisProperties.maxInFlight()) {
+            throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL);
+        }
+        attempt.claimAnalysis(now);
+        return AnalysisClaim.claimed();
+    }
+
+    // 엔진 요청이 실패하면 선점을 풀어 줌 → 사용자가 같은 회차를 바로 다시 시작할 수 있음
+    @Transactional
+    public void releaseAnalysisClaim(Long attemptId) {
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        if (attempt.getStatus() == AttemptStatus.UPLOADING) {
+            attempt.releaseAnalysisClaim();
+        }
     }
 
     // 영상 주소 만료로 엔진에 다시 요청함: 새 리포트 id로 바꿈
