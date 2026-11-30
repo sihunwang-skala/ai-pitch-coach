@@ -1,7 +1,7 @@
 """대본 태그 실행 판정: 대본의 [손 들기] 같은 태그가 그 대사를 말할 때 실제로 나왔는가.
 
 출처: 팀원이 만든 gesture-script-demo(Cue)의 src/analysis.js·vision-analysis.js를 파이썬으로 옮김.
-판정 규칙과 기준값은 Cue와 같다. 브라우저 쪽(web/js/gestures.js)과 같은 결과를 내야 하므로
+판정 규칙과 기준값은 Cue와 같다. 브라우저 쪽(web/js/gestures.js·vision/gesture-core.js)과 같은 결과를 내야 하므로
 둘을 함께 고치고 tools/test_script.py로 대조한다.
 
 프레임 형식(detect.js): g(몸 동작 종류), gObs(양팔이 보임), gQ, hk(손 모양 목록), hObs(양손이 보임), hs
