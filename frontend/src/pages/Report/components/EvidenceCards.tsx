@@ -77,9 +77,8 @@ function MessagesCard({
       sub="자료 올릴 때 직접 적은 메시지 중 말하지 않은 것"
     >
       {messages === null ? (
-        <p className={styles.empty}>
-          자료 올리기에서 꼭 전달할 메시지를 적으면, 발표에서 말했는지 확인해 드려요.
-        </p>
+        // 메시지를 정하는 화면(#107)이 들어오기 전이라 "어디서 적으라"는 안내는 아직 안 씀
+        <p className={styles.empty}>이 회차는 꼭 전달할 메시지 없이 분석했어요.</p>
       ) : (
         <>
           {messages.missed.length === 0 ? (
@@ -154,12 +153,11 @@ function NumbersCard({
     <Card
       accent={styles.accentWarn}
       title="숫자 대조"
-      sub="발표에서 말한 숫자를 제안서 · RFP와 맞춰 봤어요"
+      sub="발표에서 말한 숫자를 올린 문서와 맞춰 봤어요"
     >
       {numbers === null ? (
-        <p className={styles.empty}>
-          자료 올리기에 제안서나 RFP를 올리면, 발표에서 말한 숫자를 맞춰 봐요.
-        </p>
+        // 엔진은 제안서가 없으면 발표 자료·스크립트로 대조함 → null = 맞춰 볼 문서가 하나도 없었음
+        <p className={styles.empty}>맞춰 볼 숫자가 있는 문서가 없어서 대조하지 않았어요.</p>
       ) : numbers.mismatches.length === 0 ? (
         <p className={`${styles.box} ${styles.boxGood}`}>
           {numbers.matched > 0
@@ -180,10 +178,13 @@ function NumbersCard({
                   </span>
                 )}
               </span>
+              {/* 엉뚱한 문장과 짝지었을 수 있어서 문서 쪽 문장도 같이 보여 줌 (사용자가 직접 판단) */}
+              {mismatch.docSentence !== null && (
+                <span className={styles.docSentence}>“{mismatch.docSentence}”</span>
+              )}
               <span className={styles.boxFoot}>
-                {/* 엉뚱한 문장과 짝지었을 수 있어서 마우스를 올리면 문서 문장 전체를 보여 줌 */}
-                <span className={styles.boxText} title={mismatch.docSentence ?? undefined}>
-                  문서: {mismatch.source ?? '–'} · {mismatch.docFragment ?? '–'}
+                <span className={styles.boxText}>
+                  {mismatch.source ?? '문서'} · {mismatch.docFragment ?? '–'}
                 </span>
                 {mismatch.startSec !== null && (
                   <SeekButton
