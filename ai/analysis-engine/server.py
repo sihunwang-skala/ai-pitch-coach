@@ -112,14 +112,17 @@ class VideoLengthUnknown(RuntimeError):
     """상한이 켜져 있는데 영상 길이를 확인하지 못함. 비용 상한이 뚫리지 않게 분석하지 않고 끝낸다(#118 리뷰, 지원)."""
 
 
-def _media_seconds(media, stop_after=None):
+def _media_seconds(media, stop_after=None, timeout=300):
     """영상 길이(초) = 모든 트랙(소리·화면) 중 가장 늦게 끝나는 시각. 모르면 None.
     ① ffprobe의 컨테이너 길이(mp4·mov 등은 바로 나옴. 컨테이너 길이는 트랙 중 가장 긴 것)
-    ② 없으면(브라우저 MediaRecorder로 찍은 webm은 길이 칸이 비어 있는 경우가 많다) 패킷을 처음부터 읽어
-       트랙마다 마지막 패킷 끝(pts + duration) 중 가장 늦은 값. 디코딩 없이 패킷 머리만 읽어 빠르다.
-       소리만 보던 처음 판은 화면이 더 길거나 소리가 없는 영상의 길이를 짧게 잡았다(#118 리뷰)
-       stop_after(초)가 있으면 그 시각을 조금 넘는 데까지만 읽는다(-read_intervals %+N) — 상한을 넘었는지만 알면 되니까
-    프로세스가 0이 아닌 상태로 끝나면(깨진 파일·시간 초과 포함) 중간까지 읽은 값을 쓰지 않고 None"""
+    ② 없으면(브라우저 MediaRecorder로 찍은 webm은 길이 칸이 비어 있는 경우가 많다) 패킷 시각을 처음부터 흘려 읽어
+       패킷 끝(pts + duration)의 최댓값. 디코딩 없이 패킷 머리만 읽어 빠르다(실제 5.5분 녹화 0.2초).
+       - stop_after(초)를 넘는 패킷이 나오면 그 자리에서 ffprobe를 끝내고 그 값을 돌려준다(상한 초과만 알면 됨)
+       - 넘지 않았으면 정상 EOF(종료 상태 0)까지 읽었을 때만 길이로 인정한다
+       #118 리뷰(지원) 고침 이력: 소리만 디코딩 → 화면이 더 길거나 소리 없는 영상을 짧게 잡음 / -read_intervals로 잘라 읽기 →
+       녹화 일시정지로 시각이 크게 빈 파일(0~1초, 9~10초)을 범위 안 마지막 패킷(1초)으로 짧게 판정. 그래서 흘려 읽기로 바꿈.
+       패킷 목록을 메모리에 모으지 않는다(한 줄씩 읽고 버림)
+    프로세스가 0이 아닌 상태로 끝나면(깨진 파일) 또는 timeout초가 지나면 중간까지 읽은 값을 쓰지 않고 None"""
     import subprocess
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(media)],
@@ -127,23 +130,39 @@ def _media_seconds(media, stop_after=None):
         out = r.stdout.strip()
         if r.returncode == 0 and out and out != "N/A" and float(out) > 0:
             return float(out)
-        cmd = ["ffprobe", "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"]
-        if stop_after:
-            cmd += ["-read_intervals", f"%+{stop_after + 1:g}"]  # 1초 더: 상한 바로 위 패킷까지 보이게
-        r = subprocess.run(cmd + [str(media)], capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            return None
-        end = None
-        for line in r.stdout.splitlines():
-            pts, _, dur = line.partition(",")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    try:
+        proc = subprocess.Popen(["ffprobe", "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
+                                 str(media)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+    # 시간 초과: 읽는 동안 멈춘 ffprobe를 타이머가 끝낸다(끝내면 stdout이 닫혀 아래 반복이 끝나고, 종료 상태가 0이 아니라 None)
+    timed_out = threading.Event()
+
+    def _kill():
+        timed_out.set()
+        proc.kill()
+    timer = threading.Timer(timeout, _kill)
+    timer.start()
+    end = None
+    try:
+        for line in proc.stdout:
+            pts, _, dur = line.strip().partition(",")
             try:
                 t = float(pts) + (float(dur) if dur and dur != "N/A" else 0.0)
             except ValueError:
                 continue  # pts가 N/A인 패킷
             end = t if end is None or t > end else end
-        return end if end and end > 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
+            if stop_after is not None and end > stop_after:
+                return end  # 상한 초과 확정: 나머지는 읽지 않는다(finally에서 프로세스 정리)
+        return end if proc.wait() == 0 and not timed_out.is_set() and end and end > 0 else None
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()
 
 
 def _check_length(media):
@@ -155,7 +174,7 @@ def _check_length(media):
     if sec is None:
         raise VideoLengthUnknown("영상 길이를 확인하지 못함 — 파일이 깨졌거나 읽을 수 없는 형식(mp4로 다시 올려 주세요)")
     if sec > limit:
-        # stop_after로 상한 근처까지만 읽으면 실제 길이보다 짧게 나올 수 있어 "넘음"만 적는다(컨테이너 길이면 실제 값)
+        # 패킷을 흘려 읽을 때는 상한을 넘는 순간 멈춰 실제 길이를 모르므로 "넘음"만 적는다
         raise VideoTooLong(f"영상이 {MAX_VIDEO_MIN:g}분을 넘음 — {MAX_VIDEO_MIN:g}분 이하로 올려 주세요")
 
 
