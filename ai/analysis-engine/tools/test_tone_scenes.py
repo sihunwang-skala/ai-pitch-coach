@@ -42,6 +42,7 @@ def main():
     assert first["eval_window"]["start"] == 1 and first["eval_window"]["end"] == 12
     assert first["scene_cards"][0]["id"] == "quiet_message"
     assert first["emphasis"][0]["gesture"] is None
+    assert first["emphasis"][0]["cues"]["gesture"] is None and first["emphasis"][0]["observed"].startswith("‘300건 입니다.’라고 말할 때")
     compare = first["clarity_comparison"]
     assert compare["excluded"] == 1 and abs(compare["after"] - .9) < 1e-9
     rep["series"]["db"] = [-20]*12

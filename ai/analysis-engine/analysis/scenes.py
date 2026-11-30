@@ -154,6 +154,23 @@ def weight(check, weights):
     return value if isinstance(value, (float, int)) and value > 0 else 1
 
 
+# 화면을 가리키는 말. [설계값] 낱말 목록 — 시험 대본·녹화 6편 전사에서 본 표현부터
+DEICTIC = re.compile(r"(이|저|위|아래|왼쪽|오른쪽|여기|이쪽)\s*(그래프|표|그림|숫자|화면|장표|슬라이드|부분|수치)|보시면|보시는 것처럼|보시는 바와 같이|여기서")
+DEICTIC_PAD = 1.0  # [설계값] 손짓이 낱말보다 먼저 시작하는 경향이 있어 문장 앞뒤 1초까지 본다(원문 확인 전이라 근거로 쓰지 않음)
+CUE_TEXT = {"loud": "주변보다 음량이 컸어요", "pause_after": "문장 뒤에 짧게 쉬었어요", "pitch": "높낮이 폭이 넓어졌어요", "gesture": "손 움직임이 있었어요"}
+
+
+def observed_text(text, cue, delta, pause, pitch_delta):
+    """핵심 문장·숫자 문장에서 관측된 것만 한 줄로. 해석(적절했다)은 붙이지 않는다."""
+    seen = [CUE_TEXT[k] for k, v in cue.items() if v]
+    head = f"‘{text[:20]}{'…' if len(text) > 20 else ''}’라고 말할 때"
+    if seen:
+        return f"{head} " + ", ".join(seen)
+    if all(v is None for v in cue.values()):
+        return f"{head} 잴 수 있는 강조 단서가 없었어요"
+    return f"{head} 강조 단서(음량·쉼·높낮이·손 움직임)가 관측되지 않았어요"
+
+
 def speech_contrast(levels_db, words, start, end):
     """독립적인 단어 시각으로 구간을 정해 마이크 게인의 영향을 줄인다. 배경은 말 양끝 0.1초를 더 제외한다."""
     region = levels_db[round(start * 100):round(end * 100)]
@@ -233,8 +250,9 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         gaze = mean(band(series.get("gaze", []), start, end)) if visible else None
         if msg or num:
             # [설계값] 주변 5초보다 3 dB 크거나 0.5~1초 쉬거나 반음 폭이 2 이상 증가하면 강조 단서다.
-            cues = [v for v in (None if delta is None else delta >= 3, None if pause is None else .5 <= pause <= 1,
-                                None if pitch_delta is None else pitch_delta >= 2, gesture) if v is not None]
+            cue = {"loud": None if delta is None else delta >= 3, "pause_after": None if pause is None else .5 <= pause <= 1,
+                   "pitch": None if pitch_delta is None else pitch_delta >= 2, "gesture": gesture}
+            cues = [v for v in cue.values() if v is not None]
             near_fillers = [e for e in report.get("events", {}).get("fillers", [])
                             if start - 2 <= e["t"] <= start]
             if near_fillers:
@@ -242,7 +260,11 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
                      {"count": len(near_fillers), "times": [e["t"] for e in near_fillers]}, priority=2)
             for anchor in matched or [{}]:
                 emph.append(dict(message_id=anchor.get("id"), t0=start, t1=end, loud_db_delta=delta, pause_after=pause,
-                                 pitch_delta=pitch_delta, gesture=gesture, front_ratio=gaze, fillers_before=len(near_fillers), aligned=any(cues) if cues else None))
+                                 pitch_delta=pitch_delta, gesture=gesture, front_ratio=gaze, fillers_before=len(near_fillers), aligned=any(cues) if cues else None,
+                                 # 단서별 관측(관측과 해석 구분): aligned는 단서 하나만 참이어도 참이라 "내용에 맞게 강조했다"로 읽으면 과하다.
+                                 # 무엇이 관측됐는지를 단서마다 남기고(True/False/None=잴 수 없음), 문장은 관측만 쓴다
+                                 cues=cue, cue_count=f"{sum(cues)}/{len(cues)}" if cues else None,
+                                 observed=observed_text(text, cue, delta, pause, pitch_delta)))
             if delta is not None and delta <= -3:
                 card("quiet_message", "핵심 내용에서 주변보다 음량이 작았어요.", "이 문장을 한 단계 크게 말해 보세요.",
                      {"loud_db_delta": delta}, "상", 3)
@@ -262,6 +284,22 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
                         card("reading", "슬라이드 문구와 발화가 겹칠 때 아래를 봤어요.", "그 문장을 화면에서 눈을 떼고 말해 보세요.",
                              {"slide": slide["n"], "down_ratio": down})
                     break
+    # 화면을 가리키는 말("이 그래프를 보시면", "여기")을 한 문장마다 그때 슬라이드를 가리켰는지·슬라이드 쪽을 봤는지(motion events.slide).
+    # 발표자가 스스로 화면을 가리키는 말을 했으니 가리키기를 기대할 근거가 있다. 대본에 동작 지시가 없는 다른 문장에는 기대를 두지 않는다
+    slide_ev = (report.get("events") or {}).get("slide")
+    deictic = []
+    if slide_ev is not None and pose_ok:
+        for s_ in sentences:
+            start, end, text = s_["start"], s_["end"], s_["text"]
+            if not (a <= start < end <= b + .051) or not DEICTIC.search(text):
+                continue
+            near = lambda xs: any(x["start"] < end + DEICTIC_PAD and x["end"] > start - DEICTIC_PAD for x in xs)  # noqa: E731
+            pointed, looked = near(slide_ev.get("points", [])), near(slide_ev.get("looks", []))
+            deictic.append(dict(t0=start, t1=end, text=text, phrase=DEICTIC.search(text).group(0), pointed=pointed, looked=looked))
+            if not pointed and not looked:
+                mid, importance = None, 1
+                card("deictic_no_point", f"‘{DEICTIC.search(text).group(0)}’라고 화면을 가리키는 말을 할 때 가리키기·슬라이드 쪽 보기가 관측되지 않았어요.",
+                     "그 말을 할 때 손으로 화면을 짚고 2~3초 안에 청중으로 돌아와 보세요.", {"text": text}, priority=1)
     for finding in report.get("findings", []):
         start, end = max(a, finding["start"]), min(b, finding["end"])
         mid, importance = None, 1
@@ -290,5 +328,5 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         if after is not None:
             resolved.append(dict(id=old["id"], message_id=mid, resolved=fixed,
                                  before=old["basis"], after=after))
-    return dict(**result, emphasis=emph, scene_cards=chosen, resolved_cards=resolved,
+    return dict(**result, emphasis=emph, deictic=deictic, scene_cards=chosen, resolved_cards=resolved,
                 points_clock=points_clock(report.get("slides"), (project or {}).get("slide_points") or {}))

@@ -57,9 +57,9 @@ class Finding(BaseModel):
     type: Literal["improve", "good", "hold"] = Field(description="고칠 점 / 잘한 점 / 판단 보류")
     start: float = Field(description="영상 시작부터 초")
     end: float
-    text: str = Field(description="보여 줄 문장", examples=["말이 빨라요 (약 369음절/분, 평소 277)"])
+    text: str = Field(description="보여 줄 문장", examples=["이 구간 말 속도 약 369음절/분 · 이번 발표 평균 277"])
     code: str = Field(description="종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, "
-                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
+                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE, SLIDE_STARE(슬라이드 쪽을 오래 보며 말함), SLIDE_REF(슬라이드를 가리키고 청중으로 돌아옴, 잘한 점)", examples=["FAST_SPEECH"])
     value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
     baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
     slide: Optional[int] = Field(None, description="구간이 시작한 장 번호. 영상 OCR에서 자료의 장을 식별할 수 없으면 null")
