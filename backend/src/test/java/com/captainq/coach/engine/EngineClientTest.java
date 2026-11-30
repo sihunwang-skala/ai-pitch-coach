@@ -16,6 +16,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.Map;
@@ -164,6 +165,17 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
+    }
+
+    @Test
+    void 메시지_자동_추출_연결_시간_초과면_바쁨이_아니라_ENGINE_UNAVAILABLE() { // 엔진에 아예 못 닿음 (HttpTimeoutException의 하위 타입)
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andRespond(request -> {
+            throw new HttpConnectTimeoutException("connect timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
     }
 
     @Test

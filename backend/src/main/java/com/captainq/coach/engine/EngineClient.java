@@ -26,6 +26,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
 
 import java.net.SocketTimeoutException;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -347,8 +348,13 @@ public class EngineClient {
 
     // 응답을 기다리다 제한 시간이 지났는지. RestClient는 I/O 오류를 ResourceAccessException으로 감싸서, 원인을 따라가며 찾음
     // (JDK HttpClient = HttpTimeoutException, 다른 요청 팩토리 = SocketTimeoutException)
+    // 연결 시간 초과(HttpConnectTimeoutException)는 HttpTimeoutException의 하위 타입이지만 엔진에 아예 못 닿은 것이라
+    // "다른 분석 중"(ENGINE_BUSY)이 아님 → 빼서 ENGINE_UNAVAILABLE로
     private static boolean isTimeout(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpConnectTimeoutException) {
+                return false;
+            }
             if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
                 return true;
             }
