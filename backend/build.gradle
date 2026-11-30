@@ -26,6 +26,8 @@ dependencies {
     implementation platform('software.amazon.awssdk:bom:2.31.0') // AWS SDK v2 모듈 버전을 한 곳에서 맞춤
     implementation 'software.amazon.awssdk:s3'  // 영상·문서 저장, presigned 주소 발급
     implementation 'software.amazon.awssdk:sts' // 배포 Pod의 IAM 역할(s3-access)로 자격 증명 받기 (인프라 요청)
+    implementation 'org.apache.pdfbox:pdfbox:3.0.5' // 올린 PDF의 쪽 수 세기 (자료 올리기 상태 칩)
+    implementation 'org.apache.poi:poi-ooxml:5.4.1' // 올린 pptx 장 수·docx 쪽 수 세기
     compileOnly 'org.projectlombok:lombok'
     runtimeOnly 'org.postgresql:postgresql'
     annotationProcessor 'org.projectlombok:lombok'

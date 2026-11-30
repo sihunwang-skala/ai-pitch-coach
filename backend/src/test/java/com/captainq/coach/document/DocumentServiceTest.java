@@ -12,6 +12,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,7 +31,9 @@ class DocumentServiceTest {
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
-    private final DocumentService service = new DocumentService(documentRepository, proposalRepository, documentStorage);
+    private final DocumentPageCounter documentPageCounter = mock(DocumentPageCounter.class);
+    private final DocumentService service = new DocumentService(documentRepository, proposalRepository, documentStorage,
+            documentPageCounter);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -39,6 +42,7 @@ class DocumentServiceTest {
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         when(documentRepository.save(any(Document.class))).thenAnswer(call -> call.getArgument(0));
         when(documentStorage.save(any(), any(), anyInt(), any())).thenAnswer(call -> "proposals/7/RFP/v" + call.getArgument(2) + ".pdf");
+        when(documentPageCounter.count(any(), any())).thenReturn(42);
     }
 
     @Test
@@ -49,7 +53,8 @@ class DocumentServiceTest {
 
         assertThat(response.fileName()).isEqualTo("제안요청서.pdf");
         assertThat(response.version()).isEqualTo(1);
-        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.PENDING);
+        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.DONE); // 올릴 때 바로 쪽 수를 셈
+        assertThat(response.pageCount()).isEqualTo(42);
         verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(1), any());
         verify(documentRepository).save(any(Document.class));
         verify(documentStorage, never()).delete(any()); // 처음 올릴 땐 지울 이전 파일이 없음
@@ -66,6 +71,8 @@ class DocumentServiceTest {
         assertThat(response.fileName()).isEqualTo("새거.PDF");
         assertThat(response.version()).isEqualTo(2);
         assertThat(existing.getStorageKey()).isEqualTo("proposals/7/RFP/v2.pdf");
+        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.DONE);
+        assertThat(response.pageCount()).isEqualTo(42);
         verify(documentRepository, never()).save(any(Document.class));
         verify(proposal).touch();
 
@@ -101,6 +108,53 @@ class DocumentServiceTest {
         assertInvalidFormat(DocumentType.RFP, new MockMultipartFile("file", "빈파일.pdf", "application/pdf", new byte[0]));
 
         verify(documentStorage, never()).save(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void 열지_못하는_파일은_저장하지_않고_거절해서_이전_파일이_남음() {
+        Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
+        existing.markExtracted(10);
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
+        when(documentPageCounter.count(eq("망가짐.pdf"), any())).thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
+
+        assertThatThrownBy(() -> service.uploadDocument(7L, DocumentType.RFP, file("망가짐.pdf")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_BROKEN);
+
+        verify(documentStorage, never()).save(any(), any(), anyInt(), any());
+        assertThat(existing.getVersion()).isEqualTo(1);
+        assertThat(existing.getPageCount()).isEqualTo(10);
+    }
+
+    @Test
+    void 목록을_볼_때_예전에_올린_파일은_한_번_세서_완료나_실패로_바꿈() {
+        Document counted = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        Document broken = Document.uploaded(proposal, DocumentType.RFP, "망가짐.pdf", "proposals/7/RFP/v1.pdf");
+        Document unreadable = Document.uploaded(proposal, DocumentType.PROPOSAL_DOC, "제안서.pdf", "proposals/7/PROPOSAL_DOC/v1.pdf");
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(counted, broken, unreadable));
+        when(documentStorage.read("proposals/7/SLIDES/v1.pptx")).thenReturn(new byte[]{1});
+        when(documentStorage.read("proposals/7/RFP/v1.pdf")).thenReturn(new byte[]{2});
+        when(documentStorage.read("proposals/7/PROPOSAL_DOC/v1.pdf"))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_READ_FAILED));
+        when(documentPageCounter.count("발표.pptx", new byte[]{1})).thenReturn(18);
+        when(documentPageCounter.count("망가짐.pdf", new byte[]{2})).thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
+
+        List<DocumentResponse> documents = service.getDocuments(7L);
+
+        assertThat(documents).extracting(DocumentResponse::extractStatus)
+                .containsExactly(ExtractStatus.DONE, ExtractStatus.FAILED, ExtractStatus.PENDING); // 저장소에서 못 읽으면 다음에 다시
+        assertThat(documents.getFirst().pageCount()).isEqualTo(18);
+    }
+
+    @Test
+    void 이미_센_파일은_목록을_볼_때_다시_읽지_않음() {
+        Document done = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        done.markExtracted(18);
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(done));
+
+        service.getDocuments(7L);
+
+        verify(documentStorage, never()).read(any());
     }
 
     @Test

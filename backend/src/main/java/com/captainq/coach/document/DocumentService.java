@@ -7,14 +7,17 @@ import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -29,12 +32,20 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final ProposalRepository proposalRepository;
     private final DocumentStorage documentStorage;
+    private final DocumentPageCounter documentPageCounter;
 
     // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트
+    // 쪽 수를 세기 전에 올린 파일(PENDING)은 여기서 한 번 세서 저장 → 예전에 올린 파일이 계속 "준비 중"으로 남지 않게
+    @Transactional
     public List<DocumentResponse> getDocuments(Long proposalId) {
         getProposalEntity(proposalId); // 없는 제안이면 404
-        return documentRepository.findAllByProposalId(proposalId)
-                .stream()
+        List<Document> documents = documentRepository.findAllByProposalId(proposalId);
+        for (Document document : documents) {
+            if (document.getExtractStatus() == ExtractStatus.PENDING) {
+                countSavedFile(document);
+            }
+        }
+        return documents.stream()
                 .map(DocumentResponse::from)
                 .toList();
     }
@@ -46,6 +57,8 @@ public class DocumentService {
         validateFile(type, file);
 
         String originalName = file.getOriginalFilename();
+        // 저장하기 전에 열어 봄: 못 여는 파일이면 여기서 DOCUMENT_BROKEN으로 멈춰서, 이전에 올린 파일이 그대로 남음
+        Integer pageCount = documentPageCounter.count(originalName, readBytes(file));
         Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
 
         Document document;
@@ -62,6 +75,7 @@ public class DocumentService {
             String storageKey = documentStorage.save(proposalId, type, 1, file);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
+        document.markExtracted(pageCount);
         proposal.touch(); // 내 제안 목록이 최근 작업순이라, 문서를 올린 제안이 위로 올라오게
         return DocumentResponse.from(document);
     }
@@ -106,6 +120,29 @@ public class DocumentService {
         }
         if (!allowed) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
+        }
+    }
+
+    // 예전에 올린 파일을 저장소에서 읽어 쪽 수를 셈. 못 열면 FAILED("올리기 실패" 칩)
+    // 저장소에서 못 읽은 것(DOCUMENT_READ_FAILED)은 파일 문제가 아닐 수 있어서 PENDING 그대로 두고 다음에 다시 셈
+    private void countSavedFile(Document document) {
+        try {
+            byte[] content = documentStorage.read(document.getStorageKey());
+            document.markExtracted(documentPageCounter.count(document.getFileName(), content));
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
+                document.markExtractFailed();
+            } else {
+                log.warn("예전에 올린 문서의 쪽 수를 세지 못함: documentId={} error={}", document.getId(), e.getErrorCode());
+            }
+        }
+    }
+
+    private byte[] readBytes(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
         }
     }
 
