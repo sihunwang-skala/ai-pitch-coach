@@ -9,6 +9,8 @@ on:
   pull_request:
     branches: [develop]
     paths:
+      - "ai/analysis-engine/Dockerfile"
+      - "ai/analysis-engine/requirements-ocr.txt"
       - "ai/analysis-engine/Dockerfile.whisper-gpu"
       - "ai/analysis-engine/whisper_server.py"
       - "ai/analysis-engine/analysis/audio.py"
@@ -47,14 +49,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
-        if: github.event_name != 'pull_request'
+      - name: Build analysis engine
         uses: docker/build-push-action@v7
         with:
           context: ./ai/analysis-engine
           file: ./ai/analysis-engine/Dockerfile
           platforms: linux/amd64
-          push: true
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ghcr.io/skala4finalg3-1/analysis-engine:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
