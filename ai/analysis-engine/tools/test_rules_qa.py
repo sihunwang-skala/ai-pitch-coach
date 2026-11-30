@@ -245,9 +245,11 @@ def t3_materials():
               (not r["speech_ref"]["said"] and r["speech_ref"]["text"] == "말하지 않음" and r["said_at"] is None) for r in rows))
     check("근거 없는 메시지(M3 블록체인)는 버림", any("블록체인" in r["question"] for r in rows), False)
     check("버린 수 info.dropped_no_evidence ≥ 1", info["dropped_no_evidence"] >= 1)
-    m1 = next(r for r in rows if r["type"] == Q.T_MISSED and r["detail"]["message_id"] == "M1")
-    check("M1 일부만 말함 → speech_ref partial·10초, 근거 슬라이드 2", (m1["speech_ref"].get("partial"), m1["said_at"],
-                                                         m1["evidence_refs"][0].get("slide")), (True, 10.0, 2))
+    # M1 "하루 370통 감소"를 300통으로 말함 → 빠뜨린 메시지 행은 같은 숫자(370통)의 숫자 차이 행에 합쳐진다(구현기록 171)
+    check("M1 빠뜨린 메시지는 따로 안 나옴", any(r["type"] == Q.T_MISSED and r["detail"].get("message_id") == "M1" for r in rows), False)
+    m1 = next(r for r in rows if r["type"] == Q.T_NUM and "370" in r["detail"].get("doc_frag", ""))
+    check("M1은 숫자 차이 행(10초)에 합쳐짐 + 슬라이드 2 근거", (Q.T_MISSED in (m1.get("also_types") or []), m1["said_at"],
+                                                     any(e.get("slide") == 2 for e in m1["evidence_refs"])), (True, 10.0, True))
     m2 = next(r for r in rows if r["type"] == Q.T_MISSED and r["detail"]["message_id"] == "M2")
     check("M2 말하지 않음 + 낱말 겹침 근거(슬라이드 3)", (m2["speech_ref"]["said"], m2["evidence_refs"][0]["how"].startswith("낱말 겹침"),
                                                  m2["evidence_refs"][0].get("slide")), (False, True, 3))
@@ -335,7 +337,7 @@ def t4_carry_cards_views(pr, rep, out):
     pr2, rep2 = report_of(True, speech=speech2, checks=checks2)
     out2 = Q.build(pr2, rep2, prev_report=prev)
     rows2, info2 = out2["qa_materials"], out2["qa_materials_info"]
-    res_keys = {x["key"] for x in info2["resolved"]}
+    res_keys = {k for x in info2["resolved"] for k in [x["key"]] + x.get("merged_keys", [])}  # 합쳐진 재료도 해소로 셈(구현기록 171)
     check("I6 2차: 370 고쳐 말함 → '숫자 차이 370' 해소", any(k.startswith("num|") and "370" in k for k in res_keys))
     check("I6 2차: M1 전달 → 빠뜨린 메시지 M1 해소", any(k.startswith("msg|M1") for k in res_keys))
     carried = [r for r in rows2 if r["carried_from"]]

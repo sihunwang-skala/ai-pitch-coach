@@ -285,6 +285,10 @@ def boundary_of(cond, value):
 
 
 NUM_WINDOW = 20  # 제안서 숫자 앞뒤 몇 글자로 "같은 항목"을 보나 [설계값]
+# 셈 단위 "개"·"곳"은 RFP·제안서가 섞어 쓴다(RFP "1개 부서에서 시범 운영" ↔ 제안서 "민원여권과 1곳 시범 운영", 11/30 데모 점검에서
+# 30초 카드가 "제안서에 없음"으로 나옴) → RFP 조건과 제안서 값을 짝지을 때만 같은 단위로 본다. 숫자 대조 전체(crosscheck.UNITS)는
+# 그대로 둔다 — 거기서 합치면 "부서 5곳"과 "기능 5개"처럼 다른 셈까지 짝 후보가 돼 영향이 크다 (구현기록 171)
+COUNT_ALIKE = {"개", "곳"}
 # 현황 숫자: 제안 값이 아니라 지금 상태를 적은 숫자("평균 대기 시간은 7분을 넘고", "현재 3일 걸리는")는 RFP 조건과 짝짓지 않는다.
 # 11/30 한빛시 전체 실행에서 RFP "대기 3분 이내" ↔ 제안서 현황 "7분을 넘고"가 짝지어져 "다르게 제안한 근거?" 오탐 질문이 났다.
 # 숫자 바로 뒤 "을/를/이/가 넘" 또는 숫자 앞 25글자(같은 쉼표 마디) 안 현재·지금·기존·현행·현황 → 현황으로 본다 (구현기록 162, 규칙은 설계값)
@@ -303,7 +307,7 @@ def match_proposal(cond, proposal_text):
     for d in C.doc_sentences(proposal_text, "제안서"):
         text = d["text"]
         for v, u, frag, a, b in C._scan(text):
-            if u != cond["unit"]:
+            if u != cond["unit"] and not (u in COUNT_ALIKE and cond["unit"] in COUNT_ALIKE):
                 continue
             if STATE_AFTER.match(text[b:]) or STATE_BEFORE.search(text[max(0, a - 25):a].split(",")[-1]):
                 continue  # 현황 숫자는 제안 값이 아님 (위 STATE_* 설명)
@@ -548,7 +552,7 @@ def _from_messages(messages, project, texts, reqs, msgs_in):
         head = f"배점 {pts:g}점 항목과 관련된 " if pts else ""
         q = f"{head}'{c['text'][:60]}' 내용은 발표에서 듣지 못했습니다. 설명해 주시겠습니까?"
         rows.append(_row(T_MISSED, f"msg|{c['id']}|{llm.norm(c['text'])[:30]}", q, [ev], sp, link, "needs_evidence", "neutral",
-                         detail={"message_id": c["id"], "rejected": c.get("rejected", "")}))
+                         detail={"message_id": c["id"], "rejected": c.get("rejected", ""), "text": c["text"]}))
     return rows
 
 
@@ -698,6 +702,33 @@ def _merge_same_spot(rows):
     return [r for r in rows if id(r) not in drop]
 
 
+def _merge_missed_number(rows):
+    """빠뜨린 메시지(메시지 판정) 행의 숫자가 숫자 차이 행의 문서 값과 같으면, 빠뜨린 메시지 행을 숫자 차이 행에 합친다.
+
+    왜: 11/30 데모 점검에서 "하루 370통"을 "삼백 통"으로 말하자 질문이 둘 나갔다 — 숫자 차이 "제안서에는 '370통'인데 '삼백 통'"과
+      빠뜨린 메시지 "'하루 370통의 전화 상담이 줄어든다' 내용은 듣지 못했습니다". 원인이 같은 한 곳(틀린 숫자)이라 숫자 차이 질문
+      하나로 묻고, 빠뜨린 메시지는 also_types·merged에 남긴다(_merge_same_spot과 같은 모양) (구현기록 171).
+    같은 숫자 = 메시지 글의 숫자(값·단위)가 숫자 차이 행의 문서 조각(detail.doc_frag) 숫자와 같음. 숫자 없는 메시지는 그대로 둔다."""
+    nums = [r for r in rows if r["type"] == T_NUM]
+    drop = set()
+    for r in rows:
+        if r["type"] != T_MISSED or "message_id" not in r.get("detail", {}):
+            continue
+        mv = {(round(v, 6), u) for v, u, _ in C.numbers_in(r["detail"].get("text", ""))}
+        if not mv:
+            continue
+        main = next((n for n in nums if {(round(v, 6), u) for v, u, _ in C.numbers_in(n["detail"].get("doc_frag", ""))} & mv), None)
+        if main is None:
+            continue
+        drop.add(id(r))
+        main.setdefault("also_types", []).append(r["type"])
+        main.setdefault("merged_keys", []).append(r["key"])
+        have = {llm.norm(e["quote"]) for e in main["evidence_refs"]}
+        main["evidence_refs"] += [e for e in r["evidence_refs"] if llm.norm(e["quote"]) not in have]
+        main.setdefault("merged", []).append({"type": r["type"], "question": r["question"]})
+    return [r for r in rows if id(r) not in drop]
+
+
 # ── I7 30초 카드 ─────────────────────────────────────────────
 def number_cards(project, sents, reqs, texts):
     """RFP 숫자 조건마다 카드 1장(I7): 수치 · RFP 원문 · 제안서 대응 문장 · 리허설 발화 · "30초 답" 칸(빈칸, 사람이 씀).
@@ -760,8 +791,9 @@ def carry_over(rows, prev_report):
             if hit.get("carried_from") is None:
                 hit.update(carried_from=origin, status="이월", prev_id=pr.get("id"))
         else:
+            # merged_keys: 이 행에 합쳐져 있던 재료(빠뜨린 메시지 등)도 함께 해소된 것 — 해소 목록에서 찾을 수 있게 남긴다(구현기록 171)
             resolved.append({"key": pr["key"], "type": pr.get("type"), "question": pr.get("question"),
-                             "carried_from": origin, "prev_id": pr.get("id")})
+                             "carried_from": origin, "prev_id": pr.get("id"), "merged_keys": pr.get("merged_keys", [])})
     return rows, resolved, len(prev_rows)
 
 
@@ -881,7 +913,7 @@ def build(project, report, prev_report=None, msgs_in=None):
             continue
         seen.add(r["key"])
         uniq.append(r)
-    uniq = _merge_same_spot(uniq)
+    uniq = _merge_missed_number(_merge_same_spot(uniq))
     kept = [r for r in uniq if r["evidence_refs"]]
     dropped = len(uniq) - len(kept)
     people = qa.panel(project.get("bid_type", "모름"), project.get("domain"))[0]
