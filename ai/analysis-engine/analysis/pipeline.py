@@ -382,13 +382,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None
+    dropped_segments = A.DropLog()
     A.stt_used_reset()
     if words is None and live and live.get("covered"):
         log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
-        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
+        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log, dropped_segments=dropped_segments)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
-        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
+        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None,
+                             dropped_segments=dropped_segments)
     timer.stop("stt")
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
@@ -536,7 +538,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "expert_notes": [e["text"] for e in experts], "warnings": warnings,
         "series": {**aser, **mser}, "events": {**aev, **mev, "gesture_types": gesture_events},
         "script": script, "face": face_summary(frames),
-        "transcript": sents, "words": words,
+        # 이번 분석에서 Whisper 필터가 실제로 보고한 제외 구간. SRT 입력에서는 새 기록이 없다.
+        "transcript": sents, "words": words, "dropped_segments": dropped_segments.result(),
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),

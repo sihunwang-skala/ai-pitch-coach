@@ -70,8 +70,39 @@ class TranscribedWord(BaseModel):
     prob: float
 
 
+class DroppedSegment(BaseModel):
+    t0: float
+    t1: float
+    text: str
+    reason: str
+    prob: float  # Whisper의 no_speech_prob. 값이 클수록 말소리가 아닐 확률이 높다.
+
+
 class Transcription(BaseModel):
     words: list[TranscribedWord]
+    # 구형 GPU 응답에는 필드가 없다. 기존 단어는 그대로 재사용한다.
+    dropped_segments: list[DroppedSegment] | None = None
+
+
+class DropLog:
+    """이번 분석의 전사 호출들이 실제로 제공한 제외 기록만 모은다."""
+    def __init__(self):
+        self.entries = []
+        self.observed = False
+        self.missing = False
+
+    def record(self, segments):
+        if segments is None:
+            self.missing = True
+        else:
+            self.observed = True
+            self.entries.extend(segments)
+
+    def result(self):
+        # 일부 조각만 기록 가능하면 관측한 사건은 보존하되 빈 결과로 0건을 단정하지 않는다.
+        if self.entries or (self.observed and not self.missing):
+            return self.entries
+        return None
 
 
 def load_audio(media: Path) -> np.ndarray:
@@ -156,7 +187,7 @@ def stt_prompt(project, limit=PROMPT_TERMS_CHARS):
     return (f"주요 용어: {', '.join(picked)}. " if picked else "") + FILLER_PROMPT
 
 
-def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None):
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None):
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
@@ -190,14 +221,18 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
             words = Transcription.model_validate_json(response.content)
             LOG.info("Whisper transcription used GPU")
             _mark_used(GPU_SERVER_DEVICE)
+            if dropped_segments is not None:
+                dropped_segments.record(None if words.dropped_segments is None else [
+                    dict(segment.model_dump(), text=segment.text.strip(), prob=round(segment.prob, 2))
+                    for segment in words.dropped_segments])
             return [word.model_dump() for word in words.words]
         except (httpx.HTTPError, ValidationError) as exc:
             LOG.info("Whisper GPU request failed (%s); using local transcription", type(exc).__name__)
     _mark_used("/".join(stt_device()))
-    return transcribe_local(audio, model_name, offset, prompt, hotwords)
+    return transcribe_local(audio, model_name, offset, prompt, hotwords, dropped_segments=dropped_segments)
 
 
-def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None):
+def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None):
     # Silero VAD로 말소리 없는 구간을 빼고 전사한다 (침묵에서 문장을 지어내는 것 방지).
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
@@ -207,14 +242,21 @@ def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwo
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)
     words = []
+    excluded = []
     for s in segs:
-        if is_hallucination(s.text, s.no_speech_prob, s.avg_logprob):
+        reason = hallucination_reason(s.text, s.no_speech_prob, s.avg_logprob)
+        if reason is not None:
+            if dropped_segments is not None:
+                excluded.append({"t0": round(offset + s.start, 2), "t1": round(offset + s.end, 2),
+                                         "text": s.text.strip(), "reason": reason, "prob": round(s.no_speech_prob, 2)})
             continue
         for w in s.words or []:
             text = w.word.strip()
             if text:
                 words.append({"start": round(offset + w.start, 2), "end": round(offset + w.end, 2),
                               "word": text, "prob": round(w.probability, 3)})
+    if dropped_segments is not None:
+        dropped_segments.record(excluded)
     return words
 
 
@@ -287,7 +329,7 @@ def word_gaps(audio: np.ndarray, words, min_gap=1.0, min_voiced=0.5):
     return gaps
 
 
-def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print):
+def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print, *, dropped_segments=None):
     """녹화 중 실시간 받아 적기 결과(words)를 그대로 쓰고, 단어가 빠진 말소리 구간만 다시 받아 적는다 (2단계 A, 결정기록 23).
 
     입력: audio 16kHz 전체 소리, words 녹화 중 쌓인 단어
@@ -305,7 +347,14 @@ def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print):
     out = list(words)
     for a, b in groups:
         lo, hi = max(0.0, a - 1.5), min(len(audio) / SR, b + 1.5)
-        got = transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo, prompt=None if b - a >= 5 else False)
+        chunk_drops = DropLog()
+        got = transcribe(audio[int(lo * SR):int(hi * SR)], model_name, lo, prompt=None if b - a >= 5 else False,
+                         dropped_segments=chunk_drops)
+        if dropped_segments is not None:
+            # 문맥을 위해 재전사한 양끝의 중복 기록은 제외한다. 원문에 대응하는 실제 시각은 보존한다.
+            records = chunk_drops.result()
+            dropped_segments.record(None if records is None else [
+                s for s in records if a <= (s["t0"] + s["t1"]) / 2 <= b])
         new = []
         for w in got:
             if not a <= _mid(w) <= b:
@@ -322,7 +371,7 @@ def fill_live_gaps(audio: np.ndarray, words, model_name=STT_MODEL, log=print):
     return out, [[round(a, 2), round(b, 2)] for a, b in groups]
 
 
-def is_hallucination(text, no_speech_prob, avg_logprob):
+def hallucination_reason(text, no_speech_prob, avg_logprob):
     """Whisper가 지어낸 문장으로 보고 버릴지.
 
     - 자막 흔적이 분명한 문구("시청해 주셔서", "구독과 좋아요", "MBC 뉴스" 등)는 늘 버린다
@@ -332,10 +381,16 @@ def is_hallucination(text, no_speech_prob, avg_logprob):
     기준값 0.3·-0.8은 근거 기록 없음(설계값, 구현기록 45). 실제 발표에서 확인 필요
     """
     if HALLUCINATION.search(text):
-        return True
+        return "자막·방송 관용 문구"
     if HALLUCINATION_WEAK.search(text) and (no_speech_prob > 0.3 or avg_logprob < -0.8):
-        return True
-    return no_speech_prob > 0.6 and avg_logprob < -1.0
+        return "자막·방송 관련 표현과 낮은 인식 확신도"
+    if no_speech_prob > 0.6 and avg_logprob < -1.0:
+        return "비음성 확률이 높고 평균 로그 확률이 낮음"
+    return None
+
+
+def is_hallucination(text, no_speech_prob, avg_logprob):
+    return hallucination_reason(text, no_speech_prob, avg_logprob) is not None
 
 
 def _number_syllables(digits):
