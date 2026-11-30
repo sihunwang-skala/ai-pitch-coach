@@ -91,3 +91,14 @@
     flex-wrap: wrap;
   }
 }
+
+/* 인쇄할 때 — 연습하러 가는 버튼은 종이에서 누를 수 없어서 뺌 (다음에 연습할 장·고칠 점은 남김) */
+@media print {
+  .actions {
+    display: none;
+  }
+
+  .banner {
+    break-inside: avoid;
+  }
+}
