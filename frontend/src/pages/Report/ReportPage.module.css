@@ -5,6 +5,23 @@
   gap: var(--space-7);
 }
 
+/* 제목 줄: 왼쪽 제목·회차, 오른쪽 "PDF로 저장" */
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.printButton {
+  flex-shrink: 0;
+}
+
+/* 종이에만 나오는 글 (화면에서는 탭 줄의 회차 고르기가 같은 정보를 보여 줌) */
+.printOnly {
+  display: none;
+}
+
 .title {
   font-size: var(--font-lg);
   font-weight: var(--font-weight-bold);
@@ -245,5 +262,41 @@
 
   .cardHint {
     display: none;
+  }
+}
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 종이에서 못 쓰는 것(영상·재생 막대·버튼 안내)은 빼고, 카드는 그림자 대신 테두리
+   A4 너비(약 720px)라 위 max-width 규칙이 같이 걸려서 영상·문제 구간이 세로로 쌓임 */
+@media print {
+  .printButton,
+  .cardHint,
+  .playerCol {
+    display: none; /* 영상·재생 막대·"영상이 없어요" 안내 모두 이 칸 안 */
+  }
+
+  .printOnly {
+    display: inline;
+  }
+
+  .page {
+    gap: var(--space-5);
+  }
+
+  .card {
+    box-shadow: none;
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  .cardHead {
+    break-after: avoid; /* 카드 제목만 앞 장 끝에 남지 않게 */
+  }
+
+  .problem {
+    break-inside: avoid; /* 구간 한 줄이 두 장에 걸쳐 잘리지 않게 */
+  }
+
+  /* 화면에서 지금 재생 중인 구간 강조는 종이에서 뜻이 없음 */
+  .problem[aria-current='true'] {
+    background: none;
   }
 }

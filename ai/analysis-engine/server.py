@@ -2,6 +2,8 @@
 
 실행: .venv/bin/uvicorn server:app --port 8000   →  http://localhost:8000
 """
+import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import json
@@ -28,7 +30,7 @@ from analysis import audio as A
 from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
-from analysis import llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
+from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -42,6 +44,7 @@ for d in (DATA, PROJECTS, QA):
     d.mkdir(parents=True, exist_ok=True)
 # 영상 보관 기간(일). 지나면 영상만 지우고 수치·전사문은 남긴다 (과제 설명서 진행 가이드: 촬영 동의·보관·삭제)
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
+RETENTION_CHECK_SECONDS = 3600
 # 영상 주소로 받기 (백엔드가 발급한 S3 presigned GET, 구현기록 60). 아무 주소나 받으면 엔진이 내부망을 대신 열어 주게 되므로
 # 팀 버킷의 정해진 경로만 받는다: <버킷>.s3[.<리전>].amazonaws.com/<접두어>… 또는 s3[.<리전>].amazonaws.com/<버킷>/<접두어>…
 MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "skala-gj-finalproj-g3-1")
@@ -59,8 +62,30 @@ MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".m4a", ".mp3", ".wav"}
 
 import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
 
-# version: Swagger 맨 위에 보이는 형식 번호. 손으로 적으면 1.1에 멈춰 있어서(11/23 확인) SCHEMA_VERSION을 그대로 씀
-app = FastAPI(title="발표 코칭 분석 엔진 API", version=f"report 형식 {SCHEMA_VERSION}", openapi_tags=D.TAGS,
+
+@asynccontextmanager
+async def lifespan(app):
+    # 첫 정리를 끝낸 뒤 복구 작업이 분석 잠금을 잡도록 한다.
+    purge_old_media()
+    _resume_unfinished()
+    stop = asyncio.Event()
+
+    async def maintain_retention():
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=RETENTION_CHECK_SECONDS)
+            except asyncio.TimeoutError:
+                await asyncio.to_thread(purge_old_media)
+
+    task = asyncio.create_task(maintain_retention())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+app = FastAPI(lifespan=lifespan, title="발표 코칭 분석 엔진 API", version=f"report 형식 {SCHEMA_VERSION}", openapi_tags=D.TAGS,
               description="영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: "
                           "POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. "
                           "칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C")
@@ -326,15 +351,47 @@ def _start(sid, media, timeline, title, created, url=None):
 
 
 def _resume_unfinished():
-    """서버가 분석 도중 꺼졌던 세션을 다시 분석한다 (영상이 0바이트면 건너뜀)."""
+    """완료되지 않은 직접 업로드를 다시 접수한다. 회차 하나의 손상은 그 회차 안에서 처리한다."""
     for d in sorted(DATA.iterdir()):
-        media = next(d.glob("media.*"), None)
-        if (d / "report.json").exists() or (d / "error.json").exists() or not media or media.stat().st_size == 0:
-            continue
-        meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
-        sid = d.name
-        created = kst(meta.get("created") or datetime.strptime(sid[:15], "%Y%m%d-%H%M%S").isoformat())
-        _start(sid, media, json.loads((d / "timeline.json").read_text()), meta.get("title", "제목 없음"), created)
+        title, created, timeline = "제목 없음", clock.now(), {}
+        try:
+            if not d.is_dir() or (d / "report.json").exists() or (d / "error.json").exists():
+                continue
+            meta = _meta(d)
+            if not isinstance(meta, dict):
+                raise ValueError("meta.json 형식 오류")
+            if meta.get("source_url"):
+                continue  # S3 다운로드 주소 재발급은 백엔드 담당
+            title = meta.get("title") or title
+            created = _session_created(d, meta)
+            media = next(d.glob("media.*"), None)
+            if not media or not media.is_file() or media.stat().st_size == 0:
+                raise ValueError("복구할 영상 없음")
+            saved = json.loads((d / "timeline.json").read_text())
+            if not isinstance(saved, dict):
+                raise ValueError("timeline.json 형식 오류")
+            timeline = saved
+            _start(d.name, media, timeline, title, created)
+        except (ValueError, OverflowError, RecursionError, OSError) as exc:
+            logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
+            failure = _failed(d.name, title, created, timeline, exc)
+            try:
+                tmp = d / "error.json.tmp"
+                tmp.write_text(json.dumps(failure, ensure_ascii=False))
+                tmp.replace(d / "error.json")
+            except OSError:
+                logging.exception("리허설 복구 실패 기록 저장 불가: %s", d.name)
+
+
+def _session_created(d, meta):
+    value = meta.get("created")
+    if isinstance(value, str):
+        try:
+            datetime.fromisoformat(value)
+            return kst(value)
+        except ValueError:
+            pass
+    return kst(datetime.strptime(d.name[:15], "%Y%m%d-%H%M%S").isoformat())
 
 
 # ── 발표 건 ─────────────────────────────────────────────────
@@ -358,19 +415,37 @@ def _meta(d):
 def previous(sid, project_id, title, created):
     """같은 발표 건(없으면 같은 제목)의 바로 앞 회차 리포트와 그 회차의 채점."""
     best = None
+    best_time = None
+    cutoff = datetime.fromisoformat(kst(created))
     for d in DATA.iterdir():
         p = d / "report.json"
         if d.name == sid or not p.exists():
             continue
-        r = json.loads(p.read_text())
-        same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
-        # 시각은 kst()로 맞춰 비교한다: 예전 값은 시간대 표시가 없고 새 값은 +09:00이라 문자열로 바로 비교하면 틀린다
-        if same and kst(r["created"]) < kst(created) and (best is None or kst(r["created"]) > kst(best["created"])):
-            best = r
+        try:
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict) or r.get("id") != d.name:
+                raise ValueError("회차 리포트 ID 오류")
+            same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
+            if not same:
+                continue
+            report_time = datetime.fromisoformat(kst(r["created"]))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
+            continue
+        if report_time < cutoff and (best_time is None or report_time > best_time):
+            best, best_time = r, report_time
     if not best:
         return None
     rd = DATA / best["id"] / "ratings"
-    ratings = [json.loads(f.read_text()) for f in sorted(rd.glob("*.json"))] if rd.exists() else []
+    ratings = []
+    for f in sorted(rd.glob("*.json")):
+        try:
+            rating = json.loads(f.read_text())
+            if not isinstance(rating, dict):
+                raise ValueError("채점 형식 오류")
+            ratings.append(rating)
+        except (ValueError, OSError, RecursionError) as exc:
+            logging.warning("이전 회차 채점 건너뜀: %s/%s (%s)", best["id"], f.name, type(exc).__name__)
     return {"report": best, "ratings": ratings}
 
 
@@ -380,10 +455,22 @@ def purge_old_media():
         return
     now = datetime.now(KST)
     for d in DATA.iterdir():
-        created = kst(_meta(d).get("created"))
-        media = next(d.glob("media.*"), None) or ((d / RESEARCH_FILE) if (d / RESEARCH_FILE).exists() else None)
-        if media and created and (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS and (d / "report.json").exists():
-            _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
+        try:
+            if jobs.get(d.name, {}).get("status") == "running":
+                continue
+            if not ((d / "report.json").is_file() or (d / "error.json").is_file()):
+                continue
+            if not (next(d.glob("media.*"), None) or (d / RESEARCH_FILE).is_file()):
+                continue
+            try:
+                meta = _meta(d)
+            except (ValueError, RecursionError):
+                meta = {}  # 복구 실패 회차도 회차 번호의 접수 시각으로 보관 기간을 계산한다.
+            created = _session_created(d, meta if isinstance(meta, dict) else {})
+            if (now - datetime.fromisoformat(created)).days >= RETENTION_DAYS:
+                _delete_media(d, f"보관 기간 {RETENTION_DAYS}일이 지나 자동 삭제")
+        except (ValueError, OverflowError, RecursionError, OSError):
+            logging.exception("리허설 보관 기간 정리 실패: %s", d.name)
 
 
 RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 점·얼굴 계수, 구현기록 75)
@@ -392,18 +479,19 @@ RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 
 def _delete_media(d, why, research=True):
     """영상(과 연구 모드 원자료)을 지운다. research=False는 S3 영상 임시 파일만 지울 때(원자료는 보관 기간까지 남김)."""
     for m in d.glob("media.*"):
-        m.unlink()
+        m.unlink(missing_ok=True)
     if research:
         (d / RESEARCH_FILE).unlink(missing_ok=True)
     p = d / "report.json"
     if p.exists():
-        r = json.loads(p.read_text())
-        r["media_deleted"] = {"at": clock.now(), "why": why}
-        p.write_text(json.dumps(r, ensure_ascii=False))
-
-
-_resume_unfinished()
-purge_old_media()
+        with lock:  # 주기 정리와 대본 재채점이 서로의 리포트 변경을 덮어쓰지 않도록 한다.
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict):
+                raise ValueError("report.json 형식 오류")
+            r["media_deleted"] = {"at": clock.now(), "why": why}
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(r, ensure_ascii=False))
+            tmp.replace(p)
 
 
 # ── 같은 와이파이의 팀원 접속 (tools/serve_lan.py가 LAN_PASSWORD를 넣고 HTTPS로 띄울 때만 켜짐) ──
@@ -680,6 +768,45 @@ def _report(sid):
     return json.loads(p.read_text())
 
 
+@app.post("/api/reports/{sid}/ask", tags=["리포트"], summary="AI 코치에게 묻기(리포트 근거, 질문 하나에 답 하나, 저장 안 함)",
+          responses={400: {"description": "질문이 비었거나 너무 김"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 리포트"},
+                     409: {"description": "분석이 실패한 회차(리포트 없음)"}, 413: {"description": "입력이 모델 한도를 넘음"},
+                     503: {"description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"}})
+def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를 먼저 고치면 좋을까요?"}])):
+    """리포트 하나를 근거로 발표자 질문 하나에 답한다(analysis/coach_chat.py). 대화는 저장하지 않는다.
+
+    요청: {"question": "1~500자"}
+    응답: {"answerable": 리포트로 답할 수 있었나, "answer": 답, "refs": [{"quote": 발표자가 한 말(전사문에 그대로 있는 것만), "t": 초, "slide": 그때 장 번호(모르면 null), "slide_in_answer": 답이 장을 하나만 말했을 때 그 장과 같은가(false면 다른 장의 말, 장을 둘 이상 말하면 null)}],
+           "dropped_refs": 전사문에 없어 버린 인용 수, "unverified_numbers": 리포트·전사문·질문에 없는 숫자(화면이 '확인 필요' 표시에 씀),
+           "unverified_quotes": 답 글에 따옴표로 쓴 말 중 전사문·리포트에 없는 것,
+           "transcript_trimmed": 전사문을 줄여 넣었나, "model"}
+    분석 lock은 잡지 않는다: 분석이 도는 동안에도 답하게(LLM 동시 요청은 llm의 LLM_MAX_CONCURRENCY가 막음).
+    사용량 한도는 백엔드가 센다(팀 결정 11/30).
+    ENGINE_TOKEN이 없으면 꺼져 있다(403): 토큰이 없으면 Ingress를 지난 요청이 백엔드(회차 소유권·사용량 한도)를 거치지 않고
+    유료 LLM을 부를 수 있다(#125 리뷰). 토큰이 있으면 위 엔진 토큰 확인(401)을 지난 요청만 여기 온다"""
+    if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다
+        raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    q = (body.get("question") if isinstance(body, dict) else None) or ""
+    q = q.strip() if isinstance(q, str) else ""
+    if not q:
+        raise HTTPException(400, "질문을 적어 주세요")
+    if len(q) > coach_chat.MAX_QUESTION:
+        raise HTTPException(400, f"질문은 {coach_chat.MAX_QUESTION}자 이하로 적어 주세요")
+    p = DATA / sid / "report.json"
+    if not p.exists():
+        if (DATA / sid / "error.json").exists():
+            raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
+        raise HTTPException(404)
+    try:
+        return coach_chat.ask(json.loads(p.read_text()), q)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+
+
 @app.get("/api/reports/{sid}/srt")
 def report_srt(sid: str):
     r = _report(sid)
@@ -711,19 +838,19 @@ def get_script(sid: str):
 @app.post("/api/reports/{sid}/script", tags=["리포트"], summary="스크립트·발표 상황 바꿔 다시 채점(받아 적기 재사용)")
 def update_script(sid: str, body: dict = Body(...)):
     """대본·상황을 바꿔 태그 판정과 점수를 다시 계산한다 (전사·코칭 생략, 새 구성 체크만 LLM)."""
-    r = _report(sid)
-    d = DATA / sid
-    tl = json.loads((d / "timeline.json").read_text())
-    if "script" in body:
-        tl["script"] = str(body["script"])[:20000]
-    if "context" in body:
-        tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
-    if "exclude_restarts" in body:
-        tl["exclude_restarts"] = bool(body["exclude_restarts"])
-    (d / "timeline.json").write_text(json.dumps(tl))
-    with lock:  # 구성 체크에서 LLM을 쓸 수 있어 분석 작업과 겹치지 않게
+    with lock:
+        r = _report(sid)
+        d = DATA / sid
+        tl = json.loads((d / "timeline.json").read_text())
+        if "script" in body:
+            tl["script"] = str(body["script"])[:20000]
+        if "context" in body:
+            tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
+        if "exclude_restarts" in body:
+            tl["exclude_restarts"] = bool(body["exclude_restarts"])
+        (d / "timeline.json").write_text(json.dumps(tl))
         r = rescore(r, tl, project=load_project(r.get("project_id")))
-    (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
+        (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
     return {"ok": True}
 
 
@@ -932,14 +1059,15 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
-def auto_messages(pid: str, save: bool = True, runs: int = 1):
+def auto_messages(pid: str, save: bool = False, runs: int = 1):
     """슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.
 
     출력: {messages, dropped, model, warn, saved, quality}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127
       예: "발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …", "대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …"
       quality = 후보마다 품질 경고(msgquality, 점수 밖 "확인해 보세요", 구현기록 156)
-    ?save=false: 후보만 돌려주고 발표 건 메시지는 그대로 둔다(구현기록 159). 예전엔 누를 때마다 저장된 메시지(사용자가 고친 것 포함)를
-      후보로 덮어썼다(#107 리뷰 지적). 기본 true = 예전과 같음(머지된 백엔드 호환). saved 칸에 저장했는지
+    ?save: 기본 false = 후보만 돌려주고 발표 건 메시지는 그대로 둔다. 저장은 사용자가 고른 것만 PUT /api/projects/{pid}로
+      (백엔드 key-messages, 엔진 개발 화면은 '저장' 버튼). 예전엔 누를 때마다 저장된 메시지(사용자가 고친 것 포함)를 후보로 덮어썼고,
+      백엔드가 2분에 끊어도 엔진은 끝까지 돌아 저장했다(#107 리뷰). ?save=true면 예전처럼 저장. saved 칸에 저장했는지
     ?runs=N(1~5, 기본 1): N번 시드를 바꿔 뽑아 2번 이상 나온 메시지만(messages.extract_multi, 구현기록 158). 메시지마다 count·confidence.
       LLM 호출이 N배라 오래 걸린다 — 백엔드 2분 제한을 넘을 수 있어 화면에서 고를 때만
     503: 엔진이 리허설 분석(또는 다른 LLM·받아 적기 작업) 중이면 기다리지 않고 바로 돌려준다(구현기록 159). 예전엔 분석 lock을

@@ -254,7 +254,7 @@ def doc_sentences(text, source):
 ST_WRONG = "틀림"                          # 제안서(우리 문서)와 다름 — 발표자 실수
 ST_RFP = "질문 나올 수 있음"                 # RFP와 다름 — 일부러 다르게 제안했을 수도
 ST_CHECK = "확인해 보세요"                   # 숫자 상식 검사·소리 비교에 걸림: 받아 적기 오류일 수 있음 (T4 ②)
-ST_CORRECTED = "고쳐 말함 — 확인해 보세요"    # 같은 문장에서 같은 종류 숫자 둘을 바로 이어 말함 (T4 ③)
+ST_CORRECTED = "고쳐 말함 — 확인해 보세요"    # 같은 문장에서 바로 뒤 같은 종류 숫자로 고친 앞 값 (T4 ③). 고친 뒤 값은 문서와 그대로 대조 (구현기록 167)
 ST_UNSURE = "판정 불가 — 사람 확인"          # 받아 적기 확신값도 낮고 상식·소리 검사도 걸림: 엔진이 판정하지 않음 (T8)
 SURE_STATUSES = (ST_WRONG, ST_RFP)          # 확정 판정. 질문 재료(pipeline.coach_materials·qa)에는 이 둘만 넣는다 (구현기록 131)
 
@@ -317,8 +317,11 @@ def _odd_unit(text, x):
 
 
 def _correction(text, nums, i):
-    """같은 문장에서 바로 앞·뒤에 이어 말한 같은 종류 숫자가 있으면 이유 문장, 아니면 None (T4 ③, 구현기록 130).
-    같은 종류 = 단위가 같거나, 둘 다 기간이고 작은 단위 → 큰 단위 차례("2분이 2시간씩")."""
+    """nums[i]가 바로 뒤에 이어 말한 같은 종류 숫자로 고친(철회한) 값이면 이유 문장, 아니면 None (T4 ③, 구현기록 130·167).
+    같은 종류 = 단위가 같거나, 둘 다 기간이고 작은 단위 → 큰 단위 차례("2분이 2시간씩").
+    철회한 앞 값만 보류한다 (PR #126 리뷰 2, 구현기록 167): 예전엔 고친 뒤의 최종 값도 "고쳐 말함"으로 보류해서
+      제안서 370통에 "200통, 아니 300통"이라고 하면 최종 300통 ↔ 370통 차이가 질문 재료(coach_materials·qa)에서 빠졌다.
+      최종 값은 발표자가 고쳐서 확정한 말이라 문서와 그대로 대조한다(맞으면 맞음, 다르면 틀림)."""
     def pair(p, q):
         if not CORRECTION_GAP.match(text[p["b"]:q["a"]]):
             return False
@@ -329,8 +332,6 @@ def _correction(text, nums, i):
     x = nums[i]
     if i + 1 < len(nums) and pair(x, nums[i + 1]):
         return f"바로 이어 고쳐 말함: '{x['frag']}' → '{nums[i + 1]['frag']}'"
-    if i > 0 and pair(nums[i - 1], x):
-        return f"바로 앞 숫자를 고쳐 말한 값: '{nums[i - 1]['frag']}' → '{x['frag']}'"
     return None
 
 

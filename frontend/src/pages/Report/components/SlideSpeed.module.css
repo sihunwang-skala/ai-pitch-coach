@@ -122,3 +122,20 @@
 .legendBar.fast {
   background: var(--color-warning);
 }
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 화면에서는 장이 많으면 옆으로 밀어 보지만 종이에서는 밀 수 없어 잘림
+   → 칸 최소 너비를 풀어 A4 너비 안에 모든 장이 들어가게 함 (장이 아주 많으면 번호 글자가 좁아질 수 있음) */
+@media print {
+  .wrap {
+    overflow: visible;
+    break-inside: avoid;
+  }
+
+  .slides {
+    min-width: 0;
+  }
+
+  .slot {
+    min-width: min(var(--size-slide-min), 2%); /* 0이면 아주 짧은 장이 아예 사라짐 */
+  }
+}
