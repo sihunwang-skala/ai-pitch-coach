@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
+import type { VideoSource } from '@/types/api';
 import { toKnownStage } from '../analysisStage';
 import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
@@ -25,11 +26,18 @@ interface AnalysisDialogProps {
   proposalId: number;
   attemptId: number;
   videoSec: number | null; // 분석하는 영상의 길이(초). 진행 막대의 기준 시간에 씀
+  source: VideoSource; // 올린 영상인지 실시간 발표인지 — 실패 문구가 달라짐 (describeFail)
   // stillAnalyzing: 닫는 순간 아직 분석 중이었는지. true면 쓰는 쪽에서 계속 지켜보게 함 → 끝나면 헤더 알림에 뜸 (분석은 서버에서 계속됨)
   onClose: (stillAnalyzing: boolean) => void;
 }
 
-export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: AnalysisDialogProps) {
+export function AnalysisDialog({
+  proposalId,
+  attemptId,
+  videoSec,
+  source,
+  onClose,
+}: AnalysisDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
@@ -113,7 +121,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
           <h2 id="analysis-title" className={styles.title}>
             영상을 분석하지 못했어요
           </h2>
-          <p className={shared.text}>{describeFail(data.failReason)}</p>
+          <p className={shared.text}>{describeFail(data.failReason, source)}</p>
           <div className={shared.actions}>
             <button
               type="button"

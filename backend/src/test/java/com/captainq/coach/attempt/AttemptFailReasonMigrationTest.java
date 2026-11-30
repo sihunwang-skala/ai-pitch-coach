@@ -17,12 +17,14 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * V1 마이그레이션(attempt.fail_reason 허용 값에 VIDEO_TOO_LONG·VIDEO_UNREADABLE 추가)을 임시 PostgreSQL에서 확인 (#122 지원 님 리뷰).
+ * 마이그레이션을 임시 PostgreSQL에서 확인 (#122 리뷰).
+ * V1: attempt.fail_reason 허용 값에 VIDEO_TOO_LONG·VIDEO_UNREADABLE 추가 / V2: attempt.video_source 허용 값에 ENGINE
  * 백엔드를 실제로 켰다 껐다 함: 켤 때마다 Flyway → Hibernate ddl-auto: update 순서 그대로.
  * Docker가 없으면 건너뜀 (Docker Desktop을 켜고 돌리면 됨)
  */
@@ -47,8 +49,14 @@ class AttemptFailReasonMigrationTest {
             jdbc.execute("ALTER TABLE attempt DROP CONSTRAINT attempt_fail_reason_check");
             jdbc.execute("ALTER TABLE attempt ADD CONSTRAINT attempt_fail_reason_check CHECK (fail_reason IN ("
                     + "'UPLOAD_INCOMPLETE', 'VIDEO_URL_EXPIRED', 'ANALYSIS_FAILED'))");
+            // 11/13~11/17 사이에 만든 DB: video_source 제약에 ENGINE이 없음 (V2가 고침)
+            jdbc.execute("ALTER TABLE attempt DROP CONSTRAINT attempt_video_source_check");
+            jdbc.execute("ALTER TABLE attempt ADD CONSTRAINT attempt_video_source_check CHECK (video_source IN ("
+                    + "'UPLOAD', 'RECORDING'))");
             // 고치기 전: 새 값이 안 들어감 (이 PR이 고치는 문제)
             assertThatThrownBy(() -> saveAttempt(app, AttemptFailReason.VIDEO_TOO_LONG))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> saveImported(app, "engine-before"))
                     .isInstanceOf(DataIntegrityViolationException.class);
         }
 
@@ -61,6 +69,9 @@ class AttemptFailReasonMigrationTest {
             Long unreadableId = saveAttempt(app, AttemptFailReason.VIDEO_UNREADABLE);
             assertThat(failReasonOf(jdbc, tooLongId)).isEqualTo("VIDEO_TOO_LONG");
             assertThat(failReasonOf(jdbc, unreadableId)).isEqualTo("VIDEO_UNREADABLE");
+            Long importedId = saveImported(app, "engine-after"); // V2: 엔진 결과 가져오기 저장
+            assertThat(jdbc.queryForObject("SELECT video_source FROM attempt WHERE id = ?", String.class, importedId))
+                    .isEqualTo("ENGINE");
             assertRejectsUnknownValue(jdbc);
         }
 
@@ -68,8 +79,8 @@ class AttemptFailReasonMigrationTest {
         try (ConfigurableApplicationContext app = startBackend(url)) {
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
             assertThat(jdbc.queryForObject(
-                    "SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND success", Integer.class))
-                    .isEqualTo(1);
+                    "SELECT count(*) FROM flyway_schema_history WHERE version IN ('1', '2') AND success", Integer.class))
+                    .isEqualTo(2); // V1·V2 한 번씩
             assertThat(checkDefinition(jdbc)).contains("VIDEO_TOO_LONG", "VIDEO_UNREADABLE");
             assertThat(failReasonOf(jdbc, failedId)).isEqualTo("ANALYSIS_FAILED");
             assertRejectsUnknownValue(jdbc);
@@ -124,6 +135,14 @@ class AttemptFailReasonMigrationTest {
         if (reason != null) {
             attempt.markFailed(reason);
         }
+        return app.getBean(AttemptRepository.class).save(attempt).getId();
+    }
+
+    // 엔진 결과 가져오기로 만든 회차 (video_source = ENGINE). engineReportId는 겹치면 안 돼서 시험마다 다르게
+    private static Long saveImported(ConfigurableApplicationContext app, String engineReportId) {
+        Proposal proposal = app.getBean(ProposalRepository.class)
+                .save(Proposal.builder().title("마이그레이션 시험").build());
+        Attempt attempt = Attempt.imported(proposal, 1, engineReportId, "0.9", 4.0, 300.0, LocalDateTime.now(), "{}");
         return app.getBean(AttemptRepository.class).save(attempt).getId();
     }
 

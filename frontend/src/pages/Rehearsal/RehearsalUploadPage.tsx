@@ -244,7 +244,9 @@ function Upload({ proposalId }: { proposalId: number }) {
                     {describeAttempt(attempt)}
                     {/* 실패한 회차는 왜 실패했는지 한 줄 더 (다시 하려면 위 칸에 영상을 다시 올림) */}
                     {attempt.status === 'FAILED' && (
-                      <span className={styles.fail}>{describeFail(attempt.failReason)}</span>
+                      <span className={styles.fail}>
+                        {describeFail(attempt.failReason, attempt.videoSource)}
+                      </span>
                     )}
                   </span>
                   <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
@@ -281,6 +283,7 @@ function Upload({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           attemptId={analyzing.attemptId}
           videoSec={analyzing.videoSec}
+          source={analyzing.source}
           onClose={(stillAnalyzing) => {
             // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
             if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, analyzing.source);

@@ -246,7 +246,7 @@ public enum ErrorCode {
 
 - 표·칸은 지금처럼 `ddl-auto: update`가 엔티티를 보고 만들고 더합니다.
 - `update`가 **못 하는 것**만 Flyway 마이그레이션(`src/main/resources/db/migration/V{번호}__{설명}.sql`)으로 씁니다. 서버가 뜰 때 Hibernate보다 먼저, 파일마다 한 번만 돕니다.
-  - 대표 예: **enum에 값을 더할 때.** Hibernate가 `@Enumerated(STRING)` 칸에 만든 허용 값 CHECK 제약(`표_칸_check`)을 `update`는 고치지 않아서, 이미 있는 DB에 새 값이 안 들어갑니다 → 그 제약을 새 값까지 넣어 바꾸는 파일을 추가 (예: `V1__attempt_fail_reason_add_video_values.sql`)
+  - 대표 예: **enum에 값을 더할 때.** Hibernate가 `@Enumerated(STRING)` 칸에 만든 허용 값 CHECK 제약(`표_칸_check`)을 `update`는 고치지 않아서, 이미 있는 DB에 새 값이 안 들어갑니다 → 그 제약을 새 값까지 넣어 바꾸는 파일을 추가 (예: `V1__attempt_fail_reason_add_video_values.sql`, `V2__attempt_video_source_add_engine.sql`)
   - 표가 아직 없는 새 DB에서도 돌기 때문에 `to_regclass('표')`로 표가 있을 때만 바꿉니다. 새 DB는 Hibernate가 새 값까지 든 제약으로 만듭니다.
 - 이미 머지된 마이그레이션 파일은 고치지 않습니다(Flyway가 체크섬으로 막음). 바꿀 게 있으면 다음 번호로 새 파일.
 - 마이그레이션은 Testcontainers 시험(임시 PostgreSQL, Docker 필요)으로 옛 DB·새 DB·다시 켜기를 확인합니다 (`AttemptFailReasonMigrationTest`).
