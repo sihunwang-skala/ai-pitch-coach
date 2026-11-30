@@ -166,7 +166,8 @@ public class AttemptAnalysisService {
                 header.error() == null ? null : header.error().code()); // 엔진 원래 코드는 로그에만
 
         if (!header.isMediaUrlExpired()) {
-            return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.ANALYSIS_FAILED);
+            String code = header.error() == null ? null : header.error().code();
+            return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.fromEngineCode(code));
         }
         if (attempt.getAnalysisRequestCount() >= MAX_ANALYSIS_REQUESTS) { // 다시 요청한 것도 만료됨
             return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.VIDEO_URL_EXPIRED);

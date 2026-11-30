@@ -11,6 +11,9 @@ spring:
     multipart:
       max-file-size: 50MB      # 기본값 1MB로는 RFP·제안서 PDF가 안 올라감
       max-request-size: 50MB
+  flyway: # ddl-auto가 못 고치는 것만 마이그레이션으로 (enum CHECK 제약 바꾸기 등). Hibernate보다 먼저 돈다
+    baseline-on-migrate: true   # Flyway 없이 만든 기존 DB(로컬·RDS)도 그대로 받아들임
+    baseline-version: 0         # 기존 DB를 0으로 표시 → V1부터 실행 (기본값 1이면 V1을 건너뜀)
   jpa:
     hibernate:
       ddl-auto: update        # create/alter tables from entities

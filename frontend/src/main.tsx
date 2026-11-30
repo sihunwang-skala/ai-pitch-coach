@@ -8,6 +8,7 @@ import { queryClient } from '@/lib/queryClient';
 import { router } from '@/router';
 import '@/styles/tokens.css';
 import '@/styles/reset.css';
+import '@/styles/print.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

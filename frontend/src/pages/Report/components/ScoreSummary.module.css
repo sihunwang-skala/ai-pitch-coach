@@ -248,3 +248,15 @@
     flex-basis: auto;
   }
 }
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 그림자 대신 테두리, 점수 카드가 두 장에 걸쳐 잘리지 않게 */
+@media print {
+  .card {
+    box-shadow: none;
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  .summary {
+    break-inside: avoid;
+  }
+}

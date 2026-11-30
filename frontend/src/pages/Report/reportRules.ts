@@ -11,6 +11,7 @@ import type {
   ReportSlideSpan,
   ReportView,
 } from '@/types/api';
+import { formatMonthDay } from '@/utils/date';
 import { formatClock, formatDuration } from '@/utils/duration';
 
 // 영상 옆 "문제 구간" 목록에 넣을 구간 (누르면 그 시각부터 재생)
@@ -260,4 +261,25 @@ export function pickNextFocus(report: ReportView): NextFocus {
     return { title: `${overall}부터 다시 신경 써 봐요`, chips: [overall, ...chips] };
   if (chips.length > 0) return { title: '빠뜨린 메시지부터 챙겨 봐요', chips };
   return { title: '이번처럼만 하면 돼요', chips: [] };
+}
+
+// "PDF로 저장"할 때 파일 이름이 될 문서 제목 (usePrintTitle). 브라우저가 끝에 .pdf를 붙임
+// 예: header = { attemptNo: 3, proposalTitle: 'AI 상담 플랫폼 구축', rehearsedAt: '2026-11-28T14:20:00' }
+//   → '발표 리포트_AI 상담 플랫폼 구축_3회차_1128'
+// 규칙
+//   1. 조각 순서: '발표 리포트' · 제안 제목 · 'n회차' · 연습한 날(MMDD) 을 '_'로 이음. 연습한 날이 null이면 날짜 조각 빼기
+//   2. 제안 제목에 파일 이름으로 못 쓰는 글자(\ / : * ? " < > |)가 있으면 공백 하나로 바꾸고, 공백이 여러 개면 하나로, 앞뒤 공백 빼기
+//      (Chrome은 알아서 바꿔 주지만 브라우저마다 달라서 직접 정리)
+//   3. 정리하고 나니 제목이 빈 글자면 제목 조각도 빼기
+export function printTitle(header: ReportHeader): string {
+  const title = header.proposalTitle
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const day =
+    header.rehearsedAt === null ? '' : formatMonthDay(header.rehearsedAt).replace('.', '');
+  // 조각을 따로 두고 빈 조각만 뺀 뒤 이음 → 날짜·제목이 없을 때 '_'가 겹치거나 끝에 남지 않음
+  return ['발표 리포트', title, `${header.attemptNo}회차`, day]
+    .filter((part) => part !== '')
+    .join('_');
 }

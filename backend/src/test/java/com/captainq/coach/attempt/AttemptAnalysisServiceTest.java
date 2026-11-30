@@ -43,6 +43,9 @@ class AttemptAnalysisServiceTest {
     private static final String EXPIRED_REPORT = """
             {"schemaVersion": "1.2", "status": "FAILED", "id": "r1", "error": {"code": "MediaUrlExpired", "message": "만료"}}
             """;
+    private static final String TOO_LONG_REPORT = """
+            {"schemaVersion": "1.2", "status": "FAILED", "id": "r1", "error": {"code": "VideoTooLong", "message": "길이"}}
+            """;
     private static final String FAILED_REPORT = """
             {"schemaVersion": "1.2", "status": "FAILED", "id": "r1", "error": {"code": "ValueError", "message": "영상 없음"}}
             """;
@@ -130,6 +133,25 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 영상이_너무_길면_다시_요청하지_않고_VIDEO_TOO_LONG() { // 엔진 #118
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "영상이 20분을 넘음", null));
+        when(engineClient.fetchReport("r1")).thenReturn(TOO_LONG_REPORT);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.VIDEO_TOO_LONG);
+        verify(engineClient, never()).requestAnalysis(anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void 엔진_실패_코드를_화면_이유로() {
+        assertThat(AttemptFailReason.fromEngineCode("VideoTooLong")).isEqualTo(AttemptFailReason.VIDEO_TOO_LONG);
+        assertThat(AttemptFailReason.fromEngineCode("VideoLengthUnknown")).isEqualTo(AttemptFailReason.VIDEO_UNREADABLE);
+        assertThat(AttemptFailReason.fromEngineCode("ValueError")).isEqualTo(AttemptFailReason.ANALYSIS_FAILED);
+        assertThat(AttemptFailReason.fromEngineCode(null)).isEqualTo(AttemptFailReason.ANALYSIS_FAILED);
     }
 
     @Test

@@ -179,6 +179,12 @@ public class Attempt extends BaseTimeEntity {
         this.analysisClaimedAt = null;
     }
 
+    // 영상을 올리는 중인지 (제안 홈 "분석 중" 표시). 올리다 탭을 닫으면 지워 줄 곳이 없어 UPLOADING이 그대로 남음
+    // → 만든 지 maxDuration이 지난 UPLOADING은 그만둔 것으로 봄. 우리 앱 회차는 rehearsedAt = 만든 시각
+    public boolean isUploadInProgress(Duration maxDuration, LocalDateTime now) {
+        return status == AttemptStatus.UPLOADING && rehearsedAt != null && rehearsedAt.plus(maxDuration).isAfter(now);
+    }
+
     // 취소(삭제)할 수 있는 회차인지 — 영상을 올리다 그만뒀거나 실패한 회차만. 분석 중·완료는 지우지 않음
     public boolean isCancellable() {
         return status == AttemptStatus.UPLOADING || status == AttemptStatus.FAILED;

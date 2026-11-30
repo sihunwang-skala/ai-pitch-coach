@@ -87,6 +87,7 @@ cd ai/analysis-engine
 | `MEDIA_URL_HOSTS` | 없음 | 로컬 시험용. 여기 적은 호스트와 정확히 같으면 버킷 검사 생략 |
 | `MEDIA_URL_ALLOW_HTTP` | 꺼짐 | 로컬 시험용. `1`이면 `video_url`에 http도 허용(배포는 https만) |
 | `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `2048`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB)·임시 디스크 |
+| `MAX_VIDEO_MIN` | `20` | 영상 길이 상한(분). 넘으면 받아 적기 전에 실패(`error.code` = `VideoTooLong`), `0`이면 끔 |
 | `MORPH_TIMEOUT` | `60` | 말버릇 형태소 분석 제한 시간(초). 넘거나 실패하면 띄어쓰기 낱말로 대신 |
 | `LAN_PASSWORD`, `LAN_HOSTS` | 없음 | `tools/serve_lan.py`가 자동으로 넣음(직접 쓸 일 없음) |
 

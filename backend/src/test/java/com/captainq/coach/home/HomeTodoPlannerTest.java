@@ -66,4 +66,15 @@ class HomeTodoPlannerTest {
         assertThat(HomeTodoPlanner.formatDuration(20)).isEqualTo("20초");
         assertThat(HomeTodoPlanner.formatDuration(180)).isEqualTo("3분");
     }
+
+    @Test
+    void 긴_메시지는_20자에서_자르고_말줄임() { // #115 리뷰 3: 할 일 제목이 카드 한 줄을 넘지 않게
+        String longMessage = "착수 3개월 안에 동작하는 MVP를 고객사 담당자 앞에서 시연한다";
+
+        List<HomeTodo> todos = HomeTodoPlanner.plan(true, false, done(300.0, longMessage), 15);
+
+        assertThat(todos.getFirst().title()).isEqualTo("‘착수 3개월 안에 동작하는 MVP를…’ 꼭 말하기"); // 자른 끝 공백은 뺌
+        assertThat(HomeTodoPlanner.shorten("보안 인증 확보")).isEqualTo("보안 인증 확보"); // 짧으면 그대로
+        assertThat(HomeTodoPlanner.shorten("가".repeat(20))).isEqualTo("가".repeat(20)); // 딱 20자도 그대로
+    }
 }
