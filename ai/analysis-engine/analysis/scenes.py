@@ -16,7 +16,8 @@ def mean(values):
     return float(np.mean(values)) if len(values) else None
 
 
-def capture(frames, samples, speech_db):
+def capture(frames, samples, speech_db, contrast=None):
+    """카메라 관측률·포화율과 발화/비발화 구간의 음량 차이로 측정 가능 여부를 기록한다."""
     pose = mean([bool(f.get("pose") and f.get("ls") and f.get("rs")) for f in frames])
     faces = mean([bool(f.get("face")) for f in frames])
     tops = [min(f[k][1] for k in ("nose", "ls", "rs") if f.get(k))
@@ -25,24 +26,29 @@ def capture(frames, samples, speech_db):
     others = mean([f["people"] > 1 for f in frames if f.get("people") is not None])
     clipped = None if samples is None or not len(samples) else float(np.mean(np.abs(samples) >= 0.999))
     level = float(np.median(speech_db)) if len(speech_db) else None
-    # [설계값] 화면 관찰 70%, 위 경계 프레임 10%, 음성 -40 dBFS, 포화 표본 1%.
+    # [설계값] 화면 관찰 70%, 위 경계 프레임 10%, 발화 대비 배경 10 dB, 포화 표본 1%.
     checks = [("upper_body", pose, lambda x: x >= .7, "양쪽 어깨가 화면에 보이는지 확인해 보세요."),
               ("face", faces, lambda x: x >= .7, "얼굴이 화면에 보이는지 확인해 보세요."),
               ("head_edge", edge, lambda x: x <= .1, "화면 위쪽 여백을 확인해 보세요."),
               ("other_people", others, lambda x: x == 0, "화면에 다른 사람이 보이는지 확인해 보세요."),
-              ("mic_dbfs", level, lambda x: x >= -40, "마이크 음량을 확인해 보세요."),
+              ("mic_dbfs", level, None, ""),
+              ("speech_background_db", contrast, lambda x: x >= 10, "말소리와 배경 소음의 차이를 확인해 보세요."),
               ("clipping", clipped, lambda x: x < .01, "마이크 입력이 너무 큰지 확인해 보세요.")]
     items = []
     for kind, value, test, hint in checks:
+        if test is None:
+            items.append(dict(kind=kind, ok=None, value=value, message="발화 음량 참고값", informational=True))
+            continue
         ok = None if value is None else bool(test(value))
         message = "측정 자료 없음" if ok is None else ("측정 범위 안" if ok else hint)
         items.append(dict(kind=kind, ok=ok, value=value, message=message))
     badge = "확인 필요" if any(i["ok"] is False for i in items) else (
-        "일부 측정 불가" if any(i["ok"] is None for i in items) else "양호")
+        "일부 측정 불가" if any(i["ok"] is None and not i.get("informational") for i in items) else "양호")
     return dict(items=items, badge=badge)
 
 
 def clarity(report):
+    """의심으로 판정된 정확한 단어 위치만 제외해 평균 인식 확신도의 변화를 비교한다."""
     words = report.get("words") or []
     suspects = [(x, x["said"]) for x in (report.get("crosscheck") or {}).get("mismatches", []) if x.get("said")]
     for term in (report.get("terms") or {}).get("terms", []):
@@ -93,6 +99,7 @@ def candidate_config():
 
 
 def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
+    """관측 가능한 항목별 후보 점수를 남기고 두 항목이 모두 있어야 총점을 계산한다."""
     config = candidate_config()
     curves = {p["metric"]: p for item in rubric["items"].values() for p in item["parts"]}
     observed = {}
@@ -112,7 +119,9 @@ def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
         if pose_ok:
             tags = [r for r in (report.get("script") or {}).get("results", []) if r["status"] in script.DECIDED
                     and a <= (r.get("match") or {}).get("start", -1) < b]
-            observed["script_gesture_rate"] = mean([r["status"] in ("on_time", "held") for r in tags])
+            # [설계값] 1~2번의 태그로 한 회차의 톤앤매너 전체를 판단하지 않는다.
+            if len(tags) >= 3:
+                observed["script_gesture_rate"] = mean([r["status"] in ("on_time", "held") for r in tags])
     selected = {}
     for key, weights in config["weights"].items():
         parts = [dict(curves[name], weight=w) for name, w in weights.items()]
@@ -122,7 +131,7 @@ def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
     if not mic_ok:
         # 음량을 신뢰할 수 없으면 군말·멈춤은 보여 주되, 두 신호만으로 전달력을 단정하지 않는다.
         items["delivery"].update(score=None, rule_score=None, focus=None, status="마이크 품질 확인 필요")
-    total = scoring.total(items, alt)
+    total = scoring.total(items, alt) if all(i["score"] is not None for i in items.values()) else None
     return dict(version=config["version"], items=scoring.add_score_100(items), total=total,
                 total_100=scoring.total_100(total), total_items=scoring.total_items(items, alt),
                 total_basis=scoring.total_basis(items, alt), evaluated_at=report.get("created"),
@@ -145,7 +154,24 @@ def weight(check, weights):
     return value if isinstance(value, (float, int)) and value > 0 else 1
 
 
-def build(report, rubric, frames=(), wav=None, levels=None, previous=None, project=None):
+def speech_contrast(levels_db, words, start, end):
+    """독립적인 단어 시각으로 구간을 정해 마이크 게인의 영향을 줄인다. 배경은 말 양끝 0.1초를 더 제외한다."""
+    region = levels_db[round(start * 100):round(end * 100)]
+    speech = np.zeros(len(region), dtype=bool)
+    background = np.ones(len(region), dtype=bool)
+    for w in words:
+        lo = max(0, round(w["start"] * 100) - round(start * 100))
+        hi = max(0, round(w["end"] * 100) - round(start * 100))
+        speech[lo:hi] = True
+        background[max(0, lo-10):hi+10] = False
+    # [설계값] 각 0.3초 이상 있어야 중앙값을 비교한다.
+    if speech.sum() >= 30 and background.sum() >= 30:
+        return float(np.median(region[speech]) - np.median(region[background]))
+    return None
+
+
+def build(report, rubric, frames=(), wav=None, levels=None, previous=None, project=None, prosody=None):
+    """기본 채점 뒤에만 실행한다. 발화 구간에서 신뢰할 수 있는 관찰과 비교용 점수를 모은다."""
     words = report.get("words") or []
     win = audio.speech_window(words, report["duration"])
     a, b = win["start"] or 0, win["end"] or 0
@@ -156,14 +182,15 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         sl = slice(int(a * 100), int(b * 100))
         db = levels[0][sl][levels[1][sl]]
     samples = wav[int(a * audio.SR):int(b * audio.SR)] if wav is not None else None
-    check = capture(frames, samples, db)
+    contrast = speech_contrast(levels[0], words, a, b) if levels is not None else None
+    check = capture(frames, samples, db, contrast)
     flags = {i["kind"]: i["ok"] for i in check["items"]}
     pose_ok = flags["upper_body"] and flags["face"] and flags["head_edge"] is not False
     single_presenter = flags["other_people"] is not False
-    mic_ok = flags["mic_dbfs"] and flags["clipping"] is not False
+    mic_ok = flags["speech_background_db"] is True and flags["clipping"] is not False
     result = dict(eval_window=win, capture_check=check, clarity_comparison=clarity(report),
                   scores_v1_candidate=candidate(report, rubric, a, b, pose_ok and single_presenter, mic_ok, previous),
-                  prosody={"pitch_range_st": (report.get("events") or {}).get("pitch_range_st")},
+                  prosody=prosody or {"pitch_range_st": None},
                   baseline="이전 회차 있음" if previous else "기준선 수집")
     emph, cards = [], []
     checks = defaultdict(list)

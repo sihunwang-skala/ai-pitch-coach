@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import numpy as np
 
@@ -29,7 +30,14 @@ def main():
                dict(start=5, end=6.5, text="300건 입니다."), dict(start=10, end=10.5, text="끝")],
                events={}, series={"db": [-20]*5+[-30]*2+[-20]*5}, messages={"checks":[dict(t=5, id="m1", **{"pass": True})]},
                crosscheck={"mismatches":[dict(t=5, said="300건", status="확인해 보세요")]})
-    first = scenes.build(rep, rubric)
+    def levels_for(speech, noise):
+        db = np.full(3000, float(noise))
+        for word in words:
+            db[int(word["start"]*100):int(word["end"]*100)] = speech
+        return db, db == speech
+
+    levels = levels_for(-47, -65)
+    first = scenes.build(rep, rubric, levels=levels)
     assert first["baseline"] == "기준선 수집"
     assert first["eval_window"]["start"] == 1 and first["eval_window"]["end"] == 12
     assert first["scene_cards"][0]["id"] == "quiet_message"
@@ -37,7 +45,7 @@ def main():
     compare = first["clarity_comparison"]
     assert compare["excluded"] == 1 and abs(compare["after"] - .9) < 1e-9
     rep["series"]["db"] = [-20]*12
-    second = scenes.build(rep, rubric, previous=first)
+    second = scenes.build(rep, rubric, previous=first, levels=levels)
     assert second["resolved_cards"][0]["resolved"] is True
     frames = [dict(t=5.2, face=True, pose=True, ls=[.3,.5], rs=[.7,.5], nose=[.5,.2], people=2)]
     multiple = scenes.build(rep, rubric, frames=frames)
@@ -49,17 +57,33 @@ def main():
     quality_report = dict(rep, events={"fillers": [], "hesitations": [],
                           "trailing": [{"t": t, "drop": 3} for t in (2, 3, 5)]},
                           metrics_raw={"quiet_ratio": 0}, created="2026-11-30")
-    for level, amplitude, expected in [(-20, .1, 5.), (-50, .01, None), (-20, 1., None)]:
+    for level, noise, amplitude, expected in [(-47, -65, .01, 5.), (-20, -24, .1, None), (-20, -50, 1., None)]:
         quality_report["series"] = {"db": [level] * 12}
-        snap = scenes.build(quality_report, rubric, wav=np.full(12 * 16000, amplitude))["scores_v1_candidate"]
+        snap = scenes.build(quality_report, rubric, wav=np.full(12 * 16000, amplitude), levels=levels_for(level, noise))["scores_v1_candidate"]
         delivery = snap["items"]["delivery"]
-        assert delivery["score"] == expected and snap["total"] == expected
+        assert delivery["score"] == expected and snap["total"] is None and snap["total_100"] is None
         assert delivery["coverage"] == (1 if expected else .5)
         assert snap["evaluation_scope"] == "full_analysis" and snap["evaluated_at"] == quality_report["created"]
         if expected is None:
             assert delivery["focus"] is None and "delivery" not in snap["total_items"]
             measured = {p["metric"] for p in delivery["parts"] if p["value"] is not None}
             assert measured == {"filler_per_min", "hesitation_per_min"}
+    tag = {"status": "missing", "match": {"start": 5}}
+    for count, expected in [(1, None), (2, None), (3, 1.)]:
+        quality_report["script"] = {"results": [tag] * count}
+        snap = scenes.candidate(quality_report, rubric, 1, 12, True, True, None)
+        assert snap["items"]["tone_manner"]["score"] == expected
+        assert (snap["total"] is None) == (count < 3)
+
+    # 정상 분석 경로에서 깨진 프레임을 빼고, 선택 지표가 예외를 내도 기본 리포트를 반환해야 한다.
+    t = np.arange(3 * 16000) / 16000
+    wav = (.2 * np.sin(2 * np.pi * 180 * t)).astype("float32")
+    with patch.object(pipeline.A, "load_audio", return_value=wav), patch.object(scenes, "build", side_effect=ValueError):
+        report = pipeline.analyze(Path("synthetic.wav"), {"frames": [{}, {"t": 1, "people": "2"}]},
+                                  "분석 격리", words=words[:1], use_llm=False, log=lambda *_: None)
+    assert report["status"] == "DONE" and "items" in report and "scores_v1_candidate" not in report
+    assert any("프레임 2개" in w for w in report["warnings"])
+    assert any("비교 지표" in w for w in report["warnings"])
     empty = scenes.build({"words": [], "duration": 0}, rubric)
     assert empty["scores_v1_candidate"]["total"] is None and empty["scene_cards"] == []
 
