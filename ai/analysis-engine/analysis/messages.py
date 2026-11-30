@@ -601,7 +601,7 @@ def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5)
     방법:
       1. 회차 k(0부터)마다 extract(seed = llm.SEED + MULTI_SEED_STEP × k). 회차 안의 확인(_check·_check_numbers)은 그대로라
          모든 후보는 이미 근거 구절이 원문에 있고 낱말 70%·숫자 확인을 통과한 것. LLM_SEED=off면 모든 회차 시드 없음
-      2. 묶기: 앞 회차부터 메시지를 차례로 보며, 이미 있는 묶음의 어느 메시지와 _similar(2글자 묶음 Dice > 0.75)면 그 묶음에 넣고
+      2. 묶기: 앞 회차부터 메시지를 차례로 보며, 이미 있는 묶음의 어느 메시지와 _similar(Dice > 0.75, 또는 같은 숫자 + Dice ≥ 0.45)면 그 묶음에 넣고
          아니면 새 묶음. 같은 회차가 한 묶음에 두 번 넣어도 횟수는 회차 수로 센다(임베딩 모델은 없음 — 설계대로 _similar로 시작)
       3. 채택: 나온 회차 수 ≥ min_count 이고 대표 문장의 근거 구절이 발표 자료·대본에 있는 묶음(인용 확인을 한 번 더 — S5 조건)
          대표 = 낱말 비율(support)이 가장 높은 것, 같으면 먼저 나온 것
@@ -694,7 +694,29 @@ def _check(cands, slides, by, kept, dropped):
                      "source": "자동 추출", "support": round(sup, 2)})
 
 
+SAME_NUM_DICE = 0.45  # 숫자가 같을 때 같은 메시지로 볼 글자 겹침 하한 [설계값, 아래 사례로 정함]
+
+
 def _similar(a, b):
-    """두 메시지가 거의 같은가: 글자 두 개씩 겹침(Dice 계수)이 0.75 초과. 0.75는 근거 기록 없음(설계값)."""
+    """두 메시지가 같은 메시지인가.
+
+    ① 글자 두 개씩 겹침(Dice 계수)이 0.75 초과(근거 기록 없음, 설계값), 또는
+    ② 숫자가 있고 짧은 쪽의 숫자(값·단위)가 모두 긴 쪽에 있으며 Dice ≥ SAME_NUM_DICE(0.45)
+    왜 ②: 11/30 같은 시드 재실행 시험(가상 한빛시, gpt-6-luna)에서 "정답률 90% 이상인 항목만 전체 부서로 확대합니다" /
+      "정답률 90% 이상인 항목만 확대하고 미달 항목은 고쳐 다시 평가합니다"(Dice 0.54)가 다회 추출 결과에 둘 다 남았다.
+      같은 숫자를 가진 같은 약속은 표현이 길어지면 Dice가 0.5 안팎으로 떨어진다(370통 두 표현 0.52·0.60).
+      0.45 아래로는 숫자만 같고 다른 메시지("하루 370통이 줄어듭니다" / "상담사 2명이 하루 370통을 검토합니다" 0.39)라 나누는 선으로 둠.
+    ③ 두 메시지 모두 숫자가 있는데 한쪽 숫자가 다른 쪽에 다 들어 있지 않으면(90% vs 80%) ①이어도 다른 메시지 — 숫자가 다른 약속을
+      하나로 묶으면 다회 추출이 틀린 숫자를 대표로 고를 수 있어서
+    다회 추출 묶기와 한 회차 안의 "앞 메시지와 거의 같음" 거르기가 같이 쓴다 (구현기록 169)
+    """
     from .script import _dice, _norm
-    return _dice(_norm(a), _norm(b)) > 0.75
+    d = _dice(_norm(a), _norm(b))
+    na = {(round(v, 6), u) for v, u, _ in crosscheck.numbers_in(a)}
+    nb = {(round(v, 6), u) for v, u, _ in crosscheck.numbers_in(b)}
+    if na and nb:
+        small, big = (na, nb) if len(na) <= len(nb) else (nb, na)
+        if not small <= big:
+            return False
+        return d >= SAME_NUM_DICE
+    return d > 0.75
