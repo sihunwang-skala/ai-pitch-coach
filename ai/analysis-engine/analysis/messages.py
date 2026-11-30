@@ -348,6 +348,41 @@ def _pieces(body, max_tokens):
     return out
 
 
+# ── 제안서·RFP 함께 보기 (팀 요청 11/30: 자료 올리기 화면의 핵심 메시지를 발표 자료·RFP·제안서로) ─────────────
+# 역할(사용자 결정 11/30): 제안서 = 메시지 근거(슬라이드·대본처럼 인용 확인 대상), RFP = 참고만(평가위원이 무엇을 보는지).
+#   '꼭 전달할 메시지'는 우리가 말할 주장이라 근거는 우리 문서여야 한다. RFP 문장을 인용한 후보는 _check에서
+#   "근거 구절이 … 없음"으로 버려진다(RFP는 확인용 자료에 넣지 않으므로). RFP만 있으면 server가 400(우리 주장이 없음)
+PROPOSAL_BASE = 1000     # 제안서 조각 번호 = 1000 + i. 슬라이드 번호(1~)·장 없음(0)과 겹치지 않게. 결과에서는 slide None + section i
+PROPOSAL_PIECE = 600     # 제안서 한 조각의 어림 토큰[설계값]: 슬라이드 한 장(글자+대본)과 비슷한 크기라야 support(낱말 비율)가 같은 뜻
+RFP_REF_TOKENS = 1500    # RFP 참고 글 몫[설계값]: 배점표 항목이면 보통 수백 토큰, 못 읽으면 RFP 앞부분을 이만큼만
+SYSTEM_DOCS = """
+[제안서 N] 조각이 있으면 슬라이드처럼 메시지 근거로 쓴다. 그 조각에서 고른 메시지의 slide는 머리 줄의 번호 N을 그대로 쓴다.
+[참고: RFP] 글은 평가위원이 무엇을 중요하게 보는지 알려 주는 참고다. 거기서 quote를 가져오지 않는다. RFP 배점이 큰 항목에 답하는 우리 주장을 먼저 고른다."""
+
+
+def _proposal_parts(proposal):
+    """제안서 글을 [제안서 N] 조각들로. 출력: [(번호 = PROPOSAL_BASE + i, 머리 줄, 본문)], 확인용 [{n, text}]"""
+    pieces = _pieces(proposal or "", PROPOSAL_PIECE)
+    parts = [(PROPOSAL_BASE + i, f"[제안서 {PROPOSAL_BASE + i}]", b) for i, b in enumerate(pieces, 1)]
+    return parts, [{"n": k, "text": b} for k, _, b in parts]
+
+
+def _rfp_reference(rfp):
+    """RFP를 짧은 참고 글로: 배점표를 코드로 읽으면 항목·배점 줄, 못 읽으면 RFP 앞부분을 RFP_REF_TOKENS만큼. 없으면 ""."""
+    if not (rfp or "").strip():
+        return ""
+    from . import strategy  # 배점표 읽기(LLM 안 씀). 맨 위에서 부르면 strategy → messages 순환 우려가 있어 여기서
+    try:
+        items = [x for x in strategy.score_table(rfp).get("items") or [] if x.get("name")]
+    except Exception:  # 배점표 읽기가 실패해도 추출은 계속(참고일 뿐)
+        items = []
+    if items:
+        body = "평가 항목(배점): " + " / ".join(f"{x['name']}({x['points']}점)" if x.get("points") else x["name"] for x in items)
+    else:
+        body = (_pieces(rfp, RFP_REF_TOKENS) or [""])[0]
+    return f"[참고: RFP — 인용하지 않음]\n{body}"
+
+
 def _arrange(slides, script, warn):
     """슬라이드·대본을 LLM에 넣을 장 조각과 확인용 자료로 정리한다 (구현기록 127, 핵심메시지 S0 ④).
 
@@ -499,10 +534,18 @@ def _check_numbers(kept, start, slides, by, dropped):
     kept[:] = keep
 
 
-def extract(slides, script, n=(3, 5), warn=None):
-    """발표 자료·스크립트에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
+_SEED_DEFAULT = object()  # extract(seed=…)를 안 주면 llm.SEED를 쓴다는 표시(None은 "시드 없음"이라 따로 둠)
+
+
+def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT, proposal="", rfp=""):
+    """발표 자료·스크립트(·제안서)에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
+
+    proposal·rfp(11/30 추가, 둘 다 없으면 예전과 같은 입력·같은 호출):
+      - proposal 제안서 글: [제안서 N] 조각으로 슬라이드 뒤에 붙여 근거로 쓴다. 고른 메시지는 slide None, doc "제안서", section i
+      - rfp RFP 글: 배점표 항목(또는 앞부분)을 [참고: RFP]로 맨 앞에만. 확인용 자료에 넣지 않아 RFP 인용 후보는 버려진다
 
     입력: 슬라이드 [{n, text}], 스크립트 전체, 개수 범위(기본 3~5), warn(경고를 쌓을 리스트, None이면 새로 만듦)
+          seed 1번째 질문 시드(안 주면 llm.SEED, None이면 시드 없음). 다회 추출(extract_multi, 구현기록 158)이 회차마다 바꿔 넘긴다
     출력: {messages: [{text, slide, quote, why, source="자동 추출", support}], dropped: [버린 것 + reason], model, warn}
 
     AI는 묶음마다 최대 2번 묻는다(다수결 아님).
@@ -528,10 +571,16 @@ def extract(slides, script, n=(3, 5), warn=None):
       (서버가 413으로). 그 밖의 call_llm 예외(연결 오류 등)는 그대로 올라간다
     """
     warn = [] if warn is None else warn
+    base_seed = llm.SEED if seed is _SEED_DEFAULT else seed
     # ── 1) 슬라이드마다 "글자 + 그 슬라이드 대본"을 묶어 LLM 입력 조각을 만든다. 장 없는 대본은 장 없음(0)으로 (④)
     parts, ev_slides, by = _arrange(slides, script, warn)
-    room = llm.budget(1200, SYSTEM) - RETRY_RESERVE
-    head = lambda a, b: f"메시지 개수: {a}~{b}개\n\n"  # noqa: E731
+    p_parts, p_ev = _proposal_parts(proposal)
+    parts, ev_slides = parts + p_parts, ev_slides + p_ev
+    ref = _rfp_reference(rfp)
+    system = SYSTEM + SYSTEM_DOCS if (p_parts or ref) else SYSTEM  # 제안서·RFP가 없으면 예전과 같은 프롬프트
+    room = llm.budget(1200, system) - RETRY_RESERVE
+    # 묶음마다 맨 앞에 붙는 머리: 개수 + (있으면) RFP 참고. 나눠 뽑을 때도 묶음마다 같은 참고를 본다
+    head = lambda a, b: f"메시지 개수: {a}~{b}개\n\n" + (ref + "\n\n" if ref else "")  # noqa: E731
     whole = head(*n) + "\n\n".join(f"{h}\n{b}" for _, h, b in parts)
     if llm.est_tokens(whole) <= room:
         groups = [[(k, f"{h}\n{b}") for k, h, b in parts]]  # 예전과 같은 입력(나누지 않음)
@@ -556,9 +605,9 @@ def extract(slides, script, n=(3, 5), warn=None):
                 user += "\n\n앞서 낸 것 중 이런 이유로 버린 메시지가 있다. 같은 실수를 하지 말고, 이미 남은 메시지와 다른 것을 더 골라라:\n" + \
                     "\n".join(f"- {d.get('text')} ({d['reason']})" for d in dropped[d0:]) + \
                     "\n이미 남은 메시지:\n" + "\n".join(f"- {x['text']}" for x in kept)
-            seed = None if llm.SEED is None else llm.SEED + attempt  # 1번째 7, 다시 물을 때 8 (결정기록 34) — 묶음마다 같은 규칙
+            sd = None if base_seed is None else base_seed + attempt  # 1번째 7, 다시 물을 때 8 (결정기록 34) — 묶음마다 같은 규칙
             try:
-                out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=seed)
+                out = llm.call_llm(system, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=sd)
             except llm.InputTooLong as e:
                 # 어림으로 묶음을 만들었으니 1번째는 넘지 않아야 한다. 넘으면 그 묶음을 건너뛰고(다시 묻기면 그것만) 경고 (구현기록 127)
                 what = f"묶음 {gi + 1}/{k}의 다시 묻기" if attempt else f"묶음 {gi + 1}/{k}"
@@ -577,7 +626,79 @@ def extract(slides, script, n=(3, 5), warn=None):
     merged = []
     for i in range(max((len(s) for s in segs), default=0)):
         merged += [s[i] for s in segs if i < len(s)]
-    return {"messages": merged[: n[1]], "dropped": dropped, "model": llm.LLM_MODEL, "warn": warn}
+    return {"messages": [_doc_label(m) for m in merged[: n[1]]], "dropped": [_doc_label(d) for d in dropped],
+            "model": llm.LLM_MODEL, "warn": warn}
+
+
+def _doc_label(m):
+    """제안서 조각(번호 ≥ PROPOSAL_BASE)에서 나온 메시지는 slide None + doc "제안서" + section i로 바꾼다.
+    slide는 화면·리포트에서 '발표 자료 몇 장'으로 읽히므로 제안서 조각 번호를 그대로 두면 안 된다(백엔드 slide는 Integer, null 허용)."""
+    k = m.get("slide")
+    if isinstance(k, int) and k >= PROPOSAL_BASE:
+        return {**m, "slide": None, "doc": "제안서", "section": k - PROPOSAL_BASE}
+    return m
+
+
+# ── 다회 추출 집계 (핵심메시지 S5, 구현기록 158) ─────────────────────────────
+MULTI_RUNS = 5        # 기본 회차 수. 설계(S5) "시드를 바꿔 5회"
+MULTI_MIN = 2         # 채택 최소 횟수. 설계(S5) "5번 중 2번 이상" — 근거는 자기일관성(다수결) 방법을 빌린 설계값, S4 안정성 시험으로 확인할 것
+MULTI_SEED_STEP = 10  # 회차마다 시드를 이만큼 띄운다: 7(·8), 17(·18), 27(·28)… — 한 회차 안의 다시 묻기 시드(+1)와 겹치지 않게
+
+
+def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5), warn=None, proposal="", rfp=""):
+    """시드를 바꿔 runs번 뽑고, 비슷한 메시지를 묶어 min_count번 이상 나온 묶음만 남긴다. 나온 횟수 = 신뢰도.
+
+    왜(S5): 시드를 고정해도(결정기록 34) 결과가 그 시드 하나에 기대는지 모른다. 여러 번 뽑아 자주 나온 메시지만 남기면
+        우연히 한 번 나온 후보(과장·엉뚱한 장)가 걸러지고, 나온 횟수를 사용자에게 "몇 번 중 몇 번"으로 보여 줄 수 있다.
+        교집합 쪽이라 개수는 줄 수 있다 — 개수 문제는 S3(스크립트 넣기·70% 기준)로 따로 푼다.
+    입력: extract와 같음 + runs 회차 수(기본 5), min_count 채택 최소 횟수(기본 2)
+    방법:
+      1. 회차 k(0부터)마다 extract(seed = llm.SEED + MULTI_SEED_STEP × k). 회차 안의 확인(_check·_check_numbers)은 그대로라
+         모든 후보는 이미 근거 구절이 원문에 있고 낱말 70%·숫자 확인을 통과한 것. LLM_SEED=off면 모든 회차 시드 없음
+      2. 묶기: 앞 회차부터 메시지를 차례로 보며, 이미 있는 묶음의 어느 메시지와 _similar(Dice > 0.75, 또는 같은 숫자 + Dice ≥ 0.45)면 그 묶음에 넣고
+         아니면 새 묶음. 같은 회차가 한 묶음에 두 번 넣어도 횟수는 회차 수로 센다(임베딩 모델은 없음 — 설계대로 _similar로 시작)
+      3. 채택: 나온 회차 수 ≥ min_count 이고 대표 문장의 근거 구절이 발표 자료·대본에 있는 묶음(인용 확인을 한 번 더 — S5 조건)
+         대표 = 낱말 비율(support)이 가장 높은 것, 같으면 먼저 나온 것
+      4. 순서: 나온 횟수 많은 순, 같으면 처음 나온 회차·순서. 최대 n[1]개
+    출력: {messages: [대표 + count(나온 회차 수)·runs·confidence(count/runs)·variants(같은 묶음의 다른 문장, 최대 3)],
+           dropped: [횟수 모자란 묶음 대표 + reason], model, warn, runs, min_count, seeds}
+    비용: LLM 호출이 runs배(회차마다 1~2번). /messages/auto?runs=5는 분석 lock 안에서 돌아 그동안 분석이 기다린다 → 기본 1회
+    """
+    warn = [] if warn is None else warn
+    base = llm.SEED
+    seeds = [None if base is None else base + MULTI_SEED_STEP * k for k in range(runs)]
+    clusters = []  # [{"members": [(회차, 순서, 메시지)], "runs": {회차}}]
+    for k, sd in enumerate(seeds):
+        w = []
+        r = extract(slides, script, n=n, warn=w, seed=sd, proposal=proposal, rfp=rfp)
+        for x in w:  # 같은 경고(나눠 뽑음 등)는 회차마다 나오므로 한 번만
+            if x not in warn:
+                warn.append(x)
+        for j, m in enumerate(r["messages"]):
+            c = next((c for c in clusters if any(_similar(m["text"], o["text"]) for _, _, o in c["members"])), None)
+            if c is None:
+                c = {"members": [], "runs": set()}
+                clusters.append(c)
+            c["members"].append((k, j, m))
+            c["runs"].add(k)
+    # 제안서도 근거 자료다(11/30) — 빼면 제안서에서 고른 메시지가 다회 집계에서 "근거 없음"으로 버려진다
+    anywhere = " ".join(s["text"] for s in slides) + " " + (script or "") + " " + (proposal or "")
+    kept, dropped = [], []
+    for c in clusters:
+        k0, j0, _ = c["members"][0]
+        rep = max(c["members"], key=lambda x: (x[2].get("support") or 0, -x[0], -x[1]))[2]
+        cnt = len(c["runs"])
+        row = {**rep, "count": cnt, "runs": runs, "confidence": round(cnt / runs, 2),
+               "variants": list(dict.fromkeys(o["text"] for _, _, o in c["members"] if o["text"] != rep["text"]))[:3]}
+        if cnt < min_count:
+            dropped.append({**row, "reason": f"{runs}번 중 {cnt}번만 나옴(기준 {min_count}번)"})
+        elif not quote_in(rep.get("quote", ""), anywhere):
+            dropped.append({**row, "reason": "근거 구절이 슬라이드·스크립트에 없음(다회 집계 확인)"})
+        else:
+            kept.append(((-cnt, k0, j0), row))
+    kept.sort(key=lambda x: x[0])
+    return {"messages": [r for _, r in kept][: n[1]], "dropped": dropped, "model": llm.LLM_MODEL, "warn": warn,
+            "runs": runs, "min_count": min_count, "seeds": seeds}
 
 
 def quote_in(q, text):
@@ -628,7 +749,29 @@ def _check(cands, slides, by, kept, dropped):
                      "source": "자동 추출", "support": round(sup, 2)})
 
 
+SAME_NUM_DICE = 0.45  # 숫자가 같을 때 같은 메시지로 볼 글자 겹침 하한 [설계값, 아래 사례로 정함]
+
+
 def _similar(a, b):
-    """두 메시지가 거의 같은가: 글자 두 개씩 겹침(Dice 계수)이 0.75 초과. 0.75는 근거 기록 없음(설계값)."""
+    """두 메시지가 같은 메시지인가.
+
+    ① 글자 두 개씩 겹침(Dice 계수)이 0.75 초과(근거 기록 없음, 설계값), 또는
+    ② 숫자가 있고 짧은 쪽의 숫자(값·단위)가 모두 긴 쪽에 있으며 Dice ≥ SAME_NUM_DICE(0.45)
+    왜 ②: 11/30 같은 시드 재실행 시험(가상 한빛시, gpt-6-luna)에서 "정답률 90% 이상인 항목만 전체 부서로 확대합니다" /
+      "정답률 90% 이상인 항목만 확대하고 미달 항목은 고쳐 다시 평가합니다"(Dice 0.54)가 다회 추출 결과에 둘 다 남았다.
+      같은 숫자를 가진 같은 약속은 표현이 길어지면 Dice가 0.5 안팎으로 떨어진다(370통 두 표현 0.52·0.60).
+      0.45 아래로는 숫자만 같고 다른 메시지("하루 370통이 줄어듭니다" / "상담사 2명이 하루 370통을 검토합니다" 0.39)라 나누는 선으로 둠.
+    ③ 두 메시지 모두 숫자가 있는데 한쪽 숫자가 다른 쪽에 다 들어 있지 않으면(90% vs 80%) ①이어도 다른 메시지 — 숫자가 다른 약속을
+      하나로 묶으면 다회 추출이 틀린 숫자를 대표로 고를 수 있어서
+    다회 추출 묶기와 한 회차 안의 "앞 메시지와 거의 같음" 거르기가 같이 쓴다 (구현기록 169)
+    """
     from .script import _dice, _norm
-    return _dice(_norm(a), _norm(b)) > 0.75
+    d = _dice(_norm(a), _norm(b))
+    na = {(round(v, 6), u) for v, u, _ in crosscheck.numbers_in(a)}
+    nb = {(round(v, 6), u) for v, u, _ in crosscheck.numbers_in(b)}
+    if na and nb:
+        small, big = (na, nb) if len(na) <= len(nb) else (nb, na)
+        if not small <= big:
+            return False
+        return d >= SAME_NUM_DICE
+    return d > 0.75

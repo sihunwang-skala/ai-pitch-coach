@@ -191,7 +191,7 @@ def t7_server():
     c.put(f"/api/projects/{pid}", json={"slides_text": "\n\n".join(f"[슬라이드 {s['n']}]\n{s['text']}" for s in d),
                                         "script_text": SCRIPT_KEY})
     setup(8192, lambda u, t: [msg_for(d[n - 1]) for n in slides_in(u)[:2]])
-    r = c.post(f"/api/projects/{pid}/messages/auto")
+    r = c.post(f"/api/projects/{pid}/messages/auto?save=true")  # 저장은 기본이 아니라 ?save=true일 때만(#123 리뷰)
     assert r.status_code == 200, r.text
     j = r.json()
     assert any("나눠서 뽑았습니다" in x for x in j["warn"]) and any("장 없이" in x for x in j["warn"]), j["warn"]

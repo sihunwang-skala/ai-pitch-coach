@@ -362,6 +362,23 @@ def number_status(base, prob, odd=None, sound=None, corrected=None):
     return base
 
 
+DOC_DURATION_MAX = 10000  # 문서 속 기간 숫자 상한(분·시간·일·개월·년 모두 1만 넘는 값은 제안서에 쓰일 일이 없음) [설계값]
+NUM_WIN = 20  # 숫자 앞뒤 몇 글자를 "그 숫자의 항목"으로 보나 [설계값, 질문 재료 qa_materials.NUM_WINDOW와 같은 값]
+
+
+def _num_window(text, a, b):
+    """숫자(text[a:b]) 앞뒤 NUM_WIN글자. 표 한 줄("항목 | 현재 | 목표")이면 첫 칸(항목 이름) + 그 숫자가 든 칸 —
+    앞뒤 글자 창이 옆 칸 숫자까지 덮지 않게 (qa_materials.match_proposal과 같은 규칙, 구현기록 162·170)."""
+    if "|" not in text:
+        return text[max(0, a - NUM_WIN):b + NUM_WIN]
+    cells, pos = text.split("|"), 0
+    for k, cell in enumerate(cells):
+        if pos + len(cell) >= a:
+            return cells[0] + " " + cell if k else cell
+        pos += len(cell) + 1
+    return text[max(0, a - NUM_WIN):b + NUM_WIN]
+
+
 def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     """발표에서 말한 숫자를 우리 문서·RFP의 같은 항목 숫자와 맞댄다. LLM을 쓰지 않아 빠르고 매번 같다.
 
@@ -379,7 +396,8 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     같은 항목 찾기 규칙 (구현기록 5·7):
     - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
     - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
-    - 다르면 문서마다 가장 많이 겹친 문장 하나의 같은 단위 숫자 중 말한 값과 가장 가까운 것과 비교해 낸다.
+    - 다르면 문서마다 후보 문장들의 같은 단위 숫자 중 숫자 앞뒤 낱말이 가장 많이 겹치고(_num_window), 같으면 값이 가까운 것과
+      비교해 낸다(구현기록 170 — 예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다).
       겹치는 후보가 없으면 판정하지 않는다
     - 낱말이 우연히 겹쳐 엉뚱한 문장과 짝지을 수 있어서, 화면에는 두 문장을 나란히 보여 준다
     """
@@ -418,9 +436,22 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
                 if not sc:
                     continue
                 best_o = max(o for o, _ in sc)
-                pick = min(((abs(x[0] - v), d, x) for o, d in sc if o == best_o for x in d["nums"] if x[1] == unit),
-                           key=lambda z: z[0])
-                _, d, near = pick
+                # 짝 고르기 (구현기록 170): 숫자 바로 앞뒤 낱말 겹침(NUM_WIN) → 값이 가까운 순 → 문장 겹침 순.
+                # 예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다. 11/30 데모 미리 점검에서 "반복 문의의 절반만 … 하루 삼백 통"이
+                # 낱말 3개 겹친 "하루 평균 1,200건 … 약 744건 반복 문의" 문장의 744건과 짝지어졌다 — 정답 370통은 표 한 줄
+                # "하루 전화 상담 건수 | 1,200건 | 약 830건 (하루 370통 감소)"에 있어 문장 겹침이 1개뿐. 숫자 앞뒤만 보면 744건 주변
+                # ("그중 62%(약 744건)가 답이 정해진")은 말한 숫자 주변("맡아도 하루 삼백 통의 통화가")과 안 겹치고 370통 주변("하루")은 겹친다.
+                # 숫자 앞뒤가 같은 만큼 겹치면 예전처럼 값이 가까운 것 — 낱말 1개 이상 겹친 문장만 후보(위 cands)라 엉뚱한 문장은 이미 빠짐
+                win = stems(_num_window(s["text"], x["a"], x["b"]))
+                # 기간 단위인데 상식 밖으로 큰 문서 숫자(DOC_DURATION_MAX 초과, 예 "1조 개월")는 숫자 읽기 잡음이라 짝 후보에서 뺀다 —
+                # 11/30 회귀에서 숫자 앞뒤 기준으로 바꾸자 실제 자료 세션 하나의 "3개월"이 이런 값과 짝지어졌다(예전 짝은 6개월)
+                opts = [(len(win & stems(_num_window(d["text"], da, db))), -abs(dv - v), o, d, (dv, du, df))
+                        for o, d in sc for dv, du, df, da, db in _scan(d["text"])
+                        if du == unit and not (du in DURATION_RANK and dv > DOC_DURATION_MAX)]
+                if not opts:
+                    continue
+                pick = max(opts, key=lambda z: z[:3])
+                d, near, best_o = pick[3], pick[4], pick[2]
                 # ── 4) 상태 정하기 (구현기록 130·131): 상식 검사·소리 비교·고쳐 말함·확신값을 보고 확정할지 보류할지
                 base = ST_WRONG if src == "제안서" else ST_RFP
                 odd, sound, corr = _odd_unit(s["text"], x), _sound_alike_value(v, near[0]), _correction(s["text"], nums, i)
