@@ -149,6 +149,9 @@ ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-da
         "timeline": {"type": "string", "description": "브라우저 감지 결과 JSON 글자(64MB까지): {fps, frames[], script, context, project_id, "
                                                        "exclude_restarts, consent, fast_file}. 엔진 화면이 만들어 보냄 (인계 문서 부록 B)"},
         "attempt_id": {"type": "string", "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"},
+        "idempotency_key": {"type": "string", "description": "멱등 키(선택, 200자까지). 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 "
+                            "돌려준다(처음 작업이 실패했어도). 엔진을 다시 켜도 기억함(세션 폴더). 없으면 매번 새 작업. "
+                            "백엔드는 attempt-{회차 id}-{접수 번호} — 영상 주소 만료로 새로 접수할 땐 다른 키"},
         "research": {"type": "string", "format": "binary", "description": "연구 모드 원자료 gzip JSON(몸 33점 3D·손 21점·얼굴 계수 52개, 0.1초마다). "
                      "엔진 촬영 시험 화면만 보냄(선택, 백엔드는 안 보내도 됨). 세션 폴더에만 두고 리포트에 안 나옴, 영상과 같이 지움 (구현기록 75)"},
     }}}}}}
