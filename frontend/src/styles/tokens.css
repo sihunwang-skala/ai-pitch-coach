@@ -142,6 +142,9 @@
   --size-drop-icon: 64px; /* 올리기 칸 동그란 아이콘 */
   --font-timer: 44px; /* 녹화 시간 큰 숫자 */
   --size-dialog-md: 560px; /* 분석 중 창 너비 */
+  --size-coach-panel: 380px; /* AI 코치 대화창 너비 (피그마 aside.ai-coach[open], 그림자 빼고) */
+  --radius-coach-panel: 20px; /* AI 코치 대화창 모서리 */
+  --font-coach-title: 17px; /* AI 코치 대화창 제목 */
   --size-step-circle: 44px; /* 분석 단계 줄의 동그라미 */
 
   /* 발표 리포트 */
