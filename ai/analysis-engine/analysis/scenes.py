@@ -92,7 +92,7 @@ def candidate_config():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def candidate(report, rubric, a, b, pose_ok, previous):
+def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
     config = candidate_config()
     curves = {p["metric"]: p for item in rubric["items"].values() for p in item["parts"]}
     observed = {}
@@ -101,13 +101,14 @@ def candidate(report, rubric, a, b, pose_ok, previous):
         for key, source, t in (("filler_per_min", "fillers", "t"), ("hesitation_per_min", "hesitations", "start")):
             if source in events:
                 observed[key] = sum(a <= e[t] < b for e in events[source]) * 60 / (b - a)
-        observed["quiet_ratio"] = (report.get("metrics_raw") or {}).get("quiet_ratio")
-        drops = [e["drop"] for e in events.get("trailing", []) if a <= e["t"] <= b]
-        history = [e["drop"] for e in (previous or {}).get("events", {}).get("trailing", [])]
-        if len(history or drops) >= 3 and drops:
-            # [설계값] 세 문장 이상일 때 본인의 평소 말끝 하강폭(중앙값)을 기준으로 초과량을 센다.
-            typical = float(np.median(history or drops))
-            observed["trailing_drop_db"] = mean([max(0., d - typical) for d in drops])
+        if mic_ok:
+            observed["quiet_ratio"] = (report.get("metrics_raw") or {}).get("quiet_ratio")
+            drops = [e["drop"] for e in events.get("trailing", []) if a <= e["t"] <= b]
+            history = [e["drop"] for e in (previous or {}).get("events", {}).get("trailing", [])]
+            if len(history or drops) >= 3 and drops:
+                # [설계값] 세 문장 이상일 때 본인의 평소 말끝 하강폭(중앙값)을 기준으로 초과량을 센다.
+                typical = float(np.median(history or drops))
+                observed["trailing_drop_db"] = mean([max(0., d - typical) for d in drops])
         if pose_ok:
             tags = [r for r in (report.get("script") or {}).get("results", []) if r["status"] in script.DECIDED
                     and a <= (r.get("match") or {}).get("start", -1) < b]
@@ -118,10 +119,14 @@ def candidate(report, rubric, a, b, pose_ok, previous):
         selected[key] = dict(rubric["items"][key], parts=parts)
     alt = dict(rubric, items=selected)
     items = scoring.score_items(observed, alt)
+    if not mic_ok:
+        # 음량을 신뢰할 수 없으면 군말·멈춤은 보여 주되, 두 신호만으로 전달력을 단정하지 않는다.
+        items["delivery"].update(score=None, rule_score=None, focus=None, status="마이크 품질 확인 필요")
     total = scoring.total(items, alt)
     return dict(version=config["version"], items=scoring.add_score_100(items), total=total,
                 total_100=scoring.total_100(total), total_items=scoring.total_items(items, alt),
-                total_basis=scoring.total_basis(items, alt), evaluated_at=report.get("created"))
+                total_basis=scoring.total_basis(items, alt), evaluated_at=report.get("created"),
+                evaluation_scope="full_analysis", evaluation_label="전체 분석 시점의 후보 점수")
 
 
 def band(series, a, b):
@@ -157,7 +162,7 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
     single_presenter = flags["other_people"] is not False
     mic_ok = flags["mic_dbfs"] and flags["clipping"] is not False
     result = dict(eval_window=win, capture_check=check, clarity_comparison=clarity(report),
-                  scores_v1_candidate=candidate(report, rubric, a, b, pose_ok and single_presenter, previous),
+                  scores_v1_candidate=candidate(report, rubric, a, b, pose_ok and single_presenter, mic_ok, previous),
                   prosody={"pitch_range_st": (report.get("events") or {}).get("pitch_range_st")},
                   baseline="이전 회차 있음" if previous else "기준선 수집")
     emph, cards = [], []

@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from analysis import pipeline, scenes, scoring
@@ -44,6 +46,20 @@ def main():
     rep["messages"]["checks"].append(dict(t=5, id="m2", **{"pass": True}))
     matched = scenes.build(rep, rubric)
     assert {x["message_id"] for x in matched["emphasis"]} == {"m1", "m2"}
+    quality_report = dict(rep, events={"fillers": [], "hesitations": [],
+                          "trailing": [{"t": t, "drop": 3} for t in (2, 3, 5)]},
+                          metrics_raw={"quiet_ratio": 0}, created="2026-11-30")
+    for level, amplitude, expected in [(-20, .1, 5.), (-50, .01, None), (-20, 1., None)]:
+        quality_report["series"] = {"db": [level] * 12}
+        snap = scenes.build(quality_report, rubric, wav=np.full(12 * 16000, amplitude))["scores_v1_candidate"]
+        delivery = snap["items"]["delivery"]
+        assert delivery["score"] == expected and snap["total"] == expected
+        assert delivery["coverage"] == (1 if expected else .5)
+        assert snap["evaluation_scope"] == "full_analysis" and snap["evaluated_at"] == quality_report["created"]
+        if expected is None:
+            assert delivery["focus"] is None and "delivery" not in snap["total_items"]
+            measured = {p["metric"] for p in delivery["parts"] if p["value"] is not None}
+            assert measured == {"filler_per_min", "hesitation_per_min"}
     empty = scenes.build({"words": [], "duration": 0}, rubric)
     assert empty["scores_v1_candidate"]["total"] is None and empty["scene_cards"] == []
 
