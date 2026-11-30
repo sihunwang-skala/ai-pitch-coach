@@ -297,6 +297,36 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
 STAGES = ("QUEUED", "TRANSCRIBING", "MEASURING", "REPORTING")
 
 
+# 단계별 시간을 재는 시계. 시험에서 가짜 시계로 바꿀 수 있게 모듈 이름으로 둔다(tools/test_stage_timing.py)
+_now = time.monotonic
+
+
+class StageTimer:
+    """리포트 timing(초)을 재는 도구 — #121 리뷰(지원) 반영.
+    규칙: ① 모든 단계를 한 시계(time.monotonic, 시스템 시각이 바뀌어도 거꾸로 안 감)로 직접 잰다
+          ② 반올림은 리포트에 넣을 때(result) 한 번만 — 앞 단계의 반올림 값을 빼서 다음 단계를 구하지 않는다
+             (예전 audio = 누적 - 반올림한 stt라 같은 시간이 걸려도 0.1초씩 달라질 수 있었다)
+          ③ total은 analyze 들어온 때부터 result를 부른 때(return 직전)까지 — 리포트를 묶은 뒤 도는 말버릇·인상까지 포함
+             (예전엔 리포트를 묶을 때 total을 확정해 habits가 빠졌다: 12.4 + 1.6 + 0.9 > total 14.0)
+    total은 엔진 analyze 안의 시간만이다(영상 받기·작업 줄 대기·브라우저 감지는 밖)"""
+
+    def __init__(self):
+        self.t0 = _now()
+        self.raw = {}
+        self._open = {}
+
+    def start(self, name):
+        self._open[name] = _now()
+
+    def stop(self, name):
+        self.raw[name] = self.raw.get(name, 0.0) + (_now() - self._open.pop(name))
+
+    def result(self):
+        out = {k: round(v, 1) for k, v in self.raw.items()}
+        out["total"] = round(_now() - self.t0, 1)
+        return out
+
+
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
             project=None, prev=None, reuse_words=False, live=None, stage=None):
     """리허설 하나를 처음부터 끝까지 분석해 리포트 하나를 만든다. 엔진의 중심 함수.
@@ -314,14 +344,14 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
           crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간 …)
     실패해도 리포트는 나온다: AI 단계가 실패하면 경고만 남기고 규칙 점수로 낸다
     """
+    timer = StageTimer()  # total은 여기부터(준비 단계 포함)
     # ── 준비: 이번 기준표(상황·메시지 반영), 대본이 없으면 발표 건 스크립트
     context = [c for c in scoring.CONTEXTS if c in (timeline.get("context") or [])]
     rubric = rubric_for(context, project)
     if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
         timeline = {**timeline, "script": project["script_text"]}  # 발표 건의 스크립트를 쓴다 (결정기록 13)
     # ── ③ 받아 적기 (Whisper). 단어마다 시작·끝 시각이 붙는다
-    timing = {}
-    t0 = time.time()
+    timer.start("stt")  # 받아 적기 = 소리 읽기 + 전사(SRT·이전 전사 재사용이면 소리 읽기만)
     stage = stage or (lambda _s: None)  # 도구(remotion·reanalyze 등)는 stage를 안 넘긴다
     stage("TRANSCRIBING")
     log("음성 읽는 중")
@@ -336,20 +366,28 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
         words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
-    timing["stt"] = round(time.time() - t0, 1)
+    timer.stop("stt")
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     stage("MEASURING")
     log("음성 특징 계산 중")
+    # 단계별 시간(초): 소리·몸·대본·AI 판정을 따로 남긴다 (피드백대응 C5 "지연의 당위성", 고도화 28번, 구현기록 111·123)
+    # 예전엔 stt·llm(코칭)만 있어서 리포트가 늦을 때 어느 단계 때문인지 몰랐다
+    timer.start("audio")
     levels = A.voiced_mask(wav)
     am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels)
+    timer.stop("audio")
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
+    timer.start("motion")
     mm, mser, mev, warnings = motion.analyze_motion(timeline.get("frames", []), rubric, dur)
+    timer.stop("motion")
     frames = timeline.get("frames", [])
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
+    timer.start("script")
     script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words, frames, dur)
+    timer.stop("script")
     metrics_raw = {**am, **mm, **sm}
     # 점수를 읽을 때 주의할 점 (리포트 맨 위 경고)
     if srt:
@@ -378,8 +416,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     msgs_in = project_messages(project)
     term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
                                    + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
-    messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log) if use_llm \
-        else (None, None, None)
+    if use_llm:  # judge 칸은 LLM을 쓸 때만 생긴다
+        timer.start("judge")  # 메시지·구성·용어 AI 판정(코칭은 llm)
+        messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log)
+        timer.stop("judge")
+    else:
+        messages, structure, terms = None, None, None
     if structure:
         metrics_raw["structure_rate"] = structure["rate"]
 
@@ -404,7 +446,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     coach = {"summary": "", "questions": [], "number_check": [], "expert_followup": [], "model": None}
     if use_llm:
         log(f"LLM 코칭 작성 중 ({llm.LLM_MODEL})")
-        t1 = time.time()
+        timer.start("llm")
         # 전문가 의견은 코칭 문장의 참고로만 넘긴다. "나아졌나" 판정은 코드가 한다 (item_followup, note_followup)
         extra = {"materials": coach_materials((project or {}).get("strategy"), messages, cross),
                  "expert_items": [e["text"] for e in experts]}
@@ -414,12 +456,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
             coach = llm.coach(items, findings, sents, title, extra=extra, warn=warnings)
         except Exception as e:  # LLM이 꺼져 있어도 규칙 점수 리포트는 나온다
             warnings.append(f"LLM 단계 실패, 규칙 점수만 표시: {e}")
-        timing["llm"] = round(time.time() - t1, 1)
+        timer.stop("llm")
 
     video_marks = []
     if timeline.get("slide_video") and not timeline.get("slides"):
         log("영상 슬라이드 전환 확인 중")
-        started = time.monotonic()
+        timer.start("slide_video")
         try:
             deck = deck_messages.parse_slides_text((project or {}).get("slides_text"))
             video_marks = slide_video.detect(media, dur, deck)
@@ -428,7 +470,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
         finally:
-            timing["slide_video"] = round(time.monotonic() - started, 2)
+            timer.stop("slide_video")  # OCR 시간 초과·실패도 포함
     slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
     slides = slide_info(slide_timeline, dur, messages, findings, project, words)
     for slide in slides or []:
@@ -471,7 +513,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "time": time_info(project, dur, messages),
         "slides": slides, "slide_totals": slide_totals(slides),
         "live_alerts": live_alerts or timeline.get("alerts", []),
-        "timing": {**timing, "total": round(time.time() - t0, 1)},
+        "timing": None,  # 맨 끝(return 직전)에 채운다 — total에 뒤 단계(말버릇·인상)까지 넣으려고
     }
     # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
     scoring.attach_slides(report["findings"], report["slides"])
@@ -481,11 +523,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     report["goal_results"] = goals.evaluate((prev or {}).get("report", {}).get("goals"), report) if prev else []
     report["prev_id"] = (prev or {}).get("report", {}).get("id")
     # 말버릇(점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
-    t_h = time.time()
+    timer.start("habits")
     report["habits"] = habits.find(words, timeline.get("script", ""), dur)
-    report["timing"]["habits"] = round(time.time() - t_h, 1)
+    timer.stop("habits")
     # 청중에게 어떻게 보일 수 있나(30초 구간, 점수에는 안 씀, 구현기록 78)
     report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
+    report["timing"] = timer.result()
     return report
 
 

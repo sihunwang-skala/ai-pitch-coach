@@ -92,7 +92,7 @@ class Report(Open):
     messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
     slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, visit(영상 구간 순번), slide_id(재방문을 묶은 화면 번호), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}")
     slide_totals: Optional[list[dict[str, Any]]] = Field(None, description="영상의 고유 화면별 합계 {slide_id, page, visits, dur, word_count, syllable_count, speech_sec, spm}. spm은 총 발화 시간 기준.")
-    timing: Optional[dict[str, float]] = Field(None, description="단계별 소요 시간(초). slide_video는 OCR 시간 초과와 실패도 포함")
+    timing: Optional[dict[str, float]] = Field(None, description="엔진 analyze 단계별 소요 시간(초, 소수 한 자리): stt 받아 적기(소리 읽기 포함), audio 말 지표, motion 몸 지표, script 대본 판정, judge AI 판정(메시지·구성·용어, LLM을 쓸 때만), llm AI 코칭(LLM을 쓸 때만), slide_video 화면 전환 감지(OCR 시간 초과와 실패도 포함), habits 말버릇, total 엔진 analyze 전체(위 단계 + 점수·리포트 조립·청중 인상, 영상 받기·작업 대기·브라우저 감지는 빠짐)")
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
 
