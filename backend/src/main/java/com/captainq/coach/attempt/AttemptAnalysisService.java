@@ -67,24 +67,27 @@ public class AttemptAnalysisService {
         }
         String engineReportId;
         String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
+        // 엔진이 접수하고 응답만 사라져도, 다시 시작하면 같은 키라 엔진이 같은 작업을 돌려줌 (작업이 둘 생기지 않게)
+        String requestKey = attempt.nextAnalysisRequestKey();
         try {
-            engineReportId = requestEngine(proposalId, attempt, video, timelineObject, timelineKey);
+            engineReportId = requestEngine(proposalId, attempt, video, timelineObject, timelineKey, requestKey);
         } catch (RuntimeException e) {
-            attemptService.releaseAnalysisClaim(attemptId); // 엔진 요청이 실패하면 선점을 풀어 다시 시작할 수 있게
+            attemptService.releaseAnalysisClaim(attemptId, claim.token()); // 실패하면 선점을 풀어 다시 시작할 수 있게
             throw e;
         }
         try {
-            return attemptService.saveAnalysisStarted(attemptId, videoId, timelineKey, engineReportId);
+            return attemptService.saveAnalysisStarted(attemptId, claim.token(), videoId, timelineKey, engineReportId);
         } catch (BusinessException e) {
-            // 선점 뒤라 보통은 겹치지 않음. 그래도 겹치면 먼저 저장한 쪽만 남고 늦은 쪽 엔진 작업은 아무도 읽지 않음 (로그로만 남김)
-            log.warn("분석 시작이 겹쳐 늦은 요청은 버림: attemptId={} engineReportId={}", attemptId, engineReportId);
+            // 선점이 만료돼 다른 요청이 넘겨받았으면 그쪽이 같은 키로 같은 작업을 받아 저장함 → 여기서는 내 선점만 풀고 끝
+            attemptService.releaseAnalysisClaim(attemptId, claim.token());
+            log.warn("분석 시작 저장 안 함(선점을 넘겨받은 요청이 있음): attemptId={} engineReportId={}", attemptId, engineReportId);
             throw e;
         }
     }
 
     // 엔진에 분석 요청: 엔진 발표 건 연결 → timeline 저장 → 영상 받기 주소 발급 → 요청. 엔진 리포트 id를 돌려줌
     private String requestEngine(Long proposalId, Attempt attempt, Video video, ObjectNode timelineObject,
-                                 String timelineKey) {
+                                 String timelineKey, String requestKey) {
         // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
         // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
         timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
@@ -94,7 +97,7 @@ public class AttemptAnalysisService {
 
         return engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(proposalId, attempt), attempt.getId());
+                engineTitle(proposalId, attempt), attempt.getId(), requestKey);
     }
 
     /**
@@ -180,9 +183,10 @@ public class AttemptAnalysisService {
         Video video = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attempt.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         String timelineJson = new String(objectStorage.get(video.getTimelineKey()), StandardCharsets.UTF_8);
+        // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId());
+                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey());
         log.info("영상 주소 만료로 분석 다시 요청: attemptId={}", attempt.getId());
         return attemptService.saveReanalysis(attempt.getId(), attempt.getEngineReportId(), engineReportId);
     }

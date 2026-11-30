@@ -64,7 +64,9 @@ class AnalysisClaimConcurrencyTest {
 
         assertThat(results).filteredOn(r -> r instanceof AnalysisClaim c && c.claimed()).hasSize(1);
         assertThat(results).filteredOn(r -> r instanceof AnalysisClaim c && !c.claimed()).hasSize(3); // 나머지는 지금 상태만
-        attemptService.releaseAnalysisClaim(attemptId); // 다음 시험이 진행 중 1건으로 세지 않게
+        // 다음 시험이 진행 중 1건으로 세지 않게 선점을 풀어 둠 (선점한 요청의 표시로)
+        results.stream().filter(r -> r instanceof AnalysisClaim c && c.claimed())
+                .forEach(r -> attemptService.releaseAnalysisClaim(attemptId, ((AnalysisClaim) r).token()));
     }
 
     @Test
@@ -77,7 +79,11 @@ class AnalysisClaimConcurrencyTest {
         assertThat(results).filteredOn(r -> r instanceof AnalysisClaim c && c.claimed()).hasSize(2);
         assertThat(results).filteredOn(r -> r instanceof BusinessException e
                 && e.getErrorCode() == ErrorCode.ANALYSIS_QUEUE_FULL).hasSize(1);
-        attemptIds.forEach(attemptService::releaseAnalysisClaim);
+        for (int i = 0; i < results.size(); i++) { // 결과는 요청 순서대로라 회차와 짝이 맞음
+            if (results.get(i) instanceof AnalysisClaim c && c.claimed()) {
+                attemptService.releaseAnalysisClaim(attemptIds.get(i), c.token());
+            }
+        }
     }
 
     // 제안마다 회차 하나 (UPLOADING)

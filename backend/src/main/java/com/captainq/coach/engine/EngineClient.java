@@ -61,12 +61,16 @@ public class EngineClient {
      * 영상은 파일 대신 저장소 받기 주소(video_url)로 넘기고, 엔진이 자기 차례에 그 주소에서 받는다.
      * 돌려받은 id가 곧 리포트 id (GET /api/reports/{id}).
      */
-    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId) {
+    // idempotencyKey: 같은 접수를 다시 보내면 엔진이 기존 작업 id를 돌려줌 (Attempt.nextAnalysisRequestKey, #133).
+    // 이 칸을 모르는 엔진은 무시함 (그때는 다시 보내면 작업이 하나 더 생김)
+    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId,
+                                  String idempotencyKey) {
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
         form.add("video_url", textPart(videoUrl));
         form.add("timeline", textPart(timelineJson));   // 엔진은 파일이 아니라 글자 칸으로 받음
         form.add("title", textPart(title));
         form.add("attempt_id", textPart(String.valueOf(attemptId))); // 리포트의 attemptId로 그대로 돌아옴
+        form.add("idempotency_key", textPart(idempotencyKey));
         try {
             Map<?, ?> accepted = engineRestClient.post()
                     .uri("/api/analyze")

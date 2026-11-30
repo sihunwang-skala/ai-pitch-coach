@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -125,11 +126,15 @@ public class AttemptService {
     // ── 아래 save~는 AttemptAnalysisService가 엔진 호출(트랜잭션 밖)을 끝낸 뒤 부르는 저장 단계 ──
 
     // 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로
-    // 분석 시작이 동시에 두 번 오면 늦은 쪽은 잠금이 풀린 뒤 ANALYZING을 보고 409 (markAnalyzing 가드)
+    // 지금 선점이 이 요청(claimToken)의 것일 때만. 선점이 만료돼 다른 요청이 넘겨받았거나 이미 분석 중이면 409
+    // (넘겨받은 요청도 같은 멱등 키로 엔진을 불러 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
     @Transactional
-    public AttemptStatusResponse saveAnalysisStarted(Long attemptId, Long videoId, String timelineKey,
-                                                     String engineReportId) {
+    public AttemptStatusResponse saveAnalysisStarted(Long attemptId, String claimToken, Long videoId,
+                                                     String timelineKey, String engineReportId) {
         Attempt attempt = getAttemptForUpdate(attemptId);
+        if (!attempt.isAnalysisClaimedBy(claimToken)) {
+            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        }
         Video video = videoRepository.findById(videoId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         video.assignTimelineKey(timelineKey);
@@ -158,17 +163,16 @@ public class AttemptService {
         if (inFlight >= analysisProperties.maxInFlight()) {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL);
         }
-        attempt.claimAnalysis(now);
-        return AnalysisClaim.acquired();
+        String token = UUID.randomUUID().toString();
+        attempt.claimAnalysis(now, token);
+        return AnalysisClaim.acquired(token);
     }
 
-    // 엔진 요청이 실패하면 선점을 풀어 줌 → 사용자가 같은 회차를 바로 다시 시작할 수 있음
+    // 엔진 요청·저장이 실패하면 선점을 풀어 줌 → 사용자가 같은 회차를 바로 다시 시작할 수 있음
+    // 내 선점(token)일 때만: 만료 뒤 다른 요청이 넘겨받았으면 그 선점은 그대로 (#133 지원 님 P2)
     @Transactional
-    public void releaseAnalysisClaim(Long attemptId) {
-        Attempt attempt = getAttemptForUpdate(attemptId);
-        if (attempt.getStatus() == AttemptStatus.UPLOADING) {
-            attempt.releaseAnalysisClaim();
-        }
+    public void releaseAnalysisClaim(Long attemptId, String token) {
+        getAttemptForUpdate(attemptId).releaseAnalysisClaim(token);
     }
 
     // 영상 주소 만료로 엔진에 다시 요청함: 새 리포트 id로 바꿈
