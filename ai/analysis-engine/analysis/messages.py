@@ -348,6 +348,41 @@ def _pieces(body, max_tokens):
     return out
 
 
+# ── 제안서·RFP 함께 보기 (팀 요청 11/30: 자료 올리기 화면의 핵심 메시지를 발표 자료·RFP·제안서로) ─────────────
+# 역할(사용자 결정 11/30): 제안서 = 메시지 근거(슬라이드·대본처럼 인용 확인 대상), RFP = 참고만(평가위원이 무엇을 보는지).
+#   '꼭 전달할 메시지'는 우리가 말할 주장이라 근거는 우리 문서여야 한다. RFP 문장을 인용한 후보는 _check에서
+#   "근거 구절이 … 없음"으로 버려진다(RFP는 확인용 자료에 넣지 않으므로). RFP만 있으면 server가 400(우리 주장이 없음)
+PROPOSAL_BASE = 1000     # 제안서 조각 번호 = 1000 + i. 슬라이드 번호(1~)·장 없음(0)과 겹치지 않게. 결과에서는 slide None + section i
+PROPOSAL_PIECE = 600     # 제안서 한 조각의 어림 토큰[설계값]: 슬라이드 한 장(글자+대본)과 비슷한 크기라야 support(낱말 비율)가 같은 뜻
+RFP_REF_TOKENS = 1500    # RFP 참고 글 몫[설계값]: 배점표 항목이면 보통 수백 토큰, 못 읽으면 RFP 앞부분을 이만큼만
+SYSTEM_DOCS = """
+[제안서 N] 조각이 있으면 슬라이드처럼 메시지 근거로 쓴다. 그 조각에서 고른 메시지의 slide는 머리 줄의 번호 N을 그대로 쓴다.
+[참고: RFP] 글은 평가위원이 무엇을 중요하게 보는지 알려 주는 참고다. 거기서 quote를 가져오지 않는다. RFP 배점이 큰 항목에 답하는 우리 주장을 먼저 고른다."""
+
+
+def _proposal_parts(proposal):
+    """제안서 글을 [제안서 N] 조각들로. 출력: [(번호 = PROPOSAL_BASE + i, 머리 줄, 본문)], 확인용 [{n, text}]"""
+    pieces = _pieces(proposal or "", PROPOSAL_PIECE)
+    parts = [(PROPOSAL_BASE + i, f"[제안서 {PROPOSAL_BASE + i}]", b) for i, b in enumerate(pieces, 1)]
+    return parts, [{"n": k, "text": b} for k, _, b in parts]
+
+
+def _rfp_reference(rfp):
+    """RFP를 짧은 참고 글로: 배점표를 코드로 읽으면 항목·배점 줄, 못 읽으면 RFP 앞부분을 RFP_REF_TOKENS만큼. 없으면 ""."""
+    if not (rfp or "").strip():
+        return ""
+    from . import strategy  # 배점표 읽기(LLM 안 씀). 맨 위에서 부르면 strategy → messages 순환 우려가 있어 여기서
+    try:
+        items = [x for x in strategy.score_table(rfp).get("items") or [] if x.get("name")]
+    except Exception:  # 배점표 읽기가 실패해도 추출은 계속(참고일 뿐)
+        items = []
+    if items:
+        body = "평가 항목(배점): " + " / ".join(f"{x['name']}({x['points']}점)" if x.get("points") else x["name"] for x in items)
+    else:
+        body = (_pieces(rfp, RFP_REF_TOKENS) or [""])[0]
+    return f"[참고: RFP — 인용하지 않음]\n{body}"
+
+
 def _arrange(slides, script, warn):
     """슬라이드·대본을 LLM에 넣을 장 조각과 확인용 자료로 정리한다 (구현기록 127, 핵심메시지 S0 ④).
 
@@ -502,8 +537,12 @@ def _check_numbers(kept, start, slides, by, dropped):
 _SEED_DEFAULT = object()  # extract(seed=…)를 안 주면 llm.SEED를 쓴다는 표시(None은 "시드 없음"이라 따로 둠)
 
 
-def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT):
-    """발표 자료·스크립트에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
+def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT, proposal="", rfp=""):
+    """발표 자료·스크립트(·제안서)에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
+
+    proposal·rfp(11/30 추가, 둘 다 없으면 예전과 같은 입력·같은 호출):
+      - proposal 제안서 글: [제안서 N] 조각으로 슬라이드 뒤에 붙여 근거로 쓴다. 고른 메시지는 slide None, doc "제안서", section i
+      - rfp RFP 글: 배점표 항목(또는 앞부분)을 [참고: RFP]로 맨 앞에만. 확인용 자료에 넣지 않아 RFP 인용 후보는 버려진다
 
     입력: 슬라이드 [{n, text}], 스크립트 전체, 개수 범위(기본 3~5), warn(경고를 쌓을 리스트, None이면 새로 만듦)
           seed 1번째 질문 시드(안 주면 llm.SEED, None이면 시드 없음). 다회 추출(extract_multi, 구현기록 158)이 회차마다 바꿔 넘긴다
@@ -535,8 +574,13 @@ def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT):
     base_seed = llm.SEED if seed is _SEED_DEFAULT else seed
     # ── 1) 슬라이드마다 "글자 + 그 슬라이드 대본"을 묶어 LLM 입력 조각을 만든다. 장 없는 대본은 장 없음(0)으로 (④)
     parts, ev_slides, by = _arrange(slides, script, warn)
-    room = llm.budget(1200, SYSTEM) - RETRY_RESERVE
-    head = lambda a, b: f"메시지 개수: {a}~{b}개\n\n"  # noqa: E731
+    p_parts, p_ev = _proposal_parts(proposal)
+    parts, ev_slides = parts + p_parts, ev_slides + p_ev
+    ref = _rfp_reference(rfp)
+    system = SYSTEM + SYSTEM_DOCS if (p_parts or ref) else SYSTEM  # 제안서·RFP가 없으면 예전과 같은 프롬프트
+    room = llm.budget(1200, system) - RETRY_RESERVE
+    # 묶음마다 맨 앞에 붙는 머리: 개수 + (있으면) RFP 참고. 나눠 뽑을 때도 묶음마다 같은 참고를 본다
+    head = lambda a, b: f"메시지 개수: {a}~{b}개\n\n" + (ref + "\n\n" if ref else "")  # noqa: E731
     whole = head(*n) + "\n\n".join(f"{h}\n{b}" for _, h, b in parts)
     if llm.est_tokens(whole) <= room:
         groups = [[(k, f"{h}\n{b}") for k, h, b in parts]]  # 예전과 같은 입력(나누지 않음)
@@ -563,7 +607,7 @@ def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT):
                     "\n이미 남은 메시지:\n" + "\n".join(f"- {x['text']}" for x in kept)
             sd = None if base_seed is None else base_seed + attempt  # 1번째 7, 다시 물을 때 8 (결정기록 34) — 묶음마다 같은 규칙
             try:
-                out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=sd)
+                out = llm.call_llm(system, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=sd)
             except llm.InputTooLong as e:
                 # 어림으로 묶음을 만들었으니 1번째는 넘지 않아야 한다. 넘으면 그 묶음을 건너뛰고(다시 묻기면 그것만) 경고 (구현기록 127)
                 what = f"묶음 {gi + 1}/{k}의 다시 묻기" if attempt else f"묶음 {gi + 1}/{k}"
@@ -582,7 +626,17 @@ def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT):
     merged = []
     for i in range(max((len(s) for s in segs), default=0)):
         merged += [s[i] for s in segs if i < len(s)]
-    return {"messages": merged[: n[1]], "dropped": dropped, "model": llm.LLM_MODEL, "warn": warn}
+    return {"messages": [_doc_label(m) for m in merged[: n[1]]], "dropped": [_doc_label(d) for d in dropped],
+            "model": llm.LLM_MODEL, "warn": warn}
+
+
+def _doc_label(m):
+    """제안서 조각(번호 ≥ PROPOSAL_BASE)에서 나온 메시지는 slide None + doc "제안서" + section i로 바꾼다.
+    slide는 화면·리포트에서 '발표 자료 몇 장'으로 읽히므로 제안서 조각 번호를 그대로 두면 안 된다(백엔드 slide는 Integer, null 허용)."""
+    k = m.get("slide")
+    if isinstance(k, int) and k >= PROPOSAL_BASE:
+        return {**m, "slide": None, "doc": "제안서", "section": k - PROPOSAL_BASE}
+    return m
 
 
 # ── 다회 추출 집계 (핵심메시지 S5, 구현기록 158) ─────────────────────────────
@@ -591,7 +645,7 @@ MULTI_MIN = 2         # 채택 최소 횟수. 설계(S5) "5번 중 2번 이상" 
 MULTI_SEED_STEP = 10  # 회차마다 시드를 이만큼 띄운다: 7(·8), 17(·18), 27(·28)… — 한 회차 안의 다시 묻기 시드(+1)와 겹치지 않게
 
 
-def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5), warn=None):
+def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5), warn=None, proposal="", rfp=""):
     """시드를 바꿔 runs번 뽑고, 비슷한 메시지를 묶어 min_count번 이상 나온 묶음만 남긴다. 나온 횟수 = 신뢰도.
 
     왜(S5): 시드를 고정해도(결정기록 34) 결과가 그 시드 하나에 기대는지 모른다. 여러 번 뽑아 자주 나온 메시지만 남기면
@@ -616,7 +670,7 @@ def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5)
     clusters = []  # [{"members": [(회차, 순서, 메시지)], "runs": {회차}}]
     for k, sd in enumerate(seeds):
         w = []
-        r = extract(slides, script, n=n, warn=w, seed=sd)
+        r = extract(slides, script, n=n, warn=w, seed=sd, proposal=proposal, rfp=rfp)
         for x in w:  # 같은 경고(나눠 뽑음 등)는 회차마다 나오므로 한 번만
             if x not in warn:
                 warn.append(x)
@@ -627,7 +681,8 @@ def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5)
                 clusters.append(c)
             c["members"].append((k, j, m))
             c["runs"].add(k)
-    anywhere = " ".join(s["text"] for s in slides) + " " + (script or "")
+    # 제안서도 근거 자료다(11/30) — 빼면 제안서에서 고른 메시지가 다회 집계에서 "근거 없음"으로 버려진다
+    anywhere = " ".join(s["text"] for s in slides) + " " + (script or "") + " " + (proposal or "")
     kept, dropped = [], []
     for c in clusters:
         k0, j0, _ = c["members"][0]
