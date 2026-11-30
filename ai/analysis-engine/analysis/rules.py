@@ -136,8 +136,21 @@ LEFT_RATIO = 0.15
 
 
 def _mmss(sec):
+    """초 → "5분" / "1분 26초" / "46초". 0초는 떼어 "5분 0초"처럼 어색하지 않게 (구현기록 168)."""
     sec = int(round(sec))
-    return f"{sec // 60}분 {sec % 60}초" if sec >= 60 else f"{sec}초"
+    if sec < 60:
+        return f"{sec}초"
+    return f"{sec // 60}분" + (f" {sec % 60}초" if sec % 60 else "")
+
+
+def _eul(word):
+    """'분'·'초'로 끝나는 시간 글 뒤 목적격 조사: 분 → 을, 초 → 를 ("5분을", "13초를")."""
+    return "을" if word.endswith("분") else "를"
+
+
+def _pct(x):
+    """비율 표시. 반올림하면 기준(15%)과 같아 보이는 값(15.3%)은 소수 한 자리까지 — "15%, 15% 넘게" 같은 모순 문구를 막는다."""
+    return f"{x:.0%}" if abs(round(x * 100) - x * 100) < 0.05 or round(x * 100) != round(LEFT_RATIO * 100) else f"{x:.1%}"
 
 
 def check_time(project, duration):
@@ -161,10 +174,10 @@ def check_time(project, duration):
     extra.update(limit_sec=lim, over_sec=round(max(0.0, over), 1), left_sec=round(max(0.0, left), 1),
                  left_ratio=round(max(0.0, left) / lim, 3) if lim else None)
     if over > 0:
-        why = f"제한 {_mmss(lim)}을 {_mmss(over)} 넘김"
+        why = f"제한 {_mmss(lim)}{_eul(_mmss(lim))} {_mmss(over)} 넘김"
         return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(lim, 1), "why": why, "flag": True}], **extra)
     if lim and left / lim > LEFT_RATIO:
-        why = f"제한 {_mmss(lim)} 중 {_mmss(left)} 남김({left / lim:.0%}, {LEFT_RATIO:.0%} 넘게) — 준비한 내용을 다 말했는지"
+        why = f"제한 {_mmss(lim)} 중 {_mmss(left)} 남김({_pct(left / lim)}, {LEFT_RATIO:.0%} 넘게) — 준비한 내용을 다 말했는지"
         return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(dur, 1), "why": why, "flag": True}], **extra)
     return _check("RC2", "시간", ST_CLEAR, f"제한 {_mmss(lim)} 안, {_mmss(max(0.0, left))} 남김", **extra)
 
@@ -331,6 +344,14 @@ def find_in_doc(sentence, promise, doc_sents):
             ok = bool(word) and word in llm.norm(d)
         if ok and o > best_o:
             best, best_o = d, o
+    if best is None and promise.get("kind") == "24시간":
+        # "24시간"은 값이 그 자체로 약속(운영 시간)이라 제안서가 표 한 칸("저녁·주말 응대 | 불가 | 24시간")에만 적어도 같은 약속이다.
+        # 11/30 녹화 6편 중 1편에서 말한 문장과 표 줄의 낱말이 하나도 안 겹쳐 "제안서 밖 약속" 오탐이 났다 → 24시간은 낱말 겹침 없이
+        # 숫자(24·시간)만 있으면 찾은 것으로 본다. 다른 숫자 약속(N명 투입·N개월 안에)은 같은 숫자가 다른 뜻으로 자주 나와 그대로 둔다 (구현기록 168)
+        for d in doc_sents:
+            if any(abs(hv - 24) < 1e-6 and hu == "시간" for hv, hu, _ in C.numbers_in(d)):
+                best, best_o = d, len(st & C.stems(d))
+                break
     # 가장 가까운 문장은 겹침 CLOSEST_MIN(2)개 이상일 때만 보인다 — 1개만 겹친 문장("교육")은 엉뚱한 문장을 보여 줘서(11/30 확인)
     if near_o < CLOSEST_MIN:
         near = None
