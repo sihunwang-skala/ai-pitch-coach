@@ -417,7 +417,12 @@ def _group(parts, room):
 DEADLINE_RE = re.compile(r"(?<![\d.])(\d{1,2})\s*(월(?!\s*요)|분기)")
 # 근거 쪽 범위 "3~4개월"·"3-4개월": numbers_in은 단위가 붙은 뒤 숫자(4개월)만 읽어, 메시지의 "3개월"을 지어낸 것으로
 # 잘못 볼 수 있다 → 범위 앞 숫자도 같은 단위로 읽는다 (crosscheck 고치지 않고 여기서만)
-RANGE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[~∼〜\-–]\s*(?=\d[\d,]*(?:\.\d+)?\s*[만억천]?\s*(" + crosscheck.UNIT_RE + r"))")
+# 배율(만·억·천)도 같이 읽는다 (PR #126 리뷰 1, 구현기록 167): "3~4억 원"의 앞 3은 3억이다. 예전엔 배율을 빼고 3원으로 읽어
+# "운영비 3억 원"을 지어낸 숫자로 버리고 "운영비 3원"은 통과시켰다. 앞 숫자에 배율이 직접 붙었으면("3억~4억 원") 그것을,
+# 없으면 뒤 숫자의 배율을 쓴다. 그룹: 1 앞 숫자, 2 앞 배율, 3 뒤 배율, 4 단위
+RANGE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([만억천]?)\s*[~∼〜\-–]\s*(?=\d[\d,]*(?:\.\d+)?\s*([만억천]?)\s*("
+                      + crosscheck.UNIT_RE + r"))")
+RANGE_MULT = {"만": 1e4, "억": 1e8, "천": 1e3}  # crosscheck._scan의 아라비아 숫자 배율과 같은 값
 
 
 def _deadlines(text):
@@ -451,7 +456,7 @@ def made_up_numbers(message, evidence):
     if not want:
         return []
     have = [(v, u) for v, u, _ in crosscheck.numbers_in(hide(evidence))]
-    have += [(float(m.group(1).replace(",", "")), crosscheck.UNITS[m.group(2)])
+    have += [(float(m.group(1).replace(",", "")) * RANGE_MULT.get(m.group(2) or m.group(3), 1), crosscheck.UNITS[m.group(4)])
              for m in RANGE_RE.finditer(evidence or "")]
     have += [(v, u) for v, u, _ in _deadlines(evidence)]
     out = []

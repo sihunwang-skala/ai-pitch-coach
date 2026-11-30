@@ -278,7 +278,8 @@ def coach_materials(strategy, messages, cross):
       재료로 가지 않았다 → "어느 숫자가 맞습니까?" 질문이 나온다는 보장이 없었음. 평가위원이 가장 먼저 짚을 곳이라
       (말과 제안서가 어긋남) RFP 차이보다 앞에 둔다. 각 3개 상한은 RFP 쪽 예전 값과 맞춤(근거 기록 없음)
     보류한 숫자는 넣지 않는다: kind가 "확인해 보세요"·"고쳐 말함 — 확인해 보세요"·"판정 불가 — 사람 확인"이면 받아 적기
-      오류이거나 발표자가 바로 고친 것일 수 있어, 그걸로 질문을 만들면 근거 없는 질문이 된다 (crosscheck.SURE_STATUSES만)
+      오류이거나 발표자가 바로 고친 것일 수 있어, 그걸로 질문을 만들면 근거 없는 질문이 된다 (crosscheck.SURE_STATUSES만).
+      고쳐 말함은 철회한 앞 값에만 붙고, 고친 뒤 값은 문서와 대조해 "틀림"이면 재료에 들어간다 (구현기록 167)
     """
     m = [f"위험한 곳: {r['text']} ({r.get('why', '')})" for r in (strategy or {}).get("risks", [])][:5]
     m += [f"이번 발표에서 빠뜨린 메시지 {c['id']}: {c['text']}" for c in (messages or {}).get("checks", []) if not c["pass"]]
