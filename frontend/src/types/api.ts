@@ -542,18 +542,20 @@ export interface MyQuestionsUpdateRequest {
 // GET /api/proposals/{proposalId}/key-messages → KeyMessage[]
 // PUT /api/proposals/{proposalId}/key-messages   요청 KeyMessagesUpdateRequest → 응답 KeyMessage[] (바뀐 목록)
 // 하나씩 더하고 지우는 주소는 없음. 바꿀 때마다 목록 전체를 보내서 통째로 바꿈
-// (11/25 승민 님과 정한 모양. 백엔드는 아직 없어서 지금은 가짜 데이터로만 움직임)
-export type KeyMessageSource = 'AUTO' | 'USER'; // AUTO: AI가 발표 자료에서 뽑음(추천) / USER: 직접 추가
+// (백엔드 keymessage/KeyMessageController와 같은 모양. 11/25에 정한 { text, slide }에서 출처·근거를 같이 보내는 것으로 바뀜)
+export type KeyMessageSource = 'AUTO' | 'USER'; // AUTO: AI가 발표 자료에서 뽑은 것을 고름(추천) / USER: 직접 추가
 
 export interface KeyMessage {
   id: number;
   text: string;
-  slide: number | null; // 그 내용이 나오는 장. 없으면 null
-  quote: string | null;
-  why: string | null;
   source: KeyMessageSource;
+  why: string | null; // 자동 추출 근거. 직접 적었으면 null
+  slide: number | null; // 근거가 있는 장. 모르면 null
 }
 
+// 목록 한 줄을 저장할 때 보내는 값 (id만 빼고 같음). 최대 10개, 한 줄 300자
+export type KeyMessageItem = Omit<KeyMessage, 'id'>;
+
 export interface KeyMessagesUpdateRequest {
-  messages: { text: string; slide: number | null }[]; // id·source는 보내지 않음
+  messages: KeyMessageItem[]; // 보낸 순서가 화면 순서. 빈 목록이면 모두 지움
 }
