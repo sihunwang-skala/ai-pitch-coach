@@ -5,6 +5,8 @@
   2. 조음 속도 = 군말 뺀 음절 ÷ (첫말~끝말 − 쉼 합), 단위·뺀 시간이 함께 나옴
   3. 강약 변화는 마이크 음량을 통째로 올려도(모든 dB +10) 같은 값
   4. 단어가 없으면 모두 None
+  5. (리뷰 #141) 마지막 단어 시각에 끝 무음 0.5초가 붙어도 조음 시간은 실제 말한 1.5초
+  6. (리뷰 #141) 높낮이 거르기: 200→320Hz 실제 강조(8.14반음)는 남기고, 절반 높이 옥타브 오류는 뺀다
 """
 import sys
 from pathlib import Path
@@ -43,5 +45,17 @@ lv2 = A.fluency_prosody(words, db + 10, voiced)["loudness_variation"]
 check("강약 변화가 잡힘(표준편차 > 2dB)", lv["sd_db"] > 2, True)
 check("마이크 음량을 올려도 강약 변화 같음", (lv["sd_db"], lv["range_db"]), (lv2["sd_db"], lv2["range_db"]))
 check("단어 없으면 None", A.fluency_prosody([], db, voiced), {"pauses": None, "articulation": None, "loudness_variation": None})
+# 5. 끝 무음: 0~1.5초 말, 1.5~2.0초 무음인데 단어 끝 시각이 2.0초
+v5 = np.zeros(300, bool)
+v5[:150] = True
+ar5 = A.fluency_prosody([{"start": 0.0, "end": 2.0, "word": "안녕하십니까"}], np.where(v5, 60.0, 20.0), v5)["articulation"]
+check("끝 무음 0.5초는 조음 시간에서 빠짐", (ar5["phonation_sec"], ar5["rate"]), (1.5, 4.0))
+# 6. 높낮이 거르기
+for name, hz, want in [("강조 200→320Hz(80% 200Hz)는 남음", np.r_[np.full(400, 200.0), np.full(50, 320.0)], 8.14),
+                       ("강조 200→320Hz(75%)도 남음", np.r_[np.full(300, 200.0), np.full(100, 320.0)], 8.14)]:
+    k = A.octave_filtered(hz)
+    check(name, round(float(np.ptp(np.percentile(12 * np.log2(k), [10, 90]))), 2), want)
+hz6 = np.r_[np.full(800, 227.0), np.full(110, 75.0), np.full(20, 460.0)]  # 절반 아래·두 배 옥타브 오류
+check("옥타브 오류(75Hz·460Hz)는 빠지고 227Hz만 남음", sorted(set(A.octave_filtered(hz6).tolist())), [227.0])
 print("실패:", bad or "없음")
 sys.exit(1 if bad else 0)

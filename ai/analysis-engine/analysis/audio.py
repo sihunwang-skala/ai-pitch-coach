@@ -584,9 +584,7 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
         if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
             continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
         t0, t1 = a / 100, b / 100
-        # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
-        # 예전엔 시작 시각 t0만 봐서, 단어 시각이 늦게 찍힌 "음"보다 0.43초 일찍 시작한 같은 소리를 한 번 더 셌다(군말 시험 녹음)
-        if int(t0 // win) in gate and not any(t0 <= f.get("end", f["t"]) + 0.3 and t1 >= f["t"] - 0.3 for f in fillers):
+        if int(t0 // win) in gate and not any(f["t"] - 0.3 <= t0 <= f.get("end", f["t"]) + 0.3 for f in fillers):
             out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
     return out
 
@@ -622,6 +620,25 @@ LONG_PAUSE_SEC = 2.0   # [설계값] "아주 긴 쉼" 따로 세기 — 문헌 �
 LOUD_STEP_SEC = 0.10   # [설계값] 강약 변화를 볼 단위 — 음절(평소 0.2초) 반쯤, 10ms 프레임은 자음·모음 차이까지 섞여 너무 잘다
 
 
+OCTAVE_LOW, OCTAVE_HIGH = 0.62, 1.9  # [설계값] 목소리 중앙값 대비 이 범위 밖은 옥타브 오류로 본다(아래 설명)
+
+
+def octave_filtered(hz):
+    """높낮이(Hz) 중 옥타브 오류로 보이는 값을 뺀다: 중앙값의 0.62배 미만(절반 높이 근처·그 아래) 또는 1.9배 초과(두 배 근처).
+
+    왜 이 방식: 처음엔 화자 맞춤 범위 [0.75×하위 25%, 1.5×상위 25%]를 썼는데, 한 높이가 75% 넘게 차지하면 상한이 그 높이의 1.5배가 되어
+      실제 강조(200→320Hz, 8.14반음)까지 0반음으로 지웠다(팀 리뷰 #141). 옥타브 오류는 중심의 거의 절반·두 배로 튀는 값이라
+      중앙값 대비 비율로만 거르면 강조(1.6배 = +8반음)는 남고 오류만 빠진다.
+    확인: 합성 200→320Hz 강조 8.14 → 8.14반음 그대로 / 녹화01(중앙 227Hz, 11%가 70~85Hz) 21.6 → 7.2반음 / 녹화03 9.4 → 7.6
+    0.62(−8.3반음)·1.9(+11.1반음): 절반(0.5)·두 배(2.0)와 말할 때 흔한 높낮이 폭(약 ±8반음) 사이에 둔 설계값 — 사람 채점과 맞대 볼 값
+    """
+    hz = np.asarray(hz, float)
+    if len(hz) == 0:
+        return hz
+    med = np.median(hz)
+    return hz[(hz >= OCTAVE_LOW * med) & (hz <= OCTAVE_HIGH * med)]
+
+
 def fluency_prosody(words, db, voiced, start=None, end=None):
     """쉼·조음 속도·발화 중 강약 변화 (점수에 안 씀, report.prosody에 더함).
 
@@ -635,6 +652,7 @@ def fluency_prosody(words, db, voiced, start=None, end=None):
       articulation: 조음 속도 = 군말 뺀 음절 수 ÷ (첫말~끝말 시간 − 0.25초 이상 쉼 합)
         rate(음절/초)·unit·syllables·span_sec·excluded_pause_sec·phonation_sec·pause_min_sec를 함께 남겨 기존 spm(1초 이상 멈춤만 뺌,
         음절/분)과 단위·뺀 시간이 다름을 비교할 수 있게 한다. 한국어 낭독 규준 약 6.0음절/초(청년 6.7, 100ms 쉼 기준)
+      첫말~끝말은 실제 말소리 프레임으로 좁힌다(끝 무음이 조음 시간에 더해지지 않게)
       loudness_variation: 말하는 동안의 강약 변화 — 목소리 프레임 dB를 0.1초씩 중앙값으로 묶어
         sd_db(표준편차)·range_db(10~90 백분위 폭)·steps(묶음 수). 상대값이라 마이크 음량·거리와 무관(같은 dB 이동은 표준편차를 안 바꿈).
         마이크 품질(scenes.capture의 말소리-바탕 대비)·핵심 문장 강조(scenes 장면 카드)와 다른 것: 그 둘은 소리 크기 수준·특정 문장,
@@ -645,6 +663,12 @@ def fluency_prosody(words, db, voiced, start=None, end=None):
     if not ws:
         return out
     a, b = ws[0]["start"], ws[-1]["end"]
+    # 첫말·끝말 시각을 실제 말소리가 있는 프레임으로 좁힌다 — 받아 적기는 마지막 단어 끝 시각을 뒤 무음까지 늘이는 일이 많고,
+    # silences()는 다시 말소리가 나와야 쉼을 닫으므로 맨 끝 무음은 쉼으로 안 잡혀 조음 시간에 더해졌다
+    # (팀 리뷰 #141: 끝에 무음 0.5초가 붙은 예에서 조음 시간이 1.5초가 아니라 2초)
+    vi = np.where(voiced[int(a * 100):min(int(b * 100), len(voiced))])[0]
+    if len(vi):
+        a, b = (int(a * 100) + vi[0]) / 100, (int(a * 100) + vi[-1] + 1) / 100
     span = max(b - a, 0.0)
     gaps = silences(voiced, PAUSE_MIN_SEC, a, b)
     starts = [(w["start"], w["word"].strip()) for w in ws]
@@ -796,13 +820,9 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         region = f0[int(win["start"] * 50):int(win["end"] * 50)]
         hz = region[np.isfinite(region) & (region > 0)]
         if len(hz) > 50:
-            # 화자 맞춤 범위로 옥타브 오류를 걸러 낸 뒤 10–90 백분위 폭(반음). 범위 = [0.75×하위 25%, 1.5×상위 25%]
-            # (2단계 화자 맞춤 F0 범위 권고, 06 reports/음절 단위 운율 유창성 지표.md 3장). 왜: pYIN이 찾는 가장 낮은 값(70Hz) 근처로
-            # 절반 높이를 잘못 잡는 일이 있어, 녹화01(중앙 227Hz)에서 11%가 70~85Hz로 잡혀 폭이 21.6반음 → 걸러 내면 7.1반음.
-            # 걸러 내기 전 값(pitch_range_raw_st)·걸러 낸 비율(pitch_octave_suspect_ratio)도 남겨 비교할 수 있게 한다.
-            # 점수에 쓰는 pitch_std_st(v0.9)는 그대로 둔다 — 같은 걸러 내기를 1.0 기준표 후보 때 함께 판단
-            q25, q75 = np.percentile(hz, [25, 75])
-            kept = hz[(hz >= 0.75 * q25) & (hz <= 1.5 * q75)]
+            # 옥타브 오류를 걸러 낸 뒤 10–90 백분위 폭(반음) — octave_filtered 설명. 거르기 전 값·뺀 비율도 남긴다.
+            # 점수에 쓰는 pitch_std_st(v0.9)는 그대로 둔다 — 같은 거르기를 1.0 기준표 후보 때 함께 판단
+            kept = octave_filtered(hz)
             prosody["pitch_range_raw_st"] = round(float(np.ptp(np.percentile(12 * np.log2(hz), [10, 90]))), 2)
             prosody["pitch_octave_suspect_ratio"] = round(1 - len(kept) / len(hz), 3)
             base = kept if len(kept) > 50 else hz
