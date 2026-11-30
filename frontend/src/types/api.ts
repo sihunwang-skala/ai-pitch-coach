@@ -539,3 +539,23 @@ export interface MyQuestion {
 export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
+
+// ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
+export interface CoachQuestionRequest {
+  question: string; // 1~500자
+}
+
+export interface CoachRef {
+  quote: string; // 발표자가 실제로 한 말 (전사문에 그대로 있는 것만)
+  startSec: number | null; // 그 말을 한 시각(초). 누르면 영상이 그 시각부터 재생
+  slide: number | null; // 그때 장 번호. 모르면 null
+  slideInAnswer: boolean | null; // 답이 말한 장과 같은가. false면 다른 장에서 한 말
+}
+
+export interface CoachAnswer {
+  answerable: boolean; // false면 리포트로 답할 수 없는 질문 (answer가 그 안내)
+  answer: string;
+  refs: CoachRef[];
+  unverifiedNumbers: string[]; // 리포트·전사문·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
+  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 전사문·리포트에 없는 말
+}
