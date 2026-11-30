@@ -32,6 +32,8 @@ public enum ErrorCode {
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
     UNSUPPORTED_SCHEMA(HttpStatus.UNPROCESSABLE_ENTITY, "지원하지 않는 리포트 형식이에요"),
     ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),
+    COACH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 코치가 지금 답하지 못했어요. 잠시 뒤 다시 물어봐 주세요"),
+    COACH_INPUT_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "리포트와 질문이 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 질문을 줄여 주세요"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),

@@ -229,4 +229,26 @@ class AttemptServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(expected);
     }
+
+    // ── AI 코치가 물을 리포트 (리포트 화면과 같은 규칙) ──
+
+    @Test
+    void AI_코치는_끝난_회차의_엔진_리포트_id로_묻고_분석_중이거나_실패면_막음() {
+        Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{}");
+        Attempt analyzing = Attempt.uploaded(proposal, 2);
+        analyzing.markAnalyzing("engine-2");
+        Attempt failed = Attempt.uploaded(proposal, 3);
+        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
+        when(attemptRepository.findById(1L)).thenReturn(Optional.of(done));
+        when(attemptRepository.findById(2L)).thenReturn(Optional.of(analyzing));
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
+
+        assertThat(service.getReportEngineId(7L, 1L)).isEqualTo("engine-1");
+        assertThatThrownBy(() -> service.getReportEngineId(7L, 2L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_NOT_READY);
+        assertThatThrownBy(() -> service.getReportEngineId(7L, 3L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
+    }
 }
