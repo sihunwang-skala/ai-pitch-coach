@@ -6,6 +6,7 @@ import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessageService;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,7 @@ public class EngineProjectLinker {
     private final AttemptService attemptService;
     private final EngineClient engineClient;
     private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
+    private final KeyMessageService keyMessageService; // 꼭 전달할 메시지
 
     // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌
     public String ensureProject(Long proposalId) {
@@ -47,7 +49,24 @@ public class EngineProjectLinker {
         syncSlides(proposalId, projectId, reused ? proposal.getEngineSlidesVersion() : null);
         syncText(proposalId, projectId, DocumentType.RFP, reused ? proposal.getEngineRfpVersion() : null);
         syncText(proposalId, projectId, DocumentType.PROPOSAL_DOC, reused ? proposal.getEngineProposalDocVersion() : null);
+        syncMessages(proposalId, projectId);
         return projectId;
+    }
+
+    /**
+     * 꼭 전달할 메시지를 엔진 발표 건에 보냄 → 엔진이 발표에서 말했는지 판정 (리포트 "빠뜨린 메시지" 카드).
+     * 버전 기록 없이 매번 보냄: 많아야 10줄이라 가볍고, 기록을 두면 메시지를 고칠 때마다 버전도 올려야 해서 놓치기 쉬움
+     * 빈 목록이어도 보냄: 엔진에는 자동 추출이 저장해 둔 메시지나 예전 목록이 남아 있을 수 있음 → 우리 목록(빈 것)으로 덮어야
+     * 사용자가 지운 메시지로 판정하지 않음
+     * 보내기가 실패해도 분석은 계속 (syncSlides와 같음). 이번 리포트는 엔진에 남아 있던 메시지로 판정될 수 있음
+     */
+    private void syncMessages(Long proposalId, String engineProjectId) {
+        try {
+            engineClient.updateProjectMessages(engineProjectId, keyMessageService.findForEngine(proposalId));
+        } catch (BusinessException e) {
+            log.warn("메시지를 엔진에 보내지 못해 이번 분석은 엔진에 있던 메시지로 진행: proposalId={} reason={}",
+                    proposalId, e.getErrorCode());
+        }
     }
 
     /**
