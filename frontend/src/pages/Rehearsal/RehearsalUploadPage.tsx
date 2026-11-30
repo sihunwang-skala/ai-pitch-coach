@@ -1,7 +1,7 @@
 // pages/Rehearsal/RehearsalUploadPage.tsx — 발표 리허설 · 영상 올리기 (찍어 둔 영상을 올려 분석, 피그마 v4 '영상 올리기')
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { MAX_VIDEO_BYTES } from '@/api/videos';
+import { MAX_VIDEO_BYTES, MAX_VIDEO_MIN } from '@/api/videos';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { resumeWatching, stopWatching, watchAnalysis } from '@/lib/analysisWatch';
@@ -96,6 +96,14 @@ function Upload({ proposalId }: { proposalId: number }) {
     setFileError(problem);
     if (problem !== null) return;
     const videoSec = await readVideoDurationSec(file);
+    // 길이 상한을 넘으면 올리지 않음: 올려도 엔진이 분석 전에 실패시킴 (1GB 영상을 다 올린 뒤에야 알게 되지 않게)
+    // 길이를 모르면(null) 그대로 올림 — 엔진이 다시 재서 판단
+    if (videoSec !== null && videoSec > MAX_VIDEO_MIN * 60) {
+      setFileError(
+        `${MAX_VIDEO_MIN}분보다 긴 영상은 분석할 수 없어요. ${MAX_VIDEO_MIN}분 안으로 줄여서 올려 주세요.`,
+      );
+      return;
+    }
     setUploadRatio(0);
     // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
