@@ -49,6 +49,9 @@ MEDIA_PREFIX = os.environ.get("MEDIA_PREFIX", "videos/")
 MEDIA_URL_HOSTS = [h.strip().lower() for h in os.environ.get("MEDIA_URL_HOSTS", "").split(",") if h.strip()]  # 로컬 시험용: 정확히 같은 호스트면 버킷 검사 생략
 MEDIA_URL_ALLOW_HTTP = os.environ.get("MEDIA_URL_ALLOW_HTTP") == "1"  # 로컬 시험용. 배포는 https만
 MEDIA_MAX_MB = int(os.environ.get("MEDIA_MAX_MB", "2048"))
+# 영상 길이 상한(분). 넘으면 받아 적기·AI 판정 전에 실패로 끝낸다 — 긴 영상 한 건이 GPU·OpenAI 비용을 크게 쓰지 않게(팀 사용량 제한 2번, 11/30).
+# 20분: 팀 시험 영상은 15분까지(결정기록 27)이고 실제 제안 발표는 그보다 짧아, 여유를 두고 20분. 0이면 확인하지 않는다
+MAX_VIDEO_MIN = float(os.environ.get("MAX_VIDEO_MIN", "20"))
 # 받은 영상은 PVC가 아니라 임시 디스크(emptyDir)에 두고, 분석 성공·실패와 관계없이 지운다. 리포트·전사문·감지 결과는 PVC(DATA)
 MEDIA_TMP = Path(os.environ.get("MEDIA_TMP_DIR", "/tmp/engine-media"))
 logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx INFO 로그는 요청 주소 전체(서명 포함)를 찍는다
@@ -99,6 +102,80 @@ def _check_media_url(url):
             raise HTTPException(400, f"팀 버킷({MEDIA_BUCKET}/{MEDIA_PREFIX}) 주소만 받음: {_safe_url(url)}")
     ext = Path(unquote(u.path)).suffix.lower()
     return ext if ext in MEDIA_EXTS else ".mp4"
+
+
+class VideoTooLong(RuntimeError):
+    """영상이 MAX_VIDEO_MIN분을 넘음. error.json의 code가 이 이름이라 백엔드가 다른 실패와 나눌 수 있다(다시 요청해도 같은 결과)."""
+
+
+class VideoLengthUnknown(RuntimeError):
+    """상한이 켜져 있는데 영상 길이를 확인하지 못함. 비용 상한이 뚫리지 않게 분석하지 않고 끝낸다(#118 리뷰, 지원)."""
+
+
+def _media_seconds(media, stop_after=None, timeout=300):
+    """영상 길이(초) = 모든 트랙(소리·화면) 중 가장 늦게 끝나는 시각. 모르면 None.
+    ① ffprobe의 컨테이너 길이(mp4·mov 등은 바로 나옴. 컨테이너 길이는 트랙 중 가장 긴 것)
+    ② 없으면(브라우저 MediaRecorder로 찍은 webm은 길이 칸이 비어 있는 경우가 많다) 패킷 시각을 처음부터 흘려 읽어
+       패킷 끝(pts + duration)의 최댓값. 디코딩 없이 패킷 머리만 읽어 빠르다(실제 5.5분 녹화 0.2초).
+       - stop_after(초)를 넘는 패킷이 나오면 그 자리에서 ffprobe를 끝내고 그 값을 돌려준다(상한 초과만 알면 됨)
+       - 넘지 않았으면 정상 EOF(종료 상태 0)까지 읽었을 때만 길이로 인정한다
+       #118 리뷰(지원) 고침 이력: 소리만 디코딩 → 화면이 더 길거나 소리 없는 영상을 짧게 잡음 / -read_intervals로 잘라 읽기 →
+       녹화 일시정지로 시각이 크게 빈 파일(0~1초, 9~10초)을 범위 안 마지막 패킷(1초)으로 짧게 판정. 그래서 흘려 읽기로 바꿈.
+       패킷 목록을 메모리에 모으지 않는다(한 줄씩 읽고 버림)
+    프로세스가 0이 아닌 상태로 끝나면(깨진 파일) 또는 timeout초가 지나면 중간까지 읽은 값을 쓰지 않고 None"""
+    import subprocess
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(media)],
+                           capture_output=True, text=True, timeout=60)
+        out = r.stdout.strip()
+        if r.returncode == 0 and out and out != "N/A" and float(out) > 0:
+            return float(out)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    try:
+        proc = subprocess.Popen(["ffprobe", "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
+                                 str(media)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+    # 시간 초과: 읽는 동안 멈춘 ffprobe를 타이머가 끝낸다(끝내면 stdout이 닫혀 아래 반복이 끝나고, 종료 상태가 0이 아니라 None)
+    timed_out = threading.Event()
+
+    def _kill():
+        timed_out.set()
+        proc.kill()
+    timer = threading.Timer(timeout, _kill)
+    timer.start()
+    end = None
+    try:
+        for line in proc.stdout:
+            pts, _, dur = line.strip().partition(",")
+            try:
+                t = float(pts) + (float(dur) if dur and dur != "N/A" else 0.0)
+            except ValueError:
+                continue  # pts가 N/A인 패킷
+            end = t if end is None or t > end else end
+            if stop_after is not None and end > stop_after:
+                return end  # 상한 초과 확정: 나머지는 읽지 않는다(finally에서 프로세스 정리)
+        return end if proc.wait() == 0 and not timed_out.is_set() and end and end > 0 else None
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+def _check_length(media):
+    """MAX_VIDEO_MIN을 넘으면 VideoTooLong, 길이를 못 재면 VideoLengthUnknown. 0이면 확인하지 않는다."""
+    if MAX_VIDEO_MIN <= 0:
+        return
+    limit = MAX_VIDEO_MIN * 60
+    sec = _media_seconds(media, stop_after=limit)
+    if sec is None:
+        raise VideoLengthUnknown("영상 길이를 확인하지 못함 — 파일이 깨졌거나 읽을 수 없는 형식(mp4로 다시 올려 주세요)")
+    if sec > limit:
+        # 패킷을 흘려 읽을 때는 상한을 넘는 순간 멈춰 실제 길이를 모르므로 "넘음"만 적는다
+        raise VideoTooLong(f"영상이 {MAX_VIDEO_MIN:g}분을 넘음 — {MAX_VIDEO_MIN:g}분 이하로 올려 주세요")
 
 
 class MediaUrlExpired(RuntimeError):
@@ -157,6 +234,9 @@ def _run(sid, media, timeline, title, url=None):
         if url:  # 분석 lock 밖에서 받는다. 받는 동안 다른 요청(실시간 자막 등)이 막히지 않게
             job.update(step="영상 받는 중", stage="TRANSCRIBING")  # 영상 받기도 화면에서는 "받아쓰기" 단계 (구현기록 87)
             _download(url, media)
+        # 길이 확인은 lock 밖·받아 적기 전에: 긴 영상이 앞 작업을 기다리게 하거나 GPU·LLM을 쓰기 전에 끝낸다
+        job.update(step="영상 길이 확인 중")
+        _check_length(media)
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
