@@ -17,6 +17,7 @@ import com.captainq.coach.global.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -248,8 +249,17 @@ public class AttemptService {
     // engineReportId는 원본 JSON의 id가 아니라 요청으로 받은 값을 씀 — 원본에 id가 없어도 중복 검사가 뚫리지 않게
     public Long saveImported(Long proposalId, String engineReportId, EngineReportHeader header, String reportJson) {
         // 제안을 이 트랜잭션 안에서 다시 꺼냄 — 밖에서 꺼낸 엔티티는 JPA가 관리하지 않아 touch()가 저장되지 않음
-        Proposal proposal = proposalRepository.findById(proposalId)
+        Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+
+        // 엔진 응답을 기다리는 동안 제안이 새 엔진 프로젝트와 연결됐을 수 있다.
+        String linkedId = proposal.getEngineProjectId();
+        if (!StringUtils.hasText(linkedId)) {
+            throw new BusinessException(ErrorCode.ENGINE_PROJECT_NOT_LINKED);
+        }
+        if (!linkedId.equals(header.engineProjectId())) {
+            throw new BusinessException(ErrorCode.REPORT_PROJECT_MISMATCH);
+        }
 
         // 엔진을 기다리는 사이 같은 리포트를 다른 요청이 먼저 저장했는지 다시 확인 (버튼 두 번 누름)
         // 그래도 동시에 들어오면 engineReportId unique 제약이 마지막으로 막음

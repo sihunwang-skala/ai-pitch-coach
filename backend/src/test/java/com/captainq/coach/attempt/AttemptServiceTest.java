@@ -2,6 +2,7 @@ package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -43,6 +44,17 @@ class AttemptServiceTest {
     void setUp() {
         when(proposal.getId()).thenReturn(7L);
         when(proposal.getTitle()).thenReturn("신사업 제안");
+    }
+
+    @Test
+    void 저장_전에_발표_건이_바뀌면_가져오기를_거절한다() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        when(proposal.getEngineProjectId()).thenReturn("new-project");
+        EngineReportHeader header = mock(EngineReportHeader.class);
+        when(header.engineProjectId()).thenReturn("old-project");
+
+        assertError(() -> service.saveImported(7L, "report", header, "{}"), ErrorCode.REPORT_PROJECT_MISMATCH);
+        verify(attemptRepository, never()).save(any());
     }
 
     @Test
