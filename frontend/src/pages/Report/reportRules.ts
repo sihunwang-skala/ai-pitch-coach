@@ -283,3 +283,10 @@ export function printTitle(header: ReportHeader): string {
     .filter((part) => part !== '')
     .join('_');
 }
+
+// AI 코치 대화창이 비어 있을 때 보여 주는 예시 질문 (누르면 바로 물음). 리포트로 답할 수 있는 질문만
+export const COACH_SUGGESTIONS = [
+  '어디를 먼저 고치면 좋을까요?',
+  '말이 빨랐던 곳은 어디예요?',
+  '빠뜨린 메시지를 어떻게 넣으면 좋을까요?',
+];

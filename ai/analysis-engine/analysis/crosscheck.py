@@ -4,6 +4,8 @@
    - 제안서와 다름 → "틀림" (우리 문서와 말이 다름: 발표자 실수)
    - RFP와 다름 → "질문 나올 수 있음" (발주처 요구와 다름: 일부러 다르게 제안했을 수도 있으니 근거를 준비)
    규칙 코드로만 한다: 단위가 같고, 숫자 주변 낱말이 겹치는 문서 문장을 같은 항목으로 본다. 같은 값이 하나라도 있으면 맞는 것으로 친다.
+   - 보류 (11/30, 구현기록 130·131): 받아 적기 오류로 보이면 "확인해 보세요", 바로 고쳐 말했으면 "고쳐 말함 — 확인해 보세요",
+     확신값도 낮으면 "판정 불가 — 사람 확인". 섞인 표기("3백 통"·"2만 7천 명"·"일 점 오 배"·"20인") 읽기는 구현기록 129
 2. 용어 점검 (검토 E4): RFP의 공식 용어를 발표에서 썼는지, 같은 대상을 다른 이름으로 불렀는지 (LLM + 인용 대조).
 
 "우리 문서"(proposal_text 자리): 제안서가 없으면 pipeline이 발표 자료 글자 + 스크립트를 넘긴다 (구현기록 31).
@@ -22,7 +24,10 @@ NATIVE = {"한": 1, "하나": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "석": 
           "일곱": 7, "여덟": 8, "아홉": 9, "열": 10, "스무": 20, "스물": 20, "서른": 30, "마흔": 40, "쉰": 50}
 UNITS = {"%": "%", "퍼센트": "%", "프로": "%", "개월": "개월", "달": "개월", "명": "명", "통": "건", "분": "분",
          "시간": "시간", "일": "일", "년": "년", "건": "건", "개": "개", "원": "원", "배": "배", "초": "초", "곳": "곳",
-         "주": "주", "회": "회", "번": "회", "대": "대", "점": "점", "페이지": "쪽", "쪽": "쪽", "TPS": "TPS"}
+         "주": "주", "회": "회", "번": "회", "대": "대", "점": "점", "페이지": "쪽", "쪽": "쪽", "TPS": "TPS",
+         "인": "명"}
+# 인 → 명 (구현기록 129, T4 ①): 제안서 표의 "20인 이상"·"상담원 20인"은 사람 수. '인'은 "확인·백인·오인식"처럼 낱말 속에도
+# 흔해서 아라비아 숫자 바로 뒤("20인")일 때만 단위로 본다(_scan에서 한자어·고유어 수 + 인은 버림)
 # 통 → 건: 전화 "1200통"과 문서 표 "1,200건"은 같은 것을 센 말. 따로 두면 같은 값을 못 찾고 같은 줄의 다른 숫자
 # (370통)와 비교해 "틀림"을 냈다(11/27 녹화 6편 오탐 6건, 구현기록 114)
 UNIT_RE = "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True))
@@ -32,10 +37,15 @@ NATIVE_RE = "|".join(sorted(NATIVE, key=len, reverse=True))
 
 def sino_value(s):
     """한자어 수 글자를 숫자로 바꾼다. 예: "천이백" → 1200, "육십이" → 62, "삼만" → 30000.
-    십·백·천은 앞 숫자가 없으면 1로 본다("십" = 10)."""
+    십·백·천은 앞 숫자가 없으면 1로 본다("십" = 10).
+    아라비아 숫자가 섞여도 된다: 이어진 숫자를 한 수로 본다 — "3백" → 300, "천 2백" → 1200, "2만 7천" → 27000
+    (빈칸은 건너뜀, 구현기록 129)"""
     total, section, num = 0, 0, 0
-    for ch in s:
-        if ch in SINO:
+    for tok in re.findall(r"\d+|\S", s):
+        ch = tok
+        if tok.isdigit():
+            num = int(tok)
+        elif ch in SINO:
             num = SINO[ch]
         elif ch in SMALL:
             section += (num or 1) * SMALL[ch]
@@ -46,6 +56,41 @@ def sino_value(s):
     return total + section + num
 
 
+def _mix_ok(s):
+    """섞인 표기의 자릿수 순서가 맞나. 한 만 단위 안에서는 천 → 백 → 십 차례로 작아져야 하고, 만·억·조는 커지면 안 된다.
+    예: "천 2백" O, "2만 7천" O, "천만" O(천 다음 만은 묶음을 끝냄), "백 천" X, "만 억" X (구현기록 129)"""
+    small, big = 10 ** 5, 10 ** 13
+    for ch in re.sub(r"[\d\s영공일이삼사오육륙칠팔구]", "", s):
+        if ch in SMALL:
+            if SMALL[ch] >= small:
+                return False
+            small = SMALL[ch]
+        else:
+            if BIG[ch] >= big:
+                return False
+            big, small = BIG[ch], 10 ** 5
+    return True
+
+
+def sino_read(n):
+    """정수를 한자어 수 읽기로: 300 → "삼백", 1200 → "천이백", 16000 → "만육천". 소리 비교(_sound_alike_value)에 쓴다.
+    십·백·천·만 앞의 1은 읽지 않는다(말할 때 "일천"이 아니라 "천"). 0이나 정수가 아니면 ""."""
+    if n != int(n) or n <= 0 or n >= 10 ** 16:
+        return ""
+    n, digits, out = int(n), "영일이삼사오육칠팔구", ""
+    for bi, bch in ((3, "조"), (2, "억"), (1, "만"), (0, "")):
+        part = n // (10 ** (4 * bi)) % 10000
+        if not part:
+            continue
+        seg = ""
+        for k, kch in ((3, "천"), (2, "백"), (1, "십"), (0, "")):
+            d = part // (10 ** k) % 10
+            if d:
+                seg += ("" if (d == 1 and kch) else digits[d]) + kch
+        out += ("" if (seg == "일" and bch) else seg) + bch
+    return out
+
+
 def native_value(s):
     """고유어 수를 숫자로 바꾼다. 예: "여섯" → 6, "스물셋" → 23. 표에 없는 말이면 None."""
     m = re.match(rf"({NATIVE_RE})({NATIVE_RE})?$", s)
@@ -54,10 +99,22 @@ def native_value(s):
     return NATIVE[m.group(1)] + (NATIVE[m.group(2)] if m.group(2) else 0)
 
 
-# '숫자 + 단위' 찾기: ① 아라비아 숫자(1,200·3.5, 뒤에 만·억·천 가능, "370여 통"의 '여'도 — 어림으로 봄, 구현기록 114) ② 한자어 수(삼 점 오 처럼 소수 가능) ③ 고유어 수
+# 섞인 표기·띄어 쓴 큰 수 (구현기록 129, T4 ①): Whisper는 "삼백 통"을 "3백 통", "천이백"을 "천 2백", "이만 칠천"을
+# "2만 7천"으로 적을 때가 있다. 예전 규칙은 아라비아 숫자 뒤에 만·억·천만 받고 한자어 수는 붙어 있어야만 이어 읽어서
+# "3백 통" → 100, "2만 7천 명" → 7000, "만 육천 명" → 6000으로 읽었다(앞 조각을 버리고 단위 바로 앞 조각만 읽음).
+# 방법: 조각 = (아라비아 숫자 | 한자어 한 자리 수)? + 자릿수 글자(십·백·천·만·억·조). 조각끼리 빈칸 한 개까지 허용해 이어 읽고
+#       맨 끝에 자릿수 없는 한 자리 수(천이백"오")를 붙일 수 있다. 값은 sino_value가 아라비아 숫자도 한 '수'로 받아 계산한다
+# 막는 것: ① 한자어 글자로 시작하면 앞 글자가 한글이 아니어야 한다 — "이것만 3천 명"의 조사 '만'을 1만으로 이어 읽지 않게
+#          ② 자릿수 순서가 맞아야 한다(_mix_ok: 천 → 백 → 십, 만 → 억 거꾸로 같은 것은 버림)
+#          ③ 자릿수 글자가 최소 하나 있어야 한다(한 글자 "이"·"오" 같은 일반 낱말은 예전 규칙 그대로 건너뜀)
+_D1 = r"(?:\d+|[영공일이삼사오육륙칠팔구])"
+MIX_RE = rf"(?:(?<![가-힣])|(?=\d)){_D1}?[십백천만억조](?:\s?{_D1}?[십백천만억조])*{_D1}?"
+
+# '숫자 + 단위' 찾기: ⓪ 섞인 표기(위 MIX_RE, 맨 앞에 둬서 먼저 시도) ① 아라비아 숫자(1,200·3.5, 뒤에 만·억·천 가능, "370여 통"의 '여'도 — 어림으로 봄, 구현기록 114) ② 한자어 수(삼 점 오 처럼 소수 가능) ③ 고유어 수
 # 단위가 붙은 숫자만 잡는다(단위 없는 숫자는 무엇을 센 것인지 몰라 비교할 수 없음)
 NUM_RE = re.compile(
-    rf"(?P<dig>\d[\d,]*(?:\.\d+)?)\s*(?P<big>[만억천]?)\s*(?P<yeo>여\s*)?(?P<u1>{UNIT_RE})"
+    rf"(?P<mix>{MIX_RE})\s*(?P<myeo>여\s*)?(?P<u0>{UNIT_RE})"
+    rf"|(?P<dig>\d[\d,]*(?:\.\d+)?)\s*(?P<big>[만억천]?)\s*(?P<yeo>여\s*)?(?P<u1>{UNIT_RE})"
     rf"|(?P<sino>{SINO_RE})(?:\s*점\s*(?P<frac>[영공일이삼사오육칠팔구]+))?\s*(?P<u2>{UNIT_RE})"
     rf"|(?P<nat>(?:{NATIVE_RE})(?:\s?(?:{NATIVE_RE}))?)\s*(?P<u3>{UNIT_RE})")
 
@@ -85,16 +142,23 @@ def _prev_word(text, start):
     return w[-1] if w else ""
 
 
-def numbers_at(text):
-    """numbers_in과 같은 규칙으로 찾되 자리와 어림 표시까지: [(값, 단위, 원문 조각, 어림인가, 상대 기간인가)].
-    check_numbers가 말한 숫자 쪽에 쓴다(문서 쪽은 numbers_in으로 충분)."""
+def _said_numbers(text):
+    """말한 숫자 목록을 자리·어림·상대 기간 표시와 함께 dict로: [{v, unit, frag, approx, relative, a, b}].
+    a·b는 문장 안 시작·끝 자리 — check_numbers가 바로 이어 말한 숫자(고쳐 말함)와 단어 확신값을 찾을 때 쓴다 (구현기록 130)."""
     out = []
     for v, unit, frag, a, b in _scan(text):
         prev = _prev_word(text, a)
-        approx = prev in APPROX_BEFORE or bool(APPROX_AFTER.match(text[b:])) or bool(re.search(r"\d\s*[만억천]?\s*여", frag))
+        # 어림 표시: 앞 "약", 뒤 "정도", 숫자 바로 뒤 '여'("370여 통", "3백여 명" — 섞인 표기도, 구현기록 129). "백여섯"의 '여'는 아님
+        approx = prev in APPROX_BEFORE or bool(APPROX_AFTER.match(text[b:])) or bool(re.search(r"[\d십백천만억조]\s*여(?!섯|덟)", frag))
         relative = unit == "개월" and prev in RELATIVE_BEFORE
-        out.append((v, unit, frag, approx, relative))
+        out.append({"v": v, "unit": unit, "frag": frag, "approx": approx, "relative": relative, "a": a, "b": b})
     return out
+
+
+def numbers_at(text):
+    """numbers_in과 같은 규칙으로 찾되 자리와 어림 표시까지: [(값, 단위, 원문 조각, 어림인가, 상대 기간인가)].
+    (출력 모양은 예전 그대로. check_numbers는 자리까지 있는 _said_numbers를 쓴다)"""
+    return [(x["v"], x["unit"], x["frag"], x["approx"], x["relative"]) for x in _said_numbers(text)]
 
 
 def numbers_in(text):
@@ -118,17 +182,25 @@ def _scan(text):
         # "수십 번"·"몇백 명"·띄어 쓴 "몇 백 명"·"수 십 번" — 정해진 값이 아님. 한자어 수(sino)가 십·백·천·만으로 시작할 때만:
         # 아라비아 숫자("점수90점")는 sino가 없어 건너뛰지 않는다 (PR #111 리뷰 2: 예전 `(sino or "")[:1] in ...`은 ""라 늘 참이었음)
         # 앞 낱말까지 보는 이유: Whisper가 "몇 백"·"수 십"으로 띄어 적을 때가 있다 (PR #111 리뷰 3)
-        sino = m.group("sino")
+        sino = m.group("sino") or m.group("mix")  # 섞인 표기("백 2십")도 어림수 앞 글자 규칙을 똑같이 받는다
         vague = m.start() > 0 and (text[m.start() - 1] in VAGUE_BEFORE or _prev_word(text, m.start()) in VAGUE_BEFORE)
         if vague and sino and sino[0] in "십백천만":
             continue
-        if m.group("dig"):
+        if m.group("mix"):
+            # 섞인 표기·띄어 쓴 큰 수 (구현기록 129). 자릿수 순서가 틀리면 숫자로 읽지 않는다(_mix_ok)
+            if not _mix_ok(m.group("mix")):
+                continue
+            v = float(sino_value(m.group("mix")))
+            unit = m.group("u0")
+        elif m.group("dig"):
             v = float(m.group("dig").replace(",", ""))
             v *= {"만": 1e4, "억": 1e8, "천": 1e3}.get(m.group("big"), 1)
             unit = m.group("u1")
         elif m.group("sino"):
             s = m.group("sino")
-            if len(s) == 1 and s in "영공이사오일구" and not (s in "일이삼사오" and m.group("u2") in ("년", "개월")):
+            # 소수점이 붙으면("일 점 오 배" = 1.5배) 한 글자여도 숫자다 — "일 점 오"를 일반 낱말로 볼 일이 없음 (구현기록 129, T4 ①)
+            if (len(s) == 1 and s in "영공이사오일구" and not m.group("frac")
+                    and not (s in "일이삼사오" and m.group("u2") in ("년", "개월"))):
                 # "일 년"·"이 년"은 기간으로 읽는다(메시지 숫자 확인에서 "일 년 동안 남겨 둡니다"를 놓침, 구현기록 114)
                 continue  # '운영 시간'의 '영', '이 분야', '사 일' 같은 일반 낱말과 헷갈리는 한 글자 (진짜 '이 분'도 놓친다)
             v = float(sino_value(s))
@@ -142,6 +214,8 @@ def _scan(text):
                 continue
             if unit == "분":  # 고유어 수 + 분은 사람("두 분")이다. 시간은 한자어 수("이 분")로 읽는다
                 unit = "명"
+        if unit == "인" and not m.group("dig"):
+            continue  # '인'은 "20인"처럼 아라비아 숫자 뒤일 때만 단위 ("백인"·"삼인방"은 사람 수로 안 읽음, 구현기록 129)
         if unit == "분" and _prev_word(text, m.start()).startswith(PERSON_WORDS):
             unit = "명"  # "상담사 2분의 검토 시간" — 사람 2명
         out.append((v, UNITS[unit], m.group(0), m.start(), m.end()))
@@ -173,13 +247,135 @@ def doc_sentences(text, source):
     return [{"text": p.strip(), "source": source} for p in parts if p.strip() and numbers_in(p)]
 
 
-def check_numbers(sentences, proposal_text="", rfp_text=""):
+# ── 숫자 판정 상태 (구현기록 130 = T4 ②③, 구현기록 131 = T8) ─────────────────
+# 예전에는 문서와 값이 다르면 무조건 "틀림"(제안서)·"질문 나올 수 있음"(RFP) 둘 중 하나였다. 11/27 녹화 6편에서 남은 오탐
+# 4건은 발표자 실수가 아니었다: 받아 적기 오류 "300개와" → "300개월" 2건, 발표자가 바로 고쳐 말한 "2시간 24시간"·
+# "2분이 2시간씩" 2건(구현기록 114). 이런 것을 확신 있게 "틀림"으로 내면 리포트 전체를 믿지 못하게 된다 → 보류 상태를 둔다
+ST_WRONG = "틀림"                          # 제안서(우리 문서)와 다름 — 발표자 실수
+ST_RFP = "질문 나올 수 있음"                 # RFP와 다름 — 일부러 다르게 제안했을 수도
+ST_CHECK = "확인해 보세요"                   # 숫자 상식 검사·소리 비교에 걸림: 받아 적기 오류일 수 있음 (T4 ②)
+ST_CORRECTED = "고쳐 말함 — 확인해 보세요"    # 같은 문장에서 바로 뒤 같은 종류 숫자로 고친 앞 값 (T4 ③). 고친 뒤 값은 문서와 그대로 대조 (구현기록 167)
+ST_UNSURE = "판정 불가 — 사람 확인"          # 받아 적기 확신값도 낮고 상식·소리 검사도 걸림: 엔진이 판정하지 않음 (T8)
+SURE_STATUSES = (ST_WRONG, ST_RFP)          # 확정 판정. 질문 재료(pipeline.coach_materials·qa)에는 이 둘만 넣는다 (구현기록 131)
+
+# [설계값] 받아 적기 확신값(words[].prob) 기준 0.70. 근거: Whisper 단어 확신값으로 오류를 가려낸 연구(CHI 2025)에서
+# 기준 0.70일 때 정밀도 0.48·재현율 0.54 — 표시한 것의 절반은 실제로 맞는 단어라 단독으로는 "틀림/맞음"을 못 가린다.
+# 그래서 이 값만으로는 상태를 바꾸지 않고, 상식 검사·소리 비교가 함께 걸릴 때만 "판정 불가"로 둔다(설계 문서 T3·T8).
+# 우리 자료의 값은 정답 전사(T1)로 다시 맞춘다. 11/27 녹화06은 확신값 0.70 미만 단어가 2.4%
+LOW_PROB = 0.70
+
+# 숫자 상식 검사 ① (T4 ②): 셈 대상 낱말 뒤에 기간 단위가 오면 이상하다 — "질문 300개월", "문서 50년".
+# 11/27 녹화06에서 "질문 300개와 근거 문서"가 "질문 300개월 근거 문서"로 적힘(확신값 0.735·0.953 — 확신값만으론 못 잡음).
+# 낱말 목록은 우리 데모·녹화 대본(한빛시 콜센터)에 나온 셈 대상에서 출발한 [설계값]. 시간·분은 "전화 3분"(통화 길이)처럼
+# 정상일 수 있어 넣지 않고 개월·년만 본다
+COUNT_NOUNS = ("질문", "문의", "문서", "자료", "전화", "민원", "항목", "사례", "답변", "기능", "화면", "직원", "상담사",
+               "상담원", "부서", "건수", "데이터", "페이지", "문항", "시나리오", "서비스")
+ODD_AFTER_COUNT = ("개월", "년")
+# 이상한 단위를 낼 때 "원래 이 단위였을 수 있음" 힌트 (받아 적기가 헷갈리는 소리: 개와 ↔ 개월)
+UNIT_SOUND_HINT = {"개월": "개"}
+# 고쳐 말함 (T4 ③): 두 숫자 사이가 빈칸·쉼표나 짧은 조사("2분이 2시간씩"의 '이')·"아니(라)"뿐이면 바로 이어 말한 것으로 본다
+CORRECTION_GAP = re.compile(r"^[\s,.…·]*(?:이|가|은|는|아니|아니고|아니라|아니요|말고)?[\s,.…·]*$")
+# 기간 단위 크기 차례. "2분이 2시간"처럼 작은 단위 → 큰 단위로 이어 말하면 고친 것, "1년 6개월"·"2시간 30분"처럼
+# 큰 → 작은 차례면 한 값을 나눠 말한 것(고쳐 말함 아님)
+DURATION_RANK = {"초": 0, "분": 1, "시간": 2, "일": 3, "주": 4, "개월": 5, "년": 6}
+
+
+def _word_spans(text, words):
+    """문장 글자 속 단어마다 (시작, 끝, 확신값). pipeline이 문장을 단어를 빈칸으로 이어 만들므로 차례대로 찾는다.
+    words가 없거나(SRT로 다시 분석, 시험) 못 찾으면 빈 목록 → 확신값을 모르는 숫자는 "판정 불가"가 되지 않는다."""
+    spans, cur = [], 0
+    for w in words or []:
+        tok = (w.get("word") or "").strip()
+        i = text.find(tok, cur) if tok else -1
+        if i < 0:
+            continue
+        spans.append((i, i + len(tok), w.get("prob")))
+        cur = i + len(tok)
+    return spans
+
+
+def _sentence_words(s, words):
+    """문장 시각 안의 단어들 (pipeline의 A.sentences가 묶은 단어와 같은 것). 0.01초 여유는 반올림 차이."""
+    end = s.get("end", s["start"])
+    return [w for w in words or [] if w["start"] >= s["start"] - 0.01 and w["end"] <= end + 0.01]
+
+
+def _span_prob(spans, a, b):
+    """글자 자리 [a, b)에 걸친 단어들의 확신값 중 가장 낮은 값. 확신값이 하나도 없으면 None."""
+    ps = [p for x, y, p in spans if x < b and y > a and p is not None]
+    return min(ps) if ps else None
+
+
+def _odd_unit(text, x):
+    """숫자 상식 검사: 셈 대상 낱말 바로 뒤에 기간 단위("질문과 300개월")면 이유 문장, 아니면 None (T4 ②, 구현기록 130)."""
+    noun = JOSA.sub("", _prev_word(text, x["a"]))
+    if x["unit"] in ODD_AFTER_COUNT and noun.endswith(COUNT_NOUNS):
+        hint = UNIT_SOUND_HINT.get(x["unit"])
+        return (f"셈 대상 '{noun}' 뒤에 '{x['unit']}' — 받아 적기 오류일 수 있음"
+                + (f"('{hint}'를 '{x['unit']}'로 적었을 수 있음)" if hint else ""))
+    return None
+
+
+def _correction(text, nums, i):
+    """nums[i]가 바로 뒤에 이어 말한 같은 종류 숫자로 고친(철회한) 값이면 이유 문장, 아니면 None (T4 ③, 구현기록 130·167).
+    같은 종류 = 단위가 같거나, 둘 다 기간이고 작은 단위 → 큰 단위 차례("2분이 2시간씩").
+    철회한 앞 값만 보류한다 (PR #126 리뷰 2, 구현기록 167): 예전엔 고친 뒤의 최종 값도 "고쳐 말함"으로 보류해서
+      제안서 370통에 "200통, 아니 300통"이라고 하면 최종 300통 ↔ 370통 차이가 질문 재료(coach_materials·qa)에서 빠졌다.
+      최종 값은 발표자가 고쳐서 확정한 말이라 문서와 그대로 대조한다(맞으면 맞음, 다르면 틀림)."""
+    def pair(p, q):
+        if not CORRECTION_GAP.match(text[p["b"]:q["a"]]):
+            return False
+        if p["unit"] == q["unit"]:
+            return True
+        rp, rq = DURATION_RANK.get(p["unit"]), DURATION_RANK.get(q["unit"])
+        return rp is not None and rq is not None and rp < rq
+    x = nums[i]
+    if i + 1 < len(nums) and pair(x, nums[i + 1]):
+        return f"바로 이어 고쳐 말함: '{x['frag']}' → '{nums[i + 1]['frag']}'"
+    return None
+
+
+def _sound_alike_value(a, b):
+    """두 값을 한자어로 읽었을 때 받아 적기가 헷갈릴 만큼 비슷한가: 글자 수가 같고 한 글자만 다르며 그 글자가
+    모음이 같고 첫소리나 받침 중 하나만 다름. 예: 300 "삼백" ↔ 400 "사백"(O), 300 ↔ 370 "삼백칠십"(X, 글자 수 다름),
+    62 "육십이" ↔ 52 "오십이"(X, 모음 다름). 정수가 아니면 보지 않음 (T4 ②, 구현기록 130)"""
+    ra, rb = sino_read(a), sino_read(b)
+    if not ra or not rb or len(ra) != len(rb) or ra == rb:
+        return None
+    diff = [(x, y) for x, y in zip(ra, rb) if x != y]
+    if len(diff) == 1 and _sound_alike(*diff[0]):
+        return f"소리가 비슷한 값('{ra}' ↔ 문서 '{rb}') — 받아 적기 오류일 수 있음"
+    return None
+
+
+def number_status(base, prob, odd=None, sound=None, corrected=None):
+    """숫자 대조 한 건의 상태를 정한다 (구현기록 130·131). base는 문서 쪽으로 정한 "틀림"/"질문 나올 수 있음".
+    차례: ① 확신값 < LOW_PROB 이고 상식 검사나 소리 비교가 걸림 → 판정 불가(T8)
+          ② 상식 검사·소리 비교만 걸림 → 확인해 보세요 ③ 고쳐 말함 → 고쳐 말함 — 확인해 보세요 ④ 나머지 → base
+    확신값을 모르면(None: SRT·시험) ①은 걸리지 않는다 — 확신값 없이 "판정 불가"로 내리면 사람이 고친 자막도 의심하게 됨"""
+    if (odd or sound) and prob is not None and prob < LOW_PROB:
+        return ST_UNSURE
+    if odd or sound:
+        return ST_CHECK
+    if corrected:
+        return ST_CORRECTED
+    return base
+
+
+def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     """발표에서 말한 숫자를 우리 문서·RFP의 같은 항목 숫자와 맞댄다. LLM을 쓰지 않아 빠르고 매번 같다.
 
     입력: sentences 받아 적은 문장 [{"start", "text"}], proposal_text 우리 문서(제안서, 없으면 발표 자료+스크립트), rfp_text RFP
     출력: {"mismatches": [{t 말한 시각, said 말한 조각, said_value, unit, sentence, source, doc 문서 문장,
                            doc_value, doc_frag, kind "틀림"(우리 문서와 다름)/"질문 나올 수 있음"(RFP와 다름), overlap 겹친 낱말 수}],
           "matched": 맞은 숫자 수, "docs": 숫자가 있는 문서 문장 수}. 문서가 없으면 None
+          words(선택): 받아 적은 단어 [{start, end, word, prob}] — 숫자 단어의 확신값을 볼 때 (구현기록 131)
+    상태 칸 (구현기록 130·131, 형식 번호는 pipeline.SCHEMA_VERSION 주석):
+    - kind: 화면에 보일 상태. 예전 두 값(틀림·질문 나올 수 있음)에 "확인해 보세요"·"고쳐 말함 — 확인해 보세요"·
+            "판정 불가 — 사람 확인"이 더해진다. 칸 이름·자리는 그대로라 예전 읽는 쪽(백엔드는 글자 그대로 넘김,
+            프론트는 '틀림'이면 빨강 나머지는 주황)이 깨지지 않는다
+    - status: kind와 같은 값(새로 읽는 쪽이 쓰는 이름), base_kind: 보류하지 않았다면 냈을 값,
+      checks: 보류한 이유 문장 목록, prob: 그 숫자 단어의 확신값 중 가장 낮은 값(모르면 null)
     같은 항목 찾기 규칙 (구현기록 5·7):
     - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
     - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
@@ -196,11 +392,13 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
     # ── 2) 말한 숫자마다 같은 항목 후보를 찾고, 같은 값이 있는지 본다
     found, ok = [], 0
     for s in sentences:
-        nums = numbers_at(s["text"])
+        nums = _said_numbers(s["text"])
         if not nums:
             continue
         st = stems(s["text"])
-        for v, unit, frag, approx, relative in nums:
+        spans = _word_spans(s["text"], _sentence_words(s, words)) if words else []
+        for i, x in enumerate(nums):
+            v, unit, frag, approx, relative = x["v"], x["unit"], x["frag"], x["approx"], x["relative"]
             if relative:
                 continue  # "다음 두 달" — 일정표 누적 월과 비교할 수 없음 (구현기록 114)
             cands = [(len(st & d["stems"]), d) for d in docs if any(u == unit for _, u, _ in d["nums"])]
@@ -223,9 +421,16 @@ def check_numbers(sentences, proposal_text="", rfp_text=""):
                 pick = min(((abs(x[0] - v), d, x) for o, d in sc if o == best_o for x in d["nums"] if x[1] == unit),
                            key=lambda z: z[0])
                 _, d, near = pick
+                # ── 4) 상태 정하기 (구현기록 130·131): 상식 검사·소리 비교·고쳐 말함·확신값을 보고 확정할지 보류할지
+                base = ST_WRONG if src == "제안서" else ST_RFP
+                odd, sound, corr = _odd_unit(s["text"], x), _sound_alike_value(v, near[0]), _correction(s["text"], nums, i)
+                prob = _span_prob(spans, x["a"], x["b"])
+                status = number_status(base, prob, odd, sound, corr)
                 found.append({"t": s["start"], "said": frag, "said_value": v, "unit": unit, "sentence": s["text"],
                               "source": src, "doc": d["text"], "doc_value": near[0], "doc_frag": near[2],
-                              "kind": "틀림" if src == "제안서" else "질문 나올 수 있음", "overlap": best_o})
+                              "kind": status, "overlap": best_o,
+                              "status": status, "base_kind": base, "checks": [c for c in (odd, sound, corr) if c],
+                              "prob": None if prob is None else round(prob, 3)})
     # 같은 문장·같은 숫자를 제안서와 RFP 둘 다에서 잡으면 제안서 쪽만 남긴다
     seen, uniq = set(), []
     for f in sorted(found, key=lambda f: (f["t"], f["source"] != "제안서")):
@@ -298,7 +503,7 @@ def _used(term, sentences):
     return phonetic.find(term, " ".join(s["text"] for s in sentences))[0] > 0
 
 
-def check_terms(sentences, terms, warn=None):
+def check_terms(sentences, terms, warn=None, words=None):
     """공식 용어를 발표에서 썼는지, 같은 대상을 다른 이름으로 불렀는지 본다.
 
     입력: sentences 받아 적은 문장, terms 공식 용어 목록(발표 건 용어 + 전략의 용어), warn 경고를 쌓을 리스트
@@ -307,6 +512,9 @@ def check_terms(sentences, terms, warn=None):
     순서: ① 썼나는 코드가 본다(받아쓰기 오타 정도면 쓴 것으로) ② 다른 이름은 LLM이 후보와 인용을 낸다(1번만 물음)
           ③ 코드가 걸러낸다 — 인용이 전사문에 없거나, 이름이 인용 안에 없거나, 공식 용어의 일부·오타 정도면 버림
     관련 기록: 구현기록 9·10·10-2
+    words(선택, 구현기록 131): 받아 적은 단어 [{start, end, word, prob}]. 주면 상태 칸을 더 채운다 —
+      용어마다 status("썼음"/"안 씀"/"판정 불가 — 사람 확인"), 다른 이름마다 status("다른 이름"/"판정 불가 — 사람 확인")·prob.
+      예전 칸(term·used·variants의 name·quote·t)은 그대로
     """
     terms = [t.strip() for t in terms or [] if t and t.strip()]
     if not terms or not sentences:
@@ -326,5 +534,44 @@ def check_terms(sentences, terms, warn=None):
                 if t is None or _near(name, r["term"]):
                     continue  # 공식 용어의 일부이거나 받아쓰기 오타 정도의 차이 ('한빛씨')
                 if all(llm.norm(name) != llm.norm(e["name"]) for e in r["variants"]):
-                    r["variants"].append({"name": name, "quote": quote, "t": t})
+                    # 판정 불가 (T8, 구현기록 131): 여기까지 온 다른 이름은 이미 소리 비교(_near)에서 공식 용어와 다르다고 나온 것.
+                    # 그 이름 단어의 받아 적기 확신값까지 낮으면, 발표자가 다른 이름을 쓴 건지 공식 용어를 받아 적기가 잘못
+                    # 적은 건지 엔진이 가릴 수 없다 → "다른 이름" 대신 "판정 불가 — 사람 확인"
+                    prob = _name_prob(name, t, sentences, words)
+                    st = ST_UNSURE if prob is not None and prob < LOW_PROB else TERM_VARIANT
+                    r["variants"].append({"name": name, "quote": quote, "t": t, "status": st,
+                                          "prob": None if prob is None else round(prob, 3)})
+    for r in res.values():
+        r["status"] = _term_status(r)
     return {"terms": list(res.values()), "model": llm.LLM_MODEL}
+
+
+# 용어 판정 상태 (구현기록 131, T8). 예전 칸(used·variants)은 그대로 두고 status만 더한다
+TERM_USED, TERM_NOT_USED, TERM_VARIANT = "썼음", "안 씀", "다른 이름"
+
+
+def _term_status(r):
+    """용어 한 개의 상태: 그대로 썼으면 "썼음". 안 썼는데 다른 이름 후보가 모두 "판정 불가"면 공식 용어를 말했는데
+    받아 적기가 틀렸을 수도 있어 "판정 불가 — 사람 확인", 나머지는 "안 씀"."""
+    if r["used"]:
+        return TERM_USED
+    if r["variants"] and all(v["status"] == ST_UNSURE for v in r["variants"]):
+        return ST_UNSURE
+    return TERM_NOT_USED
+
+
+def _name_prob(name, t, sentences, words):
+    """다른 이름(name)을 이루는 단어들의 확신값 중 가장 낮은 값. 인용이 시작한 문장(시각 t) 안에서, 조사를 뗀 글자가
+    이름에 들어 있거나 이름을 품은 단어만 본다. 단어·확신값이 없으면 None (판정 불가로 내리지 않음)."""
+    if not words:
+        return None
+    s = next((x for x in sentences if x["start"] == t), None)
+    if s is None:
+        return None
+    n = llm.norm(name)
+    ps = []
+    for w in _sentence_words(s, words):
+        wn = JOSA.sub("", llm.norm(w.get("word") or ""))
+        if wn and w.get("prob") is not None and (wn in n or n in wn):
+            ps.append(w["prob"])
+    return min(ps) if ps else None

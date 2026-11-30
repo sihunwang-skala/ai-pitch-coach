@@ -265,6 +265,18 @@ public class AttemptService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
     }
 
+    // AI 코치가 물을 엔진 리포트 id. 리포트 화면(getReport)과 같은 규칙으로 막음
+    public String getReportEngineId(Long proposalId, Long attemptId) {
+        Attempt attempt = getAttemptEntity(proposalId, attemptId);
+        if (attempt.getStatus() == AttemptStatus.FAILED) {
+            throw new BusinessException(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
+        }
+        if (attempt.getStatus() != AttemptStatus.DONE) {
+            throw new BusinessException(ErrorCode.REPORT_NOT_READY);
+        }
+        return attempt.getEngineReportId();
+    }
+
     // 발표 리포트 화면. 엔진을 부르지 않고 가져올 때 저장해 둔 report.json으로 만든다
     public ReportView getReport(Long proposalId, Long attemptId) {
         Attempt attempt = getAttemptEntity(proposalId, attemptId);

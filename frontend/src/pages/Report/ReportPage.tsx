@@ -9,6 +9,7 @@ import { useReportQuery } from '@/queries/report';
 import type { ReportView } from '@/types/api';
 import { formatKoreanDate } from '@/utils/date';
 import { parseId } from '@/utils/params';
+import { CoachChat } from './components/CoachChat';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { ScoreSummary } from './components/ScoreSummary';
@@ -95,6 +96,13 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
         />
         <NextPracticeBanner proposalId={proposalId} report={report} />
       </div>
+      {/* 리포트 오른쪽 아래에 붙는 대화창. 회차가 바뀌면 Report가 새로 만들어져서 대화도 비워짐 (위 key) */}
+      <CoachChat
+        proposalId={proposalId}
+        attemptId={header.attemptId}
+        canSeek={header.videoId !== null && !videoFailed}
+        onSeek={seek}
+      />
     </PaneBody>
   );
 }

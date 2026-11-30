@@ -93,6 +93,10 @@
   flex-shrink: 0;
 }
 
+.bottom {
+  align-self: flex-end;
+}
+
 .body {
   position: relative;
   display: flex;

@@ -11,5 +11,6 @@ export const queryKeys = {
   importCandidates: (proposalId: number) => ['importCandidates', proposalId] as const,
   compare: (proposalId: number | null) => ['compare', proposalId] as const,
   myQuestions: (proposalId: number) => ['myQuestions', proposalId] as const,
+  keyMessages: (proposalId: number) => ['keyMessages', proposalId] as const,
   rubric: (version: string) => ['rubric', version] as const,
 };

@@ -539,3 +539,45 @@ export interface MyQuestion {
 export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
+
+// ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
+export interface CoachQuestionRequest {
+  question: string; // 1~500자
+}
+
+export interface CoachRef {
+  quote: string; // 발표자가 실제로 한 말 (전사문에 그대로 있는 것만)
+  startSec: number | null; // 그 말을 한 시각(초). 누르면 영상이 그 시각부터 재생
+  slide: number | null; // 그때 장 번호. 모르면 null
+  slideInAnswer: boolean | null; // 답이 말한 장과 같은가. false면 다른 장에서 한 말
+}
+
+export interface CoachAnswer {
+  answerable: boolean; // false면 리포트로 답할 수 없는 질문 (answer가 그 안내)
+  answer: string;
+  refs: CoachRef[];
+  unverifiedNumbers: string[]; // 리포트·전사문·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
+  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 전사문·리포트에 없는 말
+}
+
+// ── 핵심 키워드 (꼭 전달할 메시지) — 자료 올리기 화면의 '2. 핵심 키워드 정리' ──
+// GET /api/proposals/{proposalId}/key-messages → KeyMessage[]
+// PUT /api/proposals/{proposalId}/key-messages   요청 KeyMessagesUpdateRequest → 응답 KeyMessage[] (바뀐 목록)
+// 하나씩 더하고 지우는 주소는 없음. 바꿀 때마다 목록 전체를 보내서 통째로 바꿈
+// (백엔드 keymessage/KeyMessageController와 같은 모양. 11/25에 정한 { text, slide }에서 출처·근거를 같이 보내는 것으로 바뀜)
+export type KeyMessageSource = 'AUTO' | 'USER'; // AUTO: AI가 발표 자료에서 뽑은 것을 고름(추천) / USER: 직접 추가
+
+export interface KeyMessage {
+  id: number;
+  text: string;
+  source: KeyMessageSource;
+  why: string | null; // 자동 추출 근거. 직접 적었으면 null
+  slide: number | null; // 근거가 있는 장. 모르면 null
+}
+
+// 목록 한 줄을 저장할 때 보내는 값 (id만 빼고 같음). 최대 10개, 한 줄 300자
+export type KeyMessageItem = Omit<KeyMessage, 'id'>;
+
+export interface KeyMessagesUpdateRequest {
+  messages: KeyMessageItem[]; // 보낸 순서가 화면 순서. 빈 목록이면 모두 지움
+}
