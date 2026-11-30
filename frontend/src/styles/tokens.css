@@ -203,7 +203,7 @@
   --size-keyword-list: 224px; /* 핵심 키워드 목록 높이 (넘으면 스크롤) */
   --size-source-chip: 68px; /* 키워드 줄 왼쪽 칩 너비 */
   --size-remove-button: 28px; /* 키워드 줄 ✕ 버튼 */
-  --hero-meta-pad: 9px 14px; /* 제목 오른쪽 진행 칩 안쪽 */
+  --dash-upload-slot: 10 6; /* 자료 올리기 빈 칸 점선 (선 · 틈) */
   --color-scroll-track: #e2e8ec; /* 목록 스크롤 막대 바탕 */
   --color-scroll-thumb: #99a8ad; /* 목록 스크롤 막대 */
 }

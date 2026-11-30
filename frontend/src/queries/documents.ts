@@ -1,6 +1,6 @@
-// src/queries/documents.ts — 문서 목록 조회·업로드 훅
+// src/queries/documents.ts — 문서 목록 조회·업로드·지우기 훅
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getDocuments, uploadDocument } from '@/api/document';
+import { deleteDocument, getDocuments, uploadDocument } from '@/api/document';
 import { queryKeys } from '@/api/queryKeys';
 import type { DocumentType } from '@/types/api';
 
@@ -21,6 +21,18 @@ export function useUploadDocumentMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ type, file }: UploadDocumentInput) => uploadDocument(proposalId, type, file),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.documents(proposalId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
+    },
+  });
+}
+
+// 지운 뒤에도 문서 목록과 내 제안 목록을 다시 받음 (올리기와 같음)
+export function useDeleteDocumentMutation(proposalId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (documentId: number) => deleteDocument(proposalId, documentId),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.documents(proposalId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });

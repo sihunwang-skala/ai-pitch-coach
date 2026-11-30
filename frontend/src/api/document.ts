@@ -1,6 +1,6 @@
-// src/api/document.ts — 문서 목록·업로드 API 함수
+// src/api/document.ts — 문서 목록·업로드·지우기 API 함수
 import { api } from '@/api/client';
-import { mockGetDocuments, mockUploadDocument } from '@/mocks/documents';
+import { mockDeleteDocument, mockGetDocuments, mockUploadDocument } from '@/mocks/documents';
 import type { DocumentResponse, DocumentType } from '@/types/api';
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
@@ -25,4 +25,10 @@ export function uploadDocument(
     method: 'POST',
     body: form,
   });
+}
+
+// 잘못 올린 문서를 지움 (204). 지운 뒤 그 종류는 다시 '안 올림'이 됨
+export function deleteDocument(proposalId: number, documentId: number): Promise<void> {
+  if (USE_MOCK) return mockDeleteDocument(proposalId, documentId);
+  return api<void>(`/api/proposals/${proposalId}/documents/${documentId}`, { method: 'DELETE' });
 }
