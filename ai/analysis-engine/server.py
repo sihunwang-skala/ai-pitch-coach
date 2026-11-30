@@ -295,11 +295,95 @@ def _failed(sid, title, created, timeline, e):
             "project_id": timeline.get("project_id")}
 
 
+def _new_sid():
+    return datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+
+
+# ── 같은 접수를 두 번 받지 않기: 멱등 키 (#133 지원 리뷰 → 승민 요청 11/30, 구현기록 174) ─────────────────
+# 왜: 엔진이 접수했는데 응답만 사라지면 백엔드가 같은 요청을 다시 보낸다. 예전엔 그때마다 새 작업이 생겨 같은 회차를
+#     두 번 분석했다(GPU·시간 두 배, 리포트 두 개).
+# 방법: POST /api/analyze의 폼 칸 idempotency_key(백엔드는 attempt-{회차}-video-{영상}-{번호}(11/30 20:01 승민), 영상 주소
+#     만료로 새로 접수하면 번호가 바뀌어 다른 키). 엔진은 모양을 보지 않고 글자 그대로 비교만 한다. 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 돌려준다(상태가 실패여도 —
+#     다시 분석할지는 백엔드가 새 키로 정함). 키가 없으면 예전처럼 매번 새 작업.
+# 저장: 세션 폴더를 만들자마자 IDEM_FILE에 키를 쓴다(meta.json은 영상 복사 뒤에 써서, 그 사이에 엔진이 죽으면 키를 잃음).
+#     엔진을 다시 켜면 처음 쓸 때 세션 폴더들을 한 번 읽어 키 → id 표를 다시 만든다. 세션을 지우면(DELETE) 폴더가 없으니
+#     그 키는 새 작업으로 받는다.
+# 동시에 같은 키 두 개: idem_lock 안에서 표를 보고 id를 먼저 정해 표에 넣은 뒤 lock을 푼다 → 둘째 요청은 같은 id를 받는다.
+#     영상 복사(최대 수백 MB)는 lock 밖이라 다른 키의 접수를 막지 않는다. 접수가 실패하면 표에서 뺀다.
+#     복사가 끝나기 전 둘째 요청이 받은 id는 잠깐(복사하는 동안) GET /api/jobs에서 404일 수 있다. 첫 요청이 그 뒤 실패하면
+#     둘째가 받은 id는 끝내 404 — 첫 요청이 실패 응답을 받은 백엔드가 같은 키로 다시 보내면 새로 접수된다(드묾, 리뷰 3).
+IDEM_FILE = "idempotency_key.txt"
+IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-5-1" 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
+idem_lock = threading.Lock()
+idem_ids: dict | None = None  # 키 → 세션 id. None = 아직 안 읽음(엔진 켠 뒤 처음 쓸 때 DATA에서 다시 만듦)
+idem_pending: set = set()  # id는 정했지만 접수(폴더 만들기·영상 복사)가 아직 안 끝난 세션. 이 사이 같은 키도 같은 id로
+
+
+def _idem_index():
+    """키 → 세션 id 표. idem_lock 안에서 부른다. 같은 키가 폴더 둘에 있으면(있으면 안 되지만) 접수를 끝낸 회차 중 먼저 만든 것."""
+    global idem_ids
+    if idem_ids is None:
+        idem_ids = {}
+        for d in sorted(DATA.iterdir()):
+            try:
+                if not (d / IDEM_FILE).is_file():
+                    continue
+                with (d / IDEM_FILE).open(encoding="utf-8", newline="") as f:
+                    k = f.read()
+            except (OSError, UnicodeDecodeError):
+                continue  # 키 파일 하나가 깨져도 나머지 회차는 읽는다
+            # 같은 키가 둘이면 접수를 끝낸(meta.json 있는) 회차를 고른다 — 접수 중 엔진이 죽어 남은 반쪽 폴더보다 (리뷰 1)
+            old = idem_ids.get(k)
+            if k and (old is None or (not (DATA / old / "meta.json").exists() and (d / "meta.json").exists())):
+                idem_ids[k] = d.name
+    return idem_ids
+
+
+def _idem_claim(key):
+    """(세션 id, 새로 정했나). 같은 키의 회차가 남아 있으면 그 id와 False, 없으면 새 id를 표에 넣고 True."""
+    with idem_lock:
+        ids = _idem_index()
+        sid = ids.get(key)
+        if sid and (sid in idem_pending or (DATA / sid).is_dir()):
+            return sid, False
+        sid = ids[key] = _new_sid()
+        idem_pending.add(sid)
+        return sid, True
+
+
+def _idem_done(key, sid, ok):
+    """접수가 끝나면 진행 중 표시를 풀고, 실패했으면 키도 표에서 뺀다 — 같은 키로 다시 보내면 새로 접수되게."""
+    with idem_lock:
+        idem_pending.discard(sid)
+        if not ok and idem_ids is not None and idem_ids.get(key) == sid:
+            del idem_ids[key]
+
+
 def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None,
-           research: UploadFile | None = None):
-    sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+           research: UploadFile | None = None, sid: str | None = None, idem_key: str | None = None):
+    sid = sid or _new_sid()
     d = DATA / sid
     d.mkdir()
+    if not idem_key:
+        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
+    # 키 있는 접수: 영상 복사보다 먼저 키를 남기고(위 설명 "저장"), 접수가 중간에 실패하면 폴더째 지운다.
+    # 안 지우면 키 파일이 든 반쪽 폴더가 남아, 같은 키로 다시 접수한 정상 회차보다 먼저 만든 것이라 엔진을 다시 켰을 때
+    # 그 실패 폴더 id를 돌려준다 (#PR 독립 리뷰 1, 구현기록 174)
+    try:
+        _write_text(d / IDEM_FILE, idem_key)
+        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
+    except Exception:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+
+
+def _write_text(p, text):
+    """키 파일 쓰기·읽기는 utf-8·줄바꿈 그대로(newline="") — 다시 켰을 때 글자가 바뀌면 같은 키를 못 알아봄"""
+    with p.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
         media = d / f"media{_check_media_url(url)}"
     elif upload is not None:
@@ -598,7 +682,32 @@ async def analyze_upload(request: Request):
     research = form.get("research")
     research = research if hasattr(research, "file") else None
     from starlette.concurrency import run_in_threadpool
-    return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url, research)}
+    # 멱등 키 (위 _idem_claim 설명, 구현기록 174). 입력 검사(영상·주소)를 다 통과한 뒤에 본다
+    raw_key = form.get("idempotency_key")
+    if raw_key is not None and not isinstance(raw_key, str):  # 파일로 온 칸: str()은 객체 주소라 매번 다른 키가 됨 → 막음
+        raise HTTPException(400, "idempotency_key는 글자 칸이어야 함")
+    key = (raw_key or "").strip() or None
+    if not key:
+        return {"id": await run_in_threadpool(_queue, None, file, timeline, title, url, research)}
+    if len(key) > IDEM_MAX:
+        raise HTTPException(400, f"idempotency_key가 {IDEM_MAX}자를 넘음")
+    if any(ord(c) < 32 or ord(c) == 127 for c in key):  # 줄바꿈 등 제어 문자: 파일에 남겼다 읽을 때 바뀔 수 있어 막음 (리뷰 4)
+        raise HTTPException(400, "idempotency_key에 제어 문자가 있음")
+    # 첫 호출은 세션 폴더를 다 읽으므로 이벤트 루프 밖에서 (리뷰 5)
+    sid, new = await run_in_threadpool(_idem_claim, key)
+    if not new:
+        logging.info("같은 멱등 키로 다시 접수: %s → %s (새 작업 안 만듦)", key, sid)
+        return {"id": sid}
+    # 접수 실패(예외)일 때만 키를 놓는다. 요청이 취소돼도(클라이언트 끊김·종료) run_in_threadpool은 스레드를 끝까지 돌려
+    # 작업이 이미 줄에 들어갔을 수 있으니 키를 붙잡아 둔다 — 놓으면 백엔드 재시도가 같은 회차를 또 접수함 (리뷰 2)
+    try:
+        await run_in_threadpool(_queue, None, file, timeline, title, url, research, sid, key)
+    except Exception:
+        _idem_done(key, sid, ok=False)
+        raise
+    finally:
+        _idem_done(key, sid, ok=True)  # 진행 중 표시만 푼다(이미 뺀 키는 그대로)
+    return {"id": sid}
 
 
 EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"
