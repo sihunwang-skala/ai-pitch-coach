@@ -95,6 +95,20 @@ class Report(Open):
     timing: Optional[dict[str, float]] = Field(None, description="엔진 analyze 단계별 소요 시간(초, 소수 한 자리): stt 받아 적기(소리 읽기 포함), audio 말 지표, motion 몸 지표, script 대본 판정, judge AI 판정(메시지·구성·용어, LLM을 쓸 때만), llm AI 코칭(LLM을 쓸 때만), slide_video 화면 전환 감지(OCR 시간 초과와 실패도 포함), habits 말버릇, total 엔진 analyze 전체(위 단계 + 점수·리포트 조립·청중 인상, 영상 받기·작업 대기·브라우저 감지는 빠짐)")
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
+    # 형식 1.8 (구현기록 140~147, 결정기록 35·36). 모두 점수(total·items)와 무관, LLM 없이 규칙 코드로 만든다
+    rule_checks: Optional[dict[str, Any]] = Field(None, description="규정 점검 {in_score: false, flagged, skipped, checks[]{id RC1~RC6, label, "
+                                                  "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
+                                                  "발표 건이 없으면 null (형식 1.8)")
+    qa_materials: list[dict[str, Any]] = Field(default=[], description="질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], "
+                                              "evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, "
+                                              "priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)")
+    qa_materials_info: Optional[dict[str, Any]] = Field(None, description="{count, by_type, dropped_no_evidence, weights, carried, resolved[], resolve_rate, top5_stability} (형식 1.8)")
+    qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건마다 30초 카드 {id, value, rfp_quote, proposal, margin, speech, answer_30s} (I7, 형식 1.8)")
+    evaluator_view: list[dict[str, Any]] = Field(default=[], description="평가항목 순서 두 줄 {requirement, memo{quote, t}, ask[], lines[]} — 등급·점수 없음 (QA1, 형식 1.8)")
+    backup_slides: list[dict[str, Any]] = Field(default=[], description="예비 장표 추천 {after_slide, title, count, materials[], evidence[]} (QA5, 형식 1.8)")
+    coverage: Optional[dict[str, Any]] = Field(None, description="배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[]}. 발표 건이 없으면 null (형식 1.8)")
+    registry: Optional[dict[str, Any]] = Field(None, description="4축 사실 레지스트리 {facts[](RFP·제안서·슬라이드·발화), messages[]{id, evidence_status confirmed/asserted/missing, numbers}}. 발표 건이 없으면 null (형식 1.8)")
+    message_quality: Optional[dict[str, Any]] = Field(None, description="메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)")
 
 
 class FailedReport(BaseModel):
@@ -133,9 +147,19 @@ class Project(Open):
     proposal_text: Optional[str] = None
     bid_type: Optional[str] = None
     domain: Optional[str] = None
+    # 규정 점검 입력칸 (형식 1.7, 구현기록 140). 화면은 프론트 몫, 엔진은 저장하고 report.rule_checks에서 씀
+    presenter_name: Optional[str] = Field(None, description="발표자 이름 (RC1 PM 발표 대조)")
+    presenter_role: Optional[str] = Field(None, description="발표자 역할, 예: PM·사업책임자·기술 총괄 (RC1)")
+    pm_name: Optional[str] = Field(None, description="제안서에 적은 PM(사업책임자) 이름 (RC1)")
+    company_names: list[str] = Field(default=[], description="회사 식별 낱말: 회사명·약칭·제품명·대표자명. 쉼표 글로 보내도 목록으로 저장 (RC3)")
+    competitor_names: list[str] = Field(default=[], description="경쟁사 이름. 쉼표 글로 보내도 목록으로 저장 (RC4)")
+    qa_time_limit_min: Optional[float] = Field(None, description="질의응답 시간(분). 발표 제한 time_limit_min과 나눠 넣음 (RC2)")
+    score_items: Optional[str] = Field(None, description="사람이 넣는 배점표. 한 줄에 '평가 항목 | 서류 배점 | 발표 배점', 큰 항목은 '부모 > 항목', '계 | 80' 줄은 합계 검사용. RFP 표를 엔진이 확실히 못 읽을 때 이 배점으로 커버리지를 가중")
 
 
 PROJECT_BODY_EXAMPLE = {"title": "전남 AI 오픈 플랫폼 제안", "time_limit_min": 4.5, "terms": "AI 오픈 플랫폼, MLOps",
+                        "presenter_name": "김민준", "presenter_role": "PM", "pm_name": "김민준", "qa_time_limit_min": 5,
+                        "company_names": ["큐랩", "QLab"], "competitor_names": ["경쟁사 A"],
                         "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"}
 
 ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {

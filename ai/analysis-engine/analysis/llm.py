@@ -1011,8 +1011,9 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
     """messages: [{"id": "M1", "text": ...}] → 메시지마다 전달함/빠뜨림, 인용, 시각.
 
     입력: 전사문 문장, 꼭 전달할 메시지, 제목, warn, votes(기본 3), _retry(안에서만 씀)
-    출력: {checks: [{id, text, pass, llm_pass, quote, t, reason, rejected, overlap, votes, unstable}], delivered, total, model}
-          (다시 물었으면 retried도). 메시지나 전사문이 없으면 None.
+    출력: {checks: [{id, text, pass, llm_pass, quote, t, reason, rejected, overlap, votes, unstable, level, missing_numbers}],
+           delivered, total, partial, model} (다시 물었으면 retried도). 메시지나 전사문이 없으면 None.
+          level = "전달"/"부분"/"미전달", missing_numbers = '부분'일 때 빠진 숫자 조각, partial = '부분' 수 (구현기록 157, S10 ①)
 
     AI는 votes번(기본 3) 묻는다. 한 번의 판단마다 코드가 확인한다
     1. 인용이 전사문에 있나(locate, norm 뒤 6글자 이상) → 없으면 "인용이 전사문에 없음"
@@ -1040,7 +1041,8 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
     # ── 2) 메시지마다 판단을 코드로 확인(인용 있나, 낱말 겹침) → 다수결
     res = []
     for m in messages:
-        per_vote, best = {}, None
+        # partial_vote[v]: 그 판단이 "인용은 맞는데 메시지 숫자만 빠짐"이었나 ('부분' 칸, 핵심메시지 S10 ①, 구현기록 157)
+        per_vote, partial_vote, best, part = {}, {}, None, None
         for v, x in answers[m["id"]]:
             said = bool(x.get("pass"))
             t = locate(x.get("quote", ""), sentences, min_len=6) if said else None
@@ -1048,23 +1050,34 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
             ov = _overlap(m["text"], x.get("quote", ""), sentences, t) if said and t is not None else None
             if ov is not None and ov < MIN_OVERLAP:
                 why = f"인용한 문장이 메시지와 낱말이 거의 겹치지 않음 ({ov:.0%}, 다른 내용일 수 있음)"
+            miss = []
             if said and t is not None and not why:
                 miss = _missing_numbers(m["text"], x.get("quote", ""), sentences, t)
                 if miss:  # 숫자가 약속의 핵심 — 빼고 말했으면 일부만 전달 (구현기록 114)
                     why = f"메시지의 숫자({', '.join(miss)})를 말하지 않음 — 일부만 전달"
             ok = said and not why
             per_vote[v] = per_vote.get(v, False) or ok
+            partial_vote[v] = partial_vote.get(v, False) or bool(miss)
             cand = {"llm_pass": said, "pass": ok, "quote": x.get("quote", "") if said else "", "t": t,
                     "reason": _clean_reason(x.get("reason", "")), "rejected": why, "overlap": ov}
-            if best is None or (ok and not best["pass"]):
-                best = cand
+            if miss and part is None:
+                part = {"quote": cand["quote"], "t": t, "missing": miss}
+            if best is None or (ok and not best["pass"]) or (miss and not best["pass"] and not best.get("_miss")):
+                best = {**cand, "_miss": bool(miss)}  # 전달 표가 없으면 '숫자만 빠짐' 판단의 인용을 먼저 보여 준다
         vs = [per_vote.get(v, False) for v in range(votes)] if answers[m["id"]] else []
         passed = bool(vs) and sum(vs) * 2 > len(vs)
         best = best or {"llm_pass": False, "pass": False, "quote": "", "t": None, "reason": "응답 없음", "rejected": ""}
+        best.pop("_miss", None)
         if not passed and best["pass"]:
             best = {**best, "pass": False, "rejected": f"다수결 {sum(vs)}/{len(vs)}"}
+        # level(전달/부분/미전달): 전달이 과반이 아니어도, "전달 + 숫자만 빠짐" 표가 과반이고 숫자만 빠진 표가 하나라도 있으면 '부분'.
+        # 말은 했는데 약속의 숫자만 빠진 것이라 다음 회차에 숫자만 더하면 되는 메시지 → goals가 빠진 숫자를 목표로 넘긴다
+        # (예전 칸 pass는 그대로 False — 점수·판정은 바뀌지 않고 칸만 더함). missing_numbers = '부분'일 때 빠진 숫자 조각
+        near = sum(1 for v in range(votes) if per_vote.get(v) or partial_vote.get(v)) if vs else 0
+        level = "전달" if passed else "부분" if part and near * 2 > len(vs) else "미전달"
         res.append({"id": m["id"], "text": m["text"], **best, "pass": passed, "votes": vs,
-                    "unstable": 0 < sum(vs) < len(vs)})
+                    "unstable": 0 < sum(vs) < len(vs), "level": level,
+                    "missing_numbers": part["missing"] if level == "부분" else []})
     # 메시지 절반 이상이 "인용이 전사문에 없음"이면 모델이 형식을 어긴 것(메시지 문장을 인용으로 베낌) → 한 번 더 묻는다 (구현기록 33)
     bad = sum(1 for r in res if r.get("rejected") == "인용이 전사문에 없음")
     if not _retry and bad * 2 >= len(res):
@@ -1073,4 +1086,5 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
         again = judge_messages(sentences, messages, title, warn, votes, _retry=True)
         again["retried"] = f"첫 답에서 {bad}/{len(res)}개가 전사문에 없는 인용이라 다시 물음"
         return again
-    return {"checks": res, "delivered": sum(r["pass"] for r in res), "total": len(res), "model": LLM_MODEL}
+    return {"checks": res, "delivered": sum(r["pass"] for r in res), "total": len(res), "model": LLM_MODEL,
+            "partial": sum(r["level"] == "부분" for r in res)}  # '부분' 메시지 수 (구현기록 157)

@@ -479,10 +479,14 @@ def _check_numbers(kept, start, slides, by, dropped):
     kept[:] = keep
 
 
-def extract(slides, script, n=(3, 5), warn=None):
+_SEED_DEFAULT = object()  # extract(seed=…)를 안 주면 llm.SEED를 쓴다는 표시(None은 "시드 없음"이라 따로 둠)
+
+
+def extract(slides, script, n=(3, 5), warn=None, seed=_SEED_DEFAULT):
     """발표 자료·스크립트에서 꼭 전달할 메시지를 n[0]~n[1]개 뽑는다.
 
     입력: 슬라이드 [{n, text}], 스크립트 전체, 개수 범위(기본 3~5), warn(경고를 쌓을 리스트, None이면 새로 만듦)
+          seed 1번째 질문 시드(안 주면 llm.SEED, None이면 시드 없음). 다회 추출(extract_multi, 구현기록 158)이 회차마다 바꿔 넘긴다
     출력: {messages: [{text, slide, quote, why, source="자동 추출", support}], dropped: [버린 것 + reason], model, warn}
 
     AI는 묶음마다 최대 2번 묻는다(다수결 아님).
@@ -508,6 +512,7 @@ def extract(slides, script, n=(3, 5), warn=None):
       (서버가 413으로). 그 밖의 call_llm 예외(연결 오류 등)는 그대로 올라간다
     """
     warn = [] if warn is None else warn
+    base_seed = llm.SEED if seed is _SEED_DEFAULT else seed
     # ── 1) 슬라이드마다 "글자 + 그 슬라이드 대본"을 묶어 LLM 입력 조각을 만든다. 장 없는 대본은 장 없음(0)으로 (④)
     parts, ev_slides, by = _arrange(slides, script, warn)
     room = llm.budget(1200, SYSTEM) - RETRY_RESERVE
@@ -536,9 +541,9 @@ def extract(slides, script, n=(3, 5), warn=None):
                 user += "\n\n앞서 낸 것 중 이런 이유로 버린 메시지가 있다. 같은 실수를 하지 말고, 이미 남은 메시지와 다른 것을 더 골라라:\n" + \
                     "\n".join(f"- {d.get('text')} ({d['reason']})" for d in dropped[d0:]) + \
                     "\n이미 남은 메시지:\n" + "\n".join(f"- {x['text']}" for x in kept)
-            seed = None if llm.SEED is None else llm.SEED + attempt  # 1번째 7, 다시 물을 때 8 (결정기록 34) — 묶음마다 같은 규칙
+            sd = None if base_seed is None else base_seed + attempt  # 1번째 7, 다시 물을 때 8 (결정기록 34) — 묶음마다 같은 규칙
             try:
-                out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=seed)
+                out = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2 if not attempt else 0.4, out_tokens=1200, warn=warn, seed=sd)
             except llm.InputTooLong as e:
                 # 어림으로 묶음을 만들었으니 1번째는 넘지 않아야 한다. 넘으면 그 묶음을 건너뛰고(다시 묻기면 그것만) 경고 (구현기록 127)
                 what = f"묶음 {gi + 1}/{k}의 다시 묻기" if attempt else f"묶음 {gi + 1}/{k}"
@@ -558,6 +563,67 @@ def extract(slides, script, n=(3, 5), warn=None):
     for i in range(max((len(s) for s in segs), default=0)):
         merged += [s[i] for s in segs if i < len(s)]
     return {"messages": merged[: n[1]], "dropped": dropped, "model": llm.LLM_MODEL, "warn": warn}
+
+
+# ── 다회 추출 집계 (핵심메시지 S5, 구현기록 158) ─────────────────────────────
+MULTI_RUNS = 5        # 기본 회차 수. 설계(S5) "시드를 바꿔 5회"
+MULTI_MIN = 2         # 채택 최소 횟수. 설계(S5) "5번 중 2번 이상" — 근거는 자기일관성(다수결) 방법을 빌린 설계값, S4 안정성 시험으로 확인할 것
+MULTI_SEED_STEP = 10  # 회차마다 시드를 이만큼 띄운다: 7(·8), 17(·18), 27(·28)… — 한 회차 안의 다시 묻기 시드(+1)와 겹치지 않게
+
+
+def extract_multi(slides, script, runs=MULTI_RUNS, min_count=MULTI_MIN, n=(3, 5), warn=None):
+    """시드를 바꿔 runs번 뽑고, 비슷한 메시지를 묶어 min_count번 이상 나온 묶음만 남긴다. 나온 횟수 = 신뢰도.
+
+    왜(S5): 시드를 고정해도(결정기록 34) 결과가 그 시드 하나에 기대는지 모른다. 여러 번 뽑아 자주 나온 메시지만 남기면
+        우연히 한 번 나온 후보(과장·엉뚱한 장)가 걸러지고, 나온 횟수를 사용자에게 "몇 번 중 몇 번"으로 보여 줄 수 있다.
+        교집합 쪽이라 개수는 줄 수 있다 — 개수 문제는 S3(스크립트 넣기·70% 기준)로 따로 푼다.
+    입력: extract와 같음 + runs 회차 수(기본 5), min_count 채택 최소 횟수(기본 2)
+    방법:
+      1. 회차 k(0부터)마다 extract(seed = llm.SEED + MULTI_SEED_STEP × k). 회차 안의 확인(_check·_check_numbers)은 그대로라
+         모든 후보는 이미 근거 구절이 원문에 있고 낱말 70%·숫자 확인을 통과한 것. LLM_SEED=off면 모든 회차 시드 없음
+      2. 묶기: 앞 회차부터 메시지를 차례로 보며, 이미 있는 묶음의 어느 메시지와 _similar(2글자 묶음 Dice > 0.75)면 그 묶음에 넣고
+         아니면 새 묶음. 같은 회차가 한 묶음에 두 번 넣어도 횟수는 회차 수로 센다(임베딩 모델은 없음 — 설계대로 _similar로 시작)
+      3. 채택: 나온 회차 수 ≥ min_count 이고 대표 문장의 근거 구절이 발표 자료·대본에 있는 묶음(인용 확인을 한 번 더 — S5 조건)
+         대표 = 낱말 비율(support)이 가장 높은 것, 같으면 먼저 나온 것
+      4. 순서: 나온 횟수 많은 순, 같으면 처음 나온 회차·순서. 최대 n[1]개
+    출력: {messages: [대표 + count(나온 회차 수)·runs·confidence(count/runs)·variants(같은 묶음의 다른 문장, 최대 3)],
+           dropped: [횟수 모자란 묶음 대표 + reason], model, warn, runs, min_count, seeds}
+    비용: LLM 호출이 runs배(회차마다 1~2번). /messages/auto?runs=5는 분석 lock 안에서 돌아 그동안 분석이 기다린다 → 기본 1회
+    """
+    warn = [] if warn is None else warn
+    base = llm.SEED
+    seeds = [None if base is None else base + MULTI_SEED_STEP * k for k in range(runs)]
+    clusters = []  # [{"members": [(회차, 순서, 메시지)], "runs": {회차}}]
+    for k, sd in enumerate(seeds):
+        w = []
+        r = extract(slides, script, n=n, warn=w, seed=sd)
+        for x in w:  # 같은 경고(나눠 뽑음 등)는 회차마다 나오므로 한 번만
+            if x not in warn:
+                warn.append(x)
+        for j, m in enumerate(r["messages"]):
+            c = next((c for c in clusters if any(_similar(m["text"], o["text"]) for _, _, o in c["members"])), None)
+            if c is None:
+                c = {"members": [], "runs": set()}
+                clusters.append(c)
+            c["members"].append((k, j, m))
+            c["runs"].add(k)
+    anywhere = " ".join(s["text"] for s in slides) + " " + (script or "")
+    kept, dropped = [], []
+    for c in clusters:
+        k0, j0, _ = c["members"][0]
+        rep = max(c["members"], key=lambda x: (x[2].get("support") or 0, -x[0], -x[1]))[2]
+        cnt = len(c["runs"])
+        row = {**rep, "count": cnt, "runs": runs, "confidence": round(cnt / runs, 2),
+               "variants": list(dict.fromkeys(o["text"] for _, _, o in c["members"] if o["text"] != rep["text"]))[:3]}
+        if cnt < min_count:
+            dropped.append({**row, "reason": f"{runs}번 중 {cnt}번만 나옴(기준 {min_count}번)"})
+        elif not quote_in(rep.get("quote", ""), anywhere):
+            dropped.append({**row, "reason": "근거 구절이 슬라이드·스크립트에 없음(다회 집계 확인)"})
+        else:
+            kept.append(((-cnt, k0, j0), row))
+    kept.sort(key=lambda x: x[0])
+    return {"messages": [r for _, r in kept][: n[1]], "dropped": dropped, "model": llm.LLM_MODEL, "warn": warn,
+            "runs": runs, "min_count": min_count, "seeds": seeds}
 
 
 def quote_in(q, text):
