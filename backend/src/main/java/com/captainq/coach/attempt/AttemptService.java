@@ -14,6 +14,8 @@ import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,7 @@ public class AttemptService {
     private final ObjectStorage objectStorage;
     private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
     private final AnalysisProperties analysisProperties;
+    private final DailyUsageLimiter dailyUsageLimiter;
 
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
     static final long ANALYSIS_START_LOCK = 31_0001L;
@@ -139,6 +142,7 @@ public class AttemptService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         video.assignTimelineKey(timelineKey);
         attempt.markAnalyzing(engineReportId);
+        dailyUsageLimiter.recordUsed(UsageFeature.ANALYSIS); // 실제로 접수된 것만 셈 (같은 트랜잭션이라 저장이 실패하면 같이 되돌아감)
         return AttemptStatusResponse.from(attempt);
     }
 
@@ -146,10 +150,12 @@ public class AttemptService {
      * 분석 시작 선점 — 엔진을 부르기 전에 짧은 트랜잭션으로 (컨벤션: 엔진 호출은 트랜잭션 밖).
      * 1) 분석 시작 요청을 한 줄로 세움 (DB 잠금) → 아래 확인과 선점 사이에 다른 요청이 끼어들지 않음
      * 2) 같은 회차가 이미 시작됐거나(올리는 중이 아님) 다른 요청이 선점 중이면 지금 상태만 돌려줌 — 한도에서 세지 않음
-     * 3) 팀 전체 진행 중 분석이 maxInFlight건이면 429 ANALYSIS_QUEUE_FULL (로그인 전 사용량 제한, 지원 님 요청)
-     * 4) 아니면 선점 시각을 적음 → 이 요청이 엔진을 부름
+     * 3) 오늘 분석 한도(접수 + 지금 선점 중)를 다 썼으면 429 ANALYSIS_DAILY_LIMIT — 기다려도 안 풀려서 동시 한도보다 먼저 봄
+     * 4) 팀 전체 진행 중 분석이 maxInFlight건이면 429 ANALYSIS_QUEUE_FULL ("잠시 뒤 다시", 로그인 전 사용량 제한, 지원 님 요청)
+     * 5) 아니면 선점 시각을 적음 → 이 요청이 엔진을 부름
+     * noRollbackFor: 429는 회차를 바꾸기 전에 던져서 되돌릴 게 없고, 하루 한도에 걸린 기록(daily_usage.rejected)은 남겨야 함
      */
-    @Transactional
+    @Transactional(noRollbackFor = BusinessException.class)
     public AnalysisClaim claimAnalysis(Long attemptId) {
         attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
         Attempt attempt = getAttemptForUpdate(attemptId);
@@ -158,6 +164,8 @@ public class AttemptService {
         if (attempt.getStatus() != AttemptStatus.UPLOADING || attempt.isAnalysisClaimed(claimTimeout, now)) {
             return AnalysisClaim.alreadyStarted(AttemptStatusResponse.from(attempt));
         }
+        dailyUsageLimiter.checkAnalysis(
+                attemptRepository.countFreshClaims(AttemptStatus.UPLOADING, now.minus(claimTimeout)));
         long inFlight = attemptRepository.countAnalysesInFlight(
                 AttemptStatus.ANALYZING, AttemptStatus.UPLOADING, now.minus(claimTimeout));
         if (inFlight >= analysisProperties.maxInFlight()) {

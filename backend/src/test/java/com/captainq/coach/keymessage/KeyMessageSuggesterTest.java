@@ -4,11 +4,14 @@ import com.captainq.coach.attempt.EngineProjectLinker;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import com.captainq.coach.proposal.Proposal;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,8 +31,10 @@ class KeyMessageSuggesterTest {
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class);
+    private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final KeyMessageSuggester suggester =
-            new KeyMessageSuggester(engineProjectLinker, engineClient, keyMessageService);
+            new KeyMessageSuggester(engineProjectLinker, engineClient, keyMessageService, dailyUsageLimiter);
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
 
     @Test
     void 발표_건을_먼저_맞춘_뒤_그_발표_건에서_뽑은_후보를_돌려줌() {
@@ -78,5 +83,40 @@ class KeyMessageSuggesterTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
         verify(engineClient, never()).suggestMessages(anyString());
+    }
+
+    @Test
+    void 오늘_자동_추출_한도를_다_썼으면_엔진에_묻지_않음() {
+        when(dailyUsageLimiter.use(UsageFeature.KEY_MESSAGE_AUTO))
+                .thenThrow(new BusinessException(ErrorCode.KEY_MESSAGE_DAILY_LIMIT));
+
+        assertThatThrownBy(() -> suggester.suggest(7L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.KEY_MESSAGE_DAILY_LIMIT);
+        verify(engineProjectLinker, never()).ensureProject(any());
+        verify(engineClient, never()).suggestMessages(anyString());
+    }
+
+    @Test
+    void 엔진이_후보를_못_주면_잡아_둔_한_번을_돌려줌() { // 접수 안 된 요청은 오늘 사용량에서 빠짐
+        when(dailyUsageLimiter.use(UsageFeature.KEY_MESSAGE_AUTO)).thenReturn(DAY);
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(engineClient.suggestMessages("p1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> suggester.suggest(7L)).isInstanceOf(BusinessException.class);
+        verify(dailyUsageLimiter).refund(UsageFeature.KEY_MESSAGE_AUTO, DAY);
+    }
+
+    @Test
+    void 후보를_받으면_돌려주지_않음() { // 되돌리기(엔진 메시지 덮기)가 실패해도 접수는 된 것
+        when(dailyUsageLimiter.use(UsageFeature.KEY_MESSAGE_AUTO)).thenReturn(DAY);
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(engineClient.suggestMessages("p1")).thenReturn(List.of());
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
+                .when(engineClient).updateProjectMessages(anyString(), any());
+
+        suggester.suggest(7L);
+
+        verify(dailyUsageLimiter, never()).refund(any(), any());
     }
 }

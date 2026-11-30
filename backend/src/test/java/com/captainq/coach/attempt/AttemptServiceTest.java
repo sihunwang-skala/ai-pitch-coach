@@ -6,6 +6,8 @@ import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.proposal.Proposal;
@@ -21,7 +23,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -39,8 +43,9 @@ class AttemptServiceTest {
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
             new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5));
+    private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
-            videoRepository, objectStorage, engineClient, analysisProperties);
+            videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -187,6 +192,7 @@ class AttemptServiceTest {
         assertError(() -> service.saveAnalysisStarted(3L, "t1", 12L, "videos/3/12/timeline.json", "r9"),
                 ErrorCode.ATTEMPT_INVALID_STATUS);
         assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
+        verify(dailyUsageLimiter, never()).recordUsed(any());
     }
 
     // ── 회차 목록 ──
@@ -272,6 +278,29 @@ class AttemptServiceTest {
         assertThat(claim.claimed()).isFalse();
         assertThat(claim.current().status()).isEqualTo(AttemptStatus.ANALYZING);
         verify(attemptRepository, never()).countAnalysesInFlight(any(), any(), any());
+        verify(dailyUsageLimiter, never()).checkAnalysis(anyLong());
+    }
+
+    @Test
+    void 오늘_분석_한도를_다_썼으면_ANALYSIS_DAILY_LIMIT이고_선점하지_않음() { // "잠시 뒤"가 아니라 "오늘 소진"
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        doThrow(new BusinessException(ErrorCode.ANALYSIS_DAILY_LIMIT)).when(dailyUsageLimiter).checkAnalysis(anyLong());
+
+        assertError(() -> service.claimAnalysis(5L), ErrorCode.ANALYSIS_DAILY_LIMIT);
+        assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isFalse();
+        verify(attemptRepository, never()).countAnalysesInFlight(any(), any(), any());
+    }
+
+    @Test
+    void 오늘_한도는_지금_선점_중인_수까지_더해서_봄() { // 접수 전이라 아직 안 셌지만 곧 접수될 요청
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        when(attemptRepository.countFreshClaims(any(), any())).thenReturn(1L);
+
+        service.claimAnalysis(5L);
+
+        verify(dailyUsageLimiter).checkAnalysis(1L);
     }
 
     @Test
@@ -331,6 +360,7 @@ class AttemptServiceTest {
         service.saveAnalysisStarted(5L, b.token(), 12L, "videos/5/12/timeline.json", "r1"); // B만 저장
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.ANALYZING);
         assertThat(uploading.getEngineReportId()).isEqualTo("r1");
+        verify(dailyUsageLimiter).recordUsed(UsageFeature.ANALYSIS); // 오늘 사용량은 B의 접수 한 번만
     }
 
     @Test

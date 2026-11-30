@@ -3,11 +3,14 @@ package com.captainq.coach.keymessage;
 import com.captainq.coach.attempt.EngineProjectLinker;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -22,12 +25,23 @@ public class KeyMessageSuggester {
     private final EngineProjectLinker engineProjectLinker;
     private final EngineClient engineClient;
     private final KeyMessageService keyMessageService;
+    private final DailyUsageLimiter dailyUsageLimiter;
 
     public List<KeyMessageSuggestionResponse> suggest(Long proposalId) {
-        // 엔진은 자기 발표 건의 발표 자료·스크립트에서 뽑음 → 먼저 발표 건을 연결하고 최신 발표 자료를 보내 둠
-        // (없는 제안이면 여기서 PROPOSAL_NOT_FOUND)
-        String engineProjectId = engineProjectLinker.ensureProject(proposalId);
-        List<KeyMessageSuggestionResponse> suggestions = engineClient.suggestMessages(engineProjectId);
+        // 하루 한도(팀 전체)를 엔진 부르기 전에 하나 잡음. 다 썼으면 429 KEY_MESSAGE_DAILY_LIMIT
+        LocalDate usageDay = dailyUsageLimiter.use(UsageFeature.KEY_MESSAGE_AUTO);
+        List<KeyMessageSuggestionResponse> suggestions;
+        String engineProjectId;
+        try {
+            // 엔진은 자기 발표 건의 발표 자료·스크립트에서 뽑음 → 먼저 발표 건을 연결하고 최신 발표 자료를 보내 둠
+            // (없는 제안이면 여기서 PROPOSAL_NOT_FOUND)
+            engineProjectId = engineProjectLinker.ensureProject(proposalId);
+            suggestions = engineClient.suggestMessages(engineProjectId);
+        } catch (RuntimeException e) {
+            // 후보를 못 받음 = 접수 안 됨 → 잡아 둔 한 번을 돌려줌
+            dailyUsageLimiter.refund(UsageFeature.KEY_MESSAGE_AUTO, usageDay);
+            throw e;
+        }
         restoreSavedMessages(proposalId, engineProjectId);
         return suggestions;
     }
