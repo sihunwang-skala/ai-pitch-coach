@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ReportEvidence, ReportHabits, ReportMessages, ReportNumbers } from '@/types/api';
 import { formatClock } from '@/utils/duration';
-import { endingShares, pickHabitRows } from '../reportRules';
+import { endingShares, numberKindChip, pickHabitRows } from '../reportRules';
 import styles from './EvidenceCards.module.css';
 
 interface EvidenceCardsProps {
@@ -173,10 +173,8 @@ function NumbersCard({
               <span className={styles.boxHead}>
                 <strong className={styles.quoteSm}>“{mismatch.sentence ?? mismatch.said}”</strong>
                 {mismatch.kind !== null && (
-                  <span
-                    className={`${shared.chip} ${mismatch.kind === '틀림' ? shared.bad : shared.warn}`}
-                  >
-                    {mismatch.kind}
+                  <span className={`${shared.chip} ${shared[numberKindChip(mismatch.kind).tone]}`}>
+                    {numberKindChip(mismatch.kind).text}
                   </span>
                 )}
               </span>

@@ -321,11 +321,20 @@ public class EngineClient {
         EngineMessageSuggestions response;
         try {
             response = engineSlowRestClient.post()
-                    .uri("/api/projects/{id}/messages/auto", engineProjectId)
+                    // save=false: 후보만 받고 엔진 발표 건 메시지는 그대로 (사용자가 고른 것만 PUT으로 저장).
+                    // 엔진 기본값이 버전마다 달라서(#123 저장 안 함 / #129 save 기본 true) 백엔드가 늘 직접 정함. 모르는 엔진은 무시
+                    .uri("/api/projects/{id}/messages/auto?save=false", engineProjectId)
                     .retrieve()
                     .body(EngineMessageSuggestions.class);
         } catch (HttpClientErrorException.BadRequest e) {
+            // 엔진 400 두 가지(자료가 하나도 없음 / RFP만 있음, 엔진 #131) → 문구 하나로 둘 다 안내
             throw new BusinessException(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) { // 나눠도 모델 입력 한도에 못 넣음 (엔진 #126). 다시 보내도 같아서 자료를 줄이라고 안내
+                throw new BusinessException(ErrorCode.KEY_MESSAGE_SOURCE_TOO_LONG);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={} status={}", engineProjectId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         } catch (ResourceAccessException e) {
             if (isTimeout(e)) {
                 log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);

@@ -283,3 +283,18 @@ export function printTitle(header: ReportHeader): string {
     .filter((part) => part !== '')
     .join('_');
 }
+
+// 숫자 대조 한 줄의 칩. 엔진 kind는 글자 그대로 옴 (형식 1.7에서 보류 값 3개가 늘어남, 엔진 #126)
+// '틀림'(우리 문서와 다름) 빨강 / '질문 나올 수 있음'(RFP와 다름) 노랑
+// 그 밖 = 보류("확인해 보세요", "고쳐 말함 — 확인해 보세요", "판정 불가 — 사람 확인"): 받아 적기 오류이거나 바로 고쳐 말한 것일 수 있어
+// 빨강·노랑 대신 회색. 칩이 길어지지 않게 "—" 앞만 ("고쳐 말함", "판정 불가")
+export interface NumberKindChip {
+  tone: 'bad' | 'warn' | 'neutral';
+  text: string;
+}
+
+export function numberKindChip(kind: string): NumberKindChip {
+  if (kind === '틀림') return { tone: 'bad', text: kind };
+  if (kind === '질문 나올 수 있음') return { tone: 'warn', text: kind };
+  return { tone: 'neutral', text: kind.split('—')[0].trim() };
+}
