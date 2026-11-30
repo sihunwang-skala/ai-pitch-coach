@@ -1,4 +1,22 @@
-# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 → 1.4 (2026-11-08, 11/9·11/17·11/19·11/27 보완)
+# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5 → 1.6 (2026-11-08, 11/9·11/17·11/19·11/27·11/30 보완)
+
+> **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.
+> - `slide_totals[]` = `{"slide_id", "page", "visits": [그 화면을 본 visit 목록], "dur": 초 합, "word_count", "syllable_count", "speech_sec": 말한 초 합, "spm": 음절/분}`. `spm`은 합친 음절 ÷ 합친 말한 시간(구간별 spm의 평균이 아님), 말한 시간이 0이면 `null`. 감지로 나누지 않은 리포트는 `[]`
+> - 장별 막대에서 "5장에 머문 시간"처럼 화면 하나로 보려면 `slide_totals`, 시간 순서(5 → 4 → 5)로 보려면 `slides`를 쓴다
+> - 예(1장 → 5장 → 장 모름 → 5장, `slide_info`·`slide_totals`에 감지 결과를 넣어 뽑은 값):
+>   `slides`: `{"n": 5, "source": "video", "visit": 2, "page": 5, "slide_id": 2, "title": "성과", "start": 10.0, "end": 20.0, "dur": 10.0, "word_count": 2, "syllable_count": 6, "speech_sec": 1.4, "spm": 257, …}`, 장을 모르는 구간은 `{"n": 3, "visit": 3, "page": null, "slide_id": 3, "title": "", …}`
+>   `slide_totals`: `{"slide_id": 2, "page": 5, "visits": [2, 4], "dur": 15.0, "word_count": 3, "syllable_count": 8, "speech_sec": 1.8, "spm": 267}` — 두 번 본 5장의 spm은 두 구간 spm(257·300)의 평균이 아니라 합친 값
+>
+> **1.5 (11/30, #104):** `slides[]`에 ① 장별 말한 양·속도 ② 화면 전환 감지로 나눈 구간이면 출처·구간 번호·자료 장 번호를 **추가**했다.
+> - 장별 말한 양·속도(시작 시각이 있는 모든 장): `word_count`(어절, 군말 포함), `syllable_count`(음절, 군말 제외), `speech_sec`(그 장에서 실제로 말한 초), `spm`(음절/분 = 60 × 음절 ÷ 말한 초, 말한 시간이 0이면 `null`). 장 경계에 걸친 어절은 시작한 장에 넣는다
+> - 감지로 나눈 구간에만: `source: "video"`, `visit`(영상 안 구간 순번 1, 2, 3 …, 같은 화면에 돌아와도 새 번호), `page`(발표 자료에서 알아낸 장 번호, 확실하지 않으면 `null` — 그때 `title`은 `""`)
+> - `n`: 감지 구간은 `page`가 있으면 `page`, 없으면 `visit`. 그 밖(넘긴 시각 기록·스크립트 추정)은 예전처럼 장 번호
+> - 넘긴 시각 기록·스크립트 추정으로 나눈 리포트는 `source`·`visit`·`page`·`slide_id` 칸이 없다. 장별 말한 양·속도 칸은 있다
+>
+> **11/30 칸 추가(형식 번호 그대로 1.6):**
+> - `timing`(#121): 엔진 analyze 단계별 소요 시간(초, 소수 한 자리) — `stt` 받아 적기(소리 읽기 포함), `audio` 말 지표, `motion` 몸 지표, `script` 대본 판정, `judge` AI 판정(메시지·구성·용어, LLM을 쓸 때만), `llm` AI 코칭(LLM을 쓸 때만), `slide_video` 화면 전환 감지(감지를 켰을 때만), `habits` 말버릇, `total` analyze 전체. 영상 받기·작업 대기·브라우저 감지는 `total`에 들어가지 않는다
+> - 실패 리포트 `error.code`(#118): `VideoTooLong`(영상이 `MAX_VIDEO_MIN`분, 기본 20분을 넘음), `VideoLengthUnknown`(상한이 켜져 있는데 영상 길이를 확인하지 못함). 둘 다 다시 요청해도 같은 결과
+
 
 > **1.4 (11/27):** 맨 위에 ① `total_100`(총점을 100점으로: `(total − 1) ÷ 4 × 100`, 정수. total이 null이면 null. 예: 4.1 → 78, 5.0 → 100) ② `total_basis`(`{"used": 총점에 들어간 항목 수, "of": 총점에 넣을 수 있는 항목 수}`, 예: 감지 없이 올리면 `{"used": 2, "of": 4}`) ③ `items.{id}.score_100`(항목 점수도 같은 공식, 측정 불가면 null — 팀 Figma 리포트 탭 1 항목 카드·탭 3 회차 비교가 100점)을 **추가**했다. 엔진 점수·기준표·회차 비교는 1~5 그대로이고, 화면에 1~5와 100 중 무엇을 크게 보일지는 프론트가 고른다. 다른 칸은 그대로라 1.x를 읽던 코드는 그대로 동작한다. 1.3 이전에 저장된 리포트는 `GET /api/reports/{id}`가 `total_100`·`items.{id}.score_100`을 그 자리에서 채운다(`total_basis`는 없음). 결정기록 29, 구현기록 100
 
@@ -151,4 +169,4 @@ API에서는 똑같이 받는다.
 ## 5. 아직 안 한 것
 
 - ~~4절 1번 군말, 2번 용어~~ → 11/8 완료. 군말은 받아 적은 것 + 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어"(구현기록 41, `events.fillers[].source`가 `words`/`sound`), 용어는 전사문을 고치지 않고 판정할 때 영어를 한글 소리로 비교(구현기록 40)
-- 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해 둔 코드는 `MediaUrlExpired`(영상 주소 만료) 하나. 정해진 목록이 필요하면 말해 달라.
+- 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해 둔 코드는 `MediaUrlExpired`(영상 주소 만료, 새 주소로 다시 요청), `VideoTooLong`·`VideoLengthUnknown`(영상 길이, 다시 요청해도 같음) 세 개. 정해진 목록이 필요하면 말해 달라.
