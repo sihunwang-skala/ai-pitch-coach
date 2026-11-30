@@ -2,6 +2,7 @@
 export const queryKeys = {
   proposals: () => ['proposals'] as const,
   proposal: (proposalId: number) => ['proposal', proposalId] as const,
+  proposalHome: (proposalId: number) => ['proposalHome', proposalId] as const,
   documents: (proposalId: number) => ['documents', proposalId] as const,
   attempts: (proposalId: number) => ['attempts', proposalId] as const,
   report: (proposalId: number, attemptId: number) => ['report', proposalId, attemptId] as const,

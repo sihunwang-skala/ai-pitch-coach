@@ -4,6 +4,7 @@ import {
   createProposal,
   deleteProposal,
   getProposal,
+  getProposalHome,
   getProposals,
   updateProposal,
 } from '@/api/proposals';
@@ -33,6 +34,14 @@ export function useProposalQuery(proposalId: number) {
   return useQuery({
     queryKey: queryKeys.proposal(proposalId),
     queryFn: () => getProposal(proposalId),
+  });
+}
+
+// 제안 홈. 회차 분석이 끝나면 다시 받음 (queries/attempts.ts의 상태 확인이 무효화)
+export function useProposalHomeQuery(proposalId: number) {
+  return useQuery({
+    queryKey: queryKeys.proposalHome(proposalId),
+    queryFn: () => getProposalHome(proposalId),
   });
 }
 

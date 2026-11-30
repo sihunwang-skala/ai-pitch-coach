@@ -317,6 +317,35 @@ export interface ReportSlideTimeline {
   slides: ReportSlideSpan[]; // 장 번호 순
 }
 
+// ── 제안 홈 (GET /api/proposals/{id}/home) — 숫자만 오고, 카드 문구·배지는 pages/ProposalHome/homeRules.ts가 정함 ──
+export type HomeTodoTarget = 'DOCUMENTS' | 'REHEARSAL' | 'QA';
+
+export interface HomeAttempt {
+  attemptId: number;
+  attemptNo: number;
+  durationSec: number | null; // 발표 시간(초)
+  messagesDelivered: number | null; // 꼭 전달할 메시지 중 말한 수. 메시지 없이 분석했으면 null
+  messagesTotal: number | null;
+  fillerCount: number | null; // 군말 횟수
+  fillerInRange: boolean | null; // 군말이 기준 안인지. 모르면 null
+}
+
+export interface HomeTodo {
+  title: string;
+  text: string;
+  action: string; // 버튼 글자
+  target: HomeTodoTarget;
+}
+
+export interface ProposalHomeView {
+  presentationMinutes: number | null; // 제한 시간(분)
+  slidePageCount: number | null; // 발표 자료 장 수. 안 올렸으면 null, 장 수를 아직 모르면 0
+  slidesUploaded: boolean;
+  analyzing: boolean; // 분석 중인 회차가 있는지
+  attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
+  todos: HomeTodo[]; // 이어서 할 일, 최대 3개 (서버가 고름)
+}
+
 export interface ReportView {
   header: ReportHeader;
   score: ReportScore;

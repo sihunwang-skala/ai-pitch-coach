@@ -57,7 +57,7 @@ attempt/
 
 | 폴더 | 담당 |
 |---|---|
-| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙) | 승민 (팀원1: 분석·결과) |
+| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙), `home/`(제안 홈) | 승민 (팀원1: 분석·결과) |
 | `document/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
 
 **공용 파일 규칙:** `global/` 아래 파일, `engine/EngineClient.java`(둘 다 엔진을 부름), `Attempt.java`는 같이 씁니다. 고치기 전에 단톡에 한 줄 남기고, 작은 PR로 먼저 develop에 합칩니다.
