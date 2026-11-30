@@ -16,6 +16,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.Map;
 
@@ -116,8 +117,8 @@ class EngineClientTest {
 
     @Test
     void 메시지는_순서대로_글_출처_근거를_보내고_근거가_없으면_빈_글() {
-        KeyMessage typed = KeyMessage.added(null, 0, "보안 인증 확보", KeyMessageSource.USER, null);
-        KeyMessage auto = KeyMessage.added(null, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표");
+        KeyMessage typed = KeyMessage.added(null, 0, "보안 인증 확보", KeyMessageSource.USER, null, null);
+        KeyMessage auto = KeyMessage.added(null, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표", 3);
         server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
                 .andExpect(request -> assertThat(bodyOf(request)).isEqualTo(Map.of("messages", List.of(
                         Map.of("text", "보안 인증 확보", "source", "직접 입력", "why", ""),
@@ -152,6 +153,17 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+    }
+
+    @Test
+    void 메시지_자동_추출_시간_초과면_잠시_뒤_다시_하라는_ENGINE_BUSY() { // 엔진이 분석을 끝낼 때까지 기다리다 2분이 지남
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
     }
 
     @Test

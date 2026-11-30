@@ -51,7 +51,7 @@ public class KeyMessageService {
             KeyMessagesUpdateRequest.Item item = items.get(i);
             // 근거가 없거나 공백뿐이면 null — 화면이 "근거 없음"을 null 하나로만 보게
             String why = item.why() == null || item.why().isBlank() ? null : item.why().strip();
-            messages.add(KeyMessage.added(proposal, i, item.text().strip(), item.source(), why));
+            messages.add(KeyMessage.added(proposal, i, item.text().strip(), item.source(), why, item.slide()));
         }
         List<KeyMessage> saved = keyMessageRepository.saveAll(messages); // 저장된 목록 (DB가 id를 채워 줌)
         return saved.stream()

@@ -22,8 +22,11 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
 
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -308,7 +311,9 @@ public class EngineClient {
 
     /**
      * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
-     * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES. 그 밖의 실패(AI 오류 500, 2분 초과)는 ENGINE_UNAVAILABLE
+     * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
+     * 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않으려고 분석이 끝날 때까지 기다렸다 뽑음(server.auto_messages의 lock)
+     * → 분석이 돌고 있으면 늦어짐. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠. 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
      * 오래 걸려서 engineSlowRestClient로 부름
      */
     public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
@@ -320,6 +325,13 @@ public class EngineClient {
                     .body(EngineMessageSuggestions.class);
         } catch (HttpClientErrorException.BadRequest e) {
             throw new BusinessException(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
+                throw new BusinessException(ErrorCode.ENGINE_BUSY);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         } catch (RestClientException e) {
             log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
@@ -331,6 +343,17 @@ public class EngineClient {
                 .filter(item -> item.text() != null && !item.text().isBlank())
                 .map(item -> new KeyMessageSuggestionResponse(item.text().strip(), item.why(), item.slide()))
                 .toList();
+    }
+
+    // 응답을 기다리다 제한 시간이 지났는지. RestClient는 I/O 오류를 ResourceAccessException으로 감싸서, 원인을 따라가며 찾음
+    // (JDK HttpClient = HttpTimeoutException, 다른 요청 팩토리 = SocketTimeoutException)
+    private static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // "발표자료.PPTX" → ".pptx". 확장자가 없으면 빈 글자 (엔진이 400으로 거절함)

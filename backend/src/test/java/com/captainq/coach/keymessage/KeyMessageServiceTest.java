@@ -45,8 +45,8 @@ class KeyMessageServiceTest {
     void 목록_전체를_지우고_보낸_순서대로_글과_근거의_앞뒤_공백을_빼서_저장함() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
         KeyMessagesUpdateRequest request = new KeyMessagesUpdateRequest(List.of(
-                new Item("  보안 인증(ISMS-P) 확보  ", KeyMessageSource.USER, null),
-                new Item("6개월 안에 전환", KeyMessageSource.AUTO, "  3장 일정표의 핵심  ")));
+                new Item("  보안 인증(ISMS-P) 확보  ", KeyMessageSource.USER, null, null),
+                new Item("6개월 안에 전환", KeyMessageSource.AUTO, "  3장 일정표의 핵심  ", 3)));
 
         List<KeyMessageResponse> result = service.updateMessages(7L, request);
 
@@ -59,10 +59,10 @@ class KeyMessageServiceTest {
 
         assertThat(saved.getValue())
                 .extracting(KeyMessage::getProposal, KeyMessage::getOrderNo, KeyMessage::getText,
-                        KeyMessage::getSource, KeyMessage::getWhy)
+                        KeyMessage::getSource, KeyMessage::getWhy, KeyMessage::getSlide)
                 .containsExactly(
-                        tuple(proposal, 0, "보안 인증(ISMS-P) 확보", KeyMessageSource.USER, null),
-                        tuple(proposal, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표의 핵심"));
+                        tuple(proposal, 0, "보안 인증(ISMS-P) 확보", KeyMessageSource.USER, null, null),
+                        tuple(proposal, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표의 핵심", 3));
         assertThat(result).extracting(KeyMessageResponse::text, KeyMessageResponse::source)
                 .containsExactly(tuple("보안 인증(ISMS-P) 확보", KeyMessageSource.USER),
                         tuple("6개월 안에 전환", KeyMessageSource.AUTO));
@@ -73,7 +73,7 @@ class KeyMessageServiceTest {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
 
         service.updateMessages(7L, new KeyMessagesUpdateRequest(List.of(
-                new Item("보안 인증 확보", KeyMessageSource.AUTO, "   "))));
+                new Item("보안 인증 확보", KeyMessageSource.AUTO, "   ", null))));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<KeyMessage>> saved = ArgumentCaptor.forClass(List.class);
@@ -114,8 +114,8 @@ class KeyMessageServiceTest {
     void 조회는_화면_순서대로() {
         when(proposalRepository.existsById(7L)).thenReturn(true);
         when(keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(7L)).thenReturn(List.of(
-                KeyMessage.added(proposal, 0, "첫째", KeyMessageSource.USER, null),
-                KeyMessage.added(proposal, 1, "둘째", KeyMessageSource.AUTO, "근거")));
+                KeyMessage.added(proposal, 0, "첫째", KeyMessageSource.USER, null, null),
+                KeyMessage.added(proposal, 1, "둘째", KeyMessageSource.AUTO, "근거", 2)));
 
         assertThat(service.getMessages(7L)).extracting(KeyMessageResponse::text).containsExactly("첫째", "둘째");
     }

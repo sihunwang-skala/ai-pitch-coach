@@ -52,20 +52,26 @@ public class KeyMessage extends BaseTimeEntity {
     @Column(length = MAX_WHY_LENGTH)
     private String why;
 
+    // 자동 추출일 때 근거가 있는 슬라이드 번호 (화면 "3장에서 뽑음"). 직접 적었거나 모르면 null. 엔진에는 안 보냄(엔진 칸에 없음)
+    private Integer slide;
+
     // 화면 순서 (0부터) = 엔진에 보내는 순서 → 엔진이 M1, M2 …로 번호를 매김
     // 유니크 제약을 두지 않는 이유는 QaQuestion.orderNo와 같음 (통째로 바꿀 때 넣기가 지우기보다 먼저 실행됨)
     private int orderNo;
 
-    private KeyMessage(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why) {
+    private KeyMessage(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why,
+                       Integer slide) {
         this.proposal = proposal;
         this.orderNo = orderNo;
         this.text = text;
         this.source = source;
         this.why = why;
+        this.slide = slide;
     }
 
     // 목록 저장으로 추가된 메시지 (QaQuestion.added와 같은 이름). 출처는 사용자가 고른 값이라 인자로 받음
-    public static KeyMessage added(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why) {
-        return new KeyMessage(proposal, orderNo, text, source, why);
+    public static KeyMessage added(Proposal proposal, int orderNo, String text, KeyMessageSource source, String why,
+                                   Integer slide) {
+        return new KeyMessage(proposal, orderNo, text, source, why, slide);
     }
 }
