@@ -495,4 +495,78 @@ export const MOCK_REPORT: ReportView = {
       tip: null,
     },
   ],
+  // 근거 카드 셋 (가상 예시)
+  evidence: {
+    messages: {
+      total: 5,
+      missed: [
+        {
+          id: 'M3',
+          text: '보안 인증(ISMS-P) 확보',
+          quote: null,
+          startSec: null,
+          reason: '보안 이야기는 했지만 인증 이름은 말하지 않았어요.',
+        },
+      ],
+      delivered: [
+        {
+          id: 'M1',
+          text: '6개월 안에 전환',
+          quote: '여섯 달 안에 바꾸겠습니다',
+          startSec: 42.5,
+          reason: null,
+        },
+        {
+          id: 'M2',
+          text: '내부 서버 처리',
+          quote: '내부 서버에서 처리하고',
+          startSec: 96.0,
+          reason: null,
+        },
+        {
+          id: 'M4',
+          text: '24시간 응대',
+          quote: '밤낮없이 바로 답하는',
+          startSec: 150.2,
+          reason: null,
+        },
+        {
+          id: 'M5',
+          text: '반복 문의 62%',
+          quote: '육십이 퍼센트는',
+          startSec: 201.8,
+          reason: null,
+        },
+      ],
+    },
+    numbers: {
+      matched: 6,
+      mismatches: [
+        {
+          sentence: '상담원 120명이 함께 씁니다',
+          said: '120명',
+          kind: '질문 나올 수 있음',
+          source: 'RFP',
+          docFragment: '150명',
+          docSentence: '상담원 150명 규모로 운영한다',
+          startSec: 250.0,
+        },
+        {
+          sentence: '구축 기간은 6개월입니다',
+          said: '6개월',
+          kind: '틀림',
+          source: '제안서',
+          docFragment: '7개월',
+          docSentence: '구축 기간은 7개월로 한다',
+          startSec: 418.0,
+        },
+      ],
+    },
+    habits: {
+      openers: [{ word: '그래서', count: 18, scriptCount: 2 }],
+      phrases: [{ text: '말씀드리면', count: 4, scriptCount: 0, perMin: 0.8 }],
+      repeats: [{ word: '이', count: 1 }],
+      endings: { nida: 29, yo: 17, other: 4, hedgeCount: 6, hedgeFlag: true },
+    },
+  },
 };

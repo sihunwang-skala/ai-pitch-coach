@@ -2,6 +2,7 @@
 // 화면 모양(컴포넌트)과 나눠 둠: 규칙만 바꿔도 화면은 그대로, 나중에 테스트하기도 쉬움
 import type {
   ReportAlert,
+  ReportHabits,
   ReportHeader,
   ReportItem,
   ReportScore,
@@ -98,4 +99,53 @@ export function pickTimeChip(
   if (overSec > 0) return { tone: 'bad', text: `${spent} · ${formatDuration(overSec)} 초과` };
   if (overSec === 0) return { tone: 'good', text: `${spent} · 딱 맞음` };
   return { tone: 'good', text: `${spent} · ${formatDuration(-overSec)} 남음` };
+}
+
+// 내 말버릇 카드의 한 줄 — “그래서” 대본에는 2번 ··· 18번
+export interface HabitRow {
+  key: string;
+  text: string; // 큰 글씨 (따옴표 안)
+  hint: string; // 옆 작은 글씨
+  value: string; // 오른쪽 숫자
+}
+
+const MAX_HABIT_ROWS = 3; // 피그마 카드 높이에 맞춘 줄 수
+
+// 줄 고르기: 종류마다 가장 많이 쓴 것 하나씩(문장 시작 말 → 자주 쓴 말 → 같은 말 두 번) 먼저 넣고, 자리가 남으면 나머지를 차례로
+// 한 종류가 줄을 다 차지하지 않게 하려고 (예: 문장 시작 말이 5개여도 "자주 쓴 말"이 묻히지 않게)
+export function pickHabitRows(habits: ReportHabits): HabitRow[] {
+  const groups: HabitRow[][] = [
+    habits.openers.map((opener, index) => ({
+      key: `opener-${index}`,
+      text: opener.word ?? '',
+      hint: `대본에는 ${opener.scriptCount}번`,
+      value: `${opener.count}번`,
+    })),
+    habits.phrases.map((phrase, index) => ({
+      key: `phrase-${index}`,
+      text: phrase.text ?? '',
+      hint: '자주 씀',
+      value: phrase.perMin === null ? `${phrase.count}번` : `분당 ${phrase.perMin}번`,
+    })),
+    habits.repeats.map((repeat, index) => ({
+      key: `repeat-${index}`,
+      text: `${repeat.word ?? ''} ${repeat.word ?? ''}`,
+      hint: '같은 말 두 번',
+      value: `${repeat.count}번`,
+    })),
+  ];
+  const firsts = groups.flatMap((group) => group.slice(0, 1));
+  const rest = groups.flatMap((group) => group.slice(1));
+  return [...firsts, ...rest].filter((row) => row.text.trim() !== '').slice(0, MAX_HABIT_ROWS);
+}
+
+// 말끝 막대: '~니다' · '~요' · 그 밖의 비율(%, 합이 100이 되게 마지막 칸에서 맞춤). 문장이 없으면 null
+export function endingShares(
+  endings: NonNullable<ReportHabits['endings']>,
+): { nida: number; yo: number; other: number } | null {
+  const total = endings.nida + endings.yo + endings.other;
+  if (total === 0) return null;
+  const nida = Math.round((endings.nida / total) * 100);
+  const yo = Math.round((endings.yo / total) * 100);
+  return { nida, yo, other: Math.max(0, 100 - nida - yo) }; // 반올림 때문에 합이 101이 되지 않게
 }

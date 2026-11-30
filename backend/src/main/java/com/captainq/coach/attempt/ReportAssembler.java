@@ -50,7 +50,8 @@ public class ReportAssembler {
         JsonNode report = parseReport(attempt);
         return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
                 score(attempt, report, attemptsOfProposal),
-                cards(report), items(report), metricRange(report), alerts(report));
+                cards(report), items(report), metricRange(report), alerts(report),
+                ReportEvidenceReader.read(report));
     }
 
     /**
