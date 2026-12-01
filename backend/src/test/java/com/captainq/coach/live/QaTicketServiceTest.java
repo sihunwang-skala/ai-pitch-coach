@@ -50,6 +50,19 @@ class QaTicketServiceTest {
 
         assertThat(response).isEqualTo(new QaTicketResponse("t-1", 120));
         verify(liveQaRelay, never()).startTalk(7L, "abc123");
+        // 녹화 끝의 최종 전사가 안 갔을 수 있어 리포트 전사로 한 번 (이미 끝났으면 Q&A가 무시·거절, #157 인서 님 1)
+        verify(qaTalkClient).sendEnd(eq("abc123"), eq("안녕하세요. 발표를 시작하겠습니다."), eq(0), eq(0), anyInt());
+    }
+
+    @Test
+    void 최종_전사_한_번_더_보내기가_실패하거나_예외여도_접속권은_넘김() { // 녹화 끝 때 이미 갔을 수 있어 막지 않음 (#167 인서 님 3)
+        when(qaTalkClient.requestTicket("abc123")).thenReturn(new QaTicket(QaResult.OK, "t-1", 120));
+        when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt()))
+                .thenReturn(QaResult.FAILED)
+                .thenThrow(new IllegalStateException("연결 끊김"));
+
+        assertThat(service.issue(7L)).isEqualTo(new QaTicketResponse("t-1", 120));
+        assertThat(service.issue(7L)).isEqualTo(new QaTicketResponse("t-1", 120));
     }
 
     @Test

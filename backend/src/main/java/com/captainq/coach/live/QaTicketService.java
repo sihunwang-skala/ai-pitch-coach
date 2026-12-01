@@ -40,6 +40,8 @@ public class QaTicketService {
         if (ticket.result() == QaResult.UNKNOWN_TALK) {
             rebuildTalk(proposalId, source);
             ticket = qaTalkClient.requestTicket(source.talkId());
+        } else if (ticket.result() == QaResult.OK) {
+            ensureEnded(source);
         }
         if (ticket.result() != QaResult.OK) {
             throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
@@ -62,6 +64,18 @@ public class QaTicketService {
         }
         liveQaRelay.sendReportMaterials(source.talkId(), source.reportJson());
         log.info("Q&A 발표를 리포트로 다시 만듦: proposalId={} attemptId={}", proposalId, source.attemptId());
+    }
+
+    /**
+     * Q&A가 발표는 알지만 녹화 끝의 최종 전사가 끝내 안 갔을 수 있음(뒤에서 다시 보내다 그만둠) → 리포트 전사로 한 번 보내 둠.
+     * 이미 끝난 발표면 Q&A가 같은 글은 무시하고 다른 글은 ended로 거절해서 부작용 없음 (#157 인서 님 1). 실패해도 접속권은 그대로 줌
+     */
+    private void ensureEnded(LiveSessionService.QaTalkSource source) {
+        try {
+            qaTalkClient.sendEnd(source.talkId(), reportTranscript(source.reportJson()), 0, 0, 1);
+        } catch (RuntimeException e) {
+            log.warn("접속권 전에 최종 전사를 보내지 못함: attemptId={} error={}", source.attemptId(), e.getClass().getSimpleName());
+        }
     }
 
     // 리포트 전사(transcript[] = 문장마다 {start, end, text})를 글 한 덩어리로

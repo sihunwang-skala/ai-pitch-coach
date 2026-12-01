@@ -234,6 +234,11 @@ public class LiveQaRelay {
         }
     }
 
+    // 테스트용: 녹화 끝 뒤 보내기 잠금이 지워졌는지 확인
+    boolean hasSendLock(String liveId) {
+        return sendLocks.containsKey(liveId);
+    }
+
     // since 뒤로 확정된 문장을 꺼내 보내고, 받았으면(또는 다시 보내도 같은 거절이면) 넘긴 위치를 앞으로. 보낼 글이 없으면 OK
     private QaResult sendTextSince(String liveId, double since, Long proposalId) {
         EngineLiveText confirmed = engineClient.fetchLiveTranscript(liveId, since, false);
@@ -253,6 +258,14 @@ public class LiveQaRelay {
      * Q&A가 시작을 모르면(시작 실패·다시 켜짐) 시작·문서 재료부터 다시 알린 뒤 보냄. Q&A는 같은 최종 전사를 다시 받으면 무시함
      */
     void deliverEnd(Long proposalId, String liveId, String text, int failedChunks, int skippedChunks) {
+        try {
+            tryDeliverEnd(proposalId, liveId, text, failedChunks, skippedChunks);
+        } finally {
+            sendLocks.remove(liveId); // 녹화가 끝나 이 발표의 조각 보내기도 끝남 — 잠금을 쌓아 두지 않게 (#157 인서 님 2)
+        }
+    }
+
+    private void tryDeliverEnd(Long proposalId, String liveId, String text, int failedChunks, int skippedChunks) {
         for (long waitMs : END_RETRY_WAIT_MS) {
             if (waitMs > 0 && !pause(waitMs)) {
                 return;
