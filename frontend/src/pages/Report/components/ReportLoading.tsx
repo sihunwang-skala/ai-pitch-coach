@@ -13,6 +13,7 @@ import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { useAttemptStatusQuery, useAttemptsQuery } from '@/queries/attempts';
 import type { VideoSource } from '@/types/api';
+import skeleton from '@/styles/skeleton.module.css';
 import styles from './ReportLoading.module.css';
 
 interface ReportLoadingProps {
@@ -133,67 +134,113 @@ export function ReportLoading({ proposalId, attemptId }: ReportLoadingProps) {
   );
 }
 
+// 장별 칸의 너비 비율 (피그마 값 — 장마다 말한 시간이 달라 너비가 다름)
+const SLIDE_WIDTHS = [26, 58, 92, 150, 81, 76, 196, 52, 58, 65, 36, 45, 105, 54, 49, 39, 52, 41];
+const ITEM_WIDTHS = [98, 83, 115, 86, 71]; // 항목별 점수 칩의 너비(px)
+const BANNER_CHIP_WIDTHS = [104, 135, 121]; // 다음 연습 배너의 칩 너비(px)
+
+// 문제 구간 한 줄: 왼쪽 시각 · 가운데 두 줄 · 오른쪽 꼬리표
+function ProblemBone() {
+  return (
+    <div className={styles.problem}>
+      <span className={`${skeleton.bone} ${styles.boneTime}`} />
+      <div className={styles.problemText}>
+        <span className={`${skeleton.bone} ${styles.boneShort}`} />
+        <span className={`${skeleton.bone} ${styles.boneLine}`} />
+      </div>
+      <span className={`${skeleton.bone} ${styles.boneTag}`} />
+    </div>
+  );
+}
+
 // 리포트 카드 자리 — 글 없이 회색 막대만, 빛이 비스듬히 지나가며 일렁임. 화면을 읽어 주는 프로그램에는 숨김
-function ReportSkeleton() {
+// 막대의 수와 크기는 피그마 v4 '리포트 · 발표 리포트 (불러오는 중)'을 따름. 리포트를 처음 받는 동안(ReportPage)에도 이것만 따로 씀
+export function ReportSkeleton() {
   return (
     <div className={styles.skeleton} aria-hidden="true">
-      {/* 영상 다시 보기: 제목 줄 → 왼쪽 영상 + 오른쪽 문제 구간 → 장별 칸 */}
+      {/* 영상 다시 보기: 제목 줄 → 왼쪽 영상 + 오른쪽 문제 구간 → 장별 칸 → 재생 막대 */}
       <div className={styles.card}>
         <div className={styles.cardHead}>
-          <span className={`${styles.bone} ${styles.boneTitle}`} />
-          <span className={`${styles.bone} ${styles.boneChip}`} />
-          <span className={`${styles.bone} ${styles.boneHint}`} />
+          <span className={`${skeleton.bone} ${styles.boneTitle}`} />
+          <span className={`${skeleton.bone} ${styles.boneChip}`} />
+          <span className={`${skeleton.bone} ${styles.boneHint}`} />
         </div>
         <div className={styles.videoRow}>
-          <span className={`${styles.bone} ${styles.boneVideo}`} />
+          <span className={`${skeleton.bone} ${styles.boneVideo}`} />
           <div className={styles.problemList}>
-            {[0, 1, 2].map((key) => (
-              <div key={key} className={styles.problem}>
-                <div className={styles.problemText}>
-                  <span className={`${styles.bone} ${styles.boneShort}`} />
-                  <span className={`${styles.bone} ${styles.boneLine}`} />
-                </div>
-                <span className={`${styles.bone} ${styles.boneTag}`} />
-              </div>
-            ))}
-            <span className={`${styles.bone} ${styles.boneBlock}`} />
+            <div className={styles.cardHead}>
+              <span className={`${skeleton.bone} ${styles.boneSmallTitle}`} />
+              <span className={`${skeleton.bone} ${styles.boneLegend}`} />
+            </div>
+            <ProblemBone />
+            <ProblemBone />
+            <span className={`${skeleton.bone} ${styles.boneBlock}`} />
+            <ProblemBone />
           </div>
         </div>
         <div className={styles.slideStrip}>
-          {Array.from({ length: 12 }, (_, key) => (
-            <span key={key} className={`${styles.bone} ${styles.boneSlide}`} />
+          {SLIDE_WIDTHS.map((width, key) => (
+            <span
+              key={key}
+              className={`${skeleton.bone} ${styles.boneSlide}`}
+              style={{ flexGrow: width }}
+            />
           ))}
         </div>
+        <div className={styles.cardHead}>
+          <span className={`${skeleton.bone} ${styles.boneTick}`} />
+          <span className={`${skeleton.bone} ${styles.boneTick} ${styles.toEnd}`} />
+        </div>
+        <span className={`${skeleton.bone} ${styles.bonePlayLine}`} />
       </div>
 
       {/* 점수: 왼쪽 도넛 카드 + 오른쪽 회차별 점수 그래프 */}
       <div className={styles.scoreRow}>
         <div className={`${styles.card} ${styles.scoreCard}`}>
-          <span className={`${styles.bone} ${styles.boneLine}`} />
-          <span className={`${styles.bone} ${styles.boneDonut}`} />
-          <span className={`${styles.bone} ${styles.boneShort}`} />
+          <span className={`${skeleton.bone} ${styles.boneScoreTitle}`} />
+          <span className={`${skeleton.bone} ${styles.boneDonut}`} />
+          <span className={`${skeleton.bone} ${styles.boneScoreChip}`} />
+          <span className={`${skeleton.bone} ${styles.boneScoreNote}`} />
         </div>
         <div className={`${styles.card} ${styles.chartCard}`}>
-          <span className={`${styles.bone} ${styles.boneTitle}`} />
-          <span className={`${styles.bone} ${styles.boneChart}`} />
+          <div className={styles.cardHead}>
+            <span className={`${skeleton.bone} ${styles.boneSmallTitle}`} />
+            <span className={`${skeleton.bone} ${styles.boneLegend}`} />
+          </div>
+          <span className={`${skeleton.bone} ${styles.boneChart}`} />
         </div>
       </div>
 
-      {/* 항목별 점수: 접힌 한 줄 */}
+      {/* 항목별 점수: 접힌 한 줄 (제목 · 항목 칩 다섯 · 오른쪽 안내) */}
       <div className={`${styles.card} ${styles.itemsCard}`}>
-        <span className={`${styles.bone} ${styles.boneTitle}`} />
-        {[0, 1, 2, 3, 4].map((key) => (
-          <span key={key} className={`${styles.bone} ${styles.boneItem}`} />
+        <span className={`${skeleton.bone} ${styles.boneTitle}`} />
+        {ITEM_WIDTHS.map((width, key) => (
+          <span key={key} className={`${skeleton.bone} ${styles.boneItem}`} style={{ width }} />
         ))}
+        <span className={`${skeleton.bone} ${styles.boneItemHint} ${styles.toEnd}`} />
       </div>
 
-      {/* 다음 연습 배너: 어두운 바탕 위 옅은 막대 */}
+      {/* 다음 연습 배너: 어두운 바탕 위 옅은 막대 (작은 제목 · 큰 줄 · 칩 셋 / 버튼 둘) */}
       <div className={styles.banner}>
         <div className={styles.bannerText}>
-          <span className={`${styles.bone} ${styles.boneOnDark} ${styles.boneShort}`} />
-          <span className={`${styles.bone} ${styles.boneOnDark} ${styles.boneLine}`} />
+          <span className={`${skeleton.bone} ${skeleton.boneOnDark} ${styles.boneBannerLabel}`} />
+          <span className={`${skeleton.bone} ${skeleton.boneOnDark} ${styles.boneBannerTitle}`} />
+          <div className={styles.bannerChips}>
+            {BANNER_CHIP_WIDTHS.map((width, key) => (
+              <span
+                key={key}
+                className={`${skeleton.bone} ${skeleton.boneOnDark} ${styles.boneBannerChip}`}
+                style={{ width }}
+              />
+            ))}
+          </div>
         </div>
-        <span className={`${styles.bone} ${styles.boneOnDark} ${styles.boneButton}`} />
+        <div className={styles.bannerButtons}>
+          <span className={`${skeleton.bone} ${skeleton.boneOnDark} ${styles.boneButton}`} />
+          <span
+            className={`${skeleton.bone} ${skeleton.boneOnDark} ${styles.boneButton} ${styles.boneButtonWide}`}
+          />
+        </div>
       </div>
     </div>
   );
