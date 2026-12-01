@@ -92,7 +92,7 @@ class DocumentStorageTest {
 
         String key = storage.newUploadKey(7L, DocumentType.RFP, "공고문.HWPX");
 
-        assertThat(key).matches("proposals/7/RFP/[0-9a-f-]{36}\\.hwpx");
+        assertThat(key).matches("proposals/staging/7/RFP/[0-9a-f-]{36}\\.hwpx");
         assertThat(storage.newUploadKey(7L, DocumentType.RFP, "공고문.HWPX")).isNotEqualTo(key); // 두 번 올려도 겹치지 않음
         assertThat(storage.isUploadKey(7L, DocumentType.RFP, "공고문.HWPX", key)).isTrue();
         assertThat(storage.isUploadKey(8L, DocumentType.RFP, "공고문.HWPX", key)).isFalse(); // 다른 제안
@@ -110,7 +110,7 @@ class DocumentStorageTest {
 
         String verified = storage.verifiedKeyOf(key);
 
-        assertThat(verified).isEqualTo(key.replace(".pdf", "/original.pdf"));
+        assertThat(verified).isEqualTo(key.replace("proposals/staging/", "proposals/").replace(".pdf", "/original.pdf"));
         assertThat(storage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", verified)).isFalse(); // 완료에 최종 키를 보내도 안 받음
     }
 

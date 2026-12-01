@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * 문서 올리기·목록 (DocumentController가 부름). 파일을 열어 쪽 수를 세는 일은 여기서 트랜잭션 밖에서 하고,
@@ -82,13 +81,33 @@ public class DocumentUploader {
             return done.get();
         }
 
-        Optional<Long> size = documentStorage.findSize(uploadKey);
-        if (size.isEmpty()) {
-            // 같은 완료가 방금 끝나 업로드용 키를 지웠을 수 있음 → 기록됐으면 그 문서, 아니면 아직 안 올라간 것
-            return documentService.findCurrent(proposalId, type, verifiedKey)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+        Integer pageCount;
+        try {
+            pageCount = verifyAndCount(fileName, uploadKey, verifiedKey);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_NOT_FOUND
+                    || e.getErrorCode() == ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE) {
+                return documentService.findCurrent(proposalId, type, verifiedKey)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+            }
+            throw e;
         }
-        if (size.get() > DocumentStorage.MAX_SIZE_BYTES) { // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않음
+        DocumentResponse response = documentService.completeUpload(proposalId, type, fileName, verifiedKey, pageCount);
+        documentStorage.delete(uploadKey); // 기록 뒤에는 필요 없음. 못 지워도 던지지 않음 (남으면 수명 주기 규칙이 지움)
+        if (type == DocumentType.SLIDES) {
+            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        }
+        return response;
+    }
+
+    private Integer verifyAndCount(String fileName, String uploadKey, String verifiedKey) {
+        // 이전 시도가 원본을 저장한 뒤 DB 커밋에 실패했어도 동일한 파일을 기준으로 복구한다.
+        if (documentStorage.findSize(verifiedKey).isPresent()) {
+            return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
+        }
+        long size = documentStorage.findSize(uploadKey)
+                .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+        if (size > DocumentStorage.MAX_SIZE_BYTES) { // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않음
             documentStorage.delete(uploadKey);
             throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
         }
@@ -102,13 +121,10 @@ public class DocumentUploader {
             }
             throw e;
         }
-        documentStorage.putVerified(verifiedKey, content); // 센 그 내용 그대로 → 쪽 수·장표 그림이 원본과 어긋나지 않음
-        DocumentResponse response = documentService.completeUpload(proposalId, type, fileName, verifiedKey, pageCount);
-        documentStorage.delete(uploadKey); // 기록 뒤에는 필요 없음. 못 지워도 던지지 않음 (남으면 수명 주기 규칙이 지움)
-        if (type == DocumentType.SLIDES) {
-            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        if (documentStorage.putVerified(verifiedKey, content)) {
+            return pageCount;
         }
-        return response;
+        return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
     }
 
     // 개요 화면 - 올린 문서 목록. 쪽 수를 세기 전에 올린 파일(PENDING)은 먼저 한 번 세서 저장 → 계속 "준비 중"으로 남지 않게

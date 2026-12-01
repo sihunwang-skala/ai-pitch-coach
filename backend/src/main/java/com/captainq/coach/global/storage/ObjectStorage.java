@@ -25,6 +25,8 @@ public interface ObjectStorage {
     // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
     void put(String key, byte[] content, String contentType);
 
+    boolean putIfAbsent(String key, byte[] content, String contentType);
+
     // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기). 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
     byte[] get(String key);
 

@@ -86,7 +86,7 @@ class DocumentUploaderTest {
 
     // ── 업로드 주소 → 브라우저가 S3에 직접 PUT → 업로드 완료 ──
 
-    private static final String KEY = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf";
+    private static final String KEY = "proposals/staging/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf";
 
     @Test
     void 업로드_주소_형식_크기를_먼저_보고_발급() {
@@ -122,6 +122,7 @@ class DocumentUploaderTest {
         when(documentService.findCurrent(7L, type, verified)).thenReturn(Optional.empty());
         when(documentStorage.findSize(key)).thenReturn(Optional.of(1000L));
         when(documentStorage.read(key)).thenReturn(new byte[]{1});
+        when(documentStorage.putVerified(verified, new byte[]{1})).thenReturn(true);
     }
 
     @Test
@@ -206,7 +207,7 @@ class DocumentUploaderTest {
 
     @Test
     void 업로드_완료_발표_자료는_기록한_뒤_장표_그림을_줄_세움() {
-        String key = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
+        String key = "proposals/staging/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
         String verified = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001/original.pptx";
         uploaded(key, verified, "발표.pptx", DocumentType.SLIDES);
 
@@ -240,6 +241,39 @@ class DocumentUploaderTest {
         assertThat(storage.read(verified)).isEqualTo("확인한 원본".getBytes()); // 기록된 문서(최종 키)는 그대로
         storage.putVerified(verified, "바꿔치기".getBytes()); // 완료가 다시 와도 처음 것만 남음
         assertThat(storage.read(verified)).isEqualTo("확인한 원본".getBytes());
+    }
+
+    @Test
+    void DB_기록_재시도는_이미_저장된_원본의_쪽_수를_쓴다() {
+        uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
+        when(documentStorage.findSize(VERIFIED)).thenReturn(Optional.of(2L));
+        when(documentStorage.read(VERIFIED)).thenReturn(new byte[]{2, 3});
+        when(documentPageCounter.count("공고문.pdf", new byte[]{2, 3})).thenReturn(7);
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
+        verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", VERIFIED, 7);
+        verify(documentStorage, never()).read(KEY);
+    }
+
+    @Test
+    void 조건부_저장에서_다른_요청이_먼저_저장하면_그_원본으로_쪽_수를_다시_센다() {
+        uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
+        when(documentStorage.putVerified(VERIFIED, new byte[]{1})).thenReturn(false);
+        when(documentStorage.read(VERIFIED)).thenReturn(new byte[]{2});
+        when(documentPageCounter.count("공고문.pdf", new byte[]{2})).thenReturn(9);
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
+        verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", VERIFIED, 9);
+    }
+
+    @Test
+    void 크기_확인과_읽기_사이_임시파일이_정리되면_완료된_문서를_반환한다() {
+        uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
+        DocumentResponse done = new DocumentResponse(1L, DocumentType.RFP, "공고문.pdf", 1, 12, ExtractStatus.DONE);
+        when(documentStorage.read(KEY)).thenThrow(new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+        when(documentService.findCurrent(7L, DocumentType.RFP, VERIFIED))
+                .thenReturn(Optional.empty(), Optional.of(done));
+        assertThat(uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .isEqualTo(done);
+        verify(documentService, never()).completeUpload(anyLong(), any(), any(), any(), any());
     }
 
     @Test

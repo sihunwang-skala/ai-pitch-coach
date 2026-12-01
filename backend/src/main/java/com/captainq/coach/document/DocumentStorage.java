@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * 백엔드를 거치지 않아서 배포 인그레스의 요청 크기 한도에 걸리지 않음.
  * 완료 때 확인한 내용은 브라우저가 쓸 수 없는 최종 키(verifiedKeyOf)에 서버가 저장하고, 업로드용 키는 지움 —
  * 업로드 주소가 살아 있는 동안 같은 주소로 다른 내용을 올려도 기록된 문서는 그대로 (#175 지원 님 P2).
- * 완료되지 않은 업로드(주소만 받고 그만둠, PUT 뒤 완료 실패)의 업로드용 키는 S3 수명 주기 규칙(15분, 지원 님)으로 지워짐
+ * 완료되지 않은 업로드(주소만 받고 그만둠, PUT 뒤 완료 실패)의 업로드용 키는 proposals/staging/ 아래에 두어 최종 문서와 별도로 정리할 수 있음
  *
  * 예전에는 서버 폴더(document.storage-dir)에 바로 썼는데, 배포 컨테이너는 일반 사용자로 돌아서 그 폴더(/app/uploads)에
  * 쓸 권한이 없어 문서 올리기가 늘 500(DOCUMENT_UPLOAD_FAILED)이었음.
@@ -44,6 +44,7 @@ public class DocumentStorage {
     // 올릴 수 있는 크기 — ErrorCode.DOCUMENT_TOO_LARGE 문구 · 프론트 MAX_DOCUMENT_MB와 같음
     public static final long MAX_SIZE_BYTES = 50L * 1024 * 1024;
 
+    private static final String STAGING_PREFIX = "proposals/staging/";
     private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
     private final ObjectStorage objectStorage;
@@ -55,7 +56,7 @@ public class DocumentStorage {
     }
 
     /**
-     * 브라우저가 직접 올릴 새 키. 예 "proposals/1/RFP/0f8c…-….pdf"
+     * 브라우저가 직접 올릴 새 키. 예 "proposals/staging/1/RFP/0f8c…-….pdf"
      * 버전 번호는 완료할 때 DB에서 정해져서, 키는 겹치지 않게 무작위로 정함 (두 탭이 같이 올려도 서로 덮어쓰지 않음)
      */
     public String newUploadKey(Long proposalId, DocumentType type, String fileName) {
@@ -73,25 +74,22 @@ public class DocumentStorage {
     }
 
     /**
-     * 업로드용 키 → 최종 키. 예 "proposals/1/RFP/{uuid}.pdf" → "proposals/1/RFP/{uuid}/original.pdf"
+     * 업로드용 키 → 최종 키. 예 "proposals/staging/1/RFP/{uuid}.pdf" → "proposals/1/RFP/{uuid}/original.pdf"
      * 업로드 주소는 업로드용 키 하나에만 서명돼서 브라우저는 최종 키에 쓸 수 없음. 같은 업로드면 늘 같은 최종 키라
      * 완료를 다시 불러도 같은 문서로 알아봄
      */
     public String verifiedKeyOf(String uploadKey) {
         String extension = extensionOf(uploadKey);
-        return uploadKey.substring(0, uploadKey.length() - extension.length()) + "/original" + extension;
+        return "proposals/" + uploadKey.substring(STAGING_PREFIX.length(), uploadKey.length() - extension.length()) + "/original" + extension;
     }
 
     /**
      * 확인한 내용을 최종 키에 저장. 이미 있으면 덮어쓰지 않음(처음 한 번만) — 완료가 두 번 와도 처음 확인한 내용이 남음.
      * 못 쓰면 DOCUMENT_UPLOAD_FAILED
      */
-    public void putVerified(String key, byte[] content) {
+    public boolean putVerified(String key, byte[] content) {
         try {
-            if (objectStorage.findSize(key).isPresent()) {
-                return;
-            }
-            objectStorage.put(key, content, contentTypeOf(key));
+            return objectStorage.putIfAbsent(key, content, contentTypeOf(key));
         } catch (BusinessException e) { // STORAGE_UNAVAILABLE
             log.error("확인한 문서 저장 실패 key={}", key, e);
             throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
@@ -109,7 +107,7 @@ public class DocumentStorage {
     }
 
     private static String keyPrefix(Long proposalId, DocumentType type) {
-        return "proposals/" + proposalId + "/" + type + "/";
+        return STAGING_PREFIX + proposalId + "/" + type + "/";
     }
 
     private String contentTypeOf(String key) {
