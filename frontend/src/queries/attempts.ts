@@ -22,6 +22,30 @@ export interface SubmitRehearsalInput {
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
 
+// 분석 시작이 409 = 그 회차를 잡아 둔 시간(5분)이 지났거나 다른 요청이 먼저 시작함 (#139 지원 님)
+// 이때는 영상이 이미 서버에 있어서 회차를 지우면 안 됨 → 같은 회차·영상으로 분석 시작만 다시 함
+function isStartConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
+}
+
+// 분석 시작. 409면 상태를 먼저 봄: 이미 시작됐으면 그 상태를 그대로 쓰고, 아직 올리기 단계면 한 번만 다시 시작
+// 다시 시작해도 서버가 같은 회차·영상이면 엔진에 같은 작업을 다시 맡기지 않음(같은 멱등 키 → 처음 작업 번호)
+async function startOrResume(
+  proposalId: number,
+  attemptId: number,
+  videoId: number,
+  timeline: Blob,
+): Promise<AttemptStatusResponse> {
+  try {
+    return await startAnalysis(proposalId, attemptId, videoId, timeline);
+  } catch (error) {
+    if (!isStartConflict(error)) throw error;
+    const status = await getAttemptStatus(proposalId, attemptId);
+    if (status.status !== 'UPLOADING') return status; // 다른 요청이 이미 시작함 → 분석 중 창으로
+    return await startAnalysis(proposalId, attemptId, videoId, timeline);
+  }
+}
+
 // 영상 하나를 올리고 분석을 시작함. 순서: 회차 만들기 → 업로드 주소 받기 → S3에 올리기 → 업로드 완료 → 분석 시작
 // 끝나면 회차 비교(회차 목록)와 내 제안 목록을 다시 받음
 export function useSubmitRehearsalMutation(proposalId: number) {
@@ -30,6 +54,7 @@ export function useSubmitRehearsalMutation(proposalId: number) {
     mutationFn: async (input: SubmitRehearsalInput): Promise<AttemptStatusResponse> => {
       // 1) 회차 만들기
       const attempt = await createAttempt(proposalId, input.source);
+      let uploaded = false; // 영상까지 서버에 올렸는지 — 그 뒤의 409만 회차를 남김
       try {
         // 2) 업로드 주소 받기
         const upload = await requestVideoUpload({
@@ -40,10 +65,13 @@ export function useSubmitRehearsalMutation(proposalId: number) {
         });
         await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
         await completeVideoUpload(upload.videoId); // 4) 다 올렸다고 서버에 알리기
+        uploaded = true;
         // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
-        return await startAnalysis(proposalId, attempt.attemptId, upload.videoId, input.timeline);
+        return await startOrResume(proposalId, attempt.attemptId, upload.videoId, input.timeline);
       } catch (error) {
-        // 중간에 실패하면 만든 회차를 지움 — 안 지우면 영상 없는 빈 회차가 남음
+        // 다시 시작해도 409면 회차를 남겨 둠 — 영상이 이미 올라가 있고, 다른 요청이 분석을 시작했을 수 있음
+        if (uploaded && isStartConflict(error)) throw error;
+        // 그 밖에 중간에 실패하면 만든 회차를 지움 — 안 지우면 영상 없는 빈 회차가 남음
         // 지우기까지 실패해도 원래 오류를 보여 주려고 .catch로 삼킴 (분석이 이미 시작됐으면 409로 안 지워짐)
         await cancelAttempt(proposalId, attempt.attemptId).catch(() => undefined);
         throw error;
