@@ -11,7 +11,7 @@
 |---|---|---|---|
 | business | 사업·관리 평가위원 | onyx | 1.14 |
 | tech | 기술 평가위원 | echo | 1.0 (듣고 담당자가 지정) |
-| security | 보안·법규 평가위원 | ash | 1.13 |
+| security | 보안·법규 평가위원 | ash | 1.2 |
 | price | 가격·구매 평가위원 | coral | 1.0 (듣고 담당자가 지정) |
 | people | 인력·지원 평가위원 | fable | 1.10 |
 | external | 외부 자문 평가위원 | marin | 1.11 |
