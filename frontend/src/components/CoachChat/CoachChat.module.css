@@ -1,4 +1,4 @@
-/* AI 코치 대화창 (리포트 오른쪽 아래). 화면에 붙어 있어서 리포트를 스크롤해도 그 자리 */
+/* AI 코치 대화창 (화면 오른쪽 아래). 화면에 붙어 있어서 스크롤해도 그 자리 */
 
 /* 닫혀 있을 때: 동그란 버튼 */
 .fab {
@@ -16,6 +16,11 @@
   font-weight: var(--font-weight-bold);
   box-shadow: 0 8px 24px var(--color-shadow);
   cursor: pointer;
+}
+
+/* 창을 닫은 뒤 버튼이 다시 나타날 때: 작게 흐리게 → 원래대로 */
+.fabReturn {
+  animation: coach-fab-in 0.18s ease-out;
 }
 
 .fab:focus-visible,
@@ -44,6 +49,83 @@
   background: var(--color-surface);
   box-shadow: 0 8px 24px var(--color-shadow);
   overflow: hidden;
+  transform-origin: bottom right; /* 버튼이 있던 오른쪽 아래에서 커지고 그쪽으로 줄어듦 */
+  animation: coach-open 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 닫는 중: 줄어들며 흐려짐. 끝나면(animationend) 창이 빠지고 버튼이 나타남 */
+.panel.closing {
+  animation: coach-close 0.18s ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes coach-open {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-3)) scale(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes coach-close {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(var(--space-3)) scale(0.92);
+  }
+}
+
+@keyframes coach-fab-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 움직임 줄이기 설정: 크기는 그대로 두고 흐려지기만 (닫힘 신호가 오도록 움직임은 남김) */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes coach-open {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes coach-close {
+    from {
+      opacity: 1;
+    }
+
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes coach-fab-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
 }
 
 .head {
@@ -230,6 +312,10 @@
   outline-offset: 0;
 }
 
+.input:disabled {
+  cursor: not-allowed;
+}
+
 .input {
   flex: 1;
   min-width: 0;
@@ -261,7 +347,7 @@
   cursor: default;
 }
 
-/* 리포트 PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
+/* 인쇄·PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
 @media print {
   .fab,
   .panel {
