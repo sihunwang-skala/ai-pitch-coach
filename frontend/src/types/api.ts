@@ -267,7 +267,7 @@ export interface ReportMessages {
 export interface ReportNumberMismatch {
   sentence: string | null; // 숫자를 말한 문장
   said: string | null; // 말한 숫자 조각 (예 '6개월')
-  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름)
+  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름) / 보류(형식 1.7: '확인해 보세요' 등, numberKindChip)
   source: string | null; // '제안서' / 'RFP' / '발표 자료·스크립트'
   docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
   docSentence: string | null; // 문서 쪽 문장

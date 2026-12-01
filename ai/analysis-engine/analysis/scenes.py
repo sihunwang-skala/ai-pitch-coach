@@ -9,7 +9,7 @@ import re
 
 import numpy as np
 
-from . import audio, crosscheck, llm, messages, motion, scoring, script
+from . import audio, crosscheck, llm, messages, motion, phonetic, scoring, script
 
 
 def mean(values):
@@ -258,7 +258,9 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
                 for slide in report.get("slides") or []:
                     if slide.get("start") is None or not slide["start"] <= start < slide["end"]:
                         continue
-                    if llm.norm(text) in llm.norm(deck.get(slide["n"], "")):
+                    slide_text = deck.get(slide["n"], "")
+                    spoken = phonetic.comparison_key(text)
+                    if llm.norm(text) in llm.norm(slide_text) or (spoken and spoken in phonetic.comparison_key(slide_text)):
                         card("reading", "슬라이드 문구와 발화가 겹칠 때 아래를 봤어요.", "그 문장을 화면에서 눈을 떼고 말해 보세요.",
                              {"slide": slide["n"], "down_ratio": down})
                     break

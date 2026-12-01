@@ -170,7 +170,7 @@ const crossCard = X ? `<div class="card" style="margin-top:14px"><b>말한 숫�
 
 const TM = r.terms;
 const termCard = TM ? `<div class="card" style="margin-top:14px"><b>공식 용어</b> <span class="muted small">— RFP 용어를 그대로 썼는지, 같은 대상을 다른 이름으로 불렀는지</span>
-  ${TM.terms.map((t) => `<div style="margin-top:6px"><span class="pill info">${esc(t.term)}</span> ${t.used ? "그대로 씀" : '<span class="pill warn">한 번도 안 씀</span>'}
+  ${TM.terms.map((t) => `<div style="margin-top:6px"><span class="pill info">${esc(t.term)}</span> ${t.used ? "그대로 씀" : t.status === "판정 불가 — 사람 확인" ? "판정 보류 · 사람 확인" : '<span class="pill warn">한 번도 안 씀</span>'}
     ${t.variants.map((v) => `<span class="finding" data-t="${v.t}" style="display:inline;border:0;padding:0 4px"> · <b>${esc(v.name)}</b> <span class="muted small">${fmtT(v.t)}</span></span>`).join("")}</div>`).join("")}</div>` : "";
 
 // 검수 가능한 0.1초 단위로 표시한다. 탐색 링크는 원래 초 값을 사용한다.

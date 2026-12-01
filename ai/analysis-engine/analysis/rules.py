@@ -401,7 +401,11 @@ def check_terms_group(terms):
     if not terms or not terms.get("terms"):
         return _check("RC6", "공식 용어", ST_SKIP, "공식 용어가 없거나 용어 점검(AI 판정)을 하지 않아 점검하지 않음")
     items = []
+    pending = []
     for r in terms["terms"]:
+        if r.get("status") == C.ST_UNSURE and not r.get("variants"):
+            pending.append(r["term"])
+            continue
         for v in r.get("variants") or []:
             unsure = v.get("status") == C.ST_UNSURE
             items.append({"where": "speech", "t": v.get("t"), "quote": v.get("quote", ""), "term": r["term"], "name": v["name"],
@@ -410,7 +414,12 @@ def check_terms_group(terms):
         if not r.get("used") and not r.get("variants"):
             items.append({"where": None, "term": r["term"], "flag": True, "why": f"공식 용어 '{r['term']}'를 발표에서 쓰지 않음"})
     st = _status(items)
-    return _check("RC6", "공식 용어", st, f"{len(items)}곳" if st == ST_FLAG else "공식 용어를 그대로 씀", items,
+    detail = f"{len(items)}곳" if st == ST_FLAG else "공식 용어를 그대로 씀"
+    if pending:
+        detail = (f"{len(items)}곳 · " if items else "") + "판정 보류: " + ", ".join(pending)
+        if not items:
+            st = ST_SKIP
+    return _check("RC6", "공식 용어", st, detail, items,
                   limits="영어 용어를 소리대로 받아 적으면 다른 이름으로 잡힐 수 있음")
 
 
