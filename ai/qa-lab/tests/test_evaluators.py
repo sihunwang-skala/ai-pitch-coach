@@ -14,7 +14,8 @@ def test_who_asks_is_decided_by_the_words_of_the_question():
 
 def test_each_speed_is_in_the_chosen_range_and_all_differ():
     speeds = [e.speed for e in ALL]
-    assert {e.key: e.speed for e in ALL}["tech"] == 1.0 and all(1.10 <= e.speed <= 1.20 for e in ALL if e.key != "tech") and len(set(speeds)) == 6
+    plain = {"tech", "price"}                                     # set to 1.0 by the owner after listening
+    assert all(e.speed == 1.0 if e.key in plain else 1.10 <= e.speed <= 1.20 for e in ALL) and len({e.speed for e in ALL if e.key not in plain}) == 4
 
 def test_the_audio_is_shortened_by_the_speed_and_a_failed_voice_still_fails():
     import asyncio, shutil, pytest
