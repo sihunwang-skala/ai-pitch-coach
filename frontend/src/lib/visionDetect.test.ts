@@ -29,20 +29,29 @@ describe('createTimeline', () => {
   const frames: TimelineFrame[] = [{ t: 0, pose: true, face: true, hk: [] }];
   const caption = { live_id: 'live-1', failed: 0, skipped: 0 };
 
-  it('영상 올리기: 감지한 장면을 엔진 화면과 같은 칸 이름으로 넣음', async () => {
-    expect(await readJson(createTimeline(frames))).toEqual({ fps: 10, frames, slide_video: true });
-  });
-
-  it('실시간 발표: 받아쓰기 세션도 같이 넣음', async () => {
-    expect(await readJson(createTimeline(frames, caption))).toEqual({
+  it('영상 올리기: 감지한 장면과 slide_video를 엔진 화면과 같은 칸 이름으로 넣음', async () => {
+    expect(await readJson(createTimeline(frames, null, { slideVideo: true }))).toEqual({
       fps: 10,
       frames,
-      live_caption: caption,
       slide_video: true,
     });
   });
 
-  it('감지를 못 했으면 예전처럼 보냄 (빈 timeline 또는 받아쓰기만)', async () => {
+  it('영상 올리기: 감지를 못 했어도 slide_video는 넣음', async () => {
+    expect(await readJson(createTimeline(null, null, { slideVideo: true }))).toEqual({
+      slide_video: true,
+    });
+  });
+
+  it('실시간 발표: 받아쓰기 세션을 같이 넣고 slide_video는 안 넣음', async () => {
+    expect(await readJson(createTimeline(frames, caption))).toEqual({
+      fps: 10,
+      frames,
+      live_caption: caption,
+    });
+  });
+
+  it('실시간 발표: 감지를 못 했으면 예전처럼 보냄 (빈 timeline 또는 받아쓰기만)', async () => {
     expect(await readJson(createTimeline(null))).toEqual({});
     expect(await readJson(createTimeline([], caption))).toEqual({ live_caption: caption });
   });

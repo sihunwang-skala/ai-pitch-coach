@@ -166,7 +166,7 @@ function Upload({ proposalId }: { proposalId: number }) {
         video: file,
         fileName: file.name,
         contentType: getVideoType(file),
-        timeline: createTimeline(frames),
+        timeline: createTimeline(frames, null, { slideVideo: true }),
         onUploadProgress: setUploadRatio,
       },
       {

@@ -24,7 +24,7 @@ export interface SubmitRehearsalInput {
   video: Blob; // 녹화한 영상 또는 고른 파일
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
-  timeline: Blob; // 브라우저 감지 결과 JSON (없으면 lib/media의 createEmptyTimeline())
+  timeline: Blob; // 브라우저 감지 결과 JSON (lib/media의 createTimeline())
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
 
