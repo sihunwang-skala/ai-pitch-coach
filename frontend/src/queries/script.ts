@@ -2,13 +2,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
-import type { ScriptRewriteMode } from '@/types/api';
+import type { ScriptRewriteMode, ScriptView } from '@/types/api';
+
+const IMAGE_POLL_MS = 5000; // 장표 그림을 기다리며 다시 받는 간격
+const IMAGE_POLL_MAX = 12; // 이만큼 받아도 없으면 그만 (약 1분). 서버에 '만드는 중' 상태가 없어서 못 만든 것과 구분이 안 됨
+
+// 그림이 아직 없는 장이 있는지 (장이 없으면 기다릴 그림도 없음)
+export function isWaitingForImages(script: ScriptView | undefined): boolean {
+  return script !== undefined && script.slides.some((slide) => slide.imageUrl === null);
+}
 
 // 장마다의 스크립트와 키워드 (받기 전에는 data가 undefined)
+// 장표 그림은 자료를 올린 뒤 서버가 뒤에서 만들어서, 처음엔 없다가 몇 초 뒤에 생김 → 없는 동안 몇 번 다시 받아 봄
 export function useScriptQuery(proposalId: number) {
   return useQuery({
     queryKey: queryKeys.script(proposalId),
     queryFn: () => getScript(proposalId),
+    refetchInterval: (query) =>
+      isWaitingForImages(query.state.data) && query.state.dataUpdateCount <= IMAGE_POLL_MAX
+        ? IMAGE_POLL_MS
+        : false,
   });
 }
 
@@ -23,6 +36,8 @@ export function useSaveSlideScriptMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: SaveSlideInput) => updateScriptSlide(proposalId, input.slideNo, input.text),
+    // 저장하는 동안 가고 있던 '다시 받기'(장표 그림 기다리기)는 버림 — 늦게 온 옛 글이 방금 저장한 글을 덮지 않게
+    onMutate: () => queryClient.cancelQueries({ queryKey: queryKeys.script(proposalId) }),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.script(proposalId), saved);
     },

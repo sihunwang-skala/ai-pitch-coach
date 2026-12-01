@@ -23,7 +23,9 @@ class DocumentUploaderTest {
     private final DocumentService documentService = mock(DocumentService.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final DocumentPageCounter documentPageCounter = mock(DocumentPageCounter.class);
-    private final DocumentUploader uploader = new DocumentUploader(documentService, documentStorage, documentPageCounter);
+    private final SlidePreviewQueue slidePreviewQueue = mock(SlidePreviewQueue.class);
+    private final DocumentUploader uploader = new DocumentUploader(documentService, documentStorage, documentPageCounter,
+            slidePreviewQueue);
 
     @Test
     void 쪽_수를_먼저_세고_그_값으로_저장() {
@@ -35,6 +37,19 @@ class DocumentUploaderTest {
         var order = inOrder(documentPageCounter, documentService);
         order.verify(documentPageCounter).count(eq("제안요청서.pdf"), any());
         order.verify(documentService).uploadDocument(7L, DocumentType.RFP, file, 48);
+        verify(slidePreviewQueue, never()).request(any()); // 장표 그림은 발표 자료만
+    }
+
+    @Test
+    void 발표_자료는_저장한_뒤에_장표_그림_만들기를_줄_세움() {
+        MockMultipartFile file = file("발표.pptx");
+        when(documentPageCounter.count(eq("발표.pptx"), any())).thenReturn(9);
+
+        uploader.uploadDocument(7L, DocumentType.SLIDES, file);
+
+        var order = inOrder(documentService, slidePreviewQueue);
+        order.verify(documentService).uploadDocument(7L, DocumentType.SLIDES, file, 9);
+        order.verify(slidePreviewQueue).request(7L);
     }
 
     @Test

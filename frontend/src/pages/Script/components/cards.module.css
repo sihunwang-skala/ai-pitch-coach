@@ -98,6 +98,22 @@
   background: var(--color-surface);
 }
 
+/* 장표 그림 — 칸(16:9)을 꽉 채우되 잘리지 않게. 4:3 자료면 양옆에 칸 바탕색이 남음 */
+.slideImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: contain;
+}
+
+/* 그림이 들어가면 제목용 안쪽 여백을 없앰 */
+.thumbPage:has(> .slideImage),
+.preview:has(> .slideImage) {
+  padding: 0;
+  overflow: hidden;
+}
+
 .thumbTitle {
   font-size: var(--font-xs);
   font-weight: var(--font-weight-bold);

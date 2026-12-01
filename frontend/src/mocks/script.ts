@@ -23,6 +23,7 @@ function slide(slideNo: number, title: string, text: string, aiDraft = true): Sc
     slideNo,
     title,
     sourceText: null,
+    imageUrl: null, // 가짜 데이터에는 장표 그림이 없음
     text,
     aiDraft,
     estimatedSec: Math.round(text.length / 6), // 1초에 6글자쯤

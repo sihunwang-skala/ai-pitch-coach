@@ -3,6 +3,7 @@ package com.captainq.coach.document;
 import com.captainq.coach.document.dto.DocumentResponse;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +32,9 @@ class DocumentServiceTest {
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
-    private final DocumentService service = new DocumentService(documentRepository, proposalRepository, documentStorage);
+    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final DocumentService service = new DocumentService(documentRepository, proposalRepository, documentStorage,
+            objectStorage);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -150,6 +153,77 @@ class DocumentServiceTest {
         assertThatThrownBy(() -> service.uploadDocument(99L, DocumentType.RFP, file("a.pdf"), 42))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
+    }
+
+    // ── 장표 그림 (SlidePreview) ──
+
+    @Test
+    void 발표_자료를_다시_올리면_그림_수를_비우고_옛_그림은_커밋_뒤에_지움() {
+        when(proposal.getId()).thenReturn(7L);
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        slides.markPreviewReady(2);
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.uploadDocument(7L, DocumentType.SLIDES, file("새 발표.pptx"), 3);
+
+            assertThat(slides.getPreviewPages()).isNull(); // 새 파일의 그림은 아직 없음
+            verify(objectStorage, never()).delete(any());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(objectStorage).delete("slides/7/null-v1/1.jpg"); // 문서 번호는 DB가 매겨서 여기서는 null
+            verify(objectStorage).delete("slides/7/null-v1/2.jpg");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void 발표_자료를_지우면_그림도_지움_그림이_없으면_아무것도_안_지움() {
+        when(proposal.getId()).thenReturn(7L);
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        slides.markPreviewReady(1);
+        Document rfp = Document.uploaded(proposal, DocumentType.RFP, "rfp.pdf", "proposals/7/RFP/v1.pdf");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(slides));
+        when(documentRepository.findById(6L)).thenReturn(Optional.of(rfp));
+
+        service.deleteDocument(7L, 6L);
+        verify(objectStorage, never()).delete(any());
+
+        service.deleteDocument(7L, 5L);
+        verify(objectStorage).delete("slides/7/null-v1/1.jpg");
+    }
+
+    @Test
+    void 그림_수는_버전이_그대로일_때만_저장() {
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(slides));
+        when(documentRepository.findById(9L)).thenReturn(Optional.empty());
+
+        assertThat(service.saveSlidePreview(5L, 2, 4)).isFalse(); // 만드는 사이에 다시 올림
+        assertThat(slides.getPreviewPages()).isNull();
+        assertThat(service.saveSlidePreview(9L, 1, 4)).isFalse(); // 만드는 사이에 지움
+
+        assertThat(service.saveSlidePreview(5L, 1, 4)).isTrue();
+        assertThat(slides.getPreviewPages()).isEqualTo(4);
+    }
+
+    @Test
+    void 그림을_만들_자료는_발표_자료만_파일을_읽지_않고() {
+        when(proposal.getId()).thenReturn(7L);
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        slides.markExtracted(12);
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+
+        assertThat(service.findSlidePreviewSource(7L)).hasValueSatisfying(source -> {
+            assertThat(source.fileName()).isEqualTo("발표.pptx");
+            assertThat(source.storageKey()).isEqualTo("proposals/7/SLIDES/v1.pptx");
+            assertThat(source.pageCount()).isEqualTo(12);
+            assertThat(source.preview().pages()).isNull();
+            assertThat(source.preview().key(3)).isEqualTo("slides/7/null-v1/3.jpg");
+        });
+        verify(documentStorage, never()).read(any());
     }
 
     private MockMultipartFile file(String name) {
