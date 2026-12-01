@@ -297,8 +297,37 @@ describe('연습 도중의 오류와 정리', () => {
     const qa = setup();
     await qa.connected();
     qa.socket.open();
+    qa.socket.event({ type: 'AGENT_THINKING' });
     qa.socket.drop();
-    expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.dropped }]);
+    qa.socket.drop();
+    await vi.waitFor(() => expect(qa.events.at(-1)?.type).toBe('ERROR'));
+    expect(qa.events.filter((e) => e.type === 'ERROR')).toEqual([
+      { type: 'ERROR', message: QA_MESSAGES.dropped },
+    ]);
+    expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
+  });
+
+  it('연결은 열렸는데 서버에서 아무것도 받기 전에 닫히면(접속권 거절 등) 연결 실패 문장', async () => {
+    const qa = setup();
+    await qa.connected();
+    qa.socket.open();
+    qa.socket.drop();
+    expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.connect }]);
+  });
+
+  it('화면이 신호를 처리하다 던져도 줄이 멈추지 않고 끊긴 것으로 알린 뒤 정리함', async () => {
+    const qa = setup();
+    const seen: string[] = [];
+    qa.transport.onEvent((event) => {
+      seen.push(event.type);
+      if (event.type === 'QUESTION_STARTED') throw new Error('화면 오류');
+    });
+    await qa.connected();
+    qa.socket.open();
+    qa.socket.event(QUESTION);
+    qa.socket.event({ type: 'AGENT_THINKING' });
+    await vi.waitFor(() => expect(seen).toContain('ERROR'));
+    expect(qa.socket.closed).toBe(true);
     expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
   });
 

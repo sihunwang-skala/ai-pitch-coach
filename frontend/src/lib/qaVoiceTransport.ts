@@ -66,6 +66,7 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
   let mic: VoiceMic | null = null;
   let myQuestions: string[] = [];
   let isOpen = false;
+  let hasHeard = false; // 서버에서 무엇이든 받았는지 — 받기 전에 닫히면(접속권 거절 등) 연습을 시작하지 못한 것
   let isClosed = false; // 닫았거나 오류로 끝남 → 더는 신호를 넘기지 않음
   let hasError = false; // 오류를 이미 알림 (연결이 끊겨도 두 번 알리지 않게)
   let openTimer: ReturnType<typeof setTimeout> | null = null;
@@ -90,8 +91,11 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
   function fail(message: string) {
     if (isClosed || hasError) return;
     hasError = true;
-    listener({ type: 'ERROR', message });
-    shutdown();
+    try {
+      listener({ type: 'ERROR', message });
+    } finally {
+      shutdown(); // 알리다가 화면 쪽에서 오류가 나도 마이크·소리·연결은 꼭 정리
+    }
   }
 
   function sendText(command: object) {
@@ -107,14 +111,24 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
   function receive(event: QaServerEvent) {
     if (event.type === 'AGENT_INTERJECTED') mic?.setSending(false); // 끼어들면 바로 마이크를 멈춤
     if (event.type === 'ERROR') hasError = true; // 서버가 오류를 알리고 끊음 → '끊겼어요'를 또 알리지 않게
-    events = events.then(async () => {
-      if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
-        await deps.player.whenDrained();
-      }
-      if (isClosed) return;
-      listener(event);
-      if (event.type === 'ERROR') shutdown();
-    });
+    events = events
+      .then(async () => {
+        if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
+          await deps.player.whenDrained();
+        }
+        if (isClosed) return;
+        listener(event);
+        if (event.type === 'ERROR') shutdown();
+      })
+      .catch(() => {
+        // 화면이 신호를 처리하다 던지면 줄이 실패한 채 남아 뒤 신호가 조용히 사라짐 → 끊긴 것으로 알리고 정리 (#168 승민 님)
+        hasError = false;
+        try {
+          fail(QA_MESSAGES.dropped);
+        } catch {
+          // 알리기마저 실패해도 정리는 fail 안에서 끝남
+        }
+      });
   }
 
   function openSocket(ticket: string) {
@@ -134,6 +148,7 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
     };
     opened.onmessage = (message) => {
       if (isClosed) return;
+      hasHeard = true;
       if (typeof message.data !== 'string') {
         deps.player.enqueue(message.data as ArrayBuffer);
         return;
@@ -143,10 +158,9 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
     };
     opened.onclose = () => {
       if (openTimer !== null) clearTimeout(openTimer);
-      const wasOpen = isOpen;
       isOpen = false;
-      // 열리기 전에 닫히면 '연결할 수 없어요', 연습 도중이면 '끊겼어요'
-      if (!hasError) fail(wasOpen ? QA_MESSAGES.dropped : QA_MESSAGES.connect);
+      // 서버에서 아무것도 받기 전에 닫히면(열리지 않음·접속권 거절) '연결할 수 없어요', 연습 도중이면 '끊겼어요'
+      if (!hasError) fail(hasHeard ? QA_MESSAGES.dropped : QA_MESSAGES.connect);
     };
   }
 

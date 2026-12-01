@@ -3,6 +3,7 @@
 // 소리를 스피커로 내보내지는 않음 (마이크 소리가 다시 들리지 않게 음량 0으로 연결)
 
 // 오디오 스레드에서 도는 코드. 파일을 따로 두면 빌드가 옮겨 주지 않아서 글로 넣고 Blob 주소로 읽음
+// 나중에 nginx에 CSP를 넣으면 script-src에 blob:을 열어야 함 (AudioWorklet 모듈은 script-src를 따름, #168 승민 님)
 const PROCESSOR_NAME = 'pcm-capture';
 const PROCESSOR_CODE = `
 class PcmCapture extends AudioWorkletProcessor {
