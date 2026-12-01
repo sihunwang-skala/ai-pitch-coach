@@ -15,13 +15,11 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 실시간 받아쓰기 세션 저장을 임시 PostgreSQL에서 확인: 조각을 이어 붙여 확정 글을 내고, 끝나면 전체 글을 넘기고 지움.
+ * 실시간 받아쓰기 세션 저장을 임시 PostgreSQL에서 확인: 넘긴 위치·조각 수, 끝 처리, 회차 잇기, 제안 지우기.
  * 엔진은 부르지 않음(LiveSessionService만). Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -51,37 +49,33 @@ class LiveSessionServiceTest {
     }
 
     @Test
-    void 조각을_이어_붙여_확정_글을_내고_끝나면_전체를_넘기고_지움() {
+    void 조각마다_넘긴_위치가_앞으로만_가고_끝은_한_번만() {
         Long proposalId = saveProposal();
         service.open(proposalId, "live-1");
 
-        String first = service.saveChunk(proposalId, "live-1",
-                List.of(new LiveWord("오늘", 1.0, 1.5), new LiveWord("시작합니다", 18.6, 19.6)), 0, 20.0);
-        String second = service.saveChunk(proposalId, "live-1",
-                List.of(new LiveWord("시작합니다", 18.5, 19.7), new LiveWord("먼저", 20.5, 21.0)), 17.5, 40.0);
-        LiveSessionService.LiveEnd ended = service.end(proposalId, "live-1");
+        service.recordChunk(proposalId, "live-1", 20.0, 12.4);
+        service.recordChunk(proposalId, "live-1", 40.0, null); // 글 꺼내기 실패 → 위치 그대로
+        service.recordChunk(proposalId, "live-1", 35.0, 10.0); // 늦게 끝난 요청 → 뒤로 안 감
+        assertThat(service.checkOpen(proposalId, "live-1")).isEqualTo(12.4);
 
-        assertThat(first).isEmpty(); // 첫 조각은 모두 대기
-        assertThat(second).isEqualTo("오늘");
-        assertThat(ended.transcript()).isEqualTo("오늘 시작합니다 먼저");
-        assertThat(ended.chunkCount()).isEqualTo(2);
-        LiveSession saved = app.getBean(LiveSessionRepository.class).findByEngineLiveId("live-1").orElseThrow();
-        assertThat(saved.getConfirmedText()).isNull(); // 넘긴 뒤 전사 글을 남기지 않음
-        assertThat(saved.getPendingWords()).isNull();
-        assertThat(service.end(proposalId, "live-1").transcript()).isNull(); // 두 번째 끝은 다시 안 넘김
+        LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
+        LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");
+
+        assertThat(first.alreadyEnded()).isFalse();
+        assertThat(first.chunkCount()).isEqualTo(3);
+        assertThat(first.recordedSec()).isEqualTo(40.0);
+        assertThat(second.alreadyEnded()).isTrue();
+        assertThatThrownBy(() -> service.checkOpen(proposalId, "live-1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_ENDED);
     }
 
     @Test
-    void 끝난_세션에_늦게_온_조각과_다른_제안의_세션은_막음() {
+    void 다른_제안의_세션은_없는_것처럼() {
         Long proposalId = saveProposal();
-        Long otherId = saveProposal();
         service.open(proposalId, "live-2");
-        service.end(proposalId, "live-2");
 
-        assertThatThrownBy(() -> service.checkOpen(proposalId, "live-2"))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_ENDED);
-        assertThatThrownBy(() -> service.checkOpen(otherId, "live-2"))
+        assertThatThrownBy(() -> service.checkOpen(saveProposal(), "live-2"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_NOT_FOUND);
     }
@@ -96,6 +90,16 @@ class LiveSessionServiceTest {
 
         assertThat(service.findLiveIdForAttempt(99L)).contains("live-3");
         assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
+    }
+
+    @Test
+    void 제안을_지우면_세션도_같이_지워짐() { // ON DELETE CASCADE
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-4");
+
+        app.getBean(ProposalRepository.class).deleteById(proposalId);
+
+        assertThat(app.getBean(LiveSessionRepository.class).findByEngineLiveId("live-4")).isEmpty();
     }
 
     private static Long saveProposal() {

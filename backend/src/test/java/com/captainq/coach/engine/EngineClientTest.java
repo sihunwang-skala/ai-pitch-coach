@@ -284,7 +284,7 @@ class EngineClientTest {
     }
 
     @Test
-    void 음성_조각을_offset_live_id와_함께_보내고_단어를_받음() {
+    void 음성_조각을_offset_live_id와_함께_보내고_걸린_시간을_받음() {
         server.expect(requestTo("http://engine/api/live/transcribe?offset=17.500&live_id=abc"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
@@ -293,8 +293,48 @@ class EngineClientTest {
 
         var transcript = engineClient.transcribeLive("abc", 17.5, new byte[6400]);
 
-        assertThat(transcript.words()).extracting("word", "start").containsExactly(tuple("안녕", 18.1));
+        assertThat(transcript.words()).hasSize(1);
         assertThat(transcript.ms()).isEqualTo(812L);
+    }
+
+    @Test
+    void 받아_적은_글을_since_final과_함께_꺼냄() {
+        server.expect(requestTo("http://engine/api/live/sessions/abc/transcript?since=12.40&final=false"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"live_id\": \"abc\", \"final\": false, \"text\": \"오늘 시작합니다.\","
+                        + " \"sentences\": [], \"next_since\": 25.1, \"received_until\": 30.0, \"confirmed_until\": 27.5,"
+                        + " \"chunks\": 2, \"missing\": [[0.0, 0.8]], \"quiet\": [], \"last_chunk_ms\": 900}",
+                        MediaType.APPLICATION_JSON));
+
+        var text = engineClient.fetchLiveTranscript("abc", 12.4, false);
+
+        assertThat(text.text()).isEqualTo("오늘 시작합니다.");
+        assertThat(text.nextSince()).isEqualTo(25.1);
+        assertThat(text.receivedUntil()).isEqualTo(30.0);
+        assertThat(text.missing()).containsExactly(List.of(0.0, 0.8));
+        assertThat(text.lastChunkMs()).isEqualTo(900L);
+    }
+
+    @Test
+    void 엔진에_받아쓰기_세션이_없으면_LIVE_SESSION_NOT_FOUND() { // 2시간 안 쓰여 지워졌거나 엔진을 다시 켬
+        server.expect(requestTo("http://engine/api/live/sessions/abc/transcript?since=0.00&final=true"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.fetchLiveTranscript("abc", 0, true))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_NOT_FOUND);
+    }
+
+    @Test
+    void 문서_질문_재료는_qa_materials_칸만_꺼냄() {
+        server.expect(requestTo("http://engine/api/projects/p1/qa_materials")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"stage\": \"document\", \"qa_materials\": [{\"key\": \"rfp-1\"}],"
+                        + " \"qa_materials_info\": null, \"qa_cards\": []}", MediaType.APPLICATION_JSON));
+
+        var materials = engineClient.fetchDocumentQaMaterials("p1");
+
+        assertThat(materials.isArray()).isTrue();
+        assertThat(materials.get(0).path("key").asString()).isEqualTo("rfp-1");
     }
 
     @Test

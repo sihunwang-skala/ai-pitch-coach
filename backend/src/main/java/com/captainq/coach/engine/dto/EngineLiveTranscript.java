@@ -1,9 +1,8 @@
 package com.captainq.coach.engine.dto;
 
-import com.captainq.coach.live.LiveWord;
-
 import java.util.List;
+import java.util.Map;
 
-// 엔진 POST /api/live/transcribe 응답: 받아 적은 단어(시각은 녹화 시작부터 초)와 걸린 시간(ms)
-public record EngineLiveTranscript(List<LiveWord> words, Long ms) {
+// 엔진 POST /api/live/transcribe 응답: 이 조각에서 받아 적은 단어와 걸린 시간(ms). 단어는 엔진 세션에 쌓여서 백엔드는 수만 봄
+public record EngineLiveTranscript(List<Map<String, Object>> words, Long ms) {
 }

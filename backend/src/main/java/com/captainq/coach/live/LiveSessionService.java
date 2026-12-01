@@ -7,10 +7,8 @@ import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -23,7 +21,6 @@ public class LiveSessionService {
 
     private final LiveSessionRepository liveSessionRepository;
     private final ProposalRepository proposalRepository;
-    private final JsonMapper jsonMapper;
 
     // 엔진 세션을 열기 전에: 없는 제안이면 404 (엔진에 주인 없는 세션을 만들지 않게)
     public void checkProposal(Long proposalId) {
@@ -39,29 +36,19 @@ public class LiveSessionService {
         liveSessionRepository.save(LiveSession.opened(proposal, engineLiveId));
     }
 
-    // 조각을 엔진에 보내기 전에: 이 제안의 세션이고 아직 안 끝났는지
-    public void checkOpen(Long proposalId, String liveId) {
+    // 엔진을 부르기 전에: 이 제안의 세션이고 아직 안 끝났는지. 돌려주는 값 = Q&A로 넘긴 글의 끝(다음 since)
+    public double checkOpen(Long proposalId, String liveId) {
         LiveSession session = getSession(proposalId, liveId, false);
         if (session.isEnded()) {
             throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
         }
+        return session.getNextSince();
     }
 
-    /**
-     * 받아 적은 조각을 이어 붙이고, 이번에 확정된 글을 돌려줌 (없으면 빈 글).
-     * 줄을 잠그고 함: 조각 요청이 겹쳐도 앞 조각의 대기 단어를 하나씩 이어 쓰게
-     */
+    // 받아 적은 조각 하나: 수·녹화 길이·넘긴 위치를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
     @Transactional
-    public String saveChunk(Long proposalId, String liveId, List<LiveWord> words, double start, double end) {
-        LiveSession session = getSession(proposalId, liveId, true);
-        if (session.isEnded()) { // 녹화 끝 처리 뒤에 늦게 온 조각: 최종 전사는 이미 넘겼음
-            throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
-        }
-        LiveTranscript.Spliced spliced = LiveTranscript.splice(readWords(session.getPendingWords()),
-                session.getLastChunkEnd(), words, start);
-        String confirmed = LiveTranscript.text(spliced.confirmed());
-        session.recordChunk(confirmed, jsonMapper.writeValueAsString(spliced.pending()), end);
-        return confirmed;
+    public void recordChunk(Long proposalId, String liveId, double chunkEnd, Double nextSince) {
+        getSession(proposalId, liveId, true).recordChunk(chunkEnd, nextSince);
     }
 
     @Transactional
@@ -69,16 +56,18 @@ public class LiveSessionService {
         getSession(proposalId, liveId, true).recordFailure();
     }
 
-    // 녹화 끝: 대기 단어까지 확정한 전체 글과 숫자. 두 번 불러도 두 번째는 빈 글 (이미 넘김)
+    /**
+     * 녹화 끝: 끝난 것으로 표시하고 숫자를 돌려줌. 이미 끝낸 세션이면 alreadyEnded (두 번 누름 → 최종 전사를 두 번 안 넘김).
+     * 최종 전사는 엔진에서 먼저 꺼내 온 뒤 이걸 부름 → 꺼내기가 실패하면 끝내지 않아서 다시 누를 수 있음
+     */
     @Transactional
     public LiveEnd end(Long proposalId, String liveId) {
         LiveSession session = getSession(proposalId, liveId, true);
-        if (session.isEnded()) {
-            return new LiveEnd(null, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
+        boolean alreadyEnded = session.isEnded();
+        if (!alreadyEnded) {
+            session.end(LocalDateTime.now());
         }
-        String lastConfirmed = LiveTranscript.text(readWords(session.getPendingWords()));
-        String transcript = session.end(lastConfirmed, LocalDateTime.now());
-        return new LiveEnd(transcript, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
+        return new LiveEnd(alreadyEnded, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
     }
 
     // 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 다른 제안의 세션이면 무시 (화면이 잘못 넣은 번호)
@@ -102,14 +91,7 @@ public class LiveSessionService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND));
     }
 
-    private List<LiveWord> readWords(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
-        }
-        return List.of(jsonMapper.readValue(json, LiveWord[].class));
-    }
-
-    // transcript: 최종 전사 (이미 넘긴 세션이면 null)
-    public record LiveEnd(String transcript, int chunkCount, int failedCount, Double recordedSec) {
+    // recordedSec: 마지막 조각이 끝난 시각 = 녹화 길이 어림 (엔진 received_until과 비교하면 끝부분이 빠졌는지 앎)
+    public record LiveEnd(boolean alreadyEnded, int chunkCount, int failedCount, Double recordedSec) {
     }
 }

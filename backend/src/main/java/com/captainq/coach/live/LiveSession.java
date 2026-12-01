@@ -20,8 +20,8 @@ import java.time.LocalDateTime;
 
 /**
  * 녹화 중 실시간 받아쓰기 한 번 (Q&A 연동, 12/1 시훈 님). 화면 → 백엔드 → 엔진 받아쓰기 → 백엔드 → Q&A.
- * 왜 DB에: 조각 요청이 서버 여러 대로 나뉘어 가도 앞 조각의 대기 단어를 이어서 써야 해서.
- * 전사 글은 녹화가 끝나 Q&A로 넘기면 지움 (보안 가이드: 전사문을 남기지 않음). 숫자(조각 수·실패 수)만 남김
+ * 받아 적은 글은 엔진 세션에 쌓이고(겹침 정리도 엔진, #154) 백엔드는 "어디까지 Q&A로 넘겼나"(nextSince)와 숫자만 남김.
+ * 왜 DB에: 조각 요청이 서버 여러 대로 나뉘어 가도 넘긴 위치를 이어서 쓰려고. 전사 글은 저장하지 않음 (보안 가이드)
  */
 @Entity
 @Getter
@@ -41,17 +41,13 @@ public class LiveSession extends BaseTimeEntity {
     @OnDelete(action = OnDeleteAction.CASCADE)
     private Proposal proposal;
 
-    private Long attemptId; // 녹화가 끝나 분석을 시작하면 그 회차 (qa_materials를 같은 발표로 보내려고)
+    private Long attemptId; // 녹화가 끝나 분석을 시작하면 그 회차 (리포트의 질문 재료를 같은 발표로 보내려고)
 
-    @Column(columnDefinition = "text")
-    private String pendingWords; // 마지막 조각의 대기 단어(JSON). 다음 조각이 고칠 수 있음
+    private double nextSince; // Q&A로 넘긴 글의 끝(초). 엔진에 "이 뒤로 새로 확정된 문장"을 물을 때 씀
 
-    @Column(columnDefinition = "text")
-    private String confirmedText; // 지금까지 확정된 글. 녹화가 끝나 Q&A로 넘기면 비움
+    private Double lastChunkEnd; // 마지막 조각이 끝난 시각(초) = 녹화 길이 어림
 
-    private Double lastChunkEnd; // 마지막 조각이 끝난 시각(초)
-
-    private int chunkCount;  // 받아 적은 조각 수
+    private int chunkCount;  // 엔진이 받아 적은 조각 수
     private int failedCount; // 엔진 받아쓰기가 실패한 조각 수 (Q&A 쪽 "누락 여부" 확인용)
 
     private LocalDateTime endedAt; // 녹화가 끝나 최종 전사를 넘긴 시각
@@ -70,11 +66,12 @@ public class LiveSession extends BaseTimeEntity {
         return endedAt != null;
     }
 
-    // 조각 하나를 받아 적음: 확정 글에 더하고 대기 단어를 바꿈
-    void recordChunk(String newlyConfirmed, String pendingWordsJson, double chunkEnd) {
-        appendConfirmed(newlyConfirmed);
-        this.pendingWords = pendingWordsJson;
+    // 조각 하나를 받아 적음. nextSince = 이번에 Q&A로 넘긴 글의 끝 (글을 못 꺼냈으면 null → 그대로 두고 다음 조각 때 이어서)
+    void recordChunk(double chunkEnd, Double nextSince) {
         this.lastChunkEnd = lastChunkEnd == null ? chunkEnd : Math.max(lastChunkEnd, chunkEnd);
+        if (nextSince != null) {
+            this.nextSince = Math.max(this.nextSince, nextSince); // 늦게 끝난 요청이 앞 위치로 되돌리지 않게
+        }
         this.chunkCount++;
     }
 
@@ -82,24 +79,11 @@ public class LiveSession extends BaseTimeEntity {
         this.failedCount++;
     }
 
-    // 녹화 끝: 대기 단어까지 확정한 전체 글을 돌려주고, 글은 지움 (Q&A로 넘긴 뒤 남기지 않음)
-    String end(String lastConfirmed, LocalDateTime now) {
-        appendConfirmed(lastConfirmed);
-        String transcript = confirmedText == null ? "" : confirmedText;
-        this.confirmedText = null;
-        this.pendingWords = null;
+    void end(LocalDateTime now) {
         this.endedAt = now;
-        return transcript;
     }
 
     void linkAttempt(Long attemptId) {
         this.attemptId = attemptId;
-    }
-
-    private void appendConfirmed(String text) {
-        if (text == null || text.isEmpty()) {
-            return;
-        }
-        this.confirmedText = confirmedText == null || confirmedText.isEmpty() ? text : confirmedText + " " + text;
     }
 }
