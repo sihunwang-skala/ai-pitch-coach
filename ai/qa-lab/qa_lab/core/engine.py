@@ -127,7 +127,7 @@ class QAEngine:
         if ranked: pend = [q for q in pend if q.source != "live" or q in ranked[:3]]      # dozens may wait: only the next few are voiced ahead (heat)
         if pend: out += [pend[0].text, *[say(t) for t in self.followups_for(pend[0]).values() if t]]
         opener = self.bridges.peek("interject")
-        for v in IJ_TEMPLATES.values(): out += [f"{opener} {t}" for t in v]
+        for v in IJ_TEMPLATES.values(): out += [f"{opener} {t}" for t in v]      # all of them, for the demo's slower background voicing
         for q in pend[1:]: out += [q.text, *[say(t) for t in self.followups_for(q).values() if t]]
         seen, res = set(), []
         for t in out:
@@ -643,13 +643,19 @@ class QAEngine:
         """The question starts by copying the (speech-recognised, often garbled) answer."""
         h = buf.strip()[:40]; a = re.sub(r"\s+", "", answer); h = re.sub(r"\s+", "", h)
         return any(h[i:i + 8] in a for i in range(0, max(len(h) - 7, 0)))
+    def fixed_interjection(self, kind: str) -> str:
+        """The fixed sentence the next interruption of this kind would say, opener included; "" when both have been used."""
+        t = next((t for t in IJ_TEMPLATES.get(kind, []) if not self._seen(t)), "")
+        return f"{self.bridges.peek('interject')} {t}" if t else ""
+    def next_interjections(self) -> list[str]:
+        return [s for s in (self.fixed_interjection(k) for k in IJ_TEMPLATES) if s]
+
     async def make_interjection(self, kind: str, partial: str) -> str:
         """Interjection question, generated in full first so it can be checked: it must not repeat (or paraphrase) a question already asked.
         Returns "" when no acceptable question could be made -> the AI stays quiet instead of repeating itself."""
         if getattr(self, "fast_interject", True):                                # fixed sentence per kind: no LLM call, voice synthesised in advance
-            for t in IJ_TEMPLATES.get(kind, []):
-                if not self._seen(t):
-                    opener = self.bridges.peek("interject"); self.bridges.used(opener); return f"{opener} {t}"
+            said = self.fixed_interjection(kind)
+            if said: self.bridges.used(self.bridges.peek("interject")); return said
         base = interject_prompt(kind, partial, self.cur.text if self.cur else "", self.asked_texts)
         for attempt in range(2):
             pr = base if attempt == 0 else base + "※ 방금 만든 질문은 이미 한 질문과 같거나 비슷했다. 답변자가 방금 한 말 중 다른 부분을 짚어 완전히 새로운 질문을 만들어라.\n"
