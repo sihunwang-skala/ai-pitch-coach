@@ -24,7 +24,9 @@ import { useQaSession } from './useQaSession';
 const WAVE_BARS = 28; // 소리 막대 개수
 
 // 카드 제목 — 지금 무엇을 하는 중인지. asker = 지금 묻는 평가위원 이름 (모르면 'AI 평가위원')
-function getCardTitle(phase: QaPhase, asker: string): string {
+// startFailed = 음성 서버에 연결하지 못해 시작도 못 함
+function getCardTitle(phase: QaPhase, asker: string, startFailed: boolean): string {
+  if (startFailed) return '연습을 시작하지 못했어요';
   if (phase === 'idle') return '준비되면 연습 시작하기를 눌러 주세요';
   if (phase === 'counting') return '곧 질의응답을 시작해요';
   if (phase === 'thinking') return '다음 질문을 준비하는 중';
@@ -166,7 +168,7 @@ function Qa({ proposalId }: { proposalId: number }) {
 
         <section className={styles.card}>
           <div className={styles.cardHead}>
-            <h2 className={styles.cardTitle}>{getCardTitle(phase, asker)}</h2>
+            <h2 className={styles.cardTitle}>{getCardTitle(phase, asker, state.startFailed)}</h2>
             {phase === 'answering' && (
               <span className={`${shared.chip} ${shared.bad} ${styles.recChip}`}>녹음 중</span>
             )}
@@ -245,7 +247,8 @@ function Qa({ proposalId }: { proposalId: number }) {
             <div className={styles.ended}>
               {state.error !== null && (
                 <p className={shared.error} role="alert">
-                  {state.startFailed ? '연습을 시작하지 못했어요.' : '연습이 끊겼어요.'}{' '}
+                  {/* 시작하지 못했을 때는 카드 제목이 이미 그렇게 말하므로 이유만 */}
+                  {!state.startFailed && '연습이 끊겼어요. '}
                   {state.error}
                 </p>
               )}
