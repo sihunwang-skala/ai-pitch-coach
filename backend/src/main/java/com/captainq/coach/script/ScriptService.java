@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 // 발표 스크립트의 DB 일 (GET·PUT /api/proposals/{proposalId}/script). 발표 자료 파일을 읽는 일은 ScriptLoader가 트랜잭션 밖에서 함
@@ -26,6 +27,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ScriptService {
+
+    // 노트의 시간 표시 "[30초]" "[약 1분 쉬고]" — 엔진 messages.TIME_CUE와 같은 식
+    private static final Pattern TIME_CUE = Pattern.compile("\\[\\s*(약\\s*)?\\d+(\\.\\d+)?\\s*(초|분)[^\\]]*\\]\\s*");
 
     private final ScriptSlideRepository scriptSlideRepository;
     private final ProposalRepository proposalRepository;
@@ -63,13 +67,15 @@ public class ScriptService {
     }
 
     /**
-     * 엔진 발표 건에 넣을 스크립트 글 (EngineProjectLinker가 분석 시작·AI 추천·실시간 질의응답 직전에 보냄).
-     * 모양은 엔진이 pptx 노트로 만드는 것과 같음: "[슬라이드 N]\n대사"를 빈 줄로 이음 (엔진 messages.notes_script).
+     * 엔진 발표 건에 넣을 스크립트 글 (EngineProjectLinker가 분석 시작·AI 추천·코치·실시간 질의응답 직전에 보냄).
+     * 모양은 엔진이 pptx 노트로 만드는 것과 같음: "[슬라이드 N]\n대사"를 빈 줄로 잇고, 노트의 "[30초]" 같은 시간 표시는 지움
+     * (엔진 messages.notes_script의 TIME_CUE와 같은 식 — 안 지우면 엔진이 줄 앞 [30초]를 모르는 동작 태그로 읽음, #190 인서 님 3).
      * 보내지 않는 경우(빈 Optional) — 엔진에는 발표 자료를 올릴 때 넣은 노트 스크립트가 그대로 남음:
      * - 발표 자료가 없음 (자료를 지우면 엔진 쪽 스크립트도 같이 비움)
      * - 스크립트 줄이 없음 (스크립트 화면을 한 번도 안 열었음)
      * - 줄이 지금 올려 둔 자료로 만든 것이 아님 (자료를 바꾼 뒤 화면을 아직 안 열어 옛 자료의 장 번호라 어긋남)
-     * - 모든 장이 빈 글 (노트로 채운 스크립트를 빈 글로 덮지 않게)
+     * 모든 장이 빈 글이면 빈 글("")을 보냄: 사용자가 다 지웠거나 노트가 없는 자료라 엔진 스크립트도 비어 있어야 맞음
+     * (안 보내면 전에 보낸 글이 엔진에 남음, #190 인서 님 2). 노트가 있는 자료면 줄의 처음 글이 노트라 다 비는 일이 없음
      */
     public Optional<String> findForEngine(Long proposalId) {
         Optional<DocumentRef> source = documentService.findLatestRef(proposalId, DocumentType.SLIDES);
@@ -77,13 +83,15 @@ public class ScriptService {
             return Optional.empty();
         }
         List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
-        boolean fromLatest = !slides.isEmpty() && slides.stream().allMatch(slide -> slide.isFrom(source.get()));
-        boolean written = slides.stream().anyMatch(slide -> !slide.getText().isBlank());
-        if (!fromLatest || !written) {
+        if (slides.isEmpty() || !slides.stream().allMatch(slide -> slide.isFrom(source.get()))) {
             return Optional.empty();
         }
+        if (slides.stream().allMatch(slide -> slide.getText().isBlank())) {
+            return Optional.of("");
+        }
         return Optional.of(slides.stream()
-                .map(slide -> "[슬라이드 " + slide.getSlideNo() + "]\n" + slide.getText().strip())
+                .map(slide -> "[슬라이드 " + slide.getSlideNo() + "]\n"
+                        + TIME_CUE.matcher(slide.getText()).replaceAll("").strip())
                 .collect(Collectors.joining("\n\n")));
     }
 

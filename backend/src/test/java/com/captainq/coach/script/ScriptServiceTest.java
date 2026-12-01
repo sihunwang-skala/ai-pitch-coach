@@ -239,12 +239,21 @@ class ScriptServiceTest {
     }
 
     @Test
-    void 모든_장이_빈_글이면_엔진에_보내지_않음() { // 엔진의 노트 스크립트를 빈 글로 덮지 않게
+    void 모든_장을_비웠으면_빈_글을_보내_엔진에_남은_예전_글을_지움() { // #190 인서 님 2
         when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
                 .thenReturn(List.of(slide(1, "표지", " "), slide(2, "목차", "")));
 
-        assertThat(service.findForEngine(7L)).isEmpty();
+        assertThat(service.findForEngine(7L)).contains("");
+    }
+
+    @Test
+    void 노트의_시간_표시는_엔진처럼_지우고_보냄() { // 안 지우면 엔진이 줄 앞 [30초]를 모르는 동작 태그로 읽음 (#190 인서 님 3)
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "[30초] 안녕하십니까. [약 1분 쉬고] [손 들기] 시작합니다.")));
+
+        assertThat(service.findForEngine(7L)).contains("[슬라이드 1]\n안녕하십니까. [손 들기] 시작합니다.");
     }
 
     @Test
