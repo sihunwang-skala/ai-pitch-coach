@@ -319,8 +319,8 @@ public class EngineClient {
     /**
      * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
      * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
-     * 엔진 503 또는 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않음. #129부터는 분석 중이면 기다리지 않고 바로 503,
-     * 그 전 엔진은 분석이 끝날 때까지 기다렸다 뽑아서 2분을 넘김. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠.
+     * 엔진 503 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않음. #129부터는 분석 중이면 기다리지 않고 바로 503 (아무것도 안 뽑음).
+     * 2분 초과 = ENGINE_TIMEOUT: 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 503과 나눔 (#139 인서 님 2).
      * 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
      * 오래 걸려서 engineSlowRestClient로 부름
      */
@@ -348,7 +348,7 @@ public class EngineClient {
         } catch (ResourceAccessException e) {
             if (isTimeout(e)) {
                 log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
-                throw new BusinessException(ErrorCode.ENGINE_BUSY);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
             }
             log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
@@ -451,6 +451,13 @@ public class EngineClient {
                 throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
             }
             log.warn("AI 코치 호출 실패: engineReportId={} status={}", engineReportId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 따로 (#139 인서 님 2)
+                log.warn("AI 코치 시간 초과: engineReportId={}", engineReportId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         } catch (RestClientException e) {
             log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
