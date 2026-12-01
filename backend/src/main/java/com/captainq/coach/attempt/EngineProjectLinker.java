@@ -78,7 +78,11 @@ public class EngineProjectLinker {
         // 버전만 먼저 봄 (파일은 아직 안 읽음). 올린 적 없거나 이미 보낸 버전이면 할 일 없음
         // sentSlidesVersion은 null일 수 있어서 Objects.equals
         Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, DocumentType.SLIDES);
-        if (latestVersion.isEmpty() || Objects.equals(latestVersion.get(), sentSlidesVersion)) {
+        if (latestVersion.isEmpty()) {
+            clearRemovedSlides(proposalId, engineProjectId, sentSlidesVersion);
+            return;
+        }
+        if (Objects.equals(latestVersion.get(), sentSlidesVersion)) {
             return;
         }
 
@@ -94,6 +98,23 @@ public class EngineProjectLinker {
             attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, file.version());
         } catch (BusinessException e) {
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
+                    proposalId, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 발표 자료를 지웠는데 엔진 발표 건에는 예전에 보낸 것이 남아 있으면(보낸 버전 기록이 있음) 비움 → 지운 자료로 분석하지 않게.
+     * 비운 뒤 기록을 null로. 비우기가 실패하면 기록을 그대로 둬서 다음 분석 때 다시 시도 (분석은 계속)
+     */
+    private void clearRemovedSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion) {
+        if (sentSlidesVersion == null) {
+            return;
+        }
+        try {
+            engineClient.clearSlides(engineProjectId);
+            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, null);
+        } catch (BusinessException e) {
+            log.warn("지운 발표 자료를 엔진에서 비우지 못함 (다음 분석 때 다시): proposalId={} reason={}",
                     proposalId, e.getErrorCode());
         }
     }
@@ -125,7 +146,11 @@ public class EngineProjectLinker {
     private void syncText(Long proposalId, String engineProjectId, DocumentType type, Integer sentVersion) {
         // 버전만 먼저 봄. 올린 적 없거나 이미 보낸 버전이면 할 일 없음
         Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, type);
-        if (latestVersion.isEmpty() || Objects.equals(latestVersion.get(), sentVersion)) {
+        if (latestVersion.isEmpty()) {
+            clearRemovedText(proposalId, engineProjectId, type, sentVersion);
+            return;
+        }
+        if (Objects.equals(latestVersion.get(), sentVersion)) {
             return;
         }
         // 꺼내기·글 뽑기·넣기·기록을 한 try에: 어디서 실패해도 분석은 계속, 기록은 다 성공해야만
@@ -140,6 +165,20 @@ public class EngineProjectLinker {
             attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, file.version());
         } catch (BusinessException e) {
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
+                    proposalId, type, e.getErrorCode());
+        }
+    }
+
+    // RFP·제안서를 지웠는데 엔진 발표 건에 예전 글이 남아 있으면 빈 글로 덮음 (clearRemovedSlides와 같은 규칙)
+    private void clearRemovedText(Long proposalId, String engineProjectId, DocumentType type, Integer sentVersion) {
+        if (sentVersion == null) {
+            return;
+        }
+        try {
+            engineClient.updateProjectText(engineProjectId, type, "");
+            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, null);
+        } catch (BusinessException e) {
+            log.warn("지운 문서 글을 엔진에서 비우지 못함 (다음 분석 때 다시): proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
         }
     }

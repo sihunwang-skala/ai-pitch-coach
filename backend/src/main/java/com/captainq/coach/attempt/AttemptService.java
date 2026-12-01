@@ -96,15 +96,15 @@ public class AttemptService {
         return currentEngineProjectId(proposalId);
     }
 
-    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고)
+    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고). null = 지운 자료를 엔진에서 비웠음
     @Transactional
-    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, int version) {
+    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, Integer version) {
         proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, version);
     }
 
     // 엔진 발표 건에 RFP·제안서를 글로 보냈음: 종류별로 보낸 버전을 남김
     @Transactional
-    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type, int version) {
+    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type, Integer version) {
         switch (type) {
             case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, version);
             case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, version);

@@ -70,6 +70,25 @@ public class DocumentService {
     }
 
     /**
+     * 자료 올리기 화면 ✕ — 문서를 지움. 그 종류는 다시 "안 올림"이 되고, 다시 올리면 v1부터.
+     * 다른 제안의 문서 번호면 없는 것처럼 404 (주소의 제안과 문서가 맞는지).
+     * 파일은 커밋 뒤에 지움 (uploadDocument와 같은 순서: DB가 실패하면 파일은 남아 있게).
+     * 엔진 발표 건에 보낸 적이 있으면 제안에 표시 → 다음 분석 때 엔진에서도 비움 (Proposal.markEngineDocumentRemoved)
+     */
+    @Transactional
+    public void deleteDocument(Long proposalId, Long documentId) {
+        Proposal proposal = getProposalEntity(proposalId);
+        Document document = documentRepository.findById(documentId)
+                .filter(found -> found.getProposal().getId().equals(proposalId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+        String storageKey = document.getStorageKey();
+        documentRepository.delete(document);
+        proposal.markEngineDocumentRemoved(document.getType());
+        proposal.touch();
+        AfterCommit.run(() -> documentStorage.delete(storageKey));
+    }
+
+    /**
      * 쪽 수를 세기 전에 올린 문서(PENDING) — 이 기능 전에 올린 파일. 없는 제안이면 404.
      * DocumentUploader가 이 목록의 파일을 트랜잭션 밖에서 세고 saveCount·saveCountFailed로 저장함
      */

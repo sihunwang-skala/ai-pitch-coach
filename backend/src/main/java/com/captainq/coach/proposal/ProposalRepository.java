@@ -35,20 +35,20 @@ public interface ProposalRepository extends JpaRepository<Proposal, Long> {
     int replaceEngineProject(@Param("proposalId") Long proposalId, @Param("staleEngineProjectId") String staleEngineProjectId,
                              @Param("engineProjectId") String engineProjectId);
 
-    // 엔진 발표 건에 보낸 발표 자료 버전을 남김. 그 사이 발표 건 번호가 바뀌었으면(다른 요청이 새로 만듦) 남기지 않음 → 다음 분석 때 새 발표 건에 다시 보냄
+    // 엔진 발표 건에 보낸 발표 자료 버전을 남김 (null = 지운 문서를 엔진에서 비웠음). 그 사이 발표 건 번호가 바뀌었으면(다른 요청이 새로 만듦) 남기지 않음 → 다음 분석 때 새 발표 건에 다시 보냄
     @Modifying(clearAutomatically = true)
     @Query("update Proposal p set p.engineSlidesVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
     int markEngineSlidesSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                             @Param("version") int version);
+                             @Param("version") Integer version);
 
     // RFP·제안서를 글로 보낸 버전을 남김 (markEngineSlidesSent와 같은 조건)
     @Modifying(clearAutomatically = true)
     @Query("update Proposal p set p.engineRfpVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
     int markEngineRfpSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                          @Param("version") int version);
+                          @Param("version") Integer version);
 
     @Modifying(clearAutomatically = true)
     @Query("update Proposal p set p.engineProposalDocVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
     int markEngineProposalDocSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                                  @Param("version") int version);
+                                  @Param("version") Integer version);
 }
