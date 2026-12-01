@@ -2,7 +2,7 @@
 // 서버 호출(api/attempts, api/videos)은 가짜로 바꾸고, 몇 번 불렸는지로 확인
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
-import { ApiError } from '@/api/client';
+import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import type { AttemptStatusResponse } from '@/types/api';
 import {
@@ -46,6 +46,9 @@ const UPLOAD_INCOMPLETE = new ApiError(
   'VIDEO_UPLOAD_INCOMPLETE',
   '영상이 다 올라가지 않았어요',
 );
+
+// fetch가 응답을 받기 전에 연결이 끊기면 ApiError가 아니라 TypeError로 reject됨
+const networkDown = () => new TypeError('Failed to fetch');
 
 const input = {
   source: 'UPLOAD' as const,
@@ -119,6 +122,35 @@ describe('영상 올린 뒤 분석 시작이 실패했을 때', () => {
 
     expect(restart.checkUpload).toBe(false);
     expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('업로드 완료 확인이 응답 없이 끊기면 회차를 남기고, 다시 할 때 완료 확인부터 하게 함', async () => {
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(networkDown());
+
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(getAnalysisRestart(failure)).toMatchObject({ videoId: VIDEO_ID, checkUpload: true });
+    expect(failure).toHaveProperty('message', FALLBACK_MESSAGE);
+    expect(startAnalysis).not.toHaveBeenCalled();
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('분석 시작이 응답 없이 끊기면 회차를 남김', async () => {
+    vi.mocked(startAnalysis).mockRejectedValueOnce(networkDown());
+
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(getAnalysisRestart(failure)).toMatchObject({ videoId: VIDEO_ID, checkUpload: false });
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('업로드 완료 확인에서 영상이 저장소에 없으면(VIDEO_UPLOAD_INCOMPLETE) 회차를 지움', async () => {
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(UPLOAD_INCOMPLETE);
+
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(failure).toBe(UPLOAD_INCOMPLETE);
+    expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
   });
 
   it('429 ANALYSIS_DAILY_LIMIT이면 예전처럼 회차를 지움', async () => {
@@ -207,6 +239,32 @@ describe('분석 다시 시작', () => {
     expect(failure).toBe(UPLOAD_INCOMPLETE);
     expect(startAnalysis).not.toHaveBeenCalled();
     expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
+  });
+
+  it('다시 시작에서 업로드 완료 확인이 응답 없이 끊기면 회차를 두고 다음에도 완료 확인부터', async () => {
+    const restart = await restartAfter(VIDEO_NOT_UPLOADED);
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(networkDown());
+
+    const failure = await restartAnalysis(PROPOSAL_ID, restart).catch((caught: unknown) => caught);
+
+    expect(getAnalysisRestart(failure)).toMatchObject({ videoId: VIDEO_ID, checkUpload: true });
+    expect(startAnalysis).not.toHaveBeenCalled();
+    expectNoReupload();
+  });
+
+  it('다시 시작에서 분석 시작이 응답 없이 끊기면 회차를 두고 같은 회차·영상으로 다시 할 정보를 줌', async () => {
+    const restart = await restartAfter(START_RETRY);
+    vi.mocked(startAnalysis).mockReset();
+    vi.mocked(startAnalysis).mockRejectedValueOnce(networkDown());
+
+    const failure = await restartAnalysis(PROPOSAL_ID, restart).catch((caught: unknown) => caught);
+
+    expect(getAnalysisRestart(failure)).toMatchObject({
+      attemptId: ATTEMPT_ID,
+      videoId: VIDEO_ID,
+      checkUpload: false,
+    });
+    expectNoReupload();
   });
 
   it('다시 시작도 대기열 초과면 회차를 그대로 두고 다시 시작 정보를 다시 줌', async () => {

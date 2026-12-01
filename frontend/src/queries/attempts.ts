@@ -13,7 +13,7 @@ import {
   getAttemptStatus,
   startAnalysis,
 } from '@/api/attempts';
-import { ApiError } from '@/api/client';
+import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import { queryClient } from '@/lib/queryClient';
@@ -38,12 +38,13 @@ export interface AnalysisRestart {
 }
 
 // 영상을 다 올린 뒤 분석 시작이 실패했는데, 같은 회차·영상으로 다시 해 보면 되는 경우 (#139·#151 지원 님)
-// 화면은 이 오류면 회차를 지우지 않고 '분석 다시 시작' 버튼을 보여 줌. 문장은 서버가 준 그대로
+// 화면은 이 오류면 회차를 지우지 않고 '분석 다시 시작' 버튼을 보여 줌
+// 문장은 서버가 준 그대로, 응답을 못 받았으면(연결 끊김) 공통 문구
 export class AnalysisStartError extends Error {
   restart: AnalysisRestart;
 
-  constructor(cause: ApiError, restart: AnalysisRestart) {
-    super(cause.message);
+  constructor(cause: unknown, restart: AnalysisRestart) {
+    super(cause instanceof ApiError ? cause.message : FALLBACK_MESSAGE);
     this.name = 'AnalysisStartError';
     this.restart = restart;
   }
@@ -55,6 +56,8 @@ export class AnalysisStartError extends Error {
 // - 429 ANALYSIS_QUEUE_FULL: 분석이 밀려 있음 → 시작만 다시
 // - 엔진·저장소가 잠깐 안 닿음(ENGINE_UNAVAILABLE 502, ENGINE_BUSY 503, ENGINE_TIMEOUT 504, STORAGE_UNAVAILABLE 502)
 //   → 서버가 잡아 둔 것을 풀어 둬서 시작만 다시. 엔진이 받았는데 답만 사라졌어도 같은 멱등 키라 같은 작업
+// - 응답을 못 받음(fetch가 연결 끊김으로 reject — ApiError가 아님): 서버가 받았는지 모름 → 같은 단계부터 다시
+//   (#151 지원 님 P1: 이때 회차를 지우면 연결이 잠깐 돌아온 사이 DELETE만 성공해 올린 영상을 잃음)
 // 그 밖(하루 한도 ANALYSIS_DAILY_LIMIT, ATTEMPT_INVALID_STATUS 등)은 다시 해도 안 돼서 'none' → 예전처럼 회차를 지움
 type RestartKind = 'start' | 'checkUpload' | 'none';
 
@@ -68,7 +71,8 @@ const START_AGAIN_CODES = new Set([
 ]);
 
 function getRestartKind(error: unknown): RestartKind {
-  if (!(error instanceof ApiError) || error.code === null) return 'none';
+  if (!(error instanceof ApiError)) return 'start'; // 응답을 못 받음
+  if (error.code === null) return 'none';
   if (error.code === 'VIDEO_NOT_UPLOADED') return 'checkUpload';
   return START_AGAIN_CODES.has(error.code) ? 'start' : 'none';
 }
@@ -78,29 +82,32 @@ export function getAnalysisRestart(error: unknown): AnalysisRestart | null {
   return error instanceof AnalysisStartError ? error.restart : null;
 }
 
+// 업로드 완료 확인. 영상이 저장소에 없으면(VIDEO_UPLOAD_INCOMPLETE) 그 오류를 그대로 던짐 → 회차를 지우고 다시 올리게
+// 그 밖의 실패(응답을 못 받음, 저장소가 잠깐 안 닿음 등)는 회차를 두고 다음에 완료 확인부터 다시
+// 두 번 불러도 같은 결과라 다시 불러도 됨 (서버가 저장소에 직접 물어봄)
+async function completeOrKeep(restart: AnalysisRestart): Promise<void> {
+  try {
+    await completeVideoUpload(restart.videoId);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'VIDEO_UPLOAD_INCOMPLETE') throw error;
+    throw new AnalysisStartError(error, { ...restart, checkUpload: true });
+  }
+}
+
 // 분석 시작. 다시 해 볼 실패는 AnalysisStartError로 바꿔 던짐
-// checkUpload면 업로드 완료 확인을 먼저 다시 부름 (두 번 불러도 같은 결과, 서버가 저장소에 직접 물어봄).
-//   그게 실패하면(VIDEO_UPLOAD_INCOMPLETE = 영상이 저장소에 없음) 그 오류를 그대로 던짐 → 회차를 지우고 다시 올리게
+// checkUpload면 업로드 완료 확인부터 다시 부름 (분석 시작이 VIDEO_NOT_UPLOADED였거나 완료 확인이 실패했을 때)
 // 다시 시작했는데 다른 요청이 이미 시작했거나 잡고 있으면 서버가 200으로 지금 상태(ANALYZING·UPLOADING)를 줌 → 분석 중 창
 // 같은 회차·영상으로 다시 시작해도 서버가 같은 멱등 키로 엔진을 불러서 같은 작업을 다시 맡기지 않음
 async function startOrKeep(
   proposalId: number,
   restart: AnalysisRestart,
 ): Promise<AttemptStatusResponse> {
-  if (restart.checkUpload) {
-    try {
-      await completeVideoUpload(restart.videoId);
-    } catch (error) {
-      // 영상이 저장소에 없음(VIDEO_UPLOAD_INCOMPLETE)만 그대로 던짐. 잠깐 끊긴 것 등은 회차를 두고 다시 해 보게
-      if (!(error instanceof ApiError) || error.code === 'VIDEO_UPLOAD_INCOMPLETE') throw error;
-      throw new AnalysisStartError(error, restart);
-    }
-  }
+  if (restart.checkUpload) await completeOrKeep(restart);
   try {
     return await startAnalysis(proposalId, restart.attemptId, restart.videoId, restart.timeline);
   } catch (error) {
     const kind = getRestartKind(error);
-    if (kind === 'none' || !(error instanceof ApiError)) throw error;
+    if (kind === 'none') throw error;
     throw new AnalysisStartError(error, { ...restart, checkUpload: kind === 'checkUpload' });
   }
 }
@@ -122,14 +129,16 @@ export async function submitRehearsal(
       sizeBytes: input.video.size,
     });
     await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
-    await completeVideoUpload(upload.videoId); // 4) 다 올렸다고 서버에 알리기
-    // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
-    return await startOrKeep(proposalId, {
+    // 여기부터는 영상이 저장소에 있을 수 있음 → 완료 확인·분석 시작이 실패해도 되도록 회차를 남김
+    const restart = {
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
       timeline: input.timeline,
       checkUpload: false,
-    });
+    };
+    await completeOrKeep(restart); // 4) 다 올렸다고 서버에 알리기
+    // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
+    return await startOrKeep(proposalId, restart);
   } catch (error) {
     if (error instanceof AnalysisStartError) throw error; // 영상이 서버에 있음 → 회차를 남김
     // 지우기까지 실패해도 원래 오류를 보여 주려고 .catch로 삼킴 (분석이 이미 시작됐으면 409로 안 지워짐)
