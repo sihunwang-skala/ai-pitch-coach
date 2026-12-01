@@ -11,6 +11,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,13 @@ class ProposalServiceTest {
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final QaQuestionRepository qaQuestionRepository = mock(QaQuestionRepository.class);
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
+    private final ScriptSlideRepository scriptSlideRepository = mock(ScriptSlideRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, documentStorage, objectStorage,
+            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
+            objectStorage,
             engineClient);
 
     @Test
@@ -54,12 +57,13 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, qaQuestionRepository,
-                keyMessageRepository, proposalRepository);
+                keyMessageRepository, scriptSlideRepository, proposalRepository);
         order.verify(videoRepository).deleteAll(List.of());
         order.verify(attemptRepository).deleteAllByProposalId(7L);
         order.verify(documentRepository).deleteAllByProposalId(7L);
         order.verify(qaQuestionRepository).deleteAllByProposalId(7L);
         order.verify(keyMessageRepository).deleteAllByProposalId(7L); // 빠지면 메시지가 있는 제안은 FK에 걸려 못 지움
+        order.verify(scriptSlideRepository).deleteAllByProposalId(7L); // 스크립트도 같은 이유
         order.verify(proposalRepository).delete(proposal);
     }
 
