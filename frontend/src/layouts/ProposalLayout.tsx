@@ -6,6 +6,7 @@ import { isQaLocked } from '@/pages/Qa/qaLock';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { parseId } from '@/utils/params';
+import { ProposalCoach } from './CoachLauncher';
 import { HeaderProfile } from './HeaderProfile';
 
 const QA_LOCKED_HINT = '발표 리허설을 1번 끝내면 열려요';
@@ -55,7 +56,10 @@ export function ProposalLayout() {
       nav={<ProposalNav proposalId={proposalId} />}
       actions={<HeaderProfile />}
     >
-      <Outlet />
+      {/* 오른쪽 아래 AI 코치 — 화면을 옮겨도 같은 창 (리포트 화면은 보고 있는 회차를 알려 줌) */}
+      <ProposalCoach proposalId={proposalId}>
+        <Outlet />
+      </ProposalCoach>
     </Layout>
   );
 }

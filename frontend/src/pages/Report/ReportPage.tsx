@@ -7,8 +7,8 @@ import { Loading } from '@/components';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { isReportNotReady, useReportQuery } from '@/queries/report';
 import type { ReportView, VideoSource } from '@/types/api';
+import { useCoachTarget } from '@/layouts/coachTarget';
 import { parseId } from '@/utils/params';
-import { CoachChat } from './components/CoachChat';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { ReportLoading } from './components/ReportLoading';
@@ -59,6 +59,8 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
 
   const { header } = report;
   usePrintTitle(printTitle(header));
+  // 오른쪽 아래 AI 코치(헤더 틀이 띄움)의 근거를 이 회차로, 근거 인용을 누르면 이 영상이 그 시각부터 재생
+  useCoachTarget(header.attemptId, header.attemptNo, header.videoId !== null && !videoFailed, seek);
 
   return (
     <>
@@ -67,13 +69,6 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
         report={report}
         videoSource={videoSource}
         video={{ ref: videoRef, failed: videoFailed, onFailedChange: setVideoFailed, onSeek: seek }}
-      />
-      {/* 리포트 오른쪽 아래에 붙는 대화창. 회차가 바뀌면 Report가 새로 만들어져서 대화도 비워짐 (위 key) */}
-      <CoachChat
-        proposalId={proposalId}
-        attemptId={header.attemptId}
-        canSeek={header.videoId !== null && !videoFailed}
-        onSeek={seek}
       />
     </>
   );

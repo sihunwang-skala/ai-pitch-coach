@@ -1,20 +1,28 @@
-// pages/Report/components/CoachChat.tsx — AI 코치 대화창 (리포트 오른쪽 아래 버튼 → 창)
-// 이 회차 리포트를 근거로 질문 하나에 답 하나 (엔진 #125). 대화는 이 화면에서만 기억하고 서버에 저장하지 않음
-// 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트의 다른 "장면 보기"와 같은 onSeek)
-// 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach). 피그마는 모든 화면에 버튼이 있지만 답의 근거가 회차 리포트라 리포트에만 둠
+// components/CoachChat/CoachChat.tsx — AI 코치 대화창 (화면 오른쪽 아래 버튼 → 창)
+// 피그마는 거의 모든 화면 오른쪽 아래에 'AI 코치' 버튼이 있음 → 헤더 틀(layouts/CoachLauncher)이 한 번만 띄움
+// 답의 근거는 회차 리포트 (엔진 #125): 리포트 화면은 보고 있는 회차, 그 밖에서는 마지막으로 분석이 끝난 회차.
+// 근거로 삼을 회차가 없으면(리허설 전·제안 밖) 창은 열리지만 이유 한 줄과 함께 입력칸을 꺼 둠
+// 질문 하나에 답 하나. 대화는 이 탭에서만 기억하고 서버에 저장하지 않음
+// 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트 화면에서만, onSeek)
+// 버튼을 누르면 창이 버튼 자리(오른쪽 아래)에서 커지며 열리고 버튼은 사라짐. 닫으면 줄어들며 닫힌 뒤 버튼이 다시 나타남
+// 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach)
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MAX_COACH_QUESTION } from '@/api/coach';
+import { COACH_SUGGESTIONS } from '@/pages/Report/reportRules';
 import { useAskCoachMutation } from '@/queries/coach';
 import type { CoachAnswer, CoachRef } from '@/types/api';
 import { formatClock } from '@/utils/duration';
-import { COACH_SUGGESTIONS } from '../reportRules';
 import styles from './CoachChat.module.css';
 
+const CLOSE_FALLBACK_MS = 400; // 닫는 움직임이 끝났다는 신호(animationend)가 안 오면 이 시간 뒤에 닫음 (닫는 움직임보다 김)
+
 interface CoachChatProps {
-  proposalId: number;
-  attemptId: number;
-  canSeek: boolean; // 영상이 있고 보여 주는 중이면 true → 인용의 시각을 눌러 옮길 수 있음
-  onSeek: (sec: number) => void;
+  proposalId: number | null; // 제안 밖 화면(내 제안)이면 null
+  attemptId: number | null; // 답의 근거로 삼을 회차. 없으면 null → 잠김
+  intro: string; // 대화가 비었을 때 보여 줄 한 줄 (잠겼으면 잠긴 이유)
+  placeholder: string; // 입력칸 안내
+  canSeek?: boolean; // 영상이 있고 보여 주는 중이면 true → 인용의 시각을 눌러 옮길 수 있음 (리포트 화면)
+  onSeek?: (sec: number) => void;
 }
 
 // 주고받은 한 번: 질문 + (답 또는 실패 문구). 답을 기다리는 중이면 둘 다 null
@@ -25,27 +33,51 @@ interface Turn {
   error: string | null;
 }
 
-export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatProps) {
-  const [isOpen, setIsOpen] = useState(false);
+// closed: 버튼만 / open: 창 (여는 움직임) / closing: 창이 닫히는 움직임 중 (끝나면 closed → 버튼)
+type Phase = 'closed' | 'open' | 'closing';
+
+export function CoachChat({
+  proposalId,
+  attemptId,
+  intro,
+  placeholder,
+  canSeek = false,
+  onSeek = () => undefined,
+}: CoachChatProps) {
+  const [phase, setPhase] = useState<Phase>('closed');
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
-  const ask = useAskCoachMutation(proposalId, attemptId);
+  const isLocked = proposalId === null || attemptId === null;
+  const ask = useAskCoachMutation(proposalId ?? 0, attemptId ?? 0); // 잠겼으면 부르지 않음
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const nextIdRef = useRef(1);
-  const wasOpenedRef = useRef(false); // 한 번이라도 열었는지 (처음 화면을 열 때 버튼에 포커스를 주지 않게)
+  // 한 번이라도 열었는지 — 처음 화면을 열 때는 버튼에 포커스를 주지 않고, 버튼이 다시 나타나는 움직임도 열었다 닫은 뒤에만
+  const [hasOpened, setHasOpened] = useState(false);
+
+  const isOpen = phase !== 'closed';
+
+  function close() {
+    setPhase((current) => (current === 'open' ? 'closing' : current));
+  }
+
+  // 닫는 움직임이 끝나면 버튼으로. animationend가 안 오는 경우(움직임이 꺼진 환경 등)를 대비해 시간으로도 닫음
+  useEffect(() => {
+    if (phase !== 'closing') return;
+    const timer = setTimeout(() => setPhase('closed'), CLOSE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
 
   // 열면 바로 질문을 쓸 수 있게, 닫으면 포커스를 버튼으로 돌려줌 → 키보드로 다시 열기 쉽게 (#134 리뷰 4)
   useEffect(() => {
-    if (isOpen) {
-      wasOpenedRef.current = true;
+    if (phase === 'open') {
       inputRef.current?.focus();
-    } else if (wasOpenedRef.current) {
+    } else if (phase === 'closed' && hasOpened) {
       fabRef.current?.focus();
     }
-  }, [isOpen]);
+  }, [phase, hasOpened]);
 
   // 새 질문·답이 붙으면 맨 아래로
   useEffect(() => {
@@ -55,7 +87,7 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
 
   function send(text: string) {
     const question = text.trim();
-    if (question === '' || ask.isPending) return;
+    if (question === '' || ask.isPending || isLocked) return;
     const id = nextIdRef.current++;
     setTurns((prev) => [...prev, { id, question, answer: null, error: null }]);
     setDraft('');
@@ -85,11 +117,21 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
 
   // 예시 질문 칩: 비어 있을 때와 마지막 답 아래에 (피그마). 이미 물은 질문은 빼고, 답을 기다리는 동안은 숨김
   const asked = new Set(turns.map((turn) => turn.question));
-  const suggestions = ask.isPending ? [] : COACH_SUGGESTIONS.filter((q) => !asked.has(q));
+  const suggestions =
+    ask.isPending || isLocked ? [] : COACH_SUGGESTIONS.filter((q) => !asked.has(q));
 
+  // 창이 열려 있거나 닫히는 중이면 버튼은 없음 → 다 닫힌 뒤에 다시 나타남 (한 번 열었다 닫은 뒤에만 나타나는 움직임)
   if (!isOpen) {
     return (
-      <button type="button" ref={fabRef} className={styles.fab} onClick={() => setIsOpen(true)}>
+      <button
+        type="button"
+        ref={fabRef}
+        className={`${styles.fab} ${hasOpened ? styles.fabReturn : ''}`}
+        onClick={() => {
+          setHasOpened(true);
+          setPhase('open');
+        }}
+      >
         ✦ AI 코치
       </button>
     );
@@ -97,26 +139,28 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
 
   return (
     <section
-      className={styles.panel}
+      className={`${styles.panel} ${phase === 'closing' ? styles.closing : ''}`}
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') setIsOpen(false);
+        if (event.key === 'Escape') close();
+      }}
+      onAnimationEnd={(event) => {
+        // 창 자체의 닫는 움직임만 (안쪽 요소의 움직임 신호는 건너뜀)
+        if (event.target === event.currentTarget && phase === 'closing') setPhase('closed');
       }}
     >
       <header className={styles.head}>
         <h2 id={titleId} className={styles.title}>
           AI 코치
         </h2>
-        <button type="button" className={styles.close} onClick={() => setIsOpen(false)}>
+        <button type="button" className={styles.close} onClick={close}>
           닫기
         </button>
       </header>
 
       <div className={styles.log} ref={logRef} aria-live="polite">
-        {turns.length === 0 && (
-          <p className={styles.empty}>이 리포트를 근거로 답해요. 대화는 저장되지 않아요.</p>
-        )}
+        {turns.length === 0 && <p className={styles.empty}>{intro}</p>}
         {turns.map((turn) => (
           <div key={turn.id} className={styles.turn}>
             <p className={styles.question}>{turn.question}</p>
@@ -159,15 +203,16 @@ export function CoachChat({ proposalId, attemptId, canSeek, onSeek }: CoachChatP
             className={styles.input}
             value={draft}
             maxLength={MAX_COACH_QUESTION}
-            placeholder="이 리포트에 대해 물어보기"
+            placeholder={placeholder}
             aria-label="AI 코치에게 물을 질문"
+            disabled={isLocked}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
           />
           <button
             type="submit"
             className={styles.send}
-            disabled={ask.isPending || draft.trim() === ''}
+            disabled={isLocked || ask.isPending || draft.trim() === ''}
           >
             보내기
           </button>

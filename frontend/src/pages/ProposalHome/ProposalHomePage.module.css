@@ -421,25 +421,6 @@
   color: var(--color-primary);
 }
 
-/* 리허설 전 — 잠긴 AI 코치 버튼 (열리면 CoachChat이 같은 자리에 뜸) */
-.coachLocked {
-  position: fixed;
-  right: var(--space-6);
-  bottom: var(--space-6);
-  z-index: 15;
-  padding: var(--space-3-5) 22px;
-  border: none;
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  font: inherit;
-  font-size: var(--font-lead);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-on-primary);
-  box-shadow: 0 8px 24px var(--color-shadow);
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 /* 태블릿 이하 — 단계는 두 줄로, 안내·영상은 2개씩, 아래 카드는 한 줄에 하나 */
 @media (max-width: 1100px) {
   .stepper {
