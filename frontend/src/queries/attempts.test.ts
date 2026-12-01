@@ -1,0 +1,217 @@
+// src/queries/attempts.test.ts — 영상 올리기·분석 시작이 실패했을 때 회차를 남길지 지울지 (#139·#151 지원 님)
+// 서버 호출(api/attempts, api/videos)은 가짜로 바꾸고, 몇 번 불렸는지로 확인
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
+import { ApiError } from '@/api/client';
+import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
+import type { AttemptStatusResponse } from '@/types/api';
+import {
+  AnalysisStartError,
+  getAnalysisRestart,
+  restartAnalysis,
+  submitRehearsal,
+  type AnalysisRestart,
+} from './attempts';
+
+vi.mock('@/api/attempts', () => ({
+  cancelAttempt: vi.fn(),
+  createAttempt: vi.fn(),
+  getAttempts: vi.fn(),
+  getAttemptStatus: vi.fn(),
+  startAnalysis: vi.fn(),
+}));
+vi.mock('@/api/videos', () => ({
+  completeVideoUpload: vi.fn(),
+  putVideoToS3: vi.fn(),
+  requestVideoUpload: vi.fn(),
+}));
+
+const PROPOSAL_ID = 1;
+const ATTEMPT_ID = 5;
+const VIDEO_ID = 12;
+
+function attemptStatus(status: AttemptStatusResponse['status']): AttemptStatusResponse {
+  return { attemptId: ATTEMPT_ID, attemptNo: 3, status, failReason: null, stage: null };
+}
+
+const conflict = (code: string) => new ApiError(409, code, `${code} 문장`);
+const ATTEMPT_INVALID_STATUS = conflict('ATTEMPT_INVALID_STATUS');
+const VIDEO_NOT_UPLOADED = conflict('VIDEO_NOT_UPLOADED');
+const QUEUE_FULL = new ApiError(429, 'ANALYSIS_QUEUE_FULL', '분석이 밀려 있어요');
+const DAILY_LIMIT = new ApiError(429, 'ANALYSIS_DAILY_LIMIT', '오늘 한도를 다 썼어요');
+const UPLOAD_INCOMPLETE = new ApiError(
+  409,
+  'VIDEO_UPLOAD_INCOMPLETE',
+  '영상이 다 올라가지 않았어요',
+);
+
+const input = {
+  source: 'UPLOAD' as const,
+  video: new Blob(['video']),
+  fileName: 'a.mp4',
+  contentType: 'video/mp4',
+  timeline: new Blob(['{}']),
+};
+
+// 올리기가 끝난 뒤 분석 시작이 error로 실패한 상태를 만들고, 남은 다시 시작 정보를 꺼냄
+async function failStartWith(error: ApiError): Promise<AnalysisRestart> {
+  vi.mocked(startAnalysis).mockRejectedValueOnce(error);
+  const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+  const restart = getAnalysisRestart(failure);
+  if (restart === null) throw new Error('다시 시작 정보가 없음');
+  return restart;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(createAttempt).mockResolvedValue(attemptStatus('UPLOADING'));
+  vi.mocked(requestVideoUpload).mockResolvedValue({
+    videoId: VIDEO_ID,
+    uploadUrl: 'https://s3.example/put',
+    headers: {},
+    expiresAt: '2026-12-01T10:15:00',
+  });
+  vi.mocked(putVideoToS3).mockResolvedValue(undefined);
+  vi.mocked(completeVideoUpload).mockResolvedValue({
+    videoId: VIDEO_ID,
+    status: 'UPLOADED',
+    sizeBytes: 5,
+  });
+  vi.mocked(cancelAttempt).mockResolvedValue(undefined);
+  vi.mocked(getAttemptStatus).mockResolvedValue(attemptStatus('UPLOADING'));
+});
+
+describe('영상 올린 뒤 분석 시작이 실패했을 때', () => {
+  it('409 ATTEMPT_INVALID_STATUS면 회차를 남기고, 업로드 확인 없이 시작만 다시 할 정보를 줌', async () => {
+    const restart = await failStartWith(ATTEMPT_INVALID_STATUS);
+
+    expect(restart).toMatchObject({ attemptId: ATTEMPT_ID, videoId: VIDEO_ID, checkUpload: false });
+    expect(getAttemptStatus).toHaveBeenCalledTimes(1); // 다른 요청이 시작했는지 먼저 봄
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('409 ATTEMPT_INVALID_STATUS인데 다른 요청이 이미 시작했으면 그 상태를 그대로 씀', async () => {
+    vi.mocked(startAnalysis).mockRejectedValueOnce(ATTEMPT_INVALID_STATUS);
+    vi.mocked(getAttemptStatus).mockResolvedValueOnce(attemptStatus('ANALYZING'));
+
+    await expect(submitRehearsal(PROPOSAL_ID, input)).resolves.toMatchObject({
+      status: 'ANALYZING',
+    });
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('409 VIDEO_NOT_UPLOADED면 회차를 남기고, 다시 할 때 업로드 확인부터 하게 함', async () => {
+    const restart = await failStartWith(VIDEO_NOT_UPLOADED);
+
+    expect(restart.checkUpload).toBe(true);
+    expect(getAttemptStatus).not.toHaveBeenCalled(); // 상태 조회로 넘기지 않음
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('429 ANALYSIS_QUEUE_FULL이면 회차를 남김', async () => {
+    const restart = await failStartWith(QUEUE_FULL);
+
+    expect(restart.checkUpload).toBe(false);
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  });
+
+  it('429 ANALYSIS_DAILY_LIMIT이면 예전처럼 회차를 지움', async () => {
+    vi.mocked(startAnalysis).mockRejectedValueOnce(DAILY_LIMIT);
+
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(failure).toBe(DAILY_LIMIT);
+    expect(getAnalysisRestart(failure)).toBeNull();
+    expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
+  });
+
+  it('다른 코드의 409면 다시 시작하지 않고 회차를 지움', async () => {
+    const other = conflict('ATTEMPT_NOT_RETRYABLE');
+    vi.mocked(startAnalysis).mockRejectedValueOnce(other);
+
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(getAnalysisRestart(failure)).toBeNull();
+    expect(cancelAttempt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('분석 다시 시작', () => {
+  // 처음 올릴 때 쓴 호출 수를 지우고, 다시 시작에서 불린 것만 셈
+  async function restartAfter(error: ApiError) {
+    const restart = await failStartWith(error);
+    vi.mocked(createAttempt).mockClear();
+    vi.mocked(requestVideoUpload).mockClear();
+    vi.mocked(putVideoToS3).mockClear();
+    vi.mocked(completeVideoUpload).mockClear();
+    vi.mocked(startAnalysis).mockClear();
+    vi.mocked(getAttemptStatus).mockClear();
+    vi.mocked(startAnalysis).mockResolvedValueOnce(attemptStatus('ANALYZING'));
+    return restart;
+  }
+
+  function expectNoReupload() {
+    expect(createAttempt).not.toHaveBeenCalled();
+    expect(requestVideoUpload).not.toHaveBeenCalled();
+    expect(putVideoToS3).not.toHaveBeenCalled();
+    expect(cancelAttempt).not.toHaveBeenCalled();
+  }
+
+  it('ATTEMPT_INVALID_STATUS 뒤에는 업로드 확인 없이 같은 회차·영상으로 시작만 다시 부름', async () => {
+    const restart = await restartAfter(ATTEMPT_INVALID_STATUS);
+
+    await expect(restartAnalysis(PROPOSAL_ID, restart)).resolves.toMatchObject({
+      status: 'ANALYZING',
+    });
+    expect(completeVideoUpload).not.toHaveBeenCalled();
+    expect(startAnalysis).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID, VIDEO_ID, input.timeline);
+    expectNoReupload();
+  });
+
+  it('VIDEO_NOT_UPLOADED 뒤에는 업로드 완료를 다시 확인한 다음 시작함', async () => {
+    const restart = await restartAfter(VIDEO_NOT_UPLOADED);
+
+    await expect(restartAnalysis(PROPOSAL_ID, restart)).resolves.toMatchObject({
+      status: 'ANALYZING',
+    });
+    expect(completeVideoUpload).toHaveBeenCalledWith(VIDEO_ID);
+    expect(vi.mocked(completeVideoUpload).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(startAnalysis).mock.invocationCallOrder[0],
+    );
+    expectNoReupload();
+  });
+
+  it('VIDEO_NOT_UPLOADED 뒤 업로드 확인에서 영상이 저장소에 없으면 회차를 지우고 그 문장을 보여 줌', async () => {
+    const restart = await restartAfter(VIDEO_NOT_UPLOADED);
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(UPLOAD_INCOMPLETE);
+
+    const failure = await restartAnalysis(PROPOSAL_ID, restart).catch((caught: unknown) => caught);
+
+    expect(failure).toBe(UPLOAD_INCOMPLETE);
+    expect(startAnalysis).not.toHaveBeenCalled();
+    expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
+  });
+
+  it('다시 시작도 대기열 초과면 회차를 그대로 두고 다시 시작 정보를 다시 줌', async () => {
+    const restart = await restartAfter(QUEUE_FULL);
+    vi.mocked(startAnalysis).mockReset();
+    vi.mocked(startAnalysis).mockRejectedValueOnce(QUEUE_FULL);
+
+    const failure = await restartAnalysis(PROPOSAL_ID, restart).catch((caught: unknown) => caught);
+
+    expect(failure).toBeInstanceOf(AnalysisStartError);
+    expect(getAnalysisRestart(failure)).toMatchObject({ attemptId: ATTEMPT_ID, videoId: VIDEO_ID });
+    expectNoReupload();
+  });
+
+  it('다시 시작이 하루 한도면 그때 회차를 지움', async () => {
+    const restart = await restartAfter(QUEUE_FULL);
+    vi.mocked(startAnalysis).mockReset();
+    vi.mocked(startAnalysis).mockRejectedValueOnce(DAILY_LIMIT);
+
+    const failure = await restartAnalysis(PROPOSAL_ID, restart).catch((caught: unknown) => caught);
+
+    expect(failure).toBe(DAILY_LIMIT);
+    expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
+  });
+});
