@@ -113,6 +113,14 @@ class Report(Open):
     message_quality: Optional[dict[str, Any]] = Field(None, description="메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)")
 
 
+class DocQaMaterials(Open):
+    """GET /api/projects/{pid}/qa_materials — 발표 전 문서끼리 질문 재료 (구현기록 184)."""
+    stage: str = Field("documents", description="항상 documents(발표 전). 리포트의 qa_materials와 구분하려고")
+    qa_materials: list[dict[str, Any]] = Field(default=[], description="리포트 qa_materials와 같은 행 모양. type은 요건 경계·RFP와 다른 제안·산술·위험한 곳만, "
+                                              "speech_ref·said_at은 null. key가 리포트와 같은 규칙이라 리포트가 오면 key로 합침")
+    qa_materials_info: Optional[dict[str, Any]] = Field(None, description="리포트와 같은 모양 + stage. 재료가 없으면 null")
+    qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건 30초 카드(리포트와 같음), speech는 null")
+
 class FailedReport(BaseModel):
     schemaVersion: str = "1.1"
     status: Literal["FAILED"] = "FAILED"

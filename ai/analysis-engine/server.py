@@ -31,6 +31,7 @@ from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
+from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -1105,6 +1106,21 @@ def get_project(pid: str):
     if not pr:
         raise HTTPException(404)
     return pr
+
+
+@app.get("/api/projects/{pid}/qa_materials", tags=["발표 건"], summary="발표 전 문서끼리 질문 재료(꼬리 질문 먼저 시작용)",
+         responses={200: {"model": D.DocQaMaterials}, 404: {"description": "발표 건 없음"}})
+def project_qa_materials(pid: str):
+    """RFP·제안서·슬라이드만으로 만든 질문 재료를 바로 돌려준다 (구현기록 184, 꼬리 질문 담당 요청 12/1).
+
+    왜: 리포트의 qa_materials는 영상 받아 적기가 끝나야(4~5분 영상에 약 100초) 나온다. 사용자가 리포트를 안 보고 바로 꼬리 질문으로
+        가면 그때까지 재료가 없다. 요건 경계·RFP와 다른 제안·산술·위험한 곳은 발표 말이 필요 없어 자료를 올린 직후 만들 수 있다.
+    매번 계산한다(저장 안 함, LLM 없음, 1초 이내 — 디새 RFP 6만 자 0.3초) → 자료를 고치면 다음 호출에 바로 반영.
+    speech_ref·said_at·qa_cards[].speech는 null(아직 발표 전). 발화 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트에만 있다.
+    리포트가 오면 같은 key의 행이 리포트에도 있으므로 key로 합치면 된다(id·rank는 리포트에서 다시 매겨짐).
+    """
+    pr = get_project(pid)
+    return QM.build_documents(pr)
 
 
 @app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
