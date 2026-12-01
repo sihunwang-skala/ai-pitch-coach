@@ -1,5 +1,6 @@
 """A word that only sounds different is the transcription's mistake: not asked about. Figures and real differences still are. Made-up names."""
-from qa_lab.core.live_questions import Pool
+import asyncio
+from qa_lab.core.live_questions import Pool, LiveQuestions
 from qa_lab.core.misheard import Vocabulary, sounds_like
 
 DOCS = "달빛시 민원 창구를 운영합니다. 달빛시 전산실 내부 서버에서 처리합니다. 상담사 두 명이 검토합니다. 상담사 교육을 진행합니다. 주강사와 보조강사를 둡니다. 보조강사 교육을 합니다."
@@ -32,3 +33,27 @@ def test_the_pool_keeps_real_differences_and_drops_the_spelling_one():
     def add(question, kind="불일치"): return pool.add({"questions": [{"kind": kind, "talk_quote": talk.split(". ")[0], "proposal_quote": "달빛시 민원 창구를 운영합니다.", "question": question}]}, 0.0, "검수")
     assert add("발표의 달비치와 제안서의 달빛시 가운데 어느 이름이 맞습니까?") == 0 and "받아쓰기" in pool.rejected[-1]["why"]
     assert add("발표에서는 상담사 6명, 제안서에서는 2명인데 어느 쪽이 맞습니까?") == 1
+
+def test_the_three_ways_a_mishearing_slipped_through_are_closed():
+    heard = "달비치 민원 창구를 운영합니다."
+    pool = Pool([], "", DOCS, heard)
+    asks = ["제안서와 발표에서 달비치라고 하셨는데 달빛이는 무엇인가요?",                  # the name in another form
+            "발표에서 말씀하신 달비치는 무엇인가요?",                                     # asking what the misheard word is
+            "달비치와 달빛시는 같은 곳을 뜻하시는 건가요?"]
+    for text in asks:                                                                # no talk quote at all, as with many analysis-engine rows
+        assert pool.add({"questions": [{"kind": "남은영역", "proposal_quote": "달빛시 민원 창구를 운영합니다.", "question": text}]}, 0.0, "분석 엔진 재료") == 0, text
+        assert "받아쓰기" in pool.rejected[-1]["why"]
+    assert pool.add({"questions": [{"kind": "핵심주장", "proposal_quote": "상담사 두 명이 검토합니다.", "question": "달비치 상담사 검토는 답변 오류를 어떻게 줄입니까?"}]}, 0.0, "발표 전") == 1
+    assert pool.q[max(pool.q)]["question"] == "달빛시 상담사 검토는 답변 오류를 어떻게 줄입니까?"
+
+def test_a_wrong_point_the_second_look_rejects_is_not_asked_in_any_form():
+    async def none(s, u): return {}
+    lq = LiveQuestions("", DOCS, none, none)
+    said = "상담사 두 명이 검토합니다"; lq._hear(said + ".")
+    assert lq.pool.add({"questions": [{"kind": "불일치", "talk_quote": said, "proposal_quote": "상담사 두 명이 검토합니다.", "question": "검토하는 사람의 호칭이 자료와 다른데 어느 쪽입니까?"}]}, 0.0, "검수") <= 1
+    async def silent(s, u): return {}                                  # the check fails: neither asked nor thrown away
+    lq.check = silent; asyncio.run(lq._confirm("재확인"))
+    assert lq.askable() == [] and len(lq.pool.live()) == 1
+    async def check(s, u): return {"verdicts": [{"n": 1, "confirmed": False, "why": "차이 없음", "soft_question": "검토 담당을 한 번 더 확인해 주시겠습니까?"}]}
+    lq.check = check; asyncio.run(lq._confirm("재확인"))
+    assert lq.askable() == [] and not any("한 번 더 확인" in q["question"] for q in lq.pool.live())

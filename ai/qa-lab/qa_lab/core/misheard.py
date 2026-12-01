@@ -6,6 +6,8 @@ import re
 
 JOSA = re.compile(r"(으로부터|에서는|으로는|에게서|이라는|이라고|에서|으로|에게|까지|부터|보다|처럼|에는|라는|라고|은|는|이|가|을|를|와|과|로|에|의|도|만)$")
 WORD = re.compile(r"[가-힣]{3,}")
+ANY_WORD = re.compile(r"[가-힣]{2,}")
+ASKS_THE_NAME = re.compile(r"무엇인가요|무엇입니까|무슨 ?(뜻|말|의미)|뭔가요|뭡니까|명칭|이름|지명|표기|철자|부르|어느 ?(것|쪽)[이을]? ?맞|같은 ?(곳|것|뜻|대상|의미)")
 
 def jamo(word: str) -> list[tuple]:
     out = []
@@ -63,7 +65,11 @@ class Vocabulary:
         wrong = self.misheard(spoken)
         hits = {h: t for h, t in wrong.items() if h in question}
         if not hits: return question
-        against = any(t in question.replace(h, "") for h, t in hits.items())
-        if against and len(set(re.findall(r"\d+(?:\.\d+)?", question.replace(",", "")))) < 2: return ""
+        figures = len(set(re.findall(r"\d+(?:\.\d+)?", question.replace(",", ""))))
+        if figures < 2:                                                   # no figure at stake: a question about the word itself goes
+            for h, t in hits.items():
+                others = [w for w in ANY_WORD.findall(question.replace(h, " "))]
+                twin = any(w.startswith(t[:2]) or sounds_like(h, stem(w)) or stem(w) in wrong for w in others)          # set against the name, in any form ("...빛이")
+                if twin or ASKS_THE_NAME.search(question): return ""
         for h, t in hits.items(): question = question.replace(h, t)
         return question
