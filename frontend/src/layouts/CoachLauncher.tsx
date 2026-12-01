@@ -17,9 +17,11 @@ export function ProposalCoach({
 }) {
   const [target, setTarget] = useState<CoachTarget | null>(null);
   const { pathname } = useLocation();
-  const { data: attempts } = useAttemptsQuery(proposalId);
+  const { data: attempts, isPending } = useAttemptsQuery(proposalId);
   // 발표 스크립트 화면은 피그마에 버튼이 없음 (오른쪽 칸과 겹침)
-  const isHidden = pathname.endsWith('/script');
+  // 회차 목록을 받기 전에도 그리지 않음 — 그 사이에 열면 목록이 온 뒤 근거 회차(key)가 바뀌어 창이 닫힘 (#182 승민 님 2)
+  // 목록을 못 받으면(isPending false) 잠긴 채로 그림
+  const isHidden = pathname.endsWith('/script') || (isPending && target === null);
 
   const latestDone = (attempts ?? [])
     .filter((attempt) => attempt.status === 'DONE')
