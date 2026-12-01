@@ -11,8 +11,10 @@ import com.captainq.coach.keymessage.KeyMessageService;
 import com.captainq.coach.keymessage.KeyMessageSource;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.ScriptService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,8 +40,9 @@ class EngineProjectLinkerTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     private final DocumentService documentService = mock(DocumentService.class); // 기본: 발표 자료 없음(빈 Optional)
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class); // 기본: 메시지 없음(빈 목록)
-    private final EngineProjectLinker linker =
-            new EngineProjectLinker(proposalRepository, attemptService, engineClient, documentService, keyMessageService);
+    private final ScriptService scriptService = mock(ScriptService.class); // 기본: 보낼 스크립트 없음(빈 Optional)
+    private final EngineProjectLinker linker = new EngineProjectLinker(
+            proposalRepository, attemptService, engineClient, documentService, keyMessageService, scriptService);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -339,6 +343,45 @@ class EngineProjectLinkerTest {
                 .when(engineClient).updateProjectMessages(anyString(), any());
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
+    }
+
+    // ── 스크립트 화면에서 고친 스크립트 ──
+
+    @Test
+    void 고친_스크립트가_있으면_발표_자료를_보낸_다음에_엔진에_보냄() { // 자료를 올리면 엔진이 노트로 스크립트를 덮어서 순서가 중요
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+        when(scriptService.findForEngine(7L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하십니까."));
+
+        linker.ensureProject(7L);
+
+        InOrder order = inOrder(engineClient);
+        order.verify(engineClient).uploadSlides("p1", slidesV2);
+        order.verify(engineClient).updateProjectScript("p1", "[슬라이드 1]\n안녕하십니까.");
+    }
+
+    @Test
+    void 보낼_스크립트가_없으면_엔진_스크립트를_그대로_둠() { // 화면을 안 열었거나 옛 자료의 스크립트 → 엔진의 노트 스크립트 유지
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+
+        linker.ensureProject(7L);
+
+        verify(engineClient, never()).updateProjectScript(anyString(), anyString());
+    }
+
+    @Test
+    void 스크립트를_못_보내도_분석은_계속함() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(scriptService.findForEngine(7L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하십니까."));
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
+                .when(engineClient).updateProjectScript(anyString(), anyString());
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
+        verify(engineClient).updateProjectMessages("p1", List.of()); // 뒤의 메시지 보내기도 그대로
     }
 
     // ── 지운 문서 (자료 올리기 ✕): 엔진에 남은 예전 자료로 분석하지 않게 ──

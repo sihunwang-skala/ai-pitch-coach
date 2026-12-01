@@ -9,6 +9,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageService;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.ScriptService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,7 @@ public class EngineProjectLinker {
     private final EngineClient engineClient;
     private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
     private final KeyMessageService keyMessageService; // 꼭 전달할 메시지
+    private final ScriptService scriptService; // 스크립트 화면에서 고친 스크립트
 
     // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌
     public String ensureProject(Long proposalId) {
@@ -47,6 +49,7 @@ public class EngineProjectLinker {
 
         // 자료를 최신으로 맞춤. 이미 보낸 버전 = 그대로 쓰는 발표 건이면 기록된 버전, 새로 만든 발표 건이면 아무것도 안 보낸 상태(null)
         syncSlides(proposalId, projectId, reused ? proposal.getEngineSlidesVersion() : null);
+        syncScript(proposalId, projectId); // 발표 자료 다음에: 자료를 올리면 엔진이 노트로 스크립트를 덮어서
         syncText(proposalId, projectId, DocumentType.RFP, reused ? proposal.getEngineRfpVersion() : null);
         syncText(proposalId, projectId, DocumentType.PROPOSAL_DOC, reused ? proposal.getEngineProposalDocVersion() : null);
         syncMessages(proposalId, projectId);
@@ -65,6 +68,26 @@ public class EngineProjectLinker {
             engineClient.updateProjectMessages(engineProjectId, keyMessageService.findForEngine(proposalId));
         } catch (BusinessException e) {
             log.warn("메시지를 엔진에 보내지 못해 이번 분석은 엔진에 있던 메시지로 진행: proposalId={} reason={}",
+                    proposalId, e.getErrorCode());
+        }
+    }
+
+    /**
+     * 스크립트 화면에서 고친 스크립트를 엔진 발표 건에 보냄. 엔진은 이걸로 장 넘김 시각·스크립트 대조·메시지 추천을 함.
+     * 이게 없으면 엔진은 pptx 노트(발표 자료를 올릴 때 넣은 것)만 알아서, 화면에서 고친 내용이 분석·코치에 안 쓰임.
+     * 메시지처럼 버전 기록 없이 매번 보냄: 장마다 글을 고칠 때마다 버전을 올리기 번거롭고, 글이라 가벼움.
+     * 보낼 스크립트가 없으면(ScriptService.findForEngine 참고) 엔진 것을 그대로 둠.
+     * 보내기가 실패해도 분석은 계속 (syncMessages와 같음). 이번 분석은 엔진에 있던 스크립트로 진행될 수 있음
+     */
+    private void syncScript(Long proposalId, String engineProjectId) {
+        Optional<String> script = scriptService.findForEngine(proposalId);
+        if (script.isEmpty()) {
+            return;
+        }
+        try {
+            engineClient.updateProjectScript(engineProjectId, script.get());
+        } catch (BusinessException e) {
+            log.warn("스크립트를 엔진에 보내지 못해 이번 분석은 엔진에 있던 스크립트로 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
         }
     }

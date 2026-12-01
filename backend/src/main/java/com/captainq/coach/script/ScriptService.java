@@ -2,6 +2,7 @@ package com.captainq.coach.script;
 
 import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.exception.BusinessException;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 // 발표 스크립트의 DB 일 (GET·PUT /api/proposals/{proposalId}/script). 발표 자료 파일을 읽는 일은 ScriptLoader가 트랜잭션 밖에서 함
 @Service
@@ -57,6 +60,31 @@ public class ScriptService {
         } catch (BusinessException e) {
             return null;
         }
+    }
+
+    /**
+     * 엔진 발표 건에 넣을 스크립트 글 (EngineProjectLinker가 분석 시작·AI 추천·실시간 질의응답 직전에 보냄).
+     * 모양은 엔진이 pptx 노트로 만드는 것과 같음: "[슬라이드 N]\n대사"를 빈 줄로 이음 (엔진 messages.notes_script).
+     * 보내지 않는 경우(빈 Optional) — 엔진에는 발표 자료를 올릴 때 넣은 노트 스크립트가 그대로 남음:
+     * - 발표 자료가 없음 (자료를 지우면 엔진 쪽 스크립트도 같이 비움)
+     * - 스크립트 줄이 없음 (스크립트 화면을 한 번도 안 열었음)
+     * - 줄이 지금 올려 둔 자료로 만든 것이 아님 (자료를 바꾼 뒤 화면을 아직 안 열어 옛 자료의 장 번호라 어긋남)
+     * - 모든 장이 빈 글 (노트로 채운 스크립트를 빈 글로 덮지 않게)
+     */
+    public Optional<String> findForEngine(Long proposalId) {
+        Optional<DocumentRef> source = documentService.findLatestRef(proposalId, DocumentType.SLIDES);
+        if (source.isEmpty()) {
+            return Optional.empty();
+        }
+        List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
+        boolean fromLatest = !slides.isEmpty() && slides.stream().allMatch(slide -> slide.isFrom(source.get()));
+        boolean written = slides.stream().anyMatch(slide -> !slide.getText().isBlank());
+        if (!fromLatest || !written) {
+            return Optional.empty();
+        }
+        return Optional.of(slides.stream()
+                .map(slide -> "[슬라이드 " + slide.getSlideNo() + "]\n" + slide.getText().strip())
+                .collect(Collectors.joining("\n\n")));
     }
 
     /**

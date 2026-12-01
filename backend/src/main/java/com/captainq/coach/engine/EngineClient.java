@@ -293,6 +293,27 @@ public class EngineClient {
     }
 
     /**
+     * 발표 건의 스크립트(script_text)를 스크립트 화면의 글로 바꿈 (PUT /api/projects/{id}, 이 칸만).
+     * 발표 자료를 올리면 엔진이 pptx 노트로 이 칸을 채우는데, 사용자가 스크립트 화면에서 고친 글은 여기로만 넘어감.
+     * 엔진은 이 글로 장 넘김 시각을 추정하고, 스크립트대로 말했는지 보고, 메시지를 추천함
+     * 스크립트 글은 로그에 찍지 않음 (사용자가 적은 제안 내용) — 길이만
+     */
+    public void updateProjectScript(String engineProjectId, String scriptText) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("script_text", scriptText))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 스크립트를 넣지 못함: engineProjectId={} length={}",
+                    engineProjectId, scriptText.length(), e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
      * 발표 건의 꼭 전달할 메시지를 우리 목록으로 바꿈 (PUT /api/projects/{id}, messages 칸만).
      * 엔진은 보낸 순서대로 M1, M2 …로 번호를 매기고, 분석 때 이 메시지를 말했는지 판정함. 빈 목록이면 엔진 메시지도 비움
      * 메시지 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
