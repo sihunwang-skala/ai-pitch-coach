@@ -1066,6 +1066,36 @@ def ask_coach_project(pid: str, body: dict = Body(..., examples=[{"question": "3
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
 
+@app.get("/api/projects/{pid}/coach_opener", tags=["발표 건"], summary="AI 코치 첫 말(창을 열 때, LLM 없음 — 코치 한도 안 씀)",
+         responses={404: {"description": "없는 발표 건, 또는 sid가 이 발표 건의 회차가 아님"}})
+def coach_opener(pid: str, sid: str | None = None):
+    """창을 열 때 코치가 먼저 거는 한 줄(coach_chat.opener, 인서 12/1). 같은 발표 건 회차들의 메시지 연속 빠짐으로 코드가 만든다.
+
+    sid가 있으면(리포트 화면에서 열 때) 그 회차까지만 센다. 없으면 모든 회차.
+    응답: {"text": "2회차까지 '…' 메시지를 한 번도 말하지 않았어요", "message_id", "message_text", "missed_in_a_row", "judged"}
+          또는 null(리허설 전이거나 빠진 메시지가 없음 → 화면 기본 인사)
+    LLM을 부르지 않아 ENGINE_TOKEN 꺼짐(403) 규칙은 두지 않는다(다른 발표 건 GET과 같음, 엔진 토큰 확인은 미들웨어가 함)"""
+    project = load_project(pid)
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    until = None
+    if sid is not None:
+        # 회차 id 모양만(점 없음 — ".."로 data 밖 파일을 읽지 않게)
+        p = DATA / sid / "report.json" if re.fullmatch(r"[\w-]+", sid) else None
+        try:
+            report = json.loads(p.read_text()) if p and p.exists() else None
+        except (ValueError, OSError):  # 깨진 리포트 → 첫 말 없이(화면 기본 인사). 첫 말은 없어도 되는 기능이라 오류로 안 막음
+            return None
+        if not isinstance(report, dict) or report.get("project_id") != pid:
+            raise HTTPException(404)
+        until = report.get("created")
+    try:
+        history = _project_reports(pid, until=until, sid=sid)
+    except (TypeError, ValueError, OverflowError):  # 회차 시각을 못 읽으면 첫 말 없이(화면 기본 인사)
+        return None
+    return coach_chat.opener(coach_chat.message_streaks(history, project.get("messages") or []))
+
+
 @app.get("/api/reports/{sid}/srt")
 def report_srt(sid: str):
     r = _report(sid)

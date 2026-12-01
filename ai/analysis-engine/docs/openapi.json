@@ -622,6 +622,66 @@
     }
    }
   },
+  "/api/projects/{pid}/coach_opener": {
+   "get": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "AI 코치 첫 말(창을 열 때, LLM 없음 — 코치 한도 안 씀)",
+    "description": "창을 열 때 코치가 먼저 거는 한 줄(coach_chat.opener, 인서 12/1). 같은 발표 건 회차들의 메시지 연속 빠짐으로 코드가 만든다.\n\nsid가 있으면(리포트 화면에서 열 때) 그 회차까지만 센다. 없으면 모든 회차.\n응답: {\"text\": \"2회차까지 '…' 메시지를 한 번도 말하지 않았어요\", \"message_id\", \"message_text\", \"missed_in_a_row\", \"judged\"}\n      또는 null(리허설 전이거나 빠진 메시지가 없음 → 화면 기본 인사)\nLLM을 부르지 않아 ENGINE_TOKEN 꺼짐(403) 규칙은 두지 않는다(다른 발표 건 GET과 같음, 엔진 토큰 확인은 미들웨어가 함)",
+    "operationId": "coach_opener_api_projects__pid__coach_opener_get",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     },
+     {
+      "name": "sid",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "404": {
+      "description": "없는 발표 건, 또는 sid가 이 발표 건의 회차가 아님"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/reports/{sid}/srt": {
    "get": {
     "summary": "Report Srt",

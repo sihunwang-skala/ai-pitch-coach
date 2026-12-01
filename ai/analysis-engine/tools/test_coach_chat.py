@@ -233,6 +233,16 @@ check("M1 판정 1회차", (st["M1"]["missed_in_a_row"], st["M1"]["judged"]), (0
 check("요약 줄은 2회차 이상 판정된 것만", coach_chat._history_lines(list(st.values())),
       ["같은 발표 건 회차별 메시지 전달:", "- M2 \"정답률 90% 못 미치면 확대 안 함\": 최근 2회차 연속 빠짐 (판정된 3회차 중 1번 전달)"])
 
+check("첫 말: 빠진 것 없으면 None", coach_chat.opener([{"id": "M1", "text": "x", "missed_in_a_row": 0, "passed": 2, "judged": 2}]), None)
+check("첫 말: 한 번도 말 안 함", coach_chat.opener([{"id": "M3", "text": "ISMS-P 인증 보유", "missed_in_a_row": 2, "passed": 0, "judged": 2}])["text"],
+      "2회차까지 'ISMS-P 인증 보유' 메시지를 한 번도 말하지 않았어요")
+check("첫 말: 지난 회차만", coach_chat.opener([{"id": "M1", "text": "가", "missed_in_a_row": 1, "passed": 1, "judged": 2}])["text"],
+      "지난 회차에 '가' 메시지를 빠뜨렸어요")
+check("첫 말: 같은 길이면 앞 메시지", coach_chat.opener([{"id": "M1", "text": "가", "missed_in_a_row": 2, "passed": 1, "judged": 3},
+                                                  {"id": "M2", "text": "나", "missed_in_a_row": 2, "passed": 1, "judged": 3}])["message_id"], "M1")
+check("첫 말: 긴 메시지는 자름", coach_chat.opener([{"id": "M1", "text": "가" * 60, "missed_in_a_row": 1, "passed": 0, "judged": 1}])["text"],
+      "지난 회차에 '" + "가" * 40 + "…' 메시지를 빠뜨렸어요")
+
 llm.call_llm = lambda s_, u, *a, **k: seen.update(system=s_, user=u) or {
     "answerable": True, "answer": "5장에 정답률 조건을 넣으세요.", "refs": [],
     "suggestion": {"slide": 5, "sentence": "정답률이 90%에 못 미치면 확대하지 않겠습니다.", "after": "하루 상담이 370통 줄어듭니다"}}
@@ -254,8 +264,21 @@ try:
                                     "refs": [{"quote": "[5장] 상담사는 어려운 민원에 집중합니다."}, {"quote": "지어낸 자료 문장입니다"}],
                                     "suggestion": {"slide": 0, "sentence": "", "after": ""}}
     out = coach_chat.ask_project(PROJECT, "인용?")
-    check("리허설 전 인용: 자료에 있는 것만, 출처·장은 코드가", [(r["quote"], r["source"], r["slide"], r["t"]) for r in out["refs"]],
-          [("상담사는 어려운 민원에 집중합니다.", "script", 5, None)])
+    check("리허설 전 인용: 자료에 있는 것만, 출처·장은 코드가", [(r["quote"], r["source"], r["page"], r["slide"], r["t"]) for r in out["refs"]],
+          [("상담사는 어려운 민원에 집중합니다.", "SCRIPT", 5, 5, None)])
+    # 리포트 질문: 전사문 인용은 TRANSCRIPT(page = 그때 장), 전사문에 없고 자료에 있으면 자료 출처(인서 12/1)
+    llm.call_llm = lambda *a, **k: {"answerable": True, "answer": "답", "suggestion": {"slide": 0, "sentence": "", "after": ""},
+                                    "refs": [{"quote": "하루 전화 상담이 삼백 통 감소합니다."}, {"quote": "제안사는 정답률 목표를 제시하여야 한다."},
+                                             {"quote": "어디에도 없는 문장입니다"}]}
+    out = coach_chat.ask(REPORT, "정답률 목표?", project=PROJECT)
+    check("리포트 질문 refs: 전사문·자료 모양 같음", [(r["source"], r["page"], r["t"], r["slide"]) for r in out["refs"]],
+          [("TRANSCRIPT", 1, 12.0, 1), ("RFP", None, None, None)])
+    check("리포트 질문 refs 칸", sorted(out["refs"][1]), ["page", "quote", "slide", "slide_in_answer", "source", "t"])
+    check("리포트 질문: 어디에도 없는 인용 버림", out["dropped_refs"], 1)
+    # RFP 쪽: 원문에 쪽 나눔(\f)이 있으면 page
+    paged = {**PROJECT, "rfp_text": "표지\f제안사는 정답률 목표를 제시하여야 한다."}
+    out = coach_chat.ask(REPORT, "정답률 목표?", project=paged)
+    check("RFP 쪽 번호(쪽 나눔 있을 때)", [(r["source"], r["page"]) for r in out["refs"] if r["source"] == "RFP"], [("RFP", 2)])
     check("리허설 전 지어낸 인용 버림", out["dropped_refs"], 1)
     check("리허설 전 추천 없음 → None", out["suggestion"], None)
 
@@ -280,6 +303,18 @@ try:
         r = c.post("/api/projects/abcd1234/ask", headers=H, json={"question": "3장에서 뭘 말할까요?"})
         check("리허설 전 질문 200", r.status_code, 200)
         check("리허설 전: 모든 회차(z 포함)", {x["id"]: x["judged"] for x in r.json()["message_streaks"]}["M2"], 4)
+        # 첫 말(LLM 없음): 회차 c까지 M2 2회차 연속, 모든 회차면 z까지 3회차 연속
+        r = c.get("/api/projects/abcd1234/coach_opener", headers=H, params={"sid": "c"})
+        check("첫 말(sid=c)", r.json(), {"text": "최근 2회차 연속 '정답률 90% 못 미치면 확대 안 함' 메시지를 빠뜨렸어요", "message_id": "M2",
+                                           "message_text": "정답률 90% 못 미치면 확대 안 함", "missed_in_a_row": 2, "judged": 3})
+        r = c.get("/api/projects/abcd1234/coach_opener", headers=H)
+        check("첫 말(모든 회차)", r.json()["missed_in_a_row"], 3)
+        check("첫 말: 다른 발표 건 회차면 404", c.get("/api/projects/abcd1234/coach_opener", headers=H, params={"sid": "none"}).status_code, 404)
+        check("첫 말: 점 들어간 sid 404", c.get("/api/projects/abcd1234/coach_opener", headers=H, params={"sid": ".."}).status_code, 404)
+        check("첫 말: 없는 발표 건 404", c.get("/api/projects/ffffffff/coach_opener", headers=H).status_code, 404)
+        (server.DATA / "w").mkdir()
+        (server.DATA / "w" / "report.json").write_text("{깨짐")
+        check("첫 말: 깨진 리포트면 null(500 아님)", c.get("/api/projects/abcd1234/coach_opener", headers=H, params={"sid": "w"}).json(), None)
         # 질문에 "[발표 자료]"가 있어도 자료는 자료 칸에(#리뷰 3)
         llm.call_llm = lambda s_, u, *a, **k: seen.update(user=u) or {"answerable": True, "answer": "답", "refs": [],
                                                                       "suggestion": {"slide": 0, "sentence": "", "after": ""}}
