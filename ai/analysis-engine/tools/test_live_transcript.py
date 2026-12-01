@@ -3,7 +3,7 @@
 왜: 꼬리 질문(qa-lab)이 녹화 중 확정된 글(/api/talk/chunk)과 녹화 끝 최종 전사(/api/talk/end)를 받으려면
     GET /api/live/sessions/{id}/transcript가 ① 겹친 2.5초 안·마지막 문장은 아직 안 내고 ② since로 이어 받으면 새 문장만 주고
     ③ final이면 남은 문장을 다 주고 ④ 받지 못한 구간(missing)과 단어 없는 긴 구간(quiet)을 알려 주고 ⑤ 분석 접수 뒤에도 남아 있어야 한다.
-판정: 받아 적기(A.transcribe)를 가짜로 바꿔 조각 3개(0~30, 27.5~57.5, 62~80초 — 57.5~62초 누락)를 보내고 위 다섯 가지를 확인.
+판정: 받아 적기(A.transcribe)를 가짜로 바꿔 조각 3개(0~30, 27.5~57.5, 62~80초 — 57.5~62초 누락)를 보내고 위 다섯 가지와 ⑥ 0.01초 경계 이어 받기를 확인.
       데이터·모델 없이 돈다(CI).
 """
 import sys
@@ -76,5 +76,19 @@ check("final + since 0이면 전체 10문장", len(full["sentences"]) == 10, len
 src = Path(server.__file__).read_text()
 check("⑤ 분석 접수 뒤에도 세션 남김(pop 안 함)", "live_sessions.pop(str((timeline" not in src)
 check("없는 세션 404", c.get("/api/live/sessions/nope/transcript").status_code == 404)
+
+# ⑥ 문장 끝이 0.01초 사이에 걸려도 since 이어 받기에서 다음 문장이 안 빠짐 (구현기록 187)
+# 앞 문장 끝 5.006초 = 다음 문장 시작. next_since를 올림(5.01)하면 '둘째 문장'이 since 앞이 되어 영영 안 나갔다
+EDGE = [(1.0, 2.0, "첫"), (2.0, 5.006, "문장입니다."), (5.006, 6.0, "둘째"), (6.0, 7.0, "문장입니다."),
+        (8.0, 9.0, "셋째"), (9.0, 10.0, "문장입니다."), (12.0, 13.0, "넷째입니다.")]
+A.transcribe = lambda audio, model, offset: [{"start": a, "end": b, "word": w, "prob": 0.9} for a, b, w in EDGE
+                                             if a >= offset and b <= offset + len(audio) / A.SR]
+lid = c.post("/api/live/sessions").json()["live_id"]
+send(0.0, 8.6)  # 확정 경계 6.1초 → 첫 문장만
+e1 = c.get(f"/api/live/sessions/{lid}/transcript").json()
+send(6.1, 20.0)
+e2 = c.get(f"/api/live/sessions/{lid}/transcript?since={e1['next_since']}").json()
+got = [x["text"] for x in e1["sentences"] + e2["sentences"]]
+check("⑥ 0.01초 경계에서도 문장 안 빠짐", got == ["첫 문장입니다.", "둘째 문장입니다.", "셋째 문장입니다."], (e1["next_since"], got))
 print("실패:", bad or "없음")
 sys.exit(1 if bad else 0)

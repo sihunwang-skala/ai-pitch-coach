@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -904,7 +905,8 @@ def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
 
     since: 이 초 이후에 시작한 문장만(앞 응답의 next_since). final: 녹화가 끝나 마지막 조각까지 받았으면 true → 남은 문장 모두.
     응답: {live_id, final, text(새 문장들을 이은 글), sentences[{start, end, text}], next_since, received_until(받은 음성의 끝 초),
-           confirmed_until(확정 경계 초), chunks(받은 조각 수), missing[[시작, 끝]](받지 못한 구간 — 조각 전송 실패·누락),
+           confirmed_until(확정 경계 초), chunks(받은 조각 수), missing[[시작, 끝]](조각이 오지 않은 구간 — 화면 SpeechChunks는 말소리 구간만 보내므로 긴 침묵이거나
+           전송 실패. 둘은 엔진이 구분 못 함 → 전송 실패 수는 보내는 쪽이 셈, 승민 #154 리뷰 12/1),
            quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}
     final에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교."""
     sess = live_sessions.get(live_id)
@@ -931,7 +933,9 @@ def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
             last = max(last, w["end"])
     return {"live_id": live_id, "final": final, "text": " ".join(x["text"] for x in new),
             "sentences": [{**x, "start": round(x["start"], 2), "end": round(x["end"], 2)} for x in new],
-            "next_since": round(new[-1]["end"], 2) if new else since,
+            # 내림(0.01초): 올림하면 앞 문장 끝(예 5.006→5.01)과 다음 문장 시작(5.006) 사이가 since에 걸려 다음 문장이 영영 안 나감
+            # (12/1 #157 연동 점검에서 찾음, 구현기록 187). 다음 호출은 start >= since로 고르니 내림은 빠뜨리지 않음
+            "next_since": math.floor(new[-1]["end"] * 100 + 1e-6) / 100 if new else since,
             "received_until": round(received, 2), "confirmed_until": round(confirmed, 2), "chunks": len(sess["covered"]),
             "missing": missing, "quiet": quiet, "last_chunk_ms": sess.get("last_ms")}
 
