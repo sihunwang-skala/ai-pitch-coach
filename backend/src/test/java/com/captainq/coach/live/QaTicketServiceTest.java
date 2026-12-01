@@ -50,6 +50,8 @@ class QaTicketServiceTest {
 
         assertThat(response).isEqualTo(new QaTicketResponse("t-1", 120));
         verify(liveQaRelay, never()).startTalk(7L, "abc123");
+        // 녹화 끝의 최종 전사가 안 갔을 수 있어 리포트 전사로 한 번 (이미 끝났으면 Q&A가 무시·거절, #157 인서 님 1)
+        verify(qaTalkClient).sendEnd(eq("abc123"), eq("안녕하세요. 발표를 시작하겠습니다."), eq(0), eq(0), anyInt());
     }
 
     @Test

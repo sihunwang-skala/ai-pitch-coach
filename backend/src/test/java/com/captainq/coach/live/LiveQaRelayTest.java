@@ -216,6 +216,18 @@ class LiveQaRelayTest {
     }
 
     @Test
+    void 최종_전사를_끝내_못_보내도_정해진_만큼만_다시_보내고_멈춤() { // 그 뒤는 접속권을 줄 때 리포트 전사로 보냄
+        when(engineClient.fetchLiveTranscript("abc123", 0, true)).thenReturn(text("전체", 30.0));
+        when(liveSessionService.end(7L, "abc123")).thenReturn(new LiveSessionService.LiveEnd(false, 3, 0, 30.0));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(30.0));
+        when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt())).thenReturn(QaResult.FAILED);
+
+        relay.end(7L, "abc123", 0);
+
+        verify(qaTalkClient, times(LiveQaRelay.END_RETRY_WAIT_MS.length)).sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
     void 시작을_못_알렸던_발표는_끝_전에_시작_문서_재료부터() {
         when(engineClient.fetchLiveTranscript("abc123", 0, true)).thenReturn(text("전체", 30.0));
         when(liveSessionService.end(7L, "abc123")).thenReturn(new LiveSessionService.LiveEnd(false, 3, 0, 30.0));
