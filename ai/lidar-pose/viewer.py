@@ -22,6 +22,11 @@ from iphone_source import IPhoneSource, discover_lan_ipv4
 HERE = Path(__file__).resolve().parent
 MODEL = HERE / "models" / "pose_landmarker.task"
 STALE_SECONDS = 1.5
+REHEARSAL_ORIGINS = {
+    "https://g3-1.skala-gj.com",
+    "http://localhost:8000", "http://127.0.0.1:8000",
+    "http://localhost:8017", "http://127.0.0.1:8017",
+}
 
 
 class PoseDetector:
@@ -266,11 +271,14 @@ def handler_for(session, port):
         def log_message(self, *_):
             pass
 
-        def send_data(self, code, mime="", data=b""):
+        def send_data(self, code, mime="", data=b"", *, origin=None):
             self.send_response(code)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if origin is not None:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
             if mime:
                 self.send_header("Content-Type", mime)
             self.end_headers()
@@ -288,6 +296,16 @@ def handler_for(session, port):
             if self.path == "/api/status":
                 data = json.dumps(session.status(), ensure_ascii=False, allow_nan=False).encode()
                 return self.send_data(200, "application/json; charset=utf-8", data)
+            if self.path == "/api/rehearsal/angles":
+                origin = self.headers.get("Origin")
+                if origin is not None and origin not in REHEARSAL_ORIGINS:
+                    return self.send_data(403)
+                # The full status can contain a Wi-Fi pairing URL. Export only the display fields.
+                status = session.status()
+                values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles")}
+                if status["source"] not in ("cable", "demo"):
+                    values["angles"] = None
+                return self.send_data(200, "application/json", json.dumps(values, allow_nan=False).encode(), origin=origin)
             if self.path.partition("?")[0] == "/pair.png":
                 with session.lock:
                     image = session.pair_qr
