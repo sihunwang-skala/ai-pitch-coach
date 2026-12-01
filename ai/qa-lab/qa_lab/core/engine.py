@@ -242,7 +242,7 @@ class QAEngine:
         return self._gap_llm
     async def _spec_gap(self, llm, partial: str, cur):
         """Follow-up from the gap in what is being said: a missing basis or a vague point, kept together with the speaker's own words."""
-        d = await asyncio.wait_for(llm.json(GAP_SYS, f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
+        d = await asyncio.wait_for(llm.json(GAP_SYS + ("\n" + self.persona if getattr(self, "persona", "") else ""), f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
         d = d if isinstance(d, dict) else {}
         q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
         flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
@@ -433,7 +433,7 @@ class QAEngine:
         if a.contradictions and self.followups < 1: return Action.CHALLENGE
         if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
         queue = getattr(self, "queue", None)
-        if self.followups >= 1 and queue is not None and any(q.source == "user" for q in queue.pending()): return Action.SWITCH      # the person's own questions must all get their turn
+        if self.followups >= 1 and queue is not None and any(q.source in ("user", "review") for q in queue.pending()): return Action.SWITCH      # the person's own questions must all get their turn
         return Action.DEEPEN if self.followups < MAX_FU else Action.SWITCH      # follow-up of a follow-up allowed, at most MAX_FU per question
     def sync_bank(self):
         """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""
@@ -476,7 +476,7 @@ class QAEngine:
         while True:
             q = self.queue.pop()
             if q is None: return None
-            seen = q.text in self.asked_texts if q.source in ("plan", "live", "user") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
+            seen = q.text in self.asked_texts if q.source in ("plan", "live", "user", "review") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
             if not seen and not self._blocked(q): return q
     def _blocked(self, q) -> bool:
         """Questions the person has mastered in earlier practices (ledger): never asked again."""

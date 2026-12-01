@@ -123,7 +123,7 @@ async def verify_wrong_points(ask, view, proposal: str, talk: str, questions: li
             except Exception: pass
         for i, q in enumerate(g, 1):
             v = got.get(i, {})
-            out.append({"id": q["id"], "confirmed": v.get("confirmed") is True, "why": str(v.get("why", ""))[:160], "soft_question": str(v.get("soft_question", ""))[:200]})
+            out.append({"id": q["id"], "answered": i in got, "confirmed": v.get("confirmed") is True, "why": str(v.get("why", ""))[:160], "soft_question": str(v.get("soft_question", ""))[:200]})
     return out
 
 def proposal_items(text: str) -> list[str]:
@@ -192,14 +192,14 @@ class Pool:
         self.per_quote = 2                      # rank 2-4 questions allowed on one proposal sentence; raised only when a short proposal runs out
         self.core_numbers: set[str] = set()      # numbers of the team's "messages that must get across": questions about them come early
         self.crit = crit; self.docs = {"제안서": norm(proposal), "발표": norm(talk), "RFP": norm(rfp)}; self.q: dict[int, dict] = {}; self.rejected: list[dict] = []; self.log: list[dict] = []
-        self.vocab = Vocabulary(f"{rfp}\n{proposal}")
+        self.vocab = Vocabulary(f"{rfp}\n{proposal}"); self.spoken = talk or ""          # the transcript as it was heard
     def add(self, d: dict, at: float, stage: str, spoken: str = "") -> int:
         n = 0
         for it in (d.get("questions") or []) if isinstance(d, dict) else []:
             if not isinstance(it, dict): continue
             q = str(it.get("question", "")).strip(); pq = str(it.get("proposal_quote", "")).strip(); tq = str(it.get("talk_quote", "")).strip()
             kind = clean_kind(it.get("kind")); rank = KINDS[kind]
-            said_q = q; q = self.vocab.clean_question(q, tq) if q else q
+            said_q = q; q = self.vocab.clean_question(q, f"{self.spoken} {tq} {spoken}") if q else q
             if said_q and not q: self.rejected.append({"why": "발음이 비슷한 낱말 차이(받아쓰기 오류로 보임)", "question": said_q, "proposal_quote": pq, "talk_quote": tq, "stage": stage}); continue
             p_ok = grounded_in(pq, self.docs["제안서"]); t_ok = grounded_in(tq, self.docs["발표"])
             r_only = bool(it.get("material_id")) and grounded_in(str(it.get("rfp_quote", "")), self.docs["RFP"])      # e.g. a scored item the proposal never mentions
@@ -321,7 +321,8 @@ def parse_materials(data) -> list[dict]:
                     "proposal_quote": pick("제안서"), "rfp_quote": pick("RFP"), "talk_quote": str(speech.get("quote", "")) or pick("발화")})
     return out
 
-POLISH_SYS = """당신은 평가위원이다. [재료]는 다른 분석기가 찾은 질문 후보라 틀릴 수 있다. 각 번호를 [RFP], [제안서], [발표 전체]에서 직접 확인한다.
+POLISH_SYS = """이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류다. 그런 차이를 말하는 재료는 use=false다.
+당신은 평가위원이다. [재료]는 다른 분석기가 찾은 질문 후보라 틀릴 수 있다. 각 번호를 [RFP], [제안서], [발표 전체]에서 직접 확인한다.
 종류마다 성립 조건이 다르다.
 - 요건 경계: 제안 값이 RFP의 한도·최소와 "같아서 여유가 없는 것" 자체가 질문거리다. 값이 같거나 기준을 지킨다는 이유로 버리지 않는다. 같은 대상을 비교했으면 use=true이고, 지키지 못할 위험과 대비를 묻는다.
 - 숫자 차이·산술·RFP와 다른 제안: 같은 대상의 값이 실제로 다르거나 계산·기준에 어긋날 때만 use=true.
@@ -351,7 +352,10 @@ class LiveQuestions:
         """What may be asked right now: nothing is called wrong before it has had its second look."""
         ready = {q["id"]: q for q in self.pool.live() if q["rank"] != 1 or q.get("verified")}
         better = lambda q: (q["rank"], q["id"])
-        return order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
+        rows = order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
+        if not getattr(self, "panel", False): return rows
+        from .panel import spread
+        return spread(rows)
 
     # ---------- the same question in other words ----------
     def mark_same(self, a: dict, b: dict) -> bool:
@@ -412,10 +416,18 @@ class LiveQuestions:
                 t = time.monotonic(); found = await compliance(self._checker(), self.view, self.rfp, self.proposal, self.crit)
                 self._changed({"stage": "제안서-RFP 대조(발표 전)", "call_s": round(time.monotonic() - t, 2), "added": self.pool.add_checked(found, self.at(), "제안서-RFP 대조")})
             await asyncio.gather(first(), documents()); self.stage = "발표 대기"
-        self._dedupe_later()
+        self._dedupe_later(); self._agents_later()
+
+    def _agents_later(self):
+        """The six evaluator agents, after the first questions exist: nothing the practice waits for."""
+        if not getattr(self, "panel", False) or self.__dict__.get("agents_task") is not None: return
+        from .panel import all_agents
+        async def run():
+            await all_agents(self); await self.dedupe()
+        self.agents_task = asyncio.ensure_future(run())
 
     def _hear(self, text: str):
-        self.talk = (self.talk + " " + text).strip(); self.pool.docs["발표"] = norm(self.talk)
+        self.talk = (self.talk + " " + text).strip(); self.pool.docs["발표"] = norm(self.talk); self.pool.spoken = self.talk
 
     def _dedupe_later(self):
         task = asyncio.ensure_future(self.dedupe()); self.__dict__.setdefault("dedupe_tasks", []).append(task)
@@ -517,7 +529,8 @@ class LiveQuestions:
         self._changed({"stage": "문장별 검수", "call_s": round(time.monotonic() - t, 2), "added": self.pool.add_checked(found, self.at(), "문장별 검수"), "sentences": len(sents), "proposal_items": len(items)})
 
     async def _confirm(self, stage: str):
-        """Before anything is called wrong: one more look. Unconfirmed ones become gentle rank-2 checks instead of accusations."""
+        """Before anything is called wrong: one more look. What it does not confirm is NOT asked at all (2026-12-01: only wrong points that
+        matter are asked; a softened version of an unconfirmed one was still a question about nothing)."""
         todo = [q for q in self.pool.live() if q["rank"] == 1 and not q.get("verified") and not q.get("verifying")]
         if not todo: return
         t = time.monotonic(); down = 0
@@ -525,10 +538,11 @@ class LiveQuestions:
         for v in await verify_wrong_points(self._checker(), self.view, self.proposal, self.talk or "아직 없음", todo):
             q = self.pool.q.get(v["id"])
             if q is None: continue                                # replaced meanwhile by a sharper finding about the same words
-            q["verified"] = True; q.pop("verifying", None); q["verify_why"] = v["why"]
+            q.pop("verifying", None)
+            if not v["answered"]: continue                        # no answer is not a "no": it stays unasked and is looked at again next time
+            q["verified"] = True; q["verify_why"] = v["why"]
             if not v["confirmed"]:
-                q.update(rank=2, kind="위험대응", accused=q["question"]); down += 1
-                if len(v["soft_question"]) >= 10: q["question"] = v["soft_question"]
+                q.update(status="resolved", accused=q["question"], dropped="재확인에서 틀린 점이 아니라고 판단"); down += 1
         self._changed({"stage": stage, "call_s": round(time.monotonic() - t, 2), "added": 0, "checked": len(todo), "downgraded": down})
 
     async def _topup(self, target: int, rounds: int = 8):
@@ -569,10 +583,14 @@ class LiveQuestions:
             await self._confirm("틀린 점 재확인")
             if early: await early
             self._dedupe_later()                                    # what exists already, beside the top-up
+            if self.__dict__.get("agents_task") is not None: await asyncio.gather(self.agents_task, return_exceptions=True)      # theirs count toward the target
             await self._topup(target)
             await self._confirm("틀린 점 재확인(보충)")
             self._attach_all()
             await self._dedupe_done()
+            if getattr(self, "panel", False):
+                from .panel import supervise
+                await supervise(self)
             self.stage = "준비 완료"; self.done = True
             if self.on_change: self.on_change()
 
@@ -634,7 +652,7 @@ def sync_queue(eng, lq) -> int:
     if lq is None: return 0
     items = lq.askable(eng.__dict__.setdefault("order_seed", random.getrandbits(32)))          # a new draw for each practice
     before = eng.__dict__.get("asked_before", set()); skip = eng.__dict__.get("same_skip", set())
-    sig = (tuple((q["id"], q["rank"], q["question"], tuple(q.get("same_as", ()))) for q in items), len(skip))
+    sig = (tuple((q["id"], q["rank"], q["question"], q.get("evaluator"), tuple(q.get("same_as", ()))) for q in items), len(skip))
     if sig == eng.__dict__.get("_live_sig"): return len(items)
     eng.__dict__["_live_sig"] = sig
     mine = [q for q in eng.queue.items if q.source == "live"]

@@ -24,7 +24,7 @@ class FakeSTT:
         return self.text
 class FakeTTS:
     def __init__(self): self.said = []; self.fail = False
-    async def stream(self, text):
+    async def stream(self, text, voice=None):
         self.said.append(text)
         if self.fail: raise RuntimeError("tts down")
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
@@ -228,3 +228,31 @@ def test_interruptions_are_voiced_while_the_person_is_still_speaking_and_the_sam
         for _ in range(5): ws.send_bytes(LOUD)
         q = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
     assert q["interjection"] is True and q["text"] in ahead and tts.said.count(q["text"]) == 1        # made ahead, not made again
+
+def test_a_question_that_must_come_back_is_asked_once_even_if_also_typed_and_the_report_is_made(voice):
+    c, _, _ = voice
+    talk = c.app.state.talks.talks["a1"]; old = "지난번에 틀린 질문은 무엇이었나요?"
+    talk.ledger.add(old, 0)
+    asked = []
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", my_questions=[old])
+        for _ in range(4):
+            asked += [e["text"] for e in s.until_done() if e["type"] == "QUESTION_STARTED" and not e["repeat"]]
+            s.answer()
+        s.send("END_SESSION")
+    assert asked.count(old) == 1
+    end = time.monotonic() + 5
+    while (r := c.get("/api/talk/a1/report", headers=H)).json().get("status") != "ready":
+        assert time.monotonic() < end, r.json(); time.sleep(0.02)
+    got = r.json()
+    assert got["practice"] == 1 and got["sets"] and got["sets"][0]["items"][0]["answer"] and {"coming_back", "review_state", "summary", "evaluators", "unanswered"} <= set(got)
+    assert all(i["seconds"] for s_ in got["sets"] for i in s_["items"] if i["answer"])
+    assert c.get("/api/talk/a1/report").status_code == 401 and c.post("/api/talk/a1/next_round", json={"add": [old]}).status_code == 401
+    assert old in [x["question"] for x in c.post("/api/talk/a1/next_round", json={"add": [old]}, headers=H).json()["coming_back"]["next"]]
+    with c.websocket_connect("/ws/voice") as ws:                       # the next practice asks it again, without being typed
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); again = []
+        for _ in range(3):
+            again += [e["text"] for e in s.until_done() if e["type"] == "QUESTION_STARTED" and not e["repeat"]]
+            if old in again: break
+            s.answer()
+        assert old in again

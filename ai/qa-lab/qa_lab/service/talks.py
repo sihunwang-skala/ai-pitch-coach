@@ -4,12 +4,16 @@ State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time
 from ..core.prepared_answers import find_answer
+from ..core import qa_report as REPORT
+from ..core.ledger import Ledger, RETIRE_AFTER
 from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
 DEFAULT_LLM = "openai:gpt-6-luna"
 TICKET_S = 120
+GRADE_WAIT_S = 3.0           # a new practice waits this long for the last one's judgement, then starts anyway
+KEEP_REPORTS = 20
 LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "openai:gpt-5.4-mini")
 
 def _hash(*parts) -> str: return hashlib.sha256("\x00".join(str(p) for p in parts).encode()).hexdigest()
@@ -19,6 +23,7 @@ class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
         self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
+        self.ledger = Ledger(None); self.practices = 0; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
         self.tasks: set = set(); self.used = time.monotonic()
@@ -29,6 +34,56 @@ class Talk:
             except asyncio.CancelledError: raise
             except Exception as ex: self.lq.errors.append(f"처리: {type(ex).__name__}")
         t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
+
+    # ---------- the report of one practice, and what comes back next time ----------
+    def finish_practice(self, turns: list, typed: list = ()):
+        """The voice practice ended. Its report is made in the background; practices nobody spoke in are not counted."""
+        self.answers += turns
+        if not any(t.get("question") for t in turns): return
+        self.practices += 1; p = self.practices
+        self.ledger.d["practice"] = max(self.ledger.practice, p)
+        self.reports[p] = {"status": "grading"}
+        for old in sorted(self.reports)[:-KEEP_REPORTS]: del self.reports[old]
+        mine = [q for q in typed if q not in {t.get("question") for t in turns}]
+        before = self.grading
+        self.grading = self.run(self._make_report(p, [{**t} for t in turns], mine, before))
+
+    async def _make_report(self, p: int, turns: list, mine_not_asked: list, before):
+        try:
+            if before is not None: await asyncio.wait([before])                   # the record is updated in the order practised
+            turns = [{**t, "source": "user"} if t.get("question") in self.mine else t for t in turns]
+            items = REPORT.items_of(turns)
+            await REPORT.grade_all(self.lq.gen, items, lambda q: (self.lq.view(q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp))
+            built = REPORT.build(items)
+            results = []; tracked = set(self.ledger.items)
+            for i in items:
+                g = i.get("grade")
+                if not g or i.get("unfinished"): continue                         # not judged, or cut off by the clock: the record is left as it was
+                key = next((k for k, x in self.ledger.items.items() if x["q"] == i["question"]), None)
+                if i["kind"] == "question" or key in tracked:                     # follow-ups only when the person added them
+                    results.append({"q": i["question"], "ref": "", "a": g["better_answer"], "ok": g["verdict"] == "맞음", "verdict": g["verdict"], "ev": i["evaluator"]})
+            self.ledger.apply(p, results)
+            asked = {i["question"] for i in items}
+            for q in mine_not_asked:                                              # added by the person but there was no time: next practice
+                if q not in asked and not any(x["q"] == q for x in self.ledger.items.values()): self.ledger.add(q, p)
+                if q not in asked: built["unanswered"].append({"question": q, "kind": "question", "reason": "시간이 없어 묻지 못함"})
+            self.reports[p] = {"status": "ready", **built}
+        except asyncio.CancelledError: raise
+        except Exception as ex:
+            self.lq.errors.append(f"리포트: {type(ex).__name__}"); self.reports[p] = {"status": "failed"}
+
+    async def wait_grading(self, seconds: float = GRADE_WAIT_S):
+        if self.grading is not None and not self.grading.done(): await asyncio.wait([self.grading], timeout=seconds)
+
+    def coming_back(self) -> dict:
+        """next: asked in the next practice. later: answered right once, may come back from that practice on. done: right twice."""
+        p = self.practices; out = {"next": [], "later": [], "done": []}
+        for x in self.ledger.items.values():
+            if x.get("retired"): out["done"].append({"question": x["q"]}); continue
+            reason = "내가 추가한 질문" if x.get("added") else "한 번 맞음" if x.get("streak") else "틀렸거나 부족했던 질문"
+            row = {"question": x["q"], "reason": reason, "from_practice": max(x.get("due") or 0, p + 1), "correct": x.get("streak", 0), "need": RETIRE_AFTER}
+            out["next" if row["from_practice"] <= p + 1 else "later"].append(row)
+        return out
 
     def prepare_my_answers(self, questions: list[str]):
         """In the background, side by side; nothing in the practice waits for it. A failed one is tried again next time."""
@@ -48,7 +103,8 @@ class Talk:
         return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": self.end_hash is not None, "missing_pieces": self.missing, **s, **more}
 
     def close(self):
-        for t in list(self.tasks): t.cancel()
+        for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
+            if t is not None: t.cancel()
 
 class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
@@ -95,7 +151,10 @@ class TalkStore:
         check = llm if helper == "same" else helper
         lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm), self._caller(check), crit=crit, core_text=core,
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
+        lq.panel = os.environ.get("QA_PANEL", "1") != "0"              # six evaluator agents; QA_PANEL=0 turns them off
         talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper; talk.run(lq.prepare())
+        if body.get("review_state") is not None:                      # the record of earlier practices, as this service returned it last time
+            talk.ledger = Ledger(None, body["review_state"]); talk.practices = talk.ledger.practice
         return 200, talk.status(duplicate=False)
 
     def chunk(self, body: dict) -> tuple[int, dict]:
@@ -159,7 +218,7 @@ class TalkStore:
     def questions(self, talk_id: str) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
-        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key")
+        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key", "evaluator", "made_by", "lens")
         return 200, t.status(questions=[{"id": q["id"], "question": q["question"], **{k: q.get(k) for k in fields}} for q in t.lq.askable()])
 
     # ---------- tickets for the browser's voice connection: it never sees the server token ----------
@@ -188,6 +247,29 @@ class TalkStore:
         asked = {x.get("question") for x in turns} | set(t.voice.e.asked_texts if t.voice else ())
         mine = [{"question": q, "asked": q in asked, **info} for q, info in t.mine.items()]          # also the ones there was no time to ask
         return 200, {"ok": True, "talk_id": talk_id, "turns": turns, "my_questions": mine}
+
+    def report(self, talk_id: str, practice: int = 0) -> tuple[int, dict]:
+        t, err = self._find({"talk_id": talk_id})
+        if err: return err
+        p = practice or max(t.reports, default=0)
+        if p not in t.reports: return _no(404, "no_report", "끝난 연습의 리포트가 없어요")
+        r = t.reports[p]
+        more = {"coming_back": t.coming_back(), "review_state": t.ledger.d} if r["status"] == "ready" else {}
+        return 200, {"ok": True, "talk_id": talk_id, "practice": p, "practices": sorted(t.reports), **r, **more}
+
+    def next_round(self, talk_id: str, body: dict) -> tuple[int, dict]:
+        """{"add": [question...], "remove": [question...]} : the + button of the report, and taking it back."""
+        t, err = self._find({"talk_id": talk_id})
+        if err: return err
+        add, remove = body.get("add") or [], body.get("remove") or []
+        if not all(isinstance(x, list) and len(x) <= 20 and all(isinstance(q, str) and 0 < len(q.strip()) <= 500 for q in x) for x in (add, remove)):
+            return _no(422, "bad_questions", "add·remove는 500자 이내 질문 20개까지의 목록이에요")
+        for q in remove: t.ledger.drop(" ".join(q.split()))
+        asked_by = {x.get("question"): x.get("evaluator") for x in t.answers}
+        for q in add:
+            q = " ".join(q.split()); item = t.ledger.add(q, t.practices)
+            if asked_by.get(q): item["ev"] = asked_by[q]
+        return 200, {"ok": True, "talk_id": talk_id, "coming_back": t.coming_back(), "review_state": t.ledger.d}
 
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)

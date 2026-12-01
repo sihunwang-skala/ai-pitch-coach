@@ -72,6 +72,15 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
     async def answers(talk_id: str, request: Request):
         return reply(talks.answered(talk_id)) if token_ok(request.headers) else refused()
 
+    @app.get("/api/talk/{talk_id}/report")
+    async def practice_report(talk_id: str, request: Request, practice: int = 0):
+        return reply(talks.report(talk_id, practice)) if token_ok(request.headers) else refused()
+
+    @app.post("/api/talk/{talk_id}/next_round")
+    async def next_round(talk_id: str, request: Request):
+        body, no = await read(request)
+        return no or reply(talks.next_round(talk_id, body))
+
     @app.websocket("/qa/ws/voice")              # the proposed outside path (wss://<host>/qa/ws/voice): works without rewriting at the ingress
     @app.websocket("/ws/voice")
     async def voice(ws: WebSocket):
@@ -99,7 +108,7 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 print(f"[voice {talk.id}] start failed: {type(ex).__name__}", flush=True); return await fail("음성 서버를 준비하지 못했어요")
             if talk.voice is not None:                                  # one practice per presentation: the new one replaces the old
                 old = talk.voice; await old.keep_unfinished()
-                if talk.voice is old: talk.voice = None; talk.answers += old.report(); await old.close()
+                if talk.voice is old: talk.voice = None; talk.finish_practice(old.report(), old.typed); await old.close()
             session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
             while True:
                 m = await asyncio.wait_for(ws.receive(), IDLE_S)
@@ -121,7 +130,7 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 try: await session.keep_unfinished()
                 except Exception as ex: print(f"[voice {talk.id}] last answer not kept: {type(ex).__name__}", flush=True)
                 await session.close()
-                if talk.voice is session: talk.answers += session.report(); talk.voice = None
+                if talk.voice is session: talk.voice = None; talk.finish_practice(session.report(), session.typed)
             try: await ws.close()
             except Exception: pass
 
