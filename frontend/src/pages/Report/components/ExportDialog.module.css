@@ -49,6 +49,16 @@
   border: 0;
 }
 
+/* 만드는 중에는 고르기를 꺼 둠 */
+.group:disabled {
+  opacity: 0.6;
+}
+
+.group:disabled .format,
+.group:disabled .check {
+  cursor: not-allowed;
+}
+
 .legend {
   padding: 0;
   margin-bottom: var(--pane-gap);
