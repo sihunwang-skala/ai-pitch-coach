@@ -1,6 +1,8 @@
 # Build from ai/qa-lab:  docker build -f deploy/Dockerfile -t qa-service .
 FROM python:3.12-slim
 WORKDIR /app
+# ffmpeg: each evaluator speaks at their own speed
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY deploy/requirements-service.txt .
 RUN pip install --no-cache-dir -r requirements-service.txt
 # only the code: never .env, data/ or results/

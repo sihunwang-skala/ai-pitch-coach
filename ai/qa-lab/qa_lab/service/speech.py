@@ -3,8 +3,9 @@
 QA_STT=openai (default) | gpu (the team's Whisper GPU service)      QA_TTS=openai
 No local model: the service image has none. Audio and text sent to these providers are never written to disk or logged."""
 from __future__ import annotations
-import array, os, re
+import array, asyncio, os, re, shutil
 import httpx
+from ..core.evaluators import speed_of_voice
 
 IN_RATE, OUT_RATE = 16000, 24000
 HALLUCINATION = re.compile(r"^\W*(시청해 ?주셔서 ?감사합니다|구독과 ?좋아요.*|감사합니다\W*감사합니다.*|MBC ?뉴스.*|자막 ?제공.*)\W*$")
@@ -50,12 +51,44 @@ class TeamGpuSTT:
 def _spoken(text: str) -> str:
     return text.replace("%p", "퍼센트포인트").replace("%", "퍼센트").replace("~", "에서 ")
 
+async def stretch(pieces, speed: float):
+    """PCM16 24 kHz in, the same format out, played `speed` times faster with the pitch kept; works while the audio is still arriving.
+    Without ffmpeg the audio goes through unchanged: a question at normal speed is better than no question."""
+    exe = shutil.which("ffmpeg")
+    if abs(speed - 1.0) < 0.005 or not exe:
+        async for x in pieces: yield x
+        return
+    fmt = ["-f", "s16le", "-ar", "24000", "-ac", "1"]
+    proc = await asyncio.create_subprocess_exec(exe, "-loglevel", "error", "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", *fmt, "-i", "pipe:0",
+                                                "-filter:a", f"atempo={speed:.2f}", *fmt, "-flush_packets", "1", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    async def feed():
+        try:
+            async for x in pieces:
+                proc.stdin.write(x); await proc.stdin.drain()
+        finally: proc.stdin.close()
+    feeder = asyncio.create_task(feed()); carry = b""
+    try:
+        while chunk := await proc.stdout.read(4800):
+            carry += chunk; n = len(carry) // 2 * 2
+            if n: yield carry[:n]; carry = carry[n:]
+        await feeder                                    # a failed voice request must fail here too, not end quietly
+    finally:
+        if not feeder.done(): feeder.cancel()
+        if proc.returncode is None:
+            try: proc.kill()
+            except ProcessLookupError: pass
+        await proc.wait()
+
 class OpenAITTS:
     def __init__(self, voice: str | None = None, model: str = "gpt-4o-mini-tts"):
         self.voice = voice or os.environ.get("QA_TTS_VOICE") or "marin"; self.model = model; self.name = f"openai-tts:{self.voice}"
         self.c = httpx.AsyncClient(timeout=30.0)
-    async def stream(self, text: str):
-        body = {"model": self.model, "voice": self.voice, "input": _spoken(text), "response_format": "pcm",
+    async def stream(self, text: str, voice: str | None = None):
+        """voice: the asking evaluator's, at that evaluator's speed; QA_TTS_VOICE (or marin) at normal speed when none is given."""
+        async for piece in stretch(self._raw(text, voice), speed_of_voice(voice)): yield piece
+
+    async def _raw(self, text: str, voice: str | None):
+        body = {"model": self.model, "voice": voice or self.voice, "input": _spoken(text), "response_format": "pcm",
                 "instructions": "차분하고 친절한 한국어 평가위원처럼, 사람이 대화하듯 또박또박 말한다."}
         async with self.c.stream("POST", "https://api.openai.com/v1/audio/speech", json=body, headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}) as r:
             if r.status_code != 200:

@@ -1,0 +1,110 @@
+"""The practice report, and the questions that come back."""
+import asyncio, random
+from qa_lab.core import qa_report as R
+from qa_lab.core.ledger import Ledger, clean_state
+from qa_lab.service.talks import TalkStore, Talk
+
+TURNS = [
+    {"question": "Q1?", "answer": "답1", "next": "Q2?", "followup": False, "evaluator": "tech", "source": "live"},
+    {"question": "Q2?", "answer": "", "next": "Q2?", "evaluator": "tech", "source": "live"},                     # silence: read again
+    {"question": "Q2?", "answer": "답2", "next": "F3?", "followup": True, "evaluator": "tech", "source": "live"},
+    {"question": "F3?", "answer": "답3", "next": "F4?", "followup": True, "evaluator": "tech", "source": "fu"},
+    {"question": "F4?", "answer": "답4", "next": "Q5?", "followup": False, "evaluator": "tech", "source": "fu"},
+    {"question": "Q5?", "answer": "답5 말하는 중", "interrupted": "off_topic", "next": "I6?", "evaluator": "price", "source": "live"},
+    {"question": "I6?", "answer": "", "next": "", "unfinished": True, "evaluator": "price", "source": "interjection"}]
+
+def judged(verdict, **kw):
+    return {"verdict": verdict, "conclusion_first": kw.get("first", True), "has_evidence": kw.get("ev", True), "good": kw.get("good", ""), "improve": "", "better_answer": "", "needs_check": False, "evidence": []}
+
+def test_questions_followups_and_interruptions_form_sets():
+    items = R.items_of(TURNS)
+    assert [i["question"] for i in items] == ["Q1?", "Q2?", "F3?", "F4?", "Q5?", "I6?"]
+    for i, v in zip(items[:5], ["맞음", "맞음", "부분 맞음", "모름", "틀림"]): i["grade"] = judged(v, ev=v == "맞음", first=v == "맞음")
+    got = R.build(items)
+    assert [[x["label"] for x in s["items"]] for s in got["sets"]] == [["질문"], ["질문", "꼬리질문", "꼬리질문"], ["질문", "끼어들기"]]
+    assert [x["n"] for s in got["sets"] for x in s["items"]] == [1, 2, 3, 4, 5, 6]
+    assert [s["status"] for s in got["sets"]] == ["충분", "보통", "약함"]
+    assert got["summary"]["answers"] == 5 and got["summary"]["first"] == 3 and got["summary"]["followups"] == 2
+    assert got["summary"]["conclusion_first"] == 2 and got["summary"]["no_evidence"] == 2 and got["summary"]["could_not_answer"] == 1
+    assert [(c["key"], c["verdict"], c["questions"], c["followups"]) for c in got["evaluators"]] == [("tech", "흔들림", 2, 2), ("price", "막힘", 1, 0)]
+    assert got["unanswered"] == [{"question": "I6?", "kind": "interjection", "reason": "답변 없음"}]
+    assert got["sets"][1]["items"][2]["tags"] == ["답 못함"]
+
+def test_example_answer_needs_the_companys_own_words():
+    docs = {"제안서": "구축 기간은 8개월이며 단계별로 검수한다.", "발표": "", "RFP": "구축 기간은 6개월 이내여야 한다."}
+    base = {"verdict": "틀림", "better_answer": "구축 기간은 8개월입니다."}
+    assert R.checked({**base, "quotes": ["구축 기간은 6개월 이내여야 한다"]}, "기간?", "몰라요", docs)["better_answer"] == ""          # only the RFP: not their answer
+    ok = R.checked({**base, "quotes": ["구축 기간은 8개월이며 단계별로 검수한다"]}, "기간?", "6개월", docs)
+    assert ok["better_answer"] and not ok["needs_check"]
+    assert R.checked({**base, "better_answer": "12개월입니다.", "quotes": ["구축 기간은 8개월이며"]}, "기간?", "x", docs)["needs_check"]
+
+def test_the_owners_example_of_coming_back():
+    """연습 1 맞음 → 5 틀림 → 6 틀림 → 7 맞음 → 10 맞음 (끝)"""
+    class Gaps:
+        v = [4, 3]
+        def randint(self, a, b): assert (a, b) == (2, 4); return self.v.pop(0)
+    led = Ledger(None); rng = Gaps(); due = []
+    for p, ok in ((1, True), (5, False), (6, False), (7, True), (10, True)):
+        info = next(iter(led.apply(p, [{"q": "질문?", "ref": "", "ok": ok}], rng).values())); due.append(info["next_due"])
+    assert due == [5, 6, 7, 10, None] and led.retired()
+
+def test_a_correct_answer_never_returns_in_the_very_next_practice():
+    for seed in range(40):
+        led = Ledger(None); led.apply(1, [{"q": "q?", "ref": "", "ok": True}], random.Random(seed))
+        assert not led.due(2) and led.due(5)
+
+def test_added_comes_next_practice_even_after_two_correct_answers():
+    led = Ledger(None)
+    for p in (1, 5): led.apply(p, [{"q": "q?", "ref": "", "ok": True}])
+    assert not led.due(50)
+    led.add("q?", 5); assert [x["q"] for x in led.due(6)] == ["q?"] and not led.is_retired("q?")
+    led.apply(6, [{"q": "q?", "ref": "", "ok": True}]); assert not led.due(7) and led.items and not next(iter(led.items.values()))["added"]
+    assert led.drop("q?") and not led.items
+
+def test_the_record_that_comes_back_from_outside_is_cleaned():
+    led = Ledger(None); led.apply(3, [{"q": "q?", "ref": "", "ok": False}])
+    assert clean_state(led.d) == {**led.d, "items": {k: {**v, "added": False} for k, v in led.d["items"].items()}}
+    assert clean_state({"practice": "x", "items": {"a": 1, "b": {"q": ""}}}) == {"practice": 0, "items": {}}
+    assert clean_state("junk") == {"practice": 0, "items": {}} and Ledger(None, {"items": []}).items == {}
+
+class _LQ:
+    rfp = ""; proposal = "구축 기간은 8개월이며 단계별로 검수한다."; talk = ""; errors: list = []
+    def __init__(self, answers): self.answers = answers
+    async def gen(self, system, user):
+        q = user.split("[질문]\n")[1].split("\n")[0]
+        return {"verdict": self.answers.get(q, "맞음"), "conclusion_first": True, "has_evidence": True}
+
+def test_a_practice_updates_the_record_and_the_report():
+    async def run():
+        t = Talk("a", _LQ({"틀린 질문?": "틀림"}), "h", "p")
+        t.finish_practice([{"question": "틀린 질문?", "answer": "x", "next": "맞은 질문?", "followup": False},
+                           {"question": "맞은 질문?", "answer": "y", "next": "꼬리?", "followup": True},
+                           {"question": "꼬리?", "answer": "z", "next": ""}], ["시간 없어 못 물은 질문?"])
+        await t.wait_grading(5)
+        back = t.coming_back()
+        assert [x["question"] for x in back["next"]] == ["시간 없어 못 물은 질문?", "틀린 질문?"] or [x["question"] for x in back["next"]] == ["틀린 질문?", "시간 없어 못 물은 질문?"]
+        assert [x["question"] for x in back["later"]] == ["맞은 질문?"]                 # the follow-up is not tracked by itself
+        assert t.reports[1]["status"] == "ready" and t.reports[1]["unanswered"][-1]["reason"] == "시간이 없어 묻지 못함"
+        t.finish_practice([]); assert t.practices == 1                                # nobody spoke: not a practice
+        store = TalkStore(); store.talks["a"] = t
+        code, body = store.next_round("a", {"add": ["꼬리?"]})
+        assert code == 200 and "꼬리?" in [x["question"] for x in body["coming_back"]["next"]]
+        assert store.next_round("a", {"add": [1]})[0] == 422 and store.report("a", 9)[0] == 404
+        assert store.report("a")[1]["practice"] == 1 and store.report("a")[1]["review_state"]["practice"] == 1
+    asyncio.run(run())
+
+def test_every_wrong_one_is_asked_before_any_new_question():
+    from qa_lab.core.ledger import inject, MAX_REVIEW
+    from qa_lab.core.question_queue import QuestionQueue
+    from qa_lab.core.live_questions import LIVE_BASE, LIVE_STEP
+    class Eng:
+        queue = QuestionQueue(); ref_of = staticmethod(lambda q: "")
+    led = Ledger(None)
+    led.apply(1, [{"q": f"{w} 항목의 근거는 무엇인가요?", "ref": "", "ok": False} for w in "가나다라마바사아"])
+    led.apply(1, [{"q": "한 번 맞은 질문인가요?", "ref": "", "ok": True}], random.Random(0))
+    eng = Eng(); inject(eng, led, 2)
+    prios = [q.priority for q in eng.queue.pending()]
+    assert len(prios) == MAX_REVIEW and min(prios) > LIVE_BASE
+    eng2 = Eng(); eng2.queue = QuestionQueue(); led2 = Ledger(None); led2.apply(1, [{"q": "한 번 맞은 질문인가요?", "ref": "", "ok": True}], random.Random(0))
+    inject(eng2, led2, 9)
+    assert LIVE_BASE - 6 * LIVE_STEP < eng2.queue.pending()[0].priority < LIVE_BASE                     # reached early, not after every new one
