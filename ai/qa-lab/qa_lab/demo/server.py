@@ -214,7 +214,7 @@ async def set_passage(body: dict):
             "plan": [{"tier": x.tier, "question": x.question, "reason": x.reason} for x in planned(STATE["passage"], PLAN_EXTRA.get(STATE["passage"]))]}
 
 # ---------- ranked questions from the documents and the talk (core/live_questions.py), made beside everything else ----------
-LIVEQ: dict = {"lq": None, "key": None, "tasks": [], "materials": None}
+LIVEQ: dict = {"lq": None, "key": None, "tasks": [], "materials": []}
 
 def _cloud_caller(spec: str):
     from ..core.live_questions import CloudAsk
@@ -244,8 +244,8 @@ def start_live(full: str, llm: str, helper: str = "same", materials=None) -> dic
         stop_live(); return {"on": False, "why": "순위 질문(RFP·제안서·발표 대조)은 OpenAI 모델을 골랐을 때 만들어요. 지금은 규칙으로 만든 우선 질문을 써요"}
     rfp, proposal, talk, crit = got
     key = (llm, helper, rfp, proposal, talk)
-    if LIVEQ["key"] is not None and LIVEQ["key"][2:4] != (rfp, proposal): LIVEQ["materials"] = None      # another presentation: its rows do not carry over
-    if materials is not None: LIVEQ["materials"] = materials
+    if LIVEQ["key"] is not None and LIVEQ["key"][2:4] != (rfp, proposal): LIVEQ["materials"] = []      # another presentation: its rows do not carry over
+    if materials is not None: LIVEQ["materials"].append(materials)
     if LIVEQ["key"] == key and LIVEQ["lq"] is not None:
         if materials is not None: _live_task(LIVEQ["lq"].add_materials(materials))
         return {"on": True, **LIVEQ["lq"].status()}
@@ -259,7 +259,7 @@ def start_live(full: str, llm: str, helper: str = "same", materials=None) -> dic
             await first; await lq.finish(talk)
         else: await first
     _live_task(run())
-    if LIVEQ["materials"] is not None: _live_task(lq.add_materials(LIVEQ["materials"]))
+    for m in LIVEQ["materials"]: _live_task(lq.add_materials(m))
     return {"on": True, "model": llm, "checker": check, **lq.status()}
 
 @app.post("/api/talk/chunk")
@@ -285,9 +285,22 @@ async def qa_materials(body: dict):
     from ..core.live_questions import parse_materials
     rows = parse_materials(body)
     if not rows: return {"ok": False, "received": 0, "error": "읽을 수 있는 qa_materials 항목이 없어요"}
-    LIVEQ["materials"] = body
+    return _take_materials(body, len(rows))
+
+def _take_materials(body, n: int) -> dict:
+    LIVEQ["materials"].append(body)
     if LIVEQ["lq"] is not None: _live_task(LIVEQ["lq"].add_materials(body))
-    return {"ok": True, "received": len(rows), "applied": LIVEQ["lq"] is not None}
+    return {"ok": True, "received": n, "applied": LIVEQ["lq"] is not None}
+
+@app.post("/api/qa_materials/fetch")
+async def qa_materials_fetch(body: dict):
+    """Development only: pull the document-only rows from the engine at ENGINE_URL. A failure changes nothing else."""
+    from ..core.engine_client import fetch_document_materials
+    from ..core.live_questions import parse_materials
+    try: d = await fetch_document_materials(str(body.get("project_id", "")))
+    except ValueError as ex: return {"ok": False, "received": 0, "error": str(ex)}
+    rows = parse_materials(d)
+    return _take_materials(d, len(rows)) if rows else {"ok": True, "received": 0, "applied": False}
 
 @app.get("/api/live_questions")
 def live_questions_state():

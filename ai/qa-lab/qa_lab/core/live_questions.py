@@ -199,7 +199,7 @@ class Pool:
             c = str(it.get("criterion", "")).strip(); i = max(self.q, default=0) + 1
             nums = set(re.findall(r"\d[\d,]*", pq + " " + tq))
             self.q[i] = {"id": i, "rank": rank, "kind": kind, "rfp_quote": str(it.get("rfp_quote", ""))[:200], "core": bool({n.replace(",", "") for n in nums} & self.core_numbers), "criterion": c if c in dict(self.crit) else "", "points": dict(self.crit).get(c, 0),
-                         "proposal_quote": pq if p_ok else "", "talk_quote": tq if t_ok else "", "question": q, "utterance": tq or pq, "status": "open", "ready_at": round(at, 1), "stage": stage, "material_id": str(it.get("material_id", ""))}; n += 1
+                         "proposal_quote": pq if p_ok else "", "talk_quote": tq if t_ok else "", "question": q, "utterance": tq or pq, "status": "open", "ready_at": round(at, 1), "stage": stage, "material_id": str(it.get("material_id", "")), "material_key": str(it.get("material_key", ""))}; n += 1
         return n
     def add_checked(self, items: list[dict], at: float, stage: str) -> int:
         """Findings of the sentence-by-sentence check. A wrong point replaces a milder question already made about the same words."""
@@ -222,7 +222,7 @@ class Pool:
                 same = [q for q in self.q.values() if q["kind"] == "위험대응" and pq and q["proposal_quote"] and (norm(q["proposal_quote"]) in pq or pq in norm(q["proposal_quote"]))
                         and big_or_percent(q["question"]) & big_or_percent(it.get("question", ""))]
                 if same:
-                    same[0]["material_id"] = same[0].get("material_id") or it["material_id"]; continue
+                    same[0]["material_id"] = same[0].get("material_id") or it["material_id"]; same[0]["material_key"] = same[0].get("material_key") or it.get("material_key", ""); continue
             n += self.add({"questions": [it]}, at, stage)
         return n
     def update(self, d: dict, shown: set[int], spoken: str, at: float):
@@ -278,9 +278,10 @@ def parse_materials(data) -> list[dict]:
     for r in data if isinstance(data, list) else []:
         if not isinstance(r, dict) or r.get("type") not in MATERIAL_KINDS: continue
         ev = [e for e in r.get("evidence_refs") or [] if isinstance(e, dict)]
+        speech = r.get("speech_ref") or {}                  # null before the talk (document rows)
         pick = lambda *src: next((str(e.get("quote", "")) for e in ev if str(e.get("source", "")) in src), "")
-        speech = r.get("speech_ref") or {}
-        out.append({"material_id": str(r.get("id", "")), "kind": MATERIAL_KINDS[r["type"]], "type": r["type"], "seed": str(r.get("question", "")),
+        key = str(r.get("key") or "") or f"{r['type']}|{r.get('question', '')}"      # `key` survives the report; `id` and `rank` are renumbered there
+        out.append({"key": key, "material_id": str(r.get("id", "")), "kind": MATERIAL_KINDS[r["type"]], "type": r["type"], "seed": str(r.get("question", "")),
                     "requirements": " ".join(str(x.get("text", "")) for x in r.get("requirement_refs") or [] if isinstance(x, dict)),
                     "proposal_quote": pick("제안서"), "rfp_quote": pick("RFP"), "talk_quote": str(speech.get("quote", "")) or pick("발화")})
     return out
@@ -305,7 +306,7 @@ class LiveQuestions:
         self.crit = crit if crit is not None else (criteria(split_materials(f"[RFP: r]\n{rfp}")) if rfp else [])
         self.pool = Pool(self.crit, self.rfp, proposal, ""); self.view = RfpView(self.rfp); self.rows: list[dict] = []; self.errors: list[str] = []
         self.pool.core_numbers = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", core_text) if len(n) >= 2}
-        self.materials = parse_materials(materials); self.material_log: list[dict] = []; self.seen_materials: set = set()
+        self.materials = parse_materials(materials); self.material_log: list[dict] = []; self.material_state: dict = {}
         self.on_change = on_change; self.log = log or (lambda m: None); self.said: list[str] = []; self.talk = ""
         self.stage = "대기"; self.done = False; self.t0 = time.monotonic(); self.lock = asyncio.Lock()
 
@@ -364,6 +365,7 @@ class LiveQuestions:
             user += "\n\n[이번에 할 일]\n이번 발언에서 새로 물을 수 있는 질문을 0~3개 만든다. 발표는 아직 진행 중이므로 '발표에서 빠졌다'는 질문은 만들지 않는다."
             d, secs = await self._make(user, UPDATE); at = self.at()
             self.pool.update(d, {q["id"] for q in waiting}, new, at); n = self.pool.add(d, at, label or f"발언 {k}", new); self.said.append(new)
+            self._attach_all()                                    # analysis rows may be ahead of the talk text still queued here
             self._changed({"stage": label or f"발언 {k}", "call_s": round(secs, 2), "added": n, "checked": len(waiting)})
 
     async def add_materials(self, data=None):
@@ -374,9 +376,17 @@ class LiveQuestions:
         # NOT under the talk lock: the rows arrive about 1 s after the talk ends and must not wait for the sentence check and top-ups
         await self._add_materials(rows); await self._confirm("재료의 틀린 점 재확인")
     async def _add_materials(self, rows: list[dict]):
-        rows = [r for r in rows if (r["material_id"], r["seed"]) not in self.seen_materials]      # the same row sent twice is read once
+        fresh = []
+        for r in rows:                                          # one row per key: before the talk, then again (with the speech) in the report
+            st = self.material_state.get(r["key"])
+            if st is None:
+                self.material_state[r["key"]] = {"used": None, "talk_quote": r["talk_quote"]}; fresh.append(r)
+            elif r["talk_quote"] and not st["talk_quote"]:
+                st["talk_quote"] = r["talk_quote"]
+                if st["used"] is False: st["used"] = None; fresh.append(r)       # turned down on the documents alone: read once more with what was said
+                else: self._attach_speech(r["key"])                              # already a question (asked or waiting): only what was said is added
+        rows = fresh
         if not rows: return
-        self.seen_materials.update((r["material_id"], r["seed"]) for r in rows)
         t = time.monotonic(); groups = [rows[i:i + 8] for i in range(0, len(rows), 8)]
         def ask_about(g):
             about = " ".join(r["seed"] + " " + r["proposal_quote"] + " " + r["rfp_quote"] + " " + r["talk_quote"] for r in g)
@@ -394,11 +404,23 @@ class LiveQuestions:
         items = []
         for r, v in pairs:
                 answered = v is not None; v = v or {}; use = v.get("use") is True
+                self.material_state[r["key"]]["used"] = use if answered else None
+                if not answered: self.material_state.pop(r["key"])                # no answer: a later delivery may try again
                 self.material_log.append({"material_id": r["material_id"], "type": r["type"], "used": use, "why": str(v.get("why", ""))[:160] if answered else "확인 응답을 받지 못함"})
                 if use: items.append({"kind": r["kind"], "criterion": v.get("criterion", ""), "proposal_quote": v.get("proposal_quote") or r["proposal_quote"], "talk_quote": r["talk_quote"],
-                                      "rfp_quote": r["rfp_quote"], "question": v.get("question", ""), "material_id": r["material_id"]})
+                                      "rfp_quote": r["rfp_quote"], "question": v.get("question", ""), "material_id": r["material_id"], "material_key": r["key"]})
         n = self.pool.add_checked(items, self.at(), "분석 엔진 재료")
+        for it in items: self._attach_speech(it["material_key"])               # the report may have arrived while the document row was being read
         self._changed({"stage": "분석 엔진 재료", "call_s": round(time.monotonic() - t, 2), "added": n, "received": len(rows), "passed_check": len(items)})
+
+    def _attach_all(self):
+        for key in list(self.material_state): self._attach_speech(key)
+
+    def _attach_speech(self, key: str):
+        said = (self.material_state.get(key) or {}).get("talk_quote", "")
+        if not said or not grounded_in(said, self.pool.docs["발표"]): return
+        for q in self.pool.q.values():
+            if q.get("material_key") == key and not q["talk_quote"]: q["talk_quote"] = said
 
     async def _audit(self):
         """Every sentence of the talk, a few at a time, by the checker; then every proposal item the talk skipped."""
@@ -476,14 +498,41 @@ class LiveQuestions:
             if early: await early
             await self._topup(target)
             await self._confirm("틀린 점 재확인(보충)")
+            self._attach_all()
             self.stage = "준비 완료"; self.done = True
             if self.on_change: self.on_change()
+
+HEDGE_S = 22.0        # no answer by then: send the same request once more and take whichever answers first (normal calls take 2 to 17 s)
+CALL_TIMEOUT_S = 45.0
+
+async def hedged(make, after: float = HEDGE_S, note=lambda why: None):
+    """One stalled request must not hold the whole queue (seen 2026-12-01: a request got no answer for 60 s before the retry).
+    A second copy is sent when the first is slow or fails; a rejected setting is raised at once, since a copy would be rejected too."""
+    first = asyncio.ensure_future(make()); pending = {first}
+    try:
+        done, _ = await asyncio.wait(pending, timeout=after)
+        if done:
+            ex = first.exception()
+            if ex is None: return first.result()
+            if "reasoning" in str(ex): raise ex
+            note(f"retry after {type(ex).__name__}"); pending = set()
+        else: note("slow: second request sent")
+        pending.add(asyncio.ensure_future(make())); last = None
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                if t.exception() is None: return t.result()
+                last = t.exception()
+        raise last
+    finally:
+        for t in pending:
+            if not t.done(): t.cancel()
 
 class CloudAsk:
     """The app's OpenAI caller for question generation: JSON in, JSON out, the lowest reasoning effort the model accepts. Token use is recorded."""
     def __init__(self, model: str, max_out: int = 4000):
         from openai import AsyncOpenAI
-        self.model = model; self.c = AsyncOpenAI(timeout=60.0, max_retries=2); self.max_out = max_out; self._effort = None; self.gate = asyncio.Semaphore(6)
+        self.model = model; self.c = AsyncOpenAI(timeout=CALL_TIMEOUT_S, max_retries=0); self.max_out = max_out; self.slow: list[str] = []; self._effort = None; self.gate = asyncio.Semaphore(6)
     async def __call__(self, system: str, user: str) -> dict:
         from .llm import parse_json
         from .usage import record
@@ -491,8 +540,9 @@ class CloudAsk:
         for effort in ([self._effort] if self._effort is not None else [{"reasoning_effort": "minimal"}, {"reasoning_effort": "low"}, {}]):
             try:
                 async with self.gate:
-                    r = await self.c.chat.completions.create(model=self.model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                                            response_format={"type": "json_object"}, max_completion_tokens=self.max_out, **effort)
+                    r = await hedged(lambda: self.c.chat.completions.create(model=self.model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                                                           response_format={"type": "json_object"}, max_completion_tokens=self.max_out, **effort),
+                                     note=lambda why: (self.slow.append(why), print("[live questions]", why, flush=True)))
                 self._effort = effort; record(self.model, getattr(r, "usage", None), "질문 생성")
                 return parse_json(r.choices[0].message.content or "")
             except Exception as ex:

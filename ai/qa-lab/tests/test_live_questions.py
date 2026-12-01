@@ -137,3 +137,78 @@ def test_a_boundary_row_that_repeats_our_risk_question_is_merged():
     lq.pool.add({"questions": [{"kind": "위험대응", "criterion": "납품 계획", "proposal_quote": q, "question": "800건 목표에 여유가 없는데 미달에는 어떻게 대비하십니까?"}]}, 0, "a")
     lq.pool.add_checked([{"kind": "위험대응", "criterion": "납품 계획", "proposal_quote": q, "talk_quote": "", "material_id": "QM-009", "question": "목표 800건이 기준선인데 이탈이 생기면 어떻게 관리하시겠습니까?"}], 1, "b")
     assert len(lq.pool.live()) == 1 and lq.pool.live()[0]["material_id"] == "QM-009"
+
+KEY = "altdoc|sample|880"
+DOC = {**ROW, "key": KEY, "speech_ref": None, "said_at": None, "stage": "documents"}
+SAID = "월 배송 물량은 팔백 건으로 잡았습니다."
+def report_row(new_id="QM-007"):                      # in the report the id is renumbered and what was said is added
+    return {**ROW, "id": new_id, "key": KEY, "speech_ref": {"said": True, "quote": SAID}}
+
+def test_the_report_row_with_the_same_key_adds_the_speech_and_is_not_asked_again():
+    async def run():
+        lq = seeded(make()); eng = engine(lq); await lq.add_materials({"stage": "documents", "qa_materials": [DOC]})
+        eng.first_question(); asked = eng.cur if eng.cur.live["material_key"] == KEY else eng._pop_fresh(); eng._asked(asked)
+        assert asked.live["material_key"] == KEY and not asked.live["talk_quote"]
+        await lq.feed(SAID); await lq.add_materials({"qa_materials": [report_row()]})
+        same = [q for q in lq.pool.q.values() if q["material_key"] == KEY]
+        assert len(same) == 1 and same[0]["talk_quote"] == SAID and len(lq.material_log) == 1
+        while (q := eng._pop_fresh()) is not None: assert q.live["material_key"] != KEY
+    asyncio.run(run())
+
+def test_the_report_may_arrive_while_the_document_row_is_still_being_read():
+    async def run():
+        gate = asyncio.Event(); lq = make(check_fn(gate=gate)); await lq.feed(SAID)
+        first = asyncio.create_task(lq.add_materials([DOC])); await asyncio.sleep(0.01)
+        await lq.add_materials([report_row()]); gate.set(); await asyncio.wait_for(first, 1)
+        same = [q for q in lq.pool.q.values() if q["material_key"] == KEY]
+        assert len(same) == 1 and same[0]["talk_quote"] == SAID
+    asyncio.run(run())
+
+def test_the_same_id_with_another_key_is_another_row():
+    rows = LQ.parse_materials([DOC, {**DOC, "key": "altdoc|other|30"}, {**ROW}])
+    assert len({r["key"] for r in rows}) == 3
+
+def test_engine_fetch_uses_only_the_configured_address_and_fails_softly(monkeypatch):
+    import httpx
+    from qa_lab.core.engine_client import fetch_document_materials
+    seen = []
+    def handle(request):
+        seen.append((str(request.url), request.headers.get("x-engine-token")))
+        return httpx.Response(200, json={"stage": "documents", "qa_materials": [DOC]}) if "abc123" in str(request.url) else httpx.Response(404)
+    async def get(pid):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as c: return await fetch_document_materials(pid, c)
+    monkeypatch.delenv("ENGINE_URL", raising=False)
+    for bad_pid, env in (("abc123", None), ("../secret", "http://engine.test"), ("zzz", "http://engine.test")):
+        if env: monkeypatch.setenv("ENGINE_URL", env)
+        try: asyncio.run(get(bad_pid)); assert False
+        except ValueError: pass
+    monkeypatch.setenv("ENGINE_TOKEN", "t-for-test")
+    assert len(asyncio.run(get("abc123"))["qa_materials"]) == 1
+    assert seen[-1] == ("http://engine.test/api/projects/abc123/qa_materials", "t-for-test")
+
+def test_a_stalled_request_gets_a_second_copy_and_the_first_answer_wins():
+    async def run():
+        calls = []; notes = []
+        async def make():
+            calls.append(1)
+            if len(calls) == 1: await asyncio.sleep(30)
+            return "second"
+        assert await asyncio.wait_for(LQ.hedged(make, after=0.05, note=notes.append), 2) == "second" and len(calls) == 2 and notes
+        calls.clear()
+        async def quick():
+            calls.append(1); return "only"
+        assert await LQ.hedged(quick, after=0.05) == "only" and len(calls) == 1
+        calls.clear()
+        async def rejected():
+            calls.append(1); raise ValueError("unsupported reasoning_effort")
+        try: await LQ.hedged(rejected, after=0.05); assert False
+        except ValueError: assert len(calls) == 1
+    asyncio.run(run())
+
+def test_speech_that_arrives_before_the_talk_text_is_attached_later():
+    async def run():
+        lq = make(); await lq.add_materials([DOC]); await lq.add_materials([report_row()])
+        q = next(q for q in lq.pool.q.values() if q["material_key"] == KEY); assert not q["talk_quote"]
+        await lq.feed(SAID)
+        assert q["talk_quote"] == SAID
+    asyncio.run(run())
