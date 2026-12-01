@@ -95,6 +95,12 @@
   font-weight: var(--font-weight-bold);
 }
 
+/* 안 올린 칸: 올릴 수 있는 형식·크기 (설명 아래 작은 회색 글) */
+.formats {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
 /* 올린 파일 이름과 상태 칩 — 오른쪽 정렬 */
 .file {
   display: flex;

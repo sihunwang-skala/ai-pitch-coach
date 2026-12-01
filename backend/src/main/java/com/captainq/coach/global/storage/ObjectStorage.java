@@ -3,7 +3,7 @@ package com.captainq.coach.global.storage;
 import java.util.Optional;
 
 /**
- * 파일 저장소 — 영상, timeline, (나중에) 문서가 같이 씀.
+ * 파일 저장소 — 영상, timeline, 문서 원본(DocumentStorage), 장표 그림이 같이 씀.
  * 배포에서는 S3(S3ObjectStorage), 로컬에서는 폴더(LocalObjectStorage)가 이 인터페이스를 구현한다.
  * 어느 쪽인지는 application.yaml의 storage.s3.enabled로 정해지고, 쓰는 쪽 코드는 바뀌지 않는다.
  *
@@ -24,6 +24,8 @@ public interface ObjectStorage {
 
     // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
     void put(String key, byte[] content, String contentType);
+
+    boolean putIfAbsent(String key, byte[] content, String contentType);
 
     // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기). 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
     byte[] get(String key);

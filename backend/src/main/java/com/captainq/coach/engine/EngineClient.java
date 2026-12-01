@@ -238,7 +238,7 @@ public class EngineClient {
 
     /**
      * RFP·제안서 파일에서 글자를 뽑음 (POST /api/extract, #91). 엔진은 파일을 저장하지 않고 글만 돌려줌.
-     * 엔진이 확장자(.pdf·.docx)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
+     * 엔진이 확장자(.pdf·.docx·.hwp·.hwpx — hwp는 12/1 은주 님이 넣는 중)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
      * 엔진 400(스캔 PDF·깨진 파일·hwp 등)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE, 그 밖의 실패는 ENGINE_UNAVAILABLE
      * 뽑은 글(RFP·제안서 본문)은 로그에 찍지 않음
      */
