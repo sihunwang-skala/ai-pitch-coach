@@ -49,24 +49,28 @@ export class AnalysisStartError extends Error {
   }
 }
 
-// 분석 시작 실패를 다시 해 볼 수 있는지. 같은 409라도 코드마다 다르게 다시 함
-// - 409 ATTEMPT_INVALID_STATUS: 잡아 둔 5분이 지나 서버가 늦은 성공을 막았거나, 다른 요청이 먼저 시작함 → 시작만 다시
-// - 409 VIDEO_NOT_UPLOADED: 서버가 업로드 완료를 아직 확인 못 함 → 업로드 완료 확인부터 다시 (영상이 없으면 그때 실패)
+// 분석 시작 실패를 다시 해 볼 수 있는지 — status가 아니라 오류 코드로 봄 (#151 승민 님: 다른 409까지 잡히지 않게)
+// - 409 ANALYSIS_START_RETRY: 접수 확정이 늦음(잡아 둔 5분이 지남, 다른 요청이 넘겨받음) → 시작만 다시 (#153)
+// - 409 VIDEO_NOT_UPLOADED: 서버가 업로드 완료를 아직 확인 못 함 → 업로드 완료 확인부터 다시 (#151 지원 님)
 // - 429 ANALYSIS_QUEUE_FULL: 분석이 밀려 있음 → 시작만 다시
-// 그 밖(하루 한도 ANALYSIS_DAILY_LIMIT, 다른 409 등)은 다시 해도 안 돼서 'none' → 예전처럼 회차를 지움
+// - 엔진·저장소가 잠깐 안 닿음(ENGINE_UNAVAILABLE 502, ENGINE_BUSY 503, ENGINE_TIMEOUT 504, STORAGE_UNAVAILABLE 502)
+//   → 서버가 잡아 둔 것을 풀어 둬서 시작만 다시. 엔진이 받았는데 답만 사라졌어도 같은 멱등 키라 같은 작업
+// 그 밖(하루 한도 ANALYSIS_DAILY_LIMIT, ATTEMPT_INVALID_STATUS 등)은 다시 해도 안 돼서 'none' → 예전처럼 회차를 지움
 type RestartKind = 'start' | 'checkUpload' | 'none';
 
+const START_AGAIN_CODES = new Set([
+  'ANALYSIS_START_RETRY',
+  'ANALYSIS_QUEUE_FULL',
+  'ENGINE_UNAVAILABLE',
+  'ENGINE_BUSY',
+  'ENGINE_TIMEOUT',
+  'STORAGE_UNAVAILABLE',
+]);
+
 function getRestartKind(error: unknown): RestartKind {
-  if (!(error instanceof ApiError)) return 'none';
-  switch (error.code) {
-    case 'ATTEMPT_INVALID_STATUS':
-    case 'ANALYSIS_QUEUE_FULL':
-      return 'start';
-    case 'VIDEO_NOT_UPLOADED':
-      return 'checkUpload';
-    default:
-      return 'none';
-  }
+  if (!(error instanceof ApiError) || error.code === null) return 'none';
+  if (error.code === 'VIDEO_NOT_UPLOADED') return 'checkUpload';
+  return START_AGAIN_CODES.has(error.code) ? 'start' : 'none';
 }
 
 // 다시 시작할 때 화면이 꺼낼 정보. 다시 시작할 수 없는 오류면 null
@@ -77,7 +81,7 @@ export function getAnalysisRestart(error: unknown): AnalysisRestart | null {
 // 분석 시작. 다시 해 볼 실패는 AnalysisStartError로 바꿔 던짐
 // checkUpload면 업로드 완료 확인을 먼저 다시 부름 (두 번 불러도 같은 결과, 서버가 저장소에 직접 물어봄).
 //   그게 실패하면(VIDEO_UPLOAD_INCOMPLETE = 영상이 저장소에 없음) 그 오류를 그대로 던짐 → 회차를 지우고 다시 올리게
-// ATTEMPT_INVALID_STATUS면 상태를 먼저 봄: 다른 요청이 이미 시작했으면(UPLOADING이 아님) 그 상태로 분석 중 창
+// 다시 시작했는데 다른 요청이 이미 시작했거나 잡고 있으면 서버가 200으로 지금 상태(ANALYZING·UPLOADING)를 줌 → 분석 중 창
 // 같은 회차·영상으로 다시 시작해도 서버가 같은 멱등 키로 엔진을 불러서 같은 작업을 다시 맡기지 않음
 async function startOrKeep(
   proposalId: number,
@@ -97,10 +101,6 @@ async function startOrKeep(
   } catch (error) {
     const kind = getRestartKind(error);
     if (kind === 'none' || !(error instanceof ApiError)) throw error;
-    if (error.code === 'ATTEMPT_INVALID_STATUS') {
-      const status = await getAttemptStatus(proposalId, restart.attemptId).catch(() => null);
-      if (status !== null && status.status !== 'UPLOADING') return status;
-    }
     throw new AnalysisStartError(error, { ...restart, checkUpload: kind === 'checkUpload' });
   }
 }

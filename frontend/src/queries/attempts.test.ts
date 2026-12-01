@@ -35,10 +35,12 @@ function attemptStatus(status: AttemptStatusResponse['status']): AttemptStatusRe
 }
 
 const conflict = (code: string) => new ApiError(409, code, `${code} 문장`);
+const START_RETRY = conflict('ANALYSIS_START_RETRY');
 const ATTEMPT_INVALID_STATUS = conflict('ATTEMPT_INVALID_STATUS');
 const VIDEO_NOT_UPLOADED = conflict('VIDEO_NOT_UPLOADED');
 const QUEUE_FULL = new ApiError(429, 'ANALYSIS_QUEUE_FULL', '분석이 밀려 있어요');
 const DAILY_LIMIT = new ApiError(429, 'ANALYSIS_DAILY_LIMIT', '오늘 한도를 다 썼어요');
+const ENGINE_UNAVAILABLE = new ApiError(502, 'ENGINE_UNAVAILABLE', '분석 엔진에 연결할 수 없어요');
 const UPLOAD_INCOMPLETE = new ApiError(
   409,
   'VIDEO_UPLOAD_INCOMPLETE',
@@ -78,25 +80,30 @@ beforeEach(() => {
     sizeBytes: 5,
   });
   vi.mocked(cancelAttempt).mockResolvedValue(undefined);
-  vi.mocked(getAttemptStatus).mockResolvedValue(attemptStatus('UPLOADING'));
 });
 
 describe('영상 올린 뒤 분석 시작이 실패했을 때', () => {
-  it('409 ATTEMPT_INVALID_STATUS면 회차를 남기고, 업로드 확인 없이 시작만 다시 할 정보를 줌', async () => {
-    const restart = await failStartWith(ATTEMPT_INVALID_STATUS);
+  it('409 ANALYSIS_START_RETRY면 회차를 남기고, 업로드 확인 없이 시작만 다시 할 정보를 줌', async () => {
+    const restart = await failStartWith(START_RETRY);
 
     expect(restart).toMatchObject({ attemptId: ATTEMPT_ID, videoId: VIDEO_ID, checkUpload: false });
-    expect(getAttemptStatus).toHaveBeenCalledTimes(1); // 다른 요청이 시작했는지 먼저 봄
     expect(cancelAttempt).not.toHaveBeenCalled();
   });
 
-  it('409 ATTEMPT_INVALID_STATUS인데 다른 요청이 이미 시작했으면 그 상태를 그대로 씀', async () => {
+  it('같은 409라도 ATTEMPT_INVALID_STATUS면 다시 시작하지 않고 회차를 지움', async () => {
     vi.mocked(startAnalysis).mockRejectedValueOnce(ATTEMPT_INVALID_STATUS);
-    vi.mocked(getAttemptStatus).mockResolvedValueOnce(attemptStatus('ANALYZING'));
 
-    await expect(submitRehearsal(PROPOSAL_ID, input)).resolves.toMatchObject({
-      status: 'ANALYZING',
-    });
+    const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
+
+    expect(failure).toBe(ATTEMPT_INVALID_STATUS);
+    expect(getAnalysisRestart(failure)).toBeNull();
+    expect(cancelAttempt).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID);
+  });
+
+  it('엔진이 잠깐 안 닿으면(ENGINE_UNAVAILABLE) 회차를 남김', async () => {
+    const restart = await failStartWith(ENGINE_UNAVAILABLE);
+
+    expect(restart.checkUpload).toBe(false);
     expect(cancelAttempt).not.toHaveBeenCalled();
   });
 
@@ -104,7 +111,6 @@ describe('영상 올린 뒤 분석 시작이 실패했을 때', () => {
     const restart = await failStartWith(VIDEO_NOT_UPLOADED);
 
     expect(restart.checkUpload).toBe(true);
-    expect(getAttemptStatus).not.toHaveBeenCalled(); // 상태 조회로 넘기지 않음
     expect(cancelAttempt).not.toHaveBeenCalled();
   });
 
@@ -126,7 +132,7 @@ describe('영상 올린 뒤 분석 시작이 실패했을 때', () => {
   });
 
   it('다른 코드의 409면 다시 시작하지 않고 회차를 지움', async () => {
-    const other = conflict('ATTEMPT_NOT_RETRYABLE');
+    const other = conflict('ATTEMPT_CREATE_CONFLICT');
     vi.mocked(startAnalysis).mockRejectedValueOnce(other);
 
     const failure = await submitRehearsal(PROPOSAL_ID, input).catch((caught: unknown) => caught);
@@ -145,7 +151,6 @@ describe('분석 다시 시작', () => {
     vi.mocked(putVideoToS3).mockClear();
     vi.mocked(completeVideoUpload).mockClear();
     vi.mocked(startAnalysis).mockClear();
-    vi.mocked(getAttemptStatus).mockClear();
     vi.mocked(startAnalysis).mockResolvedValueOnce(attemptStatus('ANALYZING'));
     return restart;
   }
@@ -155,16 +160,28 @@ describe('분석 다시 시작', () => {
     expect(requestVideoUpload).not.toHaveBeenCalled();
     expect(putVideoToS3).not.toHaveBeenCalled();
     expect(cancelAttempt).not.toHaveBeenCalled();
+    expect(getAttemptStatus).not.toHaveBeenCalled(); // 상태는 다시 시작 응답이 알려 줌(#153)
   }
 
-  it('ATTEMPT_INVALID_STATUS 뒤에는 업로드 확인 없이 같은 회차·영상으로 시작만 다시 부름', async () => {
-    const restart = await restartAfter(ATTEMPT_INVALID_STATUS);
+  it('ANALYSIS_START_RETRY 뒤에는 업로드 확인 없이 같은 회차·영상으로 시작만 다시 부름', async () => {
+    const restart = await restartAfter(START_RETRY);
 
     await expect(restartAnalysis(PROPOSAL_ID, restart)).resolves.toMatchObject({
       status: 'ANALYZING',
     });
     expect(completeVideoUpload).not.toHaveBeenCalled();
     expect(startAnalysis).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID, VIDEO_ID, input.timeline);
+    expectNoReupload();
+  });
+
+  it('다시 시작했는데 다른 요청이 잡고 있어 서버가 UPLOADING을 주면 그대로 돌려줌(분석 중 창이 이어서 물음)', async () => {
+    const restart = await restartAfter(START_RETRY);
+    vi.mocked(startAnalysis).mockReset();
+    vi.mocked(startAnalysis).mockResolvedValueOnce(attemptStatus('UPLOADING'));
+
+    await expect(restartAnalysis(PROPOSAL_ID, restart)).resolves.toMatchObject({
+      status: 'UPLOADING',
+    });
     expectNoReupload();
   });
 
