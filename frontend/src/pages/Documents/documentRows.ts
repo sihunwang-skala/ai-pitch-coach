@@ -8,7 +8,6 @@ export interface UploadRowMeta {
   badge: string; // 왼쪽 네모 안 글자
   label: string;
   hint: string; // 이름 아래 설명
-  filledHint?: string; // 올린 뒤에 대신 보일 설명 (없으면 hint 그대로)
   accept: string; // 파일 선택 창에서 고를 수 있는 확장자
   unit: string; // 분량 단위
 }
@@ -39,7 +38,6 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     badge: 'PPT',
     label: '발표 자료',
     hint: '스크립트 초안의 재료가 돼요',
-    filledHint: '다시 올리면 스크립트가 새로 만들어져요', // 서버가 옛 스크립트를 지우고 새 자료로 다시 만듦 (쓴 글도 사라짐)
     accept: '.pdf,.pptx',
     unit: '장',
   },
