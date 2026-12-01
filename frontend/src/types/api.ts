@@ -554,24 +554,48 @@ export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
 
-// ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
+// ── AI 코치 (POST /api/proposals/{proposalId}/coach) — 질문 하나에 답 하나, 저장 안 함 ──
+// attemptId가 있으면 그 회차 리포트 + 올린 자료를 근거로, 없으면(리허설 전) 올린 자료만 근거로 답함 (백엔드 #192 · 엔진 #189)
 export interface CoachQuestionRequest {
   question: string; // 1~500자
+  attemptId?: number; // 근거로 삼을 회차. 리허설 전이면 넣지 않음
 }
 
+// 근거가 어디서 나왔나: 발표 전사문 · 스크립트 · 장표 · RFP · 제안서 · 핵심 메시지
+export type CoachRefSource = 'TRANSCRIPT' | 'SCRIPT' | 'SLIDES' | 'RFP' | 'PROPOSAL' | 'MESSAGE';
+
 export interface CoachRef {
-  quote: string; // 발표자가 실제로 한 말 (전사문에 그대로 있는 것만)
-  startSec: number | null; // 그 말을 한 시각(초). 누르면 영상이 그 시각부터 재생
+  quote: string; // 근거 글 (발표자가 한 말 또는 자료의 글)
+  source: CoachRefSource;
+  page: number | null; // TRANSCRIPT · SCRIPT · SLIDES는 장 번호, RFP · PROPOSAL은 쪽. 모르면 null
+  startSec: number | null; // 그 말을 한 시각(초) — TRANSCRIPT만. 누르면 영상이 그 시각부터 재생
   slide: number | null; // 그때 장 번호. 모르면 null
   slideInAnswer: boolean | null; // 답이 말한 장과 같은가. false면 다른 장에서 한 말
 }
 
+// 스크립트에 넣을 추천 문장 — [스크립트에 넣기]로 그 장에 바로 넣음
+export interface CoachSuggestion {
+  slideNo: number; // 넣을 장 (지금 스크립트에 있는 장만 옴)
+  text: string; // 넣을 문장
+  after: string | null; // 그 장의 이 문장 바로 뒤에 넣음 (지금 스크립트에 그대로 있는 글). null이면 장 끝
+  seconds: number; // 말하는 예상 시간(초) — 스크립트 화면 예상 시간과 같은 식 (공백 뺀 글자 ÷ 5, 올림)
+}
+
 export interface CoachAnswer {
-  answerable: boolean; // false면 리포트로 답할 수 없는 질문 (answer가 그 안내)
+  answerable: boolean; // false면 근거로 답할 수 없는 질문 (answer가 그 안내)
   answer: string;
   refs: CoachRef[];
-  unverifiedNumbers: string[]; // 리포트·전사문·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
-  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 전사문·리포트에 없는 말
+  unverifiedNumbers: string[]; // 근거·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
+  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 근거에 없는 말
+  suggestion: CoachSuggestion | null; // 추천 문장이 없는 답이면 null
+}
+
+// 창을 열 때 코치가 먼저 거는 한 줄 (GET /api/proposals/{proposalId}/coach/opener?attemptId=)
+// 회차들의 메시지 연속 빠짐으로 코드가 만듦 (LLM 없음 → 하루 한도 안 씀). 할 말이 없으면 204 → null
+export interface CoachOpener {
+  text: string; // 예 "2회차까지 '…' 메시지를 한 번도 말하지 않았어요"
+  messageText: string; // 빠뜨린 메시지 글 — 이 글로 "넣을 문장 추천해 줘" 질문을 만듦
+  missedInARow: number; // 몇 회차 연속 빠뜨렸나
 }
 
 // ── 핵심 키워드 (꼭 전달할 메시지) — 자료 올리기 화면의 '2. 핵심 키워드 정리' ──

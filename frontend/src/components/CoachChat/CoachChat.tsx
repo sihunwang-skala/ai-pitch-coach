@@ -1,25 +1,35 @@
 // components/CoachChat/CoachChat.tsx — AI 코치 대화창 (화면 오른쪽 아래 버튼 → 창)
 // 피그마는 거의 모든 화면 오른쪽 아래에 'AI 코치' 버튼이 있음 → 헤더 틀(layouts/CoachLauncher)이 한 번만 띄움
-// 답의 근거는 회차 리포트 (엔진 #125): 리포트 화면은 보고 있는 회차, 그 밖에서는 마지막으로 분석이 끝난 회차.
-// 근거로 삼을 회차가 없으면(리허설 전·제안 밖) 창은 열리지만 이유 한 줄과 함께 입력칸을 꺼 둠
+// 답의 근거: 회차 리포트 + 올린 자료(RFP · 제안서 · 발표 자료 · 스크립트 · 핵심 메시지) (백엔드 #192 · 엔진 #189)
+// 회차는 리포트 화면이면 보고 있는 회차, 그 밖에서는 마지막으로 분석이 끝난 회차. 리허설 전이면 자료만으로 답함
+// 제안 밖(내 제안)이면 창은 열리지만 이유 한 줄과 함께 입력칸을 꺼 둠
 // 질문 하나에 답 하나. 대화는 이 탭에서만 기억하고 서버에 저장하지 않음
+// 창을 처음 열면 코치가 먼저 한 줄을 걺(빠뜨린 메시지, 없으면 intro). 그 아래 칩으로 넣을 문장을 물을 수 있음
+// 답에 추천 문장이 있으면 [스크립트에 넣기] 칩으로 그 장 스크립트에 바로 넣음
 // 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트 화면에서만, onSeek)
 // 버튼을 누르면 창이 버튼 자리(오른쪽 아래)에서 커지며 열리고 버튼은 사라짐. 닫으면 줄어들며 닫힌 뒤 버튼이 다시 나타남
 // 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach)
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MAX_COACH_QUESTION } from '@/api/coach';
+import { Toast } from '@/components/Toast/Toast';
+import { useToast } from '@/hooks/useToast';
 import { COACH_SUGGESTIONS } from '@/pages/Report/reportRules';
-import { useAskCoachMutation } from '@/queries/coach';
-import type { CoachAnswer, CoachRef } from '@/types/api';
+import {
+  useAskCoachMutation,
+  useCoachOpenerQuery,
+  useInsertSuggestionMutation,
+} from '@/queries/coach';
+import type { CoachAnswer, CoachRef, CoachSuggestion } from '@/types/api';
 import { formatClock } from '@/utils/duration';
+import { openerQuestion, refSourceLabel } from './coachRules';
 import styles from './CoachChat.module.css';
 
 const CLOSE_FALLBACK_MS = 400; // 닫는 움직임이 끝났다는 신호(animationend)가 안 오면 이 시간 뒤에 닫음 (닫는 움직임보다 김)
 
 interface CoachChatProps {
   proposalId: number | null; // 제안 밖 화면(내 제안)이면 null
-  attemptId: number | null; // 답의 근거로 삼을 회차. 없으면 null → 잠김
-  intro: string; // 대화가 비었을 때 보여 줄 한 줄 (잠겼으면 잠긴 이유)
+  attemptId: number | null; // 답의 근거로 삼을 회차. 없으면(리허설 전) null → 올린 자료만으로 답함
+  intro: string; // 코치가 먼저 걸 말이 없을 때 보여 줄 한 줄 (잠겼으면 잠긴 이유)
   placeholder: string; // 입력칸 안내
   canSeek?: boolean; // 영상이 있고 보여 주는 중이면 true → 인용의 시각을 눌러 옮길 수 있음 (리포트 화면)
   onSeek?: (sec: number) => void;
@@ -31,6 +41,7 @@ interface Turn {
   question: string;
   answer: CoachAnswer | null;
   error: string | null;
+  inserted: boolean; // 추천 문장을 스크립트에 넣었으면 true → [스크립트에 넣기] 칩을 다시 띄우지 않음
 }
 
 // closed: 버튼만 / open: 창 (여는 움직임) / closing: 창이 닫히는 움직임 중 (끝나면 closed → 버튼)
@@ -47,8 +58,10 @@ export function CoachChat({
   const [phase, setPhase] = useState<Phase>('closed');
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
-  const isLocked = proposalId === null || attemptId === null;
-  const ask = useAskCoachMutation(proposalId ?? 0, attemptId ?? 0); // 잠겼으면 부르지 않음
+  const isLocked = proposalId === null;
+  const ask = useAskCoachMutation(proposalId ?? 0, attemptId); // 잠겼으면 부르지 않음
+  const insert = useInsertSuggestionMutation(proposalId ?? 0);
+  const { toast, showToast } = useToast();
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
@@ -56,6 +69,9 @@ export function CoachChat({
   const nextIdRef = useRef(1);
   // 한 번이라도 열었는지 — 처음 화면을 열 때는 버튼에 포커스를 주지 않고, 버튼이 다시 나타나는 움직임도 열었다 닫은 뒤에만
   const [hasOpened, setHasOpened] = useState(false);
+  // 코치가 먼저 거는 한 줄 — 처음 열 때 받음. 못 받거나 할 말이 없으면 intro
+  const opener = useCoachOpenerQuery(proposalId, attemptId, hasOpened);
+  const openerLine = opener.data ?? null;
 
   const isOpen = phase !== 'closed';
 
@@ -89,7 +105,7 @@ export function CoachChat({
     const question = text.trim();
     if (question === '' || ask.isPending || isLocked) return;
     const id = nextIdRef.current++;
-    setTurns((prev) => [...prev, { id, question, answer: null, error: null }]);
+    setTurns((prev) => [...prev, { id, question, answer: null, error: null, inserted: false }]);
     setDraft('');
     ask.mutate(question, {
       onSuccess: (answer) =>
@@ -115,10 +131,37 @@ export function CoachChat({
     }
   }
 
-  // 예시 질문 칩: 비어 있을 때와 마지막 답 아래에 (피그마). 이미 물은 질문은 빼고, 답을 기다리는 동안은 숨김
+  // 추천 문장을 그 장 스크립트에 넣음. 넣은 뒤에는 그 답의 칩을 거둠
+  function insertSuggestion(turnId: number, suggestion: CoachSuggestion) {
+    if (insert.isPending) return;
+    insert.mutate(suggestion, {
+      onSuccess: () => {
+        setTurns((prev) =>
+          prev.map((turn) => (turn.id === turnId ? { ...turn, inserted: true } : turn)),
+        );
+        showToast(`${suggestion.slideNo}장 스크립트에 넣었어요`);
+      },
+      onError: (error) => showToast(error.message),
+    });
+  }
+
+  // 칩: 비어 있을 때와 마지막 답 아래에 (피그마). 답을 기다리는 동안은 숨김
+  // - 마지막 답에 추천 문장이 있으면 맨 앞에 [스크립트에 넣기]
+  // - 아직 묻지 않았고 코치가 먼저 말을 걸었으면 맨 앞에 그 메시지를 넣을 문장 묻기
+  // - 예시 질문은 리포트를 근거로 한 것이라 회차가 있을 때만. 이미 물은 질문은 뺌
+  const lastTurn = turns.at(-1);
+  const lastSuggestion = lastTurn?.answer?.suggestion ?? null;
+  const insertTarget =
+    lastTurn !== undefined && lastSuggestion !== null && !lastTurn.inserted
+      ? { turnId: lastTurn.id, suggestion: lastSuggestion }
+      : null;
   const asked = new Set(turns.map((turn) => turn.question));
-  const suggestions =
-    ask.isPending || isLocked ? [] : COACH_SUGGESTIONS.filter((q) => !asked.has(q));
+  const questions = [
+    ...(openerLine !== null ? [openerQuestion(openerLine.messageText)] : []),
+    ...(attemptId !== null ? COACH_SUGGESTIONS : []),
+  ].filter((question) => !asked.has(question));
+  const suggestions = ask.isPending || isLocked ? [] : questions;
+  const showChips = !ask.isPending && (insertTarget !== null || suggestions.length > 0);
 
   // 창이 열려 있거나 닫히는 중이면 버튼은 없음 → 다 닫힌 뒤에 다시 나타남 (한 번 열었다 닫은 뒤에만 나타나는 움직임)
   if (!isOpen) {
@@ -138,87 +181,110 @@ export function CoachChat({
   }
 
   return (
-    <section
-      className={`${styles.panel} ${phase === 'closing' ? styles.closing : ''}`}
-      role="dialog"
-      aria-labelledby={titleId}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') close();
-      }}
-      onAnimationEnd={(event) => {
-        // 창 자체의 닫는 움직임만 (안쪽 요소의 움직임 신호는 건너뜀)
-        if (event.target === event.currentTarget && phase === 'closing') setPhase('closed');
-      }}
-    >
-      <header className={styles.head}>
-        <h2 id={titleId} className={styles.title}>
-          AI 코치
-        </h2>
-        <button type="button" className={styles.close} onClick={close}>
-          닫기
-        </button>
-      </header>
-
-      <div className={styles.log} ref={logRef} aria-live="polite">
-        {turns.length === 0 && <p className={styles.empty}>{intro}</p>}
-        {turns.map((turn) => (
-          <div key={turn.id} className={styles.turn}>
-            <p className={styles.question}>{turn.question}</p>
-            {turn.answer !== null && (
-              <AnswerBubble answer={turn.answer} canSeek={canSeek} onSeek={onSeek} />
-            )}
-            {turn.error !== null && (
-              <p className={`${styles.answer} ${styles.failed}`} role="alert">
-                {turn.error}
-              </p>
-            )}
-            {turn.answer === null && turn.error === null && (
-              <p className={`${styles.answer} ${styles.waiting}`}>답을 쓰는 중…</p>
-            )}
-          </div>
-        ))}
-        {suggestions.length > 0 && (
-          <ul className={styles.suggestions} aria-label="예시 질문">
-            {suggestions.map((suggestion) => (
-              <li key={suggestion}>
-                <button
-                  type="button"
-                  className={styles.suggestion}
-                  onClick={() => send(suggestion)}
-                >
-                  {suggestion}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {/* 피그마: 둥근 한 줄 칸 안에 "보내기". 500자는 서버·엔진 한도 */}
-      <form onSubmit={handleSubmit}>
-        <div className={styles.inputBox}>
-          <input
-            ref={inputRef}
-            type="text"
-            className={styles.input}
-            value={draft}
-            maxLength={MAX_COACH_QUESTION}
-            placeholder={placeholder}
-            aria-label="AI 코치에게 물을 질문"
-            disabled={isLocked}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          <button
-            type="submit"
-            className={styles.send}
-            disabled={isLocked || ask.isPending || draft.trim() === ''}
-          >
-            보내기
+    <>
+      <section
+        className={`${styles.panel} ${phase === 'closing' ? styles.closing : ''}`}
+        role="dialog"
+        aria-labelledby={titleId}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') close();
+        }}
+        onAnimationEnd={(event) => {
+          // 창 자체의 닫는 움직임만 (안쪽 요소의 움직임 신호는 건너뜀)
+          if (event.target === event.currentTarget && phase === 'closing') setPhase('closed');
+        }}
+      >
+        <header className={styles.head}>
+          <h2 id={titleId} className={styles.title}>
+            AI 코치
+          </h2>
+          <button type="button" className={styles.close} onClick={close}>
+            닫기
           </button>
+        </header>
+
+        <div className={styles.log} ref={logRef} aria-live="polite">
+          {openerLine !== null ? (
+            <div className={styles.answer}>
+              <p className={styles.answerText}>{openerLine.text}</p>
+            </div>
+          ) : (
+            // 첫 말을 받는 동안에는 비워 둠 (안내가 잠깐 떴다 바뀌지 않게)
+            turns.length === 0 && !opener.isLoading && <p className={styles.empty}>{intro}</p>
+          )}
+          {turns.map((turn) => (
+            <div key={turn.id} className={styles.turn}>
+              <p className={styles.question}>{turn.question}</p>
+              {turn.answer !== null && (
+                <AnswerBubble answer={turn.answer} canSeek={canSeek} onSeek={onSeek} />
+              )}
+              {turn.error !== null && (
+                <p className={`${styles.answer} ${styles.failed}`} role="alert">
+                  {turn.error}
+                </p>
+              )}
+              {turn.answer === null && turn.error === null && (
+                <p className={`${styles.answer} ${styles.waiting}`}>답을 쓰는 중…</p>
+              )}
+            </div>
+          ))}
+          {showChips && (
+            <ul className={styles.suggestions} aria-label="예시 질문">
+              {insertTarget !== null && (
+                <li>
+                  <button
+                    type="button"
+                    className={styles.suggestion}
+                    disabled={insert.isPending}
+                    onClick={() => insertSuggestion(insertTarget.turnId, insertTarget.suggestion)}
+                  >
+                    스크립트에 넣기
+                  </button>
+                </li>
+              )}
+              {suggestions.map((suggestion) => (
+                <li key={suggestion}>
+                  <button
+                    type="button"
+                    className={styles.suggestion}
+                    onClick={() => send(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      </form>
-    </section>
+
+        {/* 피그마: 둥근 한 줄 칸 안에 "보내기". 500자는 서버·엔진 한도 */}
+        <form onSubmit={handleSubmit}>
+          <div className={styles.inputBox}>
+            <input
+              ref={inputRef}
+              type="text"
+              className={styles.input}
+              value={draft}
+              maxLength={MAX_COACH_QUESTION}
+              placeholder={placeholder}
+              aria-label="AI 코치에게 물을 질문"
+              disabled={isLocked}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+            <button
+              type="submit"
+              className={styles.send}
+              disabled={isLocked || ask.isPending || draft.trim() === ''}
+            >
+              보내기
+            </button>
+          </div>
+        </form>
+      </section>
+      {/* 창 밖에 그림 — 창은 여닫는 움직임(transform) 때문에 안에 두면 화면 아래가 아니라 창 기준으로 뜸 */}
+      {toast !== null && <Toast message={toast} />}
+    </>
   );
 }
 
@@ -239,6 +305,12 @@ function AnswerBubble({
   return (
     <div className={`${styles.answer} ${answer.answerable ? '' : styles.unanswerable}`}>
       <p className={styles.answerText}>{answer.answer}</p>
+      {/* 피그마: “넣을 문장” 약 8초 분량이에요. */}
+      {answer.suggestion !== null && (
+        <p className={styles.answerText}>
+          “{answer.suggestion.text}” 약 {answer.suggestion.seconds}초 분량이에요.
+        </p>
+      )}
       {answer.refs.length > 0 && (
         <ul className={styles.refs}>
           {answer.refs.map((ref, index) => (
@@ -246,17 +318,17 @@ function AnswerBubble({
           ))}
         </ul>
       )}
-      {/* AI가 리포트·전사문에 없는 숫자나 말을 썼을 수 있음 → 그대로 믿지 않게 따로 표시 (엔진이 골라 줌) */}
+      {/* AI가 근거에 없는 숫자나 말을 썼을 수 있음 → 그대로 믿지 않게 따로 표시 (엔진이 골라 줌) */}
       {unverified.length > 0 && (
-        <p className={styles.unverified}>
-          확인이 필요해요: 리포트·발표에 없는 {unverified.join(', ')}
-        </p>
+        <p className={styles.unverified}>확인이 필요해요: 근거에 없는 {unverified.join(', ')}</p>
       )}
     </div>
   );
 }
 
-// 근거 인용 한 줄: "▶ 06:58 · 7장 · '…'" (시각을 누르면 그 장면부터 재생)
+// 근거 인용 한 줄
+// - 발표 전사문: "▶ 06:58 · 7장 · '…'" (시각을 누르면 그 장면부터 재생)
+// - 자료: "RFP 12쪽 · '…'"처럼 어디서 나왔는지
 function RefLine({
   coachRef,
   canSeek,
@@ -268,8 +340,10 @@ function RefLine({
 }) {
   const { quote, startSec, slide, slideInAnswer } = coachRef;
   const time = startSec === null ? null : formatClock(Math.round(startSec));
+  const sourceLabel = refSourceLabel(coachRef);
   return (
     <li className={styles.ref}>
+      {sourceLabel !== null && <span className={styles.slide}>{sourceLabel}</span>}
       {time !== null &&
         (canSeek ? (
           <button type="button" className={styles.seek} onClick={() => onSeek(startSec ?? 0)}>
@@ -278,7 +352,7 @@ function RefLine({
         ) : (
           <span className={styles.time}>{time}</span>
         ))}
-      {slide !== null && <span className={styles.slide}>{slide}장</span>}
+      {sourceLabel === null && slide !== null && <span className={styles.slide}>{slide}장</span>}
       <span className={styles.quote}>
         “{quote}”
         {slideInAnswer === false && <span className={styles.otherSlide}> (다른 장에서 한 말)</span>}
