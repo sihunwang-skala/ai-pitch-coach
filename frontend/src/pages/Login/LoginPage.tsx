@@ -1,6 +1,6 @@
 // pages/Login/LoginPage.tsx — 로그인 (미리 넣어 둔 계정 5개만). 성공하면 내 제안으로 감
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { signIn } from '@/lib/session';
 import { MOCK_ACCOUNTS } from '@/mocks/user';
@@ -71,13 +71,6 @@ export function LoginPage() {
         <button className={styles.submit} type="submit">
           로그인
         </button>
-
-        <p className={styles.foot}>
-          계정이 없나요?{' '}
-          <Link className={styles.footLink} to={paths.signup()}>
-            회원가입
-          </Link>
-        </p>
 
         {/* 개발 서버에서만: 계정을 누르면 이메일 칸에 채워 줌 */}
         {import.meta.env.DEV && (
