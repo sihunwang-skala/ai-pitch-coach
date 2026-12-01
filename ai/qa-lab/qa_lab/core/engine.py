@@ -411,6 +411,8 @@ class QAEngine:
         """Never drill one area twice: wrong / don't-know -> new area; right or partial -> at most one deeper follow-up, then new area."""
         if a.contradictions and self.followups < 1: return Action.CHALLENGE
         if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
+        queue = getattr(self, "queue", None)
+        if self.followups >= 1 and queue is not None and any(q.source == "user" for q in queue.pending()): return Action.SWITCH      # the person's own questions must all get their turn
         return Action.DEEPEN if self.followups < MAX_FU else Action.SWITCH      # follow-up of a follow-up allowed, at most MAX_FU per question
     def sync_bank(self):
         """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""
