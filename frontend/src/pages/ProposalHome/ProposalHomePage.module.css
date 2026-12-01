@@ -243,15 +243,80 @@
 }
 
 /* ── 발표 팁 띠 ── */
+/* 띠는 움직이지 않음. 글이 굴러가며 띠 위아래 여백으로 넘어가는 부분은 띠 모서리에서 잘림 */
 .tip {
+  overflow: hidden;
   padding: var(--space-3) var(--space-4-5);
   border-radius: var(--radius-lg);
   background: linear-gradient(90deg, var(--color-header), var(--color-primary));
   box-shadow: 0 6px 10px var(--color-shadow);
+}
+
+/* 지난 팁 글과 다음 팁 글을 같은 칸에 겹침 (grid 1칸). perspective가 있어야 굴러가는 글이 입체로 보임 */
+.tipStage {
+  --tip-depth: 12px; /* 블록 축의 깊이 (글 칸 높이의 반). 실제 값은 TipBanner가 재서 넣음 */
+  --tip-roll: 0.7s cubic-bezier(0.33, 1, 0.68, 1); /* 부드럽게 출발해 천천히 멈춤 */
+  display: grid;
+  perspective: 600px;
+}
+
+.tipText {
+  grid-area: 1 / 1;
+  margin: 0;
   font-size: var(--font-lead);
   font-weight: var(--font-weight-medium);
   color: var(--color-on-primary);
   text-align: center;
+}
+
+/* 넘길 때 두 글: 글 칸 가운데(앞에서 --tip-depth만큼 안쪽)를 축으로 같이 위로 90도 돎 */
+.tipOut,
+.tipIn {
+  backface-visibility: hidden;
+}
+
+.tipOut {
+  animation: tip-roll-out var(--tip-roll) both;
+  pointer-events: none;
+}
+
+/* 다 올라오면 변형을 풀어 글자가 흐려지지 않게 (backwards) */
+.tipIn {
+  animation: tip-roll-in var(--tip-roll) backwards;
+}
+
+@keyframes tip-roll-out {
+  from {
+    transform: translateZ(calc(var(--tip-depth) * -1)) rotateX(0deg) translateZ(var(--tip-depth));
+    opacity: 1;
+  }
+
+  to {
+    transform: translateZ(calc(var(--tip-depth) * -1)) rotateX(90deg) translateZ(var(--tip-depth));
+    opacity: 0;
+  }
+}
+
+@keyframes tip-roll-in {
+  from {
+    transform: translateZ(calc(var(--tip-depth) * -1)) rotateX(-90deg) translateZ(var(--tip-depth));
+    opacity: 0;
+  }
+
+  to {
+    transform: translateZ(calc(var(--tip-depth) * -1)) rotateX(0deg) translateZ(var(--tip-depth));
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tipOut {
+    display: none;
+  }
+
+  .tipIn {
+    animation: none;
+  }
 }
 
 /* ── 이어서 할 일 + 발표까지 달력 ── */
