@@ -1,5 +1,6 @@
 package com.captainq.coach.script;
 
+import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageRepository;
@@ -9,6 +10,7 @@ import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
 import com.captainq.coach.script.dto.ScriptView;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.util.List;
 import java.util.Optional;
@@ -17,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +33,8 @@ class ScriptServiceTest {
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
     private final ScriptService service = new ScriptService(scriptSlideRepository, proposalRepository,
             keyMessageRepository, new ScriptAssembler());
+
+    private static final DocumentRef SOURCE = new DocumentRef(3L, 1); // 지금 올려 둔 발표 자료
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -57,11 +62,11 @@ class ScriptServiceTest {
     }
 
     @Test
-    void 읽은_장들로_스크립트_줄을_만듦_글은_노트_없으면_빈_글() {
+    void 줄이_없으면_읽은_장들로_만듦_글은_노트_없으면_빈_글() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
-        when(scriptSlideRepository.existsByProposalId(7L)).thenReturn(false);
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L)).thenReturn(List.of());
 
-        service.createSlides(7L, List.of(
+        service.replaceSlides(7L, SOURCE, List.of(
                 new SlideContent(1, "표지", "2026 제안", "안녕하십니까."),
                 new SlideContent(2, "목차", null, null)));
 
@@ -73,16 +78,60 @@ class ScriptServiceTest {
                         ScriptSlide::getText, ScriptSlide::isAiDraft)
                 .containsExactly(tuple(1, "표지", "2026 제안", "안녕하십니까.", false),
                         tuple(2, "목차", null, "", false));
+        assertThat(saved.getValue()).allMatch(slide -> slide.isFrom(SOURCE));
     }
 
     @Test
-    void 스크립트_줄이_이미_있으면_다시_만들지_않음() {
+    void 다른_자료로_만든_줄이_있으면_지우고_새로_만듦() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
-        when(scriptSlideRepository.existsByProposalId(7L)).thenReturn(true);
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "옛 표지", "예전에 쓴 글")));
+        DocumentRef reuploaded = new DocumentRef(SOURCE.documentId(), SOURCE.version() + 1);
 
-        service.createSlides(7L, List.of(new SlideContent(1, "표지", null, null)));
+        service.replaceSlides(7L, reuploaded, List.of(new SlideContent(1, "새 표지", null, null)));
 
+        InOrder order = inOrder(scriptSlideRepository);
+        order.verify(scriptSlideRepository).deleteAllByProposalId(7L);
+        order.verify(scriptSlideRepository).flush();
+        order.verify(scriptSlideRepository).saveAll(anyList());
+    }
+
+    @Test
+    void 같은_자료로_이미_만들었으면_다시_만들지_않음() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "쓴 글")));
+
+        service.replaceSlides(7L, SOURCE, List.of(new SlideContent(1, "표지", null, null)));
+
+        verify(scriptSlideRepository, never()).deleteAllByProposalId(7L);
         verify(scriptSlideRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void 자료를_지웠으면_줄만_지움() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "쓴 글")));
+
+        service.replaceSlides(7L, null, List.of());
+
+        verify(scriptSlideRepository).deleteAllByProposalId(7L);
+        verify(scriptSlideRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void 지금_자료로_만든_줄인지_판단함() {
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "")));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(8L)).thenReturn(List.of());
+
+        assertThat(service.isUpToDate(7L, SOURCE)).isTrue();
+        assertThat(service.isUpToDate(7L, new DocumentRef(SOURCE.documentId(), 2))).isFalse(); // 다시 올림
+        assertThat(service.isUpToDate(7L, new DocumentRef(99L, 1))).isFalse();                 // 지웠다 올림 (버전은 같아도 다른 문서)
+        assertThat(service.isUpToDate(7L, null)).isFalse();                                    // 자료를 지움
+        assertThat(service.isUpToDate(8L, SOURCE)).isFalse();                                  // 아직 안 만듦
+        assertThat(service.isUpToDate(8L, null)).isTrue();                                     // 자료도 줄도 없음
     }
 
     @Test
@@ -111,6 +160,6 @@ class ScriptServiceTest {
     }
 
     private ScriptSlide slide(int slideNo, String title, String text) {
-        return ScriptSlide.drafted(proposal, new SlideContent(slideNo, title, null, text));
+        return ScriptSlide.drafted(proposal, new SlideContent(slideNo, title, null, text), SOURCE);
     }
 }

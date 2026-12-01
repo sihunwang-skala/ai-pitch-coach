@@ -22,6 +22,7 @@ import { parseId } from '@/utils/params';
 import { ConditionsCard } from './components/ConditionsCard';
 import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
+import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
 import { UploadCard, type RowError } from './components/UploadCard';
 import { findDocument } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
@@ -51,11 +52,28 @@ function Documents({ proposalId }: { proposalId: number }) {
     );
   }
 
-  function handleDelete(document: DocumentResponse) {
+  // 발표 자료는 지우면 써 둔 스크립트도 지워져서, ✕를 누르면 확인 창부터 띄움 (값이 있으면 창이 열린 것)
+  const [slidesToReplace, setSlidesToReplace] = useState<DocumentResponse | null>(null);
+
+  function deleteDocument(document: DocumentResponse) {
     setRowError(null);
     remove.mutate(document.id, {
       onError: (error) => setRowError({ type: document.type, message: error.message }),
     });
+  }
+
+  function handleDelete(document: DocumentResponse) {
+    if (document.type === 'SLIDES') {
+      setSlidesToReplace(document);
+      return;
+    }
+    deleteDocument(document);
+  }
+
+  function handleConfirmReplace() {
+    if (slidesToReplace === null) return;
+    deleteDocument(slidesToReplace);
+    setSlidesToReplace(null);
   }
 
   // 핵심 키워드 — 받기 전에는 빈 목록. 더하거나 지울 때마다 목록을 통째로 저장
@@ -138,6 +156,13 @@ function Documents({ proposalId }: { proposalId: number }) {
           <NextStepCard proposalId={proposalId} hasSlides={hasSlides} />
         </div>
       </div>
+      {slidesToReplace !== null && (
+        <ReplaceSlidesDialog
+          fileName={slidesToReplace.fileName}
+          onConfirm={handleConfirmReplace}
+          onClose={() => setSlidesToReplace(null)}
+        />
+      )}
     </PageHero>
   );
 }

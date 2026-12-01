@@ -133,6 +133,12 @@ public class DocumentService {
                 .map(Document::getVersion);
     }
 
+    // 그 제안에 올린 그 종류 문서가 어느 파일인지 (문서 줄 번호 + 버전, 파일은 읽지 않음). 올린 적 없으면 빈 Optional
+    public Optional<DocumentRef> findLatestRef(Long proposalId, DocumentType type) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .map(document -> new DocumentRef(document.getId(), document.getVersion()));
+    }
+
     /**
      * 그 제안에 올린 그 종류 문서의 최신 파일 (같은 종류는 한 줄이고 다시 올리면 버전만 올라가서, 그 한 줄이 최신).
      * 올린 적 없으면 빈 Optional. 엔진 발표 건에 발표 자료(SLIDES)를 보낼 때 씀 (안건 6 ②)

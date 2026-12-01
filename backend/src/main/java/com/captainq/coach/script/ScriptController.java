@@ -26,7 +26,9 @@ public class ScriptController {
     private final ScriptLoader scriptLoader;
     private final ScriptService scriptService;
 
-    // 처음 열면 올려 둔 발표 자료를 읽어 장마다 줄을 만듦 (발표자 노트가 처음 글). 발표 자료가 없으면 slides가 빈 리스트
+    // 처음 열면 올려 둔 발표 자료를 읽어 장마다 줄을 만듦 (발표자 노트가 처음 글). 발표 자료가 없으면 slides가 빈 리스트.
+    // 발표 자료가 바뀌었으면 있던 줄을 지우고 다시 만듦.
+    // ※ GET이지만 이렇게 DB에 쓰기도 함 → 로그인·권한을 붙일 때 "읽기 권한"만으로 열리게 두면 안 됨 (#155 리뷰)
     @Operation(summary = "발표 스크립트 화면 (장별 글 · 키워드 반영 · 예상 시간)")
     @GetMapping
     public ScriptView getScript(@PathVariable Long proposalId) {

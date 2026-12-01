@@ -13,9 +13,6 @@ public interface ScriptSlideRepository extends JpaRepository<ScriptSlide, Long> 
     // 한 장. 없는 장 번호면 빈 Optional
     Optional<ScriptSlide> findByProposalIdAndSlideNo(Long proposalId, int slideNo);
 
-    // 스크립트 줄을 이미 만들었는지
-    boolean existsByProposalId(Long proposalId);
-
-    // 제안을 지울 때 (FK 때문에 제안보다 먼저)
+    // 제안을 지울 때 (FK 때문에 제안보다 먼저) · 발표 자료가 바뀌어 스크립트를 다시 만들 때
     void deleteAllByProposalId(Long proposalId);
 }

@@ -1,5 +1,6 @@
 package com.captainq.coach.script;
 
+import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageSource;
 import com.captainq.coach.proposal.Proposal;
@@ -55,6 +56,16 @@ class ScriptAssemblerTest {
     }
 
     @Test
+    void 키워드는_공백과_줄바꿈을_빼고_비교함() {
+        List<ScriptSlide> slides = List.of(slide(1, "5년 기준 TCO30%절감을\n기대합니다."), slide(2, "전담 PM"));
+
+        assertThat(assembler.findSlideNos(slides, " TCO 30% 절감 ")).containsExactly(1); // 띄어쓰기가 달라도 찾음
+        assertThat(assembler.findSlideNos(slides, "   ")).isEmpty();                    // 빈 키워드는 어디에도 없는 것
+        assertThat(assembler.countKeywords(slides.get(0), List.of(message("TCO 30% 절감"), message("전담PM"))))
+                .isEqualTo(1);
+    }
+
+    @Test
     void 화면_전체를_조립함() {
         List<ScriptSlide> slides = List.of(slide(1, "가나다라마바"), slide(2, "전담 PM이 책임집니다."));
 
@@ -71,7 +82,7 @@ class ScriptAssemblerTest {
     }
 
     private ScriptSlide slide(int slideNo, String text) {
-        return ScriptSlide.drafted(proposal, new SlideContent(slideNo, "제목", null, text));
+        return ScriptSlide.drafted(proposal, new SlideContent(slideNo, "제목", null, text), new DocumentRef(1L, 1));
     }
 
     private KeyMessage message(String text) {

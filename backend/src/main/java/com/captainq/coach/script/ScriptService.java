@@ -1,5 +1,6 @@
 package com.captainq.coach.script;
 
+import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -34,22 +35,39 @@ public class ScriptService {
         return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes());
     }
 
-    // 스크립트 줄을 이미 만들었는지 (ScriptLoader가 발표 자료를 읽을지 정할 때 봄)
-    public boolean hasSlides(Long proposalId) {
-        return scriptSlideRepository.existsByProposalId(proposalId);
+    /**
+     * 지금 있는 스크립트 줄이 지금 올려 둔 발표 자료(source)로 만든 것인지 (ScriptLoader가 파일을 다시 읽을지 정할 때 봄).
+     * 자료가 없으면(source == null) 줄도 없어야 맞음. 자료가 있으면 줄이 있고 그 자료로 만든 것이어야 맞음.
+     * ※ 읽지 못한 자료(장이 0개)는 줄이 없어서 열 때마다 다시 읽어 봄 — 못 여는 파일은 올릴 때 막혀서 드묾
+     */
+    public boolean isUpToDate(Long proposalId, DocumentRef source) {
+        List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
+        if (source == null) {
+            return slides.isEmpty();
+        }
+        return !slides.isEmpty() && slides.stream().allMatch(slide -> slide.isFrom(source));
     }
 
-    // 발표 자료에서 읽은 장들로 스크립트 줄을 처음 만듦. 이미 있으면 아무것도 안 함
+    /**
+     * 스크립트 줄을 그 발표 자료(source)에서 읽은 장들로 바꿈: 있던 줄은 모두 지우고(쓴 글도 사라짐) 새로 만듦.
+     * 자료를 지운 경우는 source가 null이고 contents가 빈 리스트 → 지우기만 함.
+     * 먼저 온 요청이 같은 자료로 이미 만들었으면 아무것도 안 함
+     */
     @Transactional
-    public void createSlides(Long proposalId, List<SlideContent> contents) {
+    public void replaceSlides(Long proposalId, DocumentRef source, List<SlideContent> contents) {
         // 제안을 잠그고 읽음 — 화면을 동시에 두 번 열어 둘 다 "없네, 만들자"가 되면 스크립트가 두 벌 생김 → 한쪽씩 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-        if (scriptSlideRepository.existsByProposalId(proposalId)) {
-            return; // 먼저 온 요청이 이미 만듦
+        if (isUpToDate(proposalId, source)) {
+            return; // 먼저 온 요청이 이미 맞춰 둠
+        }
+        scriptSlideRepository.deleteAllByProposalId(proposalId);
+        scriptSlideRepository.flush(); // 지우기를 먼저 DB에 보냄 (새 줄 넣기와 순서가 섞이지 않게)
+        if (source == null) {
+            return;
         }
         List<ScriptSlide> slides = contents.stream()
-                .map(content -> ScriptSlide.drafted(proposal, content))
+                .map(content -> ScriptSlide.drafted(proposal, content, source))
                 .toList();
         scriptSlideRepository.saveAll(slides);
     }

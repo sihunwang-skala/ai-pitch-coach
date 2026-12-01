@@ -2,7 +2,7 @@ package com.captainq.coach.script;
 
 /**
  * 발표 자료 한 장에서 읽은 것 (서버 안에서만 씀, API 응답이 아님).
- * SlideTextReader가 파일에서 읽어 만들고, ScriptService.createSlides가 이걸로 스크립트 줄을 처음 만듦
+ * SlideTextReader가 파일에서 읽어 만들고, ScriptService.replaceSlides가 이걸로 스크립트 줄을 만듦
  */
 public record SlideContent(
         int slideNo,       // 1부터. pptx는 숨긴 슬라이드를 빼고 다시 매긴 번호 (엔진·쪽 수 세기와 같음)

@@ -16,7 +16,8 @@ export function useDocumentsQuery(proposalId: number) {
   });
 }
 
-// 올린 뒤 문서 목록과 내 제안 목록(마지막 작업 시각)을 다시 받음
+// 올린 뒤 문서 목록과 내 제안 목록(마지막 작업 시각)을 다시 받음.
+// 발표 스크립트도 다시 받음 — 발표 자료가 바뀌면 서버가 스크립트를 새로 만들어서, 받아 둔 옛 스크립트를 보여 주면 안 됨
 export function useUploadDocumentMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -24,6 +25,7 @@ export function useUploadDocumentMutation(proposalId: number) {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.documents(proposalId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) });
     },
   });
 }
@@ -36,6 +38,7 @@ export function useDeleteDocumentMutation(proposalId: number) {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.documents(proposalId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
+      queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) });
     },
   });
 }
