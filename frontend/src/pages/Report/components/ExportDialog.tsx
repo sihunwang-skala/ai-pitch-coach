@@ -142,6 +142,9 @@ export function ExportDialog({
           .getPropertyValue('--color-surface')
           .trim(),
       });
+      // 그리는 사이에 창을 닫았으면(닫기·취소·Esc) 문서가 화면에서 빠져 모양이 어긋난 그림이라 내려받지 않음 (#176 인서 님)
+      // 만드는 동안 닫기를 막지는 않음 — 오래 걸릴 때 빠져나갈 길은 남겨 둠
+      if (!node.isConnected) return;
       const link = document.createElement('a');
       link.href = dataUrl;
       link.download = `${fileName}.png`;
