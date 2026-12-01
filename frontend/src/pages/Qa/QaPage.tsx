@@ -11,6 +11,7 @@ import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useMyQuestionsQuery } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -63,8 +64,12 @@ function QaGate({ proposalId }: { proposalId: number }) {
 
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
+  const myQuestions = useMyQuestionsQuery(proposalId); // 연습을 시작할 때 서버에 같이 보냄
   const { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } =
-    useQaSession();
+    useQaSession({
+      proposalId,
+      myQuestions: (myQuestions.data ?? []).map((question) => question.text),
+    });
   const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
