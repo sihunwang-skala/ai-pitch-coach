@@ -316,6 +316,15 @@ class EngineClientTest {
     }
 
     @Test
+    void 리허설_전_코치가_404면_리포트_문구가_아니라_COACH_UNAVAILABLE() { // 발표 건 없음·엔진 #189 배포 전 (#192 인서 님 1)
+        server.expect(requestTo("http://engine/api/projects/p1/ask")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.askProjectCoach("p1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    @Test
     void 코치_첫_말은_리포트_회차가_있으면_sid로_그_회차까지_셈() {
         server.expect(requestTo("http://engine/api/projects/p1/coach_opener?sid=r2")).andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess("""

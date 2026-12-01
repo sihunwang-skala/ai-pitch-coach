@@ -72,10 +72,22 @@ public class CoachService {
     public Optional<CoachOpenerResponse> opener(Long proposalId, Long attemptId) {
         Proposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-        String engineReportId = attemptId == null ? null : attemptService.getReportEngineId(proposalId, attemptId);
         String engineProjectId = proposal.getEngineProjectId();
         if (engineProjectId == null) { // 분석한 적이 없음 → 빠진 메시지를 셀 회차가 없음
             return Optional.empty();
+        }
+        String engineReportId = null;
+        if (attemptId != null) {
+            try {
+                engineReportId = attemptService.getReportEngineId(proposalId, attemptId);
+            } catch (BusinessException e) {
+                // 분석 중·실패한 회차: 첫 말은 없어도 되는 기능이라 엔진 오류처럼 할 말 없음(204) → 화면이 따로 처리 안 해도 됨 (#192 인서 님 2)
+                // 없는 회차(남의 제안 회차 포함)는 잘못된 요청이라 그대로 404
+                if (e.getErrorCode() == ErrorCode.REPORT_NOT_READY || e.getErrorCode() == ErrorCode.ATTEMPT_ANALYSIS_FAILED) {
+                    return Optional.empty();
+                }
+                throw e;
+            }
         }
         return engineClient.fetchCoachOpener(engineProjectId, engineReportId).map(CoachOpenerResponse::from);
     }

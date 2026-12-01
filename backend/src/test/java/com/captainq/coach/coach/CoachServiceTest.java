@@ -178,6 +178,19 @@ class CoachServiceTest {
         verify(dailyUsageLimiter, never()).use(any()); // LLM 없음 → 한도 안 셈
     }
 
+    @Test
+    void 분석_중이거나_실패한_회차로_열면_첫_말_없이_204() { // 첫 말은 없어도 되는 기능 (#192 인서 님 2)
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(attemptService.getReportEngineId(7L, 3L)).thenThrow(new BusinessException(ErrorCode.REPORT_NOT_READY));
+        when(attemptService.getReportEngineId(7L, 4L)).thenThrow(new BusinessException(ErrorCode.ATTEMPT_ANALYSIS_FAILED));
+
+        assertThat(service.opener(7L, 3L)).isEmpty();
+        assertThat(service.opener(7L, 4L)).isEmpty();
+        verify(engineClient, never()).fetchCoachOpener(anyString(), any());
+    }
+
     private EngineCoachAnswer answer(EngineCoachAnswer.Suggestion suggestion) {
         return new EngineCoachAnswer(true, "답", List.of(), List.of(), List.of(), suggestion);
     }

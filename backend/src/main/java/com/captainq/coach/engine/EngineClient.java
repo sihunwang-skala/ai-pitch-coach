@@ -461,19 +461,20 @@ public class EngineClient {
      * 질문·답·인용은 로그에 찍지 않음 (전사문이 섞임, 보안 가이드 7절)
      */
     public EngineCoachAnswer askCoach(String engineReportId, String question) {
-        return postCoach("/api/reports/{id}/ask", engineReportId, question);
+        return postCoach("/api/reports/{id}/ask", engineReportId, question, ErrorCode.ENGINE_REPORT_NOT_FOUND);
     }
 
     /**
      * 리허설 전 AI 코치 (POST /api/projects/{id}/ask, 엔진 #189). 발표 건 자료(스크립트·장표·RFP·제안서·메시지)를 근거로 답함.
-     * 응답 모양·오류 규칙은 askCoach와 같음. 404(발표 건 없음)는 ensureProject 바로 뒤라 드묾 → ENGINE_REPORT_NOT_FOUND 그대로
+     * 응답 모양·오류 규칙은 askCoach와 같고 404만 다름: 발표 건 없음(ensureProject 바로 뒤라 드묾)이나 엔진 #189 배포 전(주소 없음)이라
+     * "리포트를 찾을 수 없어요"는 리허설 전에 어색함 → COACH_UNAVAILABLE ("잠시 뒤 다시", #192 인서 님 1)
      */
     public EngineCoachAnswer askProjectCoach(String engineProjectId, String question) {
-        return postCoach("/api/projects/{id}/ask", engineProjectId, question);
+        return postCoach("/api/projects/{id}/ask", engineProjectId, question, ErrorCode.COACH_UNAVAILABLE);
     }
 
-    // 두 코치 주소 공통. 질문 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
-    private EngineCoachAnswer postCoach(String path, String engineId, String question) {
+    // 두 코치 주소 공통. notFound: 엔진 404일 때의 우리 오류. 질문 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
+    private EngineCoachAnswer postCoach(String path, String engineId, String question, ErrorCode notFound) {
         try {
             EngineCoachAnswer answer = engineSlowRestClient.post()
                     .uri(path, engineId)
@@ -485,7 +486,10 @@ public class EngineClient {
             }
             return answer;
         } catch (HttpClientErrorException.NotFound e) {
-            throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+            if (notFound != ErrorCode.ENGINE_REPORT_NOT_FOUND) {
+                log.warn("AI 코치 주소·발표 건을 엔진이 모름(404): path={} engineId={}", path, engineId);
+            }
+            throw new BusinessException(notFound);
         } catch (HttpClientErrorException e) {
             if (e.getStatusCode().value() == 413) {
                 throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
