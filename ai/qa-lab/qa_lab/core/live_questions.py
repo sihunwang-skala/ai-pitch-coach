@@ -3,7 +3,7 @@ Proposal + talk = what is graded, RFP = the score sheet. Every question keeps it
 Ranks: 1 wrong points, 2 what judges weigh, 3 numbers and basis, 4 the rest. The model names the kind; the CODE decides rank and order.
 Calls go through an async caller `ask(system, user) -> dict`. No answer key and nothing written for one particular project is in any prompt."""
 from __future__ import annotations
-import asyncio, json, pathlib, re, time
+import asyncio, hashlib, json, pathlib, random, re, time
 from .common_text import BM25, Chunk, norm, related
 from .importance import split_materials, criteria, sentences as msentences
 from .interjection import _kw
@@ -14,7 +14,7 @@ from ..contracts import Question, Action
 
 TARGETS = {10: 20, 20: 40, 30: 60}
 # kind -> asking rank. The model names the kind; the CODE decides the rank, so the order cannot drift with the model's mood.
-KINDS = {"불일치": 1, "요건위반": 1, "짧게넘어감": 2, "실현가능성": 2, "위험대응": 2, "차별성": 2, "새약속": 2, "수치근거": 3, "남은영역": 4}
+KINDS = {"불일치": 1, "요건위반": 1, "핵심주장": 2, "짧게넘어감": 2, "실현가능성": 2, "위험대응": 2, "차별성": 2, "새약속": 2, "수치근거": 3, "남은영역": 4}
 MIN_PER_KIND = 4                              # questions wanted for a 10 / 20 / 30 minute Q&A
 
 SYS = """당신은 제안 발표 뒤 질의응답을 준비하는 평가위원이다. [제안서]와 발표는 채점받는 내용이고 [RFP]는 채점 기준이다.
@@ -22,6 +22,7 @@ SYS = """당신은 제안 발표 뒤 질의응답을 준비하는 평가위원�
 kind는 다음 중 하나를 그대로 쓴다:
 - 불일치: RFP·제안서·발표 가운데 두 곳의 값이나 내용이 서로 다름
 - 요건위반: 업체의 말이 RFP의 필수 요건(해야 함, 하지 말 것)을 어김
+- 핵심주장: 제안이 목표를 이루는 핵심 방식. 무엇을 왜 이 방식으로 하는지, 그 방식으로 왜 목표가 달성되는지
 - 짧게넘어감: 배점이 큰 평가 항목이나 제안서의 중요한 내용을 발표가 빠뜨렸거나 한 줄로 넘어감
 - 실현가능성: 일정·인력·예산·기술이 서로 받쳐 주는지
 - 위험대응: 요건을 겨우 맞추거나 못 맞출 위험, 실패했을 때의 대응
@@ -32,6 +33,7 @@ kind는 다음 중 하나를 그대로 쓴다:
 이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류이므로 틀린 점으로 보지 않고 그것을 묻지도 않는다. 틀린 점은 수치·기간·금액·인원·비율·대상·방식·약속처럼 뜻이 달라지는 것만이다. 발표자가 바로잡지 않으면 평가나 계약 내용이 달라지는 중요한 차이만 틀린 점으로 묻고, 표현·요약·순서의 차이나 영향이 없는 작은 차이는 묻지 않는다.
 불일치와 요건위반은 확실할 때만 쓴다. 표현만 다르거나(숫자를 한글로 읽음, 받아쓰기 오타) 시점과 기간처럼 뜻이 다른 두 값은 틀린 것이 아니다.
 발표자가 "아, 정정하겠습니다"처럼 스스로 고쳐 말하면 마지막 말만 본다. 고치기 전의 말은 문제 삼지 않는다.
+좋은 질문: "있습니까?"처럼 예·아니오로 끝나는 것보다 왜, 어떻게, 그렇게 안 되면을 묻는다. 위험과 약점만 묻지 않고 효과와 강점을 설명할 기회가 되는 질문도 섞는다.
 질문 규칙: 한국어 존댓말 한 문장, 한 가지만 묻는다. 소리로 들어도 알 수 있게 70자 안팎으로 쓴다. 틀린 점은 두 값이나 두 말을 함께 짚는다. 이미 있는 질문과 같은 것을 묻지 않는다. 자료에 없는 사실을 지어내지 않는다.
 criterion은 [평가 항목]의 이름 중 하나를 그대로 쓴다. proposal_quote는 [제안서] 원문을, talk_quote는 발표 원문을 글자 그대로 옮긴다(둘 중 하나는 반드시 채운다).
 JSON만: {"questions":[{"kind":"실현가능성","criterion":"","proposal_quote":"","talk_quote":"","question":""}],"updates":[]}"""
@@ -253,26 +255,47 @@ class Pool:
     def live(self) -> list[dict]: return [q for q in self.q.values() if q["status"] != "resolved"]
     def listing(self) -> str: return "\n".join(f"- {q['question']}" for q in self.live()) or "없음"
 
-def order(questions: list[dict], crit: list[tuple[str, int]]) -> list[dict]:
-    """Asking order, by code. 1) wrong points. 2) questions on the core numbers. 3) then two "judges care" slots for every
-    "numbers/basis" slot, each slot going to the criterion furthest below its share of the RFP points. 4) the rest last.
-    Never the same quote twice in a row."""
+# ---------- asking order (2026-12-01). A design choice informed by examination and questioning material; not itself tested by research. ----------
+FIRST_WRONG = 3                                           # at most this many wrong points in the first batch
+CYCLE = ("claim", "claim", "number", "number", "action", "edge")          # claim -> figures and basis -> doing it / what sets it apart
+
+def tier(q: dict) -> str:
+    if q["rank"] == 1: return "wrong"
+    if q["kind"] == "핵심주장": return "claim"
+    if q["kind"] == "수치근거" or q.get("core"): return "number"          # the figures that must get across belong with the figures
+    if q["kind"] in ("실현가능성", "위험대응"): return "action"
+    if q["kind"] in ("차별성", "새약속"): return "edge"
+    return "rest"                                          # skipped parts and other areas: when there is time
+
+def draw_key(q: dict, seed) -> float:
+    """Weighted random order inside one tier (Efraimidis-Spirakis): heavier RFP criteria and the key figures tend to come earlier.
+    The same seed gives the same order, so a practice does not reshuffle while it runs."""
+    u = (int.from_bytes(hashlib.sha256(f"{seed}:{q['id']}".encode()).digest()[:7], "big") + 1) / (2 ** 56 + 2)
+    weight = (1 + (q.get("points") or 0) / 10) * (2 if q.get("core") else 1)
+    return u ** (1 / weight)
+
+def order(questions: list[dict], crit: list[tuple[str, int]], seed=0) -> list[dict]:
+    """Asking order, by code. One core claim to settle in; then the wrong points that were confirmed (at most FIRST_WRONG, only if
+    any); then claim, claim, figures, figures, doing/risk, differentiation/new promise, again and again. Wrong points beyond the first
+    batch follow the first round; skipped parts and other areas come last. Inside a tier: weighted random. The same quote is not
+    asked twice in a row when another can be."""
     quote = lambda q: q["proposal_quote"] or q["talk_quote"]
-    out = sorted([q for q in questions if q["rank"] == 1], key=lambda q: (-q["points"], q["ready_at"]))
-    core = []
-    for q in sorted([q for q in questions if q["rank"] in (2, 3) and q["core"]], key=lambda q: (q["rank"] != 3, -q["points"], q["ready_at"])):
-        if len(core) < 5 and all(quote(q) != quote(c) for c in core): core.append(q)
-    out += core
-    rest = [q for q in questions if q not in out]; total = sum(p for _, p in crit) or 1
-    used = {n: sum(q["criterion"] == n for q in out) for n, _ in crit}; step = 0
-    while rest:
-        want = 3 if step % 3 == 2 else 2
-        pool = [q for q in rest if q["rank"] == want] or [q for q in rest if q["rank"] in (2, 3)] or rest
-        slot = len(out) + 1; last = quote(out[-1]) if out else ""
-        def score(q):
-            share = q["points"] / total
-            return (quote(q) == last, -(share * slot - used.get(q["criterion"], 0)), q["ready_at"])
-        q = min(pool, key=score); rest.remove(q); out.append(q); used[q["criterion"]] = used.get(q["criterion"], 0) + 1; step += 1
+    wrong = sorted([q for q in questions if q["rank"] == 1], key=lambda q: (-q["points"], q["ready_at"]))
+    pools = {t: sorted([q for q in questions if tier(q) == t], key=lambda q: -draw_key(q, seed)) for t in ("claim", "number", "action", "edge", "rest")}
+    out: list[dict] = []
+    def take(name: str) -> bool:
+        pool = pools[name]
+        if not pool: return False
+        last = quote(out[-1]) if out else None
+        q = next((x for x in pool if quote(x) != last or not last), pool[0]); pool.remove(q); out.append(q); return True
+    opened = any(take(t) for t in ("claim", "number", "action", "edge"))            # the opening: never a wrong point when anything else exists
+    out += wrong[:FIRST_WRONG]; later = wrong[FIRST_WRONG:]
+    turn = CYCLE[1:] if opened and not wrong and tier(out[0]) == "claim" else CYCLE       # nothing between: the opening counts as one of the two claims
+    while any(pools[t] for t in set(CYCLE)):
+        for t in turn: take(t)
+        out += later; later = []; turn = CYCLE
+    out += later
+    while take("rest"): pass
     return out
 
 
@@ -324,11 +347,11 @@ class LiveQuestions:
 
     def at(self) -> float: return time.monotonic() - self.t0
     def ordered(self) -> list[dict]: return order(self.pool.live(), self.crit)
-    def askable(self) -> list[dict]:
+    def askable(self, seed=0) -> list[dict]:
         """What may be asked right now: nothing is called wrong before it has had its second look."""
         ready = {q["id"]: q for q in self.pool.live() if q["rank"] != 1 or q.get("verified")}
         better = lambda q: (q["rank"], q["id"])
-        return order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit)      # of two that mean the same, one
+        return order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
 
     # ---------- the same question in other words ----------
     def mark_same(self, a: dict, b: dict) -> bool:
@@ -382,7 +405,7 @@ class LiveQuestions:
         async with self.lock:
             self.stage = "발표 전 준비"; quota = ", ".join(f"{c} {max(1, round(12 * p / (sum(x for _, x in self.crit) or 1)))}개" for c, p in self.crit)
             async def first():
-                d, secs = await self._make(self._head(self.proposal) + "\n\n[이번에 할 일]\n발표 전이다. 제안서를 읽고 질문 12개를 만든다." + (f" 평가 항목별 개수: {quota}." if quota else "") + " kind는 실현가능성, 위험대응, 차별성, 수치근거 위주로 쓴다. 문서끼리 확실히 틀린 점이 있으면 불일치나 요건위반도 쓴다.")
+                d, secs = await self._make(self._head(self.proposal) + "\n\n[이번에 할 일]\n발표 전이다. 제안서를 읽고 질문 12개를 만든다." + (f" 평가 항목별 개수: {quota}." if quota else "") + " kind는 핵심주장, 실현가능성, 위험대응, 차별성, 수치근거 위주로 쓴다. 핵심주장은 3개 이상 쓴다. 문서끼리 확실히 틀린 점이 있으면 불일치나 요건위반도 쓴다.")
                 self._changed({"stage": "발표 전(자료만)", "call_s": round(secs, 2), "added": self.pool.add(d, self.at(), "발표 전")})
             async def documents():
                 if not self.rfp: return
@@ -609,7 +632,7 @@ def sync_queue(eng, lq) -> int:
     """Bring the waiting ranked questions in the engine's queue up to date. Pulled whenever the engine is about to pick a question, so
     whatever arrived since (talk chunks, analysis rows, even during the Q&A) counts from the next question on. Never re-asks."""
     if lq is None: return 0
-    items = lq.askable()
+    items = lq.askable(eng.__dict__.setdefault("order_seed", random.getrandbits(32)))          # a new draw for each practice
     before = eng.__dict__.get("asked_before", set()); skip = eng.__dict__.get("same_skip", set())
     sig = (tuple((q["id"], q["rank"], q["question"], tuple(q.get("same_as", ()))) for q in items), len(skip))
     if sig == eng.__dict__.get("_live_sig"): return len(items)
@@ -621,6 +644,9 @@ def sync_queue(eng, lq) -> int:
     old_ids = {q["id"] for q in lq.pool.live() if q["question"] in before} if hasattr(lq, "pool") else set()
     fresh = [x for x in items if x["question"] not in before and not old_ids & set(x.get("same_as", ()))]
     if fresh: items = fresh                                              # a new practice starts with what was not asked before; when all were, they may come again
+    if not eng.asked_texts and items and items[0]["rank"] == 1:          # what was asked before may have taken the opening away: still open gently
+        calm = next((x for x in items if x["rank"] > 1), None)
+        if calm: items = [calm] + [x for x in items if x is not calm]
     n = 0
     for x in items:
         if x["id"] in skip or done_ids & set(x.get("same_as", ())): continue
