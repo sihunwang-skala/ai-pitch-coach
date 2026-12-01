@@ -7,6 +7,7 @@ import { isQaLocked } from '@/pages/Qa/qaLock';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
+import skeleton from '@/styles/skeleton.module.css';
 import styles from './ReportLoading.module.css';
 
 const EVALUATOR_CARDS = 3; // 평가위원 카드 수 (피그마: 사업 · 기술 · 보안)
@@ -71,24 +72,24 @@ function QaReportSkeleton() {
     <div className={styles.skeleton} aria-hidden="true">
       {/* 평가위원별로 보면: 제목 → 위원 카드 셋 (이름 줄 · 잘한 점과 아쉬운 점 상자 · 멈춤과 군말 줄) */}
       <div className={styles.card}>
-        <span className={`${styles.bone} ${styles.boneTitle}`} />
+        <span className={`${skeleton.bone} ${styles.boneTitle}`} />
         <div className={styles.evaluatorRow}>
           {Array.from({ length: EVALUATOR_CARDS }, (_, key) => (
             <div key={key} className={styles.evaluatorCard}>
               <div className={styles.cardHead}>
-                <span className={`${styles.bone} ${styles.boneAvatar}`} />
-                <span className={`${styles.bone} ${styles.boneTitle}`} />
-                <span className={`${styles.bone} ${styles.boneHint} ${styles.boneHintShort}`} />
+                <span className={`${skeleton.bone} ${styles.boneAvatar}`} />
+                <span className={`${skeleton.bone} ${styles.boneTitle}`} />
+                <span className={`${skeleton.bone} ${styles.boneHint} ${styles.boneHintShort}`} />
               </div>
-              <span className={`${styles.bone} ${styles.boneShort}`} />
+              <span className={`${skeleton.bone} ${styles.boneShort}`} />
               <div className={styles.evaluatorBody}>
-                <span className={`${styles.bone} ${styles.boneChip}`} />
-                <span className={`${styles.bone} ${styles.boneLine}`} />
-                <span className={`${styles.bone} ${styles.boneShort}`} />
-                <span className={`${styles.bone} ${styles.boneChip}`} />
-                <span className={`${styles.bone} ${styles.boneLine}`} />
+                <span className={`${skeleton.bone} ${styles.boneChip}`} />
+                <span className={`${skeleton.bone} ${styles.boneLine}`} />
+                <span className={`${skeleton.bone} ${styles.boneShort}`} />
+                <span className={`${skeleton.bone} ${styles.boneChip}`} />
+                <span className={`${skeleton.bone} ${styles.boneLine}`} />
               </div>
-              <span className={`${styles.bone} ${styles.boneShort}`} />
+              <span className={`${skeleton.bone} ${styles.boneShort}`} />
             </div>
           ))}
         </div>
@@ -96,13 +97,13 @@ function QaReportSkeleton() {
 
       {/* 이번 질의응답 전체: 제목 → 숫자 칸 다섯 */}
       <div className={styles.card}>
-        <span className={`${styles.bone} ${styles.boneTitle}`} />
+        <span className={`${skeleton.bone} ${styles.boneTitle}`} />
         <div className={styles.statRow}>
           {Array.from({ length: STAT_TILES }, (_, key) => (
             <div key={key} className={styles.statTile}>
-              <span className={`${styles.bone} ${styles.boneShort}`} />
-              <span className={`${styles.bone} ${styles.boneNumber}`} />
-              <span className={`${styles.bone} ${styles.boneLine}`} />
+              <span className={`${skeleton.bone} ${styles.boneShort}`} />
+              <span className={`${skeleton.bone} ${styles.boneNumber}`} />
+              <span className={`${skeleton.bone} ${styles.boneLine}`} />
             </div>
           ))}
         </div>
@@ -111,34 +112,34 @@ function QaReportSkeleton() {
       {/* 질문과 꼬리질문: 왼쪽 질문 목록 + 오른쪽 대화(말풍선) */}
       <div className={styles.card}>
         <div className={styles.cardHead}>
-          <span className={`${styles.bone} ${styles.boneTitle}`} />
-          <span className={`${styles.bone} ${styles.boneHint}`} />
+          <span className={`${skeleton.bone} ${styles.boneTitle}`} />
+          <span className={`${skeleton.bone} ${styles.boneHint}`} />
         </div>
         <div className={styles.talkRow}>
           <div className={styles.questionList}>
             {Array.from({ length: QUESTION_ROWS }, (_, key) => (
               <div key={key} className={styles.problem}>
-                <span className={`${styles.bone} ${styles.boneNo}`} />
+                <span className={`${skeleton.bone} ${styles.boneNo}`} />
                 <div className={styles.problemText}>
-                  <span className={`${styles.bone} ${styles.boneLine}`} />
-                  <span className={`${styles.bone} ${styles.boneShort}`} />
+                  <span className={`${skeleton.bone} ${styles.boneLine}`} />
+                  <span className={`${skeleton.bone} ${styles.boneShort}`} />
                 </div>
-                <span className={`${styles.bone} ${styles.boneTag}`} />
+                <span className={`${skeleton.bone} ${styles.boneTag}`} />
               </div>
             ))}
           </div>
           <div className={styles.talk}>
-            <span className={`${styles.bone} ${styles.boneLine}`} />
+            <span className={`${skeleton.bone} ${styles.boneLine}`} />
             {TALK_BUBBLES.map((bubble, key) => (
               <span
                 key={key}
-                className={`${styles.bone} ${styles.boneBubble} ${
+                className={`${skeleton.bone} ${styles.boneBubble} ${
                   bubble.side === 'right' ? styles.boneBubbleRight : ''
                 }`}
                 style={{ width: bubble.width }}
               />
             ))}
-            <span className={`${styles.bone} ${styles.boneBlock}`} />
+            <span className={`${skeleton.bone} ${styles.boneBlock}`} />
           </div>
         </div>
       </div>
@@ -146,11 +147,11 @@ function QaReportSkeleton() {
       {/* 답하지 못한 질문 · 다음 회차에서 다시 연습: 제목 줄 + 질문 두 줄 */}
       <div className={styles.card}>
         <div className={styles.cardHead}>
-          <span className={`${styles.bone} ${styles.boneLine} ${styles.boneHalf}`} />
-          <span className={`${styles.bone} ${styles.boneButton} ${styles.boneButtonEnd}`} />
+          <span className={`${skeleton.bone} ${styles.boneLine} ${styles.boneHalf}`} />
+          <span className={`${skeleton.bone} ${styles.boneButton} ${styles.boneButtonEnd}`} />
         </div>
-        <span className={`${styles.bone} ${styles.boneRow}`} />
-        <span className={`${styles.bone} ${styles.boneRow}`} />
+        <span className={`${skeleton.bone} ${styles.boneRow}`} />
+        <span className={`${skeleton.bone} ${styles.boneRow}`} />
       </div>
     </div>
   );
