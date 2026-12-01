@@ -16,8 +16,10 @@ public enum ErrorCode {
     DOCUMENT_READ_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 읽지 못했어요"),
     DOCUMENT_TEXT_UNREADABLE(HttpStatus.UNPROCESSABLE_ENTITY, "파일에서 글자를 읽지 못했어요. 스캔한 PDF나 깨진 파일이 아닌지 확인해 주세요"),
     // 엔진에 발표 자료·스크립트가 없음: 안 올렸거나, 올린 파일을 엔진이 읽지 못함(망가진 파일·글꼴이 깨진 PDF)
-    KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT,
-            "메시지를 뽑을 발표 자료가 없어요. 발표 자료를 올렸다면 파일을 열 수 있는지 확인하고 다시 올려 주세요"),
+    KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT, // 이름은 그대로 두고(화면이 이 코드로 나눔) 문구만 넓힘: 제안서만 있어도 뽑음 (엔진 #131)
+            "메시지를 뽑을 자료가 없어요. 발표 자료·스크립트·제안서 중 하나를 먼저 올려 주세요 (RFP만으로는 뽑을 수 없어요)"),
+    KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
+            "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 application.yaml의 multipart 제한과 같이 바꾸기
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),

@@ -7,6 +7,7 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from analysis.audio import (
+    DropLog,
     MAX_GPU_AUDIO_BYTES,
     STT_MODEL,
     Transcription,
@@ -49,7 +50,9 @@ def transcribe(audio: UploadFile, model_name: str = Form(), offset: float = Form
             raise HTTPException(422, "Expected mono 16 kHz float32 samples")
         samples = np.frombuffer(content, dtype="<f4")
         # no_prompt="1": 힌트 없이(엔진의 prompt=False, 짧은 빈틈용). 없으면 예전과 같이 빈 prompt = 군말 문장 힌트
-        return {"words": transcribe_local(samples, model_name, offset, False if no_prompt == "1" else (prompt or None),
-                                          hotwords or None)}
+        dropped = DropLog()
+        words = transcribe_local(samples, model_name, offset, False if no_prompt == "1" else (prompt or None),
+                                 hotwords or None, dropped_segments=dropped)
+        return {"words": words, "dropped_segments": dropped.result()}
     finally:
         GPU_SLOT.release()
