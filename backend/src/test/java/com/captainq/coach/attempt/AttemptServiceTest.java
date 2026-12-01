@@ -190,7 +190,7 @@ class AttemptServiceTest {
         when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
 
         assertError(() -> service.saveAnalysisStarted(3L, "t1", 12L, "videos/3/12/timeline.json", "r9"),
-                ErrorCode.ATTEMPT_INVALID_STATUS);
+                ErrorCode.ANALYSIS_START_RETRY);
         assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
         verify(dailyUsageLimiter, never()).recordUsed(any());
     }
@@ -299,7 +299,7 @@ class AttemptServiceTest {
         when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
 
         assertError(() -> service.saveAnalysisStarted(5L, "A", 12L, "videos/5/12/timeline.json", "r1"),
-                ErrorCode.ATTEMPT_INVALID_STATUS);
+                ErrorCode.ANALYSIS_START_RETRY);
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
         verify(dailyUsageLimiter, never()).recordUsed(any());
     }
@@ -385,7 +385,7 @@ class AttemptServiceTest {
         assertThat(service.claimAnalysis(5L).claimed()).isFalse(); // C는 새로 접수하지 못함
 
         assertError(() -> service.saveAnalysisStarted(5L, "A", 12L, "videos/5/12/timeline.json", "r1"),
-                ErrorCode.ATTEMPT_INVALID_STATUS); // A가 늦게 성공해도 저장 안 함
+                ErrorCode.ANALYSIS_START_RETRY); // A가 늦게 성공해도 저장 안 함
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
 
         service.saveAnalysisStarted(5L, b.token(), 12L, "videos/5/12/timeline.json", "r1"); // B만 저장

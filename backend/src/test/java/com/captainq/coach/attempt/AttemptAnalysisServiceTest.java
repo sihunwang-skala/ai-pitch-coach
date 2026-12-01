@@ -398,11 +398,11 @@ class AttemptAnalysisServiceTest {
         when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("A"));
         when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r1");
         when(attemptService.saveAnalysisStarted(eq(5L), eq("A"), anyLong(), anyString(), anyString()))
-                .thenThrow(new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS));
+                .thenThrow(new BusinessException(ErrorCode.ANALYSIS_START_RETRY));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline()))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_INVALID_STATUS);
+                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_START_RETRY);
         verify(attemptService).releaseAnalysisClaim(5L, "A"); // A 표시로만 → 넘겨받은 B의 선점은 그대로 (AttemptServiceTest)
     }
 }
