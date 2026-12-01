@@ -91,8 +91,8 @@ def why_unheard(failed: bool, seconds: float, level: float) -> str:
     if failed: return "받아쓰기에 문제가 생겼어요."
     if seconds < 1.5: return "답변이 너무 짧게 녹음됐어요."
     if level < NO_SOUND_RMS: return "마이크 소리가 들어오지 않았어요."
-    if level < VOICED_RMS: return "소리가 작게 들렸어요. 마이크에 조금 더 가까이 말씀해 주세요."
-    return "말씀을 알아듣지 못했어요. 조금 더 또렷하게 말씀해 주세요."
+    if level < VOICED_RMS: return "소리가 작게 들렸어요."
+    return "말씀을 알아듣지 못했어요."
 
 class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
