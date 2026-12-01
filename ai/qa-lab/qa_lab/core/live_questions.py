@@ -9,6 +9,7 @@ from .importance import split_materials, criteria, sentences as msentences
 from .interjection import _kw
 from .question_queue import similarity
 from . import duplicates as DUP
+from .misheard import Vocabulary
 from ..contracts import Question, Action
 
 TARGETS = {10: 20, 20: 40, 30: 60}
@@ -28,6 +29,7 @@ kind는 다음 중 하나를 그대로 쓴다:
 - 새약속: 제안서에 없는데 발표에서 새로 한 약속이 실제로 가능한지
 - 수치근거: 제시한 수치와 예시의 계산, 출처, 전제
 - 남은영역: 위에 해당하지 않고 아직 아무도 묻지 않은 부분
+이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류이므로 틀린 점으로 보지 않고 그것을 묻지도 않는다. 틀린 점은 수치·기간·금액·인원·비율·대상·방식·약속처럼 뜻이 달라지는 것만이다. 발표자가 바로잡지 않으면 평가나 계약 내용이 달라지는 중요한 차이만 틀린 점으로 묻고, 표현·요약·순서의 차이나 영향이 없는 작은 차이는 묻지 않는다.
 불일치와 요건위반은 확실할 때만 쓴다. 표현만 다르거나(숫자를 한글로 읽음, 받아쓰기 오타) 시점과 기간처럼 뜻이 다른 두 값은 틀린 것이 아니다.
 발표자가 "아, 정정하겠습니다"처럼 스스로 고쳐 말하면 마지막 말만 본다. 고치기 전의 말은 문제 삼지 않는다.
 질문 규칙: 한국어 존댓말 한 문장, 한 가지만 묻는다. 소리로 들어도 알 수 있게 70자 안팎으로 쓴다. 틀린 점은 두 값이나 두 말을 함께 짚는다. 이미 있는 질문과 같은 것을 묻지 않는다. 자료에 없는 사실을 지어내지 않는다.
@@ -59,7 +61,8 @@ def same_question(a: str, b: str) -> bool:
     ka, kb = _kw(a), _kw(b)
     return similarity(a, b) >= 0.6 or bool(ka and kb) and len(ka & kb) / len(ka | kb) >= 0.65
 
-AUDIT_SYS = """당신은 제안 발표를 검수한다. [검수할 문장]을 번호 순서대로 하나씩, [제안서] 전체와 [RFP]에 대조해 판정한다. 모든 번호를 빠짐없이 판정한다.
+AUDIT_SYS = """이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류이므로 틀린 점으로 보지 않고 그것을 묻지도 않는다. 틀린 점은 수치·기간·금액·인원·비율·대상·방식·약속처럼 뜻이 달라지는 것만이다. 발표자가 바로잡지 않으면 평가나 계약 내용이 달라지는 중요한 차이만 틀린 점으로 묻고, 표현·요약·순서의 차이나 영향이 없는 작은 차이는 묻지 않는다.
+당신은 제안 발표를 검수한다. [검수할 문장]을 번호 순서대로 하나씩, [제안서] 전체와 [RFP]에 대조해 판정한다. 모든 번호를 빠짐없이 판정한다.
 - 불일치: 같은 항목인데 제안서와 값·횟수·시점·대상이 다르다 (예: 제안서는 매주인데 발표는 매달, 다음 날인데 며칠 뒤).
 - 요건위반: RFP가 하라고 한 것을 안 하겠다거나, 하지 말라고 한 것을 하겠다고 한다.
 - 새약속: 제안서 어디에도 없는 기능·무상 제공·보장·인력·기간을 하겠다고 약속한다.
@@ -73,7 +76,8 @@ OMIT_SYS = """당신은 제안 발표를 검수한다. [제안서 항목]을 번
 없음과 한줄에는 평가위원이 그 내용을 묻는 질문을 한국어 존댓말 한 문장으로 쓴다. "~하실 계획입니까?", "~하시나요?"처럼 예라고 답하면 끝나는 확인 질문은 쓰지 않는다. 그 수치·약속의 근거, 방법, 지키지 못할 위험 중 하나를 "어떻게/무엇을/왜"로 묻는다.
 JSON만: {"verdicts":[{"n":1,"state":"없음|한줄|설명","criterion":"평가 항목 이름","question":""}]}"""
 
-COMPLY_SYS = """당신은 제안서가 RFP를 지키는지 검수한다. [검수할 제안서 문장]을 번호 순서대로 하나씩 [RFP]와 대조한다. 모든 번호를 빠짐없이 판정한다.
+COMPLY_SYS = """이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류이므로 틀린 점으로 보지 않고 그것을 묻지도 않는다. 틀린 점은 수치·기간·금액·인원·비율·대상·방식·약속처럼 뜻이 달라지는 것만이다. 발표자가 바로잡지 않으면 평가나 계약 내용이 달라지는 중요한 차이만 틀린 점으로 묻고, 표현·요약·순서의 차이나 영향이 없는 작은 차이는 묻지 않는다.
+당신은 제안서가 RFP를 지키는지 검수한다. [검수할 제안서 문장]을 번호 순서대로 하나씩 [RFP]와 대조한다. 모든 번호를 빠짐없이 판정한다.
 - 요건위반: 제안서의 값이나 내용이 RFP가 정한 한도·최소·필수·금지에 어긋난다. 단가·비율·인원·차시·기간은 숫자를 직접 비교한다 (RFP가 "10만원 이내"인데 제안서가 12만원이면 위반).
 - 불일치: 제안서 안의 숫자끼리 합계나 비율 계산이 맞지 않는다.
 - 경계: 지키고는 있지만 RFP의 한도나 최소값과 똑같아 여유가 없다.
@@ -96,7 +100,8 @@ async def compliance(ask, view, rfp: str, proposal: str, crit) -> list[dict]:
             found.append({"kind": "위험대응" if kind == "경계" else kind, "criterion": v.get("criterion", ""), "proposal_quote": g[i - 1], "talk_quote": "", "question": v.get("question", ""), "rfp_quote": quote})
     return found
 
-VERIFY_SYS = """당신은 '틀린 점'이라고 표시된 질문을 발표자에게 묻기 전에 다시 확인한다. 각 번호마다 [RFP], [제안서], [발표 전체]를 직접 대조한다.
+VERIFY_SYS = """이름·지명·고유명사·용어가 소리만 비슷하게 다르게 적힌 것은 받아쓰기 오류이므로 틀린 점으로 보지 않고 그것을 묻지도 않는다. 틀린 점은 수치·기간·금액·인원·비율·대상·방식·약속처럼 뜻이 달라지는 것만이다. 발표자가 바로잡지 않으면 평가나 계약 내용이 달라지는 중요한 차이만 틀린 점으로 묻고, 표현·요약·순서의 차이나 영향이 없는 작은 차이는 묻지 않는다.
+당신은 '틀린 점'이라고 표시된 질문을 발표자에게 묻기 전에 다시 확인한다. 각 번호마다 [RFP], [제안서], [발표 전체]를 직접 대조한다.
 confirmed=true는 다음 중 하나가 원문에서 분명할 때뿐이다: 같은 항목의 값이 서로 다르다 / RFP의 한도·최소·금지·필수를 어긴다 / 제안서 안의 계산이 맞지 않는다.
 confirmed=false: 더 설명을 요청할 뿐 어긋난 값이나 말이 없다 / 계획이 기준을 충족한다(최소 8인데 12, 한도 10인데 5) / 서로 다른 대상이나 항목을 비교했다 / 한 값이 다른 값의 일부라서 합쳐야 하는지 원문만으로 알 수 없다 / RFP에 그런 요구가 없다.
 confirmed=false이면 soft_question에 틀렸다고 단정하지 않고 사실을 확인하는 존댓말 질문 한 문장을 쓴다.
@@ -185,12 +190,15 @@ class Pool:
         self.per_quote = 2                      # rank 2-4 questions allowed on one proposal sentence; raised only when a short proposal runs out
         self.core_numbers: set[str] = set()      # numbers of the team's "messages that must get across": questions about them come early
         self.crit = crit; self.docs = {"제안서": norm(proposal), "발표": norm(talk), "RFP": norm(rfp)}; self.q: dict[int, dict] = {}; self.rejected: list[dict] = []; self.log: list[dict] = []
+        self.vocab = Vocabulary(f"{rfp}\n{proposal}")
     def add(self, d: dict, at: float, stage: str, spoken: str = "") -> int:
         n = 0
         for it in (d.get("questions") or []) if isinstance(d, dict) else []:
             if not isinstance(it, dict): continue
             q = str(it.get("question", "")).strip(); pq = str(it.get("proposal_quote", "")).strip(); tq = str(it.get("talk_quote", "")).strip()
             kind = clean_kind(it.get("kind")); rank = KINDS[kind]
+            said_q = q; q = self.vocab.clean_question(q, tq) if q else q
+            if said_q and not q: self.rejected.append({"why": "발음이 비슷한 낱말 차이(받아쓰기 오류로 보임)", "question": said_q, "proposal_quote": pq, "talk_quote": tq, "stage": stage}); continue
             p_ok = grounded_in(pq, self.docs["제안서"]); t_ok = grounded_in(tq, self.docs["발표"])
             r_only = bool(it.get("material_id")) and grounded_in(str(it.get("rfp_quote", "")), self.docs["RFP"])      # e.g. a scored item the proposal never mentions
             why = ("전사에 빠진 구간이 있어 판단할 수 없음" if self.talk_has_gaps and kind == "짧게넘어감" and stage != "발표 전" else "형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
@@ -239,7 +247,8 @@ class Pool:
             if ok and st in ("resolved", "narrow") and not may_close(self.q[i], quote):
                 self.log[-1]["refused"] = True; continue
             if ok and st != "keep":
-                if st == "narrow" and len(str(u.get("question", ""))) >= 10: self.q[i]["question"] = str(u["question"])
+                better = self.vocab.clean_question(str(u.get("question", "")), quote)
+                if st == "narrow" and len(better) >= 10: self.q[i]["question"] = better
                 self.q[i]["status"] = st
     def live(self) -> list[dict]: return [q for q in self.q.values() if q["status"] != "resolved"]
     def listing(self) -> str: return "\n".join(f"- {q['question']}" for q in self.live()) or "없음"

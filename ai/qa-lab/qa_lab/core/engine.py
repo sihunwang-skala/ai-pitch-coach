@@ -244,6 +244,7 @@ class QAEngine:
         d = d if isinstance(d, dict) else {}
         q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
         flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+        if q and getattr(self, "vocab", None) is not None: q = self.vocab.clean_question(q, partial)
         if not q or not gap: self.spec_why = "답변에서 더 물을 빈틈을 찾지 못함"; return
         if len(flat(quote)) < 4 or flat(quote) not in flat(partial): self.spec_why = "빈틈의 근거 인용이 답변에 없음"; return
         if not (8 <= len(q) <= 110 and q.rstrip().endswith(("?", "？")) and ko_ok(q)) or is_repeat(q, self.asked_texts, th=0.6): self.spec_why = f"만든 질문이 검사에 걸림: {q[:40]}"; return

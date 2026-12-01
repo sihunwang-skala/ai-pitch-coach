@@ -80,6 +80,7 @@ def build_engine(talk, llm=None) -> QAEngine:
     if getattr(eng.policy, "guard", None) is not None: eng.policy.guard.load(text)
     eng.keep_going = True; eng._bank = {"qs": [], "done": True, "exhausted": True, "llm": None}; eng._bank_i = 0
     eng.live = talk.lq
+    eng.vocab = getattr(getattr(talk.lq, "pool", None), "vocab", None)          # follow-ups made while speaking pass the same mishearing filter
     return eng
 
 class VoiceSession:
