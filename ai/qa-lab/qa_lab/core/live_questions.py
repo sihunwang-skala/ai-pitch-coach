@@ -180,6 +180,7 @@ def clean_kind(label) -> str:
 
 class Pool:
     def __init__(self, crit, rfp, proposal, talk):
+        self.talk_has_gaps = False              # pieces of the recording are missing: "the talk skipped this" cannot be claimed
         self.per_quote = 2                      # rank 2-4 questions allowed on one proposal sentence; raised only when a short proposal runs out
         self.core_numbers: set[str] = set()      # numbers of the team's "messages that must get across": questions about them come early
         self.crit = crit; self.docs = {"제안서": norm(proposal), "발표": norm(talk), "RFP": norm(rfp)}; self.q: dict[int, dict] = {}; self.rejected: list[dict] = []; self.log: list[dict] = []
@@ -191,7 +192,7 @@ class Pool:
             kind = clean_kind(it.get("kind")); rank = KINDS[kind]
             p_ok = grounded_in(pq, self.docs["제안서"]); t_ok = grounded_in(tq, self.docs["발표"])
             r_only = bool(it.get("material_id")) and grounded_in(str(it.get("rfp_quote", "")), self.docs["RFP"])      # e.g. a scored item the proposal never mentions
-            why = ("형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
+            why = ("전사에 빠진 구간이 있어 판단할 수 없음" if self.talk_has_gaps and kind == "짧게넘어감" and stage != "발표 전" else "형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
                    else "중복" if any(same_question(q, x["question"]) or rank == 1 and x["rank"] == 1 and (same_wrong_point(q, x["question"]) or
                                        kind == x["kind"] and p_ok and norm(pq) == norm(x["proposal_quote"]) and norm(tq if t_ok else "") == norm(x["talk_quote"])) for x in self.q.values())
                    else "같은 근거 반복" if rank > 1 and p_ok and sum(x["rank"] > 1 and norm(x["proposal_quote"]) == norm(pq) for x in self.q.values()) >= self.per_quote else "")
@@ -205,6 +206,7 @@ class Pool:
         """Findings of the sentence-by-sentence check. A wrong point replaces a milder question already made about the same words."""
         n = 0
         for it in items:
+            if self.talk_has_gaps and it["kind"] == "짧게넘어감": continue
             tq = it.get("talk_quote", "")
             if it["kind"] in ("불일치", "요건위반", "새약속") and tq:
                 old = [i for i, q in self.q.items() if q["talk_quote"] and norm(q["talk_quote"]) in norm(tq) or q["talk_quote"] and norm(tq) in norm(q["talk_quote"])]

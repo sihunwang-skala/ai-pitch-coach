@@ -262,17 +262,30 @@ def start_live(full: str, llm: str, helper: str = "same", materials=None) -> dic
     for m in LIVEQ["materials"]: _live_task(lq.add_materials(m))
     return {"on": True, "model": llm, "checker": check, **lq.status()}
 
+from ..service.talks import TalkStore
+from ..service.auth import token_ok
+TALKS = TalkStore()
+
+def _talk_reply(request: Request, op, arg):
+    if not token_ok(request.headers): return JSONResponse({"ok": False, "code": "unauthorized"}, status_code=401)
+    code, body = op(arg); return JSONResponse(body, status_code=code)
+
+@app.post("/api/talk/start")
+async def talk_start(body: dict, request: Request): return _talk_reply(request, TALKS.start, body)
+
 @app.post("/api/talk/chunk")
-async def talk_chunk(body: dict):
+async def talk_chunk(body: dict, request: Request):
     """One 15 to 30 s piece of the talk, as text, while the person is presenting (the team's rehearsal page cuts speech this way)."""
+    if "talk_id" in body: return _talk_reply(request, TALKS.chunk, body)
     lq = LIVEQ["lq"]; text = str(body.get("text", "")).strip()
     if lq is None: return JSONResponse({"ok": False, "error": "자료를 먼저 넣어야 해요 (/api/passage)"}, 409)
     if text: _live_task(lq.feed(text))
     return {"ok": True, **lq.status()}
 
 @app.post("/api/talk/end")
-async def talk_end(body: dict):
+async def talk_end(body: dict, request: Request):
     """The talk is over: check every sentence, what was skipped, and fill up to the Q&A length. Analysis rows may come with it or later."""
+    if "talk_id" in body: return _talk_reply(request, TALKS.end, body)
     lq = LIVEQ["lq"]
     if lq is None: return JSONResponse({"ok": False, "error": "자료를 먼저 넣어야 해요 (/api/passage)"}, 409)
     if body.get("qa_materials") is not None: _live_task(lq.add_materials(body["qa_materials"]))
@@ -280,8 +293,9 @@ async def talk_end(body: dict):
     return {"ok": True, **lq.status()}
 
 @app.post("/api/qa_materials")
-async def qa_materials(body: dict):
+async def qa_materials(body: dict, request: Request):
     """The analysis engine's rows, whenever they arrive (before, during or after the Q&A). Without them everything works as it is."""
+    if "talk_id" in body: return _talk_reply(request, TALKS.materials, body)
     from ..core.live_questions import parse_materials
     rows = parse_materials(body)
     if not rows: return {"ok": False, "received": 0, "error": "읽을 수 있는 qa_materials 항목이 없어요"}
@@ -303,7 +317,8 @@ async def qa_materials_fetch(body: dict):
     return _take_materials(d, len(rows)) if rows else {"ok": True, "received": 0, "applied": False}
 
 @app.get("/api/live_questions")
-def live_questions_state():
+def live_questions_state(request: Request, talk_id: str = ""):
+    if talk_id: return _talk_reply(request, TALKS.questions, talk_id)
     lq = LIVEQ["lq"]
     if lq is None: return {"on": False}
     return {"on": True, **lq.status(), "materials": lq.material_log, "questions": [{"question": q["question"], **{k: q.get(k) for k in ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "material_id")}} for q in lq.askable()]}
@@ -541,14 +556,16 @@ async def ws_voice(ws: WebSocket):
         make_engine, make_runtime, info = await asyncio.to_thread(get_build, case, opts)
         _t1 = time.monotonic()
         eng = make_engine(); eng.keep_going = True
-        material_text = (STATE.get("passage") or "").strip() if q.get("passage") == "1" else ""
+        TALK = TALKS.talks.get(str(q.get("talk_id") or ""))       # a voice session about one registered presentation
+        material_text = TALK.passage if TALK else (STATE.get("passage") or "").strip() if q.get("passage") == "1" else ""
         from ..core.importance import reference_text, planned, add_plan
         passage = reference_text(material_text).strip()          # documents only: the speech transcript is used for comparison, not as the source of facts
         if passage:
             from ..core.passage import apply_passage
             await apply_passage(eng, passage)
-            if LIVEQ["lq"] is not None and str(opts.get("llm", "")).startswith("openai:"):
-                eng.live = LIVEQ["lq"]; eng.sync_bank()                                        # ranked questions; later arrivals are picked up at each next question
+            live_ = TALK.lq if TALK else LIVEQ["lq"]
+            if live_ is not None and str(opts.get("llm", "")).startswith("openai:"):
+                eng.live = live_; eng.sync_bank()                                        # ranked questions; later arrivals are picked up at each next question
             n_plan = 0 if getattr(eng, "live", None) is not None and eng.live.askable() else add_plan(eng, planned(material_text, PLAN_EXTRA.get(material_text)))      # important questions first (rules only: milliseconds)
             if n_plan: print(f"[plan] {n_plan} priority questions queued", flush=True)
             print(f"[timing] models {'cached' if _cached else 'LOADED'} {_t1-_t0:.1f}s | first question {time.monotonic()-_t1:.1f}s", flush=True)
