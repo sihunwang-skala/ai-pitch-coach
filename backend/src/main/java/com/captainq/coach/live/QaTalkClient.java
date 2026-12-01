@@ -116,6 +116,42 @@ public class QaTalkClient {
         return post("/api/qa_materials", talkId, body, attempts);
     }
 
+    /**
+     * 화면이 음성 문답(wss …/qa/ws/voice)에 붙을 일회용 접속권 (12/1 지원 님). 서버 토큰(QA_TOKEN)은 화면에 주지 않고 이걸 줌.
+     * Q&A가 발표를 모르면(409 unknown_talk) UNKNOWN_TALK → 부르는 쪽이 발표를 다시 만든 뒤 다시 부름
+     */
+    public QaTicket requestTicket(String talkId) {
+        if (restClient == null) {
+            return QaTicket.of(QaResult.DISABLED);
+        }
+        try {
+            JsonNode response = restClient.post().uri("/api/talk/{talkId}/ticket", talkId)
+                    .contentType(MediaType.APPLICATION_JSON).body(Map.of())
+                    .retrieve().body(JsonNode.class);
+            JsonNode ticket = response == null ? null : response.path("ticket");
+            if (ticket == null || !ticket.isString() || ticket.asString().isBlank()) {
+                log.warn("Q&A 접속권 응답에 ticket이 없음: talkId={}", talkId);
+                return QaTicket.of(QaResult.FAILED);
+            }
+            JsonNode expiresIn = response.path("expires_in");
+            return new QaTicket(QaResult.OK, ticket.asString(), expiresIn.isNumber() ? expiresIn.asInt() : null);
+        } catch (HttpClientErrorException e) {
+            String code = errorCode(e);
+            log.warn("Q&A가 접속권을 거절함: talkId={} status={} code={}", talkId, e.getStatusCode().value(), code);
+            return QaTicket.of("unknown_talk".equals(code) ? QaResult.UNKNOWN_TALK : QaResult.REJECTED);
+        } catch (RestClientException e) {
+            log.warn("Q&A 접속권을 받지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
+            return QaTicket.of(QaResult.FAILED);
+        }
+    }
+
+    // 접속권 결과. ticket은 화면에 그대로 넘김 (로그에 안 남김)
+    public record QaTicket(QaResult result, String ticket, Integer expiresIn) {
+        static QaTicket of(QaResult result) {
+            return new QaTicket(result, null, null);
+        }
+    }
+
     // 연결 실패·5xx·429는 같은 내용으로 다시 (Q&A가 중복을 무시). 4xx는 다시 보내도 같아서 바로 돌려줌
     private QaResult post(String path, String talkId, Map<String, Object> body, int attempts) {
         if (restClient == null) {

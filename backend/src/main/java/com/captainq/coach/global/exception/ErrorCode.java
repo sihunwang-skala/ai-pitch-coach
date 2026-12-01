@@ -55,6 +55,10 @@ public enum ErrorCode {
     // 실시간 받아쓰기 (Q&A 연동)
     LIVE_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "실시간 받아쓰기를 찾을 수 없어요"),
     LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),
+    // 질의응답 음성 접속권 (Q&A 서버)
+    QA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요"),
+    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "분석이 끝난 회차가 있어야 질의응답을 시작할 수 있어요"),
+    QA_NEEDS_PROPOSAL(HttpStatus.CONFLICT, "질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요"),
     LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),

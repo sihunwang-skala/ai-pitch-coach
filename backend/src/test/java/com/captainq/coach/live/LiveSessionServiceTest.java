@@ -1,6 +1,8 @@
 package com.captainq.coach.live;
 
 import com.captainq.coach.BackendApplication;
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
@@ -14,6 +16,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -106,6 +110,25 @@ class LiveSessionServiceTest {
         app.getBean(ProposalRepository.class).deleteById(proposalId);
 
         assertThat(app.getBean(LiveSessionRepository.class).findByEngineLiveId("live-4")).isEmpty();
+    }
+
+    @Test
+    void 질의응답_발표는_마지막으로_분석이_끝난_회차_녹화면_liveId_올린_영상이면_attempt_번호() {
+        Long proposalId = saveProposal();
+        Proposal proposal = app.getBean(ProposalRepository.class).findById(proposalId).orElseThrow();
+        AttemptRepository attempts = app.getBean(AttemptRepository.class);
+        Long recorded = attempts.save(Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 1}")).getId();
+        service.open(proposalId, "live-5");
+        service.linkAttempt(proposalId, "live-5", recorded);
+
+        assertThat(service.findLatestDoneTalk(proposalId)).get()
+                .extracting(LiveSessionService.QaTalkSource::talkId).isEqualTo("live-5");
+
+        Long uploaded = attempts.save(Attempt.imported(proposal, 2, "engine-2", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 2}")).getId();
+        LiveSessionService.QaTalkSource latest = service.findLatestDoneTalk(proposalId).orElseThrow();
+        assertThat(latest.talkId()).isEqualTo("attempt-" + uploaded); // 실시간 받아쓰기 없이 올린 영상
+        assertThat(latest.reportJson()).isEqualTo("{\"n\": 2}");
+        assertThat(service.findLatestDoneTalk(saveProposal())).isEmpty(); // 끝난 회차가 없음
     }
 
     private static Long saveProposal() {

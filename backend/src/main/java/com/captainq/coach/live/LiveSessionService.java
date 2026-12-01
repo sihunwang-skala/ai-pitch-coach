@@ -1,5 +1,8 @@
 package com.captainq.coach.live;
 
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.AttemptRepository;
+import com.captainq.coach.attempt.AttemptStatus;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.proposal.Proposal;
@@ -9,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -21,6 +25,7 @@ public class LiveSessionService {
 
     private final LiveSessionRepository liveSessionRepository;
     private final ProposalRepository proposalRepository;
+    private final AttemptRepository attemptRepository;
 
     // 엔진 세션을 열기 전에: 없는 제안이면 404 (엔진에 주인 없는 세션을 만들지 않게)
     public void checkProposal(Long proposalId) {
@@ -100,6 +105,24 @@ public class LiveSessionService {
         return liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attemptId).map(LiveSession::getEngineLiveId);
     }
 
+    /**
+     * 질의응답 음성의 발표: 마지막으로 분석이 끝난 회차와 그 리포트. talk_id는 녹화 회차면 실시간 받아쓰기 세션 번호,
+     * 영상을 올린 회차면 "attempt-{회차 id}" (Q&A talk_id 규칙: 영문·숫자·-·_ 64자 이내). 끝난 회차가 없으면 빈 값
+     */
+    public Optional<QaTalkSource> findLatestDoneTalk(Long proposalId) {
+        List<Attempt> attempts = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId);
+        for (int i = attempts.size() - 1; i >= 0; i--) {
+            Attempt attempt = attempts.get(i);
+            if (attempt.getStatus() == AttemptStatus.DONE && attempt.getReportJson() != null) {
+                String talkId = liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attempt.getId())
+                        .map(LiveSession::getEngineLiveId)
+                        .orElse("attempt-" + attempt.getId());
+                return Optional.of(new QaTalkSource(attempt.getId(), talkId, attempt.getReportJson()));
+            }
+        }
+        return Optional.empty();
+    }
+
     private LiveSession getSession(Long proposalId, String liveId, boolean forUpdate) {
         Optional<LiveSession> found = forUpdate
                 ? liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
@@ -110,6 +133,10 @@ public class LiveSessionService {
 
     // qaStarted: Q&A에 시작을 알렸나, nextSince: Q&A로 넘긴 글의 끝(초)
     public record LiveState(boolean qaStarted, double nextSince) {
+    }
+
+    // 질의응답 음성의 발표: 회차·Q&A talk_id·리포트 원본(리포트 전사·질문 재료로 발표를 다시 만들 때)
+    public record QaTalkSource(Long attemptId, String talkId, String reportJson) {
     }
 
     // recordedSec: 마지막 조각이 끝난 시각 = 녹화 길이 어림 (엔진 received_until과 비교하면 끝부분이 빠졌는지 앎)
