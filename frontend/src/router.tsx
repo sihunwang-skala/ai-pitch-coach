@@ -12,6 +12,7 @@ import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
+import { PricingPage } from '@/pages/Pricing/PricingPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
 import { QaPage } from '@/pages/Qa/QaPage';
@@ -31,7 +32,7 @@ export const router = createBrowserRouter([
       { path: '/', element: <RootPage /> }, // 승민 (랜딩)
       { path: '/login', element: <LoginPage /> }, // 인서
       { path: '/signup', element: <PlaceholderPage name="회원가입" /> }, // 인서 (화면만)
-      { path: '/pricing', element: <PlaceholderPage name="요금" /> }, // 승민 (화면만)
+      { path: '/pricing', element: <PricingPage /> }, // 승민 (화면만, 결제 없음)
     ],
   },
   // 여기부터는 로그인해야 볼 수 있음

@@ -1,6 +1,29 @@
+/* 가운데 메뉴 — 흰 글자, 지금 화면(요금)은 굵게 */
+.nav {
+  display: flex;
+  gap: var(--space-6);
+}
+
+.navLink {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-on-primary);
+}
+
+.navOn {
+  font-weight: var(--font-weight-bold);
+}
+
+.navLink:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 로그인 — 반투명 버튼 (피그마 v3-C) */
 .link {
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-on-primary-overlay);
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);
   color: var(--color-on-primary);
