@@ -61,7 +61,8 @@ export function FlowDemo() {
         ))}
       </ol>
 
-      <div className={styles.stage} aria-live="polite">
+      {/* 저절로 넘어가는 동안에는 읽지 않고, 직접 고른 장면만 읽어 줌 */}
+      <div className={styles.stage} aria-live={auto ? 'off' : 'polite'}>
         {scene === 0 && <SceneUpload />}
         {scene === 1 && <SceneScript />}
         {scene === 2 && <SceneRehearsal />}

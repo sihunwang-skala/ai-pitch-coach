@@ -49,13 +49,14 @@ const REPORT_POINTS = [
 ];
 
 export function LandingPage() {
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
 
   // 주소에 #how · #features가 있으면 그 칸으로 내려감 (헤더 메뉴). 화면 전체가 아니라 본문 칸이 스크롤돼서 직접 옮김
+  // key도 같이 봐서, 같은 메뉴를 다시 눌러 hash가 그대로여도 누를 때마다 내려감
   useEffect(() => {
     if (hash === '') return;
     document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [hash]);
+  }, [hash, key]);
 
   function showDemo() {
     document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -78,7 +79,7 @@ export function LandingPage() {
           <br />꼭 말해야 할 키워드를 빠뜨리지 않았는지 발표 영상에서 확인해 드려요.
         </p>
         <div className={styles.heroActions}>
-          <Link className={styles.primaryLight} to={paths.signup()}>
+          <Link className={styles.primaryLight} to={paths.login()}>
             무료로 시작하기
           </Link>
           <button type="button" className={styles.glassButton} onClick={showDemo}>
@@ -170,7 +171,7 @@ export function LandingPage() {
         <div className={styles.cta}>
           <h2 className={styles.ctaTitle}>다음 발표, 한 번 더 연습하고 들어가세요</h2>
           <p className={styles.ctaText}>첫 분석 2회는 무료예요.</p>
-          <Link className={styles.primaryLight} to={paths.signup()}>
+          <Link className={styles.primaryLight} to={paths.login()}>
             무료로 시작하기
           </Link>
         </div>
