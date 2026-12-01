@@ -27,7 +27,7 @@ def main():
     words = [dict(start=i, end=i+.5, word=w, prob=p) for i, w, p in
              [(2, "시작", .9), (5, "300건", .3), (6, "입니다.", .9), (10, "끝", .9)]]
     rep = dict(duration=30, words=words, transcript=[dict(start=2, end=2.5, text="시작"),
-               dict(start=5, end=6.5, text="300건 입니다."), dict(start=10, end=10.5, text="끝")],
+               dict(start=np.float64(5), end=np.float64(6.5), text="300건 입니다."), dict(start=10, end=10.5, text="끝")],
                events={}, series={"db": [-20]*5+[-30]*2+[-20]*5}, messages={"checks":[dict(t=5, id="m1", **{"pass": True})]},
                crosscheck={"mismatches":[dict(t=5, said="300건", status="확인해 보세요")]})
     def levels_for(speech, noise):
@@ -38,6 +38,10 @@ def main():
 
     levels = levels_for(-47, -65)
     first = scenes.build(rep, rubric, levels=levels)
+    # 로컬 전사의 NumPy 시각도 서버가 쓰는 JSON 저장 경로를 통과해야 한다.
+    stored = json.loads(json.dumps(first))
+    assert stored["emphasis"][0]["cues"]["pause_after"] is False
+    assert stored["scene_cards"][0]["opening"] is True
     assert first["baseline"] == "기준선 수집"
     assert first["eval_window"]["start"] == 1 and first["eval_window"]["end"] == 12
     assert first["scene_cards"][0]["id"] == "quiet_message"
