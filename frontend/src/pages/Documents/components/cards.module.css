@@ -1,0 +1,408 @@
+/* 자료 올리기 화면의 카드들 (피그마 v3-B) — 자료 올리기 · 발표 조건 · 다음 단계가 같이 씀 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+/* 발표 조건: 제목과 본문 사이가 더 넓음 */
+.loose {
+  gap: var(--space-5);
+}
+
+/* 다음 단계 */
+.next {
+  gap: var(--pane-gap);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.count,
+.sub {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.eyebrow {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+/* ── 자료 올리기: 줄 ── */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3-5) 0;
+}
+
+.row:not(:last-child) {
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+}
+
+/* 왼쪽 네모 (PPT · Q&A) */
+.fileType {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-file-type);
+  height: var(--size-file-type);
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-soft);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.names {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 올린 파일 이름과 상태 칩 — 오른쪽 정렬 */
+.file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fileName {
+  max-width: 100%;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* 이 화면의 칩은 공용 칩보다 조금 큼 (13px, 안쪽 5 · 11) */
+.chip {
+  padding: var(--chip-pad-lg);
+  font-size: var(--font-base);
+}
+
+/* 파일 선택 칸은 숨기고 점선 칸이 대신 눌러 줌 */
+.fileInput {
+  display: none;
+}
+
+/* ── 안 올린 줄: 점선 칸 (피그마 RFP 줄) ── */
+/* 위아래 줄과 12 띄우고, 바로 아래 올린 줄에는 위 구분선을 그어 위아래가 같아 보이게 */
+.row.emptyRow {
+  margin: var(--space-3) 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.row.emptyRow:first-child {
+  margin-top: 0;
+}
+
+.row.emptyRow:last-child {
+  margin-bottom: 0;
+}
+
+.emptyRow + .row:not(.emptyRow) {
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  width: 100%;
+  padding: var(--space-3-5);
+  border: 0;
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-softer);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.slot:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.slot:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* CSS border: dashed는 점선 길이를 못 바꿔서 SVG 테두리로 그림 (선 10 · 틈 6) */
+.dashFrame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dashFrame rect {
+  x: calc(var(--border-width-strong) / 2);
+  y: calc(var(--border-width-strong) / 2);
+  width: calc(100% - var(--border-width-strong));
+  height: calc(100% - var(--border-width-strong));
+  rx: var(--radius-icon);
+  fill: none;
+  stroke: var(--color-border);
+  stroke-width: var(--border-width-strong);
+  stroke-dasharray: var(--dash-upload-slot);
+}
+
+/* 마우스를 올리거나 파일을 끌고 왔을 때만 점선이 조금 진해짐 */
+.slot:hover:not(:disabled) .dashFrame rect,
+.dragOver .dashFrame rect {
+  stroke: var(--color-primary-border);
+}
+
+.slotIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-remove-button);
+  height: var(--size-remove-button);
+  color: var(--color-primary);
+}
+
+.slotBusy {
+  flex-shrink: 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+/* ── 핵심 키워드 ── */
+/* 입력 칸 + 추가 + ✦ AI 추천 버튼 */
+.keywordForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-2-5) var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-softer);
+}
+
+.keywordForm:focus-within {
+  outline: var(--focus-width) solid var(--color-primary);
+}
+
+.keywordInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-md);
+  color: var(--color-text);
+}
+
+.keywordInput::placeholder {
+  color: var(--color-text-sub);
+}
+
+/* ✦ AI 추천이 눈에 띄게 진한 초록, 추가는 연한 초록 (피그마 button.ai-draft · button) */
+.draftButton,
+.addButton {
+  flex-shrink: 0;
+  padding: var(--button-sm-pad-y) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.draftButton {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.addButton {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.draftButton:disabled,
+.addButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 키워드 줄들 — 높이를 넘으면 이 안에서만 스크롤 */
+.keywords {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: var(--size-keyword-list);
+  margin: 0;
+  padding: 0 var(--space-2-5) 0 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scroll-thumb) var(--color-scroll-track);
+}
+
+.keyword {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-2-5) var(--space-2-5) var(--space-3-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+}
+
+/* 줄 왼쪽 칩 (✦ 추천 · 직접 추가) — 너비를 맞춰 글이 같은 자리에서 시작 */
+.sourceChip {
+  flex-shrink: 0;
+  width: var(--size-source-chip);
+  padding: var(--space-1) 0;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-base);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.recommend {
+  background: var(--color-accent);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.user {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.keywordText {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+/* 줄 오른쪽 ✕ (키워드 줄 · 올린 자료 줄) */
+.removeButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--size-remove-button);
+  height: var(--size-remove-button);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.removeButton:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+}
+
+.removeButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.draftButton:focus-visible,
+.addButton:focus-visible,
+.removeButton:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* ── 발표 조건: 값 두 칸 ── */
+.stats {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.stat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+}
+
+.statValue {
+  margin: 0;
+  font-size: var(--font-stat);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ── 다음 단계: 카드 너비를 다 쓰는 버튼 ── */
+.wide {
+  width: 100%;
+}
+
+@media (max-width: 720px) {
+  /* 좁으면 파일 이름이 아래 줄로 */
+  .line {
+    flex-wrap: wrap;
+  }
+
+  .file {
+    align-items: flex-start;
+    flex-basis: 100%;
+  }
+
+  .fileName {
+    text-align: left;
+  }
+}

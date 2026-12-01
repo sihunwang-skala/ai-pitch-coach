@@ -5,8 +5,11 @@ import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
-import type { AttemptFailReason } from '@/types/api';
+import type { VideoSource } from '@/types/api';
+import { toKnownStage } from '../analysisStage';
+import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
+import { AnalysisSteps } from './AnalysisSteps';
 import shared from '../shared.module.css';
 import styles from './AnalysisDialog.module.css';
 
@@ -19,26 +22,22 @@ const TIPS = [
 
 const TIP_INTERVAL_MS = 4000; // 팁 하나를 보여 주는 시간
 
-const DEFAULT_FAIL_TEXT = '영상을 분석하지 못했어요. 다시 올려 주세요.';
-
-// 실패 이유 → 화면에 보여 줄 문구 (types/api.ts의 AttemptFailReason 설명 참고)
-function describeFail(reason: AttemptFailReason | null): string {
-  if (reason === 'UPLOAD_INCOMPLETE') return '영상이 끝까지 올라가지 않았어요. 다시 올려 주세요.';
-  if (reason === 'VIDEO_URL_EXPIRED')
-    return '분석을 기다리는 시간이 길어져서 멈췄어요. 영상을 다시 올려 주세요.';
-  if (reason === 'ANALYSIS_FAILED')
-    return '영상을 분석하는 중에 문제가 생겼어요. 다시 올리거나 실시간으로 발표해 주세요.';
-  return DEFAULT_FAIL_TEXT;
-}
-
 interface AnalysisDialogProps {
   proposalId: number;
   attemptId: number;
   videoSec: number | null; // 분석하는 영상의 길이(초). 진행 막대의 기준 시간에 씀
-  onClose: () => void; // 창을 닫아도 분석은 서버에서 계속됨
+  source: VideoSource; // 올린 영상인지 실시간 발표인지 — 실패 문구가 달라짐 (describeFail)
+  // stillAnalyzing: 닫는 순간 아직 분석 중이었는지. true면 쓰는 쪽에서 계속 지켜보게 함 → 끝나면 헤더 알림에 뜸 (분석은 서버에서 계속됨)
+  onClose: (stillAnalyzing: boolean) => void;
 }
 
-export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: AnalysisDialogProps) {
+export function AnalysisDialog({
+  proposalId,
+  attemptId,
+  videoSec,
+  source,
+  onClose,
+}: AnalysisDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
@@ -67,6 +66,14 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
   }, [data?.status, proposalId, attemptId, navigate]);
 
   const status = data?.status;
+  // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
+  const stage = toKnownStage(data?.stage);
+
+  function handleClose() {
+    // 끝났거나 실패한 게 아니면 아직 분석 중으로 봄 — 창이 뜬 직후 상태를 받기 전에 닫아도 알림이 가게
+    const stillAnalyzing = status !== 'DONE' && status !== 'FAILED';
+    onClose(stillAnalyzing);
+  }
 
   // 실패한 뒤 다시 하기: 실패한 회차를 지우고 그 화면으로 감 (은주 님 11/20 — 다시 하기는 지우고 새로 만드는 방식)
   // onSuccess가 아니라 onSettled: 지우기가 실패해도 사용자는 다시 할 수 있어야 함
@@ -74,7 +81,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
   function handleRetry(to: string) {
     cancel.mutate(attemptId, {
       onSettled: () => {
-        onClose();
+        onClose(false); // 실패한 회차라 더 지켜볼 것이 없음
         navigate(to);
       },
     });
@@ -86,7 +93,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
       ref={dialogRef}
       className={styles.dialog}
       aria-labelledby="analysis-title"
-      onClose={onClose}
+      onClose={handleClose}
     >
       <header className={styles.header}>
         {status === 'FAILED' ? (
@@ -96,7 +103,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
         ) : (
           <span className={`${shared.chip} ${shared.info}`}>분석 중</span>
         )}
-        <button type="button" className={styles.close} aria-label="닫기" onClick={onClose}>
+        <button type="button" className={styles.close} aria-label="닫기" onClick={handleClose}>
           ×
         </button>
       </header>
@@ -114,7 +121,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
           <h2 id="analysis-title" className={styles.title}>
             영상을 분석하지 못했어요
           </h2>
-          <p className={shared.text}>{describeFail(data.failReason)}</p>
+          <p className={shared.text}>{describeFail(data.failReason, source)}</p>
           <div className={shared.actions}>
             <button
               type="button"
@@ -156,11 +163,9 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
           </h2>
           <p className={shared.text}>끝나면 발표 리포트로 바로 넘어가요.</p>
 
-          <div className={styles.progress}>
-            <div className={styles.progressHead}>
-              <span>진행 상황</span>
-              <strong>{percent}%</strong>
-            </div>
+          {stage !== null ? (
+            <AnalysisSteps stage={stage} videoSec={videoSec} />
+          ) : (
             <span
               className={styles.bar}
               role="progressbar"
@@ -171,7 +176,7 @@ export function AnalysisDialog({ proposalId, attemptId, videoSec, onClose }: Ana
             >
               <span className={styles.barFill} style={{ width: `${percent}%` }} />
             </span>
-          </div>
+          )}
 
           <aside className={styles.tip}>
             <strong className={styles.tipHead}>발표 팁</strong>

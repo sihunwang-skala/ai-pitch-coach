@@ -72,6 +72,16 @@ export function mockUploadDocument(
   type: DocumentType,
   file: File,
 ): Promise<DocumentResponse> {
+  // 올리기 실패를 눈으로 보려고: 파일 이름에 '실패'가 들어 있으면 서버가 거절한 것처럼 돌려줌
+  if (file.name.includes('실패')) {
+    return new Promise((_, reject) =>
+      setTimeout(
+        () =>
+          reject(new Error('지원하지 않는 형식이에요. PPTX 또는 PDF로 저장해서 다시 올려 주세요.')),
+        MOCK_DELAY_MS,
+      ),
+    );
+  }
   const documents = getStored(proposalId);
   const previous = documents.find((document) => document.type === type);
   const uploaded: DocumentResponse = {
@@ -84,4 +94,13 @@ export function mockUploadDocument(
   };
   store.set(proposalId, [...documents.filter((document) => document.type !== type), uploaded]);
   return wait(uploaded);
+}
+
+export function mockDeleteDocument(proposalId: number, documentId: number): Promise<void> {
+  const documents = getStored(proposalId);
+  store.set(
+    proposalId,
+    documents.filter((document) => document.id !== documentId),
+  );
+  return wait(undefined);
 }

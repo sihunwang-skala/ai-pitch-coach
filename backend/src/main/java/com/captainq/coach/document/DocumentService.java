@@ -30,7 +30,7 @@ public class DocumentService {
     private final ProposalRepository proposalRepository;
     private final DocumentStorage documentStorage;
 
-    // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트
+    // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트 (쪽 수를 세기 전에 올린 파일은 DocumentUploader가 먼저 셈)
     public List<DocumentResponse> getDocuments(Long proposalId) {
         getProposalEntity(proposalId); // 없는 제안이면 404
         return documentRepository.findAllByProposalId(proposalId)
@@ -39,12 +39,14 @@ public class DocumentService {
                 .toList();
     }
 
-    // 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다
+    /**
+     * 개요 화면 - 문서 업로드. 같은 종류를 다시 올리면 줄을 새로 만들지 않고 버전만 올린다.
+     * 확장자 검사(validateFile)와 쪽 수 세기는 DocumentUploader가 트랜잭션 전에 끝내고 pageCount로 넘김
+     * (큰 파일을 여는 동안 DB 연결을 붙잡지 않게). 셀 수 없는 파일이면 pageCount는 null
+     */
     @Transactional
-    public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
+    public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
         Proposal proposal = getProposalEntity(proposalId);
-        validateFile(type, file);
-
         String originalName = file.getOriginalFilename();
         Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
 
@@ -62,12 +64,88 @@ public class DocumentService {
             String storageKey = documentStorage.save(proposalId, type, 1, file);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
+        document.markExtracted(pageCount);
         proposal.touch(); // 내 제안 목록이 최근 작업순이라, 문서를 올린 제안이 위로 올라오게
         return DocumentResponse.from(document);
     }
 
-    // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다
-    private void validateFile(DocumentType type, MultipartFile file) {
+    /**
+     * 자료 올리기 화면 ✕ — 문서를 지움. 그 종류는 다시 "안 올림"이 되고, 다시 올리면 v1부터.
+     * 다른 제안의 문서 번호면 없는 것처럼 404 (주소의 제안과 문서가 맞는지).
+     * 파일은 커밋 뒤에 지움 (uploadDocument와 같은 순서: DB가 실패하면 파일은 남아 있게).
+     * 엔진 발표 건이 있으면 제안에 표시 → 다음 분석이나 AI 추천(둘 다 EngineProjectLinker) 때 엔진에서도 비움
+     * (ProposalRepository.markEngine*Removed — 그 칸만 바꾸는 쿼리)
+     */
+    @Transactional
+    public void deleteDocument(Long proposalId, Long documentId) {
+        Proposal proposal = getProposalEntity(proposalId);
+        Document document = documentRepository.findById(documentId)
+                .filter(found -> found.getProposal().getId().equals(proposalId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+        String storageKey = document.getStorageKey();
+        documentRepository.delete(document);
+        proposal.touch(); // 아래 쿼리가 먼저 저장(flush)함. Proposal은 DynamicUpdate라 updatedAt만 씀
+        switch (document.getType()) {
+            case SLIDES -> proposalRepository.markEngineSlidesRemoved(proposalId);
+            case RFP -> proposalRepository.markEngineRfpRemoved(proposalId);
+            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocRemoved(proposalId);
+        }
+        AfterCommit.run(() -> documentStorage.delete(storageKey));
+    }
+
+    /**
+     * 쪽 수를 세기 전에 올린 문서(PENDING) — 이 기능 전에 올린 파일. 없는 제안이면 404.
+     * DocumentUploader가 이 목록의 파일을 트랜잭션 밖에서 세고 saveCount·saveCountFailed로 저장함
+     */
+    public List<UncountedDocument> findUncounted(Long proposalId) {
+        getProposalEntity(proposalId);
+        return documentRepository.findAllByProposalId(proposalId).stream()
+                .filter(document -> document.getExtractStatus() == ExtractStatus.PENDING)
+                .map(document -> new UncountedDocument(document.getId(), document.getVersion(),
+                        document.getFileName(), document.getStorageKey()))
+                .toList();
+    }
+
+    // 센 쪽 수를 저장. 세는 사이에 새 파일로 바뀌었으면(버전이 다름) 그 파일은 올릴 때 이미 셌으니 건드리지 않음
+    @Transactional
+    public void saveCount(Long documentId, int version, Integer pageCount) {
+        findStillUncounted(documentId, version).ifPresent(document -> document.markExtracted(pageCount));
+    }
+
+    // 파일을 열지 못함 → FAILED("올리기 실패" 칩). 버전 확인은 saveCount와 같음
+    @Transactional
+    public void saveCountFailed(Long documentId, int version) {
+        findStillUncounted(documentId, version).ifPresent(Document::markExtractFailed);
+    }
+
+    private Optional<Document> findStillUncounted(Long documentId, int version) {
+        return documentRepository.findById(documentId)
+                .filter(document -> document.getVersion() == version
+                        && document.getExtractStatus() == ExtractStatus.PENDING);
+    }
+
+    /**
+     * 그 제안에 올린 그 종류 문서의 최신 버전 번호만 (파일은 읽지 않음). 올린 적 없으면 빈 Optional.
+     * 엔진에 이미 보낸 버전과 같으면 파일을 읽을 필요가 없어서, 버전을 먼저 보고 다를 때만 findLatestFile을 부름
+     */
+    public Optional<Integer> findLatestVersion(Long proposalId, DocumentType type) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .map(Document::getVersion);
+    }
+
+    /**
+     * 그 제안에 올린 그 종류 문서의 최신 파일 (같은 종류는 한 줄이고 다시 올리면 버전만 올라가서, 그 한 줄이 최신).
+     * 올린 적 없으면 빈 Optional. 엔진 발표 건에 발표 자료(SLIDES)를 보낼 때 씀 (안건 6 ②)
+     * DB 줄만 읽고 파일은 DocumentStorage가 읽음 → 나중에 저장소를 S3로 바꿔도 이 메서드는 그대로
+     */
+    public Optional<DocumentFile> findLatestFile(Long proposalId, DocumentType type) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .map(document -> new DocumentFile(document.getFileName(), document.getVersion(),
+                        documentStorage.read(document.getStorageKey())));
+    }
+
+    // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다 (DocumentUploader가 쪽 수를 세기 전에 부름)
+    static void validateFile(DocumentType type, MultipartFile file) {
         if (file.isEmpty()) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
         }

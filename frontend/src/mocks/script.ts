@@ -1,0 +1,123 @@
+// 발표 스크립트 개발용 가짜 데이터 — GET …/script, PUT …/script/slides/{slideNo}, POST …/rewrite와 같은 모양 (피그마 예시 값)
+// 메모리에만 들고 있어서 새로고침하면 처음 값으로 돌아감
+import type {
+  ScriptKeyword,
+  ScriptRewriteRequest,
+  ScriptSlide,
+  ScriptSlideUpdateRequest,
+  ScriptView,
+} from '@/types/api';
+
+const KEYWORD_TEXTS = [
+  '보안 인증(ISMS-P)',
+  'TCO 30% 절감',
+  '무중단 전환',
+  '24시간 관제',
+  '3단계 구축',
+  '전담 PM',
+];
+
+// 장 하나 (글 · AI 초안 여부만 다르고 나머지는 글에서 계산)
+function slide(slideNo: number, title: string, text: string, aiDraft = true): ScriptSlide {
+  return {
+    slideNo,
+    title,
+    sourceText: null,
+    text,
+    aiDraft,
+    estimatedSec: Math.round(text.length / 6), // 1초에 6글자쯤
+    recommendedSec: 50,
+    keywordCount: KEYWORD_TEXTS.filter((keyword) => text.includes(keyword)).length,
+  };
+}
+
+let byProposal: Record<number, ScriptSlide[]> = {
+  1: [
+    slide(1, '표지', '안녕하십니까. 2026 하반기 신사업 제안 발표를 맡은 발표자입니다.'),
+    slide(2, '목차', '오늘은 제안 배경, 구축 방식, 운영 계획, 기대 효과 순서로 말씀드리겠습니다.'),
+    slide(
+      3,
+      '제안 배경',
+      '현행 시스템은 유지 비용이 해마다 늘고 있습니다. 저희는 클라우드 전환으로 TCO 30% 절감을 목표로 합니다.',
+    ),
+    slide(4, '현황 분석', '현재 서버 42대 가운데 31대가 내용 연수를 넘겼습니다.'),
+    slide(5, '목표', '이번 사업의 목표는 안정적인 전환과 운영 비용 절감, 두 가지입니다.'),
+    slide(6, '추진 전략', '전략은 단계별 이관과 병행 운영입니다.'),
+    slide(
+      7,
+      '구축 방식',
+      '구축은 3단계 구축으로 진행합니다. 1단계에서 현행 시스템을 분석하고, 2단계에서 신규 환경을 병행 운영한 뒤, 3단계에서 최종 전환합니다.\n\n가장 걱정하시는 부분이 서비스 중단일 텐데요, 저희는 무중단 전환 절차를 적용해 전환 당일에도 업무가 멈추지 않습니다.\n\n전 과정은 전담 PM이 책임지고 주 단위로 진행 상황을 공유드리겠습니다.',
+    ),
+    slide(8, '일정', '전체 일정은 6개월이며, 달마다 중간 점검을 합니다.'),
+    slide(9, '운영 계획', '전환 뒤에는 24시간 관제로 장애에 바로 대응합니다.'),
+    slide(10, '투입 인력', '경력 10년 이상 인력 6명이 상주합니다.'),
+    slide(11, '보안', '데이터는 전송 구간과 저장 구간 모두 암호화합니다.'),
+    slide(12, '품질 관리', '단계마다 품질 점검표로 산출물을 확인합니다.'),
+    slide(13, '위험 관리', '위험 요소는 주 단위로 점검하고 대응 방안을 미리 준비합니다.'),
+    slide(14, '기대 효과', '5년 기준 TCO 30% 절감과 장애 시간 단축을 기대합니다.'),
+    slide(15, '유사 실적', '최근 3년 동안 비슷한 규모의 전환 사업을 4건 수행했습니다.'),
+    slide(16, '교육·이관', '운영 인력을 대상으로 3회 교육을 진행합니다.'),
+    slide(17, '사업비', '사업비는 제안요청서 기준 안에서 구성했습니다.'),
+    slide(18, '맺음말', '끝까지 책임지고 완수하겠습니다. 감사합니다.'),
+  ],
+};
+
+// 장 목록으로 화면 전체 값을 만듦 (키워드가 들어간 장 · 전체 예상 시간)
+function toView(slides: ScriptSlide[]): ScriptView {
+  const keywords: ScriptKeyword[] =
+    slides.length === 0
+      ? []
+      : KEYWORD_TEXTS.map((text, index) => ({
+          id: index + 1,
+          text,
+          slideNos: slides.filter((item) => item.text.includes(text)).map((item) => item.slideNo),
+        }));
+  return {
+    slides,
+    keywords,
+    estimatedTotalSec: slides.reduce((sum, item) => sum + item.estimatedSec, 0),
+    limitSec: 900,
+  };
+}
+
+function findSlide(proposalId: number, slideNo: number): ScriptSlide | undefined {
+  return (byProposal[proposalId] ?? []).find((item) => item.slideNo === slideNo);
+}
+
+export function mockGetScript(proposalId: number): Promise<ScriptView> {
+  return Promise.resolve(toView(byProposal[proposalId] ?? []));
+}
+
+// 서버처럼 그 장의 글만 바꾸고(AI 초안 표시는 꺼짐), 화면 전체 값을 다시 돌려줌
+export function mockUpdateScriptSlide(
+  proposalId: number,
+  slideNo: number,
+  body: ScriptSlideUpdateRequest,
+): Promise<ScriptView> {
+  const found = findSlide(proposalId, slideNo);
+  if (found === undefined) return Promise.reject(new Error('없는 장이에요.'));
+
+  const saved = slide(slideNo, found.title ?? '', body.text, false);
+  const slides = (byProposal[proposalId] ?? []).map((item) =>
+    item.slideNo === slideNo ? saved : item,
+  );
+  byProposal = { ...byProposal, [proposalId]: slides };
+  return new Promise((resolve) => setTimeout(() => resolve(toView(slides)), 300));
+}
+
+// AI가 고친 글을 돌려줌 (저장은 하지 않음). 가짜라서 글을 간단히만 바꿈
+export function mockRewriteScriptSlide(
+  proposalId: number,
+  slideNo: number,
+  body: ScriptRewriteRequest,
+): Promise<ScriptSlide> {
+  const found = findSlide(proposalId, slideNo);
+  if (found === undefined) return Promise.reject(new Error('없는 장이에요.'));
+
+  let text = `${found.text}\n\n(다시 쓴 글 예시)`;
+  if (body.mode === 'SHORTER') text = found.text.split('\n\n')[0];
+  if (body.mode === 'TONE')
+    text = found.text.replaceAll('합니다', '해요').replaceAll('습니다', '어요');
+  const rewritten = slide(slideNo, found.title ?? '', text);
+  return new Promise((resolve) => setTimeout(() => resolve(rewritten), 600));
+}

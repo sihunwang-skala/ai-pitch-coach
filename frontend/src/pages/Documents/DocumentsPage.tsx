@@ -1,0 +1,143 @@
+// pages/Documents/DocumentsPage.tsx — 자료 올리기 (피그마 v3-B · 자료 올리기)
+// 왼쪽: 1. 자료 올리기 · 2. 핵심 키워드 정리 / 오른쪽: 3. 발표 조건 · 다음 단계
+import { useState } from 'react';
+import { useParams } from 'react-router';
+import { Loading, PageHero } from '@/components';
+import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import {
+  useDeleteDocumentMutation,
+  useDocumentsQuery,
+  useUploadDocumentMutation,
+} from '@/queries/documents';
+import {
+  useKeyMessagesQuery,
+  useSaveKeyMessagesMutation,
+  useSuggestKeyMessagesMutation,
+} from '@/queries/keyMessages';
+import { useProposalQuery } from '@/queries/proposals';
+import type { DocumentResponse, DocumentType } from '@/types/api';
+import { parseId } from '@/utils/params';
+import { ConditionsCard } from './components/ConditionsCard';
+import { KeywordsCard } from './components/KeywordsCard';
+import { NextStepCard } from './components/NextStepCard';
+import { UploadCard, type RowError } from './components/UploadCard';
+import { findDocument } from './documentRows';
+import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
+import styles from './DocumentsPage.module.css';
+
+export function DocumentsPage() {
+  const proposalId = parseId(useParams().proposalId);
+  if (proposalId === null) return <NotFoundPage />;
+  return <Documents proposalId={proposalId} />;
+}
+
+function Documents({ proposalId }: { proposalId: number }) {
+  const { data: documents, error, isPending } = useDocumentsQuery(proposalId);
+  const { data: proposal } = useProposalQuery(proposalId); // 받기 전에는 undefined → 발표 조건이 '미정'
+
+  // 자료 올리기 · 지우기
+  const upload = useUploadDocumentMutation(proposalId);
+  const remove = useDeleteDocumentMutation(proposalId);
+  const uploadingType = upload.isPending ? upload.variables.type : null; // 지금 올리는 중인 종류
+  const [rowError, setRowError] = useState<RowError | null>(null); // 줄 아래 빨간 문장
+
+  function handleUpload(type: DocumentType, file: File) {
+    setRowError(null); // 지난 실패 문장을 지우고 다시 올림
+    upload.mutate(
+      { type, file },
+      { onError: (error) => setRowError({ type, message: error.message }) },
+    );
+  }
+
+  function handleDelete(document: DocumentResponse) {
+    setRowError(null);
+    remove.mutate(document.id, {
+      onError: (error) => setRowError({ type: document.type, message: error.message }),
+    });
+  }
+
+  // 핵심 키워드 — 받기 전에는 빈 목록. 더하거나 지울 때마다 목록을 통째로 저장
+  const keyMessages = useKeyMessagesQuery(proposalId);
+  const keywords = keyMessages.data ?? [];
+  const saveKeywords = useSaveKeyMessagesMutation(proposalId);
+  const suggest = useSuggestKeyMessagesMutation(proposalId);
+  // AI 추천이 새로 넣을 키워드를 하나도 못 줬을 때 (저장하지 않고 이 문장만 보여 줌)
+  const [noSuggestion, setNoSuggestion] = useState(false);
+  const keywordError =
+    keyMessages.error?.message ??
+    suggest.error?.message ??
+    saveKeywords.error?.message ??
+    (noSuggestion ? '자료에서 추천할 키워드를 찾지 못했어요' : null);
+
+  function handleAddKeyword(text: string) {
+    setNoSuggestion(false);
+    saveKeywords.mutate(withAdded(keywords, text));
+  }
+
+  function handleRemoveKeyword(id: number) {
+    setNoSuggestion(false);
+    saveKeywords.mutate(withRemoved(keywords, id));
+  }
+
+  // AI 추천: 후보를 받아 직접 추가한 줄 아래에 추천 줄로 넣고 저장 (받는 동안 목록은 못 고침)
+  // 새로 넣을 추천이 하나도 없으면(엔진이 빈 목록을 줌 등) 저장하지 않음 — 저장하면 예전 추천 줄이 다 지워짐 (#146 승민 님)
+  function handleDraftKeywords() {
+    saveKeywords.reset(); // 지난 저장 실패 문장을 지움
+    setNoSuggestion(false);
+    suggest.mutate(undefined, {
+      onSuccess: (suggestions) => {
+        const next = withSuggestions(keywords, suggestions);
+        if (!hasSuggestion(next)) {
+          setNoSuggestion(true);
+          return;
+        }
+        saveKeywords.mutate(next);
+      },
+    });
+  }
+
+  // 훅을 모두 부른 뒤에 돌려줌 (받는 중 · 못 받음)
+  if (isPending) return <Loading />;
+  if (error) return <p className={shared.error}>{error.message}</p>;
+
+  const hasSlides = findDocument(documents, 'SLIDES') !== undefined;
+
+  return (
+    <PageHero
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      title="발표 자료를 올려 주세요"
+      subtitle="PPT를 올리면 장표를 읽어 발표 스크립트 초안을 써 드려요."
+    >
+      <div className={styles.row}>
+        <div className={styles.main}>
+          <UploadCard
+            documents={documents}
+            uploadingType={uploadingType}
+            busy={upload.isPending || remove.isPending}
+            rowError={rowError}
+            onUpload={handleUpload}
+            onDelete={handleDelete}
+          />
+          <KeywordsCard
+            keywords={keywords}
+            isSaving={saveKeywords.isPending || keyMessages.isPending || suggest.isPending}
+            isDrafting={suggest.isPending}
+            errorMessage={keywordError}
+            onAdd={handleAddKeyword}
+            onRemove={handleRemoveKeyword}
+            onDraft={handleDraftKeywords}
+          />
+        </div>
+        <div className={styles.side}>
+          <ConditionsCard
+            presentationMinutes={proposal?.presentationMinutes}
+            qaMinutes={proposal?.qaMinutes}
+          />
+          <NextStepCard proposalId={proposalId} hasSlides={hasSlides} />
+        </div>
+      </div>
+    </PageHero>
+  );
+}

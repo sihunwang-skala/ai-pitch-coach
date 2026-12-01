@@ -26,12 +26,14 @@ com.captainq.coach
 │  ├─ exception/           ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler
 │  ├─ entity/              BaseTimeEntity (createdAt, updatedAt)
 │  ├─ storage/             ObjectStorage (영상·timeline 파일: 로컬 폴더 / 배포 S3)
-│  └─ transaction/         AfterCommit (커밋 뒤에 할 일: 파일 지우기 등)
+│  ├─ transaction/         AfterCommit (커밋 뒤에 할 일: 파일 지우기 등)
+│  └─ usage/               DailyUsageLimiter (팀 전체 하루 한도: 분석·메시지 자동 추출·AI 코치)
 ├─ engine/                 분석 엔진 호출만 (EngineClient, 엔진 응답 DTO)
 ├─ proposal/               제안 + 내 제안 목록(메인)
 ├─ attempt/                회차 + 가져오기 + 발표 리포트(ReportView)
 ├─ document/               개요: 문서 업로드 (RFP·제안서·발표 자료)
 ├─ compare/                회차 비교(CompareView)
+├─ qa/                     질의응답 연습 (내가 추가한 질문)
 └─ rubric/                 평가 기준 근거(RubricView)
 ```
 
@@ -56,7 +58,7 @@ attempt/
 
 | 폴더 | 담당 |
 |---|---|
-| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙) | 승민 (팀원1: 분석·결과) |
+| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙), `keymessage/`(꼭 전달할 메시지), `home/`(제안 홈) | 승민 (팀원1: 분석·결과) |
 | `document/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
 
 **공용 파일 규칙:** `global/` 아래 파일, `engine/EngineClient.java`(둘 다 엔진을 부름), `Attempt.java`는 같이 씁니다. 고치기 전에 단톡에 한 줄 남기고, 작은 PR로 먼저 develop에 합칩니다.
@@ -240,3 +242,12 @@ public enum ErrorCode {
 - IntelliJ 기본 포맷터(들여쓰기 4칸). 커밋 전에 `⌥⌘L`(정렬), `⌃⌥O`(안 쓰는 import 정리)
 - `import ...*` 처럼 한꺼번에 가져오기 대신 하나씩 import
 - 테스트는 중간점검까지 **계산 규칙 클래스만** 단위 테스트를 씁니다 (배지·우선순위·직전 회차 찾기). 입력이 같으면 결과가 같아야 하는 부분이라 테스트 효과가 큽니다.
+
+## 10. DB 스키마 바꾸기
+
+- 표·칸은 지금처럼 `ddl-auto: update`가 엔티티를 보고 만들고 더합니다.
+- `update`가 **못 하는 것**만 Flyway 마이그레이션(`src/main/resources/db/migration/V{번호}__{설명}.sql`)으로 씁니다. 서버가 뜰 때 Hibernate보다 먼저, 파일마다 한 번만 돕니다.
+  - 대표 예: **enum에 값을 더할 때.** Hibernate가 `@Enumerated(STRING)` 칸에 만든 허용 값 CHECK 제약(`표_칸_check`)을 `update`는 고치지 않아서, 이미 있는 DB에 새 값이 안 들어갑니다 → 그 제약을 새 값까지 넣어 바꾸는 파일을 추가 (예: `V1__attempt_fail_reason_add_video_values.sql`, `V2__attempt_video_source_add_engine.sql`)
+  - 표가 아직 없는 새 DB에서도 돌기 때문에 `to_regclass('표')`로 표가 있을 때만 바꿉니다. 새 DB는 Hibernate가 새 값까지 든 제약으로 만듭니다.
+- 이미 머지된 마이그레이션 파일은 고치지 않습니다(Flyway가 체크섬으로 막음). 바꿀 게 있으면 다음 번호로 새 파일.
+- 마이그레이션은 Testcontainers 시험(임시 PostgreSQL, Docker 필요)으로 옛 DB·새 DB·다시 켜기를 확인합니다 (`AttemptFailReasonMigrationTest`).

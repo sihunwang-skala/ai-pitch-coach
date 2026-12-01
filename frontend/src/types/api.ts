@@ -81,6 +81,8 @@ export interface AttemptCreateRequest {
 export type AttemptFailReason =
   | 'UPLOAD_INCOMPLETE' // 영상이 끝까지 안 올라갔거나 크기가 다름 → 다시 올리기
   | 'VIDEO_URL_EXPIRED' // 분석 대기가 길어 영상 주소가 만료됐고, 자동으로 다시 요청한 것도 실패 → 다시 올리기 (재분석 API 없음)
+  | 'VIDEO_TOO_LONG' // 영상이 길이 상한(MAX_VIDEO_MIN)을 넘음 → 줄여서 다시 올리기
+  | 'VIDEO_UNREADABLE' // 엔진이 영상 길이를 재지 못함(깨진 파일 등) → mp4로 다시 올리기
   | 'ANALYSIS_FAILED'; // 그 밖의 엔진 분석 실패 → 다시 올리기
 
 // 분석 단계 (분석 중 모달) — 엔진이 분석 중일 때만 옴. 순서: 대기 → 받아쓰기 → 지표 확인 → 리포트 만들기
@@ -157,6 +159,8 @@ export interface ReportHeader {
   durationSec: number | null; // 영상 길이(초)
   totalScore: number | null; // 종합 점수, 5점 만점
   rubricVersion: string | null; // 평가 기준표 버전 (같은 버전끼리만 비교)
+  presentationMinutes: number | null; // 제한 시간(분) = 제안에 정한 발표 시간. 안 정했으면 null
+  videoId: number | null; // 다시 보기 영상 (videoDownloadUrl). 엔진에서 가져온 회차는 영상이 없어 null
 }
 
 export type ReportCardKey = 'speechRate' | 'gaze' | 'midPause' | 'filler' | 'missing';
@@ -188,7 +192,30 @@ export interface ReportItem {
   inTotal: boolean; // false면 "시험 중: 총점 제외"
   evidence: string[]; // 점수 근거 문장
   improveCount: number; // 이 항목의 고칠 구간 수
+  score100: number | null; // 100점으로 바꾼 항목 점수 ((5점 점수 − 1) ÷ 4 × 100). 측정 못 했으면 null
   focus: ReportFocus | null;
+  metrics: ReportRangeMetric[]; // 이 항목에서 잰 지표 전부, 엔진 순서 (시험 중 항목도 포함). 항목 카드의 지표 줄
+  unmeasured: string[]; // 이 항목에서 못 잰 지표 이름 (예 ['몸 흔들림']). 다 쟀으면 [] → 카드 '일부만 측정'
+  comment: string | null; // AI 코치 한마디. 없으면 null
+  tip: string | null; // AI 코치 다음 연습 팁. 없으면 null
+}
+
+// 잰 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖
+export interface ReportRangeMetric {
+  metric: string | null; // 엔진 지표 이름, 예 'gaze_front_ratio'
+  item: string | null; // ReportItem.key와 같은 값
+  label: string | null; // 예 '정면 시선'
+  valueText: string | null; // 예 '68%'
+  target: string | null; // 예 '80% 이상이면 만점'
+  score: number | null; // 5점 만점
+  inRange: boolean; // 기준 안이면 true → 전달 지표 표의 "범위 안 / 범위 밖"
+}
+
+// 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개", 전달 지표 표
+export interface ReportMetricRange {
+  measuredCount: number; // 잰 지표 수 (기준 안 + 밖). 0이면 "측정 불가"
+  outside: ReportRangeMetric[]; // 기준 밖 지표, 점수가 낮은 것(기준에서 먼 것)부터 (요약 카드)
+  metrics: ReportRangeMetric[]; // 잰 지표 전부, 항목 순서(발화 속도 → 전달력 → 시선·안정감 → 톤앤매너) (전달 지표 표)
 }
 
 export type ReportAlertType = 'improve' | 'good' | 'hold'; // 고칠 점 / 잘한 점 / 판단 보류(회색)
@@ -205,11 +232,132 @@ export interface ReportAlert {
   tip: string | null;
 }
 
+// 회차별 종합 점수 꺾은선의 점 하나
+export interface ReportScorePoint {
+  attemptId: number;
+  attemptNo: number;
+  total100: number | null; // 그 회차 100점
+}
+
+// 점수 영역 (피그마 v5 div.score-summary). 100점 = (5점 총점 − 1) ÷ 4 × 100, 반올림 (엔진 total_100과 같은 식)
+export interface ReportScore {
+  total100: number | null; // 이번 회차 100점. 총점이 없으면 null
+  basisUsed: number; // 총점에 들어간 항목 수 → "측정한 3개 항목 평균"
+  basisOf: number | null; // 총점에 넣을 수 있는 항목 수 (엔진 형식 1.4부터). 옛 리포트면 null
+  // 이번 회차와 같은 기준으로 나란히 둘 수 있는 회차들, 회차 순, 이번 회차 포함
+  // (끝난 회차 · 이번 회차 이하 · 기준표 버전 같음 · 총점에 들어간 항목 같음 — 서버가 골라서 줌)
+  history: ReportScorePoint[];
+}
+
+// ── 근거 카드 셋 (항목별 점수를 펼친 아래: 빠뜨린 메시지 · 숫자 대조 · 내 말버릇) ──
+export interface ReportMessageCheck {
+  id: string | null; // 예 'M1'
+  text: string | null; // 메시지 문장 (자료 올리기에서 적은 것)
+  quote: string | null; // 말한 문장 인용. 빠뜨렸으면 null
+  startSec: number | null; // 말한 시각. 빠뜨렸거나 위치를 못 찾았으면 null
+  reason: string | null; // AI가 판단한 이유
+}
+
+export interface ReportMessages {
+  total: number;
+  missed: ReportMessageCheck[]; // 빠뜨린 메시지
+  delivered: ReportMessageCheck[]; // 전달한 메시지, 말한 시각 순
+}
+
+export interface ReportNumberMismatch {
+  sentence: string | null; // 숫자를 말한 문장
+  said: string | null; // 말한 숫자 조각 (예 '6개월')
+  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름) / 보류(형식 1.7: '확인해 보세요' 등, numberKindChip)
+  source: string | null; // '제안서' / 'RFP' / '발표 자료·스크립트'
+  docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
+  docSentence: string | null; // 문서 쪽 문장
+  startSec: number | null;
+}
+
+export interface ReportNumbers {
+  matched: number; // 문서와 맞은 숫자 수
+  mismatches: ReportNumberMismatch[]; // 다른 숫자, 말한 시각 순
+}
+
+export interface ReportHabits {
+  openers: { word: string | null; count: number; scriptCount: number }[]; // 문장 시작 말, 많이 쓴 것부터
+  phrases: { text: string | null; count: number; scriptCount: number; perMin: number | null }[]; // 자주 쓴 말
+  repeats: { word: string | null; count: number }[]; // 같은 말 두 번
+  endings: {
+    nida: number; // '~니다'로 끝난 문장 수
+    yo: number; // '~요'
+    other: number;
+    hedgeCount: number; // '~것 같습니다' 횟수
+    hedgeFlag: boolean; // 대본보다 많아 알려 줄 만한지 (엔진 판단)
+  } | null;
+}
+
+export interface ReportEvidence {
+  messages: ReportMessages | null; // 꼭 전달할 메시지를 안 정했으면 null
+  numbers: ReportNumbers | null; // 제안서·RFP 없이 분석했으면 null
+  habits: ReportHabits | null; // 옛 리포트면 null
+}
+
+// ── 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래) ──
+export interface ReportSlideSpan {
+  order: number; // 1부터, 목록 안 순서. 같은 장이 두 번 나올 수 있어서 칸 key로 씀
+  page: number | null; // 발표 자료 쪽 번호. 영상에서 장을 찾았는데 몇 쪽인지 모르면 null → "?장"
+  title: string | null;
+  startSec: number | null; // 말하지 않고 넘긴 장이면 null
+  endSec: number | null;
+  durationSec: number | null; // 이 장에 쓴 시간 → 칸 너비
+  improveCount: number; // 고칠 점 수 → 1개 이상이면 장을 주황으로
+  spm: number | null; // 이 장의 평균 말 속도
+  skipped: boolean; // 대사를 하나도 말하지 않은 장 (추정일 때만)
+  speedBars: (number | null)[]; // barSec초마다 평균 말 속도. 말이 없던 칸은 null
+}
+
+export interface ReportSlideTimeline {
+  durationSec: number | null; // 영상 길이 → 아래 눈금
+  fastSpm: number; // 이보다 빠른 막대는 주황
+  barSec: number; // 막대 하나가 몇 초인지
+  estimated: boolean; // 장 구분을 대본으로 추정했는지
+  slides: ReportSlideSpan[]; // 발표한 순서 (대본으로 추정했으면 장 번호 순). 같은 장으로 돌아가면 두 번 나옴
+}
+
+// ── 제안 홈 (GET /api/proposals/{id}/home) — 숫자만 오고, 카드 문구·배지는 pages/ProposalHome/homeRules.ts가 정함 ──
+export type HomeTodoTarget = 'DOCUMENTS' | 'REHEARSAL' | 'QA';
+
+export interface HomeAttempt {
+  attemptId: number;
+  attemptNo: number;
+  durationSec: number | null; // 발표 시간(초)
+  messagesDelivered: number | null; // 꼭 전달할 메시지 중 말한 수. 메시지 없이 분석했으면 null
+  messagesTotal: number | null;
+  fillerCount: number | null; // 군말 횟수
+  fillerInRange: boolean | null; // 군말이 기준 안인지. 모르면 null
+}
+
+export interface HomeTodo {
+  title: string;
+  text: string;
+  action: string; // 버튼 글자
+  target: HomeTodoTarget;
+}
+
+export interface ProposalHomeView {
+  presentationMinutes: number | null; // 제한 시간(분)
+  slidePageCount: number | null; // 발표 자료 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
+  slidesUploaded: boolean;
+  analyzing: boolean; // 분석 중인 회차가 있는지
+  attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
+  todos: HomeTodo[]; // 이어서 할 일, 최대 3개 (서버가 고름)
+}
+
 export interface ReportView {
   header: ReportHeader;
+  score: ReportScore;
   cards: ReportCard[];
   items: ReportItem[];
+  metricRange: ReportMetricRange;
   alerts: ReportAlert[];
+  evidence: ReportEvidence;
+  slideTimeline: ReportSlideTimeline | null; // 장 구분 없이 분석했으면 null
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -376,4 +524,68 @@ export interface QaSessionSummary {
   answeredCount: number; // 건너뛴 질문은 빼고 셈
   weakCount: number;
   averageAnswerSec: number | null; // 답한 질문이 없으면 null
+}
+
+// ── 질의응답 연습 · 내가 추가한 질문 ── (백엔드 PR 88)
+// GET /api/proposals/{proposalId}/qa-questions → MyQuestion[] (추가한 순서)
+// PUT /api/proposals/{proposalId}/qa-questions   요청 MyQuestionsUpdateRequest → 응답 MyQuestion[] (바뀐 목록)
+// 질문 하나씩 더하고 지우는 주소는 없음. 고칠 때마다 목록 전체를 보내서 통째로 바꿈 (빈 목록이면 모두 지움)
+// 글이 비었거나 500자 초과, 20개 초과면 400. 글 앞뒤 공백은 서버가 빼고 저장
+export interface MyQuestion {
+  id: number; // 저장할 때마다 새로 매겨질 수 있음 — 화면의 key와 '지금 고치는 줄' 표시에만 씀
+  text: string;
+}
+
+export interface MyQuestionsUpdateRequest {
+  questions: { text: string }[]; // id는 보내지 않음
+}
+
+// ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
+export interface CoachQuestionRequest {
+  question: string; // 1~500자
+}
+
+export interface CoachRef {
+  quote: string; // 발표자가 실제로 한 말 (전사문에 그대로 있는 것만)
+  startSec: number | null; // 그 말을 한 시각(초). 누르면 영상이 그 시각부터 재생
+  slide: number | null; // 그때 장 번호. 모르면 null
+  slideInAnswer: boolean | null; // 답이 말한 장과 같은가. false면 다른 장에서 한 말
+}
+
+export interface CoachAnswer {
+  answerable: boolean; // false면 리포트로 답할 수 없는 질문 (answer가 그 안내)
+  answer: string;
+  refs: CoachRef[];
+  unverifiedNumbers: string[]; // 리포트·전사문·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
+  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 전사문·리포트에 없는 말
+}
+
+// ── 핵심 키워드 (꼭 전달할 메시지) — 자료 올리기 화면의 '2. 핵심 키워드 정리' ──
+// GET /api/proposals/{proposalId}/key-messages → KeyMessage[]
+// PUT /api/proposals/{proposalId}/key-messages   요청 KeyMessagesUpdateRequest → 응답 KeyMessage[] (바뀐 목록)
+// 하나씩 더하고 지우는 주소는 없음. 바꿀 때마다 목록 전체를 보내서 통째로 바꿈
+// (백엔드 keymessage/KeyMessageController와 같은 모양. 11/25에 정한 { text, slide }에서 출처·근거를 같이 보내는 것으로 바뀜)
+export type KeyMessageSource = 'AUTO' | 'USER'; // AUTO: AI가 발표 자료에서 뽑은 것을 고름(추천) / USER: 직접 추가
+
+export interface KeyMessage {
+  id: number;
+  text: string;
+  source: KeyMessageSource;
+  why: string | null; // 자동 추출 근거. 직접 적었으면 null
+  slide: number | null; // 근거가 있는 장. 모르면 null
+}
+
+// 목록 한 줄을 저장할 때 보내는 값 (id만 빼고 같음). 최대 10개, 한 줄 300자
+export type KeyMessageItem = Omit<KeyMessage, 'id'>;
+
+export interface KeyMessagesUpdateRequest {
+  messages: KeyMessageItem[]; // 보낸 순서가 화면 순서. 빈 목록이면 모두 지움
+}
+
+// POST /api/proposals/{proposalId}/key-messages/auto → KeyMessageSuggestion[]
+// 엔진 AI가 자료에서 뽑은 후보 (저장 안 됨 — 화면이 목록에 넣고 PUT으로 저장). 오래 걸릴 수 있음 (최대 2분)
+export interface KeyMessageSuggestion {
+  text: string;
+  why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
+  slide: number | null; // 근거가 있는 장. 모르면 null
 }

@@ -25,7 +25,7 @@ RULES = {
     "trust_gaze": 0.85,       # 시선 이 비율 이상 + 군말·멈춤 없음 → "믿음직해 보여요"(rubric 시선 x5 0.85, Neal & Brodsky 2008)
     "warm_smile": 0.3,        # 미소 수치가 smile_threshold를 넘은 초가 이 비율 이상 + 시선 0.7 이상 → "따뜻해 보여요"(Wang 외 2017)
     "warm_gaze": 0.7,
-    "min_observed": 0.5,      # 얼굴이 이 비율 이상 보인 구간만 시선·미소를 본다(안 보이면 판단 보류)
+    "min_observed": 0.5,      # 얼굴(시선·미소)·손(단조로움의 손짓)이 이 비율 이상 보인 구간만 본다(안 보이면 판단 보류, 손은 구현기록 93)
 }
 BASIS = {
     "unsure": "Neal & Brodsky 2008(시선), Laske 2024(군말), Hosman & Wright 1987(머뭇거림)",
@@ -54,6 +54,8 @@ def make(report, smile_threshold=0.3):
     """
     ev, se, dur = report.get("events") or {}, report.get("series") or {}, float(report.get("duration") or 0)
     gaze, smile, pitch = se.get("gaze") or [], se.get("smile") or [], se.get("pitch") or []
+    # 손짓 그래프(1초 칸마다 손짓 비율, 상반신(양 어깨)이 안 잡힌 칸은 None — motion.py 3)). 동작 감지(timeline)가 없으면 이 줄 자체가 없다 (구현기록 93)
+    hands_series = se.get("gesture") or []
     fillers, hes = ev.get("fillers") or [], ev.get("hesitations") or []
     touches, sways, gestures = ev.get("face_touches") or [], ev.get("sways") or [], ev.get("gestures") or []
 
@@ -82,6 +84,8 @@ def make(report, smile_threshold=0.3):
         nt, ng = len(_in(touches, a, b, "start")), len(_in(gestures, a, b))
         sway_sec = sum(_overlap(a, b, x) for x in sways)
         sp = spread(a, b)
+        # 상반신이 보인 비율: 손짓 그래프에서 값이 있는 칸 / 구간 길이. 감지가 없으면 0 → 손짓으로 판단 보류
+        body_seen = sum(1 for x in hands_series[int(a):int(b)] if x is not None) / max(b - a, 1)
         imps = []
 
         cues = []
@@ -94,7 +98,12 @@ def make(report, smile_threshold=0.3):
         if len(cues) >= RULES["unsure_min_cues"]:
             imps.append(("unsure", "caution", False, cues))
 
-        if sp is not None and own and sp < RULES["flat_pitch"] * own and ng <= RULES["flat_gestures"]:
+        # 단조로움은 '높낮이 좁음 + 손짓 없음'이 함께일 때만 (높낮이만으로는 못 가림, 구현기록 69).
+        # 상반신이 안 보인 구간의 손짓 0은 "손짓 없음"이 아니라 "못 봄"이다 → 시선·미소와 같은 min_observed 기준으로 판단 보류.
+        # 왜(구현기록 93): 팀 앱은 동작 감지 없이 영상만 보내서, 손짓 0번이 '손짓 없음'으로 읽혀 이 인상이 잘못 나왔다
+        # (11/24 영상 9 A 조건 20261124-105154-4515에서 2구간)
+        if (sp is not None and own and sp < RULES["flat_pitch"] * own
+                and body_seen >= RULES["min_observed"] and ng <= RULES["flat_gestures"]):
             imps.append(("flat", "caution", False, [
                 {"name": "높낮이", "value": round(sp, 2), "text": f"높낮이 폭 {sp:.1f}반음(평소 {own:.1f})"},
                 {"name": "손짓", "value": ng, "text": "손짓 없음"}]))

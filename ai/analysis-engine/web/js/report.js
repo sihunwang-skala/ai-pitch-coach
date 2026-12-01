@@ -1,3 +1,4 @@
+import { visitSentences } from "./slide-transcript.js";
 import { timeChart, fmtT, fmtP } from "./charts.js";
 
 // 구간 지적 밑에 붙이는 정확한 시각 (findings[].events, 구현기록 46). 순간은 0:22.1, 구간은 0:19.6–0:23.3
@@ -169,20 +170,54 @@ const crossCard = X ? `<div class="card" style="margin-top:14px"><b>말한 숫�
 
 const TM = r.terms;
 const termCard = TM ? `<div class="card" style="margin-top:14px"><b>공식 용어</b> <span class="muted small">— RFP 용어를 그대로 썼는지, 같은 대상을 다른 이름으로 불렀는지</span>
-  ${TM.terms.map((t) => `<div style="margin-top:6px"><span class="pill info">${esc(t.term)}</span> ${t.used ? "그대로 씀" : '<span class="pill warn">한 번도 안 씀</span>'}
+  ${TM.terms.map((t) => `<div style="margin-top:6px"><span class="pill info">${esc(t.term)}</span> ${t.used ? "그대로 씀" : t.status === "판정 불가 — 사람 확인" ? "판정 보류 · 사람 확인" : '<span class="pill warn">한 번도 안 씀</span>'}
     ${t.variants.map((v) => `<span class="finding" data-t="${v.t}" style="display:inline;border:0;padding:0 4px"> · <b>${esc(v.name)}</b> <span class="muted small">${fmtT(v.t)}</span></span>`).join("")}</div>`).join("")}</div>` : "";
 
+// 검수 가능한 0.1초 단위로 표시한다. 탐색 링크는 원래 초 값을 사용한다.
+const slideTime = (s) => `${fmtT(s)}.${Math.round(s * 10) % 10}`;
 const SL = r.slides;
 const slideEst = SL && SL.some((x) => x.estimated);
+const slideSpeech = SL?.some((x) => x.word_count != null);
 const slideSkip = SL ? SL.filter((x) => x.skipped) : [];
+const totals = r.slide_totals || [];
+const slideLabel = (x) => x.page == null ? `화면 ${x.slide_id}` : `${x.page}장`;
+const firstVisits = new Map(totals.map((x) => [x.slide_id, x.visits[0]]));
+function visitLabel(x) {
+  if (firstVisits.has(x.slide_id)) {
+    return `${slideLabel(x)} · ${x.visit === firstVisits.get(x.slide_id) ? "첫 발표" : "재방문"} (구간 ${x.visit})`;
+  }
+  if (!x.visit) return x.n;
+  return x.page == null ? `구간 ${x.visit}` : `${x.page}장 · 구간 ${x.visit}`;
+}
+const sentenceStarts = new Set(r.transcript.map((s) => s.start));
+function transcriptRow(slide, i) {
+  const lines = visitSentences(slide, r.words, r.transcript, sentenceStarts);
+  const content = lines.map((line) => {
+    const time = slideTime(Math.round(line.start * 10) / 10);
+    return `<button type="button" class="visit-sentence" data-sentence-start="${line.start}" ${r.media_deleted ? "disabled" : ""}>
+      <span class="num">${time}</span> <span>${esc(line.text)}</span></button>`;
+  }).join("");
+  return `<tr id="visit-transcript-${i}" hidden><td colspan="${6 + (slideSpeech ? 4 : 0) + (slideEst ? 1 : 0)}">
+    <b>이 구간에서 한 말</b>
+    ${content || '<p class="muted">이 구간에 표시할 전사문이 없습니다.</p>'}
+    ${content && r.media_deleted ? '<p class="muted">영상 보관 기간이 끝나 전사문만 볼 수 있습니다.</p>' : ""}
+    <span class="muted" role="status"></span></td></tr>`;
+}
 const slideCard = SL ? `<div class="card" style="margin-top:14px"><b>슬라이드별 시간</b>
+  ${SL.some((x) => x.source === "video") ? '<span class="muted small">영상 화면 전환 기준</span>' : ""}
+  ${totals.length ? `<h3>고유 슬라이드 ${totals.length}장 · 발표 구간 ${SL.length}개</h3>
+    ${totals.some((x) => x.page == null) ? '<p class="small muted">화면 번호는 영상에서 처음 등장한 순서입니다.</p>' : ""}
+    <table class="small"><tr><th>슬라이드</th><th>발표 구간</th><th>총 발표시간</th><th>총 어절</th><th>총 음절</th><th>총 발화 시간</th><th>말빠르기 (음절/분)</th></tr>
+    ${totals.map((x) => `<tr><td>${slideLabel(x)}</td><td>${x.visits.join(", ")}</td><td>${x.dur}초</td><td>${x.word_count}</td><td>${x.syllable_count}</td><td>${x.speech_sec}초</td><td>${x.spm ?? "–"}</td></tr>`).join("")}</table>
+    <h3>발표 구간별 기록</h3>` : ""}
   ${slideEst ? '<span class="muted small">— 넘긴 시각 기록이 없어 스크립트의 [슬라이드 N] 대사를 처음 말한 시각으로 추정</span>' : ""}
   ${slideSkip.length ? `<div style="margin-top:6px"><span class="pill bad">말하지 않은 슬라이드 ${slideSkip.map((x) => x.n).join(", ")}</span> <span class="muted small">스크립트의 그 슬라이드 대사를 하나도 찾지 못함 (빠뜨렸거나 크게 바꿔 말함)</span></div>` : ""}
-  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작</th><th>길이</th>${slideEst ? "<th>대사</th>" : ""}<th>전달한 메시지</th><th>고칠 점</th></tr>
-  ${SL.map((x) => x.skipped
-    ? `<tr><td>${x.n}</td><td>${esc(x.title)}</td><td colspan="2"><span class="pill bad">말하지 않음</span></td>${slideEst ? `<td class="num">0/${x.lines}</td>` : ""}<td>–</td><td></td></tr>`
-    : `<tr data-t="${x.start}" style="cursor:pointer"><td>${x.n}</td><td>${esc(x.title)}</td><td class="num">${fmtT(x.start)}</td><td class="num">${fmtT(x.dur)}</td>
-    ${slideEst ? `<td class="num">${x.spoken}/${x.lines}</td>` : ""}<td>${x.messages.join(", ") || "–"}</td><td class="num">${x.improve || ""}</td></tr>`).join("")}</table></div>` : "";
+  <table class="small" style="margin-top:6px"><tr><th>#</th><th>제목</th><th>시작–끝</th><th>화면 표시 시간</th>${slideSpeech ? "<th>어절</th><th>음절</th><th>발화 시간</th><th>말빠르기 (음절/분)</th>" : ""}${slideEst ? "<th>대사</th>" : ""}<th>전달한 메시지</th><th>고칠 점</th></tr>
+  ${SL.map((x, i) => x.skipped
+    ? `<tr><td>${x.n}</td><td>${esc(x.title)}</td><td colspan="${slideSpeech ? 6 : 2}"><span class="pill bad">말하지 않음</span></td>${slideEst ? `<td class="num">0/${x.lines}</td>` : ""}<td>–</td><td></td></tr>`
+    : `<tr class="visit-row"><td><button type="button" class="visit-toggle" aria-expanded="false" aria-controls="visit-transcript-${i}">${visitLabel(x)}</button></td><td>${esc(x.title)}</td><td class="num"><button type="button" data-t="${x.start}" title="구간 시작부터 재생">${slideTime(x.start)}–${slideTime(x.end)}</button></td><td class="num">${slideTime(x.dur)}</td>
+    ${slideSpeech ? `<td>${x.word_count ?? "–"}</td><td>${x.syllable_count ?? "–"}</td><td>${x.speech_sec ?? "–"}초</td><td>${x.spm ?? "–"}</td>` : ""}
+    ${slideEst ? `<td class="num">${x.spoken}/${x.lines}</td>` : ""}<td>${x.messages.join(", ") || "–"}</td><td class="num">${x.improve || ""}</td></tr>${transcriptRow(x, i)}`).join("")}</table></div>` : "";
 
 // 전문가(팀원) 채점 vs AI (기능 4 뒷부분)
 let expertCard = "";
@@ -297,6 +332,27 @@ const seek = (t) => { media.currentTime = Math.max(0, t - 0.5); media.play(); };
 // 구간 안의 정확한 시각(.ev)을 누르면 구간 시작이 아니라 그 순간으로 간다(바깥 구간으로 클릭이 번지지 않게)
 app.querySelectorAll("[data-t]").forEach((n) => n.addEventListener("click", (e) => { e.stopPropagation(); seek(+n.dataset.t); }));
 
+app.querySelectorAll(".visit-row").forEach((row) => {
+  const toggle = row.querySelector(".visit-toggle");
+  const details = document.getElementById(toggle.getAttribute("aria-controls"));
+  row.addEventListener("click", () => {
+    details.hidden = !details.hidden;
+    toggle.setAttribute("aria-expanded", String(!details.hidden));
+  });
+});
+app.querySelectorAll("[data-sentence-start]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const status = button.parentElement.querySelector('[role="status"]');
+    status.textContent = "";
+    try {
+      media.currentTime = Number(button.dataset.sentenceStart);
+      await media.play();
+    } catch (error) {
+      if (error.name !== "AbortError") status.textContent = "영상을 재생할 수 없습니다. 플레이어에서 원본을 확인해 주세요.";
+    }
+  });
+});
+
 const host = document.getElementById("charts");
 const marksFor = (items) => r.findings.filter((f) => items.includes(f.item)).map((f) => ({ start: f.start, end: f.end, kind: f.type, events: f.events }));
 const spmPart = rubric.items.speech_rate.parts.find((p) => p.metric === "spm");
@@ -336,7 +392,7 @@ if ((r.slides || []).length > 1) {
   const box = document.createElement("div");
   box.innerHTML = `<div class="lane-title"><span>슬라이드</span></div>` +
     `<div style="position:relative;height:22px;margin-left:${(44 / 760) * 100}%;margin-right:${(10 / 760) * 100}%;border-bottom:1px solid var(--line)">` +
-    r.slides.filter((x) => x.start != null).map((x) => `<span title="${x.n}번 ${fmtT(x.start)}" data-t="${x.start}" style="position:absolute;left:${(x.start / r.duration) * 100}%;font-size:11px;cursor:pointer;border-left:2px solid var(--s5);padding-left:2px">${x.n}</span>`).join("") + "</div>";
+    r.slides.filter((x) => x.start != null).map((x) => `<span title="${visitLabel(x)} · ${fmtT(x.start)}" data-t="${x.start}" style="position:absolute;left:${(x.start / r.duration) * 100}%;font-size:11px;cursor:pointer;border-left:2px solid var(--s5);padding-left:2px">${x.page ?? x.slide_id ?? x.n}</span>`).join("") + "</div>";
   host.appendChild(box);
   box.querySelectorAll("[data-t]").forEach((n) => n.addEventListener("click", () => seek(+n.dataset.t)));
 }

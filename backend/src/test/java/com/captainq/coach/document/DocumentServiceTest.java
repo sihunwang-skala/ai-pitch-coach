@@ -12,6 +12,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,11 +46,12 @@ class DocumentServiceTest {
     void 처음_올리면_버전_1로_저장() {
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.empty());
 
-        DocumentResponse response = service.uploadDocument(7L, DocumentType.RFP, file("제안요청서.pdf"));
+        DocumentResponse response = service.uploadDocument(7L, DocumentType.RFP, file("제안요청서.pdf"), 42);
 
         assertThat(response.fileName()).isEqualTo("제안요청서.pdf");
         assertThat(response.version()).isEqualTo(1);
-        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.PENDING);
+        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.DONE); // DocumentUploader가 센 쪽 수를 받아 바로 완료
+        assertThat(response.pageCount()).isEqualTo(42);
         verify(documentStorage).save(eq(7L), eq(DocumentType.RFP), eq(1), any());
         verify(documentRepository).save(any(Document.class));
         verify(documentStorage, never()).delete(any()); // 처음 올릴 땐 지울 이전 파일이 없음
@@ -61,11 +63,13 @@ class DocumentServiceTest {
         Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
 
-        DocumentResponse response = service.uploadDocument(7L, DocumentType.RFP, file("새거.PDF"));
+        DocumentResponse response = service.uploadDocument(7L, DocumentType.RFP, file("새거.PDF"), 42);
 
         assertThat(response.fileName()).isEqualTo("새거.PDF");
         assertThat(response.version()).isEqualTo(2);
         assertThat(existing.getStorageKey()).isEqualTo("proposals/7/RFP/v2.pdf");
+        assertThat(response.extractStatus()).isEqualTo(ExtractStatus.DONE);
+        assertThat(response.pageCount()).isEqualTo(42);
         verify(documentRepository, never()).save(any(Document.class));
         verify(proposal).touch();
 
@@ -82,7 +86,7 @@ class DocumentServiceTest {
 
         TransactionSynchronizationManager.initSynchronization(); // 트랜잭션 안에서 불린 상황을 흉내 냄
         try {
-            service.uploadDocument(7L, DocumentType.RFP, file("새거.pdf"));
+            service.uploadDocument(7L, DocumentType.RFP, file("새거.pdf"), 42);
 
             verify(documentStorage, never()).delete(any()); // 아직 커밋 전이라 지우지 않음 (롤백되면 그대로 남음)
 
@@ -93,32 +97,123 @@ class DocumentServiceTest {
         }
     }
 
-    @Test
-    void 종류에_맞지_않는_확장자는_저장하지_않고_거절() {
-        // 발표 자료는 pdf·pptx만. docx는 RFP·제안서에서만 허용
-        assertInvalidFormat(DocumentType.SLIDES, file("발표.docx"));
-        assertInvalidFormat(DocumentType.RFP, file("virus.exe"));
-        assertInvalidFormat(DocumentType.RFP, new MockMultipartFile("file", "빈파일.pdf", "application/pdf", new byte[0]));
+    // ── 지우기 (자료 올리기 ✕) ──
 
-        verify(documentStorage, never()).save(any(), any(), anyInt(), any());
+    @Test
+    void 지우면_줄을_지우고_엔진에_보낸_표시를_하고_파일은_커밋_뒤에_지움() {
+        when(proposal.getId()).thenReturn(7L);
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v2.pptx");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(slides));
+
+        TransactionSynchronizationManager.initSynchronization(); // 트랜잭션 안에서 불린 상황을 흉내 냄
+        try {
+            service.deleteDocument(7L, 5L);
+
+            verify(documentRepository).delete(slides);
+            verify(proposalRepository).markEngineSlidesRemoved(7L); // 다음 분석·AI 추천 때 엔진에서도 비우게 (그 칸만 바꾸는 쿼리)
+            verify(proposal).touch();
+            verify(documentStorage, never()).delete(any()); // 커밋 전 (롤백되면 파일은 그대로)
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(documentStorage).delete("proposals/7/SLIDES/v2.pptx");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void 다른_제안의_문서를_지우려면_404() { // 주소의 제안과 문서가 안 맞음
+        Proposal other = mock(Proposal.class);
+        when(other.getId()).thenReturn(8L);
+        Document otherRfp = Document.uploaded(other, DocumentType.RFP, "남의것.pdf", "proposals/8/RFP/v1.pdf");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(otherRfp));
+
+        assertThatThrownBy(() -> service.deleteDocument(7L, 5L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
+        verify(documentRepository, never()).delete(any(Document.class));
+    }
+
+    @Test
+    void 없는_문서를_지우려면_404() {
+        when(documentRepository.findById(5L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.deleteDocument(7L, 5L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
     }
 
     @Test
     void 없는_제안이면_404() {
         when(proposalRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.uploadDocument(99L, DocumentType.RFP, file("a.pdf")))
+        assertThatThrownBy(() -> service.uploadDocument(99L, DocumentType.RFP, file("a.pdf"), 42))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
     }
 
-    private void assertInvalidFormat(DocumentType type, MockMultipartFile file) {
-        assertThatThrownBy(() -> service.uploadDocument(7L, type, file))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_INVALID_FORMAT);
-    }
-
     private MockMultipartFile file(String name) {
         return new MockMultipartFile("file", name, "application/octet-stream", "내용".getBytes());
+    }
+
+    @Test
+    void 쪽_수를_세지_않은_문서만_세는_데_필요한_값으로() {
+        Document pending = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        Document done = Document.uploaded(proposal, DocumentType.RFP, "rfp.pdf", "proposals/7/RFP/v1.pdf");
+        done.markExtracted(3);
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(pending, done));
+
+        assertThat(service.findUncounted(7L))
+                .containsExactly(new UncountedDocument(null, 1, "발표.pptx", "proposals/7/SLIDES/v1.pptx"));
+    }
+
+    @Test
+    void 센_쪽_수는_그사이_새_파일로_바뀌지_않았을_때만_저장() {
+        Document pending = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
+        Document replaced = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
+        replaced.replaceFile("새거.pdf", "proposals/7/RFP/v2.pdf"); // 세는 사이에 다시 올림 → 버전 2
+        replaced.markExtracted(9); // 새 파일은 올릴 때 이미 셈
+        when(documentRepository.findById(1L)).thenReturn(Optional.of(pending));
+        when(documentRepository.findById(2L)).thenReturn(Optional.of(replaced));
+
+        service.saveCount(1L, 1, 18);
+        service.saveCountFailed(2L, 1); // 버전 1을 셌던 결과라 버림
+
+        assertThat(pending.getExtractStatus()).isEqualTo(ExtractStatus.DONE);
+        assertThat(pending.getPageCount()).isEqualTo(18);
+        assertThat(replaced.getExtractStatus()).isEqualTo(ExtractStatus.DONE);
+        assertThat(replaced.getPageCount()).isEqualTo(9);
+    }
+
+    @Test
+    void 최신_파일_올린_적_있으면_파일_이름_버전_내용을_돌려줌() {
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v1.pptx");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+        when(documentStorage.read("proposals/7/SLIDES/v1.pptx")).thenReturn(new byte[]{1, 2});
+
+        Optional<DocumentFile> file = service.findLatestFile(7L, DocumentType.SLIDES);
+
+        assertThat(file).hasValueSatisfying(found -> {
+            assertThat(found.fileName()).isEqualTo("발표자료.pptx");
+            assertThat(found.version()).isEqualTo(1);
+            assertThat(found.content()).isEqualTo(new byte[]{1, 2});
+        });
+    }
+
+    @Test
+    void 최신_파일_올린_적_없으면_빈_값이고_파일을_읽지_않음() {
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.empty());
+
+        assertThat(service.findLatestFile(7L, DocumentType.SLIDES)).isEmpty();
+        verify(documentStorage, never()).read(any());
+    }
+
+    @Test
+    void 최신_버전은_파일을_읽지_않고_DB_줄의_버전만_돌려줌() {
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v1.pptx");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
+
+        assertThat(service.findLatestVersion(7L, DocumentType.SLIDES)).contains(1);
+        verify(documentStorage, never()).read(any());
     }
 }

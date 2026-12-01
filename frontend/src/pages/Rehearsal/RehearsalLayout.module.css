@@ -1,9 +1,18 @@
 .tabs {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--pane-pad-y) var(--space-6) 0;
   /* 아래 PaneBody의 위 여백과 합쳐서 탭과 본문 사이가 --pane-gap이 되게 맞춤 */
   margin-bottom: calc(var(--pane-gap) - var(--pane-pad-y));
   background: var(--color-bg);
+}
+
+/* 탭 목록이 남은 너비를 다 써서, 밑줄이 회차 고르기 앞까지 이어짐 */
+.tabList {
+  flex: 1;
+  min-width: 0;
 }
 
 @media (max-width: 720px) {
@@ -13,12 +22,22 @@
   }
 }
 
-.panelTitle {
-  font-size: var(--font-title);
-  font-weight: var(--font-weight-bold);
-}
-
-.panelText {
+/* 회차 비교를 아직 못 여는 이유 (탭 줄 오른쪽) */
+.hint {
+  flex-shrink: 0;
   font-size: var(--font-base);
   color: var(--color-text-sub);
+}
+
+@media (max-width: 720px) {
+  .tabs {
+    flex-wrap: wrap;
+  }
+}
+
+/* 인쇄할 때 — 탭·회차 고르기는 종이에서 누를 수 없어서 뺌 (회차는 리포트 제목 아래에 나옴) */
+@media print {
+  .tabs {
+    display: none;
+  }
 }

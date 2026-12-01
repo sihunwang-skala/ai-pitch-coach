@@ -2,7 +2,7 @@
 import type { ApiErrorBody } from '@/types/api';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''; // 비워 두면 Vite proxy(/api)를 탐
-const FALLBACK_MESSAGE = '요청을 처리하지 못했어요'; // 서버가 에러 본문을 못 보냈을 때 (서버 꺼짐 등)
+export const FALLBACK_MESSAGE = '요청을 처리하지 못했어요'; // 서버가 에러 본문을 못 보냈을 때 (서버 꺼짐 등)
 
 export class ApiError extends Error {
   status: number;

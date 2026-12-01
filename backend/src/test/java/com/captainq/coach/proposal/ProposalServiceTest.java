@@ -9,6 +9,9 @@ import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
@@ -35,23 +38,32 @@ class ProposalServiceTest {
     private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final VideoRepository videoRepository = mock(VideoRepository.class);
+    private final QaQuestionRepository qaQuestionRepository = mock(QaQuestionRepository.class);
+    private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
+    private final ScriptSlideRepository scriptSlideRepository = mock(ScriptSlideRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, documentStorage, objectStorage, engineClient);
+            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
+            objectStorage,
+            engineClient);
 
     @Test
-    void 제안을_지우면_딸린_영상_회차_문서를_먼저_지운다() {
+    void 제안을_지우면_딸린_영상_회차_문서_질문_메시지를_먼저_지운다() {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
 
         service.deleteProposal(7L);
 
-        InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, proposalRepository);
+        InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, qaQuestionRepository,
+                keyMessageRepository, scriptSlideRepository, proposalRepository);
         order.verify(videoRepository).deleteAll(List.of());
         order.verify(attemptRepository).deleteAllByProposalId(7L);
         order.verify(documentRepository).deleteAllByProposalId(7L);
+        order.verify(qaQuestionRepository).deleteAllByProposalId(7L);
+        order.verify(keyMessageRepository).deleteAllByProposalId(7L); // 빠지면 메시지가 있는 제안은 FK에 걸려 못 지움
+        order.verify(scriptSlideRepository).deleteAllByProposalId(7L); // 스크립트도 같은 이유
         order.verify(proposalRepository).delete(proposal);
     }
 
@@ -137,6 +149,27 @@ class ProposalServiceTest {
         verify(engineClient).deleteReport("r1");
         verify(engineClient, never()).deleteReport("engine-1"); // 가져온 회차의 엔진 원본은 남김
         verify(engineClient, times(1)).deleteReport(anyString());
+    }
+
+    @Test
+    void 제안을_지우면_엔진_발표_건도_지운다() { // 안건 6 A — 첫 분석 때 연결된 정답지
+        Proposal proposal = mock(Proposal.class);
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient).deleteProject("p1");
+    }
+
+    @Test
+    void 연결된_엔진_발표_건이_없으면_지우지_않는다() { // 분석을 한 번도 안 한 제안
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        service.deleteProposal(7L);
+
+        verify(engineClient, never()).deleteProject(anyString());
     }
 
     @Test

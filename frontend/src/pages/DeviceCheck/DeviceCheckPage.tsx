@@ -5,6 +5,7 @@ import { PageHero } from '@/components';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useDocumentsQuery } from '@/queries/documents';
+import { useProposalQuery } from '@/queries/proposals';
 import { parseId } from '@/utils/params';
 import { useDeviceCheck, type DeviceStatus } from './useDeviceCheck';
 import styles from './DeviceCheckPage.module.css';
@@ -48,6 +49,8 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const { status, stream, cameraLabel, micLabel, micLevel, retry } = useDeviceCheck();
   const { data: documents } = useDocumentsQuery(proposalId);
+  const { data: proposal } = useProposalQuery(proposalId);
+  const limitMinutes = proposal?.presentationMinutes ?? null; // 제안에 넣어 둔 발표 시간(분)
   const navigate = useNavigate();
 
   // 카메라 영상을 <video>에 연결 (srcObject는 속성으로 못 넣어서 여기서 넣음)
@@ -60,7 +63,7 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
   const canStart = status === 'ready';
 
   function handleStart() {
-    // TODO: 3초를 센 뒤 넘어가기 (지금은 바로 넘어감)
+    // 실시간 발표 화면으로 감. 녹화는 그 화면에서 '발표 시작하기'를 눌러야 5초를 세고 시작함
     navigate(paths.rehearsalLive(proposalId));
   }
 
@@ -126,12 +129,11 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
                   tone={slides === undefined ? 'neutral' : 'good'}
                   chip={slides === undefined ? '없음' : '준비됨'}
                 />
-                {/* TODO: 제안 상세(GET /api/proposals/{id})의 presentationMinutes로 바꾸기 */}
                 <CheckRow
                   title="제한 시간"
                   text="넘으면 화면에 알려 드려요"
-                  tone="neutral"
-                  chip="–"
+                  tone={limitMinutes === null ? 'neutral' : 'good'}
+                  chip={limitMinutes === null ? '–' : `${limitMinutes}분`}
                 />
               </ul>
 
@@ -151,12 +153,12 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
               disabled={!canStart}
               onClick={handleStart}
             >
-              발표 시작
+              발표하러 가기
             </button>
             <button type="button" className={styles.outline} onClick={handleSwitchToUpload}>
               영상 올리기로 바꾸기
             </button>
-            <p className={styles.hint}>시작을 누르면 실시간 발표 화면으로 넘어가요</p>
+            <p className={styles.hint}>시작을 누르면 5초 뒤에 녹화가 시작돼요</p>
           </div>
         </section>
       )}

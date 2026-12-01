@@ -10,7 +10,7 @@ def make(report, limit=3):
 
     입력: report 이번 회차 리포트(messages·time·items·duration 사용), limit 최대 개수
     출력: [{"id", "kind": message/time/metric, "text": 화면에 보일 문장, ...}]
-      - message: 빠뜨린 메시지 하나 (mid = 메시지 id)
+      - message: 빠뜨린 메시지 하나 (mid = 메시지 id). '부분'이면 level="부분", missing = 빠진 숫자 조각, 문장에 숫자를 넣음
       - time: 제한 시간을 넘겼을 때 (limit_sec)
       - metric: 점수가 낮은 지표 (item, metric, baseline = 이번 지표 점수, baseline_text = 이번 값)
     고르는 순서: ① 빠뜨린 메시지 첫 번째 1개 → ② 시간 초과 → ③ 남은 칸을 낮은 지표로 채움
@@ -25,8 +25,14 @@ def make(report, limit=3):
     msg = report.get("messages") or {}
     for c in msg.get("checks", []):
         if not c["pass"] and len(goals) < 1:
-            goals.append({"id": f"msg-{c['id']}", "kind": "message", "mid": c["id"],
-                          "text": f"메시지 {c['id']} 전달하기: {c['text']}"})
+            g = {"id": f"msg-{c['id']}", "kind": "message", "mid": c["id"],
+                 "text": f"메시지 {c['id']} 전달하기: {c['text']}"}
+            # '부분'(말은 했는데 메시지 숫자만 빠짐, 구현기록 157·핵심메시지 S10 ①): 빠진 숫자를 목표 문장과 칸으로 넘긴다.
+            # 고르는 순서는 예전 그대로(빠뜨린 메시지 첫 번째) — 칸만 더함. level이 없는 예전 리포트는 예전 문장
+            if c.get("level") == "부분" and c.get("missing_numbers"):
+                g.update(level="부분", missing=list(c["missing_numbers"]),
+                         text=f"메시지 {c['id']}의 숫자({', '.join(c['missing_numbers'])})까지 말하기: {c['text']}")
+            goals.append(g)
     # ── 2) 제한 시간을 넘겼으면 시간 목표
     tm = report.get("time") or {}
     if tm.get("limit_sec") and tm.get("over_sec", 0) > 0:
@@ -60,7 +66,8 @@ def evaluate(prev_goals, report):
     출력: [{"goal": 지난 목표, "status": 판정, "now": 이번 값 설명 문장}]
     기준값:
     - 지표 목표: 이번 지표 점수 4 이상이면 달성, 지난번보다 1점 이상 오르면 나아짐, 아니면 그대로. 근거 기록 없음
-    - 메시지 목표: 이번에 전달함이면 달성(말한 문장을 보여 줌)
+    - 메시지 목표: 이번에 전달함이면 달성(말한 문장을 보여 줌). 이번이 '부분'(숫자만 빠짐, 구현기록 157)이면 지난 목표가
+      빠뜨림이었을 때 나아짐, 지난 목표도 '부분'이었으면 빠진 숫자가 줄었을 때만 나아짐(아니면 그대로)
     - 시간 목표: 이번 길이가 제한 시간 이하이면 달성
     - 이번 리포트에 그 지표·메시지가 없으면(예: 얼굴이 안 보여 측정 못 함) 확인 불가
     """
@@ -77,6 +84,13 @@ def evaluate(prev_goals, report):
             c = msgs[g["mid"]]
             r["status"] = "달성" if c["pass"] else "그대로"
             r["now"] = f"\"{c['quote']}\"" if c["pass"] else "이번에도 빠뜨림"
+            # '부분' 판정 (구현기록 157): 지난번 빠뜨림 → 이번 '부분'이면 나아짐. 지난번도 '부분'이면 빠진 숫자가 줄었을 때만 나아짐
+            now_miss = c.get("missing_numbers") or []
+            if not c["pass"] and c.get("level") == "부분":
+                before = g.get("missing")
+                better = before is None or (set(now_miss) < set(before))
+                r["status"] = "나아짐" if better else "그대로"
+                r["now"] = f"숫자({', '.join(now_miss)})만 빠짐" + (f" — \"{c['quote']}\"" if c.get("quote") else "")
         elif g["kind"] == "time":
             r["status"] = "달성" if report["duration"] <= g["limit_sec"] else "그대로"
             r["now"] = f"{report['duration'] / 60:.1f}분"

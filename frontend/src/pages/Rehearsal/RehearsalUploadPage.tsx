@@ -1,16 +1,29 @@
 // pages/Rehearsal/RehearsalUploadPage.tsx — 발표 리허설 · 영상 올리기 (찍어 둔 영상을 올려 분석, 피그마 v4 '영상 올리기')
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { MAX_VIDEO_BYTES } from '@/api/videos';
+import { MAX_VIDEO_BYTES, MAX_VIDEO_MIN } from '@/api/videos';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import { resumeWatching, stopWatching, watchAnalysis } from '@/lib/analysisWatch';
 import { createEmptyTimeline, readVideoDurationSec } from '@/lib/media';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
-import { useSubmitRehearsalMutation } from '@/queries/attempts';
-import { useCompareQuery } from '@/queries/compare';
-import { formatMonthDay, formatTime } from '@/utils/date';
+import {
+  getAnalysisRestart,
+  useAttemptsQuery,
+  useRestartAnalysisMutation,
+  useSubmitRehearsalMutation,
+  type AnalysisRestart,
+} from '@/queries/attempts';
+import type { AttemptSummary, VideoSource } from '@/types/api';
 import { parseId } from '@/utils/params';
+import {
+  describeAttempt,
+  describeFail,
+  findAnalyzing,
+  sortNewestFirst,
+  STATUS_CHIP,
+} from './attemptHistory';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
@@ -50,20 +63,63 @@ function Upload({ proposalId }: { proposalId: number }) {
   const [isDragging, setIsDragging] = useState(false); // 파일을 칸 위로 끌고 온 동안 true
   const [fileError, setFileError] = useState<string | null>(null);
   const submit = useSubmitRehearsalMutation(proposalId);
-  const { data: compare } = useCompareQuery(proposalId);
-  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
-  const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
-    null,
-  );
+  const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
+  const videoSecRef = useRef<number | null>(null); // 마지막으로 올린 영상 길이 — 다시 시작할 때 분석 중 창에 씀
+  const { data: attempts } = useAttemptsQuery(proposalId); // 회차 목록 (받기 전에는 undefined)
+  const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
+  // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간, source는 창을 닫은 뒤 종 알림에 넘길 올린 방식)
+  const [analyzing, setAnalyzing] = useState<{
+    attemptId: number;
+    videoSec: number | null;
+    source: VideoSource;
+  } | null>(null);
 
-  const attempts = compare?.attempts ?? [];
-  const history = [...attempts].sort((a, b) => b.attemptNo - a.attemptNo); // 최근 회차가 위로
+  const history = sortNewestFirst(attempts ?? []); // 최근 회차가 위로
+  const isBusy = submit.isPending || restart.isPending;
+  // 둘 중 하나만 오류를 가짐 (새로 올리거나 다시 시작할 때 다른 쪽을 비움)
+  const failure = restart.error ?? submit.error;
+  const restartInfo = getAnalysisRestart(failure); // 있으면 '분석 다시 시작' 버튼을 보여 줌
+
+  // 다시 들어왔을 때(새로고침 등) 아직 분석 중인 회차가 있으면 이어서 지켜봄 → 끝나면 헤더의 알림(종)에 뜸
+  // 지금 분석 중 창으로 보고 있는 회차는 뺌 — 창과 종 알림에 같은 회차가 두 번 나오지 않게 (창을 닫으면 그때 지켜봄)
+  // 회차 목록을 다시 받을 때마다 돌지만, 사용자가 알림에서 ×로 지운 회차는 resumeWatching이 다시 올리지 않음
+  const openAttemptId = analyzing?.attemptId ?? null;
+  useEffect(() => {
+    if (attempts === undefined) return;
+    findAnalyzing(attempts)
+      .filter((item) => item.attemptId !== openAttemptId)
+      .forEach((item) => resumeWatching(proposalId, item.attemptId, item.videoSource));
+  }, [attempts, proposalId, openAttemptId]);
+
+  // 목록에서 '분석 보기'를 눌렀을 때: 그 회차의 분석 중 창을 다시 띄움
+  function handleShowAnalysis(attempt: AttemptSummary) {
+    stopWatching(attempt.attemptId); // 창으로 보는 동안에는 종 알림에서 뺌 (닫으면 다시 지켜봄)
+    setAnalyzing({
+      attemptId: attempt.attemptId,
+      // 회차 목록의 durationSec은 분석이 끝나야 채워져서 분석 중인 회차는 늘 null
+      // → 진행 막대가 영상 길이 대신 기본 길이로 어림함 (올린 직후의 창만 실제 길이를 앎)
+      videoSec: attempt.durationSec,
+      source: attempt.videoSource,
+    });
+  }
 
   async function handleFile(file: File) {
+    if (isBusy) return; // 올리거나 다시 시작하는 중에 끌어다 놓은 파일은 받지 않음 (요청이 겹치지 않게)
     const problem = validateVideo(file);
     setFileError(problem);
     if (problem !== null) return;
     const videoSec = await readVideoDurationSec(file);
+    // 길이 상한을 넘으면 올리지 않음: 올려도 엔진이 분석 전에 실패시킴 (1GB 영상을 다 올린 뒤에야 알게 되지 않게)
+    // 길이를 모르면(null) 그대로 올림 — 엔진이 다시 재서 판단
+    if (videoSec !== null && videoSec > MAX_VIDEO_MIN * 60) {
+      setFileError(
+        `${MAX_VIDEO_MIN}분보다 긴 영상은 분석할 수 없어요. ${MAX_VIDEO_MIN}분 안으로 줄여서 올려 주세요.`,
+      );
+      return;
+    }
+    setUploadRatio(0);
+    videoSecRef.current = videoSec;
+    restart.reset(); // 지난번 '다시 시작' 실패 문장을 지움
     // 고른 파일을 올리고, 성공하면 분석 중 창을 띄움
     submit.mutate(
       {
@@ -72,9 +128,26 @@ function Upload({ proposalId }: { proposalId: number }) {
         fileName: file.name,
         contentType: getVideoType(file),
         timeline: createEmptyTimeline(),
+        onUploadProgress: setUploadRatio,
       },
-      { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
+      {
+        onSuccess: (attempt) =>
+          setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' }),
+      },
     );
+  }
+
+  // '분석 다시 시작': 남겨 둔 회차·영상으로 분석 시작만 다시 (영상을 다시 올리지 않음)
+  function handleRestart(info: AnalysisRestart) {
+    submit.reset(); // 다시 시작이 실패하면 그 오류만 보이게
+    restart.mutate(info, {
+      onSuccess: (attempt) =>
+        setAnalyzing({
+          attemptId: attempt.attemptId,
+          videoSec: videoSecRef.current,
+          source: 'UPLOAD',
+        }),
+    });
   }
 
   // '파일 고르기'로 골랐을 때
@@ -103,7 +176,7 @@ function Upload({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           mode="upload"
           attemptLabel="다음 회차"
-          attemptNo={compare === undefined ? null : getNextAttemptNo(attempts)}
+          attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
         <form
@@ -119,28 +192,55 @@ function Upload({ proposalId }: { proposalId: number }) {
             ↑
           </span>
           <h2 className={styles.dropTitle}>
-            {submit.isPending ? '영상을 올리고 있어요' : '발표 영상을 여기에 끌어다 놓으세요'}
+            {isBusy
+              ? restart.isPending || uploadRatio >= 1
+                ? '분석을 준비하고 있어요' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                : `영상을 올리고 있어요 ${Math.round(uploadRatio * 100)}%`
+              : '발표 영상을 여기에 끌어다 놓으세요'}
           </h2>
           <p className={styles.dropText}>
             mp4 · mov 파일을 올릴 수 있어요 (최대 {MAX_VIDEO_GB}GB). 올릴 때마다 회차가 하나 늘어요.
           </p>
+
+          {submit.isPending && (
+            <span
+              className={styles.uploadBar}
+              role="progressbar"
+              aria-label="영상 올리기 진행 상황"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(uploadRatio * 100)}
+            >
+              <span className={styles.uploadFill} style={{ width: `${uploadRatio * 100}%` }} />
+            </span>
+          )}
 
           {fileError !== null && (
             <p className={shared.error} role="alert">
               {fileError}
             </p>
           )}
-          {submit.isError && (
+          {failure !== null && (
             <p className={shared.error} role="alert">
-              {submit.error.message}
+              {failure.message}
             </p>
           )}
 
           <div className={shared.actions}>
+            {restartInfo !== null && (
+              <button
+                type="button"
+                className={shared.primary}
+                disabled={isBusy}
+                onClick={() => handleRestart(restartInfo)}
+              >
+                분석 다시 시작
+              </button>
+            )}
             <button
               type="button"
-              className={shared.primary}
-              disabled={submit.isPending}
+              className={restartInfo !== null ? shared.outline : shared.primary}
+              disabled={isBusy}
               onClick={() => inputRef.current?.click()}
             >
               파일 고르기
@@ -148,7 +248,7 @@ function Upload({ proposalId }: { proposalId: number }) {
             <button
               type="button"
               className={shared.outline}
-              disabled={submit.isPending}
+              disabled={isBusy}
               onClick={() => navigate(paths.rehearsal(proposalId))}
             >
               실시간으로 발표하기
@@ -177,18 +277,38 @@ function Upload({ proposalId }: { proposalId: number }) {
               {history.map((attempt) => (
                 <li key={attempt.attemptId} className={styles.item}>
                   <strong className={styles.no}>{attempt.attemptNo}회차</strong>
-                  {/* TODO: 발표 길이·올린 방식(영상 올림/실시간)·키워드 수는 응답에 없어서 뺌 (승민 님과 확인) */}
+                  {/* 키워드 수는 회차 목록 응답에 없어서 뺌. 점수는 11/23 회의에서 빼기로 함 */}
                   <span className={styles.when}>
-                    {formatMonthDay(attempt.date)} {formatTime(attempt.date)} · 점수 {attempt.score}
+                    {describeAttempt(attempt)}
+                    {/* 실패한 회차는 왜 실패했는지 한 줄 더 (다시 하려면 위 칸에 영상을 다시 올림) */}
+                    {attempt.status === 'FAILED' && (
+                      <span className={styles.fail}>
+                        {describeFail(attempt.failReason, attempt.videoSource)}
+                      </span>
+                    )}
                   </span>
-                  <span className={`${shared.chip} ${shared.good}`}>분석 완료</span>
-                  <button
-                    type="button"
-                    className={`${shared.outline} ${shared.small}`}
-                    onClick={() => navigate(paths.report(proposalId, attempt.attemptId))}
-                  >
-                    리포트 보기
-                  </button>
+                  <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
+                    {STATUS_CHIP[attempt.status].text}
+                  </span>
+                  {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 (실패 이유는 위 설명 글에) */}
+                  {attempt.status === 'DONE' && (
+                    <button
+                      type="button"
+                      className={`${shared.outline} ${shared.small}`}
+                      onClick={() => navigate(paths.report(proposalId, attempt.attemptId))}
+                    >
+                      리포트 보기
+                    </button>
+                  )}
+                  {attempt.status === 'ANALYZING' && (
+                    <button
+                      type="button"
+                      className={`${shared.outline} ${shared.small}`}
+                      onClick={() => handleShowAnalysis(attempt)}
+                    >
+                      분석 보기
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -201,7 +321,12 @@ function Upload({ proposalId }: { proposalId: number }) {
           proposalId={proposalId}
           attemptId={analyzing.attemptId}
           videoSec={analyzing.videoSec}
-          onClose={() => setAnalyzing(null)}
+          source={analyzing.source}
+          onClose={(stillAnalyzing) => {
+            // 아직 분석 중인데 닫았으면 계속 지켜봄 — 끝나면 헤더의 알림(종)에 뜸
+            if (stillAnalyzing) watchAnalysis(proposalId, analyzing.attemptId, analyzing.source);
+            setAnalyzing(null);
+          }}
         />
       )}
     </PageHero>

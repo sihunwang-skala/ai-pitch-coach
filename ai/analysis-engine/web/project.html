@@ -61,7 +61,7 @@ async function open(id) {
 
 function field(k, label, hint, rows = 8) {
   return `<details class="doc card" style="margin-top:10px" ${cur[k] ? "" : "open"}><summary>${label} <span class="muted small">${esc(hint)}${cur[k] ? ` · ${cur[k].length}자` : ""}</span></summary>
-    <div class="row small" style="margin-top:6px"><label style="cursor:pointer;text-decoration:underline">파일에서 불러오기 (PDF·TXT)<input type="file" data-load="${k}" accept=".pdf,.txt,.md,text/plain,application/pdf" hidden></label><span class="muted" data-loadmsg="${k}"></span></div>
+    <div class="row small" style="margin-top:6px"><label style="cursor:pointer;text-decoration:underline">파일에서 불러오기 (PDF·DOCX·TXT)<input type="file" data-load="${k}" accept=".pdf,.docx,.txt,.md,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label><span class="muted" data-loadmsg="${k}"></span></div>
     <textarea class="field" data-k="${k}" rows="${rows}">${esc(cur[k] || "")}</textarea></details>`;
 }
 
@@ -137,7 +137,8 @@ function render() {
     fd.append("file", f);
     // 스크립트를 이미 적었는데 노트로 바꿀지 물어본다 (노트가 있을 때만 서버가 바꿈)
     const hasScript = (document.querySelector('[data-k="script_text"]')?.value || "").trim().length > 0;
-    const replace = hasScript && $("replaceScript").checked;
+    // pdf는 노트가 없어 replace_script를 보내면 적어 둔 스크립트가 비워진다 (구현기록 96) → pptx일 때만 보냄
+    const replace = hasScript && $("replaceScript").checked && /\.pptx$/i.test(f.name);
     const r = await fetch(`/api/projects/${cur.id}/slides${replace ? "?replace_script=true" : ""}`, { method: "POST", body: fd });
     const j = await r.json();
     if (!r.ok) return ($("slideMsg").textContent = "실패: " + j.detail);
@@ -145,6 +146,7 @@ function render() {
     const bits = [`슬라이드 ${j.slides}장을 읽었습니다`];
     if (j.hidden) bits.push(`숨긴 슬라이드 ${j.hidden}장은 뺐습니다`);
     if (j.script_from_notes) bits.push(`발표자 노트(${j.notes_slides}장)로 스크립트를 채웠습니다`);
+    if (j.script_cleared) bits.push(`노트가 없어 적어 둔 스크립트를 비웠습니다`);
     if (j.script_kept) bits.push(`노트가 있지만 이미 적은 스크립트를 그대로 뒀습니다 (노트로 바꾸려면 아래 칸을 체크하고 다시 올리세요)`);
     $("slideMsg").textContent = bits.join(" · ");
   };
@@ -154,8 +156,10 @@ function render() {
     const r = await fetch(`/api/projects/${cur.id}/messages/auto`, { method: "POST" });
     const j = await r.json();
     if (!r.ok) { $("autoMsg").disabled = false; $("autoMsg").textContent = "발표 자료·스크립트에서 자동 추출"; return ($("msg").textContent = j.detail); }
-    await open(cur.id);
-    $("msg").textContent = `메시지 ${j.messages.length}개를 뽑았습니다` + (j.dropped.length ? ` (근거가 원문에 없어 ${j.dropped.length}개는 버림)` : "");
+    // 엔진은 후보만 돌려주고 저장하지 않는다(11/30) → 칸에 채우고, '저장'을 눌러야 발표 건에 들어간다
+    renderMsgs(j.messages.map((m) => ({ text: m.text, why: m.why, source: m.source || "자동 추출" })));
+    $("autoMsg").disabled = false; $("autoMsg").textContent = "발표 자료·스크립트에서 자동 추출";
+    $("msg").textContent = `메시지 후보 ${j.messages.length}개를 칸에 채웠습니다 — 고친 뒤 '저장'을 눌러야 반영됩니다` + (j.dropped.length ? ` (근거가 원문에 없어 ${j.dropped.length}개는 버림)` : "");
   };
   $("fromSt") && ($("fromSt").onclick = () => renderMsgs(st.messages.map((m) => ({ text: m.text, why: m.why, source: "전략" }))));
   $("mk").onclick = async () => {

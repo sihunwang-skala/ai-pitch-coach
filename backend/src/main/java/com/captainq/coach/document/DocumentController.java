@@ -5,6 +5,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,12 +24,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DocumentController {
 
+    private final DocumentUploader documentUploader; // 쪽 수 세기(트랜잭션 밖) → DocumentService(트랜잭션)
     private final DocumentService documentService;
 
     @Operation(summary = "개요 - 올린 문서 목록")
     @GetMapping
     public List<DocumentResponse> getDocuments(@PathVariable Long proposalId) {
-        return documentService.getDocuments(proposalId);
+        return documentUploader.getDocuments(proposalId);
     }
 
     // 프론트가 FormData로 type·file 두 칸을 보냄 (frontend/src/api/document.ts)
@@ -37,6 +40,13 @@ public class DocumentController {
     public DocumentResponse uploadDocument(@PathVariable Long proposalId,
                                            @RequestParam DocumentType type,
                                            @RequestPart("file") MultipartFile file) {
-        return documentService.uploadDocument(proposalId, type, file);
+        return documentUploader.uploadDocument(proposalId, type, file);
+    }
+
+    @Operation(summary = "자료 올리기 - 문서 지우기 (그 종류는 다시 '안 올림')")
+    @DeleteMapping("/{documentId}")
+    public ResponseEntity<Void> deleteDocument(@PathVariable Long proposalId, @PathVariable Long documentId) {
+        documentService.deleteDocument(proposalId, documentId);
+        return ResponseEntity.noContent().build();
     }
 }

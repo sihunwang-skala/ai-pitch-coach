@@ -1,12 +1,19 @@
 package com.captainq.coach.engine;
 
+import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.document.DocumentType;
+import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -14,9 +21,16 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
 
+import java.net.SocketTimeoutException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -26,7 +40,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EngineClient {
 
-    private final RestClient engineRestClient; // RestClientConfig의 빈 이름과 맞춤
+    // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
+    private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
+    private final RestClient engineSlowRestClient;  // AI를 부르는 호출 (응답 2분): 메시지 자동 추출, AI 코치
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
     public List<EngineReportRow> fetchReports() {
@@ -47,12 +63,16 @@ public class EngineClient {
      * 영상은 파일 대신 저장소 받기 주소(video_url)로 넘기고, 엔진이 자기 차례에 그 주소에서 받는다.
      * 돌려받은 id가 곧 리포트 id (GET /api/reports/{id}).
      */
-    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId) {
+    // idempotencyKey: 같은 접수를 다시 보내면 엔진이 기존 작업 id를 돌려줌 (Attempt.nextAnalysisRequestKey, #133).
+    // 이 칸을 모르는 엔진은 무시함 (그때는 다시 보내면 작업이 하나 더 생김)
+    public String requestAnalysis(String videoUrl, String timelineJson, String title, Long attemptId,
+                                  String idempotencyKey) {
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
         form.add("video_url", textPart(videoUrl));
         form.add("timeline", textPart(timelineJson));   // 엔진은 파일이 아니라 글자 칸으로 받음
         form.add("title", textPart(title));
         form.add("attempt_id", textPart(String.valueOf(attemptId))); // 리포트의 attemptId로 그대로 돌아옴
+        form.add("idempotency_key", textPart(idempotencyKey));
         try {
             Map<?, ?> accepted = engineRestClient.post()
                     .uri("/api/analyze")
@@ -118,6 +138,278 @@ public class EngineClient {
         }
     }
 
+    // ── 엔진 발표 건 (제안 하나의 "정답지": 꼭 전달할 메시지·슬라이드·스크립트·제한 시간) ──
+
+    // 발표 건 만들기 (POST /api/projects). 돌려받은 id를 제안의 engineProjectId로 저장
+    public String createProject(String title, Integer timeLimitMin) {
+        try {
+            Map<?, ?> created = engineRestClient.post()
+                    .uri("/api/projects")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(projectBody(title, timeLimitMin))
+                    .retrieve()
+                    .body(Map.class);
+            Object engineProjectId = created == null ? null : created.get("id");
+            if (engineProjectId == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return engineProjectId.toString();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 만들기 실패", e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 발표 건의 제목·제한 시간을 제안과 맞춤 (PUT, 보낸 칸만 바뀜). 엔진에 그 발표 건이 없으면(404, 엔진 데이터 초기화 등) false
+    public boolean updateProject(String engineProjectId, String title, Integer timeLimitMin) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(projectBody(title, timeLimitMin))
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (HttpClientErrorException.NotFound e) {
+            return false;
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 맞추기 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 건에 발표 자료(pptx·pdf)를 올림 (POST /api/projects/{id}/slides). 엔진이 슬라이드 글자·제목을 뽑고, pptx 노트는 스크립트로 넣음.
+     * replace_script=true: 우리 앱은 스크립트를 노트에서만 받아서, 새 버전을 보내면 스크립트도 새 노트로 바꿈
+     * (엔진 기본값은 "이미 있는 스크립트는 그대로"라 안 주면 첫 버전 노트가 계속 남음)
+     * 파일 이름은 확장자만 살려 "slides.pptx"로 보냄: 엔진은 확장자로만 구분하고, 한글 이름이 multipart에서 깨지지 않게
+     * 엔진 400(pptx·pdf가 아님, 망가진 파일, 글꼴이 깨진 PDF, #100)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE
+     * (extractText와 같은 코드 — 같은 파일을 다시 보내도 또 400). 그 밖의 실패는 ENGINE_UNAVAILABLE.
+     * 400이면 엔진 발표 건은 바뀌지 않음 → 예전 버전 슬라이드가 남아 있으니 부르는 쪽이 clearSlides로 비움
+     */
+    public void uploadSlides(String engineProjectId, DocumentFile file) {
+        String fileName = "slides" + extensionOf(file.fileName());
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource(file.content()) {
+            @Override
+            public String getFilename() { // multipart에 파일 이름이 있어야 엔진이 파일 칸으로 받음
+                return fileName;
+            }
+        });
+        try {
+            engineRestClient.post()
+                    .uri(builder -> builder.path("/api/projects/{id}/slides")
+                            .queryParam("replace_script", true)
+                            .build(engineProjectId))
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (HttpClientErrorException.BadRequest e) {
+            log.warn("엔진이 발표 자료를 읽지 못함 (사용자 파일 문제): engineProjectId={}", engineProjectId);
+            throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 발표 자료를 올리지 못함: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 건의 발표 자료를 비움 (PUT /api/projects/{id}). 발표 자료 올리기가 채우는 칸은 이 셋뿐 (#100 은주님 답)
+     * 읽지 못하는 새 버전을 올렸을 때, 엔진에 남은 예전 버전 슬라이드·노트 대본으로 분석하지 않게 하려고 씀
+     */
+    public void clearSlides(String engineProjectId) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("slides_text", "", "slide_titles", "", "script_text", ""))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건의 발표 자료를 비우지 못함: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * RFP·제안서 파일에서 글자를 뽑음 (POST /api/extract, #91). 엔진은 파일을 저장하지 않고 글만 돌려줌.
+     * 엔진이 확장자(.pdf·.docx)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
+     * 엔진 400(스캔 PDF·깨진 파일·hwp 등)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE, 그 밖의 실패는 ENGINE_UNAVAILABLE
+     * 뽑은 글(RFP·제안서 본문)은 로그에 찍지 않음
+     */
+    public String extractText(DocumentFile file) {
+        String fileName = "document" + extensionOf(file.fileName());
+        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+        form.add("file", new ByteArrayResource(file.content()) {
+            @Override
+            public String getFilename() {
+                return fileName;
+            }
+        });
+        try {
+            Map<?, ?> extracted = engineRestClient.post()
+                    .uri("/api/extract")
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .body(Map.class);
+            Object text = extracted == null ? null : extracted.get("text");
+            if (text == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return text.toString();
+        } catch (HttpClientErrorException.BadRequest e) {
+            log.warn("엔진이 문서 글자를 읽지 못함 (사용자 파일 문제)");
+            throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 문서 글자 뽑기 실패", e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 발표 건에 RFP 글(rfp_text)·제안서 글(proposal_text)을 넣음 (PUT, 보낸 칸만 바뀜)
+    public void updateProjectText(String engineProjectId, DocumentType type, String text) {
+        String field = switch (type) {
+            case RFP -> "rfp_text";
+            case PROPOSAL_DOC -> "proposal_text";
+            default -> throw new IllegalArgumentException("글로 보내는 문서가 아님: " + type);
+        };
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of(field, text))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 문서 글을 넣지 못함: engineProjectId={} field={}", engineProjectId, field, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 건의 꼭 전달할 메시지를 우리 목록으로 바꿈 (PUT /api/projects/{id}, messages 칸만).
+     * 엔진은 보낸 순서대로 M1, M2 …로 번호를 매기고, 분석 때 이 메시지를 말했는지 판정함. 빈 목록이면 엔진 메시지도 비움
+     * 메시지 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
+     */
+    public void updateProjectMessages(String engineProjectId, List<KeyMessage> messages) {
+        List<Map<String, String>> body = messages.stream()
+                .map(message -> {
+                    Map<String, String> item = new LinkedHashMap<>();
+                    item.put("text", message.getText());
+                    item.put("source", message.getSource().engineLabel());
+                    item.put("why", message.getWhy() == null ? "" : message.getWhy()); // 엔진은 why가 없으면 ""로 둠
+                    return item;
+                })
+                .toList();
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("messages", body))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 메시지를 넣지 못함: engineProjectId={} count={}", engineProjectId, messages.size(), e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
+     * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
+     * 엔진 503 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않음. #129부터는 분석 중이면 기다리지 않고 바로 503 (아무것도 안 뽑음).
+     * 2분 초과 = ENGINE_TIMEOUT: 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 503과 나눔 (#139 인서 님 2).
+     * 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
+     * 오래 걸려서 engineSlowRestClient로 부름
+     */
+    public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
+        EngineMessageSuggestions response;
+        try {
+            response = engineSlowRestClient.post()
+                    // save=false: 후보만 받고 엔진 발표 건 메시지는 그대로 (사용자가 고른 것만 PUT으로 저장).
+                    // 엔진 기본값이 버전마다 달라서(#123 저장 안 함 / #129 save 기본 true) 백엔드가 늘 직접 정함. 모르는 엔진은 무시
+                    .uri("/api/projects/{id}/messages/auto?save=false", engineProjectId)
+                    .retrieve()
+                    .body(EngineMessageSuggestions.class);
+        } catch (HttpClientErrorException.BadRequest e) {
+            // 엔진 400 두 가지(자료가 하나도 없음 / RFP만 있음, 엔진 #131) → 문구 하나로 둘 다 안내
+            throw new BusinessException(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) { // 나눠도 모델 입력 한도에 못 넣음 (엔진 #126). 다시 보내도 같아서 자료를 줄이라고 안내
+                throw new BusinessException(ErrorCode.KEY_MESSAGE_SOURCE_TOO_LONG);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={} status={}", engineProjectId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            // 엔진이 리허설 분석 중 (#129, Retry-After 30초). 발표 건 메시지는 그대로라 잠시 뒤 다시 누르면 됨
+            throw new BusinessException(ErrorCode.ENGINE_BUSY);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+        if (response == null || response.messages() == null) {
+            return List.of();
+        }
+        return response.messages().stream()
+                .filter(item -> item.text() != null && !item.text().isBlank())
+                .map(item -> new KeyMessageSuggestionResponse(item.text().strip(), item.why(), item.slide()))
+                .toList();
+    }
+
+    // 응답을 기다리다 제한 시간이 지났는지. RestClient는 I/O 오류를 ResourceAccessException으로 감싸서, 원인을 따라가며 찾음
+    // (JDK HttpClient = HttpTimeoutException, 다른 요청 팩토리 = SocketTimeoutException)
+    // 연결 시간 초과(HttpConnectTimeoutException)는 HttpTimeoutException의 하위 타입이지만 엔진에 아예 못 닿은 것이라
+    // "다른 분석 중"(ENGINE_BUSY)이 아님 → 빼서 ENGINE_UNAVAILABLE로
+    private static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpConnectTimeoutException) {
+                return false;
+            }
+            if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // "발표자료.PPTX" → ".pptx". 확장자가 없으면 빈 글자 (엔진이 400으로 거절함)
+    private String extensionOf(String fileName) {
+        int dot = fileName == null ? -1 : fileName.lastIndexOf('.');
+        return dot < 0 ? "" : fileName.substring(dot).toLowerCase();
+    }
+
+    // 발표 건 지우기 (DELETE /api/projects/{id}). deleteReport와 같이 커밋 뒤 정리 작업이라 실패해도 로그만
+    public void deleteProject(String engineProjectId) {
+        try {
+            engineRestClient.delete()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .retrieve()
+                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
+                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
+                    })
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건을 지우지 못함: engineProjectId={} reason={}", engineProjectId, e.getMessage());
+        }
+    }
+
+    // 발표 건 요청 본문. 제한 시간을 안 정한 제안은 null로 보내 엔진도 비워 둠 (Map.of는 null을 못 넣어서 LinkedHashMap)
+    private Map<String, Object> projectBody(String title, Integer timeLimitMin) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("title", title);
+        body.put("time_limit_min", timeLimitMin);
+        return body;
+    }
+
     // 리포트 전체 원본 — Attempt.reportJson에 그대로 저장할 문자열 (6절)
     // 엔진이 404면 "없는 리포트"(사용자가 고를 수 있는 문제)라 404로 구분하고, 그 밖의 실패(401·5xx·연결 실패·시간 초과)는 502
     public String fetchReport(String engineReportId) {
@@ -132,6 +424,44 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 리포트 원본 호출 실패: engineReportId={}", engineReportId, e); // 리포트 내용은 찍지 않음 (7절)
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * AI 코치에게 묻기 (POST /api/reports/{id}/ask, 엔진 #125). 보통 2~3초인데 LLM 동시 요청 제한에 걸리면 기다려서 느린 클라이언트로.
+     * 엔진 오류 → 사용자 문구: 413(리포트+질문이 모델 한도 초과) → COACH_INPUT_TOO_LONG / 404 → ENGINE_REPORT_NOT_FOUND
+     * 그 밖(403 토큰 꺼짐·503 LLM 실패·시간 초과·연결 실패)은 사용자가 할 수 있는 게 "잠시 뒤 다시"뿐이라 COACH_UNAVAILABLE 하나로
+     * 질문·답·인용은 로그에 찍지 않음 (전사문이 섞임, 보안 가이드 7절)
+     */
+    public EngineCoachAnswer askCoach(String engineReportId, String question) {
+        try {
+            EngineCoachAnswer answer = engineSlowRestClient.post()
+                    .uri("/api/reports/{id}/ask", engineReportId)
+                    .body(Map.of("question", question))
+                    .retrieve()
+                    .body(EngineCoachAnswer.class);
+            if (answer == null) {
+                throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+            }
+            return answer;
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) {
+                throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
+            }
+            log.warn("AI 코치 호출 실패: engineReportId={} status={}", engineReportId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 따로 (#139 인서 님 2)
+                log.warn("AI 코치 시간 초과: engineReportId={}", engineReportId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         }
     }
 }

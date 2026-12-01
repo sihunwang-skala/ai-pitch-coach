@@ -1,0 +1,66 @@
+package com.captainq.coach.script;
+
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.script.dto.ScriptKeywordResponse;
+import com.captainq.coach.script.dto.ScriptSlideResponse;
+import com.captainq.coach.script.dto.ScriptView;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+/**
+ * 스크립트 줄과 핵심 키워드로 화면 값(ScriptView)을 만드는 계산 (DB를 안 봄 → 단위 테스트 대상).
+ * 키워드가 들어 있는지는 글자가 그대로 들어 있는지만 봄 (띄어쓰기·표현이 다르면 못 찾음)
+ */
+@Component
+public class ScriptAssembler {
+
+    // 1초에 말하는 글자 수 (공백 제외). 발표 속도 분당 300자쯤으로 잡음
+    static final int CHARS_PER_SEC = 5;
+
+    public ScriptView assemble(List<ScriptSlide> slides, List<KeyMessage> keyMessages, Integer presentationMinutes) {
+        Integer limitSec = presentationMinutes == null ? null : presentationMinutes * 60;
+        Integer recommendedSec = recommendSec(limitSec, slides.size());
+
+        List<ScriptSlideResponse> slideResponses = slides.stream()
+                .map(slide -> new ScriptSlideResponse(slide.getSlideNo(), slide.getTitle(), slide.getSourceText(),
+                        slide.getText(), slide.isAiDraft(), estimateSec(slide.getText()), recommendedSec,
+                        countKeywords(slide, keyMessages)))
+                .toList();
+        List<ScriptKeywordResponse> keywords = keyMessages.stream()
+                .map(message -> new ScriptKeywordResponse(message.getId(), message.getText(),
+                        findSlideNos(slides, message.getText())))
+                .toList();
+        int estimatedTotalSec = slideResponses.stream().mapToInt(ScriptSlideResponse::estimatedSec).sum();
+        return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec);
+    }
+
+    // 글을 말하는 데 걸리는 예상 시간(초). 공백을 뺀 글자 수 ÷ 5, 올림. 빈 글이면 0
+    int estimateSec(String text) {
+        int length = text.replaceAll("\\s", "").length();
+        return (length + CHARS_PER_SEC - 1) / CHARS_PER_SEC;
+    }
+
+    // 한 장의 권장 시간(초) = 제한 시간 ÷ 장 수 (내림). 제한 시간이 없거나 장이 없으면 null
+    Integer recommendSec(Integer limitSec, int slideCount) {
+        if (limitSec == null || slideCount == 0) {
+            return null;
+        }
+        return limitSec / slideCount;
+    }
+
+    // 그 키워드가 글에 들어 있는 장 번호들 (장 번호 순서). 어느 장에도 없으면 빈 리스트
+    List<Integer> findSlideNos(List<ScriptSlide> slides, String keyword) {
+        return slides.stream()
+                .filter(slide -> slide.getText().contains(keyword))
+                .map(ScriptSlide::getSlideNo)
+                .toList();
+    }
+
+    // 이 장의 글에 들어 있는 키워드 수
+    int countKeywords(ScriptSlide slide, List<KeyMessage> keyMessages) {
+        return (int) keyMessages.stream()
+                .filter(message -> slide.getText().contains(message.getText()))
+                .count();
+    }
+}

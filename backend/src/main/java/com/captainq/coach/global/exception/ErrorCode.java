@@ -11,7 +11,18 @@ public enum ErrorCode {
     PROPOSAL_ANALYZING(HttpStatus.CONFLICT, "분석 중인 회차가 있어 지금 지울 수 없어요. 분석이 끝난 뒤 다시 시도해 주세요"),
     DOCUMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "문서를 찾을 수 없어요"),
     DOCUMENT_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 파일 형식이에요"),
+    DOCUMENT_BROKEN(HttpStatus.BAD_REQUEST, "파일을 열지 못했어요. 망가졌거나 암호가 걸린 파일이 아닌지 확인해 주세요"),
     DOCUMENT_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했어요"),
+    DOCUMENT_READ_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 읽지 못했어요"),
+    DOCUMENT_TEXT_UNREADABLE(HttpStatus.UNPROCESSABLE_ENTITY, "파일에서 글자를 읽지 못했어요. 스캔한 PDF나 깨진 파일이 아닌지 확인해 주세요"),
+    // 엔진에 발표 자료·스크립트가 없음: 안 올렸거나, 올린 파일을 엔진이 읽지 못함(망가진 파일·글꼴이 깨진 PDF)
+    KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT, // 이름은 그대로 두고(화면이 이 코드로 나눔) 문구만 넓힘: 제안서만 있어도 뽑음 (엔진 #131)
+            "메시지를 뽑을 자료가 없어요. 발표 자료·스크립트·제안서 중 하나를 먼저 올려 주세요 (RFP만으로는 뽑을 수 없어요)"),
+    KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
+            "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
+    SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
+    // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
+    SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 application.yaml의 multipart 제한과 같이 바꾸기
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
@@ -19,16 +30,31 @@ public enum ErrorCode {
     REPORT_NOT_READY(HttpStatus.CONFLICT, "아직 분석 중이에요. 잠시 후 다시 확인해 주세요"),
     ATTEMPT_ANALYSIS_FAILED(HttpStatus.CONFLICT, "분석에 실패한 회차예요. 영상을 다시 올려 주세요"),
     ATTEMPT_INVALID_STATUS(HttpStatus.CONFLICT, "지금 상태에서는 할 수 없는 작업이에요"),
+    // 분석 시작의 접수 확정이 늦음: 잡아 둔 시간(5분)이 지났거나 다른 요청이 넘겨받음/먼저 시작함 (#139 지원 님).
+    // 영상은 이미 올라가 있어서 회차를 지우지 말고 같은 회차·영상으로 분석 시작만 다시 → 같은 멱등 키라 엔진은 처음 작업을 돌려줌
+    // 다른 409(ATTEMPT_INVALID_STATUS)와 화면에서 구분하려고 따로 둠
+    ANALYSIS_START_RETRY(HttpStatus.CONFLICT, "분석 시작이 늦어졌어요. 같은 영상으로 다시 시작해 주세요"),
     ATTEMPT_ALREADY_IMPORTED(HttpStatus.CONFLICT, "이미 가져온 리포트예요"),
     ATTEMPT_IMPORT_CONFLICT(HttpStatus.CONFLICT, "다른 가져오기와 겹쳤어요. 다시 시도해 주세요"),
     ATTEMPT_CREATE_CONFLICT(HttpStatus.CONFLICT, "다른 요청과 겹쳤어요. 다시 시도해 주세요"),
+    ANALYSIS_QUEUE_FULL(HttpStatus.TOO_MANY_REQUESTS, "지금 분석이 밀려 있어요. 잠시 뒤에 다시 시도해 주세요"),
+    // 하루 한도 (팀 전체, 한국 시간 자정에 다시 채워짐). "잠시 뒤 다시"와 화면에서 구분하려고 코드를 나눔
+    ANALYSIS_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 영상 분석 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
+    KEY_MESSAGE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 메시지 자동 추출 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
+    COACH_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI 코치 질문 횟수를 다 썼어요. 내일 다시 물어봐 주세요"),
     REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
+    ENGINE_PROJECT_NOT_LINKED(HttpStatus.CONFLICT, "이 제안은 아직 엔진 발표 건에 연결되지 않았어요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
     UNSUPPORTED_SCHEMA(HttpStatus.UNPROCESSABLE_ENTITY, "지원하지 않는 리포트 형식이에요"),
     ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),
+    COACH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 코치가 지금 답하지 못했어요. 잠시 뒤 다시 물어봐 주세요"),
+    COACH_INPUT_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "리포트와 질문이 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 질문을 줄여 주세요"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),
+    ENGINE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "분석 엔진이 다른 분석을 하고 있어요. 잠시 뒤 다시 시도해 주세요"),
+    // 엔진 AI가 2분 안에 답을 못 줌. 엔진은 끝까지 만들고 있어서 하루 한도에서 돌려주지 않음 (#139 인서 님 2)
+    ENGINE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI가 답을 만드는 데 오래 걸려 기다리지 못했어요. 잠시 뒤 다시 시도해 주세요"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),

@@ -97,7 +97,7 @@ export function mockGetProposal(id: number): Promise<ProposalDetailResponse> {
     currentStep: summary.currentStep,
     status: summary.status,
     engineProjectId: null,
-    latestAttemptId: null,
+    latestAttemptId: null, // 백엔드가 아직 늘 null을 줌 (회차는 회차 목록으로 봄)
     createdAt: summary.lastWorkedAt,
     updatedAt: summary.lastWorkedAt,
   });

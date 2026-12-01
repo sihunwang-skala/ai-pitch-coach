@@ -49,6 +49,26 @@
   color: var(--color-text-sub);
 }
 
+/* 올라간 만큼 차는 막대 (진짜 진행률) */
+.uploadBar {
+  align-self: stretch;
+  max-width: var(--size-dialog-md);
+  width: 100%;
+  height: var(--space-2);
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+.uploadFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  transition: width 0.2s linear;
+}
+
 .history {
   display: flex;
   flex-direction: column;
@@ -100,6 +120,12 @@
   min-width: 0;
   font-size: var(--font-md);
   color: var(--color-text-sub);
+}
+
+.fail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-danger);
 }
 
 /* 휴대폰 — 한 줄에 다 안 들어가서 줄을 나눔 */

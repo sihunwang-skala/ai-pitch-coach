@@ -12,10 +12,13 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
+import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
+import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +37,9 @@ public class ProposalService {
     private final AttemptRepository attemptRepository;
     private final DocumentRepository documentRepository;
     private final VideoRepository videoRepository;
+    private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
+    private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
+    private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
@@ -102,10 +108,15 @@ public class ProposalService {
                 .filter(engineReportId -> engineReportId != null)
                 .toList();
 
-        // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서 → 제안). 순서가 바뀌면 FK 제약에 걸림
+        String engineProjectId = proposal.getEngineProjectId(); // 줄을 지우기 전에 꺼내 둠
+
+        // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문·메시지 → 제안). 순서가 바뀌면 FK 제약에 걸림
         videoRepository.deleteAll(videos);
         attemptRepository.deleteAllByProposalId(id);
         documentRepository.deleteAllByProposalId(id);
+        qaQuestionRepository.deleteAllByProposalId(id);
+        keyMessageRepository.deleteAllByProposalId(id);
+        scriptSlideRepository.deleteAllByProposalId(id);
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
@@ -113,11 +124,11 @@ public class ProposalService {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
+            if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
+                engineClient.deleteProject(engineProjectId);
+            }
         });
 
-        // 엔진 쪽: 지금은 engineProjectId를 채우는 코드가 없어 모든 제안에서 null → 지울 발표 건이 없음.
-        // 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 생기면 여기서 엔진 DELETE /api/projects/{pid}도 부를 것
-        // (그때 발표 건의 리포트도 같이 지우는지 은주 님께 확인)
     }
 
     // 다른 메서드(수정·삭제)에서도 재사용할 "엔티티 꺼내기" 도우미

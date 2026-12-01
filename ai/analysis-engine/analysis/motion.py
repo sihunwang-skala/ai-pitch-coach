@@ -3,7 +3,7 @@
 모델은 "점 찍기(감지)"만 하고, 이 파일의 규칙 코드가 그 점으로 시선·손짓·흔들림·얼굴 만지기·미소를 판정한다.
 기준값은 모두 rubric.json의 motion_rules에 있다(이 파일에는 숫자를 직접 쓰지 않는 것이 원칙, 예외는 각 함수 설명에 적음).
 
-프레임 형식 (web/js/detect.js와 같음, 좌표는 화면 대비 0~1)
+프레임 형식 (web/js/vision/vision.worker.js가 만듦, 좌표는 화면 대비 0~1)
   t, face, yaw, pitch, smile, pose, nose, ls, rs (어깨), lw, rw (손목), lwVis, rwVis
   - t: 영상 시작부터 초, face/pose: 얼굴·상반신을 찾았는지(True/False)
   - yaw/pitch: 얼굴 방향 각도(°, 좌우/위아래), smile: 입꼬리 수치(0~1)
@@ -136,6 +136,135 @@ def head_drops(frames, r):
     return {k for k, v in h.items() if v - base < -thr}
 
 
+def _runs(fs, flag, min_sec):
+    """flag가 참인 장면이 이어진 구간 [{start, end}] — 끝은 처음 거짓이 된 장면 시각(얼굴 만지기 예전 규칙과 같은 방식)."""
+    out, a, last = [], None, None
+    for f in fs:
+        on = flag(f)
+        if on and a is None:
+            a = f["t"]
+        elif not on and a is not None:
+            if f["t"] - a >= min_sec:
+                out.append({"start": a, "end": f["t"]})
+            a = None
+        last = f["t"]
+    if a is not None and last is not None and last - a >= min_sec:
+        out.append({"start": a, "end": last})
+    return out
+
+
+def face_touch_events(pose, r):
+    """얼굴 만지기·마이크 든 손 (구현기록 180, 실험 179). 장면에 손 요약 hd가 있을 때만 — 없으면 None(예전 손목 규칙).
+
+    왜: 손목-코 거리(face_touch_dist)만 보던 예전 규칙은 마이크를 입 앞에 든 손(녹화05 '틀림' 3곳)과
+        시작 박수(녹화04 '틀림')를 만지기로 셌다(12/1 사람 채점 FACE_TOUCH 정밀도 3/7).
+    방법(장면마다, 거리는 그 장면 어깨너비 sw 단위):
+      - 손끝 만지기: 쥔 손이 아니고(쥔 정도 > fist_ratio) 코에 가장 가까운 손끝이 코에서 face_tip_dist 안
+      - 손 모델이 놓친 손: 손목이 코에서 face_touch_dist(0.8) 안인데 그 손목 hand_wrist_match 안에 찾은 손이 없으면
+        예전 손목 규칙으로 대신
+      - 두 손목이 함께 얼굴 앞(two_hand_face_sw 안)이면 박수·두 손 모으기로 보고 그 장면은 만지기 아님
+      - 마이크: 쥔 손(쥔 정도 ≤ fist_ratio)의 중심(손목·손끝 가운데)이 코 아래 ~ 어깨 아래 0.3sw, 코에서 좌우 0.8sw 안에
+        mic_hold_sec 넘게 머묾. 합이 mic_session_sec 넘으면 '마이크를 든 발표' → 손이 늘 입 근처라 코보다 위(눈·이마)를
+        만질 때만 만지기로 센다
+      - 0.5초 넘게 이어져야 한 번 (예전과 같음)
+    기준값은 모두 [설계값] — 12/1 채점자 1명의 2단계 답 8곳에 맞춰 고른 값이라 다른 채점자로 다시 확인할 것(구현기록 179)
+    출력: (touches[{start,end,kind: tip 손끝이 닿음 | near 손목만 가까움}], mic_holds[{start,end}], mic_session bool)
+    """
+    if r.get("face_tip_dist") is None or not any("hd" in f for f in pose):
+        return None
+    vis = r["wrist_visibility"]
+
+    def state(f):
+        nose, ls, rs = f.get("nose"), f["ls"], f["rs"]
+        if not nose:
+            return False, False, False, False
+        sw = _dist(ls, rs) or 0.01
+        sh_y = (ls[1] + rs[1]) / 2
+        hd = f.get("hd") or []
+        mic = touch = high = tip = False   # tip = 손끝이 닿은 것을 봄(관측). 손목만 가까우면 '얼굴 근처에 머묾'
+        for wx, wy, fist, tx, ty in hd:
+            cx, cy = (wx + tx) / 2, (wy + ty) / 2
+            if fist <= r["fist_ratio"]:
+                if nose[1] < cy < sh_y + 0.3 * sw and abs(cx - nose[0]) < 0.8 * sw:
+                    mic = True
+            elif _dist((tx, ty), nose) / sw < r["face_tip_dist"]:
+                touch = tip = True
+                high = high or ty < nose[1]
+        # 두 손이 함께 얼굴 앞(두 손목 다 two_hand_face_sw 안)이면 박수·두 손 모으기 — 손끝이 닿아도 만지기로 안 센다
+        #   (녹화02 312초 끝 박수: 두 손목 0.74~0.98 어깨너비, 손끝은 코에 닿음 → 예전·첫 새 규칙 모두 만지기로 셌다)
+        both = all(f.get(s + "Vis", 0) >= vis and f.get(s) and _dist(f[s], nose) / sw < r["two_hand_face_sw"] for s in ("lw", "rw"))
+        if both:
+            return mic, False, False, False
+        near = [s for s in ("lw", "rw") if f.get(s + "Vis", 0) >= vis and f.get(s) and _dist(f[s], nose) / sw < r["face_touch_dist"]]
+        if len(near) == 1 and not any(_dist((wx, wy), f[near[0]]) / sw < r["hand_wrist_match"] for wx, wy, *_ in hd):
+            touch = True
+            high = high or f[near[0]][1] < nose[1]
+        return mic, touch, high, tip
+
+    st = {id(f): state(f) for f in pose}
+    mic_holds = _runs(pose, lambda f: st[id(f)][0], r["mic_hold_sec"])
+    session = sum(m["end"] - m["start"] for m in mic_holds) >= r["mic_session_sec"]
+    touches = _runs(pose, lambda f: st[id(f)][2 if session else 1], 0.5)
+    # 관측 단계(구현기록 181, 12/1 리뷰: 관측과 해석 구분): 구간 안에 손끝이 얼굴에 닿은 장면이 있으면 kind "tip"(만짐을 봄),
+    # 손 모델이 손을 못 찾아 손목만 가까웠으면 "near"(얼굴 근처에 머묾 — 닿았는지는 모름). 리포트 문구가 둘을 나눈다
+    for tc in touches:
+        tc["kind"] = "tip" if any(st[id(f)][3] for f in pose if tc["start"] <= f["t"] < tc["end"]) else "near"
+    return touches, mic_holds, session
+
+
+def slide_events(pose, r):
+    """슬라이드 쪽 보기·가리키기 (구현기록 180, 실험 179). 장면에 몸 방향 tw가 있을 때만 — 없으면 None.
+
+    왜: 슬라이드를 잠깐 보며 가리키고 청중으로 돌아오는 것은 좋은 발표 동작인데, 예전에는 몸 흔들림·시선 이탈로만 잡혔다
+        (사용자 12/1 채점 의견). 무엇을 가리켜야 하는지(발표 악보)는 다음 단계 — 여기서는 '언제 봤고 언제 가리켰나'만.
+    방법:
+      - 가리키기(장면): 한 손목이 슬라이드 쪽 어깨 바깥으로 point_out_sw 넘게 나가고 엉덩이(hy)보다 위. 두 팔을 다 벌리면 설명 손짓이라 뺌.
+        팔꿈치가 펴졌는지는 안 본다 — 녹화05 실제 가리키기가 팔꿈치 84~98°(굽힌 채)였다
+      - 슬라이드 쪽: 가리키기 장면이 더 많은 쪽(촬영 1127 6편 모두 영상 화면과 일치)
+      - 슬라이드 쪽 보기: 몸 방향 tw가 영상 중앙값에서 slide_turn_deg 넘게 돈 구간(1초 이상). 얼굴을 못 찾을 만큼 돌아도 몸 점으로 안다.
+        slide_ref_max_sec 안이면 '참조'(보고 돌아옴), 넘으면 '오래 봄'(슬라이드 보며 말함)
+      - 도는 방향의 부호: 크게 돈 장면들의 중앙 부호(한 영상 안에서 화면은 한쪽에만 있다는 가정)
+    기준값은 모두 [설계값], 가리키기 정답은 아직 없다(구현기록 179 확인 안 한 것).
+    출력: {"side": "left"|"right", "points": [{start,end}], "looks": [{start,end,kind}] (몸이 돌고 얼굴도 정면이 아님 — 슬라이드를 봄),
+          "turns": [{start,end,kind}] (몸만 돎 — 가리키고 돌아오기 순서용)}, kind = "ref"(slide_ref_max_sec 안) | "long"
+    """
+    if r.get("slide_turn_deg") is None or not any("tw" in f for f in pose):
+        return None
+    vis = r["wrist_visibility"]
+
+    def pointing(f, side):
+        if f.get("hy") is None:
+            return False
+        ls, rs = f["ls"], f["rs"]
+        sw = _dist(ls, rs) or 0.01
+        near_edge = max(ls[0], rs[0]) if side > 0 else min(ls[0], rs[0])
+        far_edge = min(ls[0], rs[0]) if side > 0 else max(ls[0], rs[0])
+        ws = [f[s] for s in ("lw", "rw") if f.get(s) and f.get(s + "Vis", 0) >= vis]
+        out = any((w[0] - near_edge) * side > r["point_out_sw"] * sw and w[1] < f["hy"] for w in ws)
+        wide = any((far_edge - w[0]) * side > r["point_out_sw"] * sw for w in ws)
+        return out and not wide
+
+    cnt = {1: sum(pointing(f, 1) for f in pose), -1: sum(pointing(f, -1) for f in pose)}
+    side = 1 if cnt[1] >= cnt[-1] else -1
+    tw = [f["tw"] for f in pose if f.get("tw") is not None]
+    if not tw:
+        return None
+    base = float(np.median(tw))
+    big = [x - base for x in tw if abs(x - base) >= r["slide_turn_deg"]]
+    sgn = float(np.sign(np.median(big))) if big else 1.0
+    # 몸은 돌아 있어도 얼굴이 청중(정면) 쪽이면 슬라이드를 보는 것이 아니다(구현기록 183: 녹화05 181초 — 몸은 비스듬, 얼굴은 카메라).
+    # 얼굴을 못 찾은 장면(슬라이드 쪽으로 크게 돌면 흔함)은 몸 방향만으로 본다
+    looks = _runs(pose, lambda f: f.get("tw") is not None and (f["tw"] - base) * sgn >= r["slide_turn_deg"]
+                  and not (f.get("face") and f.get("yaw") is not None and gaze_front(f, r)), 1.0)
+    # turns = 몸만 돈 구간(얼굴 방향 안 봄). "가리키고 돌아왔다"(SLIDE_REF)의 순서는 몸이 돌았다 정면으로 돌아오는 것으로 본다 —
+    # 얼굴을 청중에 둔 채 몸만 돌려 가리키는 것(녹화02 264초)도 좋은 동작이라, 얼굴로 거른 looks로는 그 돌림이 잘려 칭찬을 못 했다
+    turns = _runs(pose, lambda f: f.get("tw") is not None and (f["tw"] - base) * sgn >= r["slide_turn_deg"], 1.0)
+    for lk in looks + turns:
+        lk["kind"] = "ref" if lk["end"] - lk["start"] <= r["slide_ref_max_sec"] else "long"
+    points = _runs(pose, lambda f: pointing(f, side), 0.5)
+    return {"side": "right" if side > 0 else "left", "points": points, "looks": looks, "turns": turns}
+
+
 def analyze_motion(frames, rules, duration):
     """영상 감지 결과(프레임 목록)로 몸·얼굴 지표, 1초 그래프, 사건 목록, 경고를 만든다.
 
@@ -231,23 +360,53 @@ def analyze_motion(frames, rules, duration):
                         sway_runs.append({"start": round(cur[0][0] - 0.5, 1), "end": round(cur[-1][0] + 0.5, 1),
                                           "value": round(max(v for _, v in cur), 3)})
                     cur = []
+            # 왕복 수(구현기록 181, 12/1 리뷰: 관측과 해석 구분): 한쪽으로 돌았다 돌아온 것과 제자리 좌우 왕복을 나누려고
+            #   구간 안 어깨 중심 x(0.5초 중앙값으로 떨림 제거)가 구간 평균을 sway_swing_sw(어깨너비 배) 넘게 오른쪽·왼쪽으로
+            #   번갈아 넘은 횟수의 절반. 리포트는 "N번 왕복"으로 보여 주고, 1번 이하면 "한쪽으로 옮겼다 돌아옴"으로 쓴다
+            if r.get("sway_swing_sw") is not None:
+                for run in sway_runs:
+                    xs = [x for x, tt in zip(mid_x, pt) if run["start"] <= tt <= run["end"]]
+                    dt = float(np.median(np.diff(pt))) if len(pt) > 1 else 0.1  # 감지 간격(초), 0.5초 중앙값 창의 반쪽 장면 수
+                    k = max(1, int(round(0.25 / (dt or 0.1))))
+                    sm = [float(np.median(xs[max(0, i - k):i + k + 1])) for i in range(len(xs))]
+                    mu, side, flips = float(np.mean(sm)) if sm else 0, 0, 0
+                    for x in sm:
+                        d = (x - mu) / sw
+                        cur = 1 if d > r["sway_swing_sw"] else -1 if d < -r["sway_swing_sw"] else 0
+                        if cur and cur != side:
+                            flips += 1 if side else 0
+                            side = cur
+                    run["swings"] = (flips + 1) // 2
             events["sways"] = sway_runs
 
         # ── 2-2) 얼굴 만지기: 손목이 코 가까이(face_touch_dist) 0.5초 이상 머문 구간
         # 손짓보다 먼저 센다 — 얼굴을 만지는 동안의 손 움직임을 손짓에서 빼려고(아래 2-3, 구현기록 65)
         # face_touch_dist 0.35 → 0.8(기준표 0.8, 구현기록 65): 얼굴에 닿는 건 손가락이고 손목은 그 아래라,
         #   정답 초안의 얼굴 만지기 장면에서 손목-코 거리 중앙값이 0.64(10~90%: 0.42~1.11)였다. 0.35로는 만짐 장면의 3.6%만 잡혔다
-        start = None
-        for f in pose:
-            near = any(f.get(s + "Vis", 0) >= r["wrist_visibility"] and f.get("nose")
-                       and _dist(f[s], f["nose"]) / sw < r["face_touch_dist"] for s in ("lw", "rw"))
-            if near and start is None:
-                start = f["t"]
-            elif not near and start is not None:
-                if f["t"] - start >= 0.5:
-                    touches.append({"start": start, "end": f["t"]})
-                start = None
+        # 손 요약(hd)이 있으면 손끝·마이크로 판정(구현기록 180, face_touch_events), 없으면 아래 예전 손목 규칙
+        ft = face_touch_events(pose, r)
+        if ft is not None:
+            touches, mic_holds, mic_session = ft
+            events["mic_holds"] = mic_holds
+            events["mic_session"] = mic_session
+            if mic_session:
+                warnings.append(f"마이크를 든 발표로 보여(쥔 손이 입 아래에 {sum(x['end'] - x['start'] for x in mic_holds):.0f}초) "
+                                "입 근처 손은 얼굴 만지기로 세지 않았음")
+        else:
+            start = None
+            for f in pose:
+                near = any(f.get(s + "Vis", 0) >= r["wrist_visibility"] and f.get("nose")
+                           and _dist(f[s], f["nose"]) / sw < r["face_touch_dist"] for s in ("lw", "rw"))
+                if near and start is None:
+                    start = f["t"]
+                elif not near and start is not None:
+                    if f["t"] - start >= 0.5:
+                        touches.append({"start": start, "end": f["t"], "kind": "near"})  # 손목 규칙 = 닿았는지는 모름(구현기록 181)
+                    start = None
         m["face_touch_per_min"] = len(touches) / minutes
+        sl = slide_events(pose, r)
+        if sl is not None:
+            events["slide"] = sl
 
         # 얼굴을 만지는 동안(앞뒤 gesture_skip_face_touch_sec초 포함)인가 — 이때의 손 움직임은 손짓이 아니다.
         # 없으면(옛 기준표) 빼지 않는다 = 옛 결과 그대로

@@ -15,7 +15,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,12 +43,13 @@ public class AttemptAnalysisService {
     private final ObjectStorage objectStorage;
     private final JsonMapper jsonMapper;
     private final AnalysisProperties analysisProperties;
+    private final EngineProjectLinker engineProjectLinker;
 
-    // 분석 시작: timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
+    // 분석 시작: 확인 → DB에서 선점 → timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
         Attempt attempt = getAttemptEntity(proposalId, attemptId);
-        if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 이미 분석 중·끝난 회차에 또 요청하지 않게
-            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 같은 회차를 또 시작: 엔진을 다시 부르지 않고 지금 상태를 그대로
+            return AttemptStatusResponse.from(attempt);
         }
         Video video = videoRepository.findById(videoId)
                 .filter(found -> found.getAttempt().getId().equals(attemptId)) // 다른 회차의 영상은 없는 것처럼
@@ -55,20 +58,46 @@ public class AttemptAnalysisService {
             throw new BusinessException(ErrorCode.VIDEO_NOT_UPLOADED);
         }
 
-        String timelineJson = readTimeline(timeline);
-        String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
-        objectStorage.put(timelineKey, timelineJson.getBytes(StandardCharsets.UTF_8), "application/json");
+        ObjectNode timelineObject = readTimeline(timeline); // 모양부터 확인 — 잘못된 요청에 엔진 발표 건을 만들지 않게
 
-        String engineReportId = engineClient.requestAnalysis(
-                objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(proposalId, attempt), attemptId);
+        // 엔진을 부르기 전에 DB에서 선점: 같은 회차 요청이 동시에 와도 한 요청만 엔진을 부름 + 팀 전체 동시 분석 수 제한
+        AnalysisClaim claim = attemptService.claimAnalysis(attemptId);
+        if (!claim.claimed()) {
+            return claim.current();
+        }
+        String engineReportId;
+        String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
+        // 엔진이 접수하고 응답만 사라져도, 다시 시작하면 같은 키라 엔진이 같은 작업을 돌려줌 (작업이 둘 생기지 않게)
+        String requestKey = attempt.nextAnalysisRequestKey(videoId);
         try {
-            return attemptService.saveAnalysisStarted(attemptId, videoId, timelineKey, engineReportId);
-        } catch (BusinessException e) {
-            // 분석 시작이 겹치면 먼저 저장한 쪽만 남음. 늦은 쪽 엔진 작업은 결과를 아무도 읽지 않음 (로그로만 남김)
-            log.warn("분석 시작이 겹쳐 늦은 요청은 버림: attemptId={} engineReportId={}", attemptId, engineReportId);
+            engineReportId = requestEngine(proposalId, attempt, video, timelineObject, timelineKey, requestKey);
+        } catch (RuntimeException e) {
+            attemptService.releaseAnalysisClaim(attemptId, claim.token()); // 실패하면 선점을 풀어 다시 시작할 수 있게
             throw e;
         }
+        try {
+            return attemptService.saveAnalysisStarted(attemptId, claim.token(), videoId, timelineKey, engineReportId);
+        } catch (BusinessException e) {
+            // 선점이 만료돼 다른 요청이 넘겨받았으면 그쪽이 같은 키로 같은 작업을 받아 저장함 → 여기서는 내 선점만 풀고 끝
+            attemptService.releaseAnalysisClaim(attemptId, claim.token());
+            log.warn("분석 시작 저장 안 함(선점을 넘겨받은 요청이 있음): attemptId={} engineReportId={}", attemptId, engineReportId);
+            throw e;
+        }
+    }
+
+    // 엔진에 분석 요청: 엔진 발표 건 연결 → timeline 저장 → 영상 받기 주소 발급 → 요청. 엔진 리포트 id를 돌려줌
+    private String requestEngine(Long proposalId, Attempt attempt, Video video, ObjectNode timelineObject,
+                                 String timelineKey, String requestKey) {
+        // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
+        // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
+        timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
+        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건으로 채점됨
+        String timelineJson = jsonMapper.writeValueAsString(timelineObject);
+        objectStorage.put(timelineKey, timelineJson.getBytes(StandardCharsets.UTF_8), "application/json");
+
+        return engineClient.requestAnalysis(
+                objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
+                engineTitle(proposalId, attempt), attempt.getId(), requestKey);
     }
 
     /**
@@ -140,7 +169,8 @@ public class AttemptAnalysisService {
                 header.error() == null ? null : header.error().code()); // 엔진 원래 코드는 로그에만
 
         if (!header.isMediaUrlExpired()) {
-            return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.ANALYSIS_FAILED);
+            String code = header.error() == null ? null : header.error().code();
+            return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.fromEngineCode(code));
         }
         if (attempt.getAnalysisRequestCount() >= MAX_ANALYSIS_REQUESTS) { // 다시 요청한 것도 만료됨
             return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.VIDEO_URL_EXPIRED);
@@ -153,22 +183,26 @@ public class AttemptAnalysisService {
         Video video = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attempt.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         String timelineJson = new String(objectStorage.get(video.getTimelineKey()), StandardCharsets.UTF_8);
+        // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId());
+                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey(video.getId()));
         log.info("영상 주소 만료로 분석 다시 요청: attemptId={}", attempt.getId());
         return attemptService.saveReanalysis(attempt.getId(), attempt.getEngineReportId(), engineReportId);
     }
 
-    // 브라우저가 보낸 timeline 파일 → 글자. JSON이 아니면 엔진이 못 읽으니 미리 400
-    private String readTimeline(MultipartFile timeline) {
+    // 브라우저가 보낸 timeline 파일 → JSON 객체. 객체가 아니면 엔진이 못 읽으니 미리 400
+    private ObjectNode readTimeline(MultipartFile timeline) {
+        JsonNode root;
         try {
-            String json = new String(timeline.getBytes(), StandardCharsets.UTF_8);
-            jsonMapper.readTree(json); // 모양만 확인
-            return json;
+            root = jsonMapper.readTree(new String(timeline.getBytes(), StandardCharsets.UTF_8));
         } catch (IOException | JacksonException e) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
+        if (!(root instanceof ObjectNode object)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        return object;
     }
 
     private EngineReportHeader parseHeader(String reportJson) {

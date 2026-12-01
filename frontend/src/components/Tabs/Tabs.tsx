@@ -5,6 +5,7 @@ export interface TabItem {
   value: string;
   label: string;
   disabled?: boolean;
+  title?: string; // 마우스를 올리면 보이는 설명 (꺼진 탭의 이유 등)
 }
 
 interface TabsProps {
@@ -26,6 +27,7 @@ export function Tabs({ items, value, onChange }: TabsProps) {
             aria-selected={isSelected}
             className={`${styles.tab} ${isSelected ? styles.selected : ''}`}
             disabled={item.disabled}
+            title={item.title}
             onClick={() => onChange(item.value)}
           >
             {item.label}

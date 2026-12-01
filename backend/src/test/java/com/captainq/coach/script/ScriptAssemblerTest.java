@@ -1,0 +1,80 @@
+package com.captainq.coach.script;
+
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.KeyMessageSource;
+import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.script.dto.ScriptView;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.mock;
+
+// 스크립트 화면 값 계산
+class ScriptAssemblerTest {
+
+    private final ScriptAssembler assembler = new ScriptAssembler();
+    private final Proposal proposal = mock(Proposal.class);
+
+    @Test
+    void 예상_시간은_공백을_뺀_글자_수를_5로_나눠_올림() {
+        assertThat(assembler.estimateSec("")).isZero();
+        assertThat(assembler.estimateSec("가나다라마")).isEqualTo(1);       // 5자 → 1초
+        assertThat(assembler.estimateSec("가나다라마바")).isEqualTo(2);     // 6자 → 올림 2초
+        assertThat(assembler.estimateSec("가 나\n다 라 마")).isEqualTo(1);  // 공백·줄바꿈은 안 셈
+    }
+
+    @Test
+    void 권장_시간은_제한_시간을_장_수로_나눔_없으면_null() {
+        assertThat(assembler.recommendSec(900, 18)).isEqualTo(50);
+        assertThat(assembler.recommendSec(100, 3)).isEqualTo(33); // 내림
+        assertThat(assembler.recommendSec(null, 18)).isNull();    // 발표 시간을 안 정함
+        assertThat(assembler.recommendSec(900, 0)).isNull();      // 장이 없음 (0으로 나누지 않게)
+    }
+
+    @Test
+    void 키워드가_들어_있는_장_번호를_순서대로_찾음() {
+        List<ScriptSlide> slides = List.of(
+                slide(1, "저희는 TCO 30% 절감을 목표로 합니다."),
+                slide(2, "전담 PM이 책임집니다."),
+                slide(3, "5년 기준 TCO 30% 절감을 기대합니다."));
+
+        assertThat(assembler.findSlideNos(slides, "TCO 30% 절감")).containsExactly(1, 3);
+        assertThat(assembler.findSlideNos(slides, "보안 인증")).isEmpty();
+    }
+
+    @Test
+    void 한_장에_들어_있는_키워드_수를_셈() {
+        List<KeyMessage> keyMessages = List.of(message("3단계 구축"), message("무중단 전환"), message("보안 인증"));
+
+        assertThat(assembler.countKeywords(slide(7, "3단계 구축으로 진행하고 무중단 전환을 적용합니다."), keyMessages))
+                .isEqualTo(2);
+        assertThat(assembler.countKeywords(slide(8, ""), keyMessages)).isZero();
+    }
+
+    @Test
+    void 화면_전체를_조립함() {
+        List<ScriptSlide> slides = List.of(slide(1, "가나다라마바"), slide(2, "전담 PM이 책임집니다."));
+
+        ScriptView view = assembler.assemble(slides, List.of(message("전담 PM"), message("보안 인증")), 15);
+
+        assertThat(view.limitSec()).isEqualTo(900);
+        assertThat(view.estimatedTotalSec()).isEqualTo(2 + 3); // 6자 → 2초, 11자 → 3초
+        assertThat(view.slides())
+                .extracting("slideNo", "estimatedSec", "recommendedSec", "keywordCount")
+                .containsExactly(tuple(1, 2, 450, 0), tuple(2, 3, 450, 1));
+        assertThat(view.keywords())
+                .extracting("text", "slideNos")
+                .containsExactly(tuple("전담 PM", List.of(2)), tuple("보안 인증", List.of()));
+    }
+
+    private ScriptSlide slide(int slideNo, String text) {
+        return ScriptSlide.drafted(proposal, new SlideContent(slideNo, "제목", null, text));
+    }
+
+    private KeyMessage message(String text) {
+        return KeyMessage.added(proposal, 0, text, KeyMessageSource.USER, null, null);
+    }
+}

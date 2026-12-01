@@ -41,6 +41,7 @@ class ReportRow(Open):
     created: str = Field(description="접수 시각 (ISO, 한국 시간 +09:00. 예: 2026-11-09T14:07:12+09:00)")
     duration: Optional[float] = Field(None, description="영상 길이(초)")
     total: Optional[float] = Field(None, description="종합 점수 1~5")
+    total_100: Optional[int] = Field(None, description="종합 점수를 100점으로: (total − 1) ÷ 4 × 100, 정수. total이 null이면 null (형식 1.4)")
     project_id: Optional[str] = None
     messages: Optional[list[int]] = Field(None, description="[전달한 수, 전체 수]")
     goals: Optional[list[int]] = Field(None, description="지난 회차 목표 [달성 수, 전체 수]")
@@ -56,12 +57,12 @@ class Finding(BaseModel):
     type: Literal["improve", "good", "hold"] = Field(description="고칠 점 / 잘한 점 / 판단 보류")
     start: float = Field(description="영상 시작부터 초")
     end: float
-    text: str = Field(description="보여 줄 문장", examples=["말이 빨라요 (약 369음절/분, 평소 277)"])
+    text: str = Field(description="보여 줄 문장", examples=["이 구간 말 속도 약 369음절/분 · 이번 발표 평균 277"])
     code: str = Field(description="종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, "
-                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
+                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE, SLIDE_STARE(슬라이드 쪽을 오래 보며 말함), SLIDE_REF(슬라이드를 가리키고 청중으로 돌아옴, 잘한 점)", examples=["FAST_SPEECH"])
     value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
     baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
-    slide: Optional[int] = Field(None, description="구간이 시작한 슬라이드 번호 (대본이 없으면 null)")
+    slide: Optional[int] = Field(None, description="구간이 시작한 장 번호. 영상 OCR에서 자료의 장을 식별할 수 없으면 null")
     tip: str = Field(description="고치는 방법 한 줄")
     direction: Optional[Literal["down", "up", "side"]] = Field(None, description="GAZE_AWAY만: 벗어난 방향")
     events: list[dict[str, Any]] = Field(default_factory=list, description=(
@@ -84,12 +85,32 @@ class Report(Open):
     prev_id: Optional[str] = Field(None, description="같은 발표 건의 앞 회차 리포트 id")
     rubric_version: Optional[str] = None
     total: Optional[float] = None
-    items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, rule_score, llm_adjust, comment, tip, focus, parts[] …}")
+    total_100: Optional[int] = Field(None, description="종합 점수를 100점으로: (total − 1) ÷ 4 × 100, 정수 (형식 1.4)")
+    total_basis: Optional[dict[str, int]] = Field(None, description="총점을 낸 항목 수 {used, of}. 예: 감지 없이 올리면 {used: 2, of: 4} (형식 1.4)")
+    items: Optional[dict[str, Any]] = Field(None, description="항목별 {label, score, score_100, rule_score, llm_adjust, comment, tip, focus, parts[] …}. score_100 = (score − 1) ÷ 4 × 100 정수, 측정 불가면 null (형식 1.4)")
     findings: Optional[list[Finding]] = None
     messages: Optional[dict[str, Any]] = Field(None, description="{delivered, total, checks[]{id, text, pass, quote, t, overlap …}}")
-    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, title, start, end, dur, messages, improve, spoken, skipped}")
+    slides: Optional[list[dict[str, Any]]] = Field(None, description="슬라이드별 {n, visit(영상 구간 순번), slide_id(재방문을 묶은 화면 번호), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}")
+    slide_totals: Optional[list[dict[str, Any]]] = Field(None, description="영상의 고유 화면별 합계 {slide_id, page, visits, dur, word_count, syllable_count, speech_sec, spm}. spm은 총 발화 시간 기준.")
+    timing: Optional[dict[str, float]] = Field(None, description="엔진 analyze 단계별 소요 시간(초, 소수 한 자리): stt 받아 적기(소리 읽기 포함), audio 말 지표, motion 몸 지표, script 대본 판정, judge AI 판정(메시지·구성·용어, LLM을 쓸 때만), llm AI 코칭(LLM을 쓸 때만), slide_video 화면 전환 감지(OCR 시간 초과와 실패도 포함), habits 말버릇, total 엔진 analyze 전체(위 단계 + 점수·리포트 조립·청중 인상, 영상 받기·작업 대기·브라우저 감지는 빠짐)")
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
+    # 형식 1.8 (구현기록 140~147, 결정기록 35·36). 모두 점수(total·items)와 무관, LLM 없이 규칙 코드로 만든다
+    rule_checks: Optional[dict[str, Any]] = Field(None, description="규정 점검 {in_score: false, flagged, skipped, checks[]{id RC1~RC6, label, "
+                                                  "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
+                                                  "발표 건이 없으면 null (형식 1.8)")
+    questions: list[dict[str, Any]] = Field(default=[], description="리포트 예상 질문 {perspective, stance, q, direction, basis(LLM이 쓴 글)} + 형식 1.8: material_id(가장 가까운 질문 재료 id 또는 null), evidence_refs(그 재료의 원문 확인된 근거), basis_status 질문 재료 근거/근거 확인 안 됨")
+    prosody: Optional[dict[str, Any]] = Field(None, description="비교용 운율·유창성(점수 밖, v0.9 점수와 무관) {pitch_range_st(화자 맞춤 범위로 옥타브 오류를 거른 높낮이 10–90 백분위 폭, 반음), pitch_range_raw_st(거르기 전), pitch_octave_suspect_ratio, pauses{threshold_sec 0.25, count, within(절 안쪽), between(. ? ! , 뒤 경계), per_min, within_per_min, median_sec, long_count(2초 이상), count_100ms}, articulation{rate, unit 음절/초, syllables, span_sec, excluded_pause_sec, phonation_sec, pause_min_sec}, loudness_variation{sd_db, range_db, steps, step_sec 0.1}}. 말이 없으면 각 값 null")
+    qa_materials: list[dict[str, Any]] = Field(default=[], description="질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], "
+                                              "evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, "
+                                              "priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)")
+    qa_materials_info: Optional[dict[str, Any]] = Field(None, description="{count, by_type, dropped_no_evidence, weights, carried, resolved[], resolve_rate, top5_stability} (형식 1.8)")
+    qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건마다 30초 카드 {id, value, rfp_quote, proposal, margin, speech, answer_30s} (I7, 형식 1.8)")
+    evaluator_view: list[dict[str, Any]] = Field(default=[], description="평가항목 순서 두 줄 {requirement, memo{quote, t}, ask[], lines[]} — 등급·점수 없음 (QA1, 형식 1.8)")
+    backup_slides: list[dict[str, Any]] = Field(default=[], description="예비 장표 추천 {after_slide, title, count, materials[], evidence[]} (QA5, 형식 1.8)")
+    coverage: Optional[dict[str, Any]] = Field(None, description="배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[]}. 발표 건이 없으면 null (형식 1.8)")
+    registry: Optional[dict[str, Any]] = Field(None, description="4축 사실 레지스트리 {facts[](RFP·제안서·슬라이드·발화), messages[]{id, evidence_status confirmed/asserted/missing, numbers}}. 발표 건이 없으면 null (형식 1.8)")
+    message_quality: Optional[dict[str, Any]] = Field(None, description="메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)")
 
 
 class FailedReport(BaseModel):
@@ -110,6 +131,7 @@ class SlidesUploaded(BaseModel):
     notes_slides: int = Field(description="발표자 노트가 있는 슬라이드 수")
     script_from_notes: bool = Field(description="노트로 스크립트를 채웠나")
     script_kept: bool = Field(description="노트가 있지만 이미 적은 스크립트를 그대로 뒀나")
+    script_cleared: bool = Field(description="replace_script=true인데 새 파일에 노트가 없어 예전 스크립트를 비웠나")
 
 
 class Project(Open):
@@ -127,9 +149,19 @@ class Project(Open):
     proposal_text: Optional[str] = None
     bid_type: Optional[str] = None
     domain: Optional[str] = None
+    # 규정 점검 입력칸 (형식 1.7, 구현기록 140). 화면은 프론트 몫, 엔진은 저장하고 report.rule_checks에서 씀
+    presenter_name: Optional[str] = Field(None, description="발표자 이름 (RC1 PM 발표 대조)")
+    presenter_role: Optional[str] = Field(None, description="발표자 역할, 예: PM·사업책임자·기술 총괄 (RC1)")
+    pm_name: Optional[str] = Field(None, description="제안서에 적은 PM(사업책임자) 이름 (RC1)")
+    company_names: list[str] = Field(default=[], description="회사 식별 낱말: 회사명·약칭·제품명·대표자명. 쉼표 글로 보내도 목록으로 저장 (RC3)")
+    competitor_names: list[str] = Field(default=[], description="경쟁사 이름. 쉼표 글로 보내도 목록으로 저장 (RC4)")
+    qa_time_limit_min: Optional[float] = Field(None, description="질의응답 시간(분). 발표 제한 time_limit_min과 나눠 넣음 (RC2)")
+    score_items: Optional[str] = Field(None, description="사람이 넣는 배점표. 한 줄에 '평가 항목 | 서류 배점 | 발표 배점', 큰 항목은 '부모 > 항목', '계 | 80' 줄은 합계 검사용. RFP 표를 엔진이 확실히 못 읽을 때 이 배점으로 커버리지를 가중")
 
 
 PROJECT_BODY_EXAMPLE = {"title": "전남 AI 오픈 플랫폼 제안", "time_limit_min": 4.5, "terms": "AI 오픈 플랫폼, MLOps",
+                        "presenter_name": "김민준", "presenter_role": "PM", "pm_name": "김민준", "qa_time_limit_min": 5,
+                        "company_names": ["큐랩", "QLab"], "competitor_names": ["경쟁사 A"],
                         "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"}
 
 ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
@@ -143,6 +175,9 @@ ANALYZE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-da
         "timeline": {"type": "string", "description": "브라우저 감지 결과 JSON 글자(64MB까지): {fps, frames[], script, context, project_id, "
                                                        "exclude_restarts, consent, fast_file}. 엔진 화면이 만들어 보냄 (인계 문서 부록 B)"},
         "attempt_id": {"type": "string", "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"},
+        "idempotency_key": {"type": "string", "description": "멱등 키(선택, 200자까지). 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 "
+                            "돌려준다(처음 작업이 실패했어도). 엔진을 다시 켜도 기억함(세션 폴더). 없으면 매번 새 작업. "
+                            "엔진은 글자 그대로 비교만 한다. 백엔드는 attempt-{회차}-video-{영상}-{번호}(11/30 20:01 승민) — 영상 주소 만료로 새로 접수할 땐 다른 키"},
         "research": {"type": "string", "format": "binary", "description": "연구 모드 원자료 gzip JSON(몸 33점 3D·손 21점·얼굴 계수 52개, 0.1초마다). "
                      "엔진 촬영 시험 화면만 보냄(선택, 백엔드는 안 보내도 됨). 세션 폴더에만 두고 리포트에 안 나옴, 영상과 같이 지움 (구현기록 75)"},
     }}}}}}

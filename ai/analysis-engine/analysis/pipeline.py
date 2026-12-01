@@ -19,14 +19,19 @@ v0.5 이후 (11/6, 결정기록 13·구현기록 31~33)
 """
 import copy
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 from . import audio as A
 from . import clock
-from . import crosscheck, goals, habits, impressions, llm, motion, qa, restarts, scoring
+from . import crosscheck, goals, habits, impressions, llm, motion, pause_context, qa, restarts, rules, scoring
+from . import qa_materials as QM
+from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
 from . import script as S
+from . import messages as deck_messages
+from . import slide_video, stt_double_check
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -35,8 +40,21 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.3"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.8"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
+# 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
+
+# 1.5: slides[]에 영상 감지 출처와 장별 발화량·시간·속도 추가
+# 1.6: 영상 구간별 slide_id와 재방문을 묶은 slide_totals 추가
+# 1.7: 숫자·용어 판정 상태 추가(구현기록 130·131). crosscheck.mismatches[]에 status·base_kind·checks·prob,
+#      kind에 새 값 3개("확인해 보세요"·"고쳐 말함 — 확인해 보세요"·"판정 불가 — 사람 확인"), terms.terms[]·variants[]에 status(·prob).
+#      지운 칸·이름 바뀐 칸 없음. 백엔드는 kind를 글자 그대로 넘기고 schemaVersion은 "1."로 시작만 보며, 프론트 kind 타입은 string이라
+#      새 값도 그대로 보인다(빨강은 '틀림'만). 새 값에 맞춘 화면 문구·enum은 프론트 몫
+# 1.8: 칸만 추가, 지운·바꾼 칸 없음, 모두 점수 밖(total·items 그대로)
+#      coverage(배점표·요구사항 추적 표·배점 가중 커버리지·알림·요건 경계·산술, 구현기록 132~139) · registry(4축 사실·메시지 근거 상태) ·
+#      rule_checks(규정 점검 RC1~RC6, 140·141) · qa_materials[]·qa_materials_info·qa_cards·evaluator_view·backup_slides(질문 재료, 142~146) ·
+#      message_quality(메시지 품질 경고, 156) · messages.checks[].level·missing_numbers·partial(부분 전달, 157).
+#      발표 건(project)이 없으면 coverage·registry·rule_checks·message_quality는 null
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -118,18 +136,29 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
     if not marks:
         return None
     # ── 2) 첫 슬라이드는 0초부터 (인사말이 대본과 달라 첫 줄이 늦게 잡혀도)
-    titles = [t.strip() for t in ((project or {}).get("slide_titles") or "").splitlines() if t.strip()]
+    titles = [t.strip() for t in ((project or {}).get("slide_titles") or "").splitlines()]
     if marks[0]["t"] > 0.5:
         if marks[0].get("n", 1) == 1:
             marks = [{**marks[0], "t": 0.0}] + marks[1:]  # 1번 슬라이드는 처음부터 (인사말이 대본과 다를 수 있음)
         else:
             marks = [{"n": 1, "t": 0.0}] + marks
-    # ── 3) 슬라이드마다 [시작, 다음 슬라이드 시작) 구간에서 전달한 메시지와 고칠 점을 센다
+    # ── 3) 장별 발표 구간에서 메시지와 고칠 점을 센다. 빠르게 넘긴 구간은 제외한다.
     out = []
     for i, m in enumerate(marks):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else duration
-        n = m.get("n", i + 1)
-        out.append({"n": n, "title": titles[n - 1] if 0 < n <= len(titles) else "", "start": round(m["t"], 1),
+        if m.get("source") == "video" and "end" in m:
+            end = min(end, m["end"])
+        visit = m.get("n", i + 1)
+        n = m.get("page") or visit
+        title = titles[n - 1] if 0 < n <= len(titles) else ""
+        identity = {}
+        if m.get("source") == "video":
+            identity = {"source": "video", "visit": visit, "page": m.get("page")}
+            if "slide_id" in m:
+                identity["slide_id"] = m["slide_id"]
+            if identity["page"] is None:
+                title = ""
+        out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
                     "end": round(end, 1), "dur": round(end - m["t"], 1),
                     "messages": [c["id"] for c in (messages or {}).get("checks", [])
                                  if c["pass"] and c["t"] is not None and m["t"] <= c["t"] < end],
@@ -150,6 +179,25 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
                             "estimated": True, "skipped": True})
         out.sort(key=lambda o: o["n"])
     return out
+
+
+def slide_totals(slides):
+    groups = {}
+    for slide in slides or []:
+        if "slide_id" not in slide:
+            continue
+        group = groups.setdefault(slide["slide_id"], {
+            "slide_id": slide["slide_id"], "page": slide["page"], "visits": [],
+            "dur": 0.0, "word_count": 0, "syllable_count": 0, "speech_sec": 0.0,
+        })
+        group["visits"].append(slide["visit"])
+        for key in ("dur", "word_count", "syllable_count", "speech_sec"):
+            group[key] += slide[key]
+    for group in groups.values():
+        group["dur"] = round(group["dur"], 1)
+        group["speech_sec"] = round(group["speech_sec"], 2)
+        group["spm"] = round(60 * group["syllable_count"] / group["speech_sec"]) if group["speech_sec"] else None
+    return list(groups.values())
 
 
 def expert_notes(prev):
@@ -231,12 +279,23 @@ def coach_materials(strategy, messages, cross):
     """코칭 LLM과 예상 질문에 넘길 재료 문장을 모은다 (꼬리 질문 담당 팀원에게도 이 재료를 넘긴다).
 
     입력: strategy 발표 전략(risks), messages 메시지 판정, cross 숫자 대조
-    출력: 문장 목록 — 전략의 위험한 곳 최대 5개, 빠뜨린 메시지, RFP와 다르게 말한 숫자 최대 3개
+    출력: 문장 목록 — 전략의 위험한 곳 최대 5개, 빠뜨린 메시지, 제안서와 다르게 말한 숫자("틀림") 최대 3개,
+          RFP와 다르게 말한 숫자("질문 나올 수 있음") 최대 3개
+    제안서와 다른 숫자 (구현기록 131, QM1 ①): 예전엔 RFP와 다른 숫자만 넣어서 데모의 "하루 300통 ↔ 제안서 370통"이
+      재료로 가지 않았다 → "어느 숫자가 맞습니까?" 질문이 나온다는 보장이 없었음. 평가위원이 가장 먼저 짚을 곳이라
+      (말과 제안서가 어긋남) RFP 차이보다 앞에 둔다. 각 3개 상한은 RFP 쪽 예전 값과 맞춤(근거 기록 없음)
+    보류한 숫자는 넣지 않는다: kind가 "확인해 보세요"·"고쳐 말함 — 확인해 보세요"·"판정 불가 — 사람 확인"이면 받아 적기
+      오류이거나 발표자가 바로 고친 것일 수 있어, 그걸로 질문을 만들면 근거 없는 질문이 된다 (crosscheck.SURE_STATUSES만).
+      고쳐 말함은 철회한 앞 값에만 붙고, 고친 뒤 값은 문서와 대조해 "틀림"이면 재료에 들어간다 (구현기록 167)
     """
     m = [f"위험한 곳: {r['text']} ({r.get('why', '')})" for r in (strategy or {}).get("risks", [])][:5]
     m += [f"이번 발표에서 빠뜨린 메시지 {c['id']}: {c['text']}" for c in (messages or {}).get("checks", []) if not c["pass"]]
-    m += [f"발표에서 '{x['said']}'라고 말했지만 RFP에는 \"{x['doc']}\"" for x in (cross or {}).get("mismatches", [])
-          if x["source"] == "RFP"][:3]
+    sure = [x for x in (cross or {}).get("mismatches", []) if x.get("kind") in crosscheck.SURE_STATUSES]
+    # 제안서가 없으면 "우리 문서"는 발표 자료·스크립트(cross["ours"]) — 재료 문장에도 실제 문서 이름을 쓴다
+    ours = (cross or {}).get("ours") or "제안서"
+    m += [f"{ours} \"{x['doc'][:80]}\"에는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'"
+          f"({int(x['t'] // 60)}분 {int(x['t'] % 60)}초)" for x in sure if x["source"] == "제안서"][:3]
+    m += [f"발표에서 '{x['said']}'라고 말했지만 RFP에는 \"{x['doc']}\"" for x in sure if x["source"] == "RFP"][:3]
     return m
 
 
@@ -252,12 +311,42 @@ def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
     return dict(metrics_raw), list(findings_raw), {"fillers": 0, "hesitations": 0, "seconds": 0}
 
 
-# 화면용 단계 코드 (GET /api/jobs/{id}의 stage). 팀 프론트 요청(11/20): "분석 중" 모달의 3단계 표시용.
+# 화면용 단계 코드 (GET /api/jobs/{id}의 stage, 구현기록 87). 팀 프론트 요청(11/20): "분석 중" 모달의 3단계 표시용.
 # step(단계 문장)은 모델 이름·오류 메시지가 섞여 화면에 못 쓰므로 바뀌지 않는 코드를 따로 준다.
 #   QUEUED 앞 분석을 기다림(server._start) → TRANSCRIBING 영상 받기·소리 읽기·받아 적기
 #   → MEASURING 말·몸·대본 지표 → REPORTING AI 판정·점수·코칭·리포트 만들기
-# %는 주지 않는다: 시간 대부분이 REPORTING의 LLM이라 단계 수로 매기면 끝에서 오래 멈춘다
+# %는 주지 않는다: 시간 대부분이 REPORTING의 LLM이라 단계 수로 매기면 끝에서 오래 멈춘다(진행기록 372)
 STAGES = ("QUEUED", "TRANSCRIBING", "MEASURING", "REPORTING")
+
+
+# 단계별 시간을 재는 시계. 시험에서 가짜 시계로 바꿀 수 있게 모듈 이름으로 둔다(tools/test_stage_timing.py)
+_now = time.monotonic
+
+
+class StageTimer:
+    """리포트 timing(초)을 재는 도구 — #121 리뷰(지원) 반영.
+    규칙: ① 모든 단계를 한 시계(time.monotonic, 시스템 시각이 바뀌어도 거꾸로 안 감)로 직접 잰다
+          ② 반올림은 리포트에 넣을 때(result) 한 번만 — 앞 단계의 반올림 값을 빼서 다음 단계를 구하지 않는다
+             (예전 audio = 누적 - 반올림한 stt라 같은 시간이 걸려도 0.1초씩 달라질 수 있었다)
+          ③ total은 analyze 들어온 때부터 result를 부른 때(return 직전)까지 — 리포트를 묶은 뒤 도는 말버릇·인상까지 포함
+             (예전엔 리포트를 묶을 때 total을 확정해 habits가 빠졌다: 12.4 + 1.6 + 0.9 > total 14.0)
+    total은 엔진 analyze 안의 시간만이다(영상 받기·작업 줄 대기·브라우저 감지는 밖)"""
+
+    def __init__(self):
+        self.t0 = _now()
+        self.raw = {}
+        self._open = {}
+
+    def start(self, name):
+        self._open[name] = _now()
+
+    def stop(self, name):
+        self.raw[name] = self.raw.get(name, 0.0) + (_now() - self._open.pop(name))
+
+    def result(self):
+        out = {k: round(v, 1) for k, v in self.raw.items()}
+        out["total"] = round(_now() - self.t0, 1)
+        return out
 
 
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
@@ -272,19 +361,20 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
       title 발표 제목, live_alerts 실시간 알림, use_llm False면 AI 단계 전부 건너뜀(규칙 점수만),
       log 진행 상황 출력 함수, words 미리 있는 단어 목록, reuse_words True면 words를 "이전 분석의 전사"로 보고 SRT 경고를 안 붙임
       live 녹화 중 실시간 받아 적기 {"words", "covered"} (2단계 A, 결정기록 23): 그 단어를 쓰고 빠진 말소리 구간만 다시 받아 적음
-      stage 단계 코드(STAGES)를 받는 함수. server가 작업 상태의 stage 칸에 넣는다. None이면 안 부름
+      stage 단계 코드(STAGES)를 받는 함수. server가 작업 상태의 stage 칸에 넣는다. None이면 안 부름 (구현기록 87)
     출력: 리포트 딕셔너리 (total 종합, items 항목 점수, metrics 지표, findings 구간 지적, messages, slides, time,
-          crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간 …)
+          crosscheck 숫자, terms 용어, goals 다음 목표, goal_results 지난 목표 판정, warnings 주의할 점, timing 걸린 시간,
+          coverage 배점 커버리지(coverage.build), registry 4축 사실 레지스트리(registry.build) — 둘 다 발표 건이 없으면 null …)
     실패해도 리포트는 나온다: AI 단계가 실패하면 경고만 남기고 규칙 점수로 낸다
     """
+    timer = StageTimer()  # total은 여기부터(준비 단계 포함)
     # ── 준비: 이번 기준표(상황·메시지 반영), 대본이 없으면 발표 건 스크립트
     context = [c for c in scoring.CONTEXTS if c in (timeline.get("context") or [])]
     rubric = rubric_for(context, project)
     if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
         timeline = {**timeline, "script": project["script_text"]}  # 발표 건의 스크립트를 쓴다 (결정기록 13)
     # ── ③ 받아 적기 (Whisper). 단어마다 시작·끝 시각이 붙는다
-    timing = {}
-    t0 = time.time()
+    timer.start("stt")  # 받아 적기 = 소리 읽기 + 전사(SRT·이전 전사 재사용이면 소리 읽기만)
     stage = stage or (lambda _s: None)  # 도구(remotion·reanalyze 등)는 stage를 안 넘긴다
     stage("TRANSCRIBING")
     log("음성 읽는 중")
@@ -292,26 +382,42 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None
+    dropped_segments = A.DropLog()
     A.stt_used_reset()
     if words is None and live and live.get("covered"):
         log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
-        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
+        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log, dropped_segments=dropped_segments)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
-        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
-    timing["stt"] = round(time.time() - t0, 1)
+        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None,
+                             dropped_segments=dropped_segments)
+    timer.stop("stt")
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     stage("MEASURING")
     log("음성 특징 계산 중")
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"))
+    # 단계별 시간(초): 소리·몸·대본·AI 판정을 따로 남긴다 (피드백대응 C5 "지연의 당위성", 고도화 28번, 구현기록 111·123)
+    # 예전엔 stt·llm(코칭)만 있어서 리포트가 늦을 때 어느 단계 때문인지 몰랐다
+    timer.start("audio")
+    levels = A.voiced_mask(wav)
+    prosody = {"pitch_range_st": None}
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody)
+    timer.stop("audio")
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
-    mm, mser, mev, warnings = motion.analyze_motion(timeline.get("frames", []), rubric, dur)
-    frames = timeline.get("frames", [])
+    timer.start("motion")
+    raw_frames = timeline.get("frames") or []
+    frames = [f for f in raw_frames if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
+              and (f.get("people") is None or isinstance(f["people"], (int, float)))]
+    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur)
+    if len(raw_frames) != len(frames):
+        warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
+    timer.stop("motion")
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
+    timer.start("script")
     script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words, frames, dur)
+    timer.stop("script")
     metrics_raw = {**am, **mm, **sm}
     # 점수를 읽을 때 주의할 점 (리포트 맨 위 경고)
     if srt:
@@ -332,19 +438,27 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
              for s in A.sentences(words)]
     rs = restarts.detect(sents)
     exclude = timeline.get("exclude_restarts", True)
+    pause_context.annotate(aev, sents)  # 긴 쉼마다 끝난 뒤·처음부터 다시·전환·그냥 쉼 (구현기록 180)
+    # 슬라이드 쪽 보기마다 그동안 말한 비율(구현기록 181): "보며 말했어요"는 실제로 말했을 때만 (단어 시각으로)
+    for lk in ((mev.get("slide") or {}).get("looks") or []):
+        span = max(lk["end"] - lk["start"], 1e-6)
+        said = sum(max(0.0, min(w["end"], lk["end"]) - max(w["start"], lk["start"])) for w in words)
+        lk["speech_ratio"] = round(min(said / span, 1.0), 2)
+        lk["speech_sec"] = round(min(said, span), 1)  # 돌린 시간 중 실제로 말한 초 — 문구는 이것을 따로 쓴다(구현기록 183)
 
-    # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크
+    # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크, 용어 점검
     # 여기부터 끝(점수·코칭·리포트 조립)까지 REPORTING. LLM을 안 써도(use_llm False) 같은 단계로 본다
     stage("REPORTING")
+    # 세 단계는 서로의 결과를 쓰지 않는다 → LLM_PARALLEL=stages|all이면 동시에 (judge_all, 구현기록 82)
     msgs_in = project_messages(project)
-    messages = None
-    if use_llm and msgs_in:
-        log(f"꼭 전달할 메시지 확인 중 ({llm.LLM_MODEL}, {llm.VOTES}회 다수결)")
-        try:
-            messages = llm.judge_messages(sents, msgs_in, title, warn=warnings)
-        except Exception as e:
-            warnings.append(f"메시지 전달 확인 실패: {e}")
-    structure = judge_structure(sents, rubric, dur, title, warnings, log) if use_llm else None
+    term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
+                                   + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
+    if use_llm:  # judge 칸은 LLM을 쓸 때만 생긴다
+        timer.start("judge")  # 메시지·구성·용어 AI 판정(코칭은 llm)
+        messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log, words=words)
+        timer.stop("judge")
+    else:
+        messages, structure, terms = None, None, None
     if structure:
         metrics_raw["structure_rate"] = structure["rate"]
 
@@ -360,25 +474,17 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     ours = (project or {}).get("proposal_text") or "\n".join(
         x for x in ((project or {}).get("slides_text", ""), (project or {}).get("script_text", "")) if x)
     if project and (ours or project.get("rfp_text")):
-        cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""))
+        # words: 숫자 단어의 받아 적기 확신값으로 "판정 불가" 상태를 정할 때 (구현기록 131)
+        cross = crosscheck.check_numbers(sents, ours, project.get("rfp_text", ""), words=words)
         if cross is not None and not project.get("proposal_text"):
             cross["ours"] = "발표 자료·스크립트"
-    terms = None
-    term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
-                                   + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
-    if use_llm and term_list:
-        log("용어 점검 중")
-        try:
-            terms = crosscheck.check_terms(sents, term_list, warn=warnings)
-        except Exception as e:
-            warnings.append(f"용어 점검 실패: {e}")
 
     # ── ⑨ AI 코칭: 항목 설명·다음 리허설·종합 평가. 점수는 ±1까지만, 규칙 지표를 이유로 한 조정은 버림(구현기록 33)
     experts = expert_notes(prev)
     coach = {"summary": "", "questions": [], "number_check": [], "expert_followup": [], "model": None}
     if use_llm:
         log(f"LLM 코칭 작성 중 ({llm.LLM_MODEL})")
-        t1 = time.time()
+        timer.start("llm")
         # 전문가 의견은 코칭 문장의 참고로만 넘긴다. "나아졌나" 판정은 코드가 한다 (item_followup, note_followup)
         extra = {"materials": coach_materials((project or {}).get("strategy"), messages, cross),
                  "expert_items": [e["text"] for e in experts]}
@@ -388,7 +494,27 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
             coach = llm.coach(items, findings, sents, title, extra=extra, warn=warnings)
         except Exception as e:  # LLM이 꺼져 있어도 규칙 점수 리포트는 나온다
             warnings.append(f"LLM 단계 실패, 규칙 점수만 표시: {e}")
-        timing["llm"] = round(time.time() - t1, 1)
+        timer.stop("llm")
+
+    video_marks = []
+    if timeline.get("slide_video") and not timeline.get("slides"):
+        log("영상 슬라이드 전환 확인 중")
+        timer.start("slide_video")
+        try:
+            deck = deck_messages.parse_slides_text((project or {}).get("slides_text"))
+            video_marks = slide_video.detect(media, dur, deck)
+            for mark in video_marks:
+                mark["source"] = "video"
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
+        finally:
+            timer.stop("slide_video")  # OCR 시간 초과·실패도 포함
+    slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
+    slides = slide_info(slide_timeline, dur, messages, findings, project, words)
+    for slide in slides or []:
+        if slide["start"] is None:
+            continue
+        slide.update(A.slide_speech(words, slide["start"], slide["end"], levels[1]))
 
     # ── ⑩ 리포트로 묶기
     report = {
@@ -406,7 +532,11 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
                    "llm_provider": llm.PROVIDER, "llm_votes": llm.VOTES},
         "total": scoring.total(items, rubric),
         "total_items": scoring.total_items(items, rubric),  # 회차 비교에서 같은 항목으로 낸 총점끼리만 잇는 데 (형식 1.3)
-        "items": items, "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
+        # 100점 칸과 "몇 개 항목으로 낸 총점" (형식 1.4, 결정기록 29). 엔진 점수는 1~5 그대로, 화면에 무엇을 보일지는 프론트가 고름
+        "total_100": scoring.total_100(scoring.total(items, rubric)),
+        "total_basis": scoring.total_basis(items, rubric),
+        "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 코칭 ±1 뒤 최종 점수로 (구현기록 100)
+        "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
         "findings": findings, "findings_raw": findings_raw,
         "summary": coach["summary"], "questions": coach["questions"],
         "number_check": coach["number_check"],
@@ -415,27 +545,73 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "expert_notes": [e["text"] for e in experts], "warnings": warnings,
         "series": {**aser, **mser}, "events": {**aev, **mev, "gesture_types": gesture_events},
         "script": script, "face": face_summary(frames),
-        "transcript": sents, "words": words,
+        # 이번 분석에서 Whisper 필터가 실제로 보고한 제외 구간. SRT 입력에서는 새 기록이 없다.
+        "transcript": sents, "words": words, "dropped_segments": dropped_segments.result(),
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),
-        "slides": slide_info(timeline, dur, messages, findings, project, words),
+        "slides": slides, "slide_totals": slide_totals(slides),
         "live_alerts": live_alerts or timeline.get("alerts", []),
-        "timing": {**timing, "total": round(time.time() - t0, 1)},
+        "timing": None,  # 맨 끝(return 직전)에 채운다 — total에 뒤 단계(말버릇·인상)까지 넣으려고
     }
     # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
     scoring.attach_slides(report["findings"], report["slides"])
     scoring.attach_slides(report["findings_raw"], report["slides"])
+    # 배점 커버리지(report.coverage)·4축 레지스트리(report.registry) — 차별점 ③, 구현기록 139
+    # 슬라이드 시간표(report["slides"])로 평가 항목별 발표 시간을 재므로 리포트를 묶은 뒤에 한다. 발표 건이 없으면 두 칸 모두 null.
+    # 칸만 더한다(형식 1.8에 포함). 질문 재료(아래 QM.build)가 이 결과를 읽으므로 먼저 만든다. 실패해도 리포트는 나온다(경고만)
+    report["coverage"], report["registry"] = None, None
+    if project:
+        timer.start("coverage")
+        basis = None
+        try:
+            if (project.get("rfp_text") or "").strip() or (project.get("score_items") or "").strip():
+                basis = strategy.rfp_basis(project.get("rfp_text") or "", project.get("strategy"), project.get("score_items"))
+            report["coverage"] = coverage.build(project, sents, words, messages, report["slides"], dur, use_llm=use_llm,
+                                                warn=warnings, basis=basis)
+        except Exception as e:
+            warnings.append(f"배점 커버리지 계산 실패: {e}")
+        try:
+            report["registry"] = registry.build(project, sents, words, messages, cross, basis)
+        except Exception as e:
+            warnings.append(f"사실 레지스트리 만들기 실패: {e}")
+        timer.stop("coverage")
+    # 규정 점검 RC1~RC6 (형식 1.8, 구현기록 140·141, 결정기록 35): 규칙 코드만(LLM 없음), 점수에 안 넣음 — total·items와 무관.
+    # 발표 건이 없으면 None(숫자 대조와 같은 규칙). duration은 report.time과 같은 값이라 두 칸의 넘긴 초가 같다
+    report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms)
+    # 질문 재료 qa_materials[] + 30초 카드·평가위원 시선·예비 장표 (형식 1.8, 구현기록 142~146, 결정기록 36). LLM 없음.
+    # 숫자 대조·메시지·용어·규정 점검·슬라이드가 모두 정해진 뒤라 여기서 만든다. prev(앞 회차)가 있으면 이월(I6)
+    report.update(QM.build(project, report, prev_report=(prev or {}).get("report"), msgs_in=msgs_in))
     # 다음 리허설 목표 정하기, 지난 회차 목표 판정
     report["goals"] = goals.make(report)
     report["goal_results"] = goals.evaluate((prev or {}).get("report", {}).get("goals"), report) if prev else []
     report["prev_id"] = (prev or {}).get("report", {}).get("id")
+    # 메시지 품질 경고(규칙 코드, 점수 밖 "확인해 보세요", 핵심메시지 S9·구현기록 156). 발표 건이 없으면 None
+    from . import msgquality
+    report["message_quality"] = msgquality.for_messages(
+        msgs_in, (project or {}).get("slides_text", ""), (project or {}).get("script_text", "")) if project else None
     # 말버릇(점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
-    t_h = time.time()
+    timer.start("habits")
     report["habits"] = habits.find(words, timeline.get("script", ""), dur)
-    report["timing"]["habits"] = round(time.time() - t_h, 1)
+    timer.stop("habits")
     # 청중에게 어떻게 보일 수 있나(30초 구간, 점수에는 안 씀, 구현기록 78)
     report["impressions"] = impressions.make(report, rubric["motion_rules"]["smile_threshold"])
+    # 톤앤매너 고도화: 기본 채점이 끝난 뒤 비교 지표만 더한다.
+    from . import scenes
+    try:
+        report.update(scenes.build(report, rubric, frames, wav, levels, (prev or {}).get("report"), project, prosody))
+    except Exception as exc:
+        # 선택 지표의 실패는 격리하고 이미 완성된 기본 리포트를 보존한다.
+        report["warnings"].append(f"톤앤매너 비교 지표를 계산하지 못했습니다 ({type(exc).__name__}).")
+    if not (srt or reuse_words) and stt_double_check.enabled():
+        timer.start("stt_double_check")
+        try:
+            report["words"] = stt_double_check.annotate(wav, words, term_list, project, warnings)
+        except Exception as exc:
+            warnings.append(f"숫자·용어 재전사 확인을 완료하지 못했습니다 ({type(exc).__name__}).")
+        finally:
+            timer.stop("stt_double_check")
+    report["timing"] = timer.result()
     return report
 
 
@@ -443,6 +619,47 @@ def metric_view(metrics, rubric):
     """지표 값을 화면용으로 바꾼다: {지표: {"value", "label": 이름, "text": 단위 붙인 글(예: 336음절/분)}}."""
     return {k: {"value": v, "label": rubric["metrics"][k]["label"], "text": scoring.fmt(rubric, k, v)}
             for k, v in metrics.items()}
+
+
+def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print, words=None):
+    """코칭 전 LLM 판정 세 단계(메시지 전달·구성 체크·용어 점검)를 한다. 반환 (messages, structure, terms), 실패한 단계는 None.
+
+    왜 함수로 뺐나: 측정 도구(tools/measure_llm.py)가 분석과 똑같은 판정을 묶는 방식만 바꿔 재려고 (구현기록 82).
+    순서: LLM_PARALLEL이 off·votes면 예전처럼 메시지 → 구성 → 용어 차례로. stages·all이면 세 단계를 동시에
+          (단계끼리 서로의 결과를 쓰지 않음. 코칭은 셋의 결과와 점수를 쓰므로 이 함수가 끝난 뒤에 묻는다)
+    예전에는 용어 점검이 점수 계산 뒤에 있었으나 점수와 상관없어 여기로 옮겼다(결과 같음, 단계 표시 순서만 바뀜)
+    warnings는 여러 스레드가 함께 덧붙인다(list.append는 한 번에 하나씩 들어가 안전, 순서만 섞일 수 있음)
+    """
+    def _messages():
+        if not msgs_in:
+            return None
+        log(f"꼭 전달할 메시지 확인 중 ({llm.LLM_MODEL}, {llm.VOTES}회 다수결)")
+        try:
+            return llm.judge_messages(sents, msgs_in, title, warn=warnings)
+        except Exception as e:
+            warnings.append(f"메시지 전달 확인 실패: {e}")
+            return None
+
+    def _structure():
+        return judge_structure(sents, rubric, dur, title, warnings, log)
+
+    def _terms():
+        if not term_list:
+            return None
+        log("용어 점검 중")
+        try:
+            # words: 다른 이름 단어의 확신값으로 "판정 불가" 상태를 정할 때 (구현기록 131). 측정 도구는 안 넘겨도 됨(상태만 덜 채워짐)
+            return crosscheck.check_terms(sents, term_list, warn=warnings, words=words)
+        except Exception as e:
+            warnings.append(f"용어 점검 실패: {e}")
+            return None
+
+    if llm.PARALLEL in ("stages", "all"):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            fs = [ex.submit(f) for f in (_messages, _structure, _terms)]
+            return tuple(f.result() for f in fs)
+    return _messages(), _structure(), _terms()
 
 
 def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None):
@@ -534,8 +751,10 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
         if it["rule_score"] is not None:
             it["score"] = max(1.0, min(5.0, round(it["rule_score"] + it.get("llm_adjust", 0), 1)))
-    report.update(items=items, script=script, total=scoring.total(items, rubric),
+    total = scoring.total(items, rubric)
+    report.update(items=items, script=script, total=total,
                   total_items=scoring.total_items(items, rubric), context=context,
+                  total_100=scoring.total_100(total), total_basis=scoring.total_basis(items, rubric),  # 형식 1.4 (구현기록 100)
                   rubric_version=rubric["version"], warnings=warnings, metrics_raw=raw,
                   metrics=metric_view(metrics, rubric), findings=findings, findings_raw=findings_raw,
                   restarts={"list": rs, "excluded": bool(exclude), "removed": removed})
@@ -547,6 +766,13 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 형식 번호는 덮어쓴다: 다시 채점하면 아래에서 habits·impressions(형식 1.2 칸)가 붙는데, setdefault로 두면 옛 리포트가
     # "1.1"로 남아 칸과 번호가 어긋났다(1117 압축 때 9개 다시 채점에서 발견, 구현기록 80)
     report["schemaVersion"] = SCHEMA_VERSION
+    scoring.add_score_100(report["items"])  # 다시 채점해 바뀐 최종 점수로 항목 100점 칸 (형식 1.4, 구현기록 100)
+    # 형식 1.7 칸(규정 점검·질문 재료)은 대본·상황과 무관해 다시 계산하지 않는다. 다만 옛 리포트를 다시 채점하면 번호만 1.7이 되고
+    # 칸이 없게 되므로(구현기록 80과 같은 어긋남) 없을 때만 채운다 — 규칙 코드라 LLM 없이 몇 ms. 앞 회차는 몰라 이월은 없음
+    if "rule_checks" not in report:
+        report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"))
+    if "qa_materials" not in report:
+        report.update(QM.build(project, report))
     report["goals"] = goals.make(report)
     # 대본이 바뀌었을 수 있으니 말버릇도 다시(대본에 없는 말인지가 달라짐, 구현기록 74)
     report["habits"] = habits.find(report["words"], timeline.get("script", ""), report["duration"])

@@ -10,12 +10,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import lombok.AccessLevel;
+import org.hibernate.annotations.DynamicUpdate;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 
+// DynamicUpdate: 바뀐 칸만 UPDATE (touch()가 updatedAt만 쓰게). 엔진에 보낸 버전·발표 건 번호는 다른 요청이 쿼리로 바꾸는 칸이라
+// 엔티티 전체를 쓰면 그 사이 바뀐 값을 예전 값으로 덮을 수 있음 (#149 인서 님)
+@DynamicUpdate
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -46,6 +50,14 @@ public class Proposal extends BaseTimeEntity {
 
     @Column(unique = true)
     private String engineProjectId;
+
+    // 엔진 발표 건에 마지막으로 보낸 발표 자료(SLIDES) 버전. 안 보냈으면 null.
+    // 같은 버전이면 분석할 때마다 다시 보내지 않으려고 (EngineProjectLinker). 발표 건을 새로 만들면 null로 돌아감
+    private Integer engineSlidesVersion;
+
+    // 엔진 발표 건에 글로 보낸 RFP·제안서 버전 (발표 자료와 같은 규칙). 엔진은 이 글로 숫자 대조·발표 전략을 만듦
+    private Integer engineRfpVersion;
+    private Integer engineProposalDocVersion;
 
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,

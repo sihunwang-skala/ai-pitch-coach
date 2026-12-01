@@ -1,0 +1,115 @@
+// pages/Qa/qaSession.ts — 질의응답 연습의 상태와, 신호를 받을 때마다 상태를 바꾸는 규칙
+// 화면(QaPage)은 이 상태만 보고 그림. 서버 신호의 뜻은 types/qa.ts 참고
+import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
+
+// 지금 무엇을 하는 중인지
+export type QaPhase =
+  | 'idle' // 시작 전
+  | 'counting' // 연습 시작하기를 누른 뒤 3초를 세는 중
+  | 'thinking' // AI가 질문을 준비하는 중
+  | 'asking' // AI가 질문을 읽는 중 (마이크 꺼짐)
+  | 'answering' // 내가 답하는 중 (녹음 중) — 질문이 끝나면 버튼 없이 바로 시작됨
+  | 'ended'; // 연습을 끝냄
+
+// 질문 종류 — 음성 쪽과 같은 색을 씀: 일반(검정) · 꼬리질문(파랑) · 끼어들기(빨강)
+export type QuestionKind = 'normal' | 'followup' | 'interjection';
+
+export interface QaState {
+  phase: QaPhase;
+  questionNo: number; // 지금이 몇 번째 일반 질문인지 (꼬리질문·끼어들기·다시 듣기는 세지 않음)
+  kind: QuestionKind | null; // 지금 질문의 종류. 아직 질문이 없으면 null
+  followupDepth: number; // 꼬리질문이 몇 번째인지 (꼬리질문이 아니면 0)
+  followupMax: number; // 꼬리질문을 최대 몇 번 잇는지
+  evaluator: string | null; // 지금 묻는 평가위원의 key (qaConfig.ts). 서버가 안 알려 주면 null
+  answeredCount: number; // 끝낸 답변 수
+  interjectionCount: number; // AI가 끼어든 횟수
+  error: string | null;
+}
+
+export const INITIAL_QA_STATE: QaState = {
+  phase: 'idle',
+  questionNo: 0,
+  kind: null,
+  followupDepth: 0,
+  followupMax: 3,
+  evaluator: null,
+  answeredCount: 0,
+  interjectionCount: 0,
+  error: null,
+};
+
+// 화면에서 버튼을 눌러 생기는 일 (서버 신호와 구분하려고 LOCAL_을 붙임)
+export type QaLocalAction =
+  | { type: 'LOCAL_COUNTDOWN' } // 연습 시작하기를 누름 → 3초 세기
+  | { type: 'LOCAL_START' } // 다 세고 연습이 시작됨
+  | { type: 'LOCAL_FINISH_ANSWER' } // 답변 끝내기
+  | { type: 'LOCAL_END' }; // 연습 끝내기
+
+export type QaAction = QaServerEvent | QaLocalAction;
+
+// 질문 신호를 보고 종류를 정함
+export function getQuestionKind(event: QuestionStartedEvent): QuestionKind {
+  // 끼어들기를 먼저 확인함 — 끼어든 뒤의 질문은 꼬리질문 표시가 같이 와도 끼어들기로 보여 줌
+  if (event.interjection === true) return 'interjection';
+  if (event.followup === true) return 'followup';
+  return 'normal';
+}
+
+// 지금 상태(state)와 방금 일어난 일(action)을 받아 다음 상태를 돌려줌
+// 상태를 직접 고치지 않고 { ...state, 바뀐 칸 } 으로 새 상태를 만듦 (analysisWatch의 새 배열과 같은 이유)
+export function qaReducer(state: QaState, action: QaAction): QaState {
+  switch (action.type) {
+    // ── 화면에서 누른 것 ──
+    case 'LOCAL_COUNTDOWN':
+      return { ...INITIAL_QA_STATE, phase: 'counting' };
+    case 'LOCAL_START':
+      return { ...state, phase: 'thinking' };
+    case 'LOCAL_FINISH_ANSWER':
+      return { ...state, phase: 'thinking' }; // 다음 질문을 기다림
+    case 'LOCAL_END':
+      return { ...state, phase: 'ended' };
+
+    // ── 서버가 보낸 것 ──
+    case 'AGENT_THINKING':
+      return { ...state, phase: 'thinking' };
+
+    case 'QUESTION_STARTED': {
+      // 질문 번호는 일반 질문일 때만 늘림 (꼬리질문·끼어들기·다시 듣기는 같은 질문의 연장)
+      const kind = getQuestionKind(action);
+      return {
+        ...state,
+        phase: 'asking',
+        kind,
+        followupDepth: action.fu_depth,
+        followupMax: action.fu_max,
+        evaluator: action.evaluator ?? state.evaluator, // 안 알려 주면 직전 위원 그대로
+        questionNo: kind === 'normal' && !action.repeat ? state.questionNo + 1 : state.questionNo,
+      };
+    }
+
+    case 'AGENT_SPEAKING':
+      // 질문을 다 읽으면 버튼 없이 바로 답할 차례 (실제 질의응답처럼 곧바로 답해야 함)
+      if (action.state === 'done') return { ...state, phase: 'answering' };
+      return state;
+
+    case 'USER_SPEAKING':
+      return state; // 받아쓴 글은 연습 중에 보여 주지 않음 (피그마: 글자는 리포트에서)
+
+    case 'ANSWER_COMPLETED':
+      // 늦게 온 평가는 같은 답변이 한 번 더 온 것이라 세지 않음
+      if (action.late === true) return state;
+      return { ...state, answeredCount: state.answeredCount + 1 };
+
+    case 'AGENT_INTERJECTED':
+      // 녹음을 멈춘 것으로 봄. 바로 뒤에 끼어든 뒤의 질문이 QUESTION_STARTED로 옴
+      return { ...state, phase: 'thinking', interjectionCount: state.interjectionCount + 1 };
+
+    case 'ERROR':
+      return { ...state, phase: 'ended', error: action.message };
+  }
+}
+
+// 남은 연습 시간(초). totalSec = 정해 둔 연습 시간, elapsedSec = 연습을 시작한 뒤 지난 시간
+export function getRemainingSec(totalSec: number, elapsedSec: number): number {
+  return Math.max(0, totalSec - elapsedSec);
+}

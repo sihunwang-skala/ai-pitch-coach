@@ -1,0 +1,302 @@
+/* 발표 리포트 (피그마 v4 리포트 탭 1). 카드 모양은 발표 리허설 화면과 같음 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+/* 제목 줄: 왼쪽 제목·회차, 오른쪽 "PDF로 저장" */
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.printButton {
+  flex-shrink: 0;
+}
+
+/* 종이에만 나오는 글 (화면에서는 탭 줄의 회차 고르기가 같은 정보를 보여 줌) */
+.printOnly {
+  display: none;
+}
+
+.title {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
+}
+
+.sub {
+  margin-top: var(--space-0-5);
+  font-size: var(--font-label);
+  color: var(--color-text-sub);
+}
+
+.error {
+  padding: var(--space-7) var(--space-8);
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+/* v4 카드: 흰 배경 + 그림자 */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.cardTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.cardHint {
+  margin-left: auto;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 영상 다시 보기: 왼쪽 영상, 오른쪽 문제 구간 */
+.videoBody {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+  width: 100%;
+}
+
+.playerCol {
+  display: flex;
+  flex: 0 0 min(var(--size-report-player), 100%);
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.player,
+.noVideo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-xl);
+  background: var(--color-player-bg);
+}
+
+.noVideo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  font-size: var(--font-md);
+  color: var(--color-on-primary-sub);
+  text-align: center;
+}
+
+/* 영상을 끝내 못 불러왔을 때: 문구 아래 "다시 불러오기" 버튼 */
+.videoFailed {
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.track {
+  position: relative;
+  height: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-border);
+}
+
+.progress {
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+}
+
+.mark {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mark:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.markWarn {
+  background: var(--color-warning);
+}
+
+.markGood {
+  background: var(--color-success);
+}
+
+.markNeutral {
+  background: var(--color-neutral);
+}
+
+.timeLabels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+.problems {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.problemsHead {
+  padding-bottom: var(--space-2);
+  font-size: var(--font-md);
+}
+
+.problemList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: none;
+  border-radius: var(--radius-icon);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem:hover:not(:disabled),
+.problem[aria-current='true'] {
+  background: var(--color-primary-soft);
+}
+
+.problem:disabled {
+  cursor: default;
+}
+
+.problem:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.problemTime {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.problemBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.problemTitle {
+  font-size: var(--font-md);
+}
+
+.problemTip {
+  font-size: var(--font-base);
+  line-height: 19px;
+  color: var(--color-text-sub);
+}
+
+.empty {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+@media (max-width: 1100px) {
+  .videoBody {
+    flex-direction: column;
+  }
+
+  .playerCol {
+    flex-basis: auto;
+    width: 100%;
+  }
+}
+
+@media (max-width: 720px) {
+  .card {
+    padding: var(--space-4);
+  }
+
+  .cardHint {
+    display: none;
+  }
+}
+
+/* 인쇄할 때 (리포트 PDF로 저장) — 종이에서 못 쓰는 것(영상·재생 막대·버튼 안내)은 빼고, 카드는 그림자 대신 테두리
+   A4 너비(약 720px)라 위 max-width 규칙이 같이 걸려서 영상·문제 구간이 세로로 쌓임 */
+@media print {
+  .printButton,
+  .cardHint,
+  .playerCol {
+    display: none; /* 영상·재생 막대·"영상이 없어요" 안내 모두 이 칸 안 */
+  }
+
+  .printOnly {
+    display: inline;
+  }
+
+  .page {
+    gap: var(--space-5);
+  }
+
+  .card {
+    box-shadow: none;
+    border: var(--border-width) solid var(--color-border);
+  }
+
+  .cardHead {
+    break-after: avoid; /* 카드 제목만 앞 장 끝에 남지 않게 */
+  }
+
+  .problem {
+    break-inside: avoid; /* 구간 한 줄이 두 장에 걸쳐 잘리지 않게 */
+  }
+
+  /* 화면에서 지금 재생 중인 구간 강조는 종이에서 뜻이 없음 */
+  .problem[aria-current='true'] {
+    background: none;
+  }
+}

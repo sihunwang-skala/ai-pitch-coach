@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -44,12 +45,15 @@ public class AttemptImportService {
     // "엔진 결과 불러오기" 목록 — 분석이 끝났고 아직 어느 회차로도 가져오지 않은 리포트, 최근 것부터
     public List<ImportCandidateResponse> getImportCandidates(Long proposalId) {
         Proposal proposal = getProposalEntity(proposalId);
+        if (!StringUtils.hasText(proposal.getEngineProjectId())) {
+            return List.of();
+        }
         Set<String> importedIds = new HashSet<>(attemptRepository.findAllEngineReportIds());
 
         return engineClient.fetchReports().stream()
                 .filter(row -> "DONE".equals(row.status()))
                 .filter(row -> !importedIds.contains(row.engineReportId()))
-                .filter(row -> isSameProject(proposal, row.engineProjectId()))
+                .filter(row -> proposal.getEngineProjectId().equals(row.engineProjectId()))
                 .sorted(Comparator.comparing(EngineReportRow::createdAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(ImportCandidateResponse::from)
@@ -62,6 +66,9 @@ public class AttemptImportService {
 
         // 엔진을 부르기 전에 먼저 거르기: 제안이 있는지, 이미 가져온 리포트인지
         Proposal proposal = getProposalEntity(proposalId);
+        if (!StringUtils.hasText(proposal.getEngineProjectId())) {
+            throw new BusinessException(ErrorCode.ENGINE_PROJECT_NOT_LINKED);
+        }
         if (attemptRepository.existsByEngineReportId(engineReportId)) {
             throw new BusinessException(ErrorCode.ATTEMPT_ALREADY_IMPORTED);
         }
@@ -102,15 +109,9 @@ public class AttemptImportService {
         if (!header.isDone()) {
             throw new BusinessException(ErrorCode.REPORT_NOT_DONE);
         }
-        if (!isSameProject(proposal, header.engineProjectId())) {
+        if (!proposal.getEngineProjectId().equals(header.engineProjectId())) {
             throw new BusinessException(ErrorCode.REPORT_PROJECT_MISMATCH);
         }
-    }
-
-    // 제안에 엔진 발표 건이 연결돼 있으면 같은 발표 건의 리포트만 허용.
-    // 아직 연결 전(engineProjectId == null)이면 전부 허용 — 제안을 만들 때 엔진 발표 건을 같이 만드는 기능이 아직 없어서 (임시)
-    private boolean isSameProject(Proposal proposal, String engineProjectId) {
-        return proposal.getEngineProjectId() == null || proposal.getEngineProjectId().equals(engineProjectId);
     }
 
     private Proposal getProposalEntity(Long proposalId) {

@@ -6,6 +6,8 @@ import com.captainq.coach.attempt.dto.ReportView.Card;
 import com.captainq.coach.attempt.dto.ReportView.Focus;
 import com.captainq.coach.attempt.dto.ReportView.Header;
 import com.captainq.coach.attempt.dto.ReportView.Item;
+import com.captainq.coach.attempt.dto.ReportView.MetricRange;
+import com.captainq.coach.attempt.dto.ReportView.RangeMetric;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * 발표 리포트 계산 규칙 — 저장해 둔 엔진 report.json(Attempt.reportJson)에서 화면에 필요한 것만 골라 ReportView로 바꾼다.
@@ -34,11 +39,59 @@ public class ReportAssembler {
     private static final List<String> ITEM_ORDER =
             List.of("speech_rate", "delivery", "confidence", "tone_manner", "structure");
 
+    // 지표 점수가 이 값이면 기준 안 (엔진 scoring.part_score: 만점 기준을 채우면 5점). 미만이면 기준 밖
+    private static final double IN_RANGE_SCORE = 5.0;
+
     private final JsonMapper jsonMapper;
 
-    public ReportView assemble(Attempt attempt, String proposalTitle) {
+    // attemptsOfProposal: 같은 제안의 회차 전체 (회차별 종합 점수 꺾은선에 쓸 회차를 여기서 고름)
+    public ReportView assemble(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId,
+                               List<Attempt> attemptsOfProposal) {
         JsonNode report = parseReport(attempt);
-        return new ReportView(header(attempt, proposalTitle), cards(report), items(report), alerts(report));
+        return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
+                score(attempt, report, attemptsOfProposal),
+                cards(report), items(report), metricRange(report), alerts(report),
+                ReportEvidenceReader.read(report), SlideTimelineReader.read(report));
+    }
+
+    /**
+     * 5점 점수 → 100점: (점수 − 1) ÷ 4 × 100, 반올림. 없으면 null.
+     * 엔진 scoring.total_100(#96)과 같은 식 — 1점이 0점이라 "만점의 몇 %"로 읽힘 (×20이면 최저가 20점).
+     * 저장된 5점 점수로 계산해서, 100점 칸이 없는 옛 리포트(형식 1.4 이전)와 새 리포트가 같은 규칙이 됨.
+     * +1e-9: 4.1 − 1이 컴퓨터에선 3.0999…라 77.5가 77.4999…로 계산돼 77로 내려감 → 아주 작은 값을 더해 78로 (엔진과 같은 처리)
+     */
+    static Integer toHundred(Double score) {
+        return score == null ? null : (int) Math.round((score - 1) / 4 * 100 + 1e-9);
+    }
+
+    // 점수 영역: 이번 회차 100점, 몇 개 항목으로 낸 총점인지, 회차별 종합 점수
+    private ReportView.Score score(Attempt attempt, JsonNode report, List<Attempt> attemptsOfProposal) {
+        JsonNode basis = report.path("total_basis"); // 형식 1.4: {used, of}
+        Integer basisUsed = basis.path("used").isNumber() ? basis.path("used").asInt() : totalItems(attempt).size();
+        Integer basisOf = basis.path("of").isNumber() ? basis.path("of").asInt() : null; // 옛 리포트는 기준표 없이 알 수 없음
+        List<ReportView.ScorePoint> history = scoreHistory(attempt, attemptsOfProposal).stream()
+                .map(each -> new ReportView.ScorePoint(each.getId(), each.getAttemptNo(),
+                        toHundred(each.getTotalScore())))
+                .toList();
+        return new ReportView.Score(toHundred(attempt.getTotalScore()), basisUsed, basisOf, history);
+    }
+
+    /**
+     * 회차별 종합 점수 꺾은선에 넣을 회차들 — 지금 회차와 점수를 나란히 둘 수 있는 회차만, 회차 순 (지금 회차 포함).
+     * 남기는 회차: 분석이 끝났고(DONE), 지금 회차 이하이고(3회차 리포트에 4회차는 안 나옴),
+     * 기준표 버전이 같고(#95처럼 기준이 바뀌면 점수를 나란히 못 둠), 총점에 들어간 항목이 같음
+     * (영상만 올린 회차는 2개 항목 평균이라 4개 항목 평균인 회차와 잇지 않음, 회차 비교 화면과 같은 규칙)
+     */
+    public List<Attempt> scoreHistory(Attempt current, List<Attempt> attemptsOfProposal) {
+        List<String> currentItems = totalItems(current); // 회차마다 다시 꺼내지 않게 한 번만
+        return attemptsOfProposal.stream()
+                .filter(attempt -> attempt.getStatus() == AttemptStatus.DONE)
+                .filter(attempt -> attempt.getAttemptNo() <= current.getAttemptNo())
+                // 기준표 버전은 null일 수 있어서 Objects.equals
+                .filter(attempt -> Objects.equals(attempt.getRubricVersion(), current.getRubricVersion()))
+                .filter(attempt -> totalItems(attempt).equals(currentItems))
+                .sorted(Comparator.comparingInt(Attempt::getAttemptNo))
+                .toList();
     }
 
     /**
@@ -78,9 +131,10 @@ public class ReportAssembler {
     }
 
     // 헤더는 report.json을 다시 읽지 않고, 가져올 때 Attempt 칸으로 꺼내 둔 값을 씀
-    private Header header(Attempt attempt, String proposalTitle) {
+    private Header header(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId) {
         return new Header(attempt.getId(), attempt.getAttemptNo(), proposalTitle, attempt.getRehearsedAt(),
-                attempt.getDurationSec(), attempt.getTotalScore(), attempt.getRubricVersion());
+                attempt.getDurationSec(), attempt.getTotalScore(), attempt.getRubricVersion(),
+                presentationMinutes, videoId);
     }
 
     // 지표 카드 5개 (순서 고정)
@@ -126,21 +180,52 @@ public class ReportAssembler {
         return new Card("missing", "내용 누락", missingCount + "곳", (double) missingCount, null, null);
     }
 
-    // 항목 점수. report.json의 items = { "speech_rate": {label, score, in_total, evidence[], focus{…}}, … }
+    // 항목 점수. report.json의 items = { "speech_rate": {label, score, in_total, evidence[], focus{…}, parts[], comment, tip}, … }
     private List<Item> items(JsonNode report) {
         List<Item> items = new ArrayList<>();
         // in_total이 없으면 총점에 들어가는 항목으로 봄 (엔진은 총점에서 뺄 때만 false를 줌)
         for (var entry : report.path("items").properties()) {
             String key = entry.getKey(); // 예 "speech_rate"
             JsonNode item = entry.getValue(); // {label, score, in_total, evidence, focus …}
+            Double score = number(item.path("score"));
+            JsonNode score100 = item.path("score_100"); // 형식 1.4. 없으면 같은 식으로 계산
             items.add(new Item(key,
-                    text(item.path("label")), number(item.path("score")),
+                    text(item.path("label")), score,
                     !item.path("in_total").isBoolean() || item.path("in_total").asBoolean(),
-                    texts(item.path("evidence")), improveCount(report, key), focus(item.path("focus"))
+                    texts(item.path("evidence")), improveCount(report, key),
+                    score100.isNumber() ? Integer.valueOf(score100.asInt()) : toHundred(score),
+                    focus(item.path("focus")),
+                    measuredMetrics(key, item), unmeasuredLabels(item),
+                    text(item.path("comment")), text(item.path("tip"))
             ));
         }
         items.sort(Comparator.comparingInt(item -> orderOf(item.key()))); // 정렬이 안정적이라 새 항목끼리는 원래 순서 유지
         return items;
+    }
+
+    // 이 항목에서 잰 지표 전부, 엔진 parts 순서 (항목 카드의 "말 빠르기 328음절/분 · 기준 260~300" 줄)
+    // metricRange와 달리 총점 제외 항목(구성·메시지)도 넣음 — 시험 중이어도 카드에는 잰 값을 보여 줌
+    private List<RangeMetric> measuredMetrics(String itemKey, JsonNode item) {
+        List<RangeMetric> metrics = new ArrayList<>();
+        for (JsonNode part : item.path("parts")) {
+            if (part.path("score").isNumber()) { // 못 잰 지표(score가 null)는 뺌
+                metrics.add(rangeMetric(itemKey, part));
+            }
+        }
+        return metrics;
+    }
+
+    // 이 항목에서 못 잰 지표 이름 (parts 중 score가 null인 것). 엔진 items.{id}.missing과 같은 값인데,
+    // missing 칸이 없던 옛 리포트도 같게 보이도록 parts에서 직접 셈
+    // 엔진은 잰 지표 비중이 절반 이상이면 점수를 내서, 일부만 재도 점수가 있음 → 카드에 "일부만 측정"으로 알려 주려고 씀
+    private List<String> unmeasuredLabels(JsonNode item) {
+        List<String> labels = new ArrayList<>();
+        for (JsonNode part : item.path("parts")) {
+            if (!part.path("score").isNumber() && part.path("label").isString()) {
+                labels.add(part.path("label").asString());
+            }
+        }
+        return labels;
     }
 
     private int orderOf(String itemKey) {
@@ -168,17 +253,62 @@ public class ReportAssembler {
                 text(focus.path("target")), number(focus.path("score")));
     }
 
+    // 지표 기준 범위 (요약 카드 "범위 밖 지표"). report.json의 items.{항목}.parts[] = {metric, label, value_text, target, score}
+    // 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖. 엔진이 "가장 고칠 지표"(focus)를 고르는 규칙(scoring.pick_focus)과 같음
+    private MetricRange metricRange(JsonNode report) {
+        // 세는 항목: 총점에 들어가고(in_total이 false가 아님) 항목 점수가 있는 것 → "구성·메시지"(시험 중)와 측정 불가 항목은 뺌
+        // 잰 지표 = parts 중 score가 숫자인 것, 그중 IN_RANGE_SCORE 미만이 기준 밖. 기준 밖은 점수가 낮은 것(기준에서 먼 것)부터
+        int measuredCount = 0;
+        List<RangeMetric> outside = new ArrayList<>();
+        List<RangeMetric> metrics = new ArrayList<>();
+
+        for (Map.Entry<String, JsonNode> entry : report.path("items").properties()) {
+            String key = entry.getKey();
+            JsonNode item = entry.getValue();
+            // 총점 제외 항목: in_total 칸이 있고, 그 값이 false (칸이 없으면 총점에 들어가는 항목)
+            if (item.path("in_total").isBoolean() &&
+                    !item.path("in_total").asBoolean()) {
+                continue;
+            }
+            // 측정 불가 항목: 항목 점수가 없음
+            if (!item.path("score").isNumber()) continue;
+
+            for (JsonNode part : item.path("parts")) {
+                JsonNode score = part.path("score");
+                if (score.isNumber()) {
+                    measuredCount++;
+                    RangeMetric metric = rangeMetric(key, part);
+                    metrics.add(metric);
+                    if (!metric.inRange()) outside.add(metric);
+                }
+            }
+        }
+        metrics.sort(Comparator.comparingInt(metric -> orderOf(metric.item())));
+        outside.sort(Comparator.comparing(RangeMetric::score));
+        return new MetricRange(measuredCount, outside, metrics);
+    }
+
+    // parts[] 하나(잰 지표) → 지표 한 줄. 점수가 IN_RANGE_SCORE 이상이면 기준 안
+    private RangeMetric rangeMetric(String itemKey, JsonNode part) {
+        Double score = number(part.path("score"));
+        return new RangeMetric(text(part.path("metric")), itemKey, text(part.path("label")),
+                text(part.path("value_text")), text(part.path("target")), score,
+                score != null && score >= IN_RANGE_SCORE);
+    }
+
     // 구간별 피드백. report.json의 findings[] → 시작 시각 순
     private List<Alert> alerts(JsonNode report) {
         List<Alert> alerts = new ArrayList<>();
         for (JsonNode finding : report.path("findings")) {
             JsonNode slide = finding.path("slide");
+            Double start = number(finding.path("start"));
+            Integer engineSlide = slide.isNumber() ? slide.asInt() : null;
             alerts.add(new Alert(
                     text(finding.path("code")),
                     text(finding.path("type")),
                     text(finding.path("item")),
-                    slide.isNumber() ? slide.asInt() : null,
-                    number(finding.path("start")),
+                    SlideTimelineReader.pageAt(report.path("slides"), engineSlide, start), // 영상에서 찾은 장은 쪽 번호로
+                    start,
                     number(finding.path("end")),
                     text(finding.path("text")),
                     text(finding.path("tip"))));

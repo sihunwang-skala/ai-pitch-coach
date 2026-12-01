@@ -45,6 +45,24 @@ public class DocumentStorage {
         }
     }
 
+    /**
+     * 저장해 둔 파일을 통째로 읽는다 (문서는 50MB까지라 메모리에 올려도 됨).
+     * 없는 파일이거나 키가 저장 폴더 밖을 가리키면 DOCUMENT_NOT_FOUND, 읽다가 실패하면 DOCUMENT_READ_FAILED
+     */
+    public byte[] read(String storageKey) {
+        Path path = baseDir.resolve(storageKey).normalize();
+        // 키가 저장 폴더 밖이면 읽지 않음 ("../"로 서버의 다른 파일을 엔진으로 내보내지 않게), 파일이 아니면(없음·폴더) 404
+        if (!path.startsWith(baseDir) || !Files.isRegularFile(path)) {
+            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
+        }
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException e) {
+            log.error("문서 파일을 읽지 못함", e);
+            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
+        }
+    }
+
     // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
     public void delete(String storageKey) {
         Path target = baseDir.resolve(storageKey).normalize();

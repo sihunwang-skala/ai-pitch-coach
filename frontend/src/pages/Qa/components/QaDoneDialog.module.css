@@ -1,0 +1,78 @@
+/* 연습을 끝냈을 때 창 (피그마 'modal.qa-done') — 칩·버튼은 shared.module.css */
+.dialog {
+  width: min(var(--size-dialog-lg), calc(100% - var(--space-7))); /* 창보다 넓어지지 않게 */
+  max-height: calc(100% - var(--space-7));
+  overflow-y: auto;
+  padding: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.title {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.text {
+  font-size: var(--font-lead);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+/* 숫자 세 칸 — 같은 너비로 한 줄 */
+.stats {
+  display: flex;
+  align-self: stretch;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--tab-pad-x) var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.statLabel {
+  font-size: var(--font-base);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+.statValue {
+  font-size: var(--font-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: normal;
+  white-space: nowrap;
+}
+
+/* 아직 값을 모름 (분석 중) */
+.pending {
+  opacity: 0.45;
+}
+
+@media (max-width: 720px) {
+  .stats {
+    flex-direction: column;
+  }
+}

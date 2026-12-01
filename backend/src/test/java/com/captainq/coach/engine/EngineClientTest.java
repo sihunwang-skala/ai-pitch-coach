@@ -1,0 +1,275 @@
+package com.captainq.coach.engine;
+
+import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.KeyMessageSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+// 엔진 응답 → 우리 에러 코드로 바꾸는 규칙 (실제 엔진 대신 가짜 응답 서버 MockRestServiceServer)
+class EngineClientTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private final RestClient.Builder builder = RestClient.builder().baseUrl("http://engine");
+    private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    // 보통 호출과 오래 걸리는 호출 모두 같은 가짜 서버로 (제한 시간만 다른 두 빈을 시험에서는 하나로)
+    private final RestClient restClient = builder.build();
+    private final EngineClient engineClient = new EngineClient(restClient, restClient);
+
+    private final DocumentFile rfp = new DocumentFile("제안요청서.pdf", 1, new byte[]{1});
+
+    @Test
+    void 글_뽑기_성공하면_text를_돌려줌() {
+        server.expect(requestTo("http://engine/api/extract")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"text\": \"평가항목 | 배점\", \"pages\": 3, \"chars\": 9}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.extractText(rfp)).isEqualTo("평가항목 | 배점");
+    }
+
+    @Test
+    void 글_뽑기_엔진_400이면_사용자_파일_문제라_DOCUMENT_TEXT_UNREADABLE() { // 스캔 PDF·깨진 파일·hwp
+        server.expect(requestTo("http://engine/api/extract"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"PDF에서 글자를 찾지 못함\"}"));
+
+        assertThatThrownBy(() -> engineClient.extractText(rfp))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
+    }
+
+    @Test
+    void 글_뽑기_엔진_500이면_ENGINE_UNAVAILABLE() { // 다음 분석 때 다시 시도할 실패
+        server.expect(requestTo("http://engine/api/extract")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> engineClient.extractText(rfp))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    // ── 발표 자료 올리기 (#100: 망가진 파일·글꼴이 깨진 PDF는 엔진 400) ──
+
+    private final DocumentFile slides = new DocumentFile("발표자료.pdf", 2, new byte[]{1});
+
+    @Test
+    void 발표_자료_엔진_400이면_사용자_파일_문제라_DOCUMENT_TEXT_UNREADABLE() { // 망가진 파일·글꼴이 깨진 PDF
+        server.expect(requestTo("http://engine/api/projects/p1/slides?replace_script=true"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"PDF 글자가 엉뚱한 한글로 깨져서 나옴\"}"));
+
+        assertThatThrownBy(() -> engineClient.uploadSlides("p1", slides))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
+    }
+
+    @Test
+    void 발표_자료_엔진_500이면_ENGINE_UNAVAILABLE() { // 다음 분석 때 다시 시도할 실패
+        server.expect(requestTo("http://engine/api/projects/p1/slides?replace_script=true"))
+                .andRespond(withServerError());
+
+        assertThatThrownBy(() -> engineClient.uploadSlides("p1", slides))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    @Test
+    void 발표_자료_비우기는_슬라이드_글_제목_대본_세_칸을_빈_글로_보냄() {
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
+                .andExpect(request -> assertThat(bodyOf(request)) // 이 세 칸만, 모두 빈 글
+                        .isEqualTo(Map.of("slides_text", "", "slide_titles", "", "script_text", "")))
+                .andRespond(withSuccess());
+
+        engineClient.clearSlides("p1");
+        server.verify();
+    }
+
+    // 가짜 서버가 받은 요청 본문(JSON)을 Map으로. 키 순서와 상관없이 비교하려고
+    private static Map<?, ?> bodyOf(ClientHttpRequest request) throws IOException {
+        return JSON.readValue(((MockClientHttpRequest) request).getBodyAsString(), Map.class);
+    }
+
+    // ── 꼭 전달할 메시지 ──
+
+    @Test
+    void 메시지는_순서대로_글_출처_근거를_보내고_근거가_없으면_빈_글() {
+        KeyMessage typed = KeyMessage.added(null, 0, "보안 인증 확보", KeyMessageSource.USER, null, null);
+        KeyMessage auto = KeyMessage.added(null, 1, "6개월 안에 전환", KeyMessageSource.AUTO, "3장 일정표", 3);
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
+                .andExpect(request -> assertThat(bodyOf(request)).isEqualTo(Map.of("messages", List.of(
+                        Map.of("text", "보안 인증 확보", "source", "직접 입력", "why", ""),
+                        Map.of("text", "6개월 안에 전환", "source", "자동 추출", "why", "3장 일정표")))))
+                .andRespond(withSuccess());
+
+        engineClient.updateProjectMessages("p1", List.of(typed, auto));
+        server.verify();
+    }
+
+    @Test
+    void 메시지_자동_추출은_저장하지_말라고_보내고_후보를_돌려주며_빈_글은_뺌() { // save=false: 엔진 기본값과 상관없이
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("""
+                        {"messages": [
+                          {"text": " 6개월 안에 전환 ", "why": "일정 슬라이드의 핵심", "slide": 3, "quote": "…", "source": "자동 추출"},
+                          {"text": "  ", "why": "빈 글"}
+                        ], "dropped": [], "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.suggestMessages("p1"))
+                .extracting("text", "why", "slide")
+                .containsExactly(tuple("6개월 안에 전환", "일정 슬라이드의 핵심", 3));
+    }
+
+    @Test
+    void 메시지_자동_추출_엔진_400이면_발표_자료부터_올리라는_KEY_MESSAGE_NEEDS_SLIDES() { // 발표 자료·스크립트가 없음
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"발표 자료나 스크립트를 먼저 넣으세요\"}"));
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+    }
+
+    @Test
+    void 메시지_자동_추출_자료가_너무_길면_줄이라는_KEY_MESSAGE_SOURCE_TOO_LONG() { // 엔진 413 (#126) — 다시 보내도 같음
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.CONTENT_TOO_LARGE).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"모델 입력 한도\"}"));
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.KEY_MESSAGE_SOURCE_TOO_LONG);
+    }
+
+    @Test
+    void 메시지_자동_추출_시간_초과면_503과_나눠_ENGINE_TIMEOUT() { // 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 (#139)
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+    }
+
+    @Test
+    void 메시지_자동_추출_엔진이_분석_중이라_503이면_ENGINE_BUSY() { // 엔진 #129: 분석 중이면 기다리지 않고 바로 503
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "30")
+                        .contentType(MediaType.APPLICATION_JSON).body("{\"detail\": \"엔진이 리허설 분석 중\"}"));
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
+    }
+
+    @Test
+    void 메시지_자동_추출_연결_시간_초과면_바쁨이_아니라_ENGINE_UNAVAILABLE() { // 엔진에 아예 못 닿음 (HttpTimeoutException의 하위 타입)
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
+            throw new HttpConnectTimeoutException("connect timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    @Test
+    void 메시지_자동_추출_엔진_500이면_ENGINE_UNAVAILABLE() { // AI 오류
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    // ── AI 코치 (#125) ──
+
+    @Test
+    void AI_코치_답을_화면_이름으로_바꿔_돌려줌() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().string("{\"question\":\"어디부터 고칠까요?\"}"))
+                .andRespond(withSuccess("""
+                        {"answerable": true, "answer": "7장부터 천천히 말해 보세요.",
+                         "refs": [{"quote": "구축 기간은 6개월입니다", "t": 418.2, "slide": 7, "slide_in_answer": true}],
+                         "dropped_refs": 0, "unverified_numbers": ["30%"], "unverified_quotes": [], "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var answer = engineClient.askCoach("r1", "어디부터 고칠까요?");
+
+        assertThat(answer.answerable()).isTrue();
+        assertThat(answer.refs()).extracting("quote", "t", "slide", "slideInAnswer")
+                .containsExactly(tuple("구축 기간은 6개월입니다", 418.2, 7, true));
+        assertThat(answer.unverifiedNumbers()).containsExactly("30%");
+    }
+
+    @Test
+    void AI_코치_엔진_413이면_질문을_줄이라는_COACH_INPUT_TOO_LONG() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask"))
+                .andRespond(withStatus(HttpStatus.CONTENT_TOO_LARGE));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_INPUT_TOO_LONG);
+    }
+
+    @Test
+    void AI_코치_시간_초과면_ENGINE_TIMEOUT() { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 (#139)
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+    }
+
+    @Test
+    void AI_코치_엔진_토큰이_꺼져_403이거나_LLM_실패_503이면_COACH_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    @Test
+    void AI_코치_엔진에_리포트가_없으면_ENGINE_REPORT_NOT_FOUND() {
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+    }
+}

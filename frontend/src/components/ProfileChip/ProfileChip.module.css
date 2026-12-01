@@ -1,67 +1,85 @@
-.chip {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--color-on-primary-overlay);
-  font-size: var(--font-base);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-tight);
-  color: var(--color-on-primary);
-  white-space: nowrap;
-}
-
+/* 헤더 오른쪽 '나' 동그라미 — 알림 버튼과 같은 크기의 흰 동그라미 */
 .avatar {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: var(--size-avatar);
-  height: var(--size-avatar);
+  width: var(--size-icon-button);
+  height: var(--size-icon-button);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
+  font-size: var(--font-md);
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
 }
 
-.who {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.role {
-  font-size: var(--font-xs);
-  font-weight: var(--font-weight-regular);
-  color: var(--color-on-primary-sub);
+/* 계정 메뉴 — 둥근 흰 카드 */
+.panel {
+  gap: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 6px 20px var(--color-shadow);
 }
 
 .info {
-  padding: var(--space-2) var(--space-3);
-  line-height: var(--line-height-tight);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding: var(--space-2-5) var(--space-3) var(--space-3);
+  line-height: var(--line-height);
 }
 
-.infoName {
-  font-size: var(--font-base);
+.name {
+  font-size: var(--font-lead);
   font-weight: var(--font-weight-bold);
 }
 
-.infoSub {
-  font-size: var(--font-xs);
+.email {
+  font-size: var(--font-base);
   color: var(--color-text-sub);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 휴대폰 — 이름·역할은 숨기고 동그라미만 */
-@media (max-width: 720px) {
-  .chip {
-    padding: var(--space-1);
-  }
+.chipRow {
+  display: flex;
+  padding: 0 var(--space-3) var(--space-2-5);
+}
 
-  .who {
-    display: none;
-  }
+/* 역할 칩 — 앞에 같은 색 점 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--chip-pad-y) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.chip::before {
+  content: '';
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.line {
+  width: 100%;
+  height: var(--border-width);
+  margin: 0;
+  border: 0;
+  background: var(--color-border);
+}
+
+/* 메뉴 줄 — 이 메뉴에서만 조금 크게 (14px · 위아래 10px) */
+.panel [role='menuitem'] {
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
 }

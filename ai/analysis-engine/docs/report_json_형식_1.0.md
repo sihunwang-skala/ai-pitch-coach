@@ -1,6 +1,26 @@
-# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 (2026-11-08, 11/9·11/17·11/19 보완)
+# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5 → 1.6 (2026-11-08, 11/9·11/17·11/19·11/27·11/30 보완)
 
-> **1.3 (11/19, 팀 요청 임승민):** ① 맨 위에 `total_items`(총점에 실제로 들어간 항목 id 목록, 기준표 순서)를 **추가**했다. 감지 결과(frames) 없이 올린 회차는 시선·안정감·톤앤매너가 측정 불가라 `["speech_rate", "delivery"]`처럼 짧아진다 → 회차 비교에서 이 목록이 같은 회차끼리만 총점을 잇는다. ② `items.{id}.focus`는 **항목 점수가 null이거나 가장 낮은 지표도 5점이면 null**이다(예전에는 측정 불가 항목에도 남은 지표가 focus로 나옴). focus는 이제 LLM이 꺼져 있거나 다시 채점해도 늘 계산된다(`scoring.pick_focus`). 다른 칸은 그대로라 1.x를 읽던 코드는 그대로 동작한다.
+> **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.
+> - `slide_totals[]` = `{"slide_id", "page", "visits": [그 화면을 본 visit 목록], "dur": 초 합, "word_count", "syllable_count", "speech_sec": 말한 초 합, "spm": 음절/분}`. `spm`은 합친 음절 ÷ 합친 말한 시간(구간별 spm의 평균이 아님), 말한 시간이 0이면 `null`. 감지로 나누지 않은 리포트는 `[]`
+> - 장별 막대에서 "5장에 머문 시간"처럼 화면 하나로 보려면 `slide_totals`, 시간 순서(5 → 4 → 5)로 보려면 `slides`를 쓴다
+> - 예(1장 → 5장 → 장 모름 → 5장, `slide_info`·`slide_totals`에 감지 결과를 넣어 뽑은 값):
+>   `slides`: `{"n": 5, "source": "video", "visit": 2, "page": 5, "slide_id": 2, "title": "성과", "start": 10.0, "end": 20.0, "dur": 10.0, "word_count": 2, "syllable_count": 6, "speech_sec": 1.4, "spm": 257, …}`, 장을 모르는 구간은 `{"n": 3, "visit": 3, "page": null, "slide_id": 3, "title": "", …}`
+>   `slide_totals`: `{"slide_id": 2, "page": 5, "visits": [2, 4], "dur": 15.0, "word_count": 3, "syllable_count": 8, "speech_sec": 1.8, "spm": 267}` — 두 번 본 5장의 spm은 두 구간 spm(257·300)의 평균이 아니라 합친 값
+>
+> **1.5 (11/30, #104):** `slides[]`에 ① 장별 말한 양·속도 ② 화면 전환 감지로 나눈 구간이면 출처·구간 번호·자료 장 번호를 **추가**했다.
+> - 장별 말한 양·속도(시작 시각이 있는 모든 장): `word_count`(어절, 군말 포함), `syllable_count`(음절, 군말 제외), `speech_sec`(그 장에서 실제로 말한 초), `spm`(음절/분 = 60 × 음절 ÷ 말한 초, 말한 시간이 0이면 `null`). 장 경계에 걸친 어절은 시작한 장에 넣는다
+> - 감지로 나눈 구간에만: `source: "video"`, `visit`(영상 안 구간 순번 1, 2, 3 …, 같은 화면에 돌아와도 새 번호), `page`(발표 자료에서 알아낸 장 번호, 확실하지 않으면 `null` — 그때 `title`은 `""`)
+> - `n`: 감지 구간은 `page`가 있으면 `page`, 없으면 `visit`. 그 밖(넘긴 시각 기록·스크립트 추정)은 예전처럼 장 번호
+> - 넘긴 시각 기록·스크립트 추정으로 나눈 리포트는 `source`·`visit`·`page`·`slide_id` 칸이 없다. 장별 말한 양·속도 칸은 있다
+>
+> **11/30 칸 추가(형식 번호 그대로 1.6):**
+> - `timing`(#121): 엔진 analyze 단계별 소요 시간(초, 소수 한 자리) — `stt` 받아 적기(소리 읽기 포함), `audio` 말 지표, `motion` 몸 지표, `script` 대본 판정, `judge` AI 판정(메시지·구성·용어, LLM을 쓸 때만), `llm` AI 코칭(LLM을 쓸 때만), `slide_video` 화면 전환 감지(감지를 켰을 때만), `habits` 말버릇, `total` analyze 전체. 영상 받기·작업 대기·브라우저 감지는 `total`에 들어가지 않는다
+> - 실패 리포트 `error.code`(#118): `VideoTooLong`(영상이 `MAX_VIDEO_MIN`분, 기본 20분을 넘음), `VideoLengthUnknown`(상한이 켜져 있는데 영상 길이를 확인하지 못함). 둘 다 다시 요청해도 같은 결과
+
+
+> **1.4 (11/27):** 맨 위에 ① `total_100`(총점을 100점으로: `(total − 1) ÷ 4 × 100`, 정수. total이 null이면 null. 예: 4.1 → 78, 5.0 → 100) ② `total_basis`(`{"used": 총점에 들어간 항목 수, "of": 총점에 넣을 수 있는 항목 수}`, 예: 감지 없이 올리면 `{"used": 2, "of": 4}`) ③ `items.{id}.score_100`(항목 점수도 같은 공식, 측정 불가면 null — 팀 Figma 리포트 탭 1 항목 카드·탭 3 회차 비교가 100점)을 **추가**했다. 엔진 점수·기준표·회차 비교는 1~5 그대로이고, 화면에 1~5와 100 중 무엇을 크게 보일지는 프론트가 고른다. 다른 칸은 그대로라 1.x를 읽던 코드는 그대로 동작한다. 1.3 이전에 저장된 리포트는 `GET /api/reports/{id}`가 `total_100`·`items.{id}.score_100`을 그 자리에서 채운다(`total_basis`는 없음). 결정기록 29, 구현기록 100
+
+> **1.3 (11/19, 팀 요청 임승민):** ① 맨 위에 `total_items`(총점에 실제로 들어간 항목 id 목록, 기준표 순서)를 **추가**했다. 감지 결과(frames) 없이 올린 회차는 시선·안정감·톤앤매너가 측정 불가라 `["speech_rate", "delivery"]`처럼 짧아진다 → 회차 비교에서 이 목록이 같은 회차끼리만 총점을 잇는다. ② `items.{id}.focus`는 **항목 점수가 null이거나 가장 낮은 지표도 5점이면 null**이다(예전에는 측정 불가 항목에도 남은 지표가 focus로 나옴). focus는 이제 LLM이 꺼져 있거나 다시 채점해도 늘 계산된다(`scoring.pick_focus`). 다른 칸은 그대로라 1.x를 읽던 코드는 그대로 동작한다. 구현기록 86
 
 > **1.1 (11/8 오후):** `findings[]`에 `events`(정확한 시각) 칸을 **추가**했다. 다른 칸은 그대로라 1.0을 읽던 코드는 그대로 동작한다. 아래 2절 끝 참고. `schemaVersion`은 `"1.1"`.
 
@@ -8,14 +28,15 @@
 
 > **1.2 (11/17):** 맨 위에 `habits`(말버릇)·`impressions`(청중에게 어떻게 보일 수 있나) 칸을 **추가**했다. 다른 칸은 그대로라 1.x를 읽던 코드(백엔드 EngineReportHeader는 `"1."`이면 받음)는 그대로 동작한다. 리포트의 다른 칸과 같이 다루고(보는 사람 규칙도 같음), 점수에는 안 쓴다. 아래 1절 표 끝
 >
-> **11/16~17:** 칸은 그대로(형식 1.1).
+> **11/16~17 오전(1.2 전):** 칸은 그대로(형식 1.1).
 > - **시각 칸은 한국 시간 ISO 8601 + `"+09:00"`**(예 `"2026-11-16T14:07:12+09:00"`, PR #30): 리포트·목록·실패 리포트의 `created`, `media_deleted.at`. 예전에 시간대 없이 저장된 값도 돌려줄 때 바꾼다. Java는 `OffsetDateTime.parse`로 읽는다(`LocalDateTime.parse`는 오류). 구현기록 58
-> - **`rubric_version` `"0.6"` → `"0.7"`**(11/17): 고개 숙임을 상반신 점으로 판정, 손이 손짓 높이에 있을 때만 손짓으로 셈 → 시선·톤앤매너 점수·지적이 바뀜(결정기록 26, 구현기록 63·64). 06 엔진에 반영, develop 반영 전. 0.6 리포트와 바로 비교하지 않는다
+> - **`rubric_version` `"0.6"` → `"0.7"`**(11/17): 고개 숙임을 상반신 점으로 판정, 손이 손짓 높이에 있을 때만 손짓으로 셈 → 시선·톤앤매너 점수·지적이 바뀜(결정기록 26, 구현기록 63·64). 0.6 리포트와 바로 비교하지 않는다
+> - **`rubric_version` `"0.7"` → `"0.8"`**(11/17): 얼굴 만지기 거리 0.8, 손짓 손목 0.7초 평활, BODY_SWAY·LONG_SILENCE 구간 지적 → 시선·안정감·톤앤매너 점수·지적이 바뀜(구현기록 65·66·69·76). 0.7은 develop #39, 0.8은 #40으로 머지(11/17). 0.6·0.7 리포트와 바로 비교하지 않는다
 > - `models.stt_device`는 실제로 받아 적은 곳: `"cuda/float16 (GPU 서버)"`, `"cpu/int8"`, 섞이면 `" + "`로 이음, 다시 받아 적지 않았으면 `null`(PR #34, 구현기록 59)
 > - `video_url`(S3 presigned GET)로 받은 회차는 분석 뒤 영상을 지우고 `media_deleted` = `{"at", "why"}`를 채운다. 주소가 만료되면 실패 리포트 `error.code`가 `"MediaUrlExpired"` → 새 주소로 다시 요청(PR #35, 구현기록 60)
 
 팀 요청 「report_json_요청사항_1107」(임승민) 1~3절과 4절 3~9번을 반영한 형식이다. 기존 칸은 이름을 바꾸지 않고 **추가만** 했다.
-필드 전체 설명은 「AI데이터_인계문서.pdf」 부록 C, 바뀐 코드는 `docs/구현기록.md` 35·46·48·49.
+필드 전체 설명은 「AI데이터_인계문서.pdf」 부록 C, 바뀐 코드는 `docs/구현기록.md` 35·46·48·49·58~60·66·69·74·77·78.
 
 ## 1. 맨 위에 추가한 칸
 
@@ -26,7 +47,7 @@
 | `error` | 성공 `null`, 실패 `{"code": "예외 이름", "message": "이유(500자까지)"}` | |
 | `attemptId` | 백엔드 연습 ID 또는 `null` | `POST /api/analyze`에 form 칸 `attempt_id`로 넘기면 그대로 돌려준다 |
 | `habits` (1.2) | `{openers, endings, phrases, repeats, script_used, method, rules}` | 말버릇(대본에 없는데 반복된 말). **점수에 안 씀.** `openers[]` 문장 시작 말(`word, count, script_count, share, times`), `endings` 말끝 `{yo, nida, other, hedge: {count, script_count, flag, times}}`("~것 같습니다"), `phrases[]` 자주 쓴 말(`text`는 형태소를 띄어 쓴 것 — 화면엔 띄어쓰기를 빼고, `count, script_count, per_min, times`), `repeats[]` 같은 말 두 번(`word, t`). `times`는 초(최대 5개). `method` `"morph"`(형태소) / `"words"`(형태소 분석 실패 때 낱말). 구현기록 74 |
-| `impressions` (1.2) | `{windows, summary, rules, win}` | 30초 구간마다 행동으로 본 인상. **속마음 추정 아님, 점수에 안 씀.** `windows[]` = `{start, end, impressions: [{key, label, kind(caution/good), weak(근거 약함), cues: [{name, value, text}], basis(근거 연구)}]}`, `summary[]` = `{key, label, kind, count, share}`. key: unsure(자신 없어 보일 수 있어요)·flat(단조로워 보일 수 있어요)·tense(긴장해 보일 수 있어요, weak)·trust(믿음직해 보여요)·warm(따뜻해 보여요). 구현기록 78 |
+| `impressions` (1.2) | `{windows, summary, rules, win}` | 30초 구간마다 행동으로 본 인상. **속마음 추정 아님, 점수에 안 씀.** `windows[]` = `{start, end, impressions: [{key, label, kind(caution/good), weak(근거 약함), cues: [{name, value, text}], basis(근거 연구)}]}`, `summary[]` = `{key, label, kind, count, share}`. key: unsure(자신 없어 보일 수 있어요)·flat(단조로워 보일 수 있어요)·tense(긴장해 보일 수 있어요, weak)·trust(믿음직해 보여요)·warm(따뜻해 보여요). flat은 상반신이 보인 구간만(동작 감지가 없으면 안 나옴, 구현기록 93). 구현기록 78 |
 
 **실패한 분석** — 실패 리포트는 `report.json`이 아니라 `error.json`에 저장한다(목록·비교·도구가 report.json을 읽다 깨지지 않게).
 API에서는 똑같이 받는다.
@@ -71,11 +92,18 @@ API에서는 똑같이 받는다.
 | `QUIET_VOICE` | `{start, end, value}` 작게 말한 문장, 평소보다 작은 dB |
 | `TRAILING_DROP` | `{t, value}` 말끝 시각, 감소 dB |
 | `FACE_TOUCH` | `{start, end}` |
-| `events.others_visible` | `[{start, end}]` 다른 사람이 화면에 보인 구간(1초 이상, 새 녹화만 — 브라우저가 people를 보낼 때). 지표는 발표자 것만, warnings에도 한 줄 (1.2, 구현기록 77) |
 | `LONG_SILENCE` | `{start, end}` (문장 사이 침묵, events.long_silences에도 `after` 앞 단어와 함께) |
 | `BODY_SWAY` | `{start, end, value}` (value = 5초 창 흔들림 최댓값, 어깨너비 배수) |
 | `GOOD_GESTURE` | `{t}` 손짓 시각 |
 | `FAST_SPEECH`·`SLOW_SPEECH` | `[]` — 10초 평균이라 순간 시각이 없음 |
+
+기준표 0.8·형식 1.2 때 맨 위 `events`에 더한 칸(findings의 events와 따로):
+
+| 칸 | 한 개 | 뜻 |
+|---|---|---|
+| `events.sways` | `{start, end, value}` | 몸이 흔들린 구간: 5초 창 어깨 중심 좌우 흔들림 ÷ 어깨너비가 0.08을 넘는 초가 6초 이상 이어진 곳. value = 그 구간 최댓값. 기준표에 `sway_segment_std`가 없으면(0.7 이전) 칸이 없음. BODY_SWAY의 재료 (구현기록 66) |
+| `events.long_silences` | `{start, end, after}` | 문장 사이 3.5초 이상 침묵, after = 침묵 앞 단어. LONG_SILENCE의 재료 (구현기록 69) |
+| `events.others_visible` | `{start, end}` | 다른 사람이 화면에 보인 구간(1초 이상). 브라우저가 people를 보낸 새 녹화만 칸이 생김. 지표는 발표자 것만, warnings에도 한 줄 (구현기록 77) |
 
 - 시각은 영상 시작부터 초(소수 둘째 자리). 이웃한 창을 합치면 events도 이어 붙이고, 두 창에 걸친 같은 구간은 한 번만 넣는다.
 - 같은 1.1에서 `metrics.filler_count`(·`metrics_raw.filler_count`)도 추가: **점수에 쓴 군말 총횟수**("잠깐, 다시" 구간을 빼면 `metrics`는 뺀 값, `metrics_raw`는 뺀 전). 점수는 분당 값 `filler_per_min`으로 내고 이 칸은 회차 비교용(팀 요청)
@@ -109,7 +137,18 @@ API에서는 똑같이 받는다.
 
 ## 3-1. 군말 사건 (11/8 추가, 형식 버전은 그대로 1.0)
 
-`events.fillers[]` = `{t, end, word, source}`. `source`가 `"words"`면 받아 적은 낱말("음", "어", 대본에 없는 "그러니까"·"자" 등), `"sound"`면 받아 적기가 지운 "음·어"를 소리로 찾은 것(`word`는 `"(음·어 소리)"`). 소리로 찾는 것은 받아 적은 군말이 있는 10초 구간에서만 한다. `metrics.filler_per_min`은 둘을 합친 값 (구현기록 41).
+`events.fillers[]` = `{t, end, word, source}`. `source`가 `"words"`면 받아 적은 낱말("음", "어", 대본에 없는 "그러니까"·"자" 등), `"sound"`면 받아 적기가 지운 "음·어"를 소리로 찾은 것(`word`는 `"(음·어 소리)"`). 소리로 찾는 것은 받아 적은 군말이 있는 10초 구간에서만 한다. `metrics.filler_per_min`은 둘을 합친 값 (구현기록 41). 받아 적은 낱말은 띄어쓰기·문장부호만 떼고 군말 목록과 비교한다. 숫자·%가 붙은 낱말(예: "90 %에"의 '%에')은 군말이 아니다 (구현기록 92).
+
+## 3-2. 메시지 전달 판정의 이유 칸 (PR #111)
+
+`messages.checks[]`의 `reason`은 AI가 쓴 설명이고, `rejected`는 **코드가 판정을 뒤집거나 막은 이유**다. `pass`가 `false`인데 `reason`에는 AI의 "전달했다" 설명이 남는 경우가 있다(인용이 전사문에 없음, 메시지의 숫자를 말하지 않음, 다수결에서 짐). 그래서 **빠뜨린 메시지의 이유를 보여 줄 때는 `rejected`가 비어 있지 않으면 `rejected`를 먼저 쓴다.**
+
+| `rejected` 값 | 뜻 |
+|---|---|
+| `"인용이 전사문에 없음"` | AI가 지어낸 인용 → 불통과 |
+| `"메시지의 숫자(90%)를 말하지 않음 — 일부만 전달"` | 메시지 속 숫자가 인용과 앞뒤 3문장에 없음 |
+| `"다수결 n/m"` | 세 번 물어 통과가 과반이 아님. 화면에는 사용자 문구로 바꿔 보여 준다 |
+| `""` | 코드가 뒤집지 않음 → `reason` 사용 |
 
 ## 4. 문구 바꾼 것 (4절 3~9번)
 
@@ -130,4 +169,4 @@ API에서는 똑같이 받는다.
 ## 5. 아직 안 한 것
 
 - ~~4절 1번 군말, 2번 용어~~ → 11/8 완료. 군말은 받아 적은 것 + 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어"(구현기록 41, `events.fillers[].source`가 `words`/`sound`), 용어는 전사문을 고치지 않고 판정할 때 영어를 한글 소리로 비교(구현기록 40)
-- 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해 둔 코드는 `MediaUrlExpired`(영상 주소 만료) 하나. 정해진 목록이 필요하면 말해 달라.
+- 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해 둔 코드는 `MediaUrlExpired`(영상 주소 만료, 새 주소로 다시 요청), `VideoTooLong`·`VideoLengthUnknown`(영상 길이, 다시 요청해도 같음) 세 개. 정해진 목록이 필요하면 말해 달라.

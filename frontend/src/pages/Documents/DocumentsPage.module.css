@@ -1,0 +1,33 @@
+/* 자료 올리기 (피그마 v3-B) — 왼쪽: 자료 올리기 · 핵심 키워드 / 오른쪽: 발표 조건 · 다음 단계 */
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-6);
+  width: var(--size-documents-side);
+}
+
+@media (max-width: 1100px) {
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .side {
+    width: auto;
+  }
+}
