@@ -97,6 +97,52 @@ class DocumentServiceTest {
         }
     }
 
+    // ── 지우기 (자료 올리기 ✕) ──
+
+    @Test
+    void 지우면_줄을_지우고_엔진에_보낸_표시를_하고_파일은_커밋_뒤에_지움() {
+        when(proposal.getId()).thenReturn(7L);
+        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v2.pptx");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(slides));
+
+        TransactionSynchronizationManager.initSynchronization(); // 트랜잭션 안에서 불린 상황을 흉내 냄
+        try {
+            service.deleteDocument(7L, 5L);
+
+            verify(documentRepository).delete(slides);
+            verify(proposalRepository).markEngineSlidesRemoved(7L); // 다음 분석·AI 추천 때 엔진에서도 비우게 (그 칸만 바꾸는 쿼리)
+            verify(proposal).touch();
+            verify(documentStorage, never()).delete(any()); // 커밋 전 (롤백되면 파일은 그대로)
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(documentStorage).delete("proposals/7/SLIDES/v2.pptx");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void 다른_제안의_문서를_지우려면_404() { // 주소의 제안과 문서가 안 맞음
+        Proposal other = mock(Proposal.class);
+        when(other.getId()).thenReturn(8L);
+        Document otherRfp = Document.uploaded(other, DocumentType.RFP, "남의것.pdf", "proposals/8/RFP/v1.pdf");
+        when(documentRepository.findById(5L)).thenReturn(Optional.of(otherRfp));
+
+        assertThatThrownBy(() -> service.deleteDocument(7L, 5L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
+        verify(documentRepository, never()).delete(any(Document.class));
+    }
+
+    @Test
+    void 없는_문서를_지우려면_404() {
+        when(documentRepository.findById(5L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.deleteDocument(7L, 5L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
+    }
+
     @Test
     void 없는_제안이면_404() {
         when(proposalRepository.findById(99L)).thenReturn(Optional.empty());

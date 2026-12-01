@@ -115,18 +115,20 @@ public class AttemptService {
         return currentEngineProjectId(proposalId);
     }
 
-    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고)
+    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고). null = 지운 자료를 엔진에서 비웠음
     @Transactional
-    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, int version) {
-        proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, version);
+    // expected = 보내기 전에 읽은 기록. 그 사이 바뀌었으면(문서를 지움 등) 남기지 않음 (ProposalRepository.markEngineSlidesSent)
+    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, Integer expected, Integer version) {
+        proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, expected, version);
     }
 
     // 엔진 발표 건에 RFP·제안서를 글로 보냈음: 종류별로 보낸 버전을 남김
     @Transactional
-    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type, int version) {
+    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type,
+                                      Integer expected, Integer version) {
         switch (type) {
-            case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, version);
-            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, version);
+            case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, expected, version);
+            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, expected, version);
             default -> throw new IllegalArgumentException("글로 보내는 문서가 아님: " + type); // 발표 자료는 saveEngineSlidesVersion
         }
     }

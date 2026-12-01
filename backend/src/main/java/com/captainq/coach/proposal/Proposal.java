@@ -10,12 +10,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import lombok.AccessLevel;
+import org.hibernate.annotations.DynamicUpdate;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 
+// DynamicUpdate: 바뀐 칸만 UPDATE (touch()가 updatedAt만 쓰게). 엔진에 보낸 버전·발표 건 번호는 다른 요청이 쿼리로 바꾸는 칸이라
+// 엔티티 전체를 쓰면 그 사이 바뀐 값을 예전 값으로 덮을 수 있음 (#149 인서 님)
+@DynamicUpdate
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
