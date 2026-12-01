@@ -12,6 +12,8 @@ scipy==1.18.1
 librosa==1.0.0
 soundfile==0.14.0
 pypdf==6.21.4
+# 한글(hwp 5.0) 파일을 여는 OLE 복합 파일 읽기(analysis/hwp.py, 구현기록 189). 순수 파이썬 파일 하나, BSD-2-Clause
+olefile==0.47
 # 한국어 형태소 분석(말버릇 찾기, analysis/morph.py). 모델(kiwipiepy_model 약 104MB)이 따라 설치됨. Apache-2.0.
 # 메모리를 약 0.5GB 써서 서버에 늘 올려 두지 않고 분석 때만 따로 띄운다(구현기록 74)
 kiwipiepy==0.24.1
