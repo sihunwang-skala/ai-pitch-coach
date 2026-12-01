@@ -24,7 +24,7 @@ import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
 import { UploadCard, type RowError } from './components/UploadCard';
-import { findDocument } from './documentRows';
+import { checkDocumentSize, findDocument } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
@@ -46,6 +46,12 @@ function Documents({ proposalId }: { proposalId: number }) {
 
   function handleUpload(type: DocumentType, file: File) {
     setRowError(null); // 지난 실패 문장을 지우고 다시 올림
+    // 너무 큰 파일은 업로드 주소도 받지 않고 바로 알림
+    const sizeError = checkDocumentSize(file.size);
+    if (sizeError !== null) {
+      setRowError({ type, message: sizeError });
+      return;
+    }
     upload.mutate(
       { type, file },
       { onError: (error) => setRowError({ type, message: error.message }) },

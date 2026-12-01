@@ -63,6 +63,15 @@ export interface DocumentResponse {
   extractStatus: ExtractStatus;
 }
 
+// 문서 업로드 주소 (POST /api/proposals/{proposalId}/documents/uploads) — 영상 올리기와 같은 방식
+// 이 주소로 파일을 본문에 그대로 PUT(headers를 하나도 빼지 않고) → uploadKey로 업로드 완료(POST …/documents/complete)
+export interface DocumentUploadResponse {
+  uploadKey: string;
+  uploadUrl: string; // S3 presigned PUT 주소 (로컬은 백엔드의 가짜 저장소 주소)
+  headers: Record<string, string>;
+  expiresAt: string; // 한국 시간, 예 '2026-12-01T22:15:00'
+}
+
 // ───────────── 회차 · 영상 · 분석 (승민) ─────────────
 // 흐름: 회차 만들기 → 업로드 주소 받기 → S3에 직접 PUT → 업로드 완료 → 분석 시작 → 상태 확인(5초마다) → 리포트
 

@@ -5,6 +5,7 @@ import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { DocumentResponse, DocumentType } from '@/types/api';
 import {
+  MAX_DOCUMENT_MB,
   UPLOAD_ROWS,
   countUploaded,
   findDocument,
@@ -176,6 +177,10 @@ function EmptyRow({ row, isUploading, disabled, errorMessage, onUpload }: EmptyR
         <span className={styles.names}>
           <strong className={styles.name}>{row.label}</strong>
           <span className={styles.sub}>{row.hint}</span>
+          {/* 올릴 수 있는 형식과 크기 — 파일 선택 창에서 안 보이는 파일이 왜 안 보이는지 알 수 있게 */}
+          <span className={styles.formats}>
+            {row.formats} · {MAX_DOCUMENT_MB}MB까지
+          </span>
         </span>
         {isUploading ? (
           <span className={styles.slotBusy}>올리는 중…</span>
