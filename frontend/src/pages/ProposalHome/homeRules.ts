@@ -2,6 +2,7 @@
 // 화면(ProposalHomePage)과 나눠 둠: 문구·배지 규칙만 바꿔도 화면은 그대로
 import { paths } from '@/paths';
 import type { AttemptSummary, HomeTodoTarget, ProposalHomeView } from '@/types/api';
+import { toDateKey } from '@/utils/date';
 
 export interface HomeStep {
   label: string;
@@ -155,13 +156,6 @@ export interface HomeCalendar {
   monthLabel: string; // '2026년 11월'
   weeks: CalendarDay[][];
   streak: number; // 오늘(또는 어제)까지 이어서 연습한 날 수
-}
-
-// Date → 'YYYY-MM-DD' (한국 시간 기준 브라우저 날짜)
-function toDateKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
 }
 
 function calendarTitle(daysLeft: number | null): string {

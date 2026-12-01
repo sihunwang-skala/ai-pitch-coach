@@ -8,7 +8,7 @@ import { captureFrames } from '@/lib/videoFrames';
 import { MetricTable } from '@/pages/Compare/components/MetricTable';
 import { ScoreChart } from '@/pages/Compare/components/ScoreChart';
 import type { CompareView, ReportView, VideoSource } from '@/types/api';
-import { formatKoreanDate } from '@/utils/date';
+import { formatKoreanDate, toDateKey } from '@/utils/date';
 import { type ExportContents, sceneLine, sceneProblems } from '../exportRules';
 import { ReportSections } from '../ReportPage';
 import styles from './ExportDocument.module.css';
@@ -84,7 +84,7 @@ export function ExportDocument({
   }, [ready]);
 
   const { header } = report;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toDateKey(new Date()); // 브라우저 날짜 (UTC로 만들면 한국 아침엔 하루 전이 나옴)
   const capturedAny = frames?.some((frame) => frame !== null) ?? false;
 
   return createPortal(

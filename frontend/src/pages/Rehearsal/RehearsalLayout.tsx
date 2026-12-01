@@ -135,6 +135,7 @@ export function RehearsalLayout() {
       {isExportOpen && reportAttemptId !== null && (
         <ExportDialog
           proposalId={proposalId}
+          fromCompare={isCompare}
           attemptId={reportAttemptId}
           doneAttempts={doneAttempts}
           onClose={() => setIsExportOpen(false)}

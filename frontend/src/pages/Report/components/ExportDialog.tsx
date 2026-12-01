@@ -16,6 +16,8 @@ import styles from './ExportDialog.module.css';
 
 const MIN_COMPARE_ATTEMPTS = 2; // 회차 비교는 분석이 끝난 회차가 2개부터 (RehearsalLayout과 같은 기준)
 
+const COMPARE_FAILED = '회차 비교를 받지 못했어요. 다시 누르거나 회차 비교를 빼고 내보내 주세요';
+
 const FORMATS: { value: ExportFormat; label: string; note: string }[] = [
   { value: 'pdf', label: 'PDF', note: '보고용 문서' },
   { value: 'png', label: '이미지 (PNG)', note: '메신저 공유용' },
@@ -24,21 +26,28 @@ const FORMATS: { value: ExportFormat; label: string; note: string }[] = [
 
 interface ExportDialogProps {
   proposalId: number;
+  fromCompare: boolean; // 회차 비교 탭에서 열었으면 '회차 비교'를 골라 둔 채로 엶 (인서 님 #173 4)
   attemptId: number; // 내보낼 발표 리포트의 회차 (보고 있는 회차 → 없으면 최근에 끝난 회차)
   doneAttempts: AttemptSummary[]; // 분석이 끝난 회차 (회차 비교 범위 글자에 씀)
   onClose: () => void;
 }
 
-export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: ExportDialogProps) {
+export function ExportDialog({
+  proposalId,
+  fromCompare,
+  attemptId,
+  doneAttempts,
+  onClose,
+}: ExportDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const canCompare = doneAttempts.length >= MIN_COMPARE_ATTEMPTS;
-  const [contents, setContents] = useState<ExportContents>({
-    report: true,
-    compare: false,
-    scenes: false,
-  });
+  const [contents, setContents] = useState<ExportContents>(() =>
+    fromCompare && canCompare
+      ? { report: false, compare: true, scenes: false }
+      : { report: true, compare: false, scenes: false },
+  );
   // 내보내는 중인 형식 (PDF·그림은 문서를 다 그릴 때까지 기다림). null이면 고르는 중
   const [running, setRunning] = useState<'pdf' | 'png' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +59,12 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
   useEffect(() => {
     dialogRef.current?.showModal();
   }, []);
+
+  // PDF·그림을 만드는 중에 회차 비교를 못 받으면 비교 없이 만들지 않고 멈춤 (인서 님 #173 3)
+  // 다시 누르면 다시 받고(isFetching), 받는 동안 문서는 기다림
+  const wantsCompare = canCompare && contents.compare;
+  const compareFailed = wantsCompare && compare.isError;
+  const blocked = running !== null && compareFailed && !compare.isFetching;
 
   const attempt = doneAttempts.find((item) => item.attemptId === attemptId);
   const sorted = [...doneAttempts].sort((a, b) => a.attemptNo - b.attemptNo);
@@ -67,7 +82,9 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
     : '2회차부터';
   const nothingChosen = !contents.report && !contents.compare && !contents.scenes;
 
+  // 고른 것을 바꾸면 멈춰 있던 내보내기를 취소함 (회차 비교를 빼자마자 저절로 내보내지지 않게)
   function toggle(key: keyof ExportContents) {
+    setRunning(null);
     setContents((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
@@ -75,10 +92,15 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
     setError(null);
     if (report.data === undefined) return;
     if (format === 'text') {
+      // refetch는 실패해도 던지지 않아서 결과를 직접 봄 — 비교 없이 "복사했어요"가 뜨지 않게 (인서 님 #173 3)
+      const compareResult = wantsCompare ? await compare.refetch() : null;
+      if (compareResult !== null && compareResult.data === undefined) {
+        setError(COMPARE_FAILED);
+        return;
+      }
       try {
-        const compareData = contents.compare ? await compare.refetch() : null;
         await navigator.clipboard.writeText(
-          exportText(report.data, contents, compareData?.data ?? null),
+          exportText(report.data, contents, compareResult?.data ?? null),
         );
         showToast('리포트를 글자로 복사했어요');
       } catch {
@@ -86,6 +108,7 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
       }
       return;
     }
+    if (compareFailed) void compare.refetch(); // 지난번에 못 받았으면 다시 받고, 받는 동안 문서는 기다림
     setRunning(format); // 문서를 다 그리면 handleReady가 이어서 함
   }
 
@@ -97,10 +120,18 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
       const savedTitle = document.title;
       document.title = fileName; // 브라우저가 이 제목을 PDF 파일 이름으로 씀
       document.body.dataset.exporting = 'pdf'; // 인쇄할 때 앱(이 창 포함)은 숨기고 내보낼 문서만 (ExportDocument.module.css)
-      window.print(); // 인쇄 창이 닫힐 때까지 멈춤
-      delete document.body.dataset.exporting;
-      document.title = savedTitle;
-      onClose();
+      // 되돌리기는 인쇄 창이 닫힌 뒤(afterprint)에 — print()에서 멈추지 않는 브라우저도 있어서 바로 다음 줄에서 되돌리면
+      // 표시가 먼저 지워져 앱 화면 전체가 인쇄될 수 있음 (인서 님 #173 2)
+      window.addEventListener(
+        'afterprint',
+        () => {
+          delete document.body.dataset.exporting;
+          document.title = savedTitle;
+          onClose();
+        },
+        { once: true },
+      );
+      window.print();
       return;
     }
     try {
@@ -123,7 +154,8 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
     }
   }
 
-  const busy = running !== null;
+  const busy = running !== null && !blocked;
+  const shownError = blocked ? COMPARE_FAILED : error;
 
   return (
     <dialog
@@ -156,7 +188,10 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
                 className={styles.srOnly}
                 value={item.value}
                 checked={format === item.value}
-                onChange={() => setFormat(item.value)}
+                onChange={() => {
+                  setRunning(null);
+                  setFormat(item.value);
+                }}
               />
               <span className={styles.formatLabel}>{item.label}</span>
               <span className={styles.formatNote}>{item.note}</span>
@@ -192,9 +227,9 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
         </div>
       </fieldset>
 
-      {error !== null && (
+      {shownError !== null && (
         <p className={styles.error} role="alert">
-          {error}
+          {shownError}
         </p>
       )}
       {report.isError && (
@@ -218,14 +253,14 @@ export function ExportDialog({ proposalId, attemptId, doneAttempts, onClose }: E
       </footer>
 
       {/* 내보낼 문서: 화면 밖에 그림 (PDF는 인쇄할 때만 보이고, 그림은 이것을 그대로 찍음) */}
-      {running !== null && report.data !== undefined && (
+      {running !== null && !blocked && report.data !== undefined && (
         <ExportDocument
           proposalId={proposalId}
           report={report.data}
           videoSource={attempt?.videoSource ?? null}
-          contents={{ ...contents, compare: canCompare && contents.compare }}
+          contents={{ ...contents, compare: wantsCompare }}
           compare={compare.data ?? null}
-          compareLoading={canCompare && contents.compare && compare.isPending}
+          compareLoading={wantsCompare && (compare.isPending || compare.isFetching)}
           onReady={(node) => void handleReady(node)}
         />
       )}
