@@ -43,7 +43,8 @@ class Verify(unittest.TestCase):
         self.assertEqual(self.words, original)
         self.assertEqual(decode.call_count, 2)
         for call in decode.call_args_list:
-            self.assertLess(len(call.args[0]), 3*audio.SR)
+            self.assertGreater(len(call.args[0]), 3*audio.SR)
+            self.assertIs(call.kwargs["prompt"], False)
             self.assertTrue(call.kwargs["second_pass"])
 
     def test_changed_unit_and_repeated_occurrences(self):
@@ -51,6 +52,41 @@ class Verify(unittest.TestCase):
         with patch.object(audio, "transcribe", side_effect=[[word("두 개", 0, .7)], [word("2명", 1.2, 2.)]]):
             result = check.annotate(self.wav, words, [], None, [])
         self.assertEqual(result, [*words[:2], dict(words[2], double_check=check.MARK)])
+
+    def test_review_false_alarms(self):
+        for original, heard in [
+            ("3가지", "세 가지"), ("3가지", "세가지"), ("6달", "감사합니다."),
+            ("한 번쯤", "버튼!"), ("1200", "선이백"),
+            ("두 번", "그리고, 어, 그러니까 발표를 시작하겠습니다"),
+            ("6달", "6달 6달 6달 7달 7달 7달"),
+        ]:
+            with self.subTest(original=original, heard=heard):
+                words = [word(original, 2, 3)]
+                self.assertEqual(list(check.targets(words, [])), [(0, 0)])
+                with patch.object(audio, "transcribe", return_value=[word(heard, 2, 3)]):
+                    self.assertEqual(check.annotate(self.wav, words, [], None, []), words)
+        self.assertNotEqual(check.reliable_key([word("네 가지", 2, 3)], 2, 3, []),
+                            check.reliable_key([word("세가지", 2, 3)], 2, 3, []))
+
+    def test_context_and_unreliable_alternative(self):
+        words = [word("2개", 2, 3)]
+        for second, marked in [
+            ([word("3개", 1, 2), word("두 개", 2, 3), word("4개", 3, 4)], False),
+            ([word("3개", 1, 2), word("세 개", 2, 3), word("4개", 3, 4)], True),
+            ([dict(word("3개", 2, 3), prob=.2)], False),
+            ([word("3개", 2, 3), *[word("반복", 3+i, 4+i) for i in range(3)]], False),
+            ([word("엉뚱한 3개 문장", 2, 3)], False),
+        ]:
+            with self.subTest(second=second), patch.object(audio, "transcribe", return_value=second):
+                out = check.annotate(self.wav, words, [], None, [])
+                self.assertEqual("double_check" in out[0], marked)
+
+    def test_term_requires_another_official_term_at_the_target(self):
+        words = [word("한빛시는", 2, 3)]
+        for heard, marked in [("큐랩은", True), ("한빛시", False), ("그래서", False), ("2개", False)]:
+            with self.subTest(heard=heard), patch.object(audio, "transcribe", return_value=[word(heard, 2, 3)]):
+                result = check.annotate(self.wav, words, ["한빛시", "큐랩"], None, [])
+                self.assertEqual("double_check" in result[0], marked)
 
     def test_equal_and_failed(self):
         with patch.object(audio, "transcribe", side_effect=[[word("2회", 1, 2.4)], []]):

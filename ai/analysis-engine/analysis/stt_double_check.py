@@ -5,14 +5,21 @@ import re
 
 from . import audio, crosscheck, phonetic
 
-# [설계값] 앞뒤 무음은 최대 0.4초만 포함하고 이웃 단어 안으로 넘어가지 않는다.
+# 목표 앞뒤의 이웃 발화도 디코딩하되, 비교에는 목표와 겹치는 단어만 쓴다.
 # 비정상적으로 긴 단어 시각이 들어와 전체 영상을 다시 전사하는 것을 막는다.
-PAD_SEC = 0.4
-MAX_CLIP_SEC = 8
+CONTEXT_SEC = 3
+MIN_WORD_PROB = 0.65  # 재청취 표시를 위한 보수적 설계값
+MAX_TARGET_SEC = 8
 MARK = "확인해 보세요"
 TERM_END = (r"(?=(?:입니다|으로는|에서|으로|에게|까지|부터|에는|은|는|이|가|을|를|의|에|와|과|도|로|만)?"
             r"(?![가-힣A-Za-z0-9]))")
 DIGITS = re.compile(r"(?<![A-Za-z0-9])[0-9]+(?:[,.][0-9]+)*(?![A-Za-z0-9])")
+
+# 기존 문서 대조의 숫자 판정은 유지하고, 재전사에서는 '세 가지'도 단위가 있는 수로 비교한다.
+KINDS = re.compile(
+    rf"(?<![가-힣A-Za-z0-9.,])(?P<n>[0-9]+(?:,[0-9]{{3}})*|"
+    rf"(?:{crosscheck.NATIVE_RE})(?:\s?(?:{crosscheck.NATIVE_RE}))?)\s*가지" + TERM_END
+)
 
 
 def enabled():
@@ -42,6 +49,11 @@ def occurrences(text, patterns):
             continue
         occupied.append((start, end))
         yield start, end, ("number", value, unit)
+    for m in KINDS.finditer(text):
+        n = m["n"].replace(" ", "").replace(",", "")
+        value = int(n) if n.isdigit() else crosscheck.native_value(n)
+        occupied.append(m.span())
+        yield m.start(), m.end(), ("number", value, "가지")
     for m in DIGITS.finditer(text):
         if not any(a < m.end() and m.start() < b for a, b in occupied):
             yield m.start(), m.end(), ("digits", m[0].replace(",", ""))
@@ -65,33 +77,62 @@ def targets(words, patterns):
         offset += len(sentence)
 
 
+def reliable_key(second, start, end, patterns):
+    """잘 들린 목표 하나만 비교한다. 긴 문장의 일부나 시간 정렬이 모호하면 보류한다."""
+    tokens = [audio._norm_word(w["word"]) for w in second]
+    # 반복 환각은 목표 시간 밖에도 펼쳐질 수 있어 문맥 전체에서 확인한다.
+    for n in (1, 2, 3):
+        if any(tokens[i:i+n] == tokens[i+n:i+2*n] == tokens[i+2*n:i+3*n]
+               for i in range(len(tokens) - 3*n + 1)):
+            return None
+    selected = []
+    for w in second:
+        duration = w["end"] - w["start"]
+        overlap = min(end, w["end"]) - max(start, w["start"])
+        if duration > 0 and overlap > 0 and start <= audio._mid(w) < end:
+            if overlap < duration / 2 or (w.get("prob") or 0) < MIN_WORD_PROB:
+                return None
+            selected.append(w)
+    if not selected:
+        return None
+    covered = min(end, selected[-1]["end"]) - max(start, selected[0]["start"])
+    if covered < (end - start) / 2:
+        return None
+    text = " ".join(w["word"] for w in selected)
+    matches = list(occurrences(text, patterns))
+    if len(matches) != 1:
+        return None
+    a, b, key = matches[0]
+    # 무관한 말 속의 숫자 하나만 우연히 일치한 경우를 제외한다.
+    if audio._norm_word(text[:a]) or not re.fullmatch(
+        r"(?:입니다|에서|으로|까지|부터|은|는|이|가|을|를|의|에|와|과|도|로|만|쯤)?",
+        audio._norm_word(text[b:])
+    ):
+        return None
+    return key
+
+
 def annotate(wav, words, terms, project, warnings):
     result = list(words)
     patterns = term_patterns(terms)
-    prompt = audio.stt_prompt(project) if audio.STT_TERMS else None
     for lo, hi in targets(words, patterns):
-        left = max(0, words[lo]["start"] - PAD_SEC)
-        right = min(len(wav) / audio.SR, words[hi]["end"] + PAD_SEC)
-        if lo:
-            left = max(left, min(words[lo]["start"], words[lo - 1]["end"]))
-        if hi + 1 < len(words):
-            right = min(right, max(words[hi]["end"], words[hi + 1]["start"]))
-        if not 0 < right - left <= MAX_CLIP_SEC:
+        start, end = words[lo]["start"], words[hi]["end"]
+        if not 0 < end - start <= MAX_TARGET_SEC:
             continue
+        left = max(0, start - CONTEXT_SEC)
+        right = min(len(wav) / audio.SR, end + CONTEXT_SEC)
         try:
             second = audio.transcribe(wav[int(left * audio.SR):int(right * audio.SR)], offset=left,
-                                      prompt=prompt, second_pass=True)
+                                      prompt=False, second_pass=True)
         except Exception as exc:
             # 같은 장비 오류가 모든 후보에서 되풀이되지 않도록 이 회차의 추가 확인을 종료한다.
             warnings.append(f"숫자·용어 재전사 중단 ({type(exc).__name__}). 남은 구간은 미확인입니다.")
             break
-        if not second:
-            continue
-        heard = " ".join(w["word"] for w in second)
         original = " ".join(w["word"] for w in words[lo:hi + 1])
-        expected = [key for _, _, key in sorted(occurrences(original, patterns))]
-        observed = [key for _, _, key in sorted(occurrences(heard, patterns))]
-        if expected != observed:
+        expected = [key for _, _, key in occurrences(original, patterns)]
+        observed = reliable_key(second, start, end, patterns)
+        if (len(expected) == 1 and observed and observed[0] == expected[0][0]
+                and observed != expected[0]):
             for i in range(lo, hi + 1):
                 result[i] = dict(words[i], double_check=MARK)
     return result
