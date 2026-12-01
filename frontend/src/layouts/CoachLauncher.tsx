@@ -1,4 +1,4 @@
-// layouts/CoachLauncher.tsx — 화면 오른쪽 아래 'AI 코치' (피그마: 발표 스크립트를 뺀 거의 모든 화면)
+// layouts/CoachLauncher.tsx — 화면 오른쪽 아래 'AI 코치' (발표 스크립트 · 실시간 발표 · 질의응답 연습을 뺀 모든 화면)
 // 헤더 틀(MainLayout · ProposalLayout)이 한 번만 띄워서, 화면을 옮겨 다녀도 같은 창·대화가 이어짐 (같은 근거 회차일 때)
 // 근거 회차: 리포트 화면이 알려 준 회차(useCoachTarget) → 없으면 그 제안에서 마지막으로 분석이 끝난 회차
 import { useState, type ReactNode } from 'react';
@@ -6,6 +6,11 @@ import { useLocation } from 'react-router';
 import { CoachChat } from '@/components/CoachChat/CoachChat';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { SetCoachTargetContext, type CoachTarget } from './coachTarget';
+
+// 버튼을 그리지 않는 화면
+// - 발표 스크립트: 피그마에 버튼이 없음 (오른쪽 칸과 겹침)
+// - 실시간 발표 · 질의응답 연습: 녹화·음성 연습 도중이라 숨김 (#182 승민 님 1, 피그마에는 버튼이 있음)
+const HIDDEN_SUFFIXES = ['/script', '/rehearsal/live', '/qa/practice'];
 
 // 제안 안 화면: 리포트가 알려 준 회차 → 마지막으로 분석이 끝난 회차 → 없으면 잠김
 export function ProposalCoach({
@@ -18,10 +23,10 @@ export function ProposalCoach({
   const [target, setTarget] = useState<CoachTarget | null>(null);
   const { pathname } = useLocation();
   const { data: attempts, isPending } = useAttemptsQuery(proposalId);
-  // 발표 스크립트 화면은 피그마에 버튼이 없음 (오른쪽 칸과 겹침)
   // 회차 목록을 받기 전에도 그리지 않음 — 그 사이에 열면 목록이 온 뒤 근거 회차(key)가 바뀌어 창이 닫힘 (#182 승민 님 2)
   // 목록을 못 받으면(isPending false) 잠긴 채로 그림
-  const isHidden = pathname.endsWith('/script') || (isPending && target === null);
+  const isHidden =
+    HIDDEN_SUFFIXES.some((suffix) => pathname.endsWith(suffix)) || (isPending && target === null);
 
   const latestDone = (attempts ?? [])
     .filter((attempt) => attempt.status === 'DONE')
