@@ -174,7 +174,8 @@ export function ExportDialog({
         </button>
       </header>
 
-      <fieldset className={styles.group}>
+      {/* 만드는 동안은 형식·내용을 못 바꾸게 — 그리는 중에 문서가 빠지면 모양이 빠진 그림이 저장됨 (#173 인서 님) */}
+      <fieldset className={styles.group} disabled={busy}>
         <legend className={styles.legend}>파일 형식</legend>
         <div className={styles.formats}>
           {FORMATS.map((item) => (
@@ -200,7 +201,7 @@ export function ExportDialog({
         </div>
       </fieldset>
 
-      <fieldset className={styles.group}>
+      <fieldset className={styles.group} disabled={busy}>
         <legend className={styles.legend}>넣을 내용</legend>
         <div className={styles.checks}>
           <Check
