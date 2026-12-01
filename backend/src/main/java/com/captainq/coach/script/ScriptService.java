@@ -1,0 +1,83 @@
+package com.captainq.coach.script;
+
+import com.captainq.coach.document.DocumentRef;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
+import com.captainq.coach.script.dto.ScriptView;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+// 발표 스크립트의 DB 일 (GET·PUT /api/proposals/{proposalId}/script). 발표 자료 파일을 읽는 일은 ScriptLoader가 트랜잭션 밖에서 함
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class ScriptService {
+
+    private final ScriptSlideRepository scriptSlideRepository;
+    private final ProposalRepository proposalRepository;
+    private final KeyMessageRepository keyMessageRepository;
+    private final ScriptAssembler scriptAssembler;
+
+    // 스크립트 화면 전체. 스크립트 줄이 아직 없으면 slides가 빈 리스트. 없는 제안이면 404
+    public ScriptView getScript(Long proposalId) {
+        Proposal proposal = proposalRepository.findById(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
+        List<KeyMessage> keyMessages = keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(proposalId);
+        return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes());
+    }
+
+    /**
+     * 지금 있는 스크립트 줄이 지금 올려 둔 발표 자료(source)로 만든 것인지 (ScriptLoader가 파일을 다시 읽을지 정할 때 봄).
+     * 자료가 없으면(source == null) 줄도 없어야 맞음. 자료가 있으면 줄이 있고 그 자료로 만든 것이어야 맞음.
+     * ※ 읽지 못한 자료(장이 0개)는 줄이 없어서 열 때마다 다시 읽어 봄 — 못 여는 파일은 올릴 때 막혀서 드묾
+     */
+    public boolean isUpToDate(Long proposalId, DocumentRef source) {
+        List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
+        if (source == null) {
+            return slides.isEmpty();
+        }
+        return !slides.isEmpty() && slides.stream().allMatch(slide -> slide.isFrom(source));
+    }
+
+    /**
+     * 스크립트 줄을 그 발표 자료(source)에서 읽은 장들로 바꿈: 있던 줄은 모두 지우고(쓴 글도 사라짐) 새로 만듦.
+     * 자료를 지운 경우는 source가 null이고 contents가 빈 리스트 → 지우기만 함.
+     * 먼저 온 요청이 같은 자료로 이미 만들었으면 아무것도 안 함
+     */
+    @Transactional
+    public void replaceSlides(Long proposalId, DocumentRef source, List<SlideContent> contents) {
+        // 제안을 잠그고 읽음 — 화면을 동시에 두 번 열어 둘 다 "없네, 만들자"가 되면 스크립트가 두 벌 생김 → 한쪽씩 차례로
+        Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        if (isUpToDate(proposalId, source)) {
+            return; // 먼저 온 요청이 이미 맞춰 둠
+        }
+        scriptSlideRepository.deleteAllByProposalId(proposalId);
+        scriptSlideRepository.flush(); // 지우기를 먼저 DB에 보냄 (새 줄 넣기와 순서가 섞이지 않게)
+        if (source == null) {
+            return;
+        }
+        List<ScriptSlide> slides = contents.stream()
+                .map(content -> ScriptSlide.drafted(proposal, content, source))
+                .toList();
+        scriptSlideRepository.saveAll(slides);
+    }
+
+    // 한 장의 글을 바꾸고, 바뀐 화면 전체를 돌려줌. 없는 장이면 404. 5000자 초과는 요청 DTO 검사에서 이미 400
+    @Transactional
+    public ScriptView updateSlide(Long proposalId, int slideNo, ScriptSlideUpdateRequest request) {
+        ScriptSlide slide = scriptSlideRepository.findByProposalIdAndSlideNo(proposalId, slideNo)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_SLIDE_NOT_FOUND));
+        slide.edit(request.text()); // DB에서 꺼낸 객체라 값을 바꾸면 트랜잭션이 끝날 때 자동 저장됨
+        return getScript(proposalId);
+    }
+}

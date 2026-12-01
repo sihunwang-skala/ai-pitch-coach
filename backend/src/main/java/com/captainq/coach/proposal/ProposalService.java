@@ -18,6 +18,7 @@ import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
 import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +39,7 @@ public class ProposalService {
     private final VideoRepository videoRepository;
     private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
     private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
+    private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
@@ -114,6 +116,7 @@ public class ProposalService {
         documentRepository.deleteAllByProposalId(id);
         qaQuestionRepository.deleteAllByProposalId(id);
         keyMessageRepository.deleteAllByProposalId(id);
+        scriptSlideRepository.deleteAllByProposalId(id);
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공

@@ -1,0 +1,74 @@
+"""Speech in and out for the service, behind two small interfaces so the place they run can change.
+  transcribe(pcm16 16 kHz mono bytes) -> str        stream(text) -> PCM16 24 kHz mono bytes, piece by piece
+QA_STT=openai (default) | gpu (the team's Whisper GPU service)      QA_TTS=openai
+No local model: the service image has none. Audio and text sent to these providers are never written to disk or logged."""
+from __future__ import annotations
+import array, os, re
+import httpx
+
+IN_RATE, OUT_RATE = 16000, 24000
+HALLUCINATION = re.compile(r"^\W*(시청해 ?주셔서 ?감사합니다|구독과 ?좋아요.*|감사합니다\W*감사합니다.*|MBC ?뉴스.*|자막 ?제공.*)\W*$")
+
+def clean(text: str) -> str:
+    """Speech-to-text models invent stock phrases for noise: those are dropped."""
+    t = " ".join((text or "").split())
+    return "" if HALLUCINATION.match(t) else t
+
+def wav_bytes(pcm: bytes, rate: int = IN_RATE) -> bytes:
+    import io, wave
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm)
+    return b.getvalue()
+
+class OpenAISTT:
+    def __init__(self, model: str | None = None):
+        from openai import AsyncOpenAI
+        self.model = model or os.environ.get("QA_STT_MODEL") or "gpt-4o-mini-transcribe"; self.name = f"openai:{self.model}"
+        self.c = AsyncOpenAI(timeout=15.0, max_retries=1)
+    async def transcribe(self, pcm: bytes, hint: str = "") -> str:
+        r = await self.c.audio.transcriptions.create(model=self.model, file=("a.wav", wav_bytes(pcm), "audio/wav"), language="ko", **({"prompt": hint} if hint else {}))
+        return clean(r.text)
+
+class TeamGpuSTT:
+    """ai/analysis-engine/whisper_server.py (in-cluster only): float32 samples as a file, words back. 503 = the GPU is busy."""
+    def __init__(self, url: str | None = None, model: str | None = None, client: httpx.AsyncClient | None = None):
+        self.url = (url or os.environ.get("QA_STT_URL") or "").rstrip("/"); self.model = model or os.environ.get("QA_STT_MODEL") or ""
+        if not self.url or not self.model: raise RuntimeError("QA_STT=gpu에는 QA_STT_URL과 QA_STT_MODEL(GPU 서비스의 STT_MODEL)이 필요해요")
+        self.name = f"gpu:{self.model}"; self.c = client or httpx.AsyncClient(timeout=15.0)
+    async def transcribe(self, pcm: bytes, hint: str = "") -> str:
+        import asyncio, sys
+        ints = array.array("h"); ints.frombytes(pcm[: len(pcm) // 2 * 2])
+        floats = array.array("f", (x / 32768.0 for x in ints))
+        if sys.byteorder == "big": floats.byteswap()
+        for attempt in range(4):
+            r = await self.c.post(self.url + "/transcribe", files={"audio": ("a.f32", floats.tobytes(), "application/octet-stream")}, data={"model_name": self.model, "offset": "0", "prompt": hint})
+            if r.status_code != 503: break
+            await asyncio.sleep(0.25 * (attempt + 1))                      # shared GPU: the presentation analysis may be using it
+        r.raise_for_status()
+        return clean("".join(str(w.get("word", "")) if str(w.get("word", "")).startswith(" ") else " " + str(w.get("word", "")) for w in r.json().get("words", [])))
+
+def _spoken(text: str) -> str:
+    return text.replace("%p", "퍼센트포인트").replace("%", "퍼센트").replace("~", "에서 ")
+
+class OpenAITTS:
+    def __init__(self, voice: str | None = None, model: str = "gpt-4o-mini-tts"):
+        self.voice = voice or os.environ.get("QA_TTS_VOICE") or "marin"; self.model = model; self.name = f"openai-tts:{self.voice}"
+        self.c = httpx.AsyncClient(timeout=30.0)
+    async def stream(self, text: str):
+        body = {"model": self.model, "voice": self.voice, "input": _spoken(text), "response_format": "pcm",
+                "instructions": "차분하고 친절한 한국어 평가위원처럼, 사람이 대화하듯 또박또박 말한다."}
+        async with self.c.stream("POST", "https://api.openai.com/v1/audio/speech", json=body, headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}) as r:
+            if r.status_code != 200:
+                await r.aread(); raise RuntimeError(f"tts HTTP {r.status_code}")
+            carry = b""
+            async for piece in r.aiter_bytes(4800):
+                carry += piece; n = len(carry) // 2 * 2
+                if n: yield carry[:n]; carry = carry[n:]
+
+_SHARED: dict = {}
+def default_speech():
+    """One pair for the whole process (connections are reused)."""
+    if not _SHARED:
+        _SHARED["stt"] = TeamGpuSTT() if os.environ.get("QA_STT") == "gpu" else OpenAISTT()
+        _SHARED["tts"] = OpenAITTS()
+    return _SHARED["stt"], _SHARED["tts"]

@@ -1,0 +1,57 @@
+# Q&A 음성 연결 형식 (화면용) — 초안, 2026-12-01
+
+기준: `frontend/src/types/qa.ts`. **서버는 이 파일에 있는 이벤트만 보냅니다.** (`qaReducer`에 기본 분기가 없어 모르는 이벤트가 오면 화면 상태가 깨짐)
+상태: 팀 서버에 배포됨, **내부 문답 검증 완료(배포 담당 확인), 외부 화면 연결 대기.** 허용 화면 주소는 적용됨(g3-1-manifests#22). 외부 Ingress에는 아직 Q&A 경로가 없습니다. 화면 담당과 확정이 필요합니다.
+
+## 1. 접속
+| 항목 | 값 |
+|---|---|
+| 주소 (제안) | `wss://g3-1.skala-gj.com/qa/ws/voice` (서버는 `/qa/ws/voice`, `/ws/voice` 둘 다 받음) |
+| 인증 | **일회용 접속권.** 서버 공용 `QA_TOKEN`은 브라우저에 주지 않음 |
+
+```
+화면 → 백엔드: POST /api/proposals/{proposalId}/live/{liveId}/qa-ticket   (화면 담당 제안, 백엔드 API는 아직 없음)
+                백엔드는 해당 발표의 접근 권한을 확인한 뒤 아래를 부름. talk_id = liveId
+백엔드 → Q&A:  POST /api/talk/{talk_id}/ticket   (X-QA-Token) → {"ticket": "...", "expires_in": 120}
+백엔드 → 화면: {"ticket": "...", "expiresIn": 120}                          (Q&A의 expires_in을 옮김)
+화면 → Q&A:    WebSocket 연결 후 첫 메시지 {"cmd":"AUTH","ticket":"..."}   (주소에 넣지 않음 → 접속 기록에 안 남음)
+```
+- 접속권은 **120초, 한 번**만. 다시 접속하려면 새로 받습니다.
+- `409 unknown_talk`: Q&A가 그 발표를 모름(재시작·6시간 미사용) → 백엔드가 `start` → 최종 전사 `end` → 재료를 다시 보낸 뒤 접속권 요청.
+
+### 외부 경로를 열 때 (배포 담당 안내)
+`/qa/ws/voice` **하나만** `Exact`로 `qa-service:8080`에 연결하고 rewrite 없이 전달합니다. 팀 Ingress의 read/send timeout(3600초), Basic 인증, IP 허용 목록이 적용됩니다. 개통 뒤 **허용된 네트워크에서 팀 도메인에 로그인한 실제 브라우저로** 101 업그레이드와 첫 질문 수신까지 확인합니다.
+
+## 2. 화면 → 서버 (JSON 글자 메시지)
+| 메시지 | 언제 |
+|---|---|
+| `{"cmd":"AUTH","ticket":"…"}` | 연결 직후 첫 메시지 (10초 안) |
+| `{"cmd":"START","my_questions":["…"]}` | 연습 시작. `my_questions`는 '내가 추가한 질문'(최대 20개, 없으면 생략) |
+| `{"cmd":"START_ANSWER"}` | `AGENT_SPEAKING done`을 받은 뒤 |
+| (바이너리) 마이크 소리 | `START_ANSWER` 뒤. **PCM16 little-endian, 모노, 16,000Hz**. 100ms(3,200바이트)씩 권장, 한 번에 최대 64,000바이트. 말이 없어도 계속 보냄 |
+| `{"cmd":"FINISH_ANSWER"}` | [답변 끝내기] |
+| `{"cmd":"END_SESSION"}` | 연습 끝 (화면의 남은 시간이 0이 될 때 포함) |
+
+지금 화면의 `send(command: QaCommand)`는 글자만 받습니다. 위처럼 `{"cmd": …}` JSON으로 감싸면 됩니다.
+
+## 3. 서버 → 화면
+- JSON: `types/qa.ts`의 이벤트 그대로 (칸 추가·변경 없음). `evaluator`는 `security`·`tech`·`business`·`price`.
+- 바이너리: **AI 목소리 PCM16 little-endian, 모노, 24,000Hz.** 받은 조각을 이어서 재생.
+- 질문 하나의 순서: `AGENT_THINKING` → `QUESTION_STARTED` → `AGENT_SPEAKING started` → (소리) → `synth_done` → `done`
+- `done`은 **서버가 소리 길이로 계산해** 보냅니다. 화면 재생이 늦으면 말씀해 주세요(화면이 재생 끝을 알리는 방식으로 바꿀 수 있음).
+- 답변: `USER_SPEAKING partial`(약 4초마다) → [답변 끝] → `AGENT_THINKING` → `ANSWER_COMPLETED` → 다음 질문
+- 끼어들기: `AGENT_INTERJECTED` → `AGENT_THINKING` → `QUESTION_STARTED (interjection: true)`. **이때 화면은 마이크 전송을 멈춤.**
+- 아무 말도 안 들리거나 받아쓰기가 실패하면: 같은 질문을 `repeat: true`로 다시.
+- `ERROR`: 연습을 이어갈 수 없음 (화면은 연결을 닫음).
+
+## 4. 화면에서 할 일
+1. `qaTransport.ts`의 실제 연결(접속권 → AUTH → 명령·소리) 만들고 `IS_QA_AVAILABLE` 켜기
+2. 마이크: AudioWorklet → 16kHz PCM16
+3. AI 목소리: 24kHz PCM16 이어 재생 (에코 제거 켜기)
+
+## 5. 서버 설정
+`QA_TOKEN`, `OPENAI_API_KEY` / `QA_STT=openai`(기본)·`gpu`(+`QA_STT_URL`, `QA_STT_MODEL`) / `QA_TTS_VOICE` / `QA_ALLOWED_ORIGINS`(쉼표 목록, 서비스 주소를 넣길 권장).
+**`gpu`를 쓰려면** `whisper-gpu`의 NetworkPolicy에 `qa-service`를 추가해야 합니다(지금은 `analysis-engine`만 허용). GPU가 바쁘면 503 → 짧게 재시도, 계속 바쁘면 그 답변은 같은 질문을 다시 읽습니다. **GPU 방식은 실제 서버로 시험하지 않았습니다.**
+
+## 6. 결과 가져오기
+`GET /api/talk/{talk_id}/answers` (X-QA-Token) → 질문·답변·판정·다음 질문·시간. **Q&A 리포트 화면 형식은 아직 정하지 않았습니다.**

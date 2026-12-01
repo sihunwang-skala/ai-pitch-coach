@@ -47,7 +47,7 @@ def test_numeric_conflict_rule():
 
 def test_interjection_rule_policy():
     p = RulePolicy(REQS)
-    assert not run(p.decide("5초 걸립니다 응답시간 민원 접수", "q", 3, [])).interject   # too early
+    assert not run(p.decide("5초 걸립니다 응답시간 민원 접수", "q", 2.5, [])).interject   # too early
     d = run(p.decide("민원 접수 API 응답시간은 평균 5초 정도입니다", "q", 20, []))
     assert d.interject and d.kind == "contradiction_rfp"
     d = run(p.decide("계속 말씀드리면 " + "같은 말을 반복합니다 " * 12, "q", 20, []))

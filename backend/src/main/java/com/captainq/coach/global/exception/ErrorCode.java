@@ -20,6 +20,9 @@ public enum ErrorCode {
             "메시지를 뽑을 자료가 없어요. 발표 자료·스크립트·제안서 중 하나를 먼저 올려 주세요 (RFP만으로는 뽑을 수 없어요)"),
     KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
             "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
+    SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
+    // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
+    SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 application.yaml의 multipart 제한과 같이 바꾸기
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),

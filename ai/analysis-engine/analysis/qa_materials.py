@@ -296,14 +296,47 @@ STATE_AFTER = re.compile(r"\s*(?:을|를|이|가)?\s*(?:넘|웃돌|초과하고|
 STATE_BEFORE = re.compile(r"(?:현재|지금|기존|현행|현황|그동안|지난해|작년)")
 
 
+# ── RFP 조건 ↔ 제안서 숫자 짝짓기 보강 (구현기록 183, 12/1 디지털새싹 시험에서 나온 짝 틀림 3종) ──
+# ① 한도 낱말은 주제가 아니다: "이상"·"이내"는 거의 모든 조건 문장에 있어, 주제가 다른 "운영 희망권역 60% 이상"과
+#    "실습·프로젝트 비중을 60% 이상"이 '운영'+'이상' 2개 겹침으로 짝지어졌다. 짝짓기 겹침에서만 뺀다(C.stems 자체는 그대로 —
+#    숫자 대조·메시지 겹침에도 쓰여 영향이 넓다)
+BOUND_STEMS = {"이상", "이내", "이하", "미만", "초과", "최대", "최소", "까지", "한도"}
+# ② "시간당·1인당·회당" 같은 단가 낱말은 같은 항목이라는 강한 증거인데, C.stems가 앞 2글자('시간')를 단위 낱말로 보고 버린다.
+#    그래서 RFP "강사료 … 시간당 10만원 이내" ↔ 제안서 "강사료는 시간당 12만원"이 '강사' 1개 겹침으로 LINK_MIN(2) 미달, 짝을 못 찾았다.
+#    '…당' 낱말 하나를 통째로 주제 낱말로 더한다. '해당·정당·담당'이 걸리지 않게 앞말을 목록으로 한정 [설계값]
+RATE_WORD = re.compile(r"(?:시간|1인|인|회|건|명|월|일|개)당")
+# ③ 숫자 바로 앞 말로 같은 칸인지 가린다: RFP "4,200명 이상(방과후 3,800명 포함)" ↔ 제안서 "6,000명(방과후 4,000명 포함)"에서
+#    문장 창(±20글자) 겹침이 같아 "RFP 값과 가까운 숫자" 규칙으로 4,200 ↔ 4,000(방과후)이 짝지어졌다. 숫자 앞 NEAR글자(같은 괄호·쉼표
+#    마디 안)의 낱말이 겹치는 쪽을 먼저 고른다: 4,200 앞 "목표 인원" ↔ 6,000 앞 "목표 인원은", 3,800 앞 "방과후" ↔ 4,000 앞 "방과후".
+#    12글자 [설계값]: "총 목표 인원은 " 같은 항목 이름 한두 낱말이 들어가는 길이
+NEAR = 12
+
+
+def _pair_stems(text):
+    """짝짓기용 주제 낱말: C.stems에서 한도 낱말을 빼고 단가 낱말(시간당 등)을 더한 집합."""
+    return (_stems(text) - BOUND_STEMS) | set(RATE_WORD.findall(text))
+
+
+def _near_left(text, a):
+    """text[a]에서 시작하는 숫자 바로 앞 NEAR글자의 짝짓기 낱말. 여는 괄호·쉼표에서 끊는다(그 앞은 다른 칸)."""
+    # 빈칸을 먼저 줄이고 자른다: PDF 표에서 뽑은 RFP 줄은 "목표 인원" 뒤에 빈칸이 40칸 넘게 있어 앞에서 자르면 빈칸만 남았다
+    left = re.sub(r"\s+", " ", text[:a])[-NEAR:]
+    left = re.split(r"[(（,，|]", left)[-1]
+    return _pair_stems(left)
+
+
 def match_proposal(cond, proposal_text):
     """RFP 조건과 같은 항목의 제안서 문장·값: {quote, frag, value, overlap} 또는 None.
     같은 항목: 단위가 같고, 그 숫자 앞뒤 NUM_WINDOW(20)글자와 RFP 조건 문장의 낱말 겹침이 LINK_MIN 이상
     (숫자 대조의 1개보다 엄격 — 여기 결과가 '요건 경계' 질문이 되므로).
     왜 문장 전체가 아니라 숫자 앞뒤만 보나: 제안서 요약은 한 줄에 일정 여러 개를 몰아 쓴다("1~2개월 자주 묻는 질문 300개와 …,
     3~4개월 … 시범 운영"). 문장 전체로 겹침을 재면 RFP "시범 운영 2개월 이상"이 같은 줄의 "1~2개월(질문 정리)"과 짝지어졌다(11/30 확인).
-    여러 개면 가장 많이 겹친 숫자, 같으면 RFP 값과 가장 가까운 숫자."""
+    여러 개면 숫자 바로 앞 말이 RFP 숫자 바로 앞 말과 더 겹치는 숫자(③), 같으면 가장 많이 겹친 숫자, 그것도 같으면 RFP 값과 가장 가까운 숫자.
+    겹침은 _pair_stems로 잰다(①② — 한도 낱말 빼고 단가 낱말 더함, 구현기록 183)."""
     best = None
+    rfp_topic = _pair_stems(cond["text"])
+    i = cond["text"].find(cond["frag"])
+    rfp_near = _near_left(cond["text"], i) if i >= 0 else set()
     for d in C.doc_sentences(proposal_text, "제안서"):
         text = d["text"]
         for v, u, frag, a, b in C._scan(text):
@@ -324,10 +357,10 @@ def match_proposal(cond, proposal_text):
                 window = (cells[0] + " " + cells[k]) if k else cells[0]
             else:
                 window = text[max(0, a - NUM_WINDOW):b + NUM_WINDOW]
-            o = _overlap(cond["text"], window)
+            o = len(rfp_topic & _pair_stems(window))
             if o < LINK_MIN:
                 continue
-            cand = (o, -abs(v - cond["value"]))
+            cand = (len(rfp_near & _near_left(text, a)), o, -abs(v - cond["value"]))
             if best is None or cand > best[0]:
                 best = (cand, {"quote": text.strip(" -·\t"), "frag": frag.strip(), "value": v, "overlap": o})
     return best[1] if best else None
@@ -489,9 +522,14 @@ def _from_numbers(cross, sents, texts, reqs):
             src = "발표 자료" if ours == "발표 자료·스크립트" else "제안서"
             name = "발표 자료" if src == "발표 자료" else "제안서"
             q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 어느 쪽이 맞습니까?")
+            if x.get("same_as_rfp"):
+                # 발표 값이 RFP 기준과는 같고 제안서와만 다름(crosscheck ②, 구현기록 185) — 평가위원은 "RFP에 맞춘 건지, 제안서가 맞는지"를 묻는다
+                q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 RFP 기준과 같은 '{x['said']}'{_ida(x['said'])} 하셨습니다. "
+                     "어느 쪽이 확정된 값입니까?")
             rows.append(_row(T_NUM, f"num|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
                              [doc_ref(src, x["doc"], texts), said_ev], sp, link, "needs_evidence", "adversarial",
-                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"]}))
+                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"],
+                                     "same_as_rfp": bool(x.get("same_as_rfp"))}))
         else:
             rs = reason_near(x["t"], sents)
             q = (f"RFP는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 다르게 제안한 근거는 무엇입니까?")
@@ -595,10 +633,17 @@ def _from_terms(terms, sents, texts, reqs):
 def _from_documents(project, sents, texts, reqs, cards):
     """문서끼리의 차이(발화와 무관): 요건 경계(여유 0)·제안서 값이 RFP 조건 밖(A')·산술 오류. speech_ref는 그 주제를 말했나."""
     rows = []
+    # 같은 제안서 값이 비슷한 RFP 조건 여러 개와 짝지어지면 질문이 겹친다(디지털새싹: "3개 이하"·"최대 3개까지" ↔ 컨소시엄 3개,
+    # 간접비 5% 이내가 RFP 두 곳). 제안서 문장·값·판정이 같으면 첫 카드만 질문으로 낸다 — 카드(qa_cards)는 그대로 둠 (구현기록 183)
+    seen = set()
     for c in cards:
         prop = c.get("proposal")
         if not prop or c["margin"] not in ("여유 0", "미달"):
             continue
+        dup = (llm.norm(prop["quote"]), llm.norm(prop["frag"]), c["margin"])
+        if dup in seen:
+            continue
+        seen.add(dup)
         cond = f"{c['frag']} {c['bound']}" if c["bound"] else c["frag"]
         ev = [doc_ref("RFP", c["rfp_quote"], texts), doc_ref("제안서", prop["quote"], texts)]
         sp = c["speech"]
@@ -951,6 +996,30 @@ def build(project, report, prev_report=None, msgs_in=None):
         out["questions"] = link_questions(report["questions"], kept)
     return out
 
+
+
+# 문서끼리 재료만 미리 (구현기록 184, 12/1 꼬리 질문 담당 요청): 리포트는 영상 받아 적기(4~5분 영상에 약 60초)가 끝나야 나오는데,
+# 사용자가 리포트를 안 보고 바로 꼬리 질문으로 갈 수 있다. 요건 경계·RFP와 다른 제안(문서)·산술·위험한 곳은 발표 말이 필요 없으므로
+# 자료(RFP·제안서·슬라이드)를 올린 직후에 만들 수 있다. 같은 build를 빈 리포트로 불러 계산 규칙을 한 곳에 둔다.
+# key는 리포트의 qa_materials와 같은 규칙이라, 리포트가 오면 key로 같은 재료를 이어 붙일 수 있다(id·rank는 그때 다시 매겨짐)
+DOC_STAGE = "documents"
+
+
+def build_documents(project):
+    """발표 전(영상 없이) 문서끼리 질문 재료: {stage, qa_materials, qa_materials_info, qa_cards}.
+
+    발표를 아직 안 했으므로 speech_ref·said_at은 null(빈 전사로 만들면 '말하지 않음'으로 나와 틀린 정보가 된다).
+    qa_cards의 speech도 같은 이유로 null. 발표 건이 없거나 문서가 없으면 빈 목록."""
+    out = build(project, {}, msgs_in=[])
+    rows = out.get("qa_materials") or []
+    for r in rows:
+        r["speech_ref"], r["said_at"] = None, None
+    for c in out.get("qa_cards") or []:
+        c["speech"] = None
+    info = dict(out.get("qa_materials_info") or {})
+    if info:
+        info["stage"] = DOC_STAGE
+    return {"stage": DOC_STAGE, "qa_materials": rows, "qa_materials_info": info or None, "qa_cards": out.get("qa_cards") or []}
 
 QUESTION_LINK_MIN = 3  # 리포트 예상 질문 ↔ 질문 재료를 같은 질문으로 볼 낱말 겹침 수 [설계값 — 질문 글이 재료보다 길어 LINK_MIN 2보다 높게]
 

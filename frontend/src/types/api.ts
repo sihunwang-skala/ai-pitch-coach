@@ -581,3 +581,11 @@ export type KeyMessageItem = Omit<KeyMessage, 'id'>;
 export interface KeyMessagesUpdateRequest {
   messages: KeyMessageItem[]; // 보낸 순서가 화면 순서. 빈 목록이면 모두 지움
 }
+
+// POST /api/proposals/{proposalId}/key-messages/auto → KeyMessageSuggestion[]
+// 엔진 AI가 자료에서 뽑은 후보 (저장 안 됨 — 화면이 목록에 넣고 PUT으로 저장). 오래 걸릴 수 있음 (최대 2분)
+export interface KeyMessageSuggestion {
+  text: string;
+  why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
+  slide: number | null; // 근거가 있는 장. 모르면 null
+}
