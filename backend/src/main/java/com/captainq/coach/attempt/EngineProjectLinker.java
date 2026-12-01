@@ -95,7 +95,7 @@ public class EngineProjectLinker {
             }
             DocumentFile file = latestFile.get();
             uploadSlidesOrClear(proposalId, engineProjectId, file);
-            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, file.version());
+            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
         } catch (BusinessException e) {
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
@@ -112,7 +112,7 @@ public class EngineProjectLinker {
         }
         try {
             engineClient.clearSlides(engineProjectId);
-            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, null);
+            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, null);
         } catch (BusinessException e) {
             log.warn("지운 발표 자료를 엔진에서 비우지 못함 (다음 분석 때 다시): proposalId={} reason={}",
                     proposalId, e.getErrorCode());
@@ -162,7 +162,7 @@ public class EngineProjectLinker {
             DocumentFile file = latestFile.get();
             String text = extractTextOrEmpty(proposalId, type, file);
             engineClient.updateProjectText(engineProjectId, type, text);
-            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, file.version());
+            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
         } catch (BusinessException e) {
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
@@ -176,7 +176,7 @@ public class EngineProjectLinker {
         }
         try {
             engineClient.updateProjectText(engineProjectId, type, "");
-            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, null);
+            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, null);
         } catch (BusinessException e) {
             log.warn("지운 문서 글을 엔진에서 비우지 못함 (다음 분석 때 다시): proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());

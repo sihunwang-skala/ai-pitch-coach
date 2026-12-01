@@ -119,7 +119,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).uploadSlides("p1", slidesV2);
-        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", null, 2);
     }
 
     @Test
@@ -145,7 +145,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).uploadSlides("p1", slidesV2);
-        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 1, 2);
     }
 
     @Test
@@ -173,7 +173,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 예외가 밖으로 나오지 않음
         verify(engineClient, never()).clearSlides(anyString()); // 연결 실패는 파일 문제가 아니라 비우지 않음
-        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), anyInt());
     }
 
     @Test
@@ -187,7 +187,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).uploadSlides(anyString(), any());
-        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), anyInt());
     }
 
     @Test
@@ -201,7 +201,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).clearSlides("p1"); // 옛 v1 슬라이드·대본을 지움
-        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2); // 다음 분석 때 같은 파일을 또 안 보냄
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 1, 2); // 다음 분석 때 같은 파일을 또 안 보냄
     }
 
     @Test
@@ -215,7 +215,7 @@ class EngineProjectLinkerTest {
         doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).clearSlides("p1");
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
-        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), anyInt());
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), anyInt());
     }
 
     // ── 문서 글 (RFP·제안서, #91): 엔진이 파일에서 글을 뽑고(/api/extract) 그 글을 발표 건에 넣음 ──
@@ -233,7 +233,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).updateProjectText("p1", DocumentType.RFP, "평가항목 | 배점");
-        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, 3);
+        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, null, 3);
     }
 
     @Test
@@ -248,7 +248,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).updateProjectText("p1", DocumentType.PROPOSAL_DOC, "우리 제안");
-        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.PROPOSAL_DOC, 1);
+        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.PROPOSAL_DOC, null, 1);
     }
 
     @Test
@@ -274,7 +274,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).updateProjectText("p1", DocumentType.RFP, ""); // 옛 v2 글을 지움
-        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, 3); // 다음 분석 때 같은 파일을 또 안 보냄
+        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, 2, 3); // 다음 분석 때 같은 파일을 또 안 보냄
     }
 
     @Test
@@ -288,7 +288,7 @@ class EngineProjectLinkerTest {
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).updateProjectText(anyString(), any(), anyString());
-        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), anyInt());
+        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), anyInt());
     }
 
     @Test
@@ -351,7 +351,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).clearSlides("p1");
-        verify(attemptService).saveEngineSlidesVersion(7L, "p1", null);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 0, null);
     }
 
     @Test
@@ -375,7 +375,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).uploadSlides("p1", slidesV1);
-        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 1);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 0, 1);
     }
 
     @Test
@@ -386,7 +386,7 @@ class EngineProjectLinkerTest {
 
         linker.ensureProject(7L);
         verify(engineClient).updateProjectText("p1", DocumentType.RFP, "");
-        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, null);
+        verify(attemptService).saveEngineTextVersion(7L, "p1", DocumentType.RFP, 0, null);
     }
 
     @Test
@@ -397,6 +397,6 @@ class EngineProjectLinkerTest {
         org.mockito.Mockito.doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).clearSlides("p1");
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1"); // 분석은 계속
-        verify(attemptService, never()).saveEngineSlidesVersion(org.mockito.ArgumentMatchers.anyLong(), anyString(), any());
+        verify(attemptService, never()).saveEngineSlidesVersion(org.mockito.ArgumentMatchers.anyLong(), anyString(), any(), any());
     }
 }

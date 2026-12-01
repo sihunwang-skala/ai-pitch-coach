@@ -35,20 +35,48 @@ public interface ProposalRepository extends JpaRepository<Proposal, Long> {
     int replaceEngineProject(@Param("proposalId") Long proposalId, @Param("staleEngineProjectId") String staleEngineProjectId,
                              @Param("engineProjectId") String engineProjectId);
 
-    // 엔진 발표 건에 보낸 발표 자료 버전을 남김 (null = 지운 문서를 엔진에서 비웠음). 그 사이 발표 건 번호가 바뀌었으면(다른 요청이 새로 만듦) 남기지 않음 → 다음 분석 때 새 발표 건에 다시 보냄
+    /**
+     * 엔진 발표 건에 보낸 발표 자료 버전을 남김 (null = 지운 문서를 엔진에서 비웠음).
+     * 남기지 않는 경우 (0줄):
+     * - 그 사이 발표 건 번호가 바뀜(다른 요청이 새로 만듦) → 다음 분석 때 새 발표 건에 다시 보냄
+     * - 그 사이 기록이 바뀜(expected와 다름) — 보내는 중에 문서가 지워져 0이 됨 등. 덮으면 지운 표시가 사라져
+     *   다시 올린 같은 번호를 "이미 보냄"으로 보고 안 보냄 (#149 인서 님). 안 남기면 다음 분석 때 다시 맞춤
+     * coalesce(…, -1): null끼리도 같다고 보려고 (버전은 0 이상)
+     */
     @Modifying(clearAutomatically = true)
-    @Query("update Proposal p set p.engineSlidesVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
+    @Query("update Proposal p set p.engineSlidesVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId"
+            + " and coalesce(p.engineSlidesVersion, -1) = coalesce(:expected, -1)")
     int markEngineSlidesSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                             @Param("version") Integer version);
+                             @Param("expected") Integer expected, @Param("version") Integer version);
 
     // RFP·제안서를 글로 보낸 버전을 남김 (markEngineSlidesSent와 같은 조건)
     @Modifying(clearAutomatically = true)
-    @Query("update Proposal p set p.engineRfpVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
+    @Query("update Proposal p set p.engineRfpVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId"
+            + " and coalesce(p.engineRfpVersion, -1) = coalesce(:expected, -1)")
     int markEngineRfpSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                          @Param("version") Integer version);
+                          @Param("expected") Integer expected, @Param("version") Integer version);
 
     @Modifying(clearAutomatically = true)
-    @Query("update Proposal p set p.engineProposalDocVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId")
+    @Query("update Proposal p set p.engineProposalDocVersion = :version where p.id = :proposalId and p.engineProjectId = :engineProjectId"
+            + " and coalesce(p.engineProposalDocVersion, -1) = coalesce(:expected, -1)")
     int markEngineProposalDocSent(@Param("proposalId") Long proposalId, @Param("engineProjectId") String engineProjectId,
-                                  @Param("version") Integer version);
+                                  @Param("expected") Integer expected, @Param("version") Integer version);
+
+    /**
+     * 문서를 지움: 엔진 발표 건이 있으면 그 종류의 보낸 버전을 0으로 = "엔진에 지운 문서가 남아 있을 수 있음".
+     * 보낸 기록이 없어도 0: 지우는 순간 엔진에 보내는 중이었을 수 있어서 (#149 인서 님). 안 보냈으면 다음 분석 때 비우기만 한 번 더 함.
+     * 0은 실제 버전(1부터)과 겹치지 않아서, 지운 뒤 다시 올린 v1도 "아직 안 보낸 버전"으로 보고 보냄.
+     * 이 칸만 바꾸는 쿼리 — 제안 엔티티를 고쳐 저장하면 그 사이 다른 요청이 바꾼 칸(발표 건 번호 등)을 예전 값으로 덮을 수 있음
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Proposal p set p.engineSlidesVersion = 0 where p.id = :proposalId and p.engineProjectId is not null")
+    int markEngineSlidesRemoved(@Param("proposalId") Long proposalId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Proposal p set p.engineRfpVersion = 0 where p.id = :proposalId and p.engineProjectId is not null")
+    int markEngineRfpRemoved(@Param("proposalId") Long proposalId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Proposal p set p.engineProposalDocVersion = 0 where p.id = :proposalId and p.engineProjectId is not null")
+    int markEngineProposalDocRemoved(@Param("proposalId") Long proposalId);
 }

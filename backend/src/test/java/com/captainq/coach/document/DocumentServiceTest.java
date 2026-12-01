@@ -110,7 +110,7 @@ class DocumentServiceTest {
             service.deleteDocument(7L, 5L);
 
             verify(documentRepository).delete(slides);
-            verify(proposal).markEngineDocumentRemoved(DocumentType.SLIDES); // 다음 분석 때 엔진에서도 비우게
+            verify(proposalRepository).markEngineSlidesRemoved(7L); // 다음 분석·AI 추천 때 엔진에서도 비우게 (그 칸만 바꾸는 쿼리)
             verify(proposal).touch();
             verify(documentStorage, never()).delete(any()); // 커밋 전 (롤백되면 파일은 그대로)
 
