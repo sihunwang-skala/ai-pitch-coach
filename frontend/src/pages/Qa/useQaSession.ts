@@ -1,11 +1,16 @@
 // pages/Qa/useQaSession.ts — 질의응답 연습 한 번을 맡는 훅 (연결 · 상태 · 버튼이 부를 함수 · 답변 시간)
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { createQaTransport, type QaTransport } from '@/lib/qaTransport';
+import { createQaTransport, type QaTransport, type QaTransportOptions } from '@/lib/qaTransport';
 import { INITIAL_QA_STATE, qaReducer } from './qaSession';
 
-export function useQaSession() {
+export function useQaSession(options: QaTransportOptions) {
   const [state, dispatch] = useReducer(qaReducer, INITIAL_QA_STATE);
   const transportRef = useRef<QaTransport | null>(null);
+  // 연습 시작하기를 누를 때 쓸 값 (내가 추가한 질문은 나중에 불러와질 수 있어서 늘 최신 값을 들고 있음)
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    optionsRef.current = options;
+  });
   const [answerSec, setAnswerSec] = useState(0); // 이번 답변을 시작한 뒤 걸린 시간(초)
   const [sessionSec, setSessionSec] = useState(0); // 연습을 시작한 뒤(3초를 다 센 뒤) 지난 시간(초)
   // 이번 연습에서 답변한 시간을 모두 더한 값(초) — 끝냈을 때 창의 '평균 답변 시간'에 씀
@@ -36,35 +41,34 @@ export function useQaSession() {
     return () => clearInterval(timer);
   }, [isRunning]);
 
-  // 연습 시작하기: 먼저 3초를 셈 (세는 숫자는 화면이 useCountdown으로 보여 주고, 다 세면 begin을 부름)
+  // 연습 시작하기: 통로를 만들어 음성 서버에 연결해 두고 3초를 셈 (세는 숫자는 화면이 useCountdown으로 보여 주고, 다 세면 begin을 부름)
+  // 버튼을 누른 이때 만들어야 AI 목소리를 틀 수 있음 (브라우저 자동 재생 막기). 서버가 보내는 신호는 상태 규칙(qaReducer)에 넘김
   const start = useCallback(() => {
     transportRef.current?.close();
-    transportRef.current = null;
-    dispatch({ type: 'LOCAL_COUNTDOWN' });
-  }, []);
-
-  // 다 센 뒤 진짜 시작: 통로를 만들고, 서버가 보내는 신호를 상태 규칙(qaReducer)에 넘김
-  const begin = useCallback(() => {
-    const transport = createQaTransport();
+    const transport = createQaTransport(optionsRef.current);
     transportRef.current = transport;
-    setSessionSec(0);
-    setTotalAnswerSec(0);
     transport.onEvent((event) => {
       // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
       if (event.type === 'ERROR') {
         transport.close();
         transportRef.current = null;
       }
-      // AI가 질문을 다 읽으면 버튼 없이 바로 답변을 받기 시작함: 답변 시간을 0으로 되돌리고 서버에 알림
-      // (START_ANSWER가 없어지고 서버가 알아서 듣기 시작하는 쪽으로 정해지면 send 줄만 지우면 됨)
+      // AI가 질문을 다 읽으면(화면 재생까지 끝나면) 버튼 없이 바로 답변을 받기 시작함: 답변 시간을 0으로 되돌리고 서버에 알림
       if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
         setAnswerSec(0);
         transport.send('START_ANSWER');
       }
       dispatch(event);
     });
+    dispatch({ type: 'LOCAL_COUNTDOWN' });
+  }, []);
+
+  // 다 센 뒤 진짜 시작: 첫 질문을 달라고 알림 (연결이 아직이면 통로가 들고 있다가 연결되면 보냄)
+  const begin = useCallback(() => {
+    setSessionSec(0);
+    setTotalAnswerSec(0);
     dispatch({ type: 'LOCAL_START' });
-    transport.send('START');
+    transportRef.current?.send('START');
   }, []);
 
   const finishAnswer = useCallback(() => {

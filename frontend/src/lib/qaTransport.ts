@@ -2,23 +2,29 @@
 // 화면은 이 모양만 알고, 안쪽이 연습용(가짜)인지 진짜 WebSocket인지는 모름
 import { createMockQaTransport } from '@/mocks/qaSession';
 import type { QaCommand, QaServerEvent } from '@/types/qa';
+import { createBrowserVoiceDeps, createVoiceTransport } from './qaVoiceTransport';
 
 export interface QaTransport {
   onEvent: (listener: (event: QaServerEvent) => void) => void; // 서버가 보낸 것을 받을 곳을 정함
   send: (command: QaCommand) => void;
-  close: () => void; // 연결을 끊고 남은 타이머를 정리함
+  close: () => void; // 연결을 끊고 남은 타이머·마이크·소리를 정리함
+}
+
+export interface QaTransportOptions {
+  proposalId: number;
+  myQuestions: string[]; // '내가 추가한 질문' 글 — 연습을 시작할 때 서버에 같이 보냄
 }
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 연습용 서버를 씀 (api/videos.ts와 같은 규칙)
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
+// 진짜 음성 서버에 붙을지. 접속권 API(백엔드)와 /qa 경로(배포)가 준비되면 빌드할 때 VITE_QA_VOICE=true
+const USE_VOICE = import.meta.env.VITE_QA_VOICE === 'true';
 
-// 질의응답 연습을 할 수 있는지. 진짜 연결이 아직 없어서, 연습용 데이터 모드가 아니면 화면이 '준비 중'을 보여 줌
-export const IS_QA_AVAILABLE = USE_MOCK;
+// 질의응답 연습을 할 수 있는지. 아니면 화면이 '준비 중'을 보여 줌
+export const IS_QA_AVAILABLE = USE_MOCK || USE_VOICE;
 
-// TODO: 진짜 연결 만들기 (연결 방법이 정해진 뒤). 만들고 나면 IS_QA_AVAILABLE을 true로
-//   - WebSocket ws(s)://<호스트>/ws/voice?… — 시작 값(case·turn·passage·엔진 옵션)을 누가 채우는지 미정
-//   - 마이크: AudioWorklet으로 잡아 모노 PCM16 16kHz 덩어리로 보내기 (START가 성공한 뒤부터)
-//   - AI 목소리: 받은 PCM16 조각을 끊기지 않게 이어 틀기 (샘플레이트 확인 필요)
-export function createQaTransport(): QaTransport {
-  return createMockQaTransport();
+// 연습 시작하기를 누를 때 부름 (버튼을 누른 때 만들어야 AI 목소리를 틀 수 있음). 만들자마자 연결을 시작함
+export function createQaTransport(options: QaTransportOptions): QaTransport {
+  if (USE_MOCK) return createMockQaTransport();
+  return createVoiceTransport(options.myQuestions, createBrowserVoiceDeps(options.proposalId));
 }
