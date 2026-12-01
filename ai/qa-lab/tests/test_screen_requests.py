@@ -34,7 +34,7 @@ def test_follow_ups_interruptions_and_repeats_keep_the_same_examiner():
     class Talk: passage = "배송 기사 서른 명"
     async def run():
         s = VoiceSession(Talk(), QAEngine(ScriptedLLM(), [], interjection="off"), None, None, event, None)
-        s._speak = lambda text: asyncio.sleep(0)
+        s._speak = lambda text, *_: asyncio.sleep(0)
         await s.ask("개인정보 보안은 어떻게 지킵니까?")
         await s.ask("그 예산은 얼마입니까?", followup=True)
         await s.ask("말씀 중에 잠시만요. 서버 구성은 어떻게 됩니까?", interjection=True)

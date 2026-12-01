@@ -17,6 +17,29 @@ _UPPER = re.compile(r"^[^,.]{0,14}?(이내|이하|미만|넘을 수 없|넘지|�
 _LOWER = re.compile(r"^[^,.]{0,14}?(이상|초과해야|넘어야)|^\s?(을|를)?\s?포함")          # "800명 포함" is a part that must at least be there
 _CORRECTED = re.compile(r",\s*아[,\s]\s*(?:죄송합니다[.,]?\s*)?|(?:아\s)?죄송합니다[.,]?\s*|정정(?:하겠습니다|합니다|할게요)[.,:]?\s*")
 
+# ---------- numbers said in words ("다섯 명", "네 시간", "팔십 명"): speech-to-text often writes them that way ----------
+_TENS = {"열": 10, "스물": 20, "스무": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
+_ONES = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9}
+_SINO = {"일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9}
+_COUNTER = r"(?=\s?(?:명|시간|개월|개|곳|회|차시|번|달|원|통|건|퍼센트|%))"
+_NATIVE_RX = re.compile(rf"(?<![가-힣0-9])(?:({'|'.join(_TENS)})\s?)?({'|'.join(_ONES)})?\s{_COUNTER}")
+_SINO_RX = re.compile(r"(?<![가-힣0-9])((?:[일이삼사오육칠팔구]?[천백십])+[일이삼사오육칠팔구]?)(만)?\s?" + _COUNTER)
+
+def _sino(word: str) -> int:
+    total = digit = 0
+    for ch in word:
+        if ch in _SINO: digit = _SINO[ch]
+        else: total += (digit or 1) * {"천": 1000, "백": 100, "십": 10}[ch]; digit = 0
+    return total + digit
+
+def digits_from_words(text: str) -> str:
+    """Only clear counts followed by a unit. A lone "한" ("한 번 더", "한 가지") is left as it is."""
+    def native(m):
+        tens, one = m.group(1), m.group(2)
+        if not tens and (not one or one == "한"): return m.group(0)
+        return f"{_TENS.get(tens, 0) + _ONES.get(one, 0)}"
+    return _NATIVE_RX.sub(native, _SINO_RX.sub(lambda m: f"{_sino(m.group(1))}{m.group(2) or ''}", text or ""))
+
 def drop_corrected(text: str) -> str:
     """"14차시, 아 16차시": only what comes after a spoken self-correction counts, when a number follows it."""
     hits = list(_CORRECTED.finditer(text or ""))
@@ -68,7 +91,7 @@ def find_conflict(text: str, references: list[tuple[str, str]]) -> tuple[str, st
     """references = [(id, sentence)]. -> (id, reference number, said number), or None.
     No conflict when ANY reference about the same item agrees with the said value (documents often state several valid figures)."""
     refs = [(rid, m) for rid, s in references for m in mentions(s)]
-    for said in mentions_by_sentence(text):
+    for said in mentions_by_sentence(digits_from_words(text)):                 # the spoken side may write its numbers as words
         about = [(rid, m) for rid, m in refs if m["unit"] == said["unit"] and same_item(said["label"], m["label"], said["unit"] in ("%", "%p", "퍼센트"))]
         if not about or any(not violates(said, m) for _, m in about): continue
         rid, m = about[0]
