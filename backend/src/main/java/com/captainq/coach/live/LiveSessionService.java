@@ -1,0 +1,145 @@
+package com.captainq.coach.live;
+
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.AttemptRepository;
+import com.captainq.coach.attempt.AttemptStatus;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.proposal.ProposalRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 실시간 받아쓰기 세션의 저장 단계 (짧은 트랜잭션만). 엔진·Q&A 호출은 LiveQaRelay가 트랜잭션 밖에서 (컨벤션 6절)
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class LiveSessionService {
+
+    private final LiveSessionRepository liveSessionRepository;
+    private final ProposalRepository proposalRepository;
+    private final AttemptRepository attemptRepository;
+
+    // 엔진 세션을 열기 전에: 없는 제안이면 404 (엔진에 주인 없는 세션을 만들지 않게)
+    public void checkProposal(Long proposalId) {
+        if (!proposalRepository.existsById(proposalId)) {
+            throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        }
+    }
+
+    @Transactional
+    public void open(Long proposalId, String engineLiveId) {
+        Proposal proposal = proposalRepository.findById(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        liveSessionRepository.save(LiveSession.opened(proposal, engineLiveId));
+    }
+
+    // 엔진을 부르기 전에: 이 제안의 세션이고 아직 안 끝났는지. 지금 Q&A로 어디까지 넘겼는지 돌려줌
+    public LiveState checkOpen(Long proposalId, String liveId) {
+        LiveSession session = getSession(proposalId, liveId, false);
+        if (session.isEnded()) {
+            throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
+        }
+        return new LiveState(session.isQaStarted(), session.getNextSince());
+    }
+
+    // Q&A로 어디까지 넘겼는지 (끝난 세션도 — 뒤에서 늦게 도는 조각 보내기가 읽음)
+    public LiveState currentState(Long proposalId, String liveId) {
+        LiveSession session = getSession(proposalId, liveId, false);
+        return new LiveState(session.isQaStarted(), session.getNextSince());
+    }
+
+    // 받아 적은 조각 하나: 수·녹화 길이를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
+    @Transactional
+    public void recordChunk(Long proposalId, String liveId, double chunkEnd) {
+        getSession(proposalId, liveId, true).recordChunk(chunkEnd);
+    }
+
+    @Transactional
+    public void markQaStarted(Long proposalId, String liveId) {
+        getSession(proposalId, liveId, true).markQaStarted();
+    }
+
+    // 조각 글을 Q&A로 넘김: 넘긴 위치를 앞으로
+    @Transactional
+    public void markSent(Long proposalId, String liveId, double sentUntil) {
+        getSession(proposalId, liveId, true).markSent(sentUntil);
+    }
+
+    @Transactional
+    public void recordFailure(Long proposalId, String liveId) {
+        getSession(proposalId, liveId, true).recordFailure();
+    }
+
+    /**
+     * 녹화 끝: 끝난 것으로 표시하고 숫자를 돌려줌. 이미 끝낸 세션이면 alreadyEnded (두 번 누름 → 최종 전사를 두 번 안 넘김).
+     * 최종 전사는 엔진에서 먼저 꺼내 온 뒤 이걸 부름 → 꺼내기가 실패하면 끝내지 않아서 다시 누를 수 있음
+     */
+    @Transactional
+    public LiveEnd end(Long proposalId, String liveId) {
+        LiveSession session = getSession(proposalId, liveId, true);
+        boolean alreadyEnded = session.isEnded();
+        if (!alreadyEnded) {
+            session.end(LocalDateTime.now());
+        }
+        return new LiveEnd(alreadyEnded, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
+    }
+
+    // 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 다른 제안의 세션이면 무시 (화면이 잘못 넣은 번호)
+    @Transactional
+    public void linkAttempt(Long proposalId, String liveId, Long attemptId) {
+        liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
+                .filter(session -> session.getProposal().getId().equals(proposalId))
+                .ifPresent(session -> session.linkAttempt(attemptId));
+    }
+
+    // 분석이 끝난 회차의 받아쓰기 세션 번호 (Q&A가 같은 발표로 묶는 번호). 실시간 받아쓰기 없이 올린 영상이면 빈 값
+    public Optional<String> findLiveIdForAttempt(Long attemptId) {
+        return liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attemptId).map(LiveSession::getEngineLiveId);
+    }
+
+    /**
+     * 질의응답 음성의 발표: 마지막으로 분석이 끝난 회차와 그 리포트. talk_id는 녹화 회차면 실시간 받아쓰기 세션 번호,
+     * 영상을 올린 회차면 "attempt-{회차 id}" (Q&A talk_id 규칙: 영문·숫자·-·_ 64자 이내). 끝난 회차가 없으면 빈 값
+     */
+    public Optional<QaTalkSource> findLatestDoneTalk(Long proposalId) {
+        List<Attempt> attempts = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId);
+        for (int i = attempts.size() - 1; i >= 0; i--) {
+            Attempt attempt = attempts.get(i);
+            if (attempt.getStatus() == AttemptStatus.DONE && attempt.getReportJson() != null) {
+                String talkId = liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attempt.getId())
+                        .map(LiveSession::getEngineLiveId)
+                        .orElse("attempt-" + attempt.getId());
+                return Optional.of(new QaTalkSource(attempt.getId(), talkId, attempt.getReportJson()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private LiveSession getSession(Long proposalId, String liveId, boolean forUpdate) {
+        Optional<LiveSession> found = forUpdate
+                ? liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
+                : liveSessionRepository.findByEngineLiveId(liveId);
+        return found.filter(session -> session.getProposal().getId().equals(proposalId)) // 다른 제안의 세션은 없는 것처럼
+                .orElseThrow(() -> new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND));
+    }
+
+    // qaStarted: Q&A에 시작을 알렸나, nextSince: Q&A로 넘긴 글의 끝(초)
+    public record LiveState(boolean qaStarted, double nextSince) {
+    }
+
+    // 질의응답 음성의 발표: 회차·Q&A talk_id·리포트 원본(리포트 전사·질문 재료로 발표를 다시 만들 때)
+    public record QaTalkSource(Long attemptId, String talkId, String reportJson) {
+    }
+
+    // recordedSec: 마지막 조각이 끝난 시각 = 녹화 길이 어림 (엔진 received_until과 비교하면 끝부분이 빠졌는지 앎)
+    public record LiveEnd(boolean alreadyEnded, int chunkCount, int failedCount, Double recordedSec) {
+    }
+}

@@ -4,6 +4,9 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineLiveText;
+import com.captainq.coach.engine.dto.EngineLiveTranscript;
+import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
@@ -26,6 +29,7 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
@@ -462,6 +466,117 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        }
+    }
+
+    // ── 실시간 받아쓰기 (Q&A 연동, 12/1 시훈 님). 녹화 중 음성 조각 → 엔진 받아쓰기 ──
+
+    // 녹화 시작: 엔진 받아쓰기 세션을 열고 번호(live_id)를 받음. 엔진이 분석 때 이 세션의 단어를 다시 씀(timeline.live_caption.live_id)
+    public String openLiveSession() {
+        try {
+            Map<?, ?> response = engineRestClient.post()
+                    .uri("/api/live/sessions")
+                    .retrieve()
+                    .body(Map.class);
+            Object liveId = response == null ? null : response.get("live_id");
+            if (!(liveId instanceof String id) || id.isBlank()) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return id;
+        } catch (RestClientException e) {
+            log.warn("엔진 받아쓰기 세션 열기 실패: error={}", e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 음성 조각 하나를 받아 적음 (16kHz 모노 PCM16, offset = 녹화 시작부터 이 조각이 시작한 초). 단어는 엔진 세션에 쌓임.
+     * 엔진 400 = 조각 모양이 맞지 않음 → LIVE_AUDIO_INVALID. 받아쓰기(Whisper)가 30초 조각에 몇 초 걸려서 느린 클라이언트로.
+     * 음성·단어는 로그에 남기지 않음 (보안 가이드 7절)
+     */
+    public EngineLiveTranscript transcribeLive(String liveId, double offset, byte[] pcm) {
+        try {
+            EngineLiveTranscript response = engineSlowRestClient.post()
+                    .uri(builder -> builder.path("/api/live/transcribe")
+                            .queryParam("offset", String.format(java.util.Locale.ROOT, "%.3f", offset))
+                            .queryParam("live_id", liveId)
+                            .build())
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .body(pcm)
+                    .retrieve()
+                    .body(EngineLiveTranscript.class);
+            return response == null ? new EngineLiveTranscript(List.of(), null) : response;
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 실시간 받아쓰기 시간 초과: liveId={}", liveId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 녹화 중 받아 적은 글 꺼내기 (엔진 #154). since 뒤로 새로 확정된 문장만, finalText면 남은 문장까지 모두.
+     * 엔진 404 = 세션이 없음(2시간 안 쓰여 지워졌거나 엔진을 다시 켬) → LIVE_SESSION_NOT_FOUND. 글은 로그에 안 남김
+     */
+    public EngineLiveText fetchLiveTranscript(String liveId, double since, boolean finalText) {
+        try {
+            EngineLiveText response = engineRestClient.get()
+                    .uri(builder -> builder.path("/api/live/sessions/{liveId}/transcript")
+                            .queryParam("since", String.format(java.util.Locale.ROOT, "%.2f", since))
+                            .queryParam("final", finalText)
+                            .build(liveId))
+                    .retrieve()
+                    .body(EngineLiveText.class);
+            if (response == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return response;
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND);
+        } catch (RestClientException e) {
+            log.warn("엔진 받아 적은 글 꺼내기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 전 문서끼리 질문 재료 (엔진 #150, GET /api/projects/{pid}/qa_materials). RFP와 제안서가 둘 다 있어야 재료가 나옴.
+     * 발표 말이 필요 없어서 자료를 올린 직후 만들 수 있음 (LLM 없음, 1초 안). 행 모양은 리포트의 qa_materials와 같음
+     */
+    public JsonNode fetchDocumentQaMaterials(String engineProjectId) {
+        try {
+            JsonNode response = engineRestClient.get()
+                    .uri("/api/projects/{pid}/qa_materials", engineProjectId)
+                    .retrieve()
+                    .body(JsonNode.class);
+            return response == null ? null : response.path("qa_materials");
+        } catch (RestClientException e) {
+            log.warn("엔진 문서 질문 재료 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 엔진 발표 건에 넣어 둔 RFP·제안서 글 (EngineProjectLinker가 맞춰 둔 것). 꼬리질문 시작(/api/talk/start)에 넘김.
+     * 글은 로그에 안 남김
+     */
+    public EngineProjectTexts fetchProjectTexts(String engineProjectId) {
+        try {
+            EngineProjectTexts response = engineRestClient.get()
+                    .uri("/api/projects/{pid}", engineProjectId)
+                    .retrieve()
+                    .body(EngineProjectTexts.class);
+            return response == null ? new EngineProjectTexts(null, null) : response;
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 글 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }
 }
