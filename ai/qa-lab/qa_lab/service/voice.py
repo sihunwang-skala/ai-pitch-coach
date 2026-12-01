@@ -21,6 +21,7 @@ FORCE_S = 7.0                        # speech without a pause is cut here, so at
 PAUSE_S = 0.7
 PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
+UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
@@ -79,6 +80,7 @@ def build_engine(talk, llm=None) -> QAEngine:
     if getattr(eng.policy, "guard", None) is not None: eng.policy.guard.load(text)
     eng.keep_going = True; eng._bank = {"qs": [], "done": True, "exhausted": True, "llm": None}; eng._bank_i = 0
     eng.live = talk.lq
+    eng.vocab = getattr(getattr(talk.lq, "pool", None), "vocab", None)          # follow-ups made while speaking pass the same mishearing filter
     return eng
 
 class VoiceSession:
@@ -86,7 +88,7 @@ class VoiceSession:
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
-        self.tasks: set = set(); self.open_answer = False; self._reset_audio()
+        self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self._reset_audio()
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -96,6 +98,7 @@ class VoiceSession:
         cmd = d.get("cmd")
         if cmd == "START" and self.state == "ready":
             mine = [" ".join(str(x).split())[:500] for x in (d.get("my_questions") or [])][:MAX_USER_Q] if isinstance(d.get("my_questions"), list) else []
+            self.e.asked_before = {t.get("question") for t in self.talk.answers if t.get("question")}          # earlier practices on this presentation
             if mine:
                 items = [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m]
                 add_converted(self.e, items, keep_wording=True)
@@ -107,9 +110,17 @@ class VoiceSession:
             await self.ask(q.text)
         elif cmd == "START_ANSWER" and self.state in ("asking", "waiting"):
             self._reset_audio(); self.state = "listening"; self.answer_t0 = time.monotonic(); self.open_answer = True
-            self.e.start_answer(self.e.cur); self._bg(self._voice_ahead())
+            self.e.start_answer(self.e.cur); self._bg(self._voice_ahead()); self._bg(self._drop_twins(self.e.cur))
         elif cmd == "FINISH_ANSWER" and self.state == "listening":
             self.state = "deciding"; await self._finish(time.monotonic())
+
+    async def _drop_twins(self, q):
+        """While the person answers a question made on the spot, the waiting ones that would get the same answer are set aside."""
+        lq = getattr(self.talk, "lq", None)
+        if lq is None or q is None or getattr(q, "source", "") in ("live", "user") or not hasattr(lq, "same_as_asked"): return          # ranked ones are already judged together
+        try: found = await lq.same_as_asked(q.text)
+        except Exception: return
+        if found: self.e.__dict__.setdefault("same_skip", set()).update(found)
 
     # ---------- speaking ----------
     async def _synth(self, text: str, chunks: list, ready: asyncio.Event):
@@ -239,10 +250,18 @@ class VoiceSession:
         text = await self._words(); heard_at = time.monotonic()
         current = self.e.cur.text
         if self.state != "deciding": return                            # the practice ended meanwhile: keep_unfinished records the answer
-        if not text:                                                   # nothing heard (or speech-to-text failed): the same question again
-            self.open_answer = False
-            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": current})
+        if not text:                                                   # nothing heard (or speech-to-text failed)
+            self.open_answer = False; self.unheard += 1
+            moved = None
+            if self.unheard == 2:                                       # twice in a row: not the same question a third time
+                self.e.answers.append(""); moved = self.e._pop_fresh()
+                if moved is not None: self.e._asked(moved)
+            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": moved.text if moved else current})
+            if self.unheard >= UNHEARD_LIMIT:
+                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else "마이크 소리가 들리지 않아요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
+            if moved is not None: await self.ask(moved.text); return
             await self.ask(current, repeat=True); return
+        self.unheard = 0
         await self._event({"type": "ANSWER_COMPLETED", "text": text})
         a = self.e.fast_assess(text); v = self.e.quick_verdict(text, current)
         question = ""; action = None
