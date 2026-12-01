@@ -83,7 +83,7 @@ def build_engine(talk, llm=None) -> QAEngine:
 class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
-        self.talk = talk; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
+        self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
         self.tasks: set = set(); self._reset_audio()
 
@@ -95,7 +95,7 @@ class VoiceSession:
         cmd = d.get("cmd")
         if cmd == "START" and self.state == "ready":
             mine = [" ".join(str(x).split())[:500] for x in (d.get("my_questions") or [])][:MAX_USER_Q] if isinstance(d.get("my_questions"), list) else []
-            if mine: add_converted(self.e, [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m])
+            if mine: add_converted(self.e, [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m], keep_wording=True)
             self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
             q = self.e.first_question()
             if q is None:                                              # nothing prepared yet (the session started right after the documents)
@@ -137,8 +137,9 @@ class VoiceSession:
 
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False):
         self.state = "asking"
+        if self.evaluator is None or not (followup or interjection or repeat): self.evaluator = evaluator_of(text)      # the same examiner carries on
         await self._event({"type": "QUESTION_STARTED", "text": text, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
-                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": evaluator_of(text)})
+                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
         self.speaking = self._bg(self._speak(text))
 
     async def _speak(self, text: str):

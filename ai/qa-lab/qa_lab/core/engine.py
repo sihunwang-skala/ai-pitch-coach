@@ -457,7 +457,7 @@ class QAEngine:
         while True:
             q = self.queue.pop()
             if q is None: return None
-            seen = q.text in self.asked_texts if q.source in ("plan", "live") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
+            seen = q.text in self.asked_texts if q.source in ("plan", "live", "user") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
             if not seen and not self._blocked(q): return q
     def _blocked(self, q) -> bool:
         """Questions the person has mastered in earlier practices (ledger): never asked again."""
