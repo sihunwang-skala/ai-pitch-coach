@@ -96,7 +96,10 @@ class VoiceSession:
         cmd = d.get("cmd")
         if cmd == "START" and self.state == "ready":
             mine = [" ".join(str(x).split())[:500] for x in (d.get("my_questions") or [])][:MAX_USER_Q] if isinstance(d.get("my_questions"), list) else []
-            if mine: add_converted(self.e, [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m], keep_wording=True)
+            if mine:
+                items = [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m]
+                add_converted(self.e, items, keep_wording=True)
+                self.talk.prepare_my_answers([it["q"] for it in items if it["q"]])          # for the report: asked wording, answered beside the practice
             self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
             q = self.e.first_question()
             if q is None:                                              # nothing prepared yet (the session started right after the documents)
