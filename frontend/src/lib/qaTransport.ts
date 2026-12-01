@@ -10,9 +10,9 @@ export interface QaTransport {
   close: () => void; // 연결을 끊고 남은 타이머·마이크·소리를 정리함
 }
 
+// proposalId: 접속권과 '내가 추가한 질문'을 받을 제안 (내 질문은 연결할 때 새로 받아 START에 같이 보냄)
 export interface QaTransportOptions {
   proposalId: number;
-  myQuestions: string[]; // '내가 추가한 질문' 글 — 연습을 시작할 때 서버에 같이 보냄
 }
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 연습용 서버를 씀 (api/videos.ts와 같은 규칙)
@@ -26,5 +26,5 @@ export const IS_QA_AVAILABLE = USE_MOCK || USE_VOICE;
 // 연습 시작하기를 누를 때 부름 (버튼을 누른 때 만들어야 AI 목소리를 틀 수 있음). 만들자마자 연결을 시작함
 export function createQaTransport(options: QaTransportOptions): QaTransport {
   if (USE_MOCK) return createMockQaTransport();
-  return createVoiceTransport(options.myQuestions, createBrowserVoiceDeps(options.proposalId));
+  return createVoiceTransport(createBrowserVoiceDeps(options.proposalId));
 }

@@ -109,6 +109,15 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
   }
 }
 
+// 연습이 어떻게 끝났는지 — 끝난 뒤 카드의 제목·문구·버튼을 정함
+//  finished: 오류 없이 끝냄 / notStarted: 첫 질문을 받기 전에 오류(접속권·마이크·연결) / interrupted: 질문을 받은 뒤 오류
+export type QaEnding = 'finished' | 'notStarted' | 'interrupted';
+
+export function getEnding(state: QaState): QaEnding {
+  if (state.error === null) return 'finished';
+  return state.kind === null ? 'notStarted' : 'interrupted';
+}
+
 // 남은 연습 시간(초). totalSec = 정해 둔 연습 시간, elapsedSec = 연습을 시작한 뒤 지난 시간
 export function getRemainingSec(totalSec: number, elapsedSec: number): number {
   return Math.max(0, totalSec - elapsedSec);

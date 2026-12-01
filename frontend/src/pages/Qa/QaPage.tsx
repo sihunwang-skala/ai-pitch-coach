@@ -11,7 +11,6 @@ import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
-import { useMyQuestionsQuery } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -19,20 +18,27 @@ import { QaDoneDialog } from './components/QaDoneDialog';
 import styles from './QaPage.module.css';
 import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin } from './qaConfig';
 import { isQaLocked } from './qaLock';
-import { getRemainingSec, type QaPhase } from './qaSession';
+import { getEnding, getRemainingSec, type QaEnding, type QaPhase } from './qaSession';
 import { useMicCheck } from './useMicCheck';
 import { useQaSession } from './useQaSession';
 
 const WAVE_BARS = 28; // 소리 막대 개수
 
+// 끝난 뒤 카드 제목
+const ENDED_TITLE: Record<QaEnding, string> = {
+  finished: '연습을 마쳤어요',
+  notStarted: '연습을 시작하지 못했어요',
+  interrupted: '연습이 중간에 끊겼어요',
+};
+
 // 카드 제목 — 지금 무엇을 하는 중인지. asker = 지금 묻는 평가위원 이름 (모르면 'AI 평가위원')
-function getCardTitle(phase: QaPhase, asker: string): string {
+function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding): string {
   if (phase === 'idle') return '준비되면 연습 시작하기를 눌러 주세요';
   if (phase === 'counting') return '곧 질의응답을 시작해요';
   if (phase === 'thinking') return '다음 질문을 준비하는 중';
   if (phase === 'asking') return `${asker}의 질문을 듣는 중`;
   if (phase === 'answering') return `${asker}의 질문에 답하는 중`;
-  return '연습을 마쳤어요';
+  return ENDED_TITLE[ending];
 }
 
 // 가운데 칸의 안내 문구
@@ -64,16 +70,13 @@ function QaGate({ proposalId }: { proposalId: number }) {
 
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const myQuestions = useMyQuestionsQuery(proposalId); // 연습을 시작할 때 서버에 같이 보냄
   const { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } =
-    useQaSession({
-      proposalId,
-      myQuestions: (myQuestions.data ?? []).map((question) => question.text),
-    });
+    useQaSession({ proposalId });
   const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const { phase } = state;
+  const ending = getEnding(state);
   const isRunning = phase === 'thinking' || phase === 'asking' || phase === 'answering';
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
   const countdown = useCountdown(COUNTDOWN_SEC, phase === 'counting', begin);
@@ -172,7 +175,7 @@ function Qa({ proposalId }: { proposalId: number }) {
 
         <section className={styles.card}>
           <div className={styles.cardHead}>
-            <h2 className={styles.cardTitle}>{getCardTitle(phase, asker)}</h2>
+            <h2 className={styles.cardTitle}>{getCardTitle(phase, asker, ending)}</h2>
             {phase === 'answering' && (
               <span className={`${shared.chip} ${shared.bad} ${styles.recChip}`}>녹음 중</span>
             )}
@@ -251,25 +254,35 @@ function Qa({ proposalId }: { proposalId: number }) {
           {/* 끝낸 뒤 */}
           {phase === 'ended' && (
             <div className={styles.ended}>
+              {/* 오류 문장은 서버·통로가 준 그대로 (무엇 때문인지는 제목이 말함) */}
               {state.error !== null && (
                 <p className={shared.error} role="alert">
-                  연습이 끊겼어요. {state.error}
+                  {state.error}
                 </p>
               )}
-              <p className={shared.text}>
-                {state.error === null && isTimeUp && '연습 시간이 다 돼서 끝났어요. '}
-                답변 {state.answeredCount}개를 마쳤어요. AI 평가위원이 끼어든 횟수는{' '}
-                {state.interjectionCount}번이에요.
-              </p>
+              {/* 시작도 못 했으면 답변 수·리포트는 의미가 없어서 다시 연습하기만 */}
+              {ending !== 'notStarted' && (
+                <p className={shared.text}>
+                  {ending === 'finished' && isTimeUp && '연습 시간이 다 돼서 끝났어요. '}
+                  답변 {state.answeredCount}개를 마쳤어요. AI 평가위원이 끼어든 횟수는{' '}
+                  {state.interjectionCount}번이에요.
+                </p>
+              )}
               <div className={shared.actions}>
+                {ending !== 'notStarted' && (
+                  <button
+                    type="button"
+                    className={shared.primary}
+                    onClick={() => navigate(paths.qaReport(proposalId))}
+                  >
+                    질의응답 리포트 보기
+                  </button>
+                )}
                 <button
                   type="button"
-                  className={shared.primary}
-                  onClick={() => navigate(paths.qaReport(proposalId))}
+                  className={ending === 'notStarted' ? shared.primary : shared.outline}
+                  onClick={handleRetry}
                 >
-                  질의응답 리포트 보기
-                </button>
-                <button type="button" className={shared.outline} onClick={handleRetry}>
                   다시 연습하기
                 </button>
               </div>

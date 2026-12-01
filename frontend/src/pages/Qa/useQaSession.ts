@@ -6,13 +6,15 @@ import { INITIAL_QA_STATE, qaReducer } from './qaSession';
 export function useQaSession(options: QaTransportOptions) {
   const [state, dispatch] = useReducer(qaReducer, INITIAL_QA_STATE);
   const transportRef = useRef<QaTransport | null>(null);
-  // 연습 시작하기를 누를 때 쓸 값 (내가 추가한 질문은 나중에 불러와질 수 있어서 늘 최신 값을 들고 있음)
+  // 연습 시작하기를 누를 때 쓸 값 (제안을 바꾸면 바뀜 — 늘 최신 값을 들고 있음)
   const optionsRef = useRef(options);
   useEffect(() => {
     optionsRef.current = options;
   });
   const [answerSec, setAnswerSec] = useState(0); // 이번 답변을 시작한 뒤 걸린 시간(초)
   const [sessionSec, setSessionSec] = useState(0); // 연습을 시작한 뒤(3초를 다 센 뒤) 지난 시간(초)
+  // 음성 서버가 첫 신호를 보냈는지. 연결하는 동안(접속권 받기 등 몇 초)에는 연습 시간을 세지 않으려고 둠
+  const [isConnected, setIsConnected] = useState(false);
   // 이번 연습에서 답변한 시간을 모두 더한 값(초) — 끝냈을 때 창의 '평균 답변 시간'에 씀
   const [totalAnswerSec, setTotalAnswerSec] = useState(0);
 
@@ -36,10 +38,10 @@ export function useQaSession(options: QaTransportOptions) {
   const isRunning =
     state.phase === 'thinking' || state.phase === 'asking' || state.phase === 'answering';
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isRunning || !isConnected) return;
     const timer = setInterval(() => setSessionSec((value) => value + 1), 1000);
     return () => clearInterval(timer);
-  }, [isRunning]);
+  }, [isRunning, isConnected]);
 
   // 연습 시작하기: 통로를 만들어 음성 서버에 연결해 두고 3초를 셈 (세는 숫자는 화면이 useCountdown으로 보여 주고, 다 세면 begin을 부름)
   // 버튼을 누른 이때 만들어야 AI 목소리를 틀 수 있음 (브라우저 자동 재생 막기). 서버가 보내는 신호는 상태 규칙(qaReducer)에 넘김
@@ -47,7 +49,9 @@ export function useQaSession(options: QaTransportOptions) {
     transportRef.current?.close();
     const transport = createQaTransport(optionsRef.current);
     transportRef.current = transport;
+    setIsConnected(false);
     transport.onEvent((event) => {
+      setIsConnected(true);
       // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
       if (event.type === 'ERROR') {
         transport.close();

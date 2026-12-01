@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import type { QaServerEvent } from '@/types/qa';
-import { createVoiceTransport, type VoiceDeps, type VoiceSocket } from './qaVoiceTransport';
+import {
+  createVoiceTransport,
+  QA_MESSAGES,
+  type VoiceDeps,
+  type VoiceSocket,
+} from './qaVoiceTransport';
 
 // 가짜 WebSocket: 보낸 것을 기록하고, 서버 쪽에서 신호·소리를 보낼 수 있음
 class FakeSocket {
@@ -38,23 +43,52 @@ class FakeSocket {
   }
 }
 
-function setup(
-  options: { ticket?: () => Promise<string>; micFails?: boolean; myQuestions?: string[] } = {},
-) {
+interface SetupOptions {
+  audioOn?: boolean;
+  micFails?: boolean;
+  myQuestions?: string[];
+  ticket?: () => Promise<string>;
+  connectTimeoutMs?: number;
+}
+
+function setup(options: SetupOptions = {}) {
   const socket = new FakeSocket();
-  let micFrame: ((frame: ArrayBuffer) => void) | null = null;
+  let micChunk: ((chunk: ArrayBuffer) => void) | null = null;
+  let sending = false;
   let drained: (() => void) | null = null;
   const log: string[] = [];
   const deps: VoiceDeps = {
-    getTicket: options.ticket ?? (() => Promise.resolve('t-1')),
+    prepareAudio: async () => {
+      log.push('audio');
+      return options.audioOn ?? true;
+    },
+    openMic: async (onChunk) => {
+      log.push('mic open');
+      if (options.micFails) throw new Error('NotAllowedError');
+      micChunk = onChunk;
+      return {
+        setSending: (next) => {
+          log.push(`sending ${next}`);
+          sending = next;
+        },
+        flush: () => {
+          log.push('flush');
+          onChunk(new ArrayBuffer(100)); // 100ms가 안 된 남은 조각
+        },
+        close: () => log.push('mic close'),
+      };
+    },
+    getMyQuestions: async () => {
+      log.push('questions');
+      return options.myQuestions ?? [];
+    },
+    getTicket: () => {
+      log.push('ticket');
+      return options.ticket ? options.ticket() : Promise.resolve('t-1');
+    },
     openSocket: () => {
       log.push('openSocket');
       return socket as unknown as VoiceSocket;
-    },
-    startMic: (onFrame) => {
-      if (options.micFails) return Promise.reject(new Error('NotAllowedError'));
-      micFrame = onFrame;
-      return Promise.resolve(() => log.push('mic stop'));
     },
     player: {
       enqueue: (data) => log.push(`play ${data.byteLength}`),
@@ -62,8 +96,9 @@ function setup(
       stop: () => log.push('player stop'),
     },
     closeAudio: () => log.push('audio close'),
+    connectTimeoutMs: options.connectTimeoutMs,
   };
-  const transport = createVoiceTransport(options.myQuestions ?? [], deps);
+  const transport = createVoiceTransport(deps);
   const events: QaServerEvent[] = [];
   transport.onEvent((event) => events.push(event));
   return {
@@ -71,7 +106,10 @@ function setup(
     socket,
     events,
     log,
-    micSends: () => micFrame?.(new ArrayBuffer(3200)),
+    // 마이크가 100ms 조각을 냄 (보내기가 켜져 있을 때만 — 실제 마이크와 같음)
+    micSends: () => {
+      if (sending) micChunk?.(new ArrayBuffer(3200));
+    },
     finishPlaying: () => drained?.(),
     connected: () => vi.waitFor(() => expect(log).toContain('openSocket')),
   };
@@ -89,8 +127,14 @@ const QUESTION = {
   evaluator: 'tech',
 };
 
-describe('createVoiceTransport', () => {
-  it('연결되면 AUTH를 먼저 보내고, 연결 전에 받은 START를 내 질문과 함께 보냄', async () => {
+describe('연결 순서', () => {
+  it('소리 장치 → 마이크 → 내 질문 → 접속권 → 연결 (접속권은 연결 바로 앞에서)', async () => {
+    const qa = setup();
+    await qa.connected();
+    expect(qa.log).toEqual(['audio', 'mic open', 'questions', 'ticket', 'openSocket']);
+  });
+
+  it('연결되면 AUTH를 먼저 보내고, 연결 전에 받은 START를 연결하면서 받은 내 질문과 함께 보냄', async () => {
     const qa = setup({ myQuestions: ['PM 경험은요'] });
     qa.transport.send('START'); // 3초를 다 세기 전에 연결이 안 됐을 수도 있음
     await qa.connected();
@@ -102,14 +146,22 @@ describe('createVoiceTransport', () => {
     ]);
   });
 
-  it('내 질문이 없으면 START에 my_questions를 넣지 않음', async () => {
-    const qa = setup();
-    await qa.connected();
-    qa.socket.open();
-    qa.transport.send('START');
-    expect(qa.socket.commands().at(-1)).toEqual({ cmd: 'START' });
-  });
+  it('내 질문은 20개까지만 보내고, 없으면 START에 my_questions를 넣지 않음', async () => {
+    const many = setup({ myQuestions: Array.from({ length: 25 }, (_, i) => `질문 ${i}`) });
+    await many.connected();
+    many.socket.open();
+    many.transport.send('START');
+    expect(many.socket.commands().at(-1).my_questions).toHaveLength(20);
 
+    const none = setup();
+    await none.connected();
+    none.socket.open();
+    none.transport.send('START');
+    expect(none.socket.commands().at(-1)).toEqual({ cmd: 'START' });
+  });
+});
+
+describe('질문과 답변', () => {
   it('"다 읽음(done)"은 화면 재생이 끝난 뒤에 넘기고, 그 뒤 신호도 순서를 지킴', async () => {
     const qa = setup();
     await qa.connected();
@@ -131,20 +183,25 @@ describe('createVoiceTransport', () => {
     ]);
   });
 
-  it('마이크 소리는 START_ANSWER부터 FINISH_ANSWER까지만 보냄', async () => {
+  it('마이크 소리는 START_ANSWER 뒤부터 보내고, FINISH_ANSWER는 남은 소리를 먼저 보낸 다음에 보냄', async () => {
     const qa = setup();
     await qa.connected();
     qa.socket.open();
-    qa.micSends(); // 질문 듣는 중
+    qa.micSends(); // 질문 듣는 중 — 보내지 않음
     qa.transport.send('START_ANSWER');
     qa.micSends();
     qa.micSends();
     qa.transport.send('FINISH_ANSWER');
-    qa.micSends();
-    expect(qa.socket.frames()).toBe(2);
-    expect(qa.socket.commands().map((c) => c.cmd)).toEqual([
+    qa.micSends(); // 답변을 끝낸 뒤 — 보내지 않음
+    const kinds = qa.socket.sent.map((item) =>
+      typeof item === 'string' ? JSON.parse(item).cmd : `소리 ${item.byteLength}`,
+    );
+    expect(kinds).toEqual([
       'AUTH',
       'START_ANSWER',
+      '소리 3200',
+      '소리 3200',
+      '소리 100',
       'FINISH_ANSWER',
     ]);
   });
@@ -165,35 +222,113 @@ describe('createVoiceTransport', () => {
     await qa.connected();
     qa.socket.open();
     qa.socket.event({ type: 'SOMETHING_NEW' });
+    qa.socket.event({ type: 'AGENT_SPEAKING', state: 'weird' });
     qa.socket.onmessage?.({ data: 'not json' } as MessageEvent);
     qa.socket.event({ type: 'AGENT_THINKING' });
     await vi.waitFor(() => expect(qa.events).toEqual([{ type: 'AGENT_THINKING' }]));
   });
+});
 
-  it('접속권을 못 받으면 서버 문구로 오류를 알리고 연결하지 않음', async () => {
+describe('연결 실패 (연습을 시작하지 못함)', () => {
+  it('소리 장치가 안 켜지면 그 이유를 알리고 마이크는 열지 않음', async () => {
+    const qa = setup({ audioOn: false });
+    await vi.waitFor(() =>
+      expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.audio }]),
+    );
+    expect(qa.log).not.toContain('mic open');
+  });
+
+  it('마이크를 못 열면 마이크 안내를 알리고 접속권은 받지 않음', async () => {
+    const qa = setup({ micFails: true });
+    await vi.waitFor(() =>
+      expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.mic }]),
+    );
+    expect(qa.log).not.toContain('ticket');
+  });
+
+  it('접속권을 못 받으면 서버 문구로 오류를 알리고 마이크를 닫고 연결하지 않음', async () => {
     const qa = setup({
       ticket: () =>
-        Promise.reject(new ApiError(409, 'QA_NOT_READY', '먼저 발표 리허설을 끝내 주세요')),
+        Promise.reject(new ApiError(409, 'QA_NEEDS_PROPOSAL', '질의응답에는 제안서가 필요해요')),
     });
     await vi.waitFor(() =>
-      expect(qa.events).toEqual([{ type: 'ERROR', message: '먼저 발표 리허설을 끝내 주세요' }]),
+      expect(qa.events).toEqual([{ type: 'ERROR', message: '질의응답에는 제안서가 필요해요' }]),
     );
+    expect(qa.log).toContain('mic close');
     expect(qa.log).not.toContain('openSocket');
   });
 
-  it('마이크를 못 켜면 오류를 알리고 연결하지 않음', async () => {
-    const qa = setup({ micFails: true });
-    await vi.waitFor(() => expect(qa.events.map((e) => e.type)).toEqual(['ERROR']));
-    expect(qa.log).not.toContain('openSocket');
+  it('접속권 요청이 응답 없이 실패하면(인터넷 끊김) 브라우저 문장 대신 연결 실패 문장', async () => {
+    const qa = setup({ ticket: () => Promise.reject(new TypeError('Failed to fetch')) });
+    await vi.waitFor(() =>
+      expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.connect }]),
+    );
   });
 
+  it('연결이 열리기 전에 닫히면 "끊겼어요"가 아니라 연결 실패 문장을 한 번만 알림', async () => {
+    const qa = setup();
+    await qa.connected();
+    qa.socket.drop();
+    qa.socket.drop();
+    expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.connect }]);
+  });
+
+  it('연결이 정해진 시간 안에 안 열리면 연결 실패로 보고 정리함', async () => {
+    const qa = setup({ connectTimeoutMs: 20 });
+    await qa.connected();
+    await vi.waitFor(() =>
+      expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.connect }]),
+    );
+    expect(qa.socket.closed).toBe(true);
+    expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
+  });
+
+  it('제때 열리면 시간 제한은 지나가도 아무 일 없음', async () => {
+    const qa = setup({ connectTimeoutMs: 200 });
+    await qa.connected();
+    qa.socket.open();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(qa.events).toEqual([]);
+  });
+});
+
+describe('연습 도중의 오류와 정리', () => {
   it('오류 없이 연결이 끊기면 "끊겼어요" 오류를 한 번 알리고 마이크·소리를 정리함', async () => {
     const qa = setup();
     await qa.connected();
     qa.socket.open();
+    qa.socket.event({ type: 'AGENT_THINKING' });
     qa.socket.drop();
-    expect(qa.events).toEqual([{ type: 'ERROR', message: '음성 서버와 연결이 끊겼어요' }]);
-    expect(qa.log).toEqual(expect.arrayContaining(['mic stop', 'player stop', 'audio close']));
+    qa.socket.drop();
+    await vi.waitFor(() => expect(qa.events.at(-1)?.type).toBe('ERROR'));
+    expect(qa.events.filter((e) => e.type === 'ERROR')).toEqual([
+      { type: 'ERROR', message: QA_MESSAGES.dropped },
+    ]);
+    expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
+  });
+
+  it('연결은 열렸는데 서버에서 아무것도 받기 전에 닫히면(접속권 거절 등) 연결 실패 문장', async () => {
+    const qa = setup();
+    await qa.connected();
+    qa.socket.open();
+    qa.socket.drop();
+    expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.connect }]);
+  });
+
+  it('화면이 신호를 처리하다 던져도 줄이 멈추지 않고 끊긴 것으로 알린 뒤 정리함', async () => {
+    const qa = setup();
+    const seen: string[] = [];
+    qa.transport.onEvent((event) => {
+      seen.push(event.type);
+      if (event.type === 'QUESTION_STARTED') throw new Error('화면 오류');
+    });
+    await qa.connected();
+    qa.socket.open();
+    qa.socket.event(QUESTION);
+    qa.socket.event({ type: 'AGENT_THINKING' });
+    await vi.waitFor(() => expect(seen).toContain('ERROR'));
+    expect(qa.socket.closed).toBe(true);
+    expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
   });
 
   it('서버가 오류를 보내고 끊으면 그 오류만 알림', async () => {
@@ -215,15 +350,16 @@ describe('createVoiceTransport', () => {
     qa.transport.close();
     expect(qa.socket.commands().at(-1)).toEqual({ cmd: 'END_SESSION' });
     expect(qa.socket.closed).toBe(true);
-    expect(qa.log).toEqual(expect.arrayContaining(['mic stop', 'player stop', 'audio close']));
+    expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
     qa.socket.event({ type: 'AGENT_THINKING' });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(qa.events).toEqual([]);
   });
 
-  it('연결 전에 닫으면 접속권을 나중에 받아도 마이크를 켜지 않고 연결하지 않음', async () => {
+  it('연결 전에 닫으면 접속권을 나중에 받아도 연결하지 않음', async () => {
     let giveTicket: (ticket: string) => void = () => undefined;
     const qa = setup({ ticket: () => new Promise((resolve) => (giveTicket = resolve)) });
+    await vi.waitFor(() => expect(qa.log).toContain('ticket'));
     qa.transport.close();
     giveTicket('t-1');
     await new Promise((resolve) => setTimeout(resolve, 10));
