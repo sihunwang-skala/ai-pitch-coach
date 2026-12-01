@@ -22,9 +22,11 @@ async def run(clips, opts, out):
         for t in SEED_BANK[:2]: eng.queue.add(Question(t, priority=.6))
         rt = mk_rt(eng, lambda e: None, lambda pcm, m: None)
         audio, _ = sf.read(D / f"{cid}.wav", dtype="float32"); audio = np.concatenate([audio, np.zeros(3 * 16000, np.float32)]); end_t = a["dur"]
-        t0 = time.monotonic()
+        t0 = time.monotonic(); pressed = False
         for i in range(0, len(audio) - 512, 512):
-            await rt.feed(audio[i:i + 512]); w = t0 + (i + 512) / 16000 - time.monotonic()
+            await rt.feed(audio[i:i + 512])
+            if getattr(rt, "turn_mode", "auto") == "manual" and not pressed and (i + 512) / 16000 >= end_t: pressed = True; await rt.finish_answer()
+            w = t0 + (i + 512) / 16000 - time.monotonic()
             if w > 0: await asyncio.sleep(w)
         await asyncio.sleep(3)
         finals = [r for r in rt.responses if not r.get("interjection")]

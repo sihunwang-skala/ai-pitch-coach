@@ -10,7 +10,12 @@ def reader():
     q.put(None)
 threading.Thread(target=reader, daemon=True).start()
 syn = AV.AVSpeechSynthesizer.alloc().init()
-voice = next(v for v in AV.AVSpeechSynthesisVoice.speechVoices() if v.name() == "Yuna" and v.language().startswith("ko"))
+import os
+_ko = [v for v in AV.AVSpeechSynthesisVoice.speechVoices() if v.language().startswith("ko")]
+_want = os.environ.get("AV_VOICE")                       # optional: exact voice identifier
+voice = next((v for v in _ko if v.identifier() == _want), None) if _want else None
+if voice is None: voice = max((v for v in _ko if v.name() == "Yuna"), key=lambda v: v.quality())     # best installed Yuna (premium > enhanced > compact)
+sys.stderr.write(f"av_worker voice: {voice.identifier()} quality={voice.quality()}\n")
 out = sys.stdout.buffer
 def send(i, arr):
     b = arr.astype(np.float32).tobytes(); out.write(struct.pack("<II", i, len(b)) + b); out.flush()
