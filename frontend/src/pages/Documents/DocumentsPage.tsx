@@ -24,7 +24,7 @@ import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { UploadCard, type RowError } from './components/UploadCard';
 import { findDocument } from './documentRows';
-import { withAdded, withRemoved, withSuggestions } from './keywordList';
+import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
 export function DocumentsPage() {
@@ -63,22 +63,38 @@ function Documents({ proposalId }: { proposalId: number }) {
   const keywords = keyMessages.data ?? [];
   const saveKeywords = useSaveKeyMessagesMutation(proposalId);
   const suggest = useSuggestKeyMessagesMutation(proposalId);
+  // AI 추천이 새로 넣을 키워드를 하나도 못 줬을 때 (저장하지 않고 이 문장만 보여 줌)
+  const [noSuggestion, setNoSuggestion] = useState(false);
   const keywordError =
-    keyMessages.error?.message ?? suggest.error?.message ?? saveKeywords.error?.message ?? null;
+    keyMessages.error?.message ??
+    suggest.error?.message ??
+    saveKeywords.error?.message ??
+    (noSuggestion ? '자료에서 추천할 키워드를 찾지 못했어요' : null);
 
   function handleAddKeyword(text: string) {
+    setNoSuggestion(false);
     saveKeywords.mutate(withAdded(keywords, text));
   }
 
   function handleRemoveKeyword(id: number) {
+    setNoSuggestion(false);
     saveKeywords.mutate(withRemoved(keywords, id));
   }
 
   // AI 추천: 후보를 받아 직접 추가한 줄 아래에 추천 줄로 넣고 저장 (받는 동안 목록은 못 고침)
+  // 새로 넣을 추천이 하나도 없으면(엔진이 빈 목록을 줌 등) 저장하지 않음 — 저장하면 예전 추천 줄이 다 지워짐 (#146 승민 님)
   function handleDraftKeywords() {
     saveKeywords.reset(); // 지난 저장 실패 문장을 지움
+    setNoSuggestion(false);
     suggest.mutate(undefined, {
-      onSuccess: (suggestions) => saveKeywords.mutate(withSuggestions(keywords, suggestions)),
+      onSuccess: (suggestions) => {
+        const next = withSuggestions(keywords, suggestions);
+        if (!hasSuggestion(next)) {
+          setNoSuggestion(true);
+          return;
+        }
+        saveKeywords.mutate(next);
+      },
     });
   }
 
