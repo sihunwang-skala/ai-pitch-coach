@@ -1,6 +1,7 @@
 """Six evaluator agents and the supervisor."""
 import asyncio
 from qa_lab.core import panel as P
+from qa_lab.core.panel import owner_of
 from qa_lab.core.evaluators import ALL
 from qa_lab.core.live_questions import LiveQuestions
 from qa_lab.core.engine import QAEngine
@@ -44,18 +45,19 @@ def rows_for(counts):
     rows = [{"id": f"{k}-{i}", "rank": 2, "evaluator": k} for k, n in counts.items() for i in range(n)]
     return sorted(rows, key=lambda r: int(r["id"].split("-")[1]))
 
-def test_everyone_gets_two_turns_in_random_rounds_before_anyone_gets_a_third():
-    orders = set()
-    for seed in range(20):
-        got = P.take_turns(rows_for(COUNTS), seed=seed)
-        first = [r["evaluator"] for r in got[:12]]
-        assert sorted(first[:6]) == sorted(COUNTS) and sorted(first[6:]) == sorted(COUNTS)          # two full rounds
-        assert len(got) == 49 and len({r["id"] for r in got}) == 49 and all(a != b for a, b in zip(first, first[1:]))
-        for k in COUNTS: assert [r["id"] for r in got if r["evaluator"] == k] == [f"{k}-{i}" for i in range(COUNTS[k])]        # own order kept
-        most = max(__import__("collections").Counter(r["evaluator"] for r in got[:18]).values())
-        assert most <= 4                                                                           # 49 questions, and still nobody takes over
-        orders.add(tuple(first))
-    assert len(orders) > 5 and P.take_turns(rows_for(COUNTS), seed=3) == P.take_turns(rows_for(COUNTS), seed=3)
+def test_order_follows_rank_and_nobody_is_forced_to_speak():
+    rows = rows_for({"tech": 4, "price": 1, "people": 0})
+    got = P.take_turns(rows, seed=1)
+    assert [r["id"] for r in got] == [r["id"] for r in rows]                         # rank order kept, nothing invented
+    assert all(r["evaluator"] != "people" for r in got)                              # no question, no turn
+
+def test_no_evaluator_takes_more_than_two_in_a_row_while_another_waits_at_the_same_rank():
+    rows = rows_for({"business": 10, "tech": 2, "people": 1})
+    got = P.take_turns(rows)
+    for i in range(2, len(got)):
+        if owner_of(got[i]) == owner_of(got[i - 1]) == owner_of(got[i - 2]):
+            waiting = {owner_of(r) for r in got[i:] if r["rank"] == got[i]["rank"]} - {owner_of(got[i])}
+            assert not waiting                                  # a third in a row only when no one else waits at that rank
 
 def test_the_opener_stays_and_what_was_asked_counts():
     rows = rows_for({"tech": 3, "price": 3})

@@ -97,25 +97,19 @@ async def supervise(lq):
 def owner_of(row: dict) -> str:
     return row.get("evaluator") or evaluator_of(row.get("question", ""))
 
-TURNS_EACH = 2           # every evaluator who has questions gets this many before anyone gets more
+STREAK = 2               # one evaluator may ask this many in a row, only while another one has a question of the same rank waiting
 
-def take_turns(rows: list[dict], asked: dict | None = None, seed: int = 0, each: int = TURNS_EACH) -> list[dict]:
-    """The asking order across evaluators. rows come in rank order and each evaluator's own questions keep that order.
-    First, rounds: everyone who has a question and has asked fewer than `each` gets one per round, in a random order per round
-    (the same for the whole practice). Then whoever has asked least goes next, so the one with many questions never takes over.
-    asked: how many new topics each evaluator has already opened in this practice. With nothing asked, rows[0] stays the opener."""
+def take_turns(rows: list[dict], asked: dict | None = None, seed: int = 0, streak: int = STREAK) -> list[dict]:
+    """The asking order. Nothing is handed out by turn: the order is the rank order (the most important question first), and an
+    evaluator with no question says nothing. Only one thing is kept in check: nobody asks `streak` questions in a row while another
+    evaluator waits with a question of the same rank. Ties between equal ranks go to whoever has asked least so far."""
     left = list(rows); done = dict(asked or {}); out: list[dict] = []
-    def take(row):
-        left.remove(row); out.append(row); done[owner_of(row)] = done.get(owner_of(row), 0) + 1
-    if left and not any(done.values()): take(left[0])
     while left:
-        owners = {owner_of(r) for r in left}; low = min(done.get(o, 0) for o in owners)
-        who = {o for o in owners if done.get(o, 0) == low}
-        last = owner_of(out[-1]) if out else None
-        if len(who) > 1: who.discard(last)
-        if low < each:
-            draw = [e.key for e in ALL]; random.Random(f"{seed}-{low}").shuffle(draw)
-            pick = next(o for o in draw if o in who)
-        else: pick = owner_of(next(r for r in left if owner_of(r) in who))          # a tie: the one whose next question ranks higher
-        take(next(r for r in left if owner_of(r) == pick))
+        top = left[0]["rank"]; same = [r for r in left if r["rank"] == top]
+        last = [owner_of(r) for r in out[-streak:]]
+        blocked = len(last) == streak and len(set(last)) == 1 and last[0] is not None
+        pool = [r for r in same if not (blocked and owner_of(r) == last[0])] or same
+        pick = min(pool, key=lambda r: (done.get(owner_of(r), 0), left.index(r)))            # least asked first, then rank order
+        left.remove(pick); out.append(pick); done[owner_of(pick)] = done.get(owner_of(pick), 0) + 1
     return out
+
