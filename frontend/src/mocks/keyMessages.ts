@@ -1,6 +1,6 @@
 // 자료 올리기 '핵심 키워드' 개발용 가짜 데이터 — GET·PUT /api/proposals/{proposalId}/key-messages와 같은 모양 (피그마 예시 값)
 // 메모리에만 들고 있어서 새로고침하면 처음 값으로 돌아감
-import type { KeyMessage, KeyMessagesUpdateRequest } from '@/types/api';
+import type { KeyMessage, KeyMessageSuggestion, KeyMessagesUpdateRequest } from '@/types/api';
 
 function auto(id: number, text: string, slide: number): KeyMessage {
   return { id, text, source: 'AUTO', why: `${slide}장에서 강조한 내용이에요`, slide };
@@ -34,4 +34,19 @@ export function mockUpdateKeyMessages(
   });
   byProposal = { ...byProposal, [proposalId]: saved };
   return new Promise((resolve) => setTimeout(() => resolve(saved), 300));
+}
+
+// POST …/key-messages/auto처럼 후보만 돌려줌 (저장은 안 함). 엔진이 오래 걸리는 것을 흉내 내려고 조금 기다림
+export function mockSuggestKeyMessages(): Promise<KeyMessageSuggestion[]> {
+  const suggestions: KeyMessageSuggestion[] = [
+    { text: '클라우드 전환으로 TCO 30% 절감', why: '4장에서 강조한 내용이에요', slide: 4 },
+    { text: '무중단 전환으로 서비스 공백 없는 이관', why: '7장에서 강조한 내용이에요', slide: 7 },
+    {
+      text: '보안 인증(ISMS-P) 확보로 공공 보안 요건 충족',
+      why: '9장에서 강조한 내용이에요',
+      slide: 9,
+    },
+    { text: '24시간 관제로 장애 대응 시간 단축', why: '11장에서 강조한 내용이에요', slide: 11 },
+  ];
+  return new Promise((resolve) => setTimeout(() => resolve(suggestions), 1500));
 }

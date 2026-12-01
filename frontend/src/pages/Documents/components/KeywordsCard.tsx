@@ -1,28 +1,43 @@
 // pages/Documents/components/KeywordsCard.tsx — '2. 핵심 키워드 정리' 카드 (피그마 section.card.keywords)
-// 위: 입력 칸과 추가 버튼 / 아래: 키워드 줄들 (칩 · 글 · ✕). 줄이 많으면 목록 안에서만 스크롤
+// 위: 입력 칸 · 추가 · ✦ AI 추천(추천 줄이 있으면 ✦ 다시 추천) / 아래: 키워드 줄들 (칩 · 글 · ✕). 줄이 많으면 목록 안에서만 스크롤
 import { useState, type FormEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { KeyMessage } from '@/types/api';
-import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS, getSourceChip } from '../keywordList';
+import {
+  MAX_KEYWORD_LENGTH,
+  MAX_KEYWORDS,
+  getSourceChip,
+  hasNoRoomForSuggestions,
+} from '../keywordList';
 import styles from './cards.module.css';
+import { CloseIcon } from './icons';
 
 interface KeywordsCardProps {
   keywords: KeyMessage[];
   isSaving: boolean; // 저장하는 중이면 추가·지우기를 잠깐 막음
+  isDrafting: boolean; // AI 추천을 받는 중 (오래 걸릴 수 있음)
   errorMessage: string | null; // 저장에 실패했을 때 서버가 준 문장
   onAdd: (text: string) => void;
   onRemove: (id: number) => void;
+  onDraft: () => void; // AI가 자료에서 키워드를 뽑아 추천 줄을 새로 채움
 }
 
 export function KeywordsCard({
   keywords,
   isSaving,
+  isDrafting,
   errorMessage,
   onAdd,
   onRemove,
+  onDraft,
 }: KeywordsCardProps) {
   const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
   const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
+  // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 직접 추가한 줄은 그대로, 추천 줄만 새로 바뀜
+  const hasSuggestions = keywords.some((keyword) => keyword.source === 'AUTO');
+  const draftText = isDrafting ? '✦ 만드는 중…' : hasSuggestions ? '✦ 다시 추천' : '✦ AI 추천';
+  // 직접 추가한 줄로 다 찼으면 추천이 들어갈 자리가 없어서 끔 (추가 버튼처럼, #146 승민 님)
+  const noRoom = hasNoRoomForSuggestions(keywords);
 
   // Enter를 누르거나 추가 버튼을 눌렀을 때
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -37,7 +52,6 @@ export function KeywordsCard({
     <section className={`${styles.card} ${styles.loose}`}>
       <header className={styles.head}>
         <h2 className={styles.title}>2. 핵심 키워드 정리</h2>
-        <span className={styles.countChip}>{keywords.length}개</span>
       </header>
 
       <form className={styles.keywordForm} onSubmit={handleSubmit}>
@@ -52,6 +66,15 @@ export function KeywordsCard({
         />
         <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
           추가
+        </button>
+        <button
+          type="button"
+          className={styles.draftButton}
+          disabled={isSaving || isDrafting || noRoom}
+          aria-busy={isDrafting}
+          onClick={onDraft}
+        >
+          {draftText}
         </button>
       </form>
 
@@ -82,18 +105,5 @@ export function KeywordsCard({
         })}
       </ul>
     </section>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path
-        d="M3.5 3.5l7 7M10.5 3.5l-7 7"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
   );
 }
