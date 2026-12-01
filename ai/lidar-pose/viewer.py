@@ -9,6 +9,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from uuid import uuid4
 
 import cv2
 import numpy as np
@@ -105,6 +106,7 @@ class Session:
         self.pair_url = None
         self.pair_qr = None
         self.reference = NeutralCalibration()
+        self.receiver_run_id = uuid4().hex
         self.frame_seq = 0
         self.change_connection("waiting", "입력 장치를 확인하고 있습니다.")
 
@@ -176,6 +178,7 @@ class Session:
                 "connection": "waiting" if stalled else self.connection,
                 "message": "새 프레임을 기다리고 있습니다." if stalled else self.message,
                 "tracking": fresh and self.tracking,
+                "receiver_run_id": self.receiver_run_id,
                 "frame_seq": self.frame_seq if fresh else None,
                 "frame_age_ms": round((time.monotonic() - self.captured) * 1000) if fresh else None,
                 "angles": self.angles if fresh else None,
@@ -334,7 +337,7 @@ def handler_for(session, port):
                 # The full status can contain a Wi-Fi pairing URL. Export only the display fields.
                 status = session.status()
                 values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles",
-                                                  "movement", "frame_seq", "frame_age_ms")}
+                                                  "movement", "receiver_run_id", "frame_seq", "frame_age_ms")}
                 if status["source"] not in ("cable", "demo"):
                     values["angles"] = None
                     values["movement"] = None

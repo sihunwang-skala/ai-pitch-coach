@@ -48,6 +48,18 @@ class CompareTrialTest(unittest.TestCase):
         self.assertEqual(rows[1], (300, (0, 0), (None, None, None)))
         self.assertEqual(rows[2], (700, (None, None), (None, None, None)))
 
+    def test_same_frame_numbers_after_receiver_restart(self):
+        first = dict(sample(200, 13, 5), receiver_run_id="first")
+        second = dict(sample(900, 13, 40), receiver_run_id="second")
+        samples = [first, dict(first, t_ms=280), dict(sample(330, 15, 7), receiver_run_id="first"),
+                   {"t_ms": 500, "connection": "unreachable"},
+                   second, dict(sample(1200, 15, 48), receiver_run_id="second"),
+                   dict(second, t_ms=1350)]
+        rows = align(experiment(samples), {"schema": "research-1", "frames": []})
+        self.assertEqual([(t, lidar[0]) for t, _, lidar in rows],
+                         [(200, 5), (280, None), (330, 7), (500, None),
+                          (900, 40), (1200, 48), (1350, None)])
+
     def test_same_pose_after_neutral_has_zero_sensor_difference(self):
         holds = [{"target_deg": 0, "start_ms": 0, "end_ms": 500},
                  {"target_deg": 30, "start_ms": 700, "end_ms": 1200}]

@@ -106,7 +106,8 @@ function recordSample(requested, data) {
   const frameTime = Number.isFinite(data?.frame_age_ms)
     ? Math.round((requested + received) / 2 - experiment.t0 - data.frame_age_ms) : null;
   experiment.samples.push({
-    t_ms: t, frame_t_ms_est: frameTime, frame_seq: data?.frame_seq ?? null,
+    t_ms: t, frame_t_ms_est: frameTime,
+    receiver_run_id: data?.receiver_run_id ?? null, frame_seq: data?.frame_seq ?? null,
     source: data?.source ?? null, connection: data?.connection ?? "unreachable",
     tracking: data?.tracking ?? false, calibration: data?.calibration ?? null,
     angles: data?.angles ?? null, movement: data?.movement ?? null,

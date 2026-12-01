@@ -65,9 +65,10 @@ def align(experiment, research):
     for s in experiment["samples"]:
         # Use the poll time for misses, so disconnections and stale frames count in coverage.
         t, frame_t, seq = s["t_ms"], s.get("frame_t_ms_est"), s.get("frame_seq")
-        fresh = finite(frame_t) and seq is not None and seq not in seen
+        frame_key = (s.get("receiver_run_id"), seq)
+        fresh = finite(frame_t) and seq is not None and frame_key not in seen
         if fresh:
-            seen.add(seq)
+            seen.add(frame_key)
             if frame_t < 0:
                 continue
             t = frame_t

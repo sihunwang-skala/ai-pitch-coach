@@ -33,11 +33,22 @@ class RehearsalAngleTests(unittest.TestCase):
         self.assertEqual((status, origin), (200, site))
         self.assertEqual(json.loads(data), dict(source="cable", connection="waiting",
                                                calibration="needed", tracking=False, angles=None, movement=None,
+                                               receiver_run_id=self.session.receiver_run_id,
                                                frame_seq=None, frame_age_ms=None))
         for path in ("/api/status", "/frame.jpg", "/depth.jpg", "/pair.png"):
             self.assertIsNone(self.get(path, site)[1])
         status, origin, _ = self.get("/api/rehearsal/angles", "https://other.example")
         self.assertEqual((status, origin), (403, None))
+
+    def test_receiver_id_survives_usb_reconnect_but_changes_on_restart(self):
+        run_id = self.session.status()["receiver_run_id"]
+        self.assertTrue(run_id)
+        self.session.update(*synthetic_input(0))
+        self.session.change_connection("waiting", "USB")
+        self.session.update(*synthetic_input(0))
+        reconnected = self.session.status()
+        self.assertEqual((reconnected["receiver_run_id"], reconnected["frame_seq"]), (run_id, 2))
+        self.assertNotEqual(Session("cable").status()["receiver_run_id"], run_id)
 
     def test_api_returns_partial_angles_and_actionable_arm_reason(self):
         self.session.update(*synthetic_input(0))
