@@ -5,9 +5,10 @@ import { VISION_FPS, type TimelineFrame } from '@/lib/visionDetect';
 
 // 분석 요청에 넣는 timeline. 칸 이름은 엔진 화면(rehearse.js upload)과 같음
 //  - frames: 0.1초마다 감지한 얼굴·자세·손 (lib/visionDetect) → 시선·몸 흔들림·손짓·얼굴 만지기 지표
+//    슬라이드 쪽으로 몸 돌림(SLIDE_STARE·SLIDE_REF)도 여기 몸 방향(tw)으로 나옴 (#191 은주 님)
 //    감지한 장면이 없으면(null이거나 빔) fps·frames를 빼고 보냄 → 분석은 되고 그 지표만 빠짐
 //  - live_caption: 실시간 발표의 받아쓰기 세션 → 엔진이 녹화 중 받아 적은 단어를 분석에 다시 씀
-//  - slide_video: 엔진이 영상 속 PPT 화면을 읽어 장 넘김을 찾게 함 (슬라이드 쪽으로 몸 돌림 SLIDE_STARE·SLIDE_REF)
+//  - slide_video: 엔진이 영상 속 PPT 화면을 읽어 장 넘김을 찾게 함
 //    올린 영상에만 넣음 (감지를 건너뛰어도) — 카메라 녹화에는 PPT가 안 찍혀서 읽는 시간만 들고,
 //    잘못 찾으면 스크립트로 어림한 장 넘김을 덮을 수 있음 (#191 승민 님 1, 엔진 화면도 영상 파일에만 있는 옵션)
 // 넣을 칸이 하나도 없으면 빈 timeline
