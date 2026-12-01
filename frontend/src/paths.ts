@@ -3,7 +3,6 @@ export const paths = {
   // 로그인 전 화면
   landing: () => '/',
   login: () => '/login',
-  signup: () => '/signup',
   pricing: () => '/pricing',
 
   // 제안 밖

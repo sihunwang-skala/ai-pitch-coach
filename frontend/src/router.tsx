@@ -1,9 +1,10 @@
 // src/router.tsx — 라우트 정의 (주소 → 화면 연결). 주소를 만드는 함수는 src/paths.ts
 // 화면 구성과 순서는 피그마 v4 기준. PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-import { createBrowserRouter } from 'react-router';
+import { createBrowserRouter, Navigate } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
+import { paths } from '@/paths';
 import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
@@ -11,7 +12,6 @@ import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
-import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
 import { PricingPage } from '@/pages/Pricing/PricingPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
@@ -31,7 +31,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <RootPage /> }, // 승민 (랜딩)
       { path: '/login', element: <LoginPage /> }, // 인서
-      { path: '/signup', element: <PlaceholderPage name="회원가입" /> }, // 인서 (화면만)
+      { path: '/signup', element: <Navigate to={paths.login()} replace /> }, // 회원가입 없음(계정 5개 고정) — 예전 주소로 오면 로그인으로
       { path: '/pricing', element: <PricingPage /> }, // 승민 (화면만, 결제 없음)
     ],
   },
