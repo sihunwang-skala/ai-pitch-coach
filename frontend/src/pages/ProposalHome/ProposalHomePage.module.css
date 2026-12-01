@@ -243,7 +243,14 @@
 }
 
 /* ── 발표 팁 띠 ── */
+/* 장 두 개를 같은 칸에 겹침 (grid 1칸). perspective가 있어야 넘기는 장이 입체로 보임 */
 .tip {
+  display: grid;
+  perspective: 900px;
+}
+
+.tipPage {
+  grid-area: 1 / 1;
   padding: var(--space-3) var(--space-4-5);
   border-radius: var(--radius-lg);
   background: linear-gradient(90deg, var(--color-header), var(--color-primary));
@@ -252,6 +259,37 @@
   font-weight: var(--font-weight-medium);
   color: var(--color-on-primary);
   text-align: center;
+}
+
+/* 지난 팁: 위쪽 모서리를 축으로 아래쪽이 들려 위로 넘어감 (책장 넘기기) */
+.tipTurn {
+  transform-origin: top center;
+  backface-visibility: hidden;
+  animation: tip-turn 0.6s cubic-bezier(0.45, 0, 0.55, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes tip-turn {
+  0% {
+    transform: rotateX(0deg);
+    box-shadow: 0 6px 10px var(--color-shadow);
+  }
+
+  60% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: rotateX(100deg);
+    box-shadow: 0 18px 24px var(--color-shadow);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tipTurn {
+    display: none;
+  }
 }
 
 /* ── 이어서 할 일 + 발표까지 달력 ── */

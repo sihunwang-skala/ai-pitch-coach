@@ -206,21 +206,29 @@ function RecentCard({ proposalId, attempts }: { proposalId: number; attempts: At
   );
 }
 
-// 발표 팁 띠 — 4초마다 다음 팁. 움직임을 줄이도록 설정한 사용자에게는 첫 팁만
+// 발표 팁 띠 — 4초마다 다음 팁. 넘어갈 때 앞 팁이 아래에서 위로 책장처럼 넘어가고 그 밑에 다음 팁이 보임
+// 두 장을 같은 자리에 겹쳐 둠: 밑장 = 지금 팁, 윗장 = 방금 지난 팁(넘어가는 움직임이 끝나면 사라짐)
+// 움직임을 줄이도록 설정한 사용자에게는 첫 팁만 (넘기지 않음)
 function TipBanner() {
-  const [index, setIndex] = useState(0);
+  const [tick, setTick] = useState(0); // 넘긴 횟수. 지금 팁 = tick번째, 지난 팁 = tick - 1번째
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = setInterval(
-      () => setIndex((value) => (value + 1) % HOME_TIPS.length),
-      TIP_INTERVAL_MS,
-    );
+    const timer = setInterval(() => setTick((value) => value + 1), TIP_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
+  const current = HOME_TIPS[tick % HOME_TIPS.length];
+  const previous = tick === 0 ? null : HOME_TIPS[(tick - 1) % HOME_TIPS.length];
+
   return (
-    <p className={styles.tip} role="note" aria-label="발표 팁">
-      {HOME_TIPS[index]}
-    </p>
+    <div className={styles.tip} role="note" aria-label="발표 팁">
+      <p className={styles.tipPage}>{current}</p>
+      {previous !== null && (
+        // key: 넘길 때마다 새로 그려서 움직임이 처음부터 다시 돎
+        <p key={tick} className={`${styles.tipPage} ${styles.tipTurn}`} aria-hidden="true">
+          {previous}
+        </p>
+      )}
+    </div>
   );
 }
 
