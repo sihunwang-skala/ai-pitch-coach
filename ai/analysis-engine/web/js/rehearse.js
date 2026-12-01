@@ -213,7 +213,9 @@ async function start() {
   if (mode === "file" && !file) return $("file").click();
   if (!$("consent").checked) { $("status").textContent = "촬영 동의에 체크해야 시작할 수 있습니다"; $("consent").focus(); return; }
   $("status").textContent = "";
+  researchRecordingId = undefined;
   if (mode === "file") return analyzeFile();
+  if (!window.dispatchEvent(new Event("rehearsal-before-camera-start", { cancelable: true }))) return;
   running = true;
   $("start").hidden = true;
   $("stop").hidden = false;
@@ -247,7 +249,8 @@ async function start() {
     recorder.start(1000);
     const t0 = performance.now();
     clock = () => (performance.now() - t0) / 1000;
-    window.dispatchEvent(new CustomEvent("rehearsal-recording-start", { detail: { t0 } }));
+    if ($("optResearch").checked) researchRecordingId = globalThis.crypto?.randomUUID?.();
+    window.dispatchEvent(new CustomEvent("rehearsal-recording-start", { detail: { t0, recordingId: researchRecordingId } }));
   } else {
     video.muted = false;
     video.currentTime = 0;
@@ -483,6 +486,7 @@ let stop = () => {};
 
 // ── 연구 모드 원자료(구현기록 75): 장면마다 받은 _raw를 시각(t)으로 모아 두었다가 업로드 때 gzip JSON 파일 하나로 보낸다
 const research = new Map();  // t → raw (모델을 따로 훑으면 같은 t에 합친다)
+let researchRecordingId;
 const keepRaw = (f, t) => {
   if (!f?._raw) return;
   const { face_bs_names, ...r } = f._raw;
@@ -493,6 +497,7 @@ async function researchBlob(models) {
   if (!research.size) return null;
   const body = JSON.stringify({
     schema: "research-1", fps: 10, created: new Date().toISOString(), models,
+    recording_id: researchRecordingId,
     face_bs_names: research.names || null,
     note: "pose/pose_world: 몸 33점 [x,y,z,보임]/[x,y,z m], hands: [{side, pts 21×[x,y,z], world 21×[x,y,z m], gesture}], face_bs: 표정 계수(face_bs_names 순서), face_mat: 머리 방향 4×4(열 우선)",
     frames: [...research.entries()].sort((a, b) => a[0] - b[0]).map(([t, r]) => ({ t, ...r })),
