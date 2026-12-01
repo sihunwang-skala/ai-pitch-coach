@@ -55,6 +55,17 @@ class QaTicketServiceTest {
     }
 
     @Test
+    void 최종_전사_한_번_더_보내기가_실패하거나_예외여도_접속권은_넘김() { // 녹화 끝 때 이미 갔을 수 있어 막지 않음 (#167 인서 님 3)
+        when(qaTalkClient.requestTicket("abc123")).thenReturn(new QaTicket(QaResult.OK, "t-1", 120));
+        when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt()))
+                .thenReturn(QaResult.FAILED)
+                .thenThrow(new IllegalStateException("연결 끊김"));
+
+        assertThat(service.issue(7L)).isEqualTo(new QaTicketResponse("t-1", 120));
+        assertThat(service.issue(7L)).isEqualTo(new QaTicketResponse("t-1", 120));
+    }
+
+    @Test
     void Q_A가_발표를_모르면_리포트로_다시_만든_뒤_다시_받음() { // 다시 켜짐·6시간 지남·올린 영상
         when(qaTalkClient.requestTicket("abc123"))
                 .thenReturn(new QaTicket(QaResult.UNKNOWN_TALK, null, null), new QaTicket(QaResult.OK, "t-2", 120));

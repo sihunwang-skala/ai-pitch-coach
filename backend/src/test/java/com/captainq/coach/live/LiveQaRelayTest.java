@@ -244,6 +244,22 @@ class LiveQaRelayTest {
     }
 
     @Test
+    void 녹화가_끝나면_조각_보내기_잠금을_지움() { // 쌓아 두지 않게 (#167 인서 님 3)
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(new LiveSessionService.LiveState(false, 0));
+        when(engineClient.fetchLiveTranscript("abc123", 0, true)).thenReturn(text("전체", 10.0));
+        when(liveSessionService.end(7L, "abc123")).thenReturn(new LiveSessionService.LiveEnd(false, 1, 0, 10.0));
+        when(qaTalkClient.start(anyString(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+        when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt())).thenReturn(QaResult.OK);
+
+        relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS);
+        assertThat(relay.hasSendLock("abc123")).isTrue();
+
+        relay.end(7L, "abc123", 0);
+
+        assertThat(relay.hasSendLock("abc123")).isFalse();
+    }
+
+    @Test
     void 최종_전사를_못_꺼내면_끝내지_않아_다시_누를_수_있음() {
         when(engineClient.fetchLiveTranscript("abc123", 0, true))
                 .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));

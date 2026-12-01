@@ -164,8 +164,13 @@ public class QaTalkClient {
             } catch (HttpClientErrorException e) {
                 if (e.getStatusCode().value() != 429) {
                     String code = errorCode(e);
-                    log.warn("Q&A 서버가 거절함: path={} talkId={} status={} code={}", path, talkId,
-                            e.getStatusCode().value(), code);
+                    if ("ended".equals(code)) {
+                        // 이미 끝난 발표에 end를 또 보냄 — 접속권 줄 때마다 한 번 더 보내서(ensureEnded) 정상인 경우라 INFO
+                        log.info("Q&A가 이미 끝난 발표라 넘김: path={} talkId={}", path, talkId);
+                    } else {
+                        log.warn("Q&A 서버가 거절함: path={} talkId={} status={} code={}", path, talkId,
+                                e.getStatusCode().value(), code);
+                    }
                     return "unknown_talk".equals(code) ? QaResult.UNKNOWN_TALK : QaResult.REJECTED;
                 }
                 if (attempt >= attempts) {

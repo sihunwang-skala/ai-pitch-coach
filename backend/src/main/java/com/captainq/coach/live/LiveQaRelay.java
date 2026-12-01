@@ -234,6 +234,11 @@ public class LiveQaRelay {
         }
     }
 
+    // 테스트용: 녹화 끝 뒤 보내기 잠금이 지워졌는지 확인
+    boolean hasSendLock(String liveId) {
+        return sendLocks.containsKey(liveId);
+    }
+
     // since 뒤로 확정된 문장을 꺼내 보내고, 받았으면(또는 다시 보내도 같은 거절이면) 넘긴 위치를 앞으로. 보낼 글이 없으면 OK
     private QaResult sendTextSince(String liveId, double since, Long proposalId) {
         EngineLiveText confirmed = engineClient.fetchLiveTranscript(liveId, since, false);
