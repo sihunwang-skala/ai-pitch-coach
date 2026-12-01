@@ -134,7 +134,8 @@ export function ReportLoading({ proposalId, attemptId }: ReportLoadingProps) {
 }
 
 // 리포트 카드 자리 — 글 없이 회색 막대만, 빛이 비스듬히 지나가며 일렁임. 화면을 읽어 주는 프로그램에는 숨김
-function ReportSkeleton() {
+// 리포트를 처음 받는 동안(ReportPage)에도 이것만 따로 씀
+export function ReportSkeleton() {
   return (
     <div className={styles.skeleton} aria-hidden="true">
       {/* 영상 다시 보기: 제목 줄 → 왼쪽 영상 + 오른쪽 문제 구간 → 장별 칸 */}

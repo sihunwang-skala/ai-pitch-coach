@@ -3,7 +3,6 @@
 // 제목·탭·회차 고르기·내보내기는 바깥 틀(RehearsalLayout)의 머리에 있음. 내보내기(PDF·그림·글자)는 ExportDialog
 import { useRef, useState, type RefObject } from 'react';
 import { useParams } from 'react-router';
-import { Loading } from '@/components';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { isReportNotReady, useReportQuery } from '@/queries/report';
 import type { ReportView, VideoSource } from '@/types/api';
@@ -11,7 +10,7 @@ import { parseId } from '@/utils/params';
 import { CoachChat } from './components/CoachChat';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
-import { ReportLoading } from './components/ReportLoading';
+import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
 import { pickProblems, printTitle } from './reportRules';
@@ -26,7 +25,15 @@ export function ReportPage() {
 
   // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
   if (proposalId === null || attemptId === null) return null;
-  if (isPending) return <Loading />;
+  // 받는 동안: 도는 표시 대신 리포트 카드 자리를 회색으로 (피그마 '리포트 · 발표 리포트 (불러오는 중)'의 아래쪽)
+  // 받고 나면 같은 자리에 카드가 들어와서 화면이 덜 흔들림. 회색 자리는 읽어 줄 글이 없어서 상태만 따로 알림
+  if (isPending) {
+    return (
+      <div role="status" aria-label="발표 리포트를 불러오는 중이에요">
+        <ReportSkeleton />
+      </div>
+    );
+  }
   // 분석 중(409 REPORT_NOT_READY): 리포트 자리를 회색으로 두고 '리포트 만드는 중' — 끝나면 리포트를 다시 받아 바로 바뀜
   // key: 다른 회차로 넘어가면 지켜보던 회차(떠날 때 알림에 올림)도 새로 정함
   // 바깥 회색 칸(PaneBody)은 없음 — 리포트 머리(RehearsalLayout, #173) 아래에 카드를 바로 쌓음

@@ -16,7 +16,7 @@ import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
 import { QaPage } from '@/pages/Qa/QaPage';
 import { QaStartPage } from '@/pages/Qa/QaStartPage';
-import { QaReportPendingPage } from '@/pages/Report/QaReportPendingPage';
+import { QaReportPage } from '@/pages/Report/QaReportPage';
 import { ReportPage } from '@/pages/Report/ReportPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
@@ -67,7 +67,7 @@ export const router = createBrowserRouter([
                 path: 'attempts/:attemptId/report',
                 element: <ReportPage />, // 승민
               },
-              { path: 'qa-report', element: <QaReportPendingPage /> }, // 승민 (준비 중 안내)
+              { path: 'qa-report', element: <QaReportPage /> }, // 리포트 만드는 중 (질의응답 결과 API가 생기면 리포트로)
               { path: 'compare', element: <ComparePage /> }, // 인서
             ],
           },
