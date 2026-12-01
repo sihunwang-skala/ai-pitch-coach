@@ -540,6 +540,16 @@ export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
 
+// ── 질의응답 연습 · 음성 서버 접속권 ── (백엔드 PR 157)
+// POST /api/proposals/{proposalId}/qa/ticket → QaTicketResponse
+// 받은 ticket으로 음성 서버(…/qa/ws/voice)에 연결한 직후 10초 안에 {"cmd":"AUTH","ticket": ticket}을 보냄
+// 오류: 409 QA_TALK_NOT_READY(분석이 끝난 회차 없음) · 409 QA_NEEDS_PROPOSAL(제안서 필요) · 503 QA_UNAVAILABLE(음성 서버에 안 닿음)
+// 처음 부를 때는 백엔드가 리포트로 발표를 다시 만들어서 몇 초 걸릴 수 있음
+export interface QaTicketResponse {
+  ticket: string; // expiresIn초 안에 한 번만 쓸 수 있음 → 다시 연결할 때는 새로 받음
+  expiresIn: number | null; // 보통 120
+}
+
 // ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
 export interface CoachQuestionRequest {
   question: string; // 1~500자

@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
-import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
@@ -64,8 +63,8 @@ function QaGate({ proposalId }: { proposalId: number }) {
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
   const { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } =
-    useQaSession();
-  const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
+    useQaSession(proposalId);
+  const mic = useMicCheck(true);
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const { phase } = state;
@@ -203,16 +202,14 @@ function Qa({ proposalId }: { proposalId: number }) {
                 {phase === 'idle' ? (
                   <>
                     <p className={styles.mic} role="status">
-                      {!IS_QA_AVAILABLE &&
-                        '질의응답 연습은 준비 중이에요. 음성 연결이 끝나면 시작할 수 있어요.'}
-                      {IS_QA_AVAILABLE && mic.status === 'checking' && '마이크를 확인하고 있어요…'}
-                      {IS_QA_AVAILABLE && mic.status === 'ready' && (
+                      {mic.status === 'checking' && '마이크를 확인하고 있어요…'}
+                      {mic.status === 'ready' && (
                         <>
                           <span className={styles.micDot} aria-hidden="true" />
                           마이크가 잘 들려요{mic.label !== null && ` · ${mic.label}`}
                         </>
                       )}
-                      {IS_QA_AVAILABLE && mic.status === 'blocked' && (
+                      {mic.status === 'blocked' && (
                         <span className={shared.error}>
                           마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용한 뒤 새로고침해
                           주세요.
@@ -222,7 +219,7 @@ function Qa({ proposalId }: { proposalId: number }) {
                     <button
                       type="button"
                       className={shared.primary}
-                      disabled={!IS_QA_AVAILABLE || mic.status !== 'ready'}
+                      disabled={mic.status !== 'ready'}
                       onClick={start}
                     >
                       연습 시작하기
@@ -248,23 +245,33 @@ function Qa({ proposalId }: { proposalId: number }) {
             <div className={styles.ended}>
               {state.error !== null && (
                 <p className={shared.error} role="alert">
-                  연습이 끊겼어요. {state.error}
+                  {state.startFailed ? '연습을 시작하지 못했어요.' : '연습이 끊겼어요.'}{' '}
+                  {state.error}
                 </p>
               )}
-              <p className={shared.text}>
-                {state.error === null && isTimeUp && '연습 시간이 다 돼서 끝났어요. '}
-                답변 {state.answeredCount}개를 마쳤어요. AI 평가위원이 끼어든 횟수는{' '}
-                {state.interjectionCount}번이에요.
-              </p>
+              {/* 시작도 못 했으면 마친 답변이 없어서 결과 문장과 리포트 버튼을 빼고 다시 하기만 둠 */}
+              {!state.startFailed && (
+                <p className={shared.text}>
+                  {state.error === null && isTimeUp && '연습 시간이 다 돼서 끝났어요. '}
+                  답변 {state.answeredCount}개를 마쳤어요. AI 평가위원이 끼어든 횟수는{' '}
+                  {state.interjectionCount}번이에요.
+                </p>
+              )}
               <div className={shared.actions}>
+                {!state.startFailed && (
+                  <button
+                    type="button"
+                    className={shared.primary}
+                    onClick={() => navigate(paths.qaReport(proposalId))}
+                  >
+                    질의응답 리포트 보기
+                  </button>
+                )}
                 <button
                   type="button"
-                  className={shared.primary}
-                  onClick={() => navigate(paths.qaReport(proposalId))}
+                  className={state.startFailed ? shared.primary : shared.outline}
+                  onClick={handleRetry}
                 >
-                  질의응답 리포트 보기
-                </button>
-                <button type="button" className={shared.outline} onClick={handleRetry}>
                   다시 연습하기
                 </button>
               </div>
