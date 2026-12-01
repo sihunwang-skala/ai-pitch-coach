@@ -243,7 +243,6 @@
 }
 
 /* ── 발표 팁 띠 ── */
-/* 장 두 개를 같은 칸에 겹침 (grid 1칸). perspective가 있어야 넘기는 장이 입체로 보임 */
 /* 띠는 움직이지 않음. 글이 굴러가며 띠 위아래 여백으로 넘어가는 부분은 띠 모서리에서 잘림 */
 .tip {
   overflow: hidden;
@@ -253,6 +252,7 @@
   box-shadow: 0 6px 10px var(--color-shadow);
 }
 
+/* 지난 팁 글과 다음 팁 글을 같은 칸에 겹침 (grid 1칸). perspective가 있어야 굴러가는 글이 입체로 보임 */
 .tipStage {
   --tip-depth: 12px; /* 블록 축의 깊이 (글 칸 높이의 반). 실제 값은 TipBanner가 재서 넣음 */
   --tip-roll: 0.7s cubic-bezier(0.33, 1, 0.68, 1); /* 부드럽게 출발해 천천히 멈춤 */
