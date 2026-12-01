@@ -3,13 +3,13 @@
 ## 연결 정보
 | 항목 | 값 |
 |---|---|
-| 백엔드 `QA_BASE_URL` | `http://qa-service:8080` (**제안**. 같은 namespace의 k8s 서비스 이름. 아직 배포 전) |
+| 백엔드 `QA_BASE_URL` | `http://qa-service:8080` (namespace `g3-1`의 서비스. **배포됨**. 백엔드 Pod 적용 여부는 미확인) |
 | 인증 | 모든 요청에 `X-QA-Token` (대소문자 무관 → 백엔드의 `X-Qa-Token` 그대로 가능) |
 | `QA_TOKEN` | 16자 이상, 양쪽이 같은 값. k8s Secret에만 |
 | `talk_id` | 엔진 받아쓰기 세션 번호(`liveId`) |
 
 ## 호출 순서
-1. **`POST /api/talk/start` — 반드시 첫 번째. (현재 백엔드 `feature/live-qa-relay`에는 이 호출이 없음)**
+1. **`POST /api/talk/start` — 반드시 첫 번째.** (중계 `#157`에 반영됨)
 2. `POST /api/talk/chunk` (발표 중, 여러 번)
 3. `POST /api/talk/end` (녹화 종료)
 4. `POST /api/qa_materials` (시작 뒤 아무 때나, 여러 번)
@@ -74,4 +74,4 @@
 QA_TOKEN=... OPENAI_API_KEY=... python -m qa_lab.service     # 기본 127.0.0.1:8080
 docker build -f deploy/Dockerfile -t qa-service .            # ai/qa-lab에서
 ```
-`develop`에 올라가면 `build-qa-service.yaml`이 이미지를 빌드합니다(11:52 첫 빌드 성공). 클러스터 배포는 `g3-1-manifests`의 `base/qa-service.yaml`이 `main`에 들어가면 실행됩니다 — **아직 배포 전.** `deploy/k8s.example.yaml`은 참고용 초안입니다.
+`develop`에 올라가면 `build-qa-service.yaml`이 이미지를 빌드하고, `g3-1-manifests`의 `base/qa-service.yaml`로 배포합니다(2026-12-01 첫 배포 성공). `deploy/k8s.example.yaml`은 참고용 초안입니다.
