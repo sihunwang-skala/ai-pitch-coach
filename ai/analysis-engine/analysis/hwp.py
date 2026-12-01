@@ -119,7 +119,10 @@ def _section_lines(recs):
                 table_level = level
             continue
         if tag == TAG_LIST_HEADER and table_level is not None and level == table_level + 1:
-            # 목록 머리: 문단 수(2) + 속성(4) + (2 남는 칸) 뒤 칸 속성 열(2)·행(2) — 규격 표 65·79
+            # 목록 머리에서 칸의 행 번호를 10번째 바이트에서 읽음.
+            # 규격 표 65는 "문단 수 INT16(2) + 속성 UINT32(4) = 6바이트"라 적지만, 실제 파일은 문단 수 뒤에
+            # 2바이트가 더 있어 문단 수(2)+(2)+속성(4)=8바이트 뒤에 열(8~9)·행(10~11)이 옴(표 79 칸 속성, pyhwp도 같은 모양).
+            # 공개 표본 noori.hwp를 이 위치로 읽으면 같은 문서의 hwpx와 글이 똑같이 나와 확인함(#177 승민 님 리뷰 2).
             row = struct.unpack_from("<H", body, 10)[0] if len(body) >= 12 else len(rows)
             cell = []
             rows.setdefault(row, []).append(cell)
