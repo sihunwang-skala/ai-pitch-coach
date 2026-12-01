@@ -95,7 +95,7 @@ function FilledRow({ row, document, disabled, errorMessage, onDelete }: FilledRo
         </span>
         <span className={styles.names}>
           <strong className={styles.name}>{row.label}</strong>
-          <span className={styles.sub}>{row.hint}</span>
+          <span className={styles.sub}>{row.filledHint ?? row.hint}</span>
         </span>
         <div className={styles.file}>
           <span className={styles.fileName}>{getFileText(document, row.unit)}</span>
