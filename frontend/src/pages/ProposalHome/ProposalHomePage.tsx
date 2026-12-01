@@ -2,7 +2,7 @@
 // 처음 들어왔을 때: 4단계 안내 카드 / 연습한 뒤: 최근 연습 영상 카드. 둘 다 아래에 발표 팁 띠 · 이어서 할 일 · 발표까지 달력
 // 제목·발표일은 내 제안 목록에서, 단계·할 일은 제안 홈 API에서, 최근 연습·달력은 회차 목록에서
 // 서버는 숫자만 주고, 문구·상태는 homeRules.ts가 정함
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Button, Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -206,28 +206,47 @@ function RecentCard({ proposalId, attempts }: { proposalId: number; attempts: At
   );
 }
 
-// 발표 팁 띠 — 4초마다 다음 팁. 넘어갈 때 앞 팁이 아래에서 위로 책장처럼 넘어가고 그 밑에 다음 팁이 보임
-// 두 장을 같은 자리에 겹쳐 둠: 밑장 = 지금 팁, 윗장 = 방금 지난 팁(넘어가는 움직임이 끝나면 사라짐)
+// 발표 팁 띠 — 4초마다 다음 팁. 넘어갈 때 띠가 가로로 누운 네모 블록처럼 위로 한 면 굴러감
+// 지난 팁 면은 위로 돌아 윗면이 되고, 다음 팁 면이 아랫면에서 앞으로 올라옴 (두 면이 같은 축을 중심으로 같이 돎)
 // 움직임을 줄이도록 설정한 사용자에게는 첫 팁만 (넘기지 않음)
 function TipBanner() {
   const [tick, setTick] = useState(0); // 넘긴 횟수. 지금 팁 = tick번째, 지난 팁 = tick - 1번째
+  const boxRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const timer = setInterval(() => setTick((value) => value + 1), TIP_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
+
+  // 블록 축의 깊이 = 띠 높이의 반. 팁 길이·화면 폭에 따라 띠 높이가 바뀌어서 재서 CSS 변수로 넘김
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      box.style.setProperty('--tip-depth', `${entry.contentRect.height / 2}px`);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+
   const current = HOME_TIPS[tick % HOME_TIPS.length];
   const previous = tick === 0 ? null : HOME_TIPS[(tick - 1) % HOME_TIPS.length];
 
   return (
-    <div className={styles.tip} role="note" aria-label="발표 팁">
-      <p className={styles.tipPage}>{current}</p>
+    <div ref={boxRef} className={styles.tip} role="note" aria-label="발표 팁">
+      {/* key: 넘길 때마다 두 면을 새로 그려서 움직임이 처음부터 다시 돎 */}
       {previous !== null && (
-        // key: 넘길 때마다 새로 그려서 움직임이 처음부터 다시 돎
-        <p key={tick} className={`${styles.tipPage} ${styles.tipTurn}`} aria-hidden="true">
+        <p key={`out-${tick}`} className={`${styles.tipPage} ${styles.tipOut}`} aria-hidden="true">
           {previous}
         </p>
       )}
+      <p
+        key={`in-${tick}`}
+        className={`${styles.tipPage} ${previous !== null ? styles.tipIn : ''}`}
+      >
+        {current}
+      </p>
     </div>
   );
 }
