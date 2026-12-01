@@ -38,6 +38,19 @@ GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]�
 답변은 받아쓰기라 숫자나 단어가 틀렸을 수 있으니 표기 오류는 문제 삼지 않는다. 물을 빈틈이 없으면 question을 빈 문자열로 둔다.
 JSON만: {"gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
 
+def spoken_condition(requirement: str, clauses: list | None = None, limit: int = 70) -> str:
+    """A requirement as it can be read aloud: without table cells and row numbers, one sentence, short, and really from the documents.
+    "" when that cannot be done."""
+    parts = [p.strip() for p in str(requirement or "").split("|") if p.strip()]
+    text = max(parts, key=len) if parts else ""
+    text = " ".join(re.sub(r"^(?:[A-Z]{2,5}-?\d{1,4}|[-•·○●□■▪*]|\d{1,2}[.)])\s*", "", text).split())
+    text = re.split(r"(?<=[.])\s+", text)[0].strip(" .,·:;")
+    if not 8 <= len(text) <= limit or text.count("(") != text.count(")") or re.search(r"(및|또는|하고|하며|에서|으로|의|을|를|은|는|이|가|와|과|,)$", text): return ""
+    if clauses is not None:
+        flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+        if not any(flat(text) in flat(c) for c in clauses): return ""
+    return text.replace("'", "")
+
 MAX_FU = 3          # most follow-ups in a row on one question (sources: 1-3 typical; no research standard found)
 
 class QAEngine:
@@ -403,8 +416,13 @@ class QAEngine:
             v = {"verdict": verdict, "why": why, "ref": ref}
         self.__dict__.setdefault("verdicts", []).append(v); return v
     def add_violation_question(self, hit: dict):
-        """A broken requirement found by the check: asked next, ahead of everything prepared (it names the speaker's own words)."""
-        q = f"앞서 '{hit['quote'].rstrip('.')[:60]}'라고 하셨는데, 필수 요건은 어떻게 지키실 건가요?"
+        """A broken requirement found by the check: asked next, ahead of everything prepared. It NAMES the condition; a condition that
+        cannot be said cleanly is not asked about."""
+        guard = getattr(self.policy, "guard", None)
+        said = spoken_condition(hit.get("requirement", ""), getattr(guard, "clauses", None))
+        if not said: return
+        last = said[-1]; ra = "이라는" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "라는"
+        q = f"자료에는 '{said}'{ra} 조건이 있어요. 방금 설명하신 방식은 이 조건에 어떻게 맞추실 건가요?"
         item = Question(q, Action.CHALLENGE, None, 1.5, "guard", hit.get("requirement", "")); item.gap = f"필수 요건 위반 가능: {hit.get('requirement', '')}"
         if not any(x.text == q for x in self.queue.pending()): self.queue.items.append(item); self.__dict__["urgent_q"] = item
     def next_action(self, v: dict, a: Assessment) -> Action:

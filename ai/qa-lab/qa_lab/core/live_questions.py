@@ -8,6 +8,7 @@ from .common_text import BM25, Chunk, norm, related
 from .importance import split_materials, criteria, sentences as msentences
 from .interjection import _kw
 from .question_queue import similarity
+from . import duplicates as DUP
 from ..contracts import Question, Action
 
 TARGETS = {10: 20, 20: 40, 30: 60}
@@ -193,7 +194,7 @@ class Pool:
             p_ok = grounded_in(pq, self.docs["제안서"]); t_ok = grounded_in(tq, self.docs["발표"])
             r_only = bool(it.get("material_id")) and grounded_in(str(it.get("rfp_quote", "")), self.docs["RFP"])      # e.g. a scored item the proposal never mentions
             why = ("전사에 빠진 구간이 있어 판단할 수 없음" if self.talk_has_gaps and kind == "짧게넘어감" and stage != "발표 전" else "형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
-                   else "중복" if any(same_question(q, x["question"]) or rank == 1 and x["rank"] == 1 and (same_wrong_point(q, x["question"]) or
+                   else "중복" if any(same_question(q, x["question"]) and not DUP.different_figures(q, x["question"]) or rank == 1 and x["rank"] == 1 and (same_wrong_point(q, x["question"]) or
                                        kind == x["kind"] and p_ok and norm(pq) == norm(x["proposal_quote"]) and norm(tq if t_ok else "") == norm(x["talk_quote"])) for x in self.q.values())
                    else "같은 근거 반복" if rank > 1 and p_ok and sum(x["rank"] > 1 and norm(x["proposal_quote"]) == norm(pq) for x in self.q.values()) >= self.per_quote else "")
             if why: self.rejected.append({"why": why, "question": q, "proposal_quote": pq, "talk_quote": tq, "stage": stage}); continue
@@ -316,7 +317,35 @@ class LiveQuestions:
     def ordered(self) -> list[dict]: return order(self.pool.live(), self.crit)
     def askable(self) -> list[dict]:
         """What may be asked right now: nothing is called wrong before it has had its second look."""
-        return order([q for q in self.pool.live() if q["rank"] != 1 or q.get("verified")], self.crit)
+        ready = {q["id"]: q for q in self.pool.live() if q["rank"] != 1 or q.get("verified")}
+        better = lambda q: (q["rank"], q["id"])
+        return order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit)      # of two that mean the same, one
+
+    # ---------- the same question in other words ----------
+    def mark_same(self, a: dict, b: dict) -> bool:
+        if DUP.different_figures(a["question"], b["question"]): return False
+        a["same_as"] = sorted({*a.get("same_as", ()), b["id"]}); b["same_as"] = sorted({*b.get("same_as", ()), a["id"]}); return True
+
+    async def dedupe(self):
+        """Judge the waiting questions together. Not under the talk lock: nothing waits for it. One run at a time; new ones are picked up by the next."""
+        if getattr(self, "deduping", False): return
+        self.deduping = True
+        try:
+            while True:
+                items = list(self.pool.live()); ids = {q["id"] for q in items}
+                if len(items) < 2 or ids <= self.__dict__.get("judged", set()): break
+                t = time.monotonic(); d = await self._safe(self.check, DUP.POOL_SYS, "[질문 목록]\n" + DUP.numbered([q["question"] for q in items]))
+                if "same" not in d: break                                   # no answer: tried again at the next change
+                found = sum(self.mark_same(items[a], items[b]) for a, b in DUP.pairs_from(d, len(items)))
+                self.judged = ids; self._changed({"stage": "중복 질문 정리", "call_s": round(time.monotonic() - t, 2), "added": 0, "checked": len(items), "same_pairs": found})
+        finally: self.deduping = False
+
+    async def same_as_asked(self, asked: str) -> set[int]:
+        """A question made on the spot (a follow-up) was asked: which waiting ones would get the same answer?"""
+        items = [q for q in self.pool.live() if q["question"] != asked]
+        if not items: return set()
+        d = await self._safe(self.check, DUP.ASKED_SYS, f"[방금 한 질문]\n{asked}\n\n[대기 질문]\n" + DUP.numbered([q["question"] for q in items]))
+        return {items[i]["id"] for i in DUP.picks_from(d, len(items)) if not DUP.different_figures(asked, items[i]["question"])}
     def status(self) -> dict:
         live = self.pool.live()
         return {"stage": self.stage, "done": self.done, "n": len(live), "by_rank": {r: sum(q["rank"] == r for q in live) for r in (1, 2, 3, 4)}, "errors": self.errors[-3:]}
@@ -351,9 +380,17 @@ class LiveQuestions:
                 t = time.monotonic(); found = await compliance(self._checker(), self.view, self.rfp, self.proposal, self.crit)
                 self._changed({"stage": "제안서-RFP 대조(발표 전)", "call_s": round(time.monotonic() - t, 2), "added": self.pool.add_checked(found, self.at(), "제안서-RFP 대조")})
             await asyncio.gather(first(), documents()); self.stage = "발표 대기"
+        self._dedupe_later()
 
     def _hear(self, text: str):
         self.talk = (self.talk + " " + text).strip(); self.pool.docs["발표"] = norm(self.talk)
+
+    def _dedupe_later(self):
+        task = asyncio.ensure_future(self.dedupe()); self.__dict__.setdefault("dedupe_tasks", []).append(task)
+
+    async def _dedupe_done(self):
+        await asyncio.gather(*self.__dict__.get("dedupe_tasks", []), return_exceptions=True)
+        await self.dedupe(); self.dedupe_tasks = []
 
     async def feed(self, sentences_: list[str] | str, label: str = ""):
         """One chunk of the talk: new questions, and the waiting ones re-checked against what was just said."""
@@ -369,6 +406,7 @@ class LiveQuestions:
             self.pool.update(d, {q["id"] for q in waiting}, new, at); n = self.pool.add(d, at, label or f"발언 {k}", new); self.said.append(new)
             self._attach_all()                                    # analysis rows may be ahead of the talk text still queued here
             self._changed({"stage": label or f"발언 {k}", "call_s": round(secs, 2), "added": n, "checked": len(waiting)})
+        if n: self._dedupe_later()
 
     async def add_materials(self, data=None):
         """The analysis engine's rows are candidates: each is read against the originals, rewritten as an examiner would ask it, and
@@ -498,9 +536,11 @@ class LiveQuestions:
                 self.pool.update(d, shown, self.talk, at); self._changed({"stage": "빠짐·새 약속 점검", "call_s": round(secs, 2), "added": self.pool.add(d, at, "빠짐·새 약속 점검")})
             await self._confirm("틀린 점 재확인")
             if early: await early
+            self._dedupe_later()                                    # what exists already, beside the top-up
             await self._topup(target)
             await self._confirm("틀린 점 재확인(보충)")
             self._attach_all()
+            await self._dedupe_done()
             self.stage = "준비 완료"; self.done = True
             if self.on_change: self.on_change()
 
@@ -561,15 +601,20 @@ def sync_queue(eng, lq) -> int:
     whatever arrived since (talk chunks, analysis rows, even during the Q&A) counts from the next question on. Never re-asks."""
     if lq is None: return 0
     items = lq.askable()
-    sig = tuple((q["id"], q["rank"], q["question"]) for q in items)
+    before = eng.__dict__.get("asked_before", set()); skip = eng.__dict__.get("same_skip", set())
+    sig = (tuple((q["id"], q["rank"], q["question"], tuple(q.get("same_as", ()))) for q in items), len(skip))
     if sig == eng.__dict__.get("_live_sig"): return len(items)
     eng.__dict__["_live_sig"] = sig
     mine = [q for q in eng.queue.items if q.source == "live"]
     asked = [q for q in mine if q.status != "pending"]
     done_ids = {q.live["id"] for q in asked}; done_quotes = {norm(q.live["talk_quote"]) for q in asked if q.live["talk_quote"]}
     eng.queue.items = [q for q in eng.queue.items if not (q.source == "live" and q.status == "pending")]
+    old_ids = {q["id"] for q in lq.pool.live() if q["question"] in before} if hasattr(lq, "pool") else set()
+    fresh = [x for x in items if x["question"] not in before and not old_ids & set(x.get("same_as", ()))]
+    if fresh: items = fresh                                              # a new practice starts with what was not asked before; when all were, they may come again
     n = 0
     for x in items:
+        if x["id"] in skip or done_ids & set(x.get("same_as", ())): continue
         if x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in done_quotes) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts: continue
         quote = x["proposal_quote"] or x["talk_quote"] or x.get("rfp_quote", "")
         q = Question(x["question"], Action.SWITCH, None, round(LIVE_BASE - LIVE_STEP * n, 6), "live", quote)
