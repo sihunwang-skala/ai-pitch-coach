@@ -1,6 +1,7 @@
 package com.captainq.coach.global.usage;
 
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,8 +50,23 @@ public class DailyUsageLimiter {
         return day;
     }
 
-    // 엔진이 실패해서 접수되지 않음 → 쓴 수를 하나 돌려줌
-    public void refund(UsageFeature feature, LocalDate day) {
+    /**
+     * 엔진 요청이 실패함 → 엔진이 일을 안 했으면 쓴 수를 하나 돌려줌.
+     * 시간 초과(ENGINE_TIMEOUT)는 엔진이 계속 만들고 있어서 돌려주지 않음 — 돌려주면 시간 초과가 반복될 때 세지 않고 엔진만 씀 (#139 인서 님 2)
+     * 돌려주기가 DB 오류로 실패해도 원래 엔진 오류가 사용자에게 가게 로그만 남김 (#139 인서 님 4)
+     */
+    public void refundIfNotRunning(UsageFeature feature, LocalDate day, RuntimeException failure) {
+        if (failure instanceof BusinessException business && business.getErrorCode() == ErrorCode.ENGINE_TIMEOUT) {
+            return;
+        }
+        try {
+            refund(feature, day);
+        } catch (RuntimeException e) {
+            log.warn("하루 사용량을 돌려주지 못함: feature={}", feature, e);
+        }
+    }
+
+    void refund(UsageFeature feature, LocalDate day) {
         jdbcTemplate.update("UPDATE daily_usage SET used = used - 1 WHERE usage_date = ? AND feature = ? AND used > 0",
                 day, feature.name());
     }

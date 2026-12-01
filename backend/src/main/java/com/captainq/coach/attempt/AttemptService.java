@@ -45,6 +45,22 @@ public class AttemptService {
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
     static final long ANALYSIS_START_LOCK = 31_0001L;
 
+    /**
+     * 회차를 만들기 전에 오늘 분석 자리가 남았는지 (#139 인서 님 1) — 영상을 다 올린 뒤에야 "오늘은 끝"이 뜨지 않게.
+     * 자리를 잡지는 않음(잡는 건 분석 시작 claimAnalysis). 그사이 다른 분석이 마지막 자리를 가져가면 분석 시작에서 429.
+     * 분석 시작과 같은 잠금 안에서 셈 → 접수가 확정되는 순간과 겹쳐 같은 회차를 두 번 세지 않음 (#139 지원 님 P2).
+     * 없는 제안은 한도보다 먼저 404. noRollbackFor: 거절 수(daily_usage.rejected)를 남기려고
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public void checkAnalysisRoom(Long proposalId) {
+        if (!proposalRepository.existsById(proposalId)) {
+            throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        }
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
+        LocalDateTime since = LocalDateTime.now().minus(analysisProperties.claimTimeout());
+        dailyUsageLimiter.checkAnalysis(attemptRepository.countFreshClaims(AttemptStatus.UPLOADING, since));
+    }
+
     // 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (업로드 중 상태로 시작)
     @Transactional
     public AttemptStatusResponse createAttempt(Long proposalId, VideoSource videoSource) {
@@ -128,14 +144,21 @@ public class AttemptService {
 
     // ── 아래 save~는 AttemptAnalysisService가 엔진 호출(트랜잭션 밖)을 끝낸 뒤 부르는 저장 단계 ──
 
-    // 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로
-    // 지금 선점이 이 요청(claimToken)의 것일 때만. 선점이 만료돼 다른 요청이 넘겨받았거나 이미 분석 중이면 409
-    // (넘겨받은 요청도 같은 멱등 키로 엔진을 불러 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
+    /**
+     * 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로, 오늘 분석 사용량 +1.
+     * 지금 살아 있는 선점이 이 요청(claimToken)의 것일 때만. 아니면 409:
+     * - 다른 요청이 넘겨받았거나 이미 분석 중 (넘겨받은 요청도 같은 멱등 키로 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
+     * - 선점이 만료됨: 만료된 선점은 하루 한도에서 더는 세지 않아서, 그 자리를 다른 회차가 가져갔을 수 있음.
+     *   늦게 성공을 확정하면 한도를 넘음 (#139 지원 님 P1). 엔진이 이미 접수했어도 다시 시작하면 같은 멱등 키라 같은 작업 id를 받음
+     * 분석 시작(claimAnalysis)과 같은 잠금을 먼저 잡음: 선점 → 사용으로 옮기는 순간이 한도를 세는 두 SQL 사이에 끼지 않게 (#139 지원 님 P2)
+     */
     @Transactional
     public AttemptStatusResponse saveAnalysisStarted(Long attemptId, String claimToken, Long videoId,
                                                      String timelineKey, String engineReportId) {
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK); // 잠금 순서는 claimAnalysis와 같게: 분석 시작 잠금 → 회차 줄
         Attempt attempt = getAttemptForUpdate(attemptId);
-        if (!attempt.isAnalysisClaimedBy(claimToken)) {
+        if (!attempt.isAnalysisClaimedBy(claimToken)
+                || !attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now())) {
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
         Video video = videoRepository.findById(videoId)

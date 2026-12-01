@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -52,7 +53,7 @@ class CoachServiceTest {
         when(engineClient.askCoach("r1", "속도는 어땠어?")).thenThrow(new BusinessException(ErrorCode.COACH_UNAVAILABLE));
 
         assertError(() -> service.ask(7L, 3L, "  속도는 어땠어?  "), ErrorCode.COACH_UNAVAILABLE);
-        verify(dailyUsageLimiter).refund(UsageFeature.COACH, DAY);
+        verify(dailyUsageLimiter).refundIfNotRunning(eq(UsageFeature.COACH), eq(DAY), any());
     }
 
     private void assertError(Runnable call, ErrorCode expected) {

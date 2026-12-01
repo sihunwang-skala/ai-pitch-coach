@@ -293,6 +293,37 @@ class AttemptServiceTest {
     }
 
     @Test
+    void 선점이_만료된_뒤에는_같은_요청의_늦은_성공도_저장하지_않음() { // #139 지원 님 P1: 만료된 자리는 다른 회차가 가져갔을 수 있음
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        uploading.claimAnalysis(LocalDateTime.now().minusMinutes(6), "A"); // 아무도 넘겨받지 않았지만 5분이 지남
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+
+        assertError(() -> service.saveAnalysisStarted(5L, "A", 12L, "videos/5/12/timeline.json", "r1"),
+                ErrorCode.ATTEMPT_INVALID_STATUS);
+        assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
+        verify(dailyUsageLimiter, never()).recordUsed(any());
+    }
+
+    @Test
+    void 회차를_만들기_전_한도_확인은_없는_제안이면_404가_먼저() { // #139 인서 님 1·3
+        when(proposalRepository.existsById(9L)).thenReturn(false);
+
+        assertError(() -> service.checkAnalysisRoom(9L), ErrorCode.PROPOSAL_NOT_FOUND);
+        verify(dailyUsageLimiter, never()).checkAnalysis(anyLong());
+    }
+
+    @Test
+    void 회차를_만들기_전_한도_확인은_분석_시작과_같은_잠금_안에서_선점_중인_수까지_셈() {
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.countFreshClaims(any(), any())).thenReturn(1L);
+
+        service.checkAnalysisRoom(7L);
+
+        verify(attemptRepository).lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK);
+        verify(dailyUsageLimiter).checkAnalysis(1L);
+    }
+
+    @Test
     void 오늘_한도는_지금_선점_중인_수까지_더해서_봄() { // 접수 전이라 아직 안 셌지만 곧 접수될 요청
         Attempt uploading = Attempt.uploaded(proposal, 1);
         when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
@@ -358,6 +389,7 @@ class AttemptServiceTest {
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
 
         service.saveAnalysisStarted(5L, b.token(), 12L, "videos/5/12/timeline.json", "r1"); // B만 저장
+        verify(attemptRepository, org.mockito.Mockito.atLeastOnce()).lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK);
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.ANALYZING);
         assertThat(uploading.getEngineReportId()).isEqualTo("r1");
         verify(dailyUsageLimiter).recordUsed(UsageFeature.ANALYSIS); // 오늘 사용량은 B의 접수 한 번만

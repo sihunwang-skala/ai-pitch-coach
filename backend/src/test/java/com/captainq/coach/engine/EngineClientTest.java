@@ -169,14 +169,14 @@ class EngineClientTest {
     }
 
     @Test
-    void 메시지_자동_추출_시간_초과면_잠시_뒤_다시_하라는_ENGINE_BUSY() { // 엔진이 분석을 끝낼 때까지 기다리다 2분이 지남
+    void 메시지_자동_추출_시간_초과면_503과_나눠_ENGINE_TIMEOUT() { // 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 (#139)
         server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
             throw new HttpTimeoutException("request timed out");
         });
 
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
     }
 
     @Test
@@ -238,6 +238,17 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.COACH_INPUT_TOO_LONG);
+    }
+
+    @Test
+    void AI_코치_시간_초과면_ENGINE_TIMEOUT() { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 (#139)
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
     }
 
     @Test

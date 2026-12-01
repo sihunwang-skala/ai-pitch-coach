@@ -1,13 +1,8 @@
 package com.captainq.coach.global.usage;
 
 import com.captainq.coach.BackendApplication;
-import com.captainq.coach.attempt.Attempt;
-import com.captainq.coach.attempt.AttemptRepository;
-import com.captainq.coach.attempt.AttemptService;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.proposal.Proposal;
-import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -20,7 +15,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -33,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 하루 사용량 한도를 임시 PostgreSQL에서 확인 (V3 daily_usage 표, 11/30 지원 님 기준).
- * 한도는 작게 바꿔서 켬 (코치 2·자동 추출 0·분석 1). 시험마다 다른 날짜를 써서 서로 섞이지 않게 함. Docker가 없으면 건너뜀
+ * 한도는 작게 바꿔서 켬 (코치 2·자동 추출 0). 영상 분석 한도는 AnalysisDailyLimitTest. 시험마다 다른 날짜를 써서 서로 섞이지 않게 함. Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
 class DailyUsageLimiterTest {
@@ -54,8 +48,7 @@ class DailyUsageLimiterTest {
                         "--spring.jpa.show-sql=false",
                         "--analysis.poll-interval-ms=3600000", // 시험 중에 서버 주기 확인(엔진 호출)이 돌지 않게
                         "--usage.daily-limit.coach=2",
-                        "--usage.daily-limit.key-message-auto=0",
-                        "--usage.daily-limit.analysis=1");
+                        "--usage.daily-limit.key-message-auto=0");
         limiter = app.getBean(DailyUsageLimiter.class);
     }
 
@@ -114,21 +107,16 @@ class DailyUsageLimiterTest {
     }
 
     @Test
-    void 분석은_오늘_접수가_한도면_선점에서_429이고_거절_수는_되돌려지지_않음() {
-        // 오늘(한국 시간) 분석 1건이 이미 접수됨 → 한도 1
-        limiter.recordUsed(UsageFeature.ANALYSIS);
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
-        int rejectedBefore = rejectedOn(UsageFeature.ANALYSIS, today);
+    void 시간_초과로_실패하면_돌려주지_않고_다른_실패는_돌려줌() { // 시간 초과는 엔진이 계속 만들고 있음 (#139 인서 님 2)
+        LocalDate day = LocalDate.of(2026, 1, 5);
+        limiter.use(UsageFeature.COACH, day);
+        limiter.use(UsageFeature.COACH, day);
 
-        Proposal proposal = app.getBean(ProposalRepository.class).save(Proposal.builder().title("한도 시험").build());
-        Long attemptId = app.getBean(AttemptRepository.class).save(Attempt.uploaded(proposal, 1)).getId();
+        limiter.refundIfNotRunning(UsageFeature.COACH, day, new BusinessException(ErrorCode.ENGINE_TIMEOUT));
+        assertThat(limiter.usedOn(UsageFeature.COACH, day)).isEqualTo(2);
 
-        assertThatThrownBy(() -> app.getBean(AttemptService.class).claimAnalysis(attemptId))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_DAILY_LIMIT);
-        // 선점 트랜잭션이 예외로 끝나도 거절 기록은 남음 (noRollbackFor)
-        assertThat(rejectedOn(UsageFeature.ANALYSIS, today)).isEqualTo(rejectedBefore + 1);
-        assertThat(app.getBean(AttemptRepository.class).findById(attemptId).orElseThrow().getAnalysisClaimedAt()).isNull();
+        limiter.refundIfNotRunning(UsageFeature.COACH, day, new BusinessException(ErrorCode.COACH_UNAVAILABLE));
+        assertThat(limiter.usedOn(UsageFeature.COACH, day)).isEqualTo(1);
     }
 
     private static int rejectedOn(UsageFeature feature, LocalDate day) {

@@ -31,8 +31,8 @@ public class CoachService {
         try {
             return CoachAnswerResponse.from(engineClient.askCoach(engineReportId, question.strip()));
         } catch (RuntimeException e) {
-            // 답을 못 받음 = 접수 안 됨 → 잡아 둔 한 번을 돌려줌
-            dailyUsageLimiter.refund(UsageFeature.COACH, usageDay);
+            // 답을 못 받음 → 잡아 둔 한 번을 돌려줌 (시간 초과는 엔진이 계속 답을 만들고 있어서 빼고)
+            dailyUsageLimiter.refundIfNotRunning(UsageFeature.COACH, usageDay, e);
             throw e;
         }
     }

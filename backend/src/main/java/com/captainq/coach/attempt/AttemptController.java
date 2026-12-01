@@ -40,6 +40,8 @@ public class AttemptController {
     @PostMapping
     public ResponseEntity<AttemptStatusResponse> createAttempt(@PathVariable Long proposalId,
                                                                @Valid @RequestBody AttemptCreateRequest request) {
+        // 오늘 분석 자리가 없으면 영상을 올리기 전에 429 ANALYSIS_DAILY_LIMIT (#139 인서 님 1)
+        attemptService.checkAnalysisRoom(proposalId);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(attemptService.createAttempt(proposalId, request.videoSource()));
     }

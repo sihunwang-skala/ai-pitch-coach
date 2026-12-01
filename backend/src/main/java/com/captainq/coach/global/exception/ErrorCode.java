@@ -46,6 +46,8 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),
     ENGINE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "분석 엔진이 다른 분석을 하고 있어요. 잠시 뒤 다시 시도해 주세요"),
+    // 엔진 AI가 2분 안에 답을 못 줌. 엔진은 끝까지 만들고 있어서 하루 한도에서 돌려주지 않음 (#139 인서 님 2)
+    ENGINE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI가 답을 만드는 데 오래 걸려 기다리지 못했어요. 잠시 뒤 다시 시도해 주세요"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),

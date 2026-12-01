@@ -7,6 +7,8 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.usage.DailyUsageLimiter;
 import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.keymessage.dto.KeyMessageSuggestionResponse;
+import com.captainq.coach.proposal.ProposalRepository;
+import org.junit.jupiter.api.BeforeEach;
 import com.captainq.coach.proposal.Proposal;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -18,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
@@ -32,9 +35,15 @@ class KeyMessageSuggesterTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class);
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
-    private final KeyMessageSuggester suggester =
-            new KeyMessageSuggester(engineProjectLinker, engineClient, keyMessageService, dailyUsageLimiter);
+    private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
+    private final KeyMessageSuggester suggester = new KeyMessageSuggester(engineProjectLinker, engineClient,
+            keyMessageService, dailyUsageLimiter, proposalRepository);
     private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
+
+    @BeforeEach
+    void setUp() {
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+    }
 
     @Test
     void 발표_건을_먼저_맞춘_뒤_그_발표_건에서_뽑은_후보를_돌려줌() {
@@ -76,12 +85,11 @@ class KeyMessageSuggesterTest {
     }
 
     @Test
-    void 없는_제안이면_엔진에_묻지_않음() {
-        when(engineProjectLinker.ensureProject(9L)).thenThrow(new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-
+    void 없는_제안이면_한도도_엔진도_안_건드리고_404() { // 한도가 차 있어도 429가 아니라 404 (#139 인서 님 3)
         assertThatThrownBy(() -> suggester.suggest(9L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
+        verify(dailyUsageLimiter, never()).use(any());
         verify(engineClient, never()).suggestMessages(anyString());
     }
 
@@ -104,7 +112,7 @@ class KeyMessageSuggesterTest {
         when(engineClient.suggestMessages("p1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
 
         assertThatThrownBy(() -> suggester.suggest(7L)).isInstanceOf(BusinessException.class);
-        verify(dailyUsageLimiter).refund(UsageFeature.KEY_MESSAGE_AUTO, DAY);
+        verify(dailyUsageLimiter).refundIfNotRunning(eq(UsageFeature.KEY_MESSAGE_AUTO), eq(DAY), any());
     }
 
     @Test
@@ -117,6 +125,6 @@ class KeyMessageSuggesterTest {
 
         suggester.suggest(7L);
 
-        verify(dailyUsageLimiter, never()).refund(any(), any());
+        verify(dailyUsageLimiter, never()).refundIfNotRunning(any(), any(), any());
     }
 }
