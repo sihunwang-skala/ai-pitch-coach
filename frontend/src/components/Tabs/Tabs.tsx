@@ -12,11 +12,12 @@ interface TabsProps {
   items: TabItem[];
   value: string; // 선택된 탭의 value
   onChange: (value: string) => void;
+  tone?: 'light' | 'dark'; // dark = 짙은 배경(리포트 머리) 위의 흰 글자 탭 (피그마 v3 div.tabbar)
 }
 
-export function Tabs({ items, value, onChange }: TabsProps) {
+export function Tabs({ items, value, onChange, tone = 'light' }: TabsProps) {
   return (
-    <div className={styles.tabs} role="tablist">
+    <div className={`${styles.tabs} ${tone === 'dark' ? styles.dark : ''}`} role="tablist">
       {items.map((item) => {
         const isSelected = item.value === value;
         return (

@@ -14,9 +14,18 @@
   --color-on-primary-muted: #8fb3b6; /* 헤더 잠긴 탭 글자·테두리 */
   --color-on-primary-dim: rgba(255, 255, 255, 0.6); /* 헤더 잠긴 메뉴 글자·자물쇠 */
   --color-on-primary-overlay: rgba(255, 255, 255, 0.16); /* 헤더 안 아이콘·칩 배경 */
+  --color-on-primary-line: rgba(255, 255, 255, 0.9); /* 제안 홈 단계 줄 — 지나온 선 */
+  --color-on-primary-line-dim: rgba(255, 255, 255, 0.35); /* 제안 홈 단계 줄 — 남은 선 */
+  --color-on-primary-step: rgba(255, 255, 255, 0.3); /* 제안 홈 단계 줄 — 아직 안 한 단계 번호 */
+  --color-on-primary-tab: rgba(255, 255, 255, 0.72); /* 짙은 배경 위 고르지 않은 탭 글자 */
+  --color-on-primary-glass: rgba(255, 255, 255, 0.12); /* 짙은 배경 위 반투명 버튼 바탕 */
+  --color-on-primary-glass-border: rgba(255, 255, 255, 0.4); /* 짙은 배경 위 반투명 버튼 테두리 */
   --color-primary-soft: #e9f1f1; /* 청록 칩·요약 박스·선택된 메뉴 배경 */
   --color-primary-softer: #f5f8f8; /* 업로드 칸 배경 */
   --color-primary-border: #b9d3d4; /* 업로드 칸 점선 */
+  --color-practiced: rgba(39, 96, 108, 0.16); /* 제안 홈 달력 — 연습한 날 */
+  --color-video-top: #1c404a; /* 영상 썸네일 그라데이션 시작 (끝은 --color-text) */
+  --color-video-chip: rgba(15, 18, 23, 0.75); /* 영상 위 시간 칩 */
 
   /* 색 — 상태 (배지는 level로만 결정) */
   --color-success-bg: #ecf9f0;
@@ -152,6 +161,8 @@
   --font-card-title: 17px; /* v4 카드 제목 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
+  --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
+  --size-export-doc: 1100px; /* 내보낼 문서(PDF·PNG) 너비 */
 
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
