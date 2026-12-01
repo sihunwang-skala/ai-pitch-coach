@@ -7,6 +7,7 @@ import com.captainq.coach.script.dto.ScriptView;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 스크립트 줄과 핵심 키워드로 화면 값(ScriptView)을 만드는 계산 (DB를 안 봄 → 단위 테스트 대상).
@@ -19,13 +20,16 @@ public class ScriptAssembler {
     // 1초에 말하는 글자 수 (공백 제외). 발표 속도 분당 300자쯤으로 잡음
     static final int CHARS_PER_SEC = 5;
 
-    public ScriptView assemble(List<ScriptSlide> slides, List<KeyMessage> keyMessages, Integer presentationMinutes) {
+    // imageUrlOf: 스크립트 줄 → 그 장의 그림 주소 (없으면 null). 주소를 만드는 일은 저장소 일이라 밖(ScriptService)에서 받음
+    // slidesKey: 지금 올려 둔 발표 자료의 표시 (없으면 null) — 그대로 응답에 실음
+    public ScriptView assemble(List<ScriptSlide> slides, List<KeyMessage> keyMessages, Integer presentationMinutes,
+                               Function<ScriptSlide, String> imageUrlOf, String slidesKey) {
         Integer limitSec = presentationMinutes == null ? null : presentationMinutes * 60;
         Integer recommendedSec = recommendSec(limitSec, slides.size());
 
         List<ScriptSlideResponse> slideResponses = slides.stream()
                 .map(slide -> new ScriptSlideResponse(slide.getSlideNo(), slide.getTitle(), slide.getSourceText(),
-                        slide.getText(), slide.isAiDraft(), estimateSec(slide.getText()), recommendedSec,
+                        imageUrlOf.apply(slide), slide.getText(), slide.isAiDraft(), estimateSec(slide.getText()), recommendedSec,
                         countKeywords(slide, keyMessages)))
                 .toList();
         List<ScriptKeywordResponse> keywords = keyMessages.stream()
@@ -33,7 +37,7 @@ public class ScriptAssembler {
                         findSlideNos(slides, message.getText())))
                 .toList();
         int estimatedTotalSec = slideResponses.stream().mapToInt(ScriptSlideResponse::estimatedSec).sum();
-        return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec);
+        return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec, slidesKey);
     }
 
     // 글을 말하는 데 걸리는 예상 시간(초). 공백을 뺀 글자 수 ÷ 5, 올림. 빈 글이면 0

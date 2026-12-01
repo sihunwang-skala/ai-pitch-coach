@@ -3,6 +3,7 @@ package com.captainq.coach.document;
 import com.captainq.coach.document.dto.DocumentResponse;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
@@ -29,6 +30,7 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final ProposalRepository proposalRepository;
     private final DocumentStorage documentStorage;
+    private final ObjectStorage objectStorage; // 장표 그림 (문서 원본은 아직 DocumentStorage)
 
     // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트 (쪽 수를 세기 전에 올린 파일은 DocumentUploader가 먼저 셈)
     public List<DocumentResponse> getDocuments(Long proposalId) {
@@ -48,18 +50,23 @@ public class DocumentService {
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
         Proposal proposal = getProposalEntity(proposalId);
         String originalName = file.getOriginalFilename();
-        Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
+        // 줄을 잠그고 읽음 — 장표 그림 수 저장과 차례를 세워서 옛 그림이 저장소에 남지 않게 (DocumentRepository 주석)
+        Optional<Document> found = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type);
 
         Document document;
         if (found.isPresent()) {
             // DB에서 꺼낸 객체라 값을 바꾸면 트랜잭션이 끝날 때 자동 저장됨 (save를 다시 부르지 않음)
             document = found.get();
             String previousKey = document.getStorageKey();
+            SlidePreview previousPreview = previewOf(document); // 버전을 올리기 전에 꺼내 둠
             String storageKey = documentStorage.save(proposalId, type, document.getVersion() + 1, file);
             document.replaceFile(originalName, storageKey);
 
             // 순서: 새 파일 저장 → DB 커밋 → 이전 파일 삭제. 이전 파일을 먼저 지우면 커밋이 실패했을 때 둘 다 잃음
-            AfterCommit.run(() -> documentStorage.delete(previousKey));
+            AfterCommit.run(() -> {
+                documentStorage.delete(previousKey);
+                deletePreviewImages(previousPreview);
+            });
         } else {
             String storageKey = documentStorage.save(proposalId, type, 1, file);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
@@ -79,10 +86,11 @@ public class DocumentService {
     @Transactional
     public void deleteDocument(Long proposalId, Long documentId) {
         Proposal proposal = getProposalEntity(proposalId);
-        Document document = documentRepository.findById(documentId)
+        Document document = documentRepository.findByIdForUpdate(documentId) // 잠그는 이유는 uploadDocument와 같음
                 .filter(found -> found.getProposal().getId().equals(proposalId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
         String storageKey = document.getStorageKey();
+        SlidePreview preview = previewOf(document);
         documentRepository.delete(document);
         proposal.touch(); // 아래 쿼리가 먼저 저장(flush)함. Proposal은 DynamicUpdate라 updatedAt만 씀
         switch (document.getType()) {
@@ -90,7 +98,46 @@ public class DocumentService {
             case RFP -> proposalRepository.markEngineRfpRemoved(proposalId);
             case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocRemoved(proposalId);
         }
-        AfterCommit.run(() -> documentStorage.delete(storageKey));
+        AfterCommit.run(() -> {
+            documentStorage.delete(storageKey);
+            deletePreviewImages(preview);
+        });
+    }
+
+    /**
+     * 그 제안의 발표 자료와 장표 그림 정보 (그림을 만들 때 SlidePreviewQueue가 봄). 발표 자료를 안 올렸으면 빈 Optional.
+     * 파일은 읽지 않음 — 읽고 바꾸는 일은 트랜잭션 밖에서
+     */
+    public Optional<SlidePreviewSource> findSlidePreviewSource(Long proposalId) {
+        return documentRepository.findByProposalIdAndType(proposalId, DocumentType.SLIDES)
+                .map(document -> new SlidePreviewSource(previewOf(document), document.getFileName(),
+                        document.getStorageKey(), document.getPageCount()));
+    }
+
+    // 그 제안의 발표 자료에 만들어 둔 장표 그림 (스크립트 화면이 그림 주소를 만들 때 봄). 발표 자료를 안 올렸으면 빈 Optional
+    public Optional<SlidePreview> findSlidePreview(Long proposalId) {
+        return documentRepository.findByProposalIdAndType(proposalId, DocumentType.SLIDES)
+                .map(DocumentService::previewOf);
+    }
+
+    /**
+     * 만든 그림 수를 저장하고 true. 만드는 사이에 자료를 다시 올렸거나(버전이 다름) 지웠으면 저장하지 않고 false
+     * → 부른 쪽이 방금 올린 그림을 지움. 확인과 저장은 쿼리 하나 (DocumentRepository.markPreviewReady)
+     */
+    @Transactional
+    public boolean saveSlidePreview(Long documentId, int version, int pages) {
+        return documentRepository.markPreviewReady(documentId, version, pages) == 1;
+    }
+
+    private static SlidePreview previewOf(Document document) {
+        return new SlidePreview(document.getProposal().getId(), document.getId(), document.getVersion(),
+                document.getPreviewPages());
+    }
+
+    // 만들어 둔 장표 그림을 지움 (자료를 지우거나 다시 올릴 때, 커밋 뒤). ObjectStorage.delete는 못 지워도 던지지 않음
+    // ※ 그림을 만드는 도중이었으면 pages가 null이라 여기서는 지울 것이 없고, 만들던 쪽(SlidePreviewQueue)이 버전이 바뀐 것을 보고 지움
+    private void deletePreviewImages(SlidePreview preview) {
+        preview.keys().forEach(objectStorage::delete);
     }
 
     /**

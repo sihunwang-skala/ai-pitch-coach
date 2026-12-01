@@ -1,6 +1,9 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.document.DocumentRef;
+import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.SlidePreview;
+import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageRepository;
@@ -18,6 +21,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -31,8 +35,10 @@ class ScriptServiceTest {
     private final ScriptSlideRepository scriptSlideRepository = mock(ScriptSlideRepository.class);
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
+    private final DocumentService documentService = mock(DocumentService.class);
+    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final ScriptService service = new ScriptService(scriptSlideRepository, proposalRepository,
-            keyMessageRepository, new ScriptAssembler());
+            keyMessageRepository, new ScriptAssembler(), documentService, objectStorage);
 
     private static final DocumentRef SOURCE = new DocumentRef(3L, 1); // 지금 올려 둔 발표 자료
 
@@ -50,6 +56,58 @@ class ScriptServiceTest {
         assertThat(view.limitSec()).isEqualTo(600);
         assertThat(view.slides()).extracting("slideNo", "title", "text")
                 .containsExactly(tuple(1, "표지", "안녕하십니까."), tuple(2, "목차", ""));
+    }
+
+    // ── 장표 그림 주소 ──
+
+    @Test
+    void 그림이_있는_장만_주소를_주고_없는_장은_null() {
+        givenTwoSlides();
+        // 지금 자료(문서 3번 v1)의 그림이 1장까지만 있음
+        when(documentService.findSlidePreview(7L)).thenReturn(Optional.of(new SlidePreview(7L, 3L, 1, 1)));
+        when(objectStorage.createDownloadUrl("slides/7/3-v1/1.jpg")).thenReturn("https://s3/1.jpg?sig");
+
+        ScriptView view = service.getScript(7L);
+
+        assertThat(view.slides()).extracting("imageUrl").containsExactly("https://s3/1.jpg?sig", null);
+        assertThat(view.slidesKey()).isEqualTo("3-v1"); // 자료가 바뀌면 이 값이 바뀜 (화면이 그림을 새로 기다림)
+    }
+
+    @Test
+    void 그림을_아직_안_만들었거나_발표_자료가_없으면_모두_null() {
+        givenTwoSlides();
+        when(documentService.findSlidePreview(7L)).thenReturn(Optional.of(new SlidePreview(7L, 3L, 1, null)));
+        assertThat(service.getScript(7L).slides()).extracting("imageUrl").containsExactly(null, null);
+
+        when(documentService.findSlidePreview(7L)).thenReturn(Optional.empty());
+        assertThat(service.getScript(7L).slides()).extracting("imageUrl").containsExactly(null, null);
+        assertThat(service.getScript(7L).slidesKey()).isNull();
+        verify(objectStorage, never()).createDownloadUrl(any());
+    }
+
+    @Test
+    void 스크립트_줄이_옛_자료_것이면_새_자료의_그림_주소를_주지_않음() { // 다시 올린 직후: 장 번호가 안 맞을 수 있음
+        givenTwoSlides();
+        when(documentService.findSlidePreview(7L)).thenReturn(Optional.of(new SlidePreview(7L, 3L, 2, 2)));
+
+        assertThat(service.getScript(7L).slides()).extracting("imageUrl").containsExactly(null, null);
+    }
+
+    @Test
+    void 주소를_못_만들면_그_장만_그림_없이() {
+        givenTwoSlides();
+        when(documentService.findSlidePreview(7L)).thenReturn(Optional.of(new SlidePreview(7L, 3L, 1, 2)));
+        when(objectStorage.createDownloadUrl("slides/7/3-v1/1.jpg"))
+                .thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
+        when(objectStorage.createDownloadUrl("slides/7/3-v1/2.jpg")).thenReturn("https://s3/2.jpg");
+
+        assertThat(service.getScript(7L).slides()).extracting("imageUrl").containsExactly(null, "https://s3/2.jpg");
+    }
+
+    private void givenTwoSlides() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", ""), slide(2, "목차", "")));
     }
 
     @Test

@@ -1,6 +1,6 @@
 // pages/Compare/ComparePage.tsx — 회차 비교 화면: 회차별 지표·점수 추이·코칭 포인트 (2회차부터 비교)
 import { useNavigate, useParams } from 'react-router';
-import { Button, Card, Loading, PaneBody, Toast } from '@/components';
+import { Button, Card, Loading, Toast } from '@/components';
 import { useToast } from '@/hooks/useToast';
 import { paths } from '@/paths';
 import { useCompareQuery } from '@/queries/compare';
@@ -33,10 +33,10 @@ export function ComparePage() {
   // 회차가 없거나 1개뿐이면 표 대신 안내만 보여 줌
   if (state !== 'READY') {
     return (
-      <PaneBody>
+      <section className={styles.panel}>
         <h1 className={styles.title}>회차 비교</h1>
         <p className={styles.notice}>{COMPARE_NOTICE[state]}</p>
-      </PaneBody>
+      </section>
     );
   }
 
@@ -59,22 +59,8 @@ export function ComparePage() {
 
   return (
     <>
-      <PaneBody
-        footer={
-          <>
-            <span>{formatAttemptNo(last)}까지 비교</span>
-            <div className={styles.footerActions}>
-              <Button variant="outline" onClick={handleCopy}>
-                복사
-              </Button>
-              {/* 코칭 포인트를 들고 발표 준비 화면으로 가는 동작은 중간점검 이후 */}
-              <Button variant="primary" onClick={() => showToast(RETRY_NOT_READY_MESSAGE)}>
-                이 보완점으로 다시 연습
-              </Button>
-            </div>
-          </>
-        }
-      >
+      {/* 리포트 머리(RehearsalLayout, 피그마 v3) 아래 흰 카드 하나에 담음 — 아래 줄(복사·다시 연습)은 카드 맨 아래 */}
+      <section className={styles.panel}>
         <div>
           <h1 className={styles.title}>회차 비교</h1>
           <p className={styles.sub}>
@@ -92,7 +78,19 @@ export function ComparePage() {
         <Card title="다음 회차 코칭 포인트">
           <CoachingPoints points={coachingPoints} />
         </Card>
-      </PaneBody>
+        <footer className={styles.panelFooter}>
+          <span>{formatAttemptNo(last)}까지 비교</span>
+          <div className={styles.footerActions}>
+            <Button variant="outline" onClick={handleCopy}>
+              복사
+            </Button>
+            {/* 코칭 포인트를 들고 발표 준비 화면으로 가는 동작은 중간점검 이후 */}
+            <Button variant="primary" onClick={() => showToast(RETRY_NOT_READY_MESSAGE)}>
+              이 보완점으로 다시 연습
+            </Button>
+          </div>
+        </footer>
+      </section>
       {toast !== null && <Toast message={toast} />}
     </>
   );

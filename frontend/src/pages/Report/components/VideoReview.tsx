@@ -5,7 +5,13 @@
 import { useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import type { ReportAlert, ReportAlertType, ReportHeader, ReportSlideTimeline } from '@/types/api';
+import type {
+  ReportAlert,
+  ReportAlertType,
+  ReportHeader,
+  ReportSlideTimeline,
+  VideoSource,
+} from '@/types/api';
 import { formatClock } from '@/utils/duration';
 import { pickTimeChip } from '../reportRules';
 import { SlideSpeed } from './SlideSpeed';
@@ -37,6 +43,13 @@ const MARK_CLASS: Record<Tone, string> = {
   neutral: styles.markNeutral,
 };
 
+// 영상 종류 칩 (피그마 v3: 제목 옆 '실시간 녹화')
+const SOURCE_TEXT: Record<VideoSource, string> = {
+  RECORDING: '실시간 녹화',
+  UPLOAD: '올린 영상',
+  ENGINE: '엔진에서 가져옴',
+};
+
 function chipOf(problem: ReportAlert) {
   return TYPE_CHIP[problem.type ?? 'hold'];
 }
@@ -48,7 +61,7 @@ function problemTitle(problem: ReportAlert): string {
 }
 
 interface VideoReviewProps {
-  videoRef: RefObject<HTMLVideoElement | null>;
+  videoRef: RefObject<HTMLVideoElement | null> | null; // 내보내기에서는 영상이 없어 null
   videoId: number | null; // null이면 엔진에서 가져온 회차라 영상이 없음
   failed: boolean; // 연달아 실패해서 영상 대신 안내 문구를 보여 주는 중 (리포트의 다른 "그 장면 보기"도 끄려고 위에서 들고 있음)
   onFailedChange: (failed: boolean) => void;
@@ -56,6 +69,8 @@ interface VideoReviewProps {
   problems: ReportAlert[];
   slideTimeline: ReportSlideTimeline | null; // 장별 시간 · 말 빠르기. 장 구분 없이 분석했으면 null → 안 보임
   onSeek: (sec: number) => void;
+  videoSource: VideoSource | null; // 제목 옆 칩. 모르면 칩 없이
+  showPlayer: boolean; // false = 내보내기(PDF·그림) — 영상 칸 없이 문제 구간만
 }
 
 export function VideoReview({
@@ -67,6 +82,8 @@ export function VideoReview({
   problems,
   slideTimeline,
   onSeek,
+  videoSource,
+  showPlayer,
 }: VideoReviewProps) {
   const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
   const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
@@ -98,7 +115,12 @@ export function VideoReview({
   return (
     <section className={styles.card}>
       <header className={styles.cardHead}>
-        <h2 className={styles.cardTitle}>발표 영상 다시 보기</h2>
+        <h2 className={styles.cardTitle}>
+          {showPlayer ? '발표 영상 다시 보기' : '문제 구간과 장별 시간'}
+        </h2>
+        {videoSource !== null && (
+          <span className={`${shared.chip} ${shared.info}`}>{SOURCE_TEXT[videoSource]}</span>
+        )}
         {timeChip !== null && (
           <span className={`${shared.chip} ${shared[timeChip.tone]}`}>{timeChip.text}</span>
         )}
@@ -108,96 +130,98 @@ export function VideoReview({
       </header>
 
       <div className={styles.videoBody}>
-        <div className={styles.playerCol}>
-          {hasVideo && failed && (
-            <div className={`${styles.noVideo} ${styles.videoFailed}`} role="alert">
-              <p>영상을 불러오지 못했어요.</p>
-              <button type="button" className={shared.outline} onClick={retry}>
-                다시 불러오기
-              </button>
-            </div>
-          )}
-          {canSeek && (
-            <video
-              ref={videoRef}
-              className={styles.player}
-              // 서버의 다시 보기 주소는 부를 때마다 새 1시간짜리 주소로 넘겨줌(302) → 뒤에 reload를 붙여 브라우저가 다시 부르게 함
-              // (srcVersion을 0으로 되돌리지 않는 이유: 주소가 예전 것과 같아지면 브라우저가 다시 부르지 않음)
-              src={
-                srcVersion === 0
-                  ? videoDownloadUrl(videoId)
-                  : `${videoDownloadUrl(videoId)}?reload=${srcVersion}`
-              }
-              controls
-              preload="metadata"
-              aria-label={`${header.attemptNo}회차 발표 영상`}
-              onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
-              // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
-              onError={(event) => {
-                if (failures >= MAX_RELOADS) {
-                  onFailedChange(true);
-                  return;
+        {showPlayer && (
+          <div className={styles.playerCol}>
+            {hasVideo && failed && (
+              <div className={`${styles.noVideo} ${styles.videoFailed}`} role="alert">
+                <p>영상을 불러오지 못했어요.</p>
+                <button type="button" className={shared.outline} onClick={retry}>
+                  다시 불러오기
+                </button>
+              </div>
+            )}
+            {canSeek && (
+              <video
+                ref={videoRef ?? undefined}
+                className={styles.player}
+                // 서버의 다시 보기 주소는 부를 때마다 새 1시간짜리 주소로 넘겨줌(302) → 뒤에 reload를 붙여 브라우저가 다시 부르게 함
+                // (srcVersion을 0으로 되돌리지 않는 이유: 주소가 예전 것과 같아지면 브라우저가 다시 부르지 않음)
+                src={
+                  srcVersion === 0
+                    ? videoDownloadUrl(videoId)
+                    : `${videoDownloadUrl(videoId)}?reload=${srcVersion}`
                 }
-                const video = event.currentTarget;
-                // 이미 다시 받는 중에 또 실패하면 처음 기억한 곳을 그대로 둠 (새 영상은 0초라 덮어쓰면 처음으로 돌아감)
-                resumeRef.current ??= {
-                  atSec: video.currentTime || currentSec,
-                  play: !video.paused, // 에러가 나도 paused는 그대로라 재생 중이었는지 알 수 있음
-                };
-                setFailures((count) => count + 1);
-                setSrcVersion((version) => version + 1);
-              }}
-              onLoadedMetadata={(event) => {
-                const resume = resumeRef.current;
-                if (resume === null) return;
-                const video = event.currentTarget;
-                video.currentTime = resume.atSec;
-                // 재생 중이었으면 이어서 재생. 브라우저가 막아도 위치는 옮겨져 있음
-                if (resume.play) void video.play().catch(() => undefined);
-                resumeRef.current = null;
-              }}
-              // 재생할 수 있게 됨 = 새 주소가 잘 됨 → 실패 횟수를 0부터 다시 셈
-              onCanPlay={() => {
-                if (failures !== 0) setFailures(0);
-              }}
-            />
-          )}
-          {!hasVideo && (
-            <div className={styles.noVideo}>
-              엔진 화면에서 가져온 회차라 여기서 다시 볼 영상이 없어요.
-            </div>
-          )}
+                controls
+                preload="metadata"
+                aria-label={`${header.attemptNo}회차 발표 영상`}
+                onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
+                // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
+                onError={(event) => {
+                  if (failures >= MAX_RELOADS) {
+                    onFailedChange(true);
+                    return;
+                  }
+                  const video = event.currentTarget;
+                  // 이미 다시 받는 중에 또 실패하면 처음 기억한 곳을 그대로 둠 (새 영상은 0초라 덮어쓰면 처음으로 돌아감)
+                  resumeRef.current ??= {
+                    atSec: video.currentTime || currentSec,
+                    play: !video.paused, // 에러가 나도 paused는 그대로라 재생 중이었는지 알 수 있음
+                  };
+                  setFailures((count) => count + 1);
+                  setSrcVersion((version) => version + 1);
+                }}
+                onLoadedMetadata={(event) => {
+                  const resume = resumeRef.current;
+                  if (resume === null) return;
+                  const video = event.currentTarget;
+                  video.currentTime = resume.atSec;
+                  // 재생 중이었으면 이어서 재생. 브라우저가 막아도 위치는 옮겨져 있음
+                  if (resume.play) void video.play().catch(() => undefined);
+                  resumeRef.current = null;
+                }}
+                // 재생할 수 있게 됨 = 새 주소가 잘 됨 → 실패 횟수를 0부터 다시 셈
+                onCanPlay={() => {
+                  if (failures !== 0) setFailures(0);
+                }}
+              />
+            )}
+            {!hasVideo && (
+              <div className={styles.noVideo}>
+                엔진 화면에서 가져온 회차라 여기서 다시 볼 영상이 없어요.
+              </div>
+            )}
 
-          {canSeek && totalSec > 0 && (
-            <div className={styles.timeline}>
-              <div className={styles.track}>
-                <div className={styles.progress} style={{ width: `${percent(currentSec)}%` }} />
-                {problems.map((problem, index) => {
-                  const { startSec, endSec } = problem;
-                  if (startSec === null) return null;
-                  const widthPercent = endSec === null ? 0 : percent(endSec) - percent(startSec);
-                  return (
-                    <button
-                      key={`${startSec}-${index}`}
-                      type="button"
-                      className={`${styles.mark} ${MARK_CLASS[chipOf(problem).tone]}`}
-                      style={{
-                        left: `${percent(startSec)}%`,
-                        width: `max(var(--space-1-5), ${widthPercent}%)`,
-                      }}
-                      aria-label={`${formatClock(Math.floor(startSec))} ${problemTitle(problem)}`}
-                      onClick={() => onSeek(startSec)}
-                    />
-                  );
-                })}
+            {canSeek && totalSec > 0 && (
+              <div className={styles.timeline}>
+                <div className={styles.track}>
+                  <div className={styles.progress} style={{ width: `${percent(currentSec)}%` }} />
+                  {problems.map((problem, index) => {
+                    const { startSec, endSec } = problem;
+                    if (startSec === null) return null;
+                    const widthPercent = endSec === null ? 0 : percent(endSec) - percent(startSec);
+                    return (
+                      <button
+                        key={`${startSec}-${index}`}
+                        type="button"
+                        className={`${styles.mark} ${MARK_CLASS[chipOf(problem).tone]}`}
+                        style={{
+                          left: `${percent(startSec)}%`,
+                          width: `max(var(--space-1-5), ${widthPercent}%)`,
+                        }}
+                        aria-label={`${formatClock(Math.floor(startSec))} ${problemTitle(problem)}`}
+                        onClick={() => onSeek(startSec)}
+                      />
+                    );
+                  })}
+                </div>
+                <div className={styles.timeLabels}>
+                  <span>00:00</span>
+                  <span>{formatClock(Math.round(totalSec))}</span>
+                </div>
               </div>
-              <div className={styles.timeLabels}>
-                <span>00:00</span>
-                <span>{formatClock(Math.round(totalSec))}</span>
-              </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         <div className={styles.problems}>
           <strong className={styles.problemsHead}>문제 구간 {problems.length}곳</strong>

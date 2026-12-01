@@ -1,50 +1,24 @@
 // pages/Rehearsal/components/AnalysisDialog.tsx — 발표를 끝내거나 영상을 올린 뒤 뜨는 '분석 중' 창 (피그마 v4 '분석 중 (모달)')
 // 분석 중: 단계 줄 + 이용 팁 / 실패: 멈춘 단계와 이유, 다시 하기 버튼 (피그마 v3-B '분석 실패 모달') / 끝남: 발표 리포트로 이동
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
-import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
+import { isQaLocked } from '@/pages/Qa/qaLock';
+import {
+  useAttemptStatusQuery,
+  useAttemptsQuery,
+  useCancelAttemptMutation,
+} from '@/queries/attempts';
 import type { AnalysisStage, VideoSource } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
 import { getFailedStage, toKnownStage } from '../analysisStage';
 import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
 import { AnalysisSteps, FailedSteps } from './AnalysisSteps';
+import { getAnalysisTips } from './analysisTips';
 import shared from '../shared.module.css';
 import styles from './AnalysisDialog.module.css';
-
-// 분석을 기다리는 동안 돌아가며 보여 줄 이용 팁 — 서비스를 어떻게 쓰면 좋은지 (피그마 aside.tip '이용 팁')
-// 한 줄에 한 문장씩, 꼭 볼 말만 굵게. 첫 팁은 리포트를 기다리는 동안 질의응답 연습으로 이끎
-const TIPS: { id: string; lines: [ReactNode, ReactNode] }[] = [
-  {
-    id: 'qa',
-    lines: [
-      '리포트가 나오는 데 몇 분 걸려요.',
-      <>
-        기다리는 동안 <strong>질의응답 연습</strong>을 먼저 해 보세요.
-      </>,
-    ],
-  },
-  {
-    id: 'proposal',
-    lines: [
-      <>
-        자료 올리기에 <strong>제안서를 올려 두면</strong>
-      </>,
-      'AI 평가위원이 제안서 내용을 바탕으로 질문해요.',
-    ],
-  },
-  {
-    id: 'seek',
-    lines: [
-      <>
-        리포트에서 <strong>문제 구간</strong>을 누르면
-      </>,
-      '영상이 바로 그 장면부터 재생돼요.',
-    ],
-  },
-];
 
 const TIP_INTERVAL_MS = 4000; // 팁 하나를 보여 주는 시간
 
@@ -69,7 +43,11 @@ export function AnalysisDialog({
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
   const percent = useFakeProgress(videoSec);
   const cancel = useCancelAttemptMutation(proposalId);
-  const [tipIndex, setTipIndex] = useState(0); // 지금 보여 주는 팁 번호 (0부터)
+  // 질의응답 팁은 연습을 열 수 있을 때만 — 회차 목록을 받기 전에는 모르니 빼 둠 (받으면 목록에 들어옴)
+  const { data: attempts } = useAttemptsQuery(proposalId);
+  const tips = getAnalysisTips(attempts !== undefined && !isQaLocked(attempts));
+  const [tipTick, setTipTick] = useState(0); // 4초마다 1씩 늘어남
+  const tipIndex = tipTick % tips.length; // 지금 보여 주는 팁 번호 (0부터). 팁 수가 바뀌어도 범위 안
   // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
   const stage = toKnownStage(data?.stage);
   // 분석 중에 마지막으로 본 단계 — 실패하면 서버가 단계를 비워 줘서, 어디서 멈췄는지는 이 값으로 보여 줌
@@ -84,7 +62,7 @@ export function AnalysisDialog({
   // 4초마다 다음 팁으로 넘김. 마지막 팁 다음에는 처음으로 돌아감
   useEffect(() => {
     const timer = setInterval(() => {
-      setTipIndex((index) => (index + 1) % TIPS.length);
+      setTipTick((tick) => tick + 1);
     }, TIP_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
@@ -121,7 +99,7 @@ export function AnalysisDialog({
     navigate(paths.home(proposalId));
   }
 
-  const prevTipIndex = (tipIndex - 1 + TIPS.length) % TIPS.length; // 방금 지나간 팁
+  const prevTipIndex = (tipIndex - 1 + tips.length) % tips.length; // 방금 지나간 팁
   const isRecorded = source === 'RECORDING'; // 실시간 발표로 녹화한 회차 — 실패 창의 버튼과 영상 이름이 달라짐
 
   return (
@@ -214,7 +192,7 @@ export function AnalysisDialog({
               <strong className={styles.tipHead}>이용 팁</strong>
               {/* 팁을 모두 같은 자리에 겹쳐 두고 지금 것만 보이게 함 — 앞 팁은 위로 흐려지고 다음 팁이 아래에서 올라옴 */}
               <div className={styles.tipStage} aria-live="polite">
-                {TIPS.map((tip, index) => (
+                {tips.map((tip, index) => (
                   <p
                     key={tip.id}
                     className={`${styles.tipText} ${

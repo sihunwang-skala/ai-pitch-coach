@@ -428,6 +428,8 @@ export interface ScriptSlide {
   slideNo: number; // 1부터 시작
   title: string | null; // 장표 제목. 읽지 못했으면 null
   sourceText: string | null; // 장표에서 읽은 글자(초안의 근거). 없으면 null
+  // 장표 그림 주소 (1시간쯤 뒤 만료 → 못 불러오면 스크립트를 다시 받음). 아직 안 만들었거나 만들지 못했으면 null → 제목을 보여 줌
+  imageUrl: string | null;
   text: string; // 스크립트 본문. 아직 안 썼으면 빈 글자
   aiDraft: boolean; // AI가 쓴 초안 그대로면 true, 사용자가 고쳤으면 false
   estimatedSec: number; // 이 장을 말하는 데 걸리는 예상 시간
@@ -437,6 +439,9 @@ export interface ScriptSlide {
 
 export interface ScriptView {
   slides: ScriptSlide[]; // 장 번호 오름차순. 발표 자료를 올리기 전이면 빈 배열
+  // 지금 올려 둔 발표 자료가 어느 파일인지 ("문서 번호-v버전"). 자료가 없으면 null
+  // 자료가 바뀐 것을 알아채는 데만 씀 → 장표 그림을 새로 기다림 (queries/script.ts)
+  slidesKey: string | null;
   keywords: ScriptKeyword[];
   estimatedTotalSec: number;
   limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null

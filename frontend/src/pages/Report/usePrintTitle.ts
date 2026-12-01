@@ -7,6 +7,8 @@ export function usePrintTitle(title: string) {
   useEffect(() => {
     let saved: string | null = null;
     function handleBeforePrint() {
+      // 내보내기 창(ExportDialog)이 인쇄하는 중이면 그쪽이 정한 파일 이름을 그대로 둠
+      if (document.body.dataset.exporting !== undefined) return;
       saved = document.title;
       document.title = title;
     }

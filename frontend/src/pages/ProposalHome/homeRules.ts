@@ -1,27 +1,14 @@
 // pages/ProposalHome/homeRules.ts — 제안 홈에서 "무엇을 어떻게 보여 줄지" (서버는 숫자만 줌)
 // 화면(ProposalHomePage)과 나눠 둠: 문구·배지 규칙만 바꿔도 화면은 그대로
 import { paths } from '@/paths';
-import type { BadgeLevel, HomeAttempt, HomeTodoTarget, ProposalHomeView } from '@/types/api';
-import { formatClock, formatDuration } from '@/utils/duration';
+import type { AttemptSummary, HomeTodoTarget, ProposalHomeView } from '@/types/api';
+import { toDateKey } from '@/utils/date';
 
 export interface HomeStep {
   label: string;
-  note: string; // 단계 이름 옆 한 줄
+  note: string | null; // 단계 이름 옆 한 줄. 처음 들어왔을 때는 이름만 (피그마 v3 '처음 들어왔을 때')
   state: 'done' | 'current' | 'todo';
-}
-
-export interface HomeMetric {
-  label: string;
-  value: string;
-  badge: { level: BadgeLevel | null; text: string }; // level null = 회색
-  trend: number[] | null; // 회차별 막대 높이 0~1. 끝난 회차가 없으면 null
-  trendLabel: string;
-}
-
-export interface HomeTimeBar {
-  label: string; // '1회차'
-  time: string; // '18:40'
-  ratio: number; // 막대 높이 0~1
+  path: string; // 누르면 가는 화면
 }
 
 // 할 일 버튼 → 갈 화면
@@ -37,185 +24,196 @@ export function homeSummary(home: ProposalHomeView): string {
   if (count === 0) {
     return home.analyzing
       ? '첫 리허설을 분석하고 있어요. 끝나면 무엇을 고칠지 알려 드려요.'
-      : '아직 연습 전이에요. 아래 순서대로 시작해 보세요.';
+      : '자료 올리기부터 질의응답 연습까지, 아래 순서대로 준비해 보세요.';
   }
-  return `${count}번 연습했어요. 아래 순서대로 한 번 더 다듬어 보세요.`;
+  return `${countWord(count)} 연습했어요. 아래 순서대로 한 번만 더 다듬어 보세요.`;
+}
+
+// 1 → '한 번', 2 → '두 번' … 10까지는 우리말, 그 위는 숫자 (피그마 "두 번 연습했어요")
+const COUNT_WORDS = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
+
+export function countWord(count: number): string {
+  return count >= 1 && count <= COUNT_WORDS.length ? `${COUNT_WORDS[count - 1]} 번` : `${count}번`;
 }
 
 // 4단계: ① 자료 올리기 ② 발표 스크립트(선택) ③ 발표 리허설 ④ 질의응답 연습
 // 지금 단계(current) = 꼭 해야 하는 단계(①·③) 중 아직 안 한 첫 단계, 둘 다 했으면 ④. 스크립트는 선택이라 지금 단계가 되지 않음
-export function homeSteps(home: ProposalHomeView): HomeStep[] {
+// 한 줄 설명은 끝낸 단계나, 한 번이라도 연습한 뒤에만 붙임 (처음 들어왔을 때는 이름만)
+export function homeSteps(home: ProposalHomeView, proposalId: number): HomeStep[] {
   const latest = home.attempts.at(-1);
   const slidesDone = home.slidesUploaded;
   const rehearsalDone = latest !== undefined;
   const current = !slidesDone ? 0 : !rehearsalDone ? 2 : 3;
   const state = (index: number, done: boolean): HomeStep['state'] =>
     done ? 'done' : index === current ? 'current' : 'todo';
+  const showNotes = rehearsalDone || home.analyzing;
 
   return [
     {
       label: '자료 올리기',
       note: !slidesDone
-        ? '발표 자료를 올려 주세요'
+        ? null
         : home.slidePageCount
           ? `발표 자료 ${home.slidePageCount}장`
           : '발표 자료 올림',
       state: state(0, slidesDone),
+      path: paths.documents(proposalId),
     },
-    { label: '발표 스크립트', note: '선택', state: 'todo' },
+    {
+      label: '발표 스크립트',
+      note: showNotes ? '선택' : null,
+      state: 'todo', // 스크립트를 다 썼는지는 홈 API에 없음 → 선택 단계로만 보여 줌
+      path: paths.script(proposalId),
+    },
     {
       label: '발표 리허설',
-      note: home.analyzing
-        ? '분석 중'
-        : latest
-          ? `${latest.attemptNo}회차 분석 완료`
-          : '아직 안 함',
+      note: home.analyzing ? '분석 중' : latest ? `${latest.attemptNo}회차 분석 완료` : null,
       state: state(2, rehearsalDone),
+      path: paths.rehearsal(proposalId),
     },
     {
       label: '질의응답 연습',
-      note: rehearsalDone ? '연습할 수 있어요' : '리허설을 1번 끝내면 열려요',
+      note: rehearsalDone ? '연습할 수 있어요' : null,
       state: state(3, false), // 질의응답 결과는 아직 홈에 안 옴 → 완료로 표시하지 않음
+      path: paths.qa(proposalId),
     },
   ];
 }
 
-// 회차별 값 → 막대 높이 (가장 큰 값 = 1). 값이 없는 회차는 0
-function ratios(values: (number | null)[]): number[] {
-  const max = Math.max(...values.map((value) => value ?? 0));
-  return values.map((value) => (max > 0 && value !== null ? value / max : 0));
+// 단계 사이 선: 지금 단계(또는 끝낸 마지막 단계)까지는 진하게, 그 뒤는 옅게 (피그마 v3 ol.stepper의 line)
+export function stepLineReached(steps: HomeStep[], lineIndex: number): boolean {
+  const reached = steps.reduce((last, step, index) => (step.state === 'todo' ? last : index), 0);
+  return lineIndex < reached;
 }
 
-function trendLabel(attempts: HomeAttempt[]): string {
-  if (attempts.length === 0) return ''; // 배지가 이미 '연습 전'
-  const first = attempts[0].attemptNo;
-  const last = attempts[attempts.length - 1].attemptNo;
-  return first === last ? `${last}회차` : `${first} – ${last}회차`;
+// 처음 들어왔을 때 4단계 안내 카드 (피그마 v3 section.card.guide)
+export interface HomeGuide {
+  lines: [string, string];
+  action: string;
+  path: string;
 }
 
-// 카드 4개: 꼭 전달할 메시지 · 발표 시간 · 군말 · 질의응답
-export function homeMetrics(home: ProposalHomeView): HomeMetric[] {
-  const { attempts } = home;
-  const latest = attempts.at(-1);
-  const label = trendLabel(attempts);
-  const hasAttempts = attempts.length > 0;
+export function homeGuides(proposalId: number): HomeGuide[] {
+  return [
+    {
+      lines: ['PPT를 올리면 AI가 꼭 말할 핵심 문장을 추천해요.', '빼거나 더해서 정리해 두세요.'],
+      action: '자료 올리기',
+      path: paths.documents(proposalId),
+    },
+    {
+      lines: ['장표마다 스크립트 초안을 써 드려요.', '내 말투로 고치면 리허설 때 기준이 돼요.'],
+      action: '스크립트 보기',
+      path: paths.script(proposalId),
+    },
+    {
+      lines: [
+        '카메라로 바로 발표하거나 찍어 둔 영상을 올려요.',
+        '분석이 끝나면 리포트로 넘어가요.',
+      ],
+      action: '리허설 하기',
+      path: paths.rehearsal(proposalId),
+    },
+    {
+      lines: [
+        'AI 평가위원이 음성으로 묻고, 바로 음성으로 답해요.',
+        '꼭 받고 싶은 질문은 미리 추가해요.',
+      ],
+      action: '연습 하기',
+      path: paths.qa(proposalId),
+    },
+  ];
+}
 
-  // 꼭 전달할 메시지
-  let messages: HomeMetric;
-  if (latest?.messagesTotal == null || latest.messagesDelivered === null) {
-    messages = {
-      label: '꼭 전달할 메시지',
-      value: '–',
-      badge: { level: null, text: hasAttempts ? '메시지 없이 분석' : '연습 전' },
-      trend: null,
-      trendLabel: label,
-    };
-  } else {
-    const missed = latest.messagesTotal - latest.messagesDelivered;
-    messages = {
-      label: '꼭 전달할 메시지',
-      value: `${latest.messagesDelivered} / ${latest.messagesTotal}`,
-      badge:
-        missed > 0
-          ? { level: 'BAD', text: `빠짐 ${missed}` }
-          : { level: 'GOOD', text: '모두 말함' },
-      trend: attempts.map((attempt) =>
-        attempt.messagesTotal ? (attempt.messagesDelivered ?? 0) / attempt.messagesTotal : 0,
-      ),
-      trendLabel: label,
-    };
+// 발표 팁 띠 — 4초마다 다음 팁 (피그마 v3 '발표 팁 카드')
+export const HOME_TIPS = [
+  '문장 끝마다 반 박자 쉬어 보세요. 말이 빨라지는 걸 막고, 듣는 사람이 따라올 틈이 생겨요.',
+  '숫자를 말한 뒤에는 잠깐 멈춰 보세요. 중요한 숫자일수록 여운이 있어야 기억에 남아요.',
+  '슬라이드를 넘기기 전에 청중을 한 번 바라보세요. 화면보다 사람을 볼 때 신뢰가 생겨요.',
+];
+export const TIP_INTERVAL_MS = 4000;
+
+// 최근 연습 — 분석이 끝난 회차 중 최근 3개를 회차 순으로 (피그마 v3 section.card.recent)
+const MAX_RECENT = 3;
+
+export function recentAttempts(attempts: AttemptSummary[]): AttemptSummary[] {
+  return attempts
+    .filter((attempt) => attempt.status === 'DONE')
+    .sort((a, b) => a.attemptNo - b.attemptNo)
+    .slice(-MAX_RECENT);
+}
+
+// ── 발표까지 달력 (피그마 v3 section.card.calendar) ──
+
+export interface CalendarDay {
+  day: number | null; // 그 달 날짜. 앞뒤 빈칸은 null
+  practiced: boolean; // 분석이 끝난 리허설을 한 날
+  today: boolean;
+  presentation: boolean; // 발표하는 날
+}
+
+export interface HomeCalendar {
+  title: string; // '발표까지 12일'
+  monthLabel: string; // '2026년 11월'
+  weeks: CalendarDay[][];
+  streak: number; // 오늘(또는 어제)까지 이어서 연습한 날 수
+}
+
+function calendarTitle(daysLeft: number | null): string {
+  if (daysLeft === null) return '발표 달력';
+  if (daysLeft === 0) return '오늘 발표해요';
+  return daysLeft > 0 ? `발표까지 ${daysLeft}일` : '발표가 끝났어요';
+}
+
+// 오늘이 있는 달을 그림. 연습한 날은 회차의 연습 시각(rehearsedAt) 날짜
+// 연속 연습: 오늘부터 하루씩 거꾸로 세되, 오늘 아직 안 했으면 어제부터 셈 (오늘 아침에 끊긴 것으로 보지 않게)
+export function homeCalendar(
+  presentationDate: string | null,
+  daysLeft: number | null,
+  attempts: AttemptSummary[],
+  today: Date = new Date(),
+): HomeCalendar {
+  const practicedKeys = new Set(
+    attempts
+      .filter((attempt) => attempt.status === 'DONE' && attempt.rehearsedAt !== null)
+      .map((attempt) => (attempt.rehearsedAt ?? '').slice(0, 10)),
+  );
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const todayKey = toDateKey(today);
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const lastDay = new Date(year, month + 1, 0).getDate();
+
+  const cells: CalendarDay[] = [];
+  for (let i = 0; i < firstWeekday; i++) {
+    cells.push({ day: null, practiced: false, today: false, presentation: false });
+  }
+  for (let day = 1; day <= lastDay; day++) {
+    const key = toDateKey(new Date(year, month, day));
+    cells.push({
+      day,
+      practiced: practicedKeys.has(key),
+      today: key === todayKey,
+      presentation: key === presentationDate,
+    });
+  }
+  while (cells.length % 7 !== 0) {
+    cells.push({ day: null, practiced: false, today: false, presentation: false });
+  }
+  const weeks: CalendarDay[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+
+  const cursor = new Date(year, month, today.getDate());
+  if (!practicedKeys.has(todayKey)) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (practicedKeys.has(toDateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
   }
 
-  // 발표 시간 vs 제한
-  const spentSec = latest?.durationSec == null ? null : Math.round(latest.durationSec);
-  const limitSec = home.presentationMinutes === null ? null : home.presentationMinutes * 60;
-  let timeBadge: HomeMetric['badge'] = { level: null, text: hasAttempts ? '제한 없음' : '연습 전' };
-  if (spentSec !== null && limitSec !== null) {
-    timeBadge =
-      spentSec > limitSec
-        ? { level: 'BAD', text: `${formatDuration(spentSec - limitSec)} 초과` }
-        : { level: 'GOOD', text: '제한 안' };
-  }
-  const time: HomeMetric = {
-    label: '발표 시간',
-    value: spentSec === null ? '–' : formatClock(spentSec),
-    badge: timeBadge,
-    trend: hasAttempts ? ratios(attempts.map((attempt) => attempt.durationSec)) : null,
-    trendLabel: label,
+  return {
+    title: calendarTitle(daysLeft),
+    monthLabel: `${year}년 ${month + 1}월`,
+    weeks,
+    streak,
   };
-
-  // 군말
-  const filler: HomeMetric = {
-    label: '군말',
-    value: latest?.fillerCount == null ? '–' : `${latest.fillerCount}회`,
-    badge:
-      latest?.fillerInRange == null
-        ? { level: null, text: hasAttempts ? '측정 안 됨' : '연습 전' }
-        : latest.fillerInRange
-          ? { level: 'GOOD', text: '범위 안' }
-          : { level: 'WARN', text: '범위 밖' },
-    trend: hasAttempts ? ratios(attempts.map((attempt) => attempt.fillerCount)) : null,
-    trendLabel: label,
-  };
-
-  // 질의응답 — 연습 결과가 아직 홈 API에 없음 (질의응답 리포트를 만들 때 채움)
-  const qa: HomeMetric = {
-    label: '질의응답',
-    value: '–',
-    badge: { level: null, text: '준비 중' },
-    trend: null,
-    trendLabel: '',
-  };
-
-  return [messages, time, filler, qa];
-}
-
-// 회차별 발표 시간 막대 (최근 5회차)
-const MAX_TIME_BARS = 5;
-
-export function homeTimeBars(home: ProposalHomeView): HomeTimeBar[] {
-  const recent = home.attempts
-    .filter((attempt) => attempt.durationSec !== null)
-    .slice(-MAX_TIME_BARS);
-  const shares = ratios(recent.map((attempt) => attempt.durationSec));
-  return recent.map((attempt, index) => ({
-    label: `${attempt.attemptNo}회차`,
-    time: formatClock(Math.round(attempt.durationSec ?? 0)),
-    ratio: shares[index],
-  }));
-}
-
-// 회차별 발표 시간(초, 반올림, 회차 순) → 막대 아래 줄 앞에 붙는 흐름 한 마디. 끝에 공백 하나 (뒤 문장과 이어 붙임)
-// 예: [600, 560, 520] → '회차마다 줄고 있어요. ' / [600, 620, 520] → '처음보다 줄었어요. '
-// 처음·마지막만 비교하면 중간에 늘어도 "회차마다 줄고", 같아도 "길어졌어요"가 나와서 이웃 회차를 모두 봄 (#115 리뷰 4)
-export function timeTrend(secs: number[]): string {
-  if (secs.length < 2) return ''; // 비교할 게 없음
-  // "회차마다"는 모든 회차가 바로 앞 회차보다 짧을 때만. 처음과 마지막만 보는 아래 문구보다 먼저 확인
-  if (secs.every((sec, i) => i === 0 || sec < secs[i - 1])) return '회차마다 줄고 있어요. ';
-  const first = secs[0];
-  const last = secs[secs.length - 1];
-  if (last < first) return '처음보다 줄었어요. ';
-  if (last > first) return '처음보다 길어졌어요. ';
-  return '처음과 같아요. ';
-}
-
-// 막대 아래 한 줄
-export function homeTimeNote(home: ProposalHomeView): string {
-  const timed = home.attempts.filter((attempt) => attempt.durationSec !== null);
-  if (timed.length === 0) return '리허설을 하면 회차별 발표 시간이 여기에 쌓여요.';
-  const lastSec = Math.round(timed[timed.length - 1].durationSec ?? 0);
-  const limitSec = home.presentationMinutes === null ? null : home.presentationMinutes * 60;
-  const trend = timeTrend(timed.map((attempt) => Math.round(attempt.durationSec ?? 0)));
-  if (limitSec === null) return `${trend}제안에 발표 시간을 정하면 제한과 비교해 드려요.`.trim();
-  const last = timed[timed.length - 1].attemptNo;
-  return lastSec > limitSec
-    ? `${trend}${last}회차는 제한보다 ${formatDuration(lastSec - limitSec)} 길었어요.`
-    : `${trend}${last}회차는 제한 안에 끝났어요.`;
-}
-
-// "제한 15:00" 배지
-export function homeLimitText(home: ProposalHomeView): string {
-  return home.presentationMinutes === null
-    ? '제한 없음'
-    : `제한 ${formatClock(home.presentationMinutes * 60)}`;
 }

@@ -25,9 +25,10 @@ function optionText(attempt: AttemptSummary): string {
 interface AttemptSelectProps {
   proposalId: number;
   attemptId: number; // 지금 보고 있는 회차
+  tone?: 'light' | 'dark'; // dark = 리포트 머리(짙은 배경) 위 반투명 칸
 }
 
-export function AttemptSelect({ proposalId, attemptId }: AttemptSelectProps) {
+export function AttemptSelect({ proposalId, attemptId, tone = 'light' }: AttemptSelectProps) {
   const navigate = useNavigate();
   const { data: attempts } = useAttemptsQuery(proposalId);
 
@@ -37,7 +38,7 @@ export function AttemptSelect({ proposalId, attemptId }: AttemptSelectProps) {
   }
 
   return (
-    <label className={styles.wrap}>
+    <label className={`${styles.wrap} ${tone === 'dark' ? styles.dark : ''}`}>
       <span className={styles.srOnly}>리포트 회차 고르기</span>
       <select
         className={styles.select}
