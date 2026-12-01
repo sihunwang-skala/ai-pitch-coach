@@ -115,13 +115,11 @@ window.addEventListener("rehearsal-recording-start", ({ detail }) => {
 
 window.addEventListener("rehearsal-recording-end", ({ detail }) => {
   const completed = experiment;
-  experiment = null;
-  option.disabled = false;
-  exportOption.disabled = false;
   disconnect();
   if (!completed) return;
-  const result = { format: "captainq-lidar-experiment-v1", duration_ms: Math.round(detail.durationMs),
-    samples: completed.samples };
+  const durationMs = Math.round(detail.durationMs);
+  const result = { format: "captainq-lidar-experiment-v1", duration_ms: durationMs,
+    samples: completed.samples.filter((sample) => sample.t_ms <= durationMs) };
   const link = document.createElement("a");
   link.download = `lidar-experiment-${new Date().toISOString().replaceAll(":", "-")}.json`;
   link.href = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: "application/json" }));
@@ -146,6 +144,9 @@ function refresh() {
 }
 
 function disconnect() {
+  experiment = null;
+  option.disabled = false;
+  exportOption.disabled = false;
   option.checked = false;
   refresh();
 }
@@ -153,5 +154,8 @@ function disconnect() {
 option.addEventListener("change", refresh);
 retry.addEventListener("click", refresh);
 mode.addEventListener("change", refresh);
+window.addEventListener("rehearsal-recording-interrupted", () => {
+  if (exportOption.disabled) disconnect();
+});
 window.addEventListener("pagehide", disconnect);
 disconnect();

@@ -204,6 +204,10 @@ class LiveCaptions {
   }
 }
 
+function notifyRecordingInterrupted() {
+  window.dispatchEvent(new Event("rehearsal-recording-interrupted"));
+}
+
 async function start() {
   const mode = $("mode").value;
   if (mode === "file" && !file) return $("file").click();
@@ -237,6 +241,8 @@ async function start() {
     source = ctx.createMediaStreamSource(stream);
     const mime = ["video/webm;codecs=vp9,opus", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
     recorder = new MediaRecorder(stream, { mimeType: mime });
+    recorder.addEventListener("error", notifyRecordingInterrupted, { once: true });
+    recorder.addEventListener("stop", notifyRecordingInterrupted, { once: true });
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.start(1000);
     const t0 = performance.now();
@@ -347,12 +353,19 @@ async function start() {
     let blob;
     const end = clock();
     if (recorder) {
-      await new Promise((resolve) => {
-        recorder.onstop = resolve;
-        recorder.stop();
+      recorder.removeEventListener("stop", notifyRecordingInterrupted);
+      try {
+        await new Promise((resolve, reject) => {
+          recorder.onstop = resolve;
+          recorder.onerror = (event) => reject(event.error || new Error("녹화 파일을 마무리하지 못했습니다."));
+          recorder.stop();
+        });
         window.dispatchEvent(new CustomEvent("rehearsal-recording-end", { detail: { durationMs: end * 1000 } }));
-      });
-      video.srcObject.getTracks().forEach((t) => t.stop()); // 장치는 자막 마무리 전에 먼저 끈다
+      } finally {
+        recorder.onstop = recorder.onerror = null;
+        recorder.removeEventListener("error", notifyRecordingInterrupted);
+        video.srcObject.getTracks().forEach((t) => t.stop());
+      }
       blob = new Blob(chunks, { type: recorder.mimeType });
     } else {
       video.pause();
@@ -630,5 +643,15 @@ async function uploadViaSpring(blob, timeline, ext) {
   }
 }
 
-$("start").onclick = () => start().catch((e) => { $("status").textContent = "시작 실패: " + e.message; });
-$("stop").onclick = () => stop();
+$("start").onclick = () => start().catch((e) => {
+  notifyRecordingInterrupted();
+  $("status").textContent = "시작 실패: " + e.message;
+});
+$("stop").onclick = async () => {
+  try {
+    await stop();
+  } catch (e) {
+    notifyRecordingInterrupted();
+    $("status").textContent = "종료 실패: " + e.message;
+  }
+};
