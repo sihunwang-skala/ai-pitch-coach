@@ -1,0 +1,367 @@
+/* 발표 리포트 — 리포트 만드는 중 (피그마 v4 '리포트 · 발표 리포트 (불러오는 중)') */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* 맨 위 카드: 왼쪽 제목 · 가운데 단계 줄 · 오른쪽 버튼 (피그마 section.card.report-progress) */
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.progressTitle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.title {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.sub {
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+/* 작은 단계 줄: 동그라미 숫자 + 이름, 사이에 짧은 선 */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.line {
+  width: var(--space-5);
+  height: var(--space-0-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.lineOn {
+  background: var(--color-primary);
+}
+
+/* 아직인 단계: 옅은 청록 동그라미 + 흐린 숫자 */
+.circle {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-4-5);
+  height: var(--space-4-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  color: var(--color-text-sub);
+}
+
+.label {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  color: var(--color-text-sub);
+}
+
+.next .circle,
+.next .label {
+  opacity: 0.75;
+}
+
+/* 끝난 단계: 청록 동그라미 + 흰 체크 */
+.done .circle {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.done .label {
+  color: var(--color-primary);
+}
+
+.check {
+  width: var(--space-2-5);
+  height: var(--space-2);
+}
+
+/* 지금 단계: 흰 동그라미 + 청록 테두리·숫자, 이름은 굵게 */
+.now .circle {
+  border: var(--border-width-strong) solid var(--color-primary);
+  background: var(--color-surface);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.now .label {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── 리포트 카드 자리 (회색 막대) ── */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.videoRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.problemList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-2);
+}
+
+.problem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.problemText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.slideStrip {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.scoreRow {
+  display: grid;
+  grid-template-columns: var(--size-score-card) minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.scoreCard {
+  align-items: center;
+  justify-content: center;
+  height: var(--size-score-card);
+}
+
+.chartCard {
+  height: var(--size-score-card);
+}
+
+.itemsCard {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-7);
+  padding: var(--space-6) var(--space-7);
+  border-radius: var(--radius-card);
+  background: var(--gradient-banner);
+}
+
+.bannerText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* 회색 막대 하나 — 밝은 빛이 비스듬히 왼쪽에서 오른쪽으로 지나감 */
+.bone {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+      110deg,
+      transparent 30%,
+      var(--color-primary-softer) 50%,
+      transparent 70%
+    )
+    var(--color-stage-bg);
+  background-size: 250% 100%;
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+/* 어두운 배너 위: 흰색을 옅게 */
+.boneOnDark {
+  background: linear-gradient(
+      110deg,
+      transparent 30%,
+      var(--color-on-dark-chip) 50%,
+      transparent 70%
+    )
+    var(--color-on-dark-chip);
+  background-size: 250% 100%;
+}
+
+.boneTitle {
+  width: 120px;
+  height: var(--space-3);
+}
+
+.boneChip {
+  width: 64px;
+  height: var(--space-5);
+}
+
+.boneHint {
+  width: 160px;
+  height: var(--space-2-5);
+  margin-left: auto;
+}
+
+.boneVideo {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-xl);
+}
+
+.boneShort {
+  width: 40%;
+  height: var(--space-2-5);
+}
+
+.boneLine {
+  width: 80%;
+  height: var(--space-2-5);
+}
+
+.boneTag {
+  flex-shrink: 0;
+  width: 56px;
+  height: var(--space-5);
+  border-radius: var(--radius-item);
+}
+
+.boneBlock {
+  height: var(--space-8);
+  border-radius: var(--radius-item);
+}
+
+.boneSlide {
+  flex: 1;
+  height: var(--space-8);
+  border-radius: var(--radius-sm);
+}
+
+.boneDonut {
+  width: var(--size-score-donut);
+  height: var(--size-score-donut);
+}
+
+.boneChart {
+  flex: 1;
+  border-radius: var(--radius-item);
+}
+
+.boneItem {
+  width: 72px;
+  height: var(--space-6);
+  border-radius: var(--radius-item);
+}
+
+.boneButton {
+  flex-shrink: 0;
+  width: 200px;
+  height: var(--space-7);
+  border-radius: var(--radius-md);
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -150% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bone {
+    animation: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .videoRow,
+  .scoreRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .progress {
+    padding: var(--space-4-5);
+  }
+
+  .banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .boneButton {
+    width: 100%;
+  }
+}

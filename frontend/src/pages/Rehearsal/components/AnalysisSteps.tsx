@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { AnalysisStage } from '@/types/api';
 import {
   ANALYSIS_STEPS,
+  getFailedStepState,
   getLinePercent,
   getStagePercent,
   getStepState,
@@ -119,6 +120,46 @@ export function AnalysisSteps({ stage, videoSec }: AnalysisStepsProps) {
       {shownStage === 'QUEUED' && (
         <p className={styles.queued}>앞 회차 분석이 끝나기를 기다리고 있어요.</p>
       )}
+    </div>
+  );
+}
+
+// 분석 실패 창의 단계 줄 (피그마 v3-B '분석 실패 모달') — 멈춘 단계를 빨간 동그라미와 '…에서 멈춤'으로 보여 줌
+// 움직임 없이 그대로 멈춘 모양. 멈춘 단계 앞까지만 선이 차 있음
+export function FailedSteps({ failedStage }: { failedStage: AnalysisStage }) {
+  return (
+    <div className={styles.wrap}>
+      <ol className={styles.steps}>
+        {ANALYSIS_STEPS.map((step, index) => {
+          const state = getFailedStepState(index, failedStage);
+          const isLast = index === ANALYSIS_STEPS.length - 1;
+          return (
+            <li
+              key={step.stage}
+              className={`${styles.step} ${styles[state]}`}
+              aria-current={state === 'failed' ? 'step' : undefined}
+            >
+              <span className={styles.circleBox} aria-hidden="true">
+                <span className={styles.circle}>
+                  <StepIconShape icon={step.icon} />
+                </span>
+              </span>
+              {!isLast && (
+                <span className={styles.line} aria-hidden="true">
+                  <span
+                    className={styles.lineFill}
+                    style={{ width: state === 'done' ? '100%' : '0%' }}
+                  />
+                </span>
+              )}
+              <span className={styles.label}>
+                {state === 'failed' ? `${step.label}에서 멈춤` : step.label}
+                {state === 'done' && <span className={styles.srOnly}> (끝남)</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

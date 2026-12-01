@@ -2,6 +2,7 @@
 // 상태가 실제처럼 바뀌도록 메모리에 회차를 들고 있음: 만들기 UPLOADING → 분석 시작 ANALYZING
 // → 상태 확인마다 단계가 QUEUED → TRANSCRIBING → MEASURING → REPORTING → 5번째에 DONE
 // (실제 서버처럼 stage는 상태 확인에서만 옴. 만들기·분석 시작 응답은 null)
+import { ApiError } from '@/api/client';
 import type {
   AnalysisStage,
   AttemptImportResponse,
@@ -167,6 +168,22 @@ const MOCK_SCORE_HISTORY: ReportScorePoint[] = [
 ];
 
 export function mockGetReport(attemptId: number): Promise<ReportView> {
+  // 서버처럼 리포트가 없는 회차는 409 — 분석 중이면 리포트 화면이 '리포트 만드는 중'을 보여 줌
+  const created = attempts.get(attemptId)?.status.status;
+  if (created === 'FAILED') {
+    return Promise.reject(
+      new ApiError(
+        409,
+        'ATTEMPT_ANALYSIS_FAILED',
+        '분석에 실패한 회차예요. 영상을 다시 올려 주세요',
+      ),
+    );
+  }
+  if (created === 'UPLOADING' || created === 'ANALYZING') {
+    return Promise.reject(
+      new ApiError(409, 'REPORT_NOT_READY', '아직 분석 중이에요. 잠시 후 다시 확인해 주세요'),
+    );
+  }
   // 새로 만든 회차 → 예시 1~3회차(회차 고르기 목록과 같은 번호) → 둘 다 아니면 3
   const attemptNo =
     attempts.get(attemptId)?.status.attemptNo ??
