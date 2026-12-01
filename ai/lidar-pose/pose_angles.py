@@ -12,11 +12,16 @@ from dataclasses import dataclass
 from math import atan2, degrees, hypot, isfinite
 
 import numpy as np
+from body_motion import torso_from
 
 
 LANDMARK_IDS = {
     "left_shoulder": 11,
     "right_shoulder": 12,
+    "left_elbow": 13,
+    "right_elbow": 14,
+    "left_wrist": 15,
+    "right_wrist": 16,
     "left_hip": 23,
     "right_hip": 24,
 }
@@ -108,7 +113,7 @@ def estimate_yaw(landmarks, depth, intrinsics, confidence=None):
     """Estimate uncalibrated shoulder and hip headings independently.
 
     landmarks accepts a 33-point MediaPipe sequence or a mapping keyed by the
-    four names in LANDMARK_IDS. intrinsics must describe the depth resolution.
+    names in LANDMARK_IDS. intrinsics must describe the depth resolution.
     The optional confidence map must match the depth shape and use ARKit levels.
     """
     depth = np.asarray(depth)
@@ -148,6 +153,8 @@ class NeutralCalibration:
 
     def reset(self):
         self._samples = []
+        self._postures = []
+        self.motion_reference = None
         self._reference = None
 
     @property
@@ -161,15 +168,22 @@ class NeutralCalibration:
     def observe(self, estimate):
         if self.ready:
             return True
-        if estimate.shoulder is None or estimate.hip is None:
-            self._samples.clear()
+        torso = torso_from(estimate.joints)
+        if estimate.shoulder is None or estimate.hip is None or torso is None:
+            self.reset()
             return False
         pair = (estimate.shoulder, estimate.hip)
+        if self._postures:
+            first_z, first_hip_z, first_lean = self._postures[0]
+            if (abs(torso.shoulder_z - first_z) > 0.05 or abs(torso.hip_z - first_hip_z) > 0.05
+                    or abs(torso.lean_deg - first_lean) > 5):
+                self.reset()
         if self._samples and any(
             abs(_signed_difference(value, first)) > 5.0
             for value, first in zip(pair, self._samples[0])
         ):
-            self._samples.clear()
+            self.reset()
+        self._postures.append(torso.baseline)
         self._samples.append(pair)
         if self.progress == self.required:
             reference = []
@@ -177,6 +191,7 @@ class NeutralCalibration:
                 offsets = [_signed_difference(value, values[0]) for value in values]
                 reference.append(values[0] + float(np.median(offsets)))
             self._reference = tuple(reference)
+            self.motion_reference = np.median(self._postures, axis=0)
         return self.ready
 
     def angles(self, estimate):

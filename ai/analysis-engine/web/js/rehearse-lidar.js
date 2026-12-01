@@ -10,14 +10,30 @@ const readings = { shoulder: byId("lidarShoulder"), hip: byId("lidarHip"), twist
 let session;
 let timer;
 
-function render(message, angles) {
+function signed(value, positive, negative, unit) {
+  if (!Number.isFinite(value)) return "—";
+  const rounded = Math.round(Math.abs(value));
+  return rounded ? `${value > 0 ? positive : negative} ${rounded}${unit}` : `0${unit}`;
+}
+
+function armText(arm) {
+  if (!Number.isFinite(arm?.elbow_deg)) return "—";
+  const elbow = `팔꿈치 ${Math.round(arm.elbow_deg)}°`;
+  if (arm.reach === "forward") return `앞 뻗기 ${Math.round(arm.forward_cm)}cm · ${elbow}`;
+  if (arm.reach === "side") return `옆 뻗기 ${Math.round(arm.outward_cm)}cm · ${elbow}`;
+  if (arm.reach === "diagonal") return `앞·옆 뻗기 · ${elbow}`;
+  return elbow;
+}
+
+function render(message, angles, movement) {
   if (state.textContent !== message) state.textContent = message;
   for (const [key, output] of Object.entries(readings)) {
-    const value = angles?.[key];
-    const degrees = Math.round(Math.abs(value));
-    output.textContent = !Number.isFinite(value) ? "—" : degrees === 0 ? "0°" :
-      `${value < 0 ? "왼쪽" : "오른쪽"} ${degrees}°`;
+    output.textContent = signed(angles?.[key], "오른쪽", "왼쪽", "°");
   }
+  byId("lidarAdvance").textContent = signed(movement?.advance_cm, "앞", "뒤", "cm");
+  byId("lidarLean").textContent = signed(movement?.lean_deg, "앞", "뒤", "°");
+  byId("lidarLeftArm").textContent = armText(movement?.left_arm);
+  byId("lidarRightArm").textContent = armText(movement?.right_arm);
 }
 
 function showStatus(data) {
@@ -26,7 +42,7 @@ function showStatus(data) {
   if (!data.tracking) return render("양쪽 어깨와 골반이 보이게 서세요.");
   if (data.calibration === "collecting") return render("정면 자세를 잠시 유지하세요.");
   if (data.calibration !== "ready") return render("맥 측정 화면에서 정면 기준을 잡으세요.");
-  render(data.source === "demo" ? "합성 데모" : "USB 측정 중", data.angles);
+  render(data.source === "demo" ? "합성 데모" : "USB 측정 중", data.angles, data.movement);
 }
 
 async function poll(signal, timeout) {

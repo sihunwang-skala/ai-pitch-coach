@@ -27,7 +27,7 @@
   .meter .bar .ok { position: absolute; top: 0; bottom: 0; background: var(--band); border-left: 1px solid var(--good); border-right: 1px solid var(--good); }
   .meter .bar .dot { position: absolute; top: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); transform: translateX(-4px); }
   #lidarPanel dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin: 8px 0; }
-  #lidarPanel dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #lidarPanel dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
   .log { max-height: 180px; overflow: auto; font-size: 13px; }
   .log div { padding: 3px 0; border-bottom: 1px dashed var(--line); }
@@ -137,6 +137,10 @@
           <dt>어깨 회전</dt><dd id="lidarShoulder">—</dd>
           <dt>골반 회전</dt><dd id="lidarHip">—</dd>
           <dt>상체 비틀림</dt><dd id="lidarTwist">—</dd>
+          <dt>몸 앞뒤 이동</dt><dd id="lidarAdvance">—</dd>
+          <dt>상체 숙임</dt><dd id="lidarLean">—</dd>
+          <dt>왼팔</dt><dd id="lidarLeftArm">—</dd>
+          <dt>오른팔</dt><dd id="lidarRightArm">—</dd>
         </dl>
         <p id="lidarState" class="muted small" role="status"></p>
         <a href="http://127.0.0.1:8734/" target="_blank" rel="noopener noreferrer" class="small">맥 측정 화면 · 정면 기준 잡기</a>

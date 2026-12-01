@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from body_motion import measure_motion
 from pose_angles import LANDMARK_IDS, NeutralCalibration, estimate_yaw
 from record3d_source import RGBDFrame, Record3DSource, DeviceUnavailable
 from cable_source import CableSource
@@ -124,6 +125,7 @@ class Session:
             self.images = (None, None)
             self.tracking = False
             self.angles = None
+            self.movement = None
             self.calibration = "needed"
             self.reference.reset()
 
@@ -143,9 +145,11 @@ class Session:
             self.tracking = tracking
             self.message = "" if tracking else "양쪽 어깨와 골반 전체가 보이게 서세요. 네 지점의 깊이가 필요합니다."
             self.angles = None
+            self.movement = None
             if tracking and self.reference.ready:
                 angles = self.reference.angles(estimate)
                 self.angles = {key: round(value, 1) for key, value in zip(("shoulder", "hip", "twist"), angles)}
+                self.movement = measure_motion(estimate.joints, self.reference.motion_reference)
 
     def command(self, action):
         with self.lock:
@@ -154,6 +158,7 @@ class Session:
             self.reference.reset()
             self.calibration = "collecting" if action == "calibrate" else "needed"
             self.angles = None
+            self.movement = None
             return True
 
     def status(self):
@@ -167,6 +172,7 @@ class Session:
                 "message": "새 프레임을 기다리고 있습니다." if stalled else self.message,
                 "tracking": fresh and self.tracking,
                 "angles": self.angles if fresh else None,
+                "movement": self.movement if fresh else None,
                 "calibration": self.calibration,
                 "progress": self.reference.progress / self.reference.required,
             }
@@ -235,22 +241,40 @@ def capture_device(session, stop, args):
 
 
 def synthetic_input(seconds):
-    """A known 3D rotation projected into a registered pair for offline checks."""
+    """Project a repeating advance, lean, forward reach and side reach into RGB-D."""
     w, h, focal = 480, 360, 420.0
     rgb = np.full((h, w, 3), (25, 42, 55), np.uint8)
     depth = np.full((h, w), np.nan, np.float32)
-    points = {}
+    phase = int(seconds // 4) % 4
+    pulse = math.sin(math.pi * (seconds % 4) / 4) ** 2
+    advance = 0.22 * pulse if phase == 0 else 0
+    lean = 0.20 * pulse if phase == 1 else 0
+    positions = {}
     for pair, y, half_width, amplitude in (("shoulder", -0.28, 0.23, 34), ("hip", 0.30, 0.17, 11)):
         yaw = math.radians(amplitude * math.sin(seconds * 0.7))
         for side, sign in (("left", 1), ("right", -1)):
-            z = 1.95 - sign * half_width * math.sin(yaw)
-            u = w / 2 + sign * half_width * math.cos(yaw) * focal / z
-            v = h / 2 + y * focal / z
-            name = side + "_" + pair
-            points[name] = {"x": u / w, "y": v / h, "visibility": 1.0}
-            pixel = (round(u), round(v))
-            cv2.circle(depth, pixel, 12, z, -1)
-            cv2.circle(rgb, pixel, 10, (80, 160, 170), -1)
+            across = np.array((math.cos(yaw), 0, -math.sin(yaw)))
+            front = np.array((-math.sin(yaw), 0, -math.cos(yaw)))
+            centre = np.array((0, y, 1.95 - advance))
+            if pair == "shoulder":
+                centre += lean * front
+            joint = centre + sign * half_width * across
+            positions[f"{side}_{pair}"] = joint
+            if pair == "shoulder":
+                segment = sign * 0.10 * across + np.array((0, 0.24, 0))
+                if phase == 2 and side == "left":
+                    segment = (1 - pulse) * segment + pulse * (0.25 * front + 0.06 * across + (0, 0.07, 0))
+                if phase == 3 and side == "right":
+                    segment = (1 - pulse) * segment + pulse * (-0.25 * across + (0, 0.07, 0))
+                positions[f"{side}_elbow"] = joint + segment
+                positions[f"{side}_wrist"] = joint + 2 * segment
+    points = {}
+    for name, (x, y, z) in sorted(positions.items(), key=lambda item: -item[1][2]):
+        u, v = w / 2 + x * focal / z, h / 2 + y * focal / z
+        points[name] = {"x": u / w, "y": v / h, "visibility": 1.0}
+        pixel = (round(u), round(v))
+        cv2.circle(depth, pixel, 5, z, -1)
+        cv2.circle(rgb, pixel, 5, (80, 160, 170), -1)
     frame = RGBDFrame(rgb, depth, None, (focal, focal, w / 2, h / 2), time.monotonic())
     return frame, points
 
@@ -302,9 +326,10 @@ def handler_for(session, port):
                     return self.send_data(403)
                 # The full status can contain a Wi-Fi pairing URL. Export only the display fields.
                 status = session.status()
-                values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles")}
+                values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles", "movement")}
                 if status["source"] not in ("cable", "demo"):
                     values["angles"] = None
+                    values["movement"] = None
                 return self.send_data(200, "application/json", json.dumps(values, allow_nan=False).encode(), origin=origin)
             if self.path.partition("?")[0] == "/pair.png":
                 with session.lock:

@@ -63,8 +63,8 @@ class PoseAnglesTests(unittest.TestCase):
 
     def test_unstable_or_missing_frames_restart_calibration(self):
         calc = NeutralCalibration(required=3)
-        flat = YawEstimate(0.0, 0.0, {})
-        tilted = YawEstimate(12.0, 2.0, {})
+        flat = estimate_yaw(*synthetic_person(0, 0))
+        tilted = estimate_yaw(*synthetic_person(12, 2))
         calc.observe(flat)
         calc.observe(flat)
         calc.observe(tilted)
@@ -80,8 +80,9 @@ class PoseAnglesTests(unittest.TestCase):
 
     def test_circular_difference(self):
         calc = NeutralCalibration(required=2)
-        calc.observe(YawEstimate(179.0, 178.0, {}))
-        calc.observe(YawEstimate(-179.0, 178.0, {}))
+        joints = estimate_yaw(*synthetic_person(179, 178)).joints
+        calc.observe(YawEstimate(179.0, 178.0, joints))
+        calc.observe(YawEstimate(-179.0, 178.0, joints))
         self.assertEqual(calc.angles(YawEstimate(-177.0, -178.0, {})), (3.0, 4.0, -1.0))
 
     def test_mixed_depth_and_invalid_calibration_parameters(self):

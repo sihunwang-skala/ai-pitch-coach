@@ -32,7 +32,7 @@ class RehearsalAngleTests(unittest.TestCase):
         status, origin, data = self.get("/api/rehearsal/angles", site)
         self.assertEqual((status, origin), (200, site))
         self.assertEqual(json.loads(data), dict(source="cable", connection="waiting",
-                                               calibration="needed", tracking=False, angles=None))
+                                               calibration="needed", tracking=False, angles=None, movement=None))
         for path in ("/api/status", "/frame.jpg", "/depth.jpg", "/pair.png"):
             self.assertIsNone(self.get(path, site)[1])
         status, origin, _ = self.get("/api/rehearsal/angles", "https://other.example")
