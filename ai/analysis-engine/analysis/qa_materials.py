@@ -608,13 +608,18 @@ def _from_rules(rule_checks, sents, texts, reqs):
         ev = [speech_ref(it["quote"], sents, t=it["t"])]
         if it.get("closest"):
             ev.append(doc_ref("제안서", it["closest"], texts, role="비교", how="가장 가까운 제안서 문장"))
-        # 낱말만 있는 약속('무상')은 무엇이 무상인지 안 보여 그 마디("수료생 전원에게 태블릿을 무상으로 지급합니다")로 묻는다.
-        # key도 마디로 — 한 발표에 '무상'이 여러 대상에 붙으면 같은 key로 합쳐지지 않게 (구현기록 188). 숫자 약속은 조각 그대로
-        what = it["frag"]
+        # 낱말만 있는 약속('무상')은 무엇이 무상인지 안 보여 질문은 그 마디("수료생 전원에게 태블릿을 무상으로 지급합니다")로 묻는다.
+        # key는 마디 글로 만들지 않는다 — 받아 적은 글이 회차마다 조금씩 달라 이월(carry_over)이 끊긴다(12/1 사용자 지적).
+        # 대신 낱말 + 가장 가까운 제안서 문장(문서라 회차마다 같음)으로: 한 발표에 '무상'이 다른 대상에 붙어 가까운 문장이 다르면
+        # key가 갈린다. 가까운 문장이 없으면(겹침 2개 미만) 예전 key "promise|낱말" 그대로 — 그때 같은 낱말 두 곳은 한 행으로 합쳐짐.
+        # 숫자 약속은 조각("무상 유지보수 3년")이 이미 대상을 가려 예전 key 그대로 (구현기록 188)
+        what, key = it["frag"], f"promise|{llm.norm(it['frag'])}"
         if it.get("kind") == "낱말" and it.get("clause") and len(llm.norm(it["frag"])) <= 4:
             what = it["clause"][:CLAUSE_MAX]
+            if it.get("closest"):
+                key += f"|{llm.norm(it['closest'])[:40]}"
         q = f"말씀하신 '{what}'{_eun(what)} 제안서 어디에 있습니까?"
-        rows.append(_row(T_PROMISE, f"promise|{llm.norm(what)}", q, ev, sp, link_requirements(it["quote"], reqs),
+        rows.append(_row(T_PROMISE, key, q, ev, sp, link_requirements(it["quote"], reqs),
                          "needs_evidence", "adversarial", detail={"frag": it["frag"], "kind": it.get("kind"),
                                                                   "in_rfp": it.get("in_rfp")}))
     return rows

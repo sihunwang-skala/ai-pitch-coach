@@ -4,11 +4,12 @@
 ③ 말한 "24시간"이 제안서 표 한 칸("저녁·주말 응대 | 불가 | 24시간")에 있는데 낱말 겹침이 없어 "제안서 밖 약속" 오탐(2편)이 나왔다.
 판정: 문구가 아래와 같고, 24시간은 제안서 표에 있으면 찾은 것으로, 제안서에 없는 "무상 유지보수 3년"은 그대로 잡는다.
       + 한 문장에 '무상'이 두 대상(참가비·태블릿)에 붙으면 마디끼리 맞춰 태블릿 쪽만 잡는다(구현기록 188).
+      + 질문 재료 key는 낱말 + 가장 가까운 제안서 문장 — 다른 마디의 같은 낱말은 갈리고, 회차마다 말이 달라도 같다.
 """
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from analysis import rules as R  # noqa: E402
+from analysis import qa_materials as Q, rules as R  # noqa: E402
 
 bad = []
 
@@ -49,5 +50,29 @@ check("마디에 약속 낱말뿐이면 마디 대조를 건너뜀(무상입니�
 rc5 = R.check_promises({"proposal_text": "참가비는 전액 무상이며, 노트북·태블릿은 거점별 대여 키트로 제공한다."},
                        [{"start": 77.9, "end": 82.0, "text": said}])
 check("RC5 항목에 마디(clause)", [i.get("clause") for i in rc5["items"]], ["수료생 전원에게 태블릿을 무상으로 지급합니다"])
+
+# 질문 재료 key (구현기록 188, 12/1 사용자 지적): 질문은 마디로 묻되 key는 마디 글이 아니라 낱말 + 가장 가까운 제안서 문장
+# ① 같은 낱말 '무상'이 다른 마디(태블릿 / 사후 상담)에서 나오면 key가 갈림
+# ② 다음 회차에 받아 적은 말이 조금 달라도(지급합니다 → 나눠 드립니다) key가 같아 이월(carry_over)이 이어짐
+PROP2 = ("참가비는 전액 무상이며, 노트북·태블릿은 거점별 대여 키트로 제공한다.\n"
+         "수료생 사후 관리는 지역 거점 멘토가 3개월간 상담으로 지원한다.\n")
+
+
+def promise_rows(lines):
+    proj = {"id": "t", "title": "t", "proposal_text": PROP2, "rfp_text": "", "messages": []}
+    sents = [{"start": 10.0 + 20 * i, "end": 14.0 + 20 * i, "text": x} for i, x in enumerate(lines)]
+    rep = {"transcript": sents, "rule_checks": {"checks": [R.check_promises(proj, sents)]}}
+    return [x for x in Q.build(proj, rep, msgs_in=[])["qa_materials"] if x["type"] == Q.T_PROMISE]
+
+
+r1 = promise_rows(["참가비는 전액 무상이고 수료생 전원에게 태블릿을 무상으로 지급합니다.",
+                   "수료생 사후 관리는 거점 멘토 상담을 무상으로 해 드립니다."])
+k1 = sorted(x["key"] for x in r1)
+check("① 다른 마디의 두 '무상'은 key가 갈림(2행)", (len(k1), len(set(k1))), (2, 2))
+check("① key는 마디 글이 아님", any("태블릿을무상으로" in k for k in k1), False)
+check("① 질문은 마디로", any("태블릿을 무상으로 지급합니다" in x["question"] for x in r1), True)
+r2 = promise_rows(["참가비는 전액 무상이고 수료생 모두에게 태블릿을 무상으로 나눠 드립니다.",
+                   "수료생 사후 관리는 거점 멘토 상담을 무상으로 해 드려요."])
+check("② 말이 조금 달라도 key 같음(이월 이어짐)", sorted(x["key"] for x in r2), k1)
 print("실패:", bad or "없음")
 sys.exit(1 if bad else 0)
