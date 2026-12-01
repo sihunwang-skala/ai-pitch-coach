@@ -20,6 +20,19 @@
   --color-on-primary-tab: rgba(255, 255, 255, 0.72); /* 짙은 배경 위 고르지 않은 탭 글자 */
   --color-on-primary-glass: rgba(255, 255, 255, 0.12); /* 짙은 배경 위 반투명 버튼 바탕 */
   --color-on-primary-glass-border: rgba(255, 255, 255, 0.4); /* 짙은 배경 위 반투명 버튼 테두리 */
+  --color-on-primary-glass-strong: rgba(
+    255,
+    255,
+    255,
+    0.18
+  ); /* 짙은 배경 위 진한 반투명 칩 (랜딩 머리 칩) */
+  --color-glass-card: rgba(
+    255,
+    255,
+    255,
+    0.4
+  ); /* 배경이 비치는 유리 카드 (내 제안 '새 제안 만들기') */
+  --color-glass-card-border: rgba(255, 255, 255, 0.7);
   --color-primary-soft: #e9f1f1; /* 청록 칩·요약 박스·선택된 메뉴 배경 */
   --color-primary-softer: #f5f8f8; /* 업로드 칸 배경 */
   --color-primary-border: #b9d3d4; /* 업로드 칸 점선 */
@@ -163,6 +176,23 @@
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
   --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
   --size-export-doc: 1100px; /* 내보낼 문서(PDF·PNG) 너비 */
+
+  /* 랜딩 페이지 (피그마 v3-C, 1440 기준) */
+  --size-landing-hero: 860px; /* 처음 화면 배경 높이 */
+  --color-landing-hero: #3d7c86; /* 처음 화면 배경 그라데이션 가운데 */
+  --size-landing-q: 748px; /* 배경 유리 Q (흐리게) */
+  --space-landing-x: 120px; /* 본문 좌우 여백 */
+  --space-landing-section: 96px; /* 칸 위아래 여백 */
+  --space-landing-gap: 44px; /* 칸 제목과 카드 사이 */
+  --font-landing-hero: 54px; /* 처음 화면 큰 제목 */
+  --font-landing-lead: 19px; /* 처음 화면 설명 */
+  --font-landing-title: 36px; /* 칸 제목 */
+  --font-landing-card: 22px; /* 단계·기능 카드 제목 */
+  --size-landing-demo: 1040px; /* 흐름 데모 너비 */
+  --size-landing-stage: 300px; /* 흐름 데모 장면 높이 */
+  --radius-landing-preview: 28px; /* 흐름 데모 · 시작하기 띠 모서리 */
+  --size-pricing-card: 380px; /* 요금 카드 너비 */
+  --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
 
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */

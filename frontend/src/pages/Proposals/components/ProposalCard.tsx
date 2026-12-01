@@ -26,9 +26,10 @@ function toFlowStep(currentStep: number): number {
 
 interface ProposalCardProps {
   proposal: ProposalSummary;
+  isNearest?: boolean; // 발표일이 가장 가까운 제안이면 D-day를 진한 색으로 (피그마 v3)
 }
 
-export function ProposalCard({ proposal }: ProposalCardProps) {
+export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps) {
   const navigate = useNavigate();
   const flowStep = toFlowStep(proposal.currentStep);
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null); // 열려 있는 창
@@ -37,7 +38,7 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
     <article className={styles.card}>
       <header className={styles.header}>
         {proposal.presentationDate !== null && (
-          <span className={styles.dday}>
+          <span className={`${styles.dday} ${isNearest ? styles.ddayNearest : ''}`}>
             {formatDday(countDaysUntil(proposal.presentationDate))}
           </span>
         )}

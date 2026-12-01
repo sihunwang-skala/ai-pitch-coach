@@ -204,27 +204,51 @@ class LiveCaptions {
   }
 }
 
+function notifyRecordingInterrupted() {
+  window.dispatchEvent(new Event("rehearsal-recording-interrupted"));
+}
+
 async function start() {
+  if (running) return;
   const mode = $("mode").value;
   if (mode === "file" && !file) return $("file").click();
   if (!$("consent").checked) { $("status").textContent = "촬영 동의에 체크해야 시작할 수 있습니다"; $("consent").focus(); return; }
   $("status").textContent = "";
+  researchRecordingId = undefined;
   if (mode === "file") return analyzeFile();
+  if (!window.dispatchEvent(new Event("rehearsal-before-camera-start", { cancelable: true }))) return;
   running = true;
   $("start").hidden = true;
-  $("stop").hidden = false;
-  lockInputs();
-  $("log").innerHTML = "";
+  $("status").textContent = "카메라와 마이크를 준비하고 있어요.";
+  const unlockInputs = lockInputs();
+  const media = {};
+  try {
+    await startRecording(mode, media);
+  } catch (error) {
+    media.audio?.stop();
+    if (media.recorder?.state === "recording") media.recorder.stop();
+    media.stream?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+    if (media.context) await media.context.close().catch(() => {});
+    running = false;
+    unlockInputs();
+    $("start").hidden = false;
+    $("start").focus();
+    if (error.name === "NotAllowedError") {
+      throw new Error("브라우저에서 카메라·마이크 접근을 허용한 뒤 시작을 다시 눌러 주세요.");
+    }
+    throw error;
+  }
+}
+
+async function startRecording(mode, media) {
   const slides = [];
   let slideN = 1;
-  $("slide").hidden = false;
-  $("slideBox").hidden = false;
   const limitSec = project?.time_limit_min ? project.time_limit_min * 60 : 0;
-  $("leftBox").hidden = !limitSec;
-  if (limitSec) $("limitT").textContent = `제한 ${project.time_limit_min}분`;
   let warned1 = false, warnedOver = false;
 
   const ctx = new AudioContext();
+  media.context = ctx;
   let source, recorder, chunks = [], clock;
   if (mode === "camera") {
     // 음량 지표가 왜곡되지 않도록 자동 음량 조절·잡음 제거를 끈다
@@ -232,15 +256,21 @@ async function start() {
       video: { width: 1280, height: 720 },
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
+    media.stream = stream;
     video.srcObject = stream;
     await video.play();
     source = ctx.createMediaStreamSource(stream);
     const mime = ["video/webm;codecs=vp9,opus", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
     recorder = new MediaRecorder(stream, { mimeType: mime });
+    recorder.addEventListener("error", notifyRecordingInterrupted, { once: true });
+    recorder.addEventListener("stop", notifyRecordingInterrupted, { once: true });
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    media.recorder = recorder;
     recorder.start(1000);
     const t0 = performance.now();
     clock = () => (performance.now() - t0) / 1000;
+    if ($("optResearch").checked) researchRecordingId = globalThis.crypto?.randomUUID?.();
+    window.dispatchEvent(new CustomEvent("rehearsal-recording-start", { detail: { t0, recordingId: researchRecordingId } }));
   } else {
     video.muted = false;
     video.currentTime = 0;
@@ -250,20 +280,16 @@ async function start() {
     clock = () => video.currentTime;
     video.onended = () => running && stop();
   }
-  $("empty").hidden = true;
-  $("rec").hidden = false;
-
   const audio = new LiveAudio(ctx, source);
+  media.audio = audio;
   audio.start(clock);
   const engine = new AlertEngine(rubric, { smile_practice: $("optSmile").checked });
   const frames = [];
   const plans = parseScript($("script").value);
   const tagged = plans.some((p) => p.gesture !== "none");
-  $("tagsCard").hidden = !tagged;
 
   // 실시간 자막: AudioWorklet → 말소리 구간 → 서버 Whisper
   const caps = new LiveCaptions(renderCaps, (s) => ($("capsState").textContent = "— " + s));
-  $("capsCard").hidden = !$("optCaps").checked;
   let worklet, chunker;
   if ($("optCaps").checked) {
     // 받아 적은 단어를 서버 세션에 쌓아 두면 최종 분석이 다시 쓴다(2단계 A, 결정기록 23). 실패해도 자막은 그대로 돈다
@@ -283,6 +309,18 @@ async function start() {
     source.connect(worklet).connect(mute).connect(ctx.destination);
   }
   const fillers30 = (t) => caps.words.filter((w) => w.start > t - 30 && isFiller(w.word)).length;
+
+  $("status").textContent = "";
+  $("stop").hidden = false;
+  $("slide").hidden = false;
+  $("slideBox").hidden = false;
+  $("leftBox").hidden = !limitSec;
+  if (limitSec) $("limitT").textContent = `제한 ${project.time_limit_min}분`;
+  $("log").innerHTML = "";
+  $("empty").hidden = true;
+  $("rec").hidden = false;
+  $("tagsCard").hidden = !tagged;
+  $("capsCard").hidden = !$("optCaps").checked;
 
   let lastFrame = null, nShown = 0, nFrames = 0, fpsT = performance.now();
   const vTimer = setInterval(async () => {
@@ -346,8 +384,19 @@ async function start() {
     let blob;
     const end = clock();
     if (recorder) {
-      await new Promise((r) => { recorder.onstop = r; recorder.stop(); });
-      video.srcObject.getTracks().forEach((t) => t.stop()); // 장치는 자막 마무리 전에 먼저 끈다
+      recorder.removeEventListener("stop", notifyRecordingInterrupted);
+      try {
+        await new Promise((resolve, reject) => {
+          recorder.onstop = resolve;
+          recorder.onerror = (event) => reject(event.error || new Error("녹화 파일을 마무리하지 못했습니다."));
+          recorder.stop();
+        });
+        window.dispatchEvent(new CustomEvent("rehearsal-recording-end", { detail: { durationMs: end * 1000 } }));
+      } finally {
+        recorder.onstop = recorder.onerror = null;
+        recorder.removeEventListener("error", notifyRecordingInterrupted);
+        video.srcObject.getTracks().forEach((t) => t.stop());
+      }
       blob = new Blob(chunks, { type: recorder.mimeType });
     } else {
       video.pause();
@@ -366,8 +415,10 @@ async function start() {
 }
 
 function lockInputs() {
-  for (const id of ["mode", "title", "optSlideVideo", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart", "optResearch"]) $(id).disabled = true;  // 연구 모드도 녹화 중에 못 바꿈(원자료가 중간부터만 남지 않게)
-  document.querySelectorAll(".ctx").forEach((c) => (c.disabled = true));
+  const ids = ["mode", "title", "optSlideVideo", "optHands", "optCaps", "optSmile", "script", "project", "consent", "optRestart", "optResearch"];
+  const enabled = [...ids.map($), ...document.querySelectorAll(".ctx")].filter(input => !input.disabled);
+  enabled.forEach(input => { input.disabled = true; });
+  return () => enabled.forEach(input => { input.disabled = false; });
 }
 
 // 영상 파일 빠른 분석 (검토 M4): 재생하지 않고 0.1초 간격으로 장면을 옮겨 가며 감지만 한다.
@@ -465,6 +516,7 @@ let stop = () => {};
 
 // ── 연구 모드 원자료(구현기록 75): 장면마다 받은 _raw를 시각(t)으로 모아 두었다가 업로드 때 gzip JSON 파일 하나로 보낸다
 const research = new Map();  // t → raw (모델을 따로 훑으면 같은 t에 합친다)
+let researchRecordingId;
 const keepRaw = (f, t) => {
   if (!f?._raw) return;
   const { face_bs_names, ...r } = f._raw;
@@ -475,6 +527,7 @@ async function researchBlob(models) {
   if (!research.size) return null;
   const body = JSON.stringify({
     schema: "research-1", fps: 10, created: new Date().toISOString(), models,
+    recording_id: researchRecordingId,
     face_bs_names: research.names || null,
     note: "pose/pose_world: 몸 33점 [x,y,z,보임]/[x,y,z m], hands: [{side, pts 21×[x,y,z], world 21×[x,y,z m], gesture}], face_bs: 표정 계수(face_bs_names 순서), face_mat: 머리 방향 4×4(열 우선)",
     frames: [...research.entries()].sort((a, b) => a[0] - b[0]).map(([t, r]) => ({ t, ...r })),
@@ -625,5 +678,15 @@ async function uploadViaSpring(blob, timeline, ext) {
   }
 }
 
-$("start").onclick = () => start().catch((e) => { $("status").textContent = "시작 실패: " + e.message; });
-$("stop").onclick = () => stop();
+$("start").onclick = () => start().catch((e) => {
+  notifyRecordingInterrupted();
+  $("status").textContent = "시작 실패: " + e.message;
+});
+$("stop").onclick = async () => {
+  try {
+    await stop();
+  } catch (e) {
+    notifyRecordingInterrupted();
+    $("status").textContent = "종료 실패: " + e.message;
+  }
+};

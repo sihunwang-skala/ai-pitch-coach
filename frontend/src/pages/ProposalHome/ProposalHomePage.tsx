@@ -7,7 +7,6 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Button, Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
-import { CoachChat } from '@/pages/Report/components/CoachChat';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useProposalHomeQuery, useProposalsQuery } from '@/queries/proposals';
@@ -59,7 +58,6 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
   const title = daysLeft === null ? '제안 발표 준비' : `제안 발표 ${formatDday(daysLeft)}`;
   const steps = homeSteps(home, proposalId);
   const recent = recentAttempts(attempts);
-  const latestAttempt = home.attempts.at(-1);
 
   return (
     <PageHero
@@ -80,25 +78,6 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
         <TodoCard proposalId={proposalId} todos={home.todos} />
         <CalendarCard calendar={homeCalendar(date, daysLeft, attempts)} />
       </div>
-
-      {/* AI 코치: 마지막으로 분석이 끝난 회차의 리포트를 근거로 답함. 리허설 전에는 물어볼 근거가 없어서 잠금 */}
-      {latestAttempt === undefined ? (
-        <button
-          className={styles.coachLocked}
-          type="button"
-          disabled
-          title="리허설을 1번 끝내면 물어볼 수 있어요"
-        >
-          ✦ AI 코치
-        </button>
-      ) : (
-        <CoachChat
-          proposalId={proposalId}
-          attemptId={latestAttempt.attemptId}
-          canSeek={false}
-          onSeek={() => undefined}
-        />
-      )}
     </PageHero>
   );
 }

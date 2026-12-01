@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Loading, PageHero } from '@/components';
 import { useProposalsQuery } from '@/queries/proposals';
 import type { ProposalSummary } from '@/types/api';
+import { countDaysUntil } from '@/utils/date';
 import { NewProposalDialog } from './components/NewProposalDialog';
 import { PastProposalRow } from './components/PastProposalRow';
 import { ProposalCard } from './components/ProposalCard';
@@ -39,6 +40,8 @@ export function ProposalsPage() {
   ];
   const shownInProgress = filter === 'past' ? [] : inProgress.filter(matches);
   const shownPast = filter === 'inProgress' ? [] : past.filter(matches);
+  // D-day를 진한 색으로 강조할 제안: 발표일이 오늘이거나 아직 안 지난 것 중 가장 가까운 하나 (피그마 v3 '화면 설명' 2번)
+  const nearestId = findNearestId(inProgress);
 
   return (
     <PageHero
@@ -79,7 +82,7 @@ export function ProposalsPage() {
         <ul className={styles.grid}>
           {shownInProgress.map((proposal) => (
             <li key={proposal.id}>
-              <ProposalCard proposal={proposal} />
+              <ProposalCard proposal={proposal} isNearest={proposal.id === nearestId} />
             </li>
           ))}
           <li>
@@ -110,4 +113,15 @@ export function ProposalsPage() {
       {isCreating && <NewProposalDialog onClose={() => setIsCreating(false)} />}
     </PageHero>
   );
+}
+
+// 발표일까지 남은 날이 0 이상인 제안 중 가장 가까운 것의 id. 없으면 null
+function findNearestId(proposals: ProposalSummary[]): number | null {
+  let nearest: { id: number; days: number } | null = null;
+  for (const proposal of proposals) {
+    if (proposal.presentationDate === null) continue;
+    const days = countDaysUntil(proposal.presentationDate);
+    if (days >= 0 && (nearest === null || days < nearest.days)) nearest = { id: proposal.id, days };
+  }
+  return nearest?.id ?? null;
 }
