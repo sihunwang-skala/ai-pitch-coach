@@ -1368,19 +1368,31 @@ def pdf_text(reader):
 
 @app.post("/api/extract")
 async def extract_text(file: UploadFile = File(...)):
-    """RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
+    """RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
     PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
-    DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —
-    예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
+    DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25).
+    HWP·HWPX(구현기록 189, 12/1): 공공 RFP는 대부분 한글 파일이라 엔진에서 읽는다(analysis/hwp.py). docx와 같은 모양(문단 한 줄,
+      표는 행마다 " | "). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.
+    DOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
     data = await file.read()
     name = (file.filename or "").lower()
     if len(data) > 80 * 1024 * 1024:
         raise HTTPException(400, "80MB 넘는 파일은 받지 않음")
-    if name.endswith((".hwp", ".hwpx", ".doc")):
-        raise HTTPException(400, "한글(hwp)·예전 워드(doc) 파일은 읽지 못함. PDF나 docx로 저장해서 올려 주세요")
+    if name.endswith(".doc"):
+        raise HTTPException(400, "예전 워드(doc) 파일은 읽지 못함. PDF나 docx로 저장해서 올려 주세요")
+    if name.endswith((".hwp", ".hwpx")):
+        # 한글 파일(구현기록 189). 확장자와 속이 달라도(hwpx를 .hwp로 저장 등) 앞 바이트로 형식을 고른다 — zip이면 hwpx
+        from analysis import hwp as H
+        try:
+            text = H.hwpx_text(data) if data[:2] == b"PK" else H.hwp_text(data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if len(text) < 20:
+            raise HTTPException(400, "한글 파일에서 글자를 거의 찾지 못함 (본문이 그림이거나 비어 있음)")
+        return {"text": text, "pages": None, "chars": len(text)}
     if name.endswith(".docx"):
         try:
             text = M.docx_text(data)
