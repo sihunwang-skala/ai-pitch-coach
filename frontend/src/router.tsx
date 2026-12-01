@@ -67,7 +67,7 @@ export const router = createBrowserRouter([
                 path: 'attempts/:attemptId/report',
                 element: <ReportPage />, // 승민
               },
-              { path: 'qa-report', element: <QaReportPage /> }, // 리포트 만드는 중 (질의응답 결과 API가 생기면 리포트로)
+              { path: 'qa-report', element: <QaReportPage /> }, // 승민 (리포트 만드는 중, 질의응답 결과 API가 생기면 리포트로)
               { path: 'compare', element: <ComparePage /> }, // 인서
             ],
           },
