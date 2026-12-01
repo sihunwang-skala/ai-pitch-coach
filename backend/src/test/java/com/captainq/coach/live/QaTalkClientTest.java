@@ -48,6 +48,14 @@ class QaTalkClientTest {
                 reply(exchange, 200, "{\"ticket\": \"t-1\", \"expires_in\": 120}"));
         server.createContext("/api/talk/lost/ticket", exchange ->
                 reply(exchange, 409, "{\"ok\": false, \"code\": \"unknown_talk\"}"));
+        server.createContext("/api/talk/abc123/report", exchange ->
+                reply(exchange, 200, "{\"ok\": true, \"practice\": 2, \"status\": \"grading\"}"));
+        server.createContext("/api/talk/none/report", exchange ->
+                reply(exchange, 404, "{\"ok\": false, \"code\": \"no_report\"}"));
+        server.createContext("/api/talk/lost/report", exchange ->
+                reply(exchange, 409, "{\"ok\": false, \"code\": \"unknown_talk\"}"));
+        server.createContext("/api/talk/abc123/next_round", exchange ->
+                reply(exchange, 200, "{\"ok\": true, \"coming_back\": {\"next\": []}, \"review_state\": {\"practice\": 2}}"));
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         client = new QaTalkClient(RestClient.builder(), new QaTalkProperties(baseUrl, "secret-token-1234", "", ""), JSON);
@@ -60,7 +68,7 @@ class QaTalkClientTest {
 
     @Test
     void 시작은_토큰_헤더와_함께_보내고_비어_있는_llm_helper는_안_보냄() {
-        assertThat(client.start("abc123", "RFP", "제안서", List.of("메시지"), 1)).isEqualTo(QaResult.OK);
+        assertThat(client.start("abc123", "RFP", "제안서", List.of("메시지"), null, 1)).isEqualTo(QaResult.OK);
 
         assertThat(requests).hasSize(1);
         assertThat(requests.getFirst()).startsWith("/api/talk/start secret-token-1234 ")
@@ -70,7 +78,7 @@ class QaTalkClientTest {
 
     @Test
     void 제안서_글이_없으면_보내지_않음() { // Q&A 필수 칸
-        assertThat(client.start("abc123", "RFP", " ", List.of(), 1)).isEqualTo(QaResult.NO_PROPOSAL);
+        assertThat(client.start("abc123", "RFP", " ", List.of(), null, 1)).isEqualTo(QaResult.NO_PROPOSAL);
         assertThat(requests).isEmpty();
     }
 
@@ -96,6 +104,34 @@ class QaTalkClientTest {
         assertThat(ticket.expiresIn()).isEqualTo(120);
 
         assertThat(client.requestTicket("lost").result()).isEqualTo(QaResult.UNKNOWN_TALK);
+    }
+
+    @Test
+    void 시작할_때_다시_출제_기록이_있으면_그대로_넘김() { // 안 넘기면 새 발표에서 틀렸던 질문이 다시 안 나옴 (#188)
+        assertThat(client.start("abc123", "RFP", "제안서", List.of(), JSON.readTree("{\"practice\": 3, \"items\": {}}"), 1))
+                .isEqualTo(QaResult.OK);
+
+        assertThat(requests.getFirst()).contains("\"review_state\":{\"practice\":3,\"items\":{}}");
+    }
+
+    @Test
+    void 리포트는_본문을_그대로_받고_끝난_연습이_없거나_발표를_모르면_따로_알림() {
+        QaTalkClient.QaReply grading = client.fetchReport("abc123");
+        assertThat(grading.result()).isEqualTo(QaResult.OK);
+        assertThat(grading.body().path("status").asString()).isEqualTo("grading");
+
+        assertThat(client.fetchReport("none").result()).isEqualTo(QaResult.NO_REPORT);
+        assertThat(client.fetchReport("lost").result()).isEqualTo(QaResult.UNKNOWN_TALK);
+    }
+
+    @Test
+    void 다음_연습_질문은_add_remove로_보내고_기록을_받음() {
+        QaTalkClient.QaReply reply = client.nextRound("abc123", List.of("보안 인증은요?"), List.of());
+
+        assertThat(reply.result()).isEqualTo(QaResult.OK);
+        assertThat(reply.body().path("review_state").path("practice").asInt()).isEqualTo(2);
+        assertThat(requests.getFirst()).startsWith("/api/talk/abc123/next_round secret-token-1234 ")
+                .contains("\"add\":[\"보안 인증은요?\"]").contains("\"remove\":[]");
     }
 
     @Test

@@ -69,8 +69,11 @@ public class QaTalkClient {
     /**
      * 발표 시작 (조각보다 먼저). proposal_text는 필수 — 없으면 보내지 않고 NO_PROPOSAL.
      * 같은 자료로 다시 보내면 Q&A가 "이미 시작함"으로 받아 줘서, 실패하면 같은 내용으로 다시 보냄
+     * reviewState: 지난 연습들의 다시 출제 기록 (Q&A가 리포트·next_round 때 준 것 그대로, #188). 없으면 안 보냄.
+     * Q&A는 이 칸을 같은 자료 확인(docs hash)에 넣지 않아서 다시 보내도 "다른 자료"로 거절되지 않음
      */
-    public QaResult start(String talkId, String rfpText, String proposalText, List<String> messages, int attempts) {
+    public QaResult start(String talkId, String rfpText, String proposalText, List<String> messages, JsonNode reviewState,
+                          int attempts) {
         if (proposalText == null || proposalText.isBlank()) {
             return QaResult.NO_PROPOSAL;
         }
@@ -85,6 +88,9 @@ public class QaTalkClient {
             body.put("helper", helper);
         }
         body.put("messages", messages.stream().limit(MAX_MESSAGES).toList());
+        if (reviewState != null) {
+            body.put("review_state", reviewState);
+        }
         return post("/api/talk/start", talkId, body, attempts);
     }
 
@@ -142,6 +148,67 @@ public class QaTalkClient {
         } catch (RestClientException e) {
             log.warn("Q&A 접속권을 받지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
             return QaTicket.of(QaResult.FAILED);
+        }
+    }
+
+    /**
+     * 질의응답 연습의 리포트 (GET /api/talk/{talk_id}/report, 마지막 연습, #188). 본문은 그대로 돌려줌 (질문·답 글이라 로그에 안 남김).
+     * 본문 status: ready(다 만듦, coming_back·review_state 같이 옴) · grading(채점 중, 1~2초 뒤 다시) · failed(못 만듦)
+     * 404 no_report(끝난 연습 없음) → NO_REPORT · 409 unknown_talk(Q&A가 발표를 모름) → UNKNOWN_TALK
+     */
+    public QaReply fetchReport(String talkId) {
+        if (restClient == null) {
+            return QaReply.of(QaResult.DISABLED);
+        }
+        try {
+            JsonNode body = restClient.get().uri("/api/talk/{talkId}/report", talkId).retrieve().body(JsonNode.class);
+            return body == null ? QaReply.of(QaResult.FAILED) : new QaReply(QaResult.OK, body);
+        } catch (HttpClientErrorException e) {
+            String code = errorCode(e);
+            if ("no_report".equals(code)) {
+                return QaReply.of(QaResult.NO_REPORT);
+            }
+            if ("unknown_talk".equals(code)) {
+                return QaReply.of(QaResult.UNKNOWN_TALK);
+            }
+            log.warn("Q&A가 리포트 요청을 거절함: talkId={} status={} code={}", talkId, e.getStatusCode().value(), code);
+            return QaReply.of(QaResult.REJECTED);
+        } catch (RestClientException e) {
+            log.warn("Q&A 리포트를 받지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
+            return QaReply.of(QaResult.FAILED);
+        }
+    }
+
+    /**
+     * 다음 연습에 질문 넣기·빼기 (POST /api/talk/{talk_id}/next_round, 리포트의 + 버튼, #188). 응답: coming_back, review_state.
+     * 409 unknown_talk → UNKNOWN_TALK. 질문 글은 로그에 안 남김
+     */
+    public QaReply nextRound(String talkId, List<String> add, List<String> remove) {
+        if (restClient == null) {
+            return QaReply.of(QaResult.DISABLED);
+        }
+        try {
+            JsonNode body = restClient.post().uri("/api/talk/{talkId}/next_round", talkId)
+                    .contentType(MediaType.APPLICATION_JSON).body(Map.of("add", add, "remove", remove))
+                    .retrieve().body(JsonNode.class);
+            return body == null ? QaReply.of(QaResult.FAILED) : new QaReply(QaResult.OK, body);
+        } catch (HttpClientErrorException e) {
+            String code = errorCode(e);
+            if ("unknown_talk".equals(code)) {
+                return QaReply.of(QaResult.UNKNOWN_TALK);
+            }
+            log.warn("Q&A가 다음 연습 질문을 거절함: talkId={} status={} code={}", talkId, e.getStatusCode().value(), code);
+            return QaReply.of(QaResult.REJECTED);
+        } catch (RestClientException e) {
+            log.warn("Q&A로 다음 연습 질문을 보내지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
+            return QaReply.of(QaResult.FAILED);
+        }
+    }
+
+    // 본문이 있는 Q&A 응답. body는 OK일 때만
+    public record QaReply(QaResult result, JsonNode body) {
+        static QaReply of(QaResult result) {
+            return new QaReply(result, null);
         }
     }
 
@@ -218,8 +285,8 @@ public class QaTalkClient {
     }
 
     // OK: 받음 · UNKNOWN_TALK: 시작을 모름(Q&A가 다시 켜짐 → start부터 다시) · REJECTED: 형식·모순으로 거절(다시 보내도 같음)
-    // NO_PROPOSAL: 제안서 글이 없어 시작 안 함 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
+    // NO_PROPOSAL: 제안서 글이 없어 시작 안 함 · NO_REPORT: 끝난 연습이 없어 리포트 없음 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
     public enum QaResult {
-        OK, UNKNOWN_TALK, REJECTED, NO_PROPOSAL, FAILED, DISABLED
+        OK, UNKNOWN_TALK, REJECTED, NO_PROPOSAL, NO_REPORT, FAILED, DISABLED
     }
 }
