@@ -52,6 +52,9 @@ public class Document extends BaseTimeEntity {
     @Column(nullable = false)
     private ExtractStatus extractStatus;
 
+    // 발표 자료의 장표 그림 수 (SlidePreview). 아직 안 만들었거나 만들지 못했으면 null → 화면은 제목만 보여 줌
+    private Integer previewPages;
+
     private Document(Proposal proposal, DocumentType type, String fileName, String storageKey) {
         this.proposal = proposal;
         this.type = type;
@@ -74,12 +77,18 @@ public class Document extends BaseTimeEntity {
         this.version += 1;
         this.pageCount = null;
         this.extractStatus = ExtractStatus.PENDING;
+        this.previewPages = null; // 옛 파일의 그림은 새 파일 것이 아님
     }
 
     // 파일을 열어 쪽·장 수를 셌음. 셀 수 없는 파일(쪽 수 정보가 없는 docx)이면 pageCount는 null
     public void markExtracted(Integer pageCount) {
         this.pageCount = pageCount;
         this.extractStatus = ExtractStatus.DONE;
+    }
+
+    // 장표 그림을 다 만들어 저장소에 올렸음
+    public void markPreviewReady(int previewPages) {
+        this.previewPages = previewPages;
     }
 
     // 파일을 열지 못함 (이 기능 전에 올려서 업로드 때 걸러지지 않은 망가진 파일)

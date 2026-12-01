@@ -4,6 +4,7 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
+import com.captainq.coach.document.SlidePreviewQueue;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.script.dto.ScriptView;
@@ -28,9 +29,11 @@ class ScriptLoaderTest {
     private final ScriptService scriptService = mock(ScriptService.class);
     private final DocumentService documentService = mock(DocumentService.class);
     private final SlideTextReader slideTextReader = mock(SlideTextReader.class);
-    private final ScriptLoader loader = new ScriptLoader(scriptService, documentService, slideTextReader);
+    private final SlidePreviewQueue slidePreviewQueue = mock(SlidePreviewQueue.class);
+    private final ScriptLoader loader = new ScriptLoader(scriptService, documentService, slideTextReader,
+            slidePreviewQueue);
 
-    private final ScriptView view = new ScriptView(List.of(), List.of(), 0, null);
+    private final ScriptView view = new ScriptView(List.of(), List.of(), 0, null, null);
 
     private static final DocumentRef SOURCE = new DocumentRef(3L, 2);
 

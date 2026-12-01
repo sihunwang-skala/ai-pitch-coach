@@ -220,7 +220,7 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
     def card(kind, obs, action, basis, badge="중", priority=1):
         cards.append(dict(id=kind, message_id=mid, t0=start, t1=end, observation=obs, next_action=action,
                           basis=basis, evidence_level="관찰" if badge == "중" else "측정", confidence_badge=badge,
-                          opening=start < a + 30, priority=priority * importance))
+                          opening=bool(start < a + 30), priority=priority * importance))
     sentences = report.get("transcript") or []
     down_frames = motion.head_drops(frames, rubric["motion_rules"]) if pose_ok else set()
     for i, s in enumerate(sentences):
@@ -250,7 +250,7 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         gaze = mean(band(series.get("gaze", []), start, end)) if visible else None
         if msg or num:
             # [설계값] 주변 5초보다 3 dB 크거나 0.5~1초 쉬거나 반음 폭이 2 이상 증가하면 강조 단서다.
-            cue = {"loud": None if delta is None else delta >= 3, "pause_after": None if pause is None else .5 <= pause <= 1,
+            cue = {"loud": None if delta is None else delta >= 3, "pause_after": None if pause is None else bool(.5 <= pause <= 1),
                    "pitch": None if pitch_delta is None else pitch_delta >= 2, "gesture": gesture}
             cues = [v for v in cue.values() if v is not None]
             near_fillers = [e for e in report.get("events", {}).get("fillers", [])

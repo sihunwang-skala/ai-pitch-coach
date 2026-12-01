@@ -130,6 +130,23 @@ public class S3ObjectStorage implements ObjectStorage {
     }
 
     @Override
+    public boolean putIfAbsent(String key, byte[] content, String contentType) {
+        PutObjectRequest request = PutObjectRequest.builder().bucket(bucket).key(key)
+                .contentType(contentType).ifNoneMatch("*").build();
+        try {
+            s3Client.putObject(request, RequestBody.fromBytes(content));
+            return true;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 412) {
+                return false;
+            }
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        } catch (SdkException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
     public byte[] get(String key) {
         try {
             return s3Client.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asByteArray();

@@ -69,7 +69,10 @@ class ScriptAssemblerTest {
     void 화면_전체를_조립함() {
         List<ScriptSlide> slides = List.of(slide(1, "가나다라마바"), slide(2, "전담 PM이 책임집니다."));
 
-        ScriptView view = assembler.assemble(slides, List.of(message("전담 PM"), message("보안 인증")), 15);
+        ScriptView view = assembler.assemble(slides, List.of(message("전담 PM"), message("보안 인증")), 15,
+                slide -> slide.getSlideNo() == 1 ? "https://img/1.jpg" : null, "3-v2");
+        assertThat(view.slidesKey()).isEqualTo("3-v2");
+        assertThat(view.slides()).extracting("imageUrl").containsExactly("https://img/1.jpg", null); // 그림이 없는 장은 null
 
         assertThat(view.limitSec()).isEqualTo(900);
         assertThat(view.estimatedTotalSec()).isEqualTo(2 + 3); // 6자 → 2초, 11자 → 3초

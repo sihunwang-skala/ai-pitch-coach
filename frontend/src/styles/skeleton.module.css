@@ -1,0 +1,46 @@
+/* styles/skeleton.module.css — '불러오는 중' 화면의 회색 막대. 모든 회색 자리가 같은 움직임을 쓰게 한 곳에 둠
+   (발표 리포트 · 질의응답 리포트 · 질의응답 연습 연결 중). 크기와 모서리는 쓰는 쪽에서 따로 줌 */
+
+/* 회색 막대 하나 — 밝은 빛이 비스듬히 왼쪽에서 오른쪽으로 지나감 */
+.bone {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+      110deg,
+      transparent 30%,
+      var(--color-primary-softer) 50%,
+      transparent 70%
+    )
+    var(--color-stage-bg);
+  background-size: 250% 100%;
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+/* 어두운 배너 위: 흰색을 옅게 */
+.boneOnDark {
+  background: linear-gradient(
+      110deg,
+      transparent 30%,
+      var(--color-on-dark-chip) 50%,
+      transparent 70%
+    )
+    var(--color-on-dark-chip);
+  background-size: 250% 100%;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -150% 0;
+  }
+}
+
+/* 움직임 줄이기를 켠 기기에서는 멈춰 둠 */
+@media (prefers-reduced-motion: reduce) {
+  .bone {
+    animation: none;
+  }
+}

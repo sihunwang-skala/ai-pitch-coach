@@ -1,0 +1,112 @@
+/* 내보낼 문서 — 화면 밖에 그려 두고, 인쇄할 때만 보이거나(PDF) 그대로 찍음(PNG) */
+.offscreen {
+  position: fixed;
+  top: 0;
+  left: -20000px; /* 화면 밖. display:none이면 크기를 못 재서 그림으로 못 찍음 */
+  width: var(--size-export-doc);
+  pointer-events: none;
+}
+
+/* 이 안쪽을 찍음 (바깥의 화면 밖 위치가 그림에 같이 찍히지 않게) */
+.doc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-7);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-4);
+  border-bottom: var(--indicator-width) solid var(--color-primary);
+}
+
+.eyebrow {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.title {
+  font-size: var(--font-2xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.meta {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+  break-inside: avoid;
+}
+
+.cardTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.note {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.scenes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scene {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  break-inside: avoid;
+}
+
+.frame {
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--color-player-bg);
+}
+
+.sceneText {
+  font-size: var(--font-base);
+  line-height: var(--line-height);
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+/* PDF로 인쇄할 때 — 앱(내보내기 창 포함)은 숨기고 이 문서만 종이에 */
+@media print {
+  :global(body[data-exporting='pdf']) > :global(#root) {
+    display: none;
+  }
+
+  :global(body[data-exporting='pdf']) .offscreen {
+    position: static;
+    width: auto;
+  }
+
+  .doc {
+    padding: 0;
+  }
+}

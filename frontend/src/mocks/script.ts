@@ -23,6 +23,7 @@ function slide(slideNo: number, title: string, text: string, aiDraft = true): Sc
     slideNo,
     title,
     sourceText: null,
+    imageUrl: null, // 가짜 데이터에는 장표 그림이 없음
     text,
     aiDraft,
     estimatedSec: Math.round(text.length / 6), // 1초에 6글자쯤
@@ -75,6 +76,7 @@ function toView(slides: ScriptSlide[]): ScriptView {
   return {
     slides,
     keywords,
+    slidesKey: slides.length === 0 ? null : 'mock-v1', // 가짜 데이터는 자료가 바뀌지 않음
     estimatedTotalSec: slides.reduce((sum, item) => sum + item.estimatedSec, 0),
     limitSec: 900,
   };

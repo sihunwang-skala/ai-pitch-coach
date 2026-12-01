@@ -34,6 +34,33 @@
   color: var(--color-primary);
 }
 
+/* 짙은 배경 위 (리포트 머리) — 흰 글자, 고른 탭은 굵은 흰 밑줄 */
+.dark {
+  gap: var(--space-6);
+  border-bottom-color: var(--color-on-primary-line-dim);
+}
+
+.dark .tab {
+  padding: var(--space-1) var(--space-0-5) var(--space-2-5);
+  border-bottom-width: 3px;
+  font-size: var(--font-lead);
+  line-height: normal;
+  color: var(--color-on-primary-tab);
+}
+
+.dark .tab:focus-visible {
+  outline-color: var(--color-on-primary);
+}
+
+.dark .tab:disabled {
+  color: var(--color-on-primary-dim);
+}
+
+.dark .selected {
+  border-bottom-color: var(--color-on-primary);
+  color: var(--color-on-primary);
+}
+
 @media (max-width: 720px) {
   .tabs {
     overflow-x: auto;

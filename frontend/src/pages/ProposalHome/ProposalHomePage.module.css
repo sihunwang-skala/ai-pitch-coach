@@ -1,30 +1,51 @@
-/* 제목 아래 — 4단계 한 줄 */
+/* 제안 홈 — 피그마 v3 "제안 홈 v2" (처음 들어왔을 때 · 연습한 뒤) */
+
+/* ── 제목 아래 — 4단계 한 줄 (ol.stepper). 단계 사이 선이 남는 폭을 나눠 가짐 ── */
 .stepper {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   margin: 0;
-  padding: var(--space-4-5) 0 var(--space-2);
+  padding: var(--space-8) var(--space-8) var(--space-2);
   list-style: none;
+}
+
+.stepItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.stepItem + .stepItem {
+  flex: 1;
+  padding-left: var(--space-3);
+}
+
+.stepLine {
+  flex: 1;
+  min-width: var(--space-5);
+  height: var(--indicator-width);
+  border-radius: 1px;
+  background: var(--color-on-primary-line-dim);
+}
+
+.lineReached {
+  background: var(--color-on-primary-line);
 }
 
 .step {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom: var(--indicator-width) solid transparent;
+  gap: var(--space-2-5);
+  padding: var(--space-1-5) 0 var(--space-1-5) var(--space-1-5);
+  border-radius: var(--radius-pill);
+  color: var(--color-on-primary);
+  text-decoration: none;
   white-space: nowrap;
 }
 
-/* 단계 사이를 잇는 선 */
-.step + .step::before {
-  content: '';
-  flex-shrink: 0;
-  width: 120px;
-  height: var(--indicator-width);
-  margin-right: var(--space-2);
-  background: var(--color-on-primary-muted);
+.step:focus-visible {
+  outline: var(--focus-width) solid var(--color-on-primary);
+  outline-offset: 2px;
 }
 
 .stepMark {
@@ -34,8 +55,8 @@
   flex-shrink: 0;
   width: var(--space-6);
   height: var(--space-6);
-  border: var(--focus-width) solid var(--color-on-primary-muted);
   border-radius: var(--radius-pill);
+  background: var(--color-on-primary-step);
   font-size: var(--font-base);
   font-weight: var(--font-weight-bold);
 }
@@ -47,132 +68,198 @@
 
 .stepNote {
   font-size: var(--font-base);
-  color: var(--color-on-primary-sub);
 }
 
+/* 끝낸 단계: 흰 동그라미 안에 체크 */
 .done .stepMark {
-  border-color: var(--color-surface);
   background: var(--color-surface);
-  color: var(--color-header);
+  color: var(--color-primary);
 }
 
-.done + .step::before {
-  background: var(--color-surface);
-}
-
-.current {
-  border-bottom-color: var(--color-sand);
-}
-
+/* 지금 단계: 흰 테두리 동그라미 */
 .current .stepMark {
-  border-color: var(--color-on-primary);
+  border: var(--focus-width) solid var(--color-on-primary);
+  background: transparent;
 }
 
-.todo {
-  color: var(--color-on-primary-sub);
-}
-
-/* 숫자 카드 4개 */
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.metric,
-.card {
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-  box-shadow: 0 8px 24px var(--color-shadow);
-}
-
-.metric {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-5);
-}
-
-.metricBody {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1-5);
-}
-
-.metricLabel {
-  font-size: var(--font-md);
-  color: var(--color-text-sub);
-}
-
-.metricValue {
-  font-size: var(--font-hero);
-  font-weight: var(--font-weight-bold);
-  line-height: 1.2;
-}
-
-.trend {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-.trendBars {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-1);
-  height: 56px;
-}
-
-.trendBar {
-  width: var(--pane-gap);
-  border-radius: var(--radius-sm);
-  background: var(--color-primary-soft);
-}
-
-.trendBarLatest {
-  background: var(--color-primary);
-}
-
-.trendLabel {
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-  white-space: nowrap;
-}
-
-/* 이어서 할 일 + 회차별 발표 시간 */
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: var(--space-6);
-}
-
+/* ── 카드 공통 ── */
 .card {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px var(--color-shadow);
 }
 
 .cardHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .cardTitle {
-  font-size: var(--font-lg);
+  margin-right: auto;
+  font-size: var(--font-card-title);
   font-weight: var(--font-weight-bold);
 }
 
 .cardMeta {
   font-size: var(--font-base);
   color: var(--color-text-sub);
+}
+
+/* ── 처음 들어왔을 때: 4단계 안내 (section.card.guide) ── */
+.guideCard {
+  padding: var(--space-6) var(--space-5);
+}
+
+.guides {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2-5);
+  height: 100%;
+  padding: var(--pane-gap) var(--space-3);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-soft);
+  font-size: var(--font-md);
+  text-align: center;
+  text-decoration: none;
+}
+
+.guide:hover .guideAction {
+  text-decoration: underline;
+}
+
+.guideText {
+  word-break: keep-all;
+  color: var(--color-text-sub);
+}
+
+.guideAction {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+/* ── 연습한 뒤: 최근 연습 영상 (section.card.recent) ── */
+.videos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.video {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  color: inherit;
+  text-decoration: none;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  height: 180px;
+  border-radius: var(--space-3);
+  background: linear-gradient(157deg, var(--color-video-top) 0%, var(--color-text) 83%);
+  overflow: hidden;
+}
+
+/* 가운데 재생 버튼: 흰 동그라미 + 세모 */
+.play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  transform: translate(-50%, -50%);
+  transition: transform 0.15s;
+}
+
+.play::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-style: solid;
+  border-width: 8px 0 8px 14px;
+  border-color: transparent transparent transparent var(--color-text);
+  transform: translate(-40%, -50%);
+}
+
+.video:hover .play {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.video:focus-visible .thumb {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.duration {
+  position: absolute;
+  right: var(--space-2-5);
+  bottom: var(--space-2-5);
+  padding: var(--chip-pad-y) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-video-chip);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.videoMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-1-5);
+}
+
+.videoNo {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.videoDate {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* ── 발표 팁 띠 ── */
+.tip {
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--color-header), var(--color-primary));
+  box-shadow: 0 6px 10px var(--color-shadow);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-on-primary);
+  text-align: center;
+}
+
+/* ── 이어서 할 일 + 발표까지 달력 ── */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 460px;
+  gap: var(--space-6);
+  align-items: stretch;
 }
 
 .todoList {
@@ -189,7 +276,7 @@
   align-items: center;
   gap: var(--space-3-5);
   padding: var(--space-4) var(--pane-gap);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-primary-softer);
 }
 
@@ -203,11 +290,11 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: var(--size-section-num);
-  height: var(--size-section-num);
+  width: var(--space-6);
+  height: var(--space-6);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
-  font-size: var(--font-base);
+  font-size: var(--font-md);
   font-weight: var(--font-weight-bold);
   color: var(--color-text-sub);
 }
@@ -220,6 +307,7 @@
 .todoBody {
   display: flex;
   flex-direction: column;
+  gap: var(--space-0-5);
   flex: 1;
   min-width: 0;
 }
@@ -234,86 +322,148 @@
   color: var(--color-text-sub);
 }
 
-.chart {
+/* 할 일 버튼은 폭을 맞춤 (피그마 124px) */
+.todoAction {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: var(--space-7);
-  height: 220px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.chartItem {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-1-5);
-  height: 100%;
-}
-
-.chartValue {
-  font-size: var(--font-md);
-  font-weight: var(--font-weight-bold);
-}
-
-.chartBar {
   flex-shrink: 0;
-  width: 64px;
-  max-height: calc(100% - 56px); /* 위아래 글자 자리 */
-  border-radius: var(--radius-md);
+}
+
+.todoAction > button {
+  min-width: 124px;
+  height: 42px;
+  border-radius: var(--radius-icon);
+}
+
+/* 달력 */
+.calendarCard {
+  gap: var(--space-3-5);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.cardHead .cardTitle:has(+ .spacer) {
+  margin-right: 0;
+}
+
+.streak {
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
   background: var(--color-primary-soft);
-}
-
-.chartBarLatest {
-  background: var(--color-primary);
-}
-
-.chartLabel {
   font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.monthLabel {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-sub);
 }
 
-/* 오른쪽 아래 AI 코치 버튼 */
-.coach {
-  position: sticky;
-  bottom: var(--space-5);
-  align-self: flex-end;
-  padding: var(--space-3-5) var(--space-5);
-  border: 0;
+.month {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.month th {
+  padding-bottom: var(--space-1);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.month td {
+  height: 46px;
+  padding: var(--space-1) 0 0;
+  vertical-align: top;
+  text-align: center;
+}
+
+.date {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+}
+
+.practiced {
+  background: var(--color-practiced);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.today {
+  border: 1.5px solid var(--color-accent);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.presentation {
+  border: none;
+  background: var(--color-accent);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.dateNote {
+  display: block;
+  height: 12px;
+  font-size: var(--font-2xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 12px;
+  color: var(--color-primary);
+}
+
+/* 리허설 전 — 잠긴 AI 코치 버튼 (열리면 CoachChat이 같은 자리에 뜸) */
+.coachLocked {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 15;
+  padding: var(--space-3-5) 22px;
+  border: none;
   border-radius: var(--radius-pill);
   background: var(--color-accent);
+  font: inherit;
   font-size: var(--font-lead);
   font-weight: var(--font-weight-bold);
   color: var(--color-on-primary);
   box-shadow: 0 8px 24px var(--color-shadow);
-}
-
-.coach:disabled {
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
-/* 태블릿 이하 — 단계는 두 줄로, 숫자 카드는 2개씩, 아래 카드는 한 줄에 하나 */
+/* 태블릿 이하 — 단계는 두 줄로, 안내·영상은 2개씩, 아래 카드는 한 줄에 하나 */
 @media (max-width: 1100px) {
   .stepper {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    justify-items: start;
+    gap: var(--space-2);
+    padding: var(--space-5) 0 var(--space-2);
+  }
+
+  .stepItem + .stepItem {
+    padding-left: 0;
+  }
+
+  .stepLine {
+    display: none;
   }
 
   .step {
     white-space: normal;
   }
 
-  .step + .step::before {
-    display: none;
-  }
-
-  .metrics {
+  .guides,
+  .videos {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4-5);
   }
 
   .row {
@@ -324,15 +474,12 @@
 
 @media (max-width: 720px) {
   .stepper,
-  .metrics {
+  .guides,
+  .videos {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .todoItem {
     flex-wrap: wrap;
-  }
-
-  .chart {
-    gap: var(--space-4);
   }
 }

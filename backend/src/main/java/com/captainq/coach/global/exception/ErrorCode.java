@@ -14,6 +14,8 @@ public enum ErrorCode {
     DOCUMENT_BROKEN(HttpStatus.BAD_REQUEST, "파일을 열지 못했어요. 망가졌거나 암호가 걸린 파일이 아닌지 확인해 주세요"),
     DOCUMENT_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했어요"),
     DOCUMENT_READ_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 읽지 못했어요"),
+    // 업로드 완료를 불렀는데 저장소(S3)에 파일이 없음 — 브라우저의 PUT이 실패했거나 아직 안 끝남. 다시 올리면 됨
+    DOCUMENT_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "파일이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     DOCUMENT_TEXT_UNREADABLE(HttpStatus.UNPROCESSABLE_ENTITY, "파일에서 글자를 읽지 못했어요. 스캔한 PDF나 깨진 파일이 아닌지 확인해 주세요"),
     // 엔진에 발표 자료·스크립트가 없음: 안 올렸거나, 올린 파일을 엔진이 읽지 못함(망가진 파일·글꼴이 깨진 PDF)
     KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT, // 이름은 그대로 두고(화면이 이 코드로 나눔) 문구만 넓힘: 제안서만 있어도 뽑음 (엔진 #131)
@@ -23,7 +25,7 @@ public enum ErrorCode {
     SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
     // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
     SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
-    DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 application.yaml의 multipart 제한과 같이 바꾸기
+    DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 DocumentStorage.MAX_SIZE_BYTES · application.yaml의 multipart 제한과 같이 바꾸기
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "회차를 찾을 수 없어요"),

@@ -57,3 +57,15 @@
 `GET /api/talk/{talk_id}/answers` (X-QA-Token) → 질문·답변·판정·다음 질문·시간. **Q&A 리포트 화면 형식은 아직 정하지 않았습니다.**
 - 연습이 끝날 때 답변 중이던 말은 `unfinished: true`, `next: ""`로 남습니다([답변 끝]을 누른 뒤였다면 `false`). `stt_failed: true`면 일부 말을 받아쓰지 못한 것입니다.
 - `END_SESSION` 직후에는 마지막 받아쓰기 때문에 이 항목이 잠깐(최대 8초) 늦게 보일 수 있습니다.
+
+### 내가 추가한 질문의 준비된 답 (리포트용)
+연습을 시작하면 추가한 질문마다 **자료에서 답을 뒤에서 찾습니다**(질문은 기다리지 않음). 연습 화면에는 보내지 않고 `GET /api/talk/{talk_id}/answers`에만 있습니다.
+```json
+{"turns": [{"question": "…", "answer": "…", "mine": true}],
+ "my_questions": [{"question": "…", "asked": true, "status": "ready", "found": true, "model_answer": "…",
+                   "evidence": [{"source": "제안서", "quote": "…"}], "missing": "", "note": "", "needs_check": false}]}
+```
+- `asked: false` = 시간이 모자라 못 물은 질문(답은 준비됨). `status`: `preparing`·`ready`·`failed`(다음 연습 때 다시 시도).
+- `found: false` = **업체 자료(제안서·발표)에 답이 없음.** 지어내지 않습니다. `evidence`의 출처는 코드가 원문에서 확인한 것입니다. RFP 문장만으로는 답이 되지 않습니다.
+- `needs_check: true` = 자료끼리 값이 다르거나(`note`), 근거 문장에 없는 숫자가 답에 있음. **확정된 답으로 보여 주지 마세요.**
+- 서버 메모리에만 있습니다(재시작하면 사라짐). **화면의 질의응답 리포트는 아직 없어, 백엔드·화면이 이 값을 가져가 보여 줘야 합니다.**

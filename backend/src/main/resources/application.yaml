@@ -57,5 +57,12 @@ usage: # 팀 전체 하루 사용량 한도 (한국 시간 자정에 다시 채�
     key-message-auto: 30    # 꼭 전달할 메시지 자동 추출
     coach: 100              # AI 코치 질문
 
-document: # 올린 문서를 저장할 폴더. 로컬은 backend/uploads, 커밋하지 않음
+slide-preview: # 발표 자료를 장마다 그림으로 (스크립트 화면의 장표). pptx는 LibreOffice로 PDF로 바꾼 뒤 그림. 12/1 승민 님·지원 님
+  soffice: ${SLIDE_PREVIEW_SOFFICE:soffice}   # LibreOffice 실행 파일. 없으면 pptx 그림은 건너뛰고 화면은 제목만 보여 줌 (로컬에 안 깔아도 됨)
+  timeout: 60s      # LibreOffice 한 번에 주는 시간
+  width: 1280       # 그림 가로(px)
+  quality: 0.8      # JPEG 품질
+  max-pages: 200    # 이보다 장이 많으면 그림을 만들지 않음
+
+document: # 문서 원본은 storage(배포 S3 · 로컬 storage.local-dir)에 저장함. 이 폴더는 12/1 전에 로컬에서 올린 파일을 읽기·지우기만 (커밋하지 않음)
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}

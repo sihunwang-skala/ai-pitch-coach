@@ -38,6 +38,21 @@ GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]�
 답변은 받아쓰기라 숫자나 단어가 틀렸을 수 있으니 표기 오류는 문제 삼지 않는다. 물을 빈틈이 없으면 question을 빈 문자열로 둔다.
 JSON만: {"gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
 
+def spoken_condition(requirement: str, clauses: list | None = None, limit: int = 70) -> str:
+    """A requirement as it can be read aloud: without table cells and row numbers, one sentence, short, and really from the documents.
+    "" when that cannot be done."""
+    parts = [p.strip() for p in str(requirement or "").split("|") if p.strip()]
+    text = max(parts, key=len) if parts else ""
+    text = " ".join(re.sub(r"^(?:[A-Z]{2,5}-?\d{1,4}|[-•·○●□■▪*]|\d{1,2}[.)])\s*", "", text).split())
+    text = re.split(r"(?<=[.])\s+", text)[0].strip(" .,·:;")
+    if not 8 <= len(text) <= limit or text.count("(") != text.count(")") or re.search(r"(및|또는|하고|하며|에서|으로|의|을|를|은|는|이|가|와|과|,)$", text): return ""
+    if clauses is not None:
+        flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+        if not any(flat(text) in flat(c) for c in clauses): return ""
+    return text.replace("'", "")
+
+# how each follow-up in a row narrows: basis -> what must hold -> when it fails and what then
+FU_DEPTH = ("근거: 왜 그렇게 말하는지, 무엇으로 확인했는지", "전제와 계산: 무엇이 맞아야 그렇게 되는지", "예외와 대안: 그렇게 안 되는 경우와 그때의 방법")
 MAX_FU = 3          # most follow-ups in a row on one question (sources: 1-3 typical; no research standard found)
 
 class QAEngine:
@@ -227,10 +242,11 @@ class QAEngine:
         return self._gap_llm
     async def _spec_gap(self, llm, partial: str, cur):
         """Follow-up from the gap in what is being said: a missing basis or a vague point, kept together with the speaker's own words."""
-        d = await asyncio.wait_for(llm.json(GAP_SYS, f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
+        d = await asyncio.wait_for(llm.json(GAP_SYS, f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
         d = d if isinstance(d, dict) else {}
         q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
         flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+        if q and getattr(self, "vocab", None) is not None: q = self.vocab.clean_question(q, partial)
         if not q or not gap: self.spec_why = "답변에서 더 물을 빈틈을 찾지 못함"; return
         if len(flat(quote)) < 4 or flat(quote) not in flat(partial): self.spec_why = "빈틈의 근거 인용이 답변에 없음"; return
         if not (8 <= len(q) <= 110 and q.rstrip().endswith(("?", "？")) and ko_ok(q)) or is_repeat(q, self.asked_texts, th=0.6): self.spec_why = f"만든 질문이 검사에 걸림: {q[:40]}"; return
@@ -403,14 +419,21 @@ class QAEngine:
             v = {"verdict": verdict, "why": why, "ref": ref}
         self.__dict__.setdefault("verdicts", []).append(v); return v
     def add_violation_question(self, hit: dict):
-        """A broken requirement found by the check: asked next, ahead of everything prepared (it names the speaker's own words)."""
-        q = f"앞서 '{hit['quote'].rstrip('.')[:60]}'라고 하셨는데, 필수 요건은 어떻게 지키실 건가요?"
+        """A broken requirement found by the check: asked next, ahead of everything prepared. It NAMES the condition; a condition that
+        cannot be said cleanly is not asked about."""
+        guard = getattr(self.policy, "guard", None)
+        said = spoken_condition(hit.get("requirement", ""), getattr(guard, "clauses", None))
+        if not said: return
+        last = said[-1]; ra = "이라는" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "라는"
+        q = f"자료에는 '{said}'{ra} 조건이 있어요. 방금 설명하신 방식은 이 조건에 어떻게 맞추실 건가요?"
         item = Question(q, Action.CHALLENGE, None, 1.5, "guard", hit.get("requirement", "")); item.gap = f"필수 요건 위반 가능: {hit.get('requirement', '')}"
         if not any(x.text == q for x in self.queue.pending()): self.queue.items.append(item); self.__dict__["urgent_q"] = item
     def next_action(self, v: dict, a: Assessment) -> Action:
         """Never drill one area twice: wrong / don't-know -> new area; right or partial -> at most one deeper follow-up, then new area."""
         if a.contradictions and self.followups < 1: return Action.CHALLENGE
         if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
+        queue = getattr(self, "queue", None)
+        if self.followups >= 1 and queue is not None and any(q.source == "user" for q in queue.pending()): return Action.SWITCH      # the person's own questions must all get their turn
         return Action.DEEPEN if self.followups < MAX_FU else Action.SWITCH      # follow-up of a follow-up allowed, at most MAX_FU per question
     def sync_bank(self):
         """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""

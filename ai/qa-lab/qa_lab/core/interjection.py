@@ -93,8 +93,13 @@ _MUST = re.compile(r"말 것|하지 않|않을 것|금지|아니 된다|불가|�
 GUARD_SYS = """당신은 제안 평가위원이다. [필수 요건]과 발표자가 방금 한 말을 비교한다.
 violation=true는 발표자가 요건이 금지한 것을 하겠다고 하거나, 요건이 요구한 것을 하지 않겠다고 분명히 말한 경우뿐이다.
 조항에 "단, ~인 경우는 가능"처럼 예외가 있으면, 발표자가 그 예외에 해당한다고 말하지 않은 한 원칙을 적용한다.
-요건을 지키겠다는 말, 요건을 언급하지 않은 말, 일부만 말한 것, 애매한 것, 받아쓰기 오류로 보이는 것은 false다.
+요건을 지키겠다는 말, 요건을 언급하지 않은 말, 일부만 말한 것, 애매한 것, 받아쓰기 오류로 보이는 것(이름·지명·용어가 소리만 비슷하게 다른 것 포함)은 false다.
 JSON만: {"violation":false,"requirement":"어긴 요건 원문 일부","quote":"어기는 발표자의 말을 글자 그대로"}"""
+
+CONFIRM_SYS = """'어긴 것 같다'고 표시된 말을 발표자에게 묻기 전에 다시 확인한다. [요건]과 [발표자의 답변 전체]를 본다.
+답변 전체로 볼 때 요건이 금지한 것을 하겠다고 했거나 요구한 것을 하지 않겠다고 분명히 말했을 때만 confirmed=true.
+전체 기간이나 전체 계획 가운데 한 단계를 설명한 것, 요건을 지키는 방법을 말한 것, 앞뒤 말과 이어 보면 문제없는 것, 애매한 것은 false.
+JSON만: {"confirmed":false}"""
 
 class RequirementGuard:
     """Catches a broken requirement that has no differing number. A model call is made only when the speech touches a must / must-not
@@ -143,7 +148,11 @@ class RequirementGuard:
         if (d or {}).get("violation") is True and len(q) >= 6 and q in re.sub(r"[^가-힣A-Za-z0-9]", "", said):     # only with the speaker's own words as proof
             hit = {"requirement": str(d.get("requirement", ""))[:160], "quote": str(d.get("quote", ""))[:200]}
             if key == self.key: self.found = hit
-            elif self.on_late: self.on_late(hit)
+            elif self.on_late and await self._confirmed(said, hit): self.on_late(hit)          # after the answer nobody waits: one more look first
+    async def _confirmed(self, said: str, hit: dict) -> bool:
+        try: d = await self.llm.json(CONFIRM_SYS, f"[요건]\n{hit['requirement']}\n\n[발표자의 답변 전체]\n{said}\n\n[표시된 말]\n{hit['quote']}", 60)
+        except Exception: return False
+        return (d or {}).get("confirmed") is True
 
 class GuardedRulePolicy(RulePolicy):
     """Rules first (instant); then whatever the requirement check has found so far (never waited for)."""

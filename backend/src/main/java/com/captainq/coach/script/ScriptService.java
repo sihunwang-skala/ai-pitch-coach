@@ -1,6 +1,9 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.document.DocumentRef;
+import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.SlidePreview;
+import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -25,6 +28,8 @@ public class ScriptService {
     private final ProposalRepository proposalRepository;
     private final KeyMessageRepository keyMessageRepository;
     private final ScriptAssembler scriptAssembler;
+    private final DocumentService documentService;
+    private final ObjectStorage objectStorage;
 
     // 스크립트 화면 전체. 스크립트 줄이 아직 없으면 slides가 빈 리스트. 없는 제안이면 404
     public ScriptView getScript(Long proposalId) {
@@ -32,7 +37,26 @@ public class ScriptService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
         List<KeyMessage> keyMessages = keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(proposalId);
-        return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes());
+        SlidePreview preview = documentService.findSlidePreview(proposalId).orElse(null);
+        String slidesKey = preview == null ? null : preview.documentId() + "-v" + preview.version();
+        return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes(),
+                slide -> imageUrl(slide, preview), slidesKey);
+    }
+
+    /**
+     * 그 장의 그림 주소. 그림이 없으면 null (아직 안 만들었거나 만들지 못함).
+     * 스크립트 줄이 지금 올려 둔 자료로 만든 것일 때만 줌 — 자료를 다시 올린 직후에는 줄이 옛 자료 것이라 장 번호가 안 맞을 수 있음.
+     * 주소는 부를 때마다 새로 만들고 DB·로그에 남기지 않음 (서명된 주소는 출입증). 못 만들면 그 장만 그림 없이
+     */
+    private String imageUrl(ScriptSlide slide, SlidePreview preview) {
+        if (preview == null || !preview.has(slide.getSlideNo()) || !slide.isFrom(preview.ref())) {
+            return null;
+        }
+        try {
+            return objectStorage.createDownloadUrl(preview.key(slide.getSlideNo()));
+        } catch (BusinessException e) {
+            return null;
+        }
     }
 
     /**

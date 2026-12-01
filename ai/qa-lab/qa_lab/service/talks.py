@@ -3,6 +3,7 @@ Every operation returns (HTTP status, body). Resending the same request is harml
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time
+from ..core.prepared_answers import find_answer
 from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
@@ -18,6 +19,7 @@ class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
         self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
+        self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
         self.tasks: set = set(); self.used = time.monotonic()
 
@@ -27,6 +29,18 @@ class Talk:
             except asyncio.CancelledError: raise
             except Exception as ex: self.lq.errors.append(f"처리: {type(ex).__name__}")
         t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
+
+    def prepare_my_answers(self, questions: list[str]):
+        """In the background, side by side; nothing in the practice waits for it. A failed one is tried again next time."""
+        for q in questions:
+            if self.mine.get(q, {}).get("status") in ("preparing", "ready"): continue
+            self.mine[q] = {"status": "preparing"}; self.run(self._my_answer(q))
+
+    async def _my_answer(self, q: str):
+        got = None
+        try: got = await find_answer(self.lq.gen, q, self.lq.view(q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp)
+        except Exception as ex: self.lq.errors.append(f"내 질문 답: {type(ex).__name__}")
+        finally: self.mine[q] = {"status": "ready", **got} if got else {"status": "failed"}
 
     def status(self, **more) -> dict:
         s = self.lq.status()
@@ -169,8 +183,11 @@ class TalkStore:
     def answered(self, talk_id: str) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
-        live = t.voice.report() if t.voice else []
-        return 200, {"ok": True, "talk_id": talk_id, "turns": t.answers + live}
+        live = t.voice.report() if t.voice else []; turns = t.answers + live
+        turns = [{**x, "mine": True} if x.get("question") in t.mine else x for x in turns]
+        asked = {x.get("question") for x in turns} | set(t.voice.e.asked_texts if t.voice else ())
+        mine = [{"question": q, "asked": q in asked, **info} for q, info in t.mine.items()]          # also the ones there was no time to ask
+        return 200, {"ok": True, "talk_id": talk_id, "turns": turns, "my_questions": mine}
 
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)

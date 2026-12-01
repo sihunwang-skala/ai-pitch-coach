@@ -1,6 +1,10 @@
 package com.captainq.coach.document;
 
+import com.captainq.coach.document.dto.DocumentCompleteRequest;
 import com.captainq.coach.document.dto.DocumentResponse;
+import com.captainq.coach.document.dto.DocumentUploadRequest;
+import com.captainq.coach.document.dto.DocumentUploadResponse;
+import com.captainq.coach.global.storage.PresignedUpload;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 /**
@@ -20,15 +26,105 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DocumentUploader {
 
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
     private final DocumentService documentService;
     private final DocumentStorage documentStorage;
     private final DocumentPageCounter documentPageCounter;
+    private final SlidePreviewQueue slidePreviewQueue;
 
     // 개요 화면 - 문서 업로드. 저장하기 전에 열어 봄: 못 여는 파일이면 DOCUMENT_BROKEN으로 멈춰서 이전에 올린 파일이 그대로 남음
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         DocumentService.validateFile(type, file);
         Integer pageCount = documentPageCounter.count(file.getOriginalFilename(), readBytes(file));
-        return documentService.uploadDocument(proposalId, type, file, pageCount);
+        DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
+        if (type == DocumentType.SLIDES) {
+            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        }
+        return response;
+    }
+
+    /**
+     * 자료 올리기 1단계 — 업로드 주소 발급. 브라우저가 이 주소로 S3에 직접 PUT 함 (백엔드를 거치지 않음, 12/1 인서 님)
+     * DB에는 아직 아무것도 쓰지 않음: 다 올린 뒤 completeUpload에서 기록. 형식·크기는 여기서 먼저 막음
+     */
+    public DocumentUploadResponse requestUpload(Long proposalId, DocumentUploadRequest request) {
+        documentService.requireProposal(proposalId);
+        DocumentService.validateFileName(request.type(), request.fileName());
+        if (request.sizeBytes() > DocumentStorage.MAX_SIZE_BYTES) {
+            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
+        }
+        String key = documentStorage.newUploadKey(proposalId, request.type(), request.fileName());
+        PresignedUpload upload = documentStorage.createUploadUrl(key, request.sizeBytes());
+        return new DocumentUploadResponse(key, upload.url(), upload.headers(),
+                LocalDateTime.ofInstant(upload.expiresAt(), SEOUL));
+    }
+
+    /**
+     * 자료 올리기 2단계 — 업로드 완료. 브라우저가 "다 올렸어요"라고 해도 믿지 않고 저장소에서 확인함:
+     * 우리가 발급한 키인지 → 올라갔는지·크기 → 파일을 열어 쪽 수 세기(못 열면 DOCUMENT_BROKEN)
+     * → 확인한 내용을 최종 키에 저장(브라우저가 쓸 수 없는 키, #175 지원 님 P2) → 문서로 기록 → 업로드용 키 지우기.
+     * 너무 크거나 못 여는 파일은 저장소에서 지우고 거절해서, 이전에 올린 파일이 그대로 남음.
+     * 이미 기록된 업로드(완료를 다시 부름)면 확인 없이 그 문서를 돌려줌
+     */
+    public DocumentResponse completeUpload(Long proposalId, DocumentCompleteRequest request) {
+        DocumentType type = request.type();
+        String fileName = request.fileName();
+        String uploadKey = request.uploadKey();
+        DocumentService.validateFileName(type, fileName);
+        if (!documentStorage.isUploadKey(proposalId, type, fileName, uploadKey)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        String verifiedKey = documentStorage.verifiedKeyOf(uploadKey);
+        var done = documentService.findCurrent(proposalId, type, verifiedKey);
+        if (done.isPresent()) {
+            return done.get();
+        }
+
+        Integer pageCount;
+        try {
+            pageCount = verifyAndCount(fileName, uploadKey, verifiedKey);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_NOT_FOUND
+                    || e.getErrorCode() == ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE) {
+                return documentService.findCurrent(proposalId, type, verifiedKey)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+            }
+            throw e;
+        }
+        DocumentResponse response = documentService.completeUpload(proposalId, type, fileName, verifiedKey, pageCount);
+        documentStorage.delete(uploadKey); // 기록 뒤에는 필요 없음. 못 지워도 던지지 않음 (남으면 수명 주기 규칙이 지움)
+        if (type == DocumentType.SLIDES) {
+            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        }
+        return response;
+    }
+
+    private Integer verifyAndCount(String fileName, String uploadKey, String verifiedKey) {
+        // 이전 시도가 원본을 저장한 뒤 DB 커밋에 실패했어도 동일한 파일을 기준으로 복구한다.
+        if (documentStorage.findSize(verifiedKey).isPresent()) {
+            return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
+        }
+        long size = documentStorage.findSize(uploadKey)
+                .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+        if (size > DocumentStorage.MAX_SIZE_BYTES) { // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않음
+            documentStorage.delete(uploadKey);
+            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
+        }
+        byte[] content = documentStorage.read(uploadKey);
+        Integer pageCount;
+        try {
+            pageCount = documentPageCounter.count(fileName, content);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
+                documentStorage.delete(uploadKey); // 못 여는 파일은 남기지 않음
+            }
+            throw e;
+        }
+        if (documentStorage.putVerified(verifiedKey, content)) {
+            return pageCount;
+        }
+        return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
     }
 
     // 개요 화면 - 올린 문서 목록. 쪽 수를 세기 전에 올린 파일(PENDING)은 먼저 한 번 세서 저장 → 계속 "준비 중"으로 남지 않게

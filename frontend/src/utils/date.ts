@@ -33,3 +33,10 @@ export function formatDday(days: number): string {
   if (days === 0) return 'D-day';
   return days > 0 ? `D-${days}` : `D+${-days}`;
 }
+
+// Date → 'YYYY-MM-DD' (브라우저 날짜 = 한국 시간). toISOString은 UTC라 한국 00:00~08:59에 하루 전이 나옴
+export function toDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}

@@ -1,7 +1,7 @@
 // pages/Script/ScriptPage.tsx — 발표 스크립트 (피그마 v4 · 발표 스크립트)
 // 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 / 아래: 발표 리허설로 가는 버튼
 // ※ 피그마의 'AI 코치' 카드와 '빠진 키워드 넣을 위치 추천'은 API 모양이 아직 없어서 넣지 않거나 꺼 둠
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -22,6 +22,8 @@ import { buildExportText, downloadText } from './scriptExport';
 import { findSlide, getNextSlideNo } from './scriptSlides';
 import styles from './ScriptPage.module.css';
 
+const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
+
 export function ScriptPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return <NotFoundPage />;
@@ -30,7 +32,17 @@ export function ScriptPage() {
 
 function Script({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const { data: script, error, isPending } = useScriptQuery(proposalId);
+  const { data: script, error, isPending, refetch } = useScriptQuery(proposalId);
+
+  // 장표 그림을 못 불러오면(주소가 1시간쯤 뒤 만료됨) 스크립트를 다시 받아 새 주소를 얻음
+  // 그림 여러 장이 한꺼번에 실패해도 한 번만 받게, 마지막으로 받은 때를 기억함
+  const lastImageRefetchAt = useRef(0);
+  function handleImageError() {
+    const now = Date.now();
+    if (now - lastImageRefetchAt.current < IMAGE_REFETCH_GAP_MS) return;
+    lastImageRefetchAt.current = now;
+    void refetch();
+  }
   const saveSlide = useSaveSlideScriptMutation(proposalId);
   const rewrite = useRewriteSlideMutation(proposalId);
 
@@ -114,6 +126,7 @@ function Script({ proposalId }: { proposalId: number }) {
             currentNo={current.slideNo}
             disabled={isRewriting}
             onSelect={handleSelect}
+            onImageError={handleImageError}
           />
           <EditorCard
             key={current.slideNo}
@@ -127,6 +140,7 @@ function Script({ proposalId }: { proposalId: number }) {
             onSave={handleSave}
             onRewrite={handleRewrite}
             onNext={handleNext}
+            onImageError={handleImageError}
           />
           <div className={styles.side}>
             <KeywordCheckCard keywords={keywords} />

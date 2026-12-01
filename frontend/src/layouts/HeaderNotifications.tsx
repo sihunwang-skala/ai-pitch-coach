@@ -1,5 +1,6 @@
 // layouts/HeaderNotifications.tsx — 헤더의 알림 버튼 (종 아이콘). 누르면 아래로 작은 창이 열려 알림 목록이 보임
 // 지금 알림은 한 가지: 분석 중 창을 닫은 회차가 끝났거나 실패했을 때. 새 알림이 있으면 종에 빨간 숫자가 붙음
+// 한 줄 모양 (피그마 v3-B '제안 홈 · 알림 (분석 실패)'): 왼쪽 점(실패 빨강 · 끝남 청록 · 분석 중 회색) + 굵은 제목 + 작은 글씨(이유 · 버튼)
 import { useSyncExternalStore } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -11,6 +12,7 @@ import {
   subscribeWatchedAnalyses,
   type WatchedAnalysis,
 } from '@/lib/analysisWatch';
+import { describeFailCause } from '@/pages/Rehearsal/attemptHistory';
 import { paths } from '@/paths';
 import {
   attemptStatusOptions,
@@ -21,7 +23,8 @@ import type { AttemptStatusResponse } from '@/types/api';
 import styles from './HeaderNotifications.module.css';
 
 interface Notice {
-  text: string;
+  title: string;
+  cause: string | null; // 실패 이유 (작은 글씨 앞). 끝난 알림은 null
   actionLabel: string;
   to: string; // 버튼을 누르면 갈 주소
   isFailed: boolean; // true면 가기 전에 실패한 회차를 지움 (분석 중 창의 다시 하기와 같게)
@@ -31,7 +34,8 @@ interface Notice {
 function toNotice(item: WatchedAnalysis, attempt: AttemptStatusResponse): Notice | null {
   if (attempt.status === 'DONE') {
     return {
-      text: `${attempt.attemptNo}회차 분석이 끝났어요.`,
+      title: `${attempt.attemptNo}회차 영상 분석이 끝났어요`,
+      cause: null,
       actionLabel: '리포트 보기',
       to: paths.report(item.proposalId, attempt.attemptId),
       isFailed: false,
@@ -39,16 +43,23 @@ function toNotice(item: WatchedAnalysis, attempt: AttemptStatusResponse): Notice
   }
 
   if (attempt.status === 'FAILED') {
-    // 실시간으로 녹화한 회차면 장치 확인부터, 파일로 올린 회차면 올리기 화면으로
+    // 실시간으로 녹화한 회차면 장치 확인부터, 파일로 올린 회차면 올리기 화면으로 (분석 실패 창의 앞 버튼과 같은 이름)
     const isLive = item.source === 'RECORDING';
     return {
-      text: `${attempt.attemptNo}회차 분석에 실패했어요.`,
-      actionLabel: isLive ? '다시 발표하기' : '다시 올리기',
+      title: `${attempt.attemptNo}회차 영상을 분석하지 못했어요`,
+      cause: describeFailCause(attempt.failReason, item.source),
+      actionLabel: isLive ? '다시 녹화하기' : '다시 올리기',
       to: isLive ? paths.rehearsal(item.proposalId) : paths.rehearsalUpload(item.proposalId),
       isFailed: true,
     };
   }
   return null;
+}
+
+// 줄 왼쪽 점의 색 — 실패 빨강, 끝남 청록, 아직 분석 중(또는 확인할 수 없음) 회색
+function dotClass(notice: Notice | null): string {
+  if (notice === null) return styles.dotWaiting;
+  return notice.isFailed ? styles.dotFailed : styles.dotDone;
 }
 
 export function HeaderNotifications() {
@@ -121,6 +132,7 @@ export function HeaderNotifications() {
       <ul className={styles.list}>
         {rows.map((row) => (
           <li key={row.attemptId} className={styles.row}>
+            <span className={`${styles.dot} ${dotClass(row.notice)}`} aria-hidden="true" />
             {row.notice === null ? (
               // 아직 분석 중 — 끝나면 이 줄이 알림으로 바뀜. 상태를 못 받으면 지우기만 할 수 있음
               <p className={styles.waiting}>
@@ -131,20 +143,23 @@ export function HeaderNotifications() {
                     : `${row.attemptNo}회차를 분석하고 있어요.`}
               </p>
             ) : (
-              <>
-                <p className={styles.text}>{row.notice.text}</p>
-                {/* role="menuitem"이라서 누르면 알림 창이 닫힘 (Menu의 규칙) */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={styles.action}
-                  onClick={() => {
-                    if (row.notice !== null) handleAction(row, row.notice);
-                  }}
-                >
-                  {row.notice.actionLabel}
-                </button>
-              </>
+              <div className={styles.body}>
+                <p className={styles.text}>{row.notice.title}</p>
+                <p className={styles.sub}>
+                  {row.notice.cause !== null && <span>{row.notice.cause} · </span>}
+                  {/* role="menuitem"이라서 누르면 알림 창이 닫힘 (Menu의 규칙) */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.action}
+                    onClick={() => {
+                      if (row.notice !== null) handleAction(row, row.notice);
+                    }}
+                  >
+                    {row.notice.actionLabel}
+                  </button>
+                </p>
+              </div>
             )}
             <button
               type="button"

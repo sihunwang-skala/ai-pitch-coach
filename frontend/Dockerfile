@@ -18,6 +18,9 @@ COPY --from=mediapipe /tmp/mediapipe ./public/mediapipe
 
 ARG VITE_API_BASE_URL=""
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+# 질의응답 음성 연습. true가 아니면 화면이 '준비 중'을 보여 줌 (src/lib/qaTransport.ts)
+ARG VITE_QA_VOICE="false"
+ENV VITE_QA_VOICE=${VITE_QA_VOICE}
 
 RUN pnpm build
 

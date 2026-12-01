@@ -1,0 +1,234 @@
+/* 리포트 내보내기 창 (피그마 v3 '리포트 내보내기 창' dialog 520px) */
+.dialog {
+  width: min(var(--size-export-dialog), calc(100% - var(--space-7)));
+  padding: var(--space-7);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 6px 20px var(--color-shadow);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.title {
+  flex: 1;
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 만드는 중에는 고르기를 꺼 둠 */
+.group:disabled {
+  opacity: 0.6;
+}
+
+.group:disabled .format,
+.group:disabled .check {
+  cursor: not-allowed;
+}
+
+.legend {
+  padding: 0;
+  margin-bottom: var(--pane-gap);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 파일 형식 — 셋 중 하나 (고른 칸은 청록 테두리 + 옅은 청록 바탕) */
+.formats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.format {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding: var(--space-3-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  line-height: var(--line-height);
+  cursor: pointer;
+}
+
+.formatOn {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.format:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.formatLabel {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.formatNote {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 넣을 내용 — 체크 상자 */
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  line-height: var(--line-height);
+  cursor: pointer;
+}
+
+.checkOff {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 피그마: 18px 둥근 네모, 고르면 청록 바탕 + 가운데 흰 네모 */
+.box {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: var(--pane-gap);
+  height: var(--pane-gap);
+  margin: 0;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-surface);
+  cursor: inherit;
+}
+
+.box:checked {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.box:checked::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 2px;
+  background: var(--color-surface);
+}
+
+.box:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.checkLabel {
+  font-size: var(--font-lead);
+}
+
+.checkNote {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.error {
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+}
+
+.cancel,
+.submit {
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-icon);
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.cancel {
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.submit {
+  border: var(--border-width) solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+}
+
+.submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.close:focus-visible,
+.cancel:focus-visible,
+.submit:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .dialog {
+    padding: var(--space-5);
+  }
+
+  .formats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
