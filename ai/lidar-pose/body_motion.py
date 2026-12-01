@@ -43,18 +43,23 @@ def torso_from(joints):
 
 
 def arm_motion(joints, side, torso):
-    samples = [joints.get(f"{side}_{joint}") for joint in ("shoulder", "elbow", "wrist")]
-    if any(sample is None or sample.xyz is None for sample in samples):
-        return None
-    shoulder, elbow, wrist = (np.asarray(sample.xyz) for sample in samples)
+    positions = []
+    for joint in ("shoulder", "elbow", "wrist"):
+        sample = joints[f"{side}_{joint}"]
+        if sample.xyz is None:
+            return None, {"joint": joint, "reason": sample.quality}
+        positions.append(np.asarray(sample.xyz))
+    shoulder, elbow, wrist = positions
     upper, lower = elbow - shoulder, wrist - elbow
     upper_length, lower_length = np.linalg.norm(upper), np.linalg.norm(lower)
     # Reject collapsed segments and common foreground/background depth swaps.
     if not (0.10 <= upper_length <= 0.50 and 0.10 <= lower_length <= 0.50
             and 0.5 <= upper_length / lower_length <= 2):
-        return None
+        return None, {"reason": "inconsistent_length"}
     cosine = np.dot(-upper, lower) / (upper_length * lower_length)
     elbow_deg = degrees(acos(float(np.clip(cosine, -1, 1))))
+    if torso is None:
+        return {"elbow_deg": round(elbow_deg, 1), "reach": None}, {"reason": "torso_unavailable"}
     offset = wrist - shoulder
     forward = float(np.dot(offset, torso.front))
     outward = float(np.dot(offset, torso.left)) * (1 if side == "left" else -1)
@@ -70,18 +75,26 @@ def arm_motion(joints, side, torso):
         elif outward >= threshold:
             reach = "side"
     return {"elbow_deg": round(elbow_deg, 1), "forward_cm": round(forward * 100, 1),
-            "outward_cm": round(outward * 100, 1), "reach": reach}
+            "outward_cm": round(outward * 100, 1), "reach": reach}, None
 
 
-def measure_motion(joints, reference):
-    torso = torso_from(joints)
-    if torso is None or reference is None:
+def measure_motion(estimate, reference):
+    if reference is None:
         return None
-    shoulder_delta = reference[0] - torso.shoulder_z
-    hip_delta = reference[1] - torso.hip_z
-    # Only the depth displacement shared by shoulders and hips counts as translation.
-    common = 0.0
-    if shoulder_delta * hip_delta > 0:
-        common = float(np.copysign(min(abs(shoulder_delta), abs(hip_delta)), hip_delta))
-    return {"advance_cm": round(common * 100, 1), "lean_deg": round(torso.lean_deg - reference[2], 1),
-            "left_arm": arm_motion(joints, "left", torso), "right_arm": arm_motion(joints, "right", torso)}
+    joints = estimate.joints
+    hip_advance = None
+    if estimate.hip is not None:
+        hip_z = (joints["left_hip"].xyz[2] + joints["right_hip"].xyz[2]) / 2
+        hip_advance = round(float(reference[1] - hip_z) * 100, 1)
+    torso = None
+    if estimate.shoulder is not None and estimate.hip is not None:
+        torso = torso_from(joints)
+    left_arm, left_issue = arm_motion(joints, "left", torso)
+    right_arm, right_issue = arm_motion(joints, "right", torso)
+    return {
+        "hip_advance_cm": hip_advance,
+        "advance_cm": hip_advance,  # Older rehearsal pages read this key.
+        "lean_deg": round(torso.lean_deg - reference[2], 1) if torso else None,
+        "left_arm": left_arm, "right_arm": right_arm,
+        "arm_issues": {"left": left_issue, "right": right_issue},
+    }

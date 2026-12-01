@@ -39,6 +39,11 @@ class YawEstimate:
     hip: float | None
     joints: dict[str, JointSample]
 
+    @classmethod
+    def from_joints(cls, joints):
+        return cls(_pair_yaw(joints["left_shoulder"], joints["right_shoulder"]),
+                   _pair_yaw(joints["left_hip"], joints["right_hip"]), joints)
+
 
 def _field(item, name, default=None):
     if isinstance(item, Mapping):
@@ -67,10 +72,12 @@ def _joint_sample(landmark, depth, intrinsics, confidence):
         return JointSample(None, "missing_landmark")
     x, y = _field(landmark, "x"), _field(landmark, "y")
     visibility = _field(landmark, "visibility", 1.0)
+    if x is None or y is None or not isfinite(x) or not isfinite(y):
+        return JointSample(None, "missing_landmark")
+    if not (0 <= x < 1 and 0 <= y < 1):
+        return JointSample(None, "out_of_frame")
     if visibility is None or not isfinite(visibility) or visibility < 0.6:
         return JointSample(None, "low_visibility")
-    if x is None or y is None or not (0 <= x < 1 and 0 <= y < 1):
-        return JointSample(None, "out_of_frame")
 
     height, width = depth.shape
     u, v = x * width, y * height
@@ -131,11 +138,7 @@ def estimate_yaw(landmarks, depth, intrinsics, confidence=None):
         else:
             landmark = landmarks[index] if landmarks is not None and index < len(landmarks) else None
         joints[name] = _joint_sample(landmark, depth, intrinsics, confidence)
-    return YawEstimate(
-        _pair_yaw(joints["left_shoulder"], joints["right_shoulder"]),
-        _pair_yaw(joints["left_hip"], joints["right_hip"]),
-        joints,
-    )
+    return YawEstimate.from_joints(joints)
 
 
 def _signed_difference(angle, reference):

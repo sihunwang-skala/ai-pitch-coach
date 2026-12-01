@@ -232,7 +232,7 @@
       setText(byId("status-message"), note);
       setText(empty, live ? "영상 프레임을 기다리는 중입니다." : "입력 영상이 없습니다.");
       for (const name of metricNames) {
-        const angle = live && status.tracking && cal === "ready" ? status.angles?.[name] : null;
+        const angle = live && cal === "ready" ? status.angles?.[name] : null;
         const valid = Number.isFinite(angle);
         const rounded = valid ? Math.round(Math.abs(angle)) : null;
         setText(byId(name), valid ? rounded + "°" : "—");

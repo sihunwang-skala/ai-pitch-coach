@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from body_motion import measure_motion
-from pose_angles import JointSample, NeutralCalibration, estimate_yaw
+from pose_angles import JointSample, NeutralCalibration, YawEstimate, estimate_yaw
 from viewer import Session, synthetic_input
 
 
@@ -37,12 +37,16 @@ def pose(yaw=0, pitch=0, advance=0, left_arm="relaxed", right_arm="relaxed"):
 class BodyMotionTests(unittest.TestCase):
     neutral = (2.1, 2.1, 0)
 
+    def measure(self, joints):
+        return measure_motion(YawEstimate.from_joints(joints), self.neutral)
+
     def test_translation_and_lean_are_independent(self):
         for yaw in (-40, 0, 45):
-            for advance, pitch in ((.20, 0), (-.18, 0), (0, 20), (0, -15), (.20, 20)):
+            for advance, pitch in ((.20, 0), (-.18, 0), (0, 20), (0, -15), (.20, 20), (.20, -20), (-.20, 20)):
                 with self.subTest(yaw=yaw, advance=advance, pitch=pitch):
-                    m = measure_motion(pose(yaw, pitch, advance), self.neutral)
-                    self.assertAlmostEqual(m["advance_cm"], advance * 100)
+                    m = self.measure(pose(yaw, pitch, advance))
+                    self.assertAlmostEqual(m["hip_advance_cm"], advance * 100)
+                    self.assertEqual(m["advance_cm"], m["hip_advance_cm"])
                     self.assertAlmostEqual(m["lean_deg"], pitch)
                     self.assertIsNone(m["left_arm"]["reach"])
 
@@ -51,7 +55,7 @@ class BodyMotionTests(unittest.TestCase):
             for gesture in ("forward", "side", "diagonal", "bent"):
                 for yaw in (-45, 0, 50):
                     with self.subTest(side=side, gesture=gesture, yaw=yaw):
-                        m = measure_motion(pose(yaw, 18, .15, **{f"{side}_arm": gesture}), self.neutral)
+                        m = self.measure(pose(yaw, 18, .15, **{f"{side}_arm": gesture}))
                         arm = m[f"{side}_arm"]
                         self.assertEqual(arm["reach"], None if gesture == "bent" else gesture)
                         self.assertAlmostEqual(arm["elbow_deg"], 90 if gesture == "bent" else 180)
@@ -60,18 +64,57 @@ class BodyMotionTests(unittest.TestCase):
 
     def test_raising_an_arm_does_not_count_as_forward_reach(self):
         for yaw in (-40, 0, 45):
-            m = measure_motion(pose(yaw, left_arm="raised"), self.neutral)
+            m = self.measure(pose(yaw, left_arm="raised"))
             self.assertAlmostEqual(m["left_arm"]["elbow_deg"], 180)
             self.assertIsNone(m["left_arm"]["reach"])
 
     def test_invalid_arm_does_not_invalidate_other_arm_or_torso(self):
-        for bad in (JointSample(None, "low_visibility"), JointSample((0, 0, 4), "ok")):
+        cases = [(JointSample(None, reason), {"joint": "wrist", "reason": reason})
+                 for reason in ("low_visibility", "out_of_frame", "missing_landmark", "missing_depth", "depth_edge")]
+        cases.append((JointSample((0, 0, 4), "ok"), {"reason": "inconsistent_length"}))
+        for bad, issue in cases:
             joints = pose(left_arm="forward", right_arm="side")
             joints["left_wrist"] = bad
-            m = measure_motion(joints, self.neutral)
+            m = self.measure(joints)
             self.assertIsNone(m["left_arm"])
+            self.assertEqual(m["arm_issues"], {"left": issue, "right": None})
             self.assertEqual(m["right_arm"]["reach"], "side")
             self.assertEqual(m["advance_cm"], 0)
+
+    def test_partial_tracking_after_calibration_uses_only_current_frame(self):
+        session = Session("cable")
+        for _ in range(12):
+            session.update(*synthetic_input(0))
+        self.assertTrue(session.command("calibrate"))
+        for _ in range(12):
+            session.update(*synthetic_input(0))
+        for joint, available, missing in (("left_hip", "shoulder", "hip"),
+                                          ("right_shoulder", "hip", "shoulder")):
+            with self.subTest(joint=joint):
+                frame, points = synthetic_input(2)
+                points[joint]["visibility"] = 0
+                session.update(frame, points)
+                state = session.status()
+                self.assertFalse(state["tracking"])
+                self.assertFalse(session.command("calibrate"))
+                self.assertEqual(state["calibration"], "ready")
+                self.assertIsNotNone(state["angles"][available])
+                self.assertIsNone(state["angles"][missing])
+                self.assertIsNone(state["angles"]["twist"])
+                movement = state["movement"]
+                self.assertIsNone(movement["lean_deg"])
+                if missing == "hip":
+                    self.assertIsNone(movement["hip_advance_cm"])
+                else:
+                    self.assertAlmostEqual(movement["hip_advance_cm"], 22, delta=.3)
+                self.assertIn("elbow_deg", movement["left_arm"])
+                self.assertIsNone(movement["left_arm"]["reach"])
+                self.assertEqual(movement["arm_issues"]["left"], {"reason": "torso_unavailable"})
+        session.update(frame, {})
+        self.assertIsNone(session.status()["angles"])
+        self.assertIsNone(session.status()["movement"])
+        session.update(*synthetic_input(10))
+        self.assertEqual(session.status()["movement"]["left_arm"]["reach"], "forward")
 
     def test_demo_rgbd_exercises_all_four_phases_and_reset(self):
         session = Session("demo")
@@ -91,6 +134,8 @@ class BodyMotionTests(unittest.TestCase):
         points["left_wrist"]["visibility"] = 0
         session.update(frame, points)
         self.assertIsNone(session.status()["movement"]["left_arm"])
+        self.assertEqual(session.status()["movement"]["arm_issues"]["left"],
+                         {"joint": "wrist", "reason": "low_visibility"})
         self.assertIsNotNone(session.status()["angles"])
         session.captured = time.monotonic() - 2
         self.assertIsNone(session.status()["movement"])

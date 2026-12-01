@@ -146,10 +146,13 @@ class Session:
             self.message = "" if tracking else "양쪽 어깨와 골반 전체가 보이게 서세요. 네 지점의 깊이가 필요합니다."
             self.angles = None
             self.movement = None
-            if tracking and self.reference.ready:
+            if self.reference.ready and (estimate.shoulder is not None or estimate.hip is not None):
                 angles = self.reference.angles(estimate)
-                self.angles = {key: round(value, 1) for key, value in zip(("shoulder", "hip", "twist"), angles)}
-                self.movement = measure_motion(estimate.joints, self.reference.motion_reference)
+                self.angles = {key: round(value, 1) if value is not None else None
+                               for key, value in zip(("shoulder", "hip", "twist"), angles)}
+                self.movement = measure_motion(estimate, self.reference.motion_reference)
+                if not tracking:
+                    self.message = ("골반도 보이게 서세요." if estimate.hip is None else "어깨도 보이게 서세요.")
 
     def command(self, action):
         with self.lock:

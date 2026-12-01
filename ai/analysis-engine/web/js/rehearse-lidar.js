@@ -16,9 +16,25 @@ function signed(value, positive, negative, unit) {
   return rounded ? `${value > 0 ? positive : negative} ${rounded}${unit}` : `0${unit}`;
 }
 
-function armText(arm) {
-  if (!Number.isFinite(arm?.elbow_deg)) return "—";
+function armIssueText(issue) {
+  if (!issue) return "—";
+  const joint = { shoulder: "어깨", elbow: "팔꿈치", wrist: "손목" }[issue.joint];
+  if (issue.reason === "inconsistent_length") return "팔 길이 불일치 · 어깨부터 손목까지 보여 주세요";
+  if (!joint) return "—";
+  switch (issue.reason) {
+    case "out_of_frame": return `화면 밖 · ${joint}까지 보여 주세요`;
+    case "missing_landmark":
+    case "low_visibility": return `${joint} 위치 확인 중`;
+    case "missing_depth": return `${joint} 깊이 측정 대기`;
+    case "depth_edge": return `${joint} 주변 깊이가 불안정해요`;
+    default: return "—";
+  }
+}
+
+function armText(arm, issue) {
+  if (!Number.isFinite(arm?.elbow_deg)) return armIssueText(issue);
   const elbow = `팔꿈치 ${Math.round(arm.elbow_deg)}°`;
+  if (issue?.reason === "torso_unavailable") return `${elbow} · 몸통 방향 대기`;
   if (arm.reach === "forward") return `앞 뻗기 ${Math.round(arm.forward_cm)}cm · ${elbow}`;
   if (arm.reach === "side") return `옆 뻗기 ${Math.round(arm.outward_cm)}cm · ${elbow}`;
   if (arm.reach === "diagonal") return `앞·옆 뻗기 · ${elbow}`;
@@ -30,15 +46,20 @@ function render(message, angles, movement) {
   for (const [key, output] of Object.entries(readings)) {
     output.textContent = signed(angles?.[key], "오른쪽", "왼쪽", "°");
   }
-  byId("lidarAdvance").textContent = signed(movement?.advance_cm, "앞", "뒤", "cm");
+  byId("lidarAdvance").textContent = movement && !("hip_advance_cm" in movement)
+    ? "맥 수신기 업데이트 필요" : signed(movement?.hip_advance_cm, "앞", "뒤", "cm");
   byId("lidarLean").textContent = signed(movement?.lean_deg, "앞", "뒤", "°");
-  byId("lidarLeftArm").textContent = armText(movement?.left_arm);
-  byId("lidarRightArm").textContent = armText(movement?.right_arm);
+  byId("lidarLeftArm").textContent = armText(movement?.left_arm, movement?.arm_issues?.left);
+  byId("lidarRightArm").textContent = armText(movement?.right_arm, movement?.arm_issues?.right);
 }
 
 function showStatus(data) {
   if (data.source !== "cable" && data.source !== "demo") return render("맥 수신기를 USB 모드로 실행하세요.");
   if (data.connection !== "connected") return render("아이폰에서 USB 전송을 시작하세요.");
+  if (data.calibration === "ready" && data.angles && !data.tracking) {
+    const message = Number.isFinite(data.angles.shoulder) ? "골반도 보이게 서세요." : "어깨도 보이게 서세요.";
+    return render(message, data.angles, data.movement);
+  }
   if (!data.tracking) return render("양쪽 어깨와 골반이 보이게 서세요.");
   if (data.calibration === "collecting") return render("정면 자세를 잠시 유지하세요.");
   if (data.calibration !== "ready") return render("맥 측정 화면에서 정면 기준을 잡으세요.");

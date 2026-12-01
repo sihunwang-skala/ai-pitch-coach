@@ -4,14 +4,14 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
-from viewer import Session, handler_for
+from viewer import Session, handler_for, synthetic_input
 
 
 class RehearsalAngleTests(unittest.TestCase):
     def setUp(self):
-        session = Session("cable")
+        self.session = Session("cable")
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), None)
-        self.server.RequestHandlerClass = handler_for(session, self.server.server_port)
+        self.server.RequestHandlerClass = handler_for(self.session, self.server.server_port)
         worker = threading.Thread(target=self.server.serve_forever, daemon=True)
         worker.start()
         self.addCleanup(self.server.server_close)
@@ -37,3 +37,20 @@ class RehearsalAngleTests(unittest.TestCase):
             self.assertIsNone(self.get(path, site)[1])
         status, origin, _ = self.get("/api/rehearsal/angles", "https://other.example")
         self.assertEqual((status, origin), (403, None))
+
+    def test_api_returns_partial_angles_and_actionable_arm_reason(self):
+        self.session.update(*synthetic_input(0))
+        self.assertTrue(self.session.command("calibrate"))
+        for _ in range(12):
+            self.session.update(*synthetic_input(0))
+        frame, points = synthetic_input(2)
+        points["left_wrist"].update(x=1.2, visibility=0.1)
+        points["left_hip"]["visibility"] = 0
+        self.session.update(frame, points)
+        status, _, data = self.get("/api/rehearsal/angles", "http://127.0.0.1:8017")
+        self.assertEqual(status, 200)
+        result = json.loads(data)
+        self.assertIsNotNone(result["angles"]["shoulder"])
+        self.assertIsNone(result["angles"]["hip"])
+        self.assertIsNone(result["movement"]["hip_advance_cm"])
+        self.assertEqual(result["movement"]["arm_issues"]["left"], {"joint": "wrist", "reason": "out_of_frame"})
