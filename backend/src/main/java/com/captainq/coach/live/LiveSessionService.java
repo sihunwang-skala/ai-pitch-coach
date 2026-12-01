@@ -45,6 +45,12 @@ public class LiveSessionService {
         return new LiveState(session.isQaStarted(), session.getNextSince());
     }
 
+    // Q&A로 어디까지 넘겼는지 (끝난 세션도 — 뒤에서 늦게 도는 조각 보내기가 읽음)
+    public LiveState currentState(Long proposalId, String liveId) {
+        LiveSession session = getSession(proposalId, liveId, false);
+        return new LiveState(session.isQaStarted(), session.getNextSince());
+    }
+
     // 받아 적은 조각 하나: 수·녹화 길이를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
     @Transactional
     public void recordChunk(Long proposalId, String liveId, double chunkEnd) {

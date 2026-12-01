@@ -64,6 +64,7 @@ class LiveSessionServiceTest {
         assertThat(state.nextSince()).isEqualTo(12.4);
 
         LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
+        assertThat(service.currentState(proposalId, "live-1").nextSince()).isEqualTo(12.4); // 끝난 뒤에도 읽힘 (늦은 보내기용)
         LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");
 
         assertThat(first.alreadyEnded()).isFalse();

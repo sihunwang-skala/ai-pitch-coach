@@ -57,6 +57,7 @@ class LiveQaRelayTest {
 
     @BeforeEach
     void setUp() {
+        relay.background = Runnable::run; // 뒤에서 하는 Q&A 보내기를 바로 실행
         when(qaTalkClient.isEnabled()).thenReturn(true);
         when(engineClient.transcribeLive(anyString(), anyDouble(), any())).thenReturn(new EngineLiveTranscript(List.of(), 900L));
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
@@ -101,7 +102,7 @@ class LiveQaRelayTest {
 
     @Test
     void 조각을_받아_적은_뒤_넘긴_위치_뒤로_새로_확정된_문장을_그_구간으로_보냄() {
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(started(12.4));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(12.4));
         when(engineClient.fetchLiveTranscript("abc123", 12.4, false)).thenReturn(text("오늘 발표를 시작하겠습니다.", 25.1));
         when(qaTalkClient.sendChunk(eq("abc123"), eq("오늘 발표를 시작하겠습니다."), eq(12.4), eq(25.1), anyInt()))
                 .thenReturn(QaResult.OK);
@@ -114,7 +115,7 @@ class LiveQaRelayTest {
 
     @Test
     void Q_A로_못_보내면_넘긴_위치를_그대로_둬_다음_조각_때_같이_보냄() {
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(started(12.4));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(12.4));
         when(engineClient.fetchLiveTranscript("abc123", 12.4, false)).thenReturn(text("글", 25.1));
         when(qaTalkClient.sendChunk(anyString(), anyString(), anyDouble(), anyDouble(), anyInt())).thenReturn(QaResult.FAILED);
 
@@ -125,7 +126,7 @@ class LiveQaRelayTest {
 
     @Test
     void Q_A가_다시_켜져_발표를_잊었으면_시작부터_다시_알리고_한_번_더() { // 409 unknown_talk
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(started(12.4));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(12.4));
         when(engineClient.fetchLiveTranscript("abc123", 12.4, false)).thenReturn(text("글", 25.1));
         when(qaTalkClient.sendChunk(anyString(), anyString(), anyDouble(), anyDouble(), anyInt()))
                 .thenReturn(QaResult.UNKNOWN_TALK, QaResult.OK);
@@ -141,7 +142,7 @@ class LiveQaRelayTest {
 
     @Test
     void Q_A_시작_전이면_조각_글을_보내지_않음() { // 위치가 그대로라 시작 뒤 조각에서 같이 감
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(new LiveSessionService.LiveState(false, 0));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(new LiveSessionService.LiveState(false, 0));
 
         relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS);
 
@@ -151,7 +152,7 @@ class LiveQaRelayTest {
 
     @Test
     void 새로_확정된_문장이_없으면_보내지_않음() { // 첫 조각 등
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(started(0));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(0));
         when(engineClient.fetchLiveTranscript("abc123", 0.0, false)).thenReturn(text("", 0.0));
 
         relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS);
@@ -161,7 +162,6 @@ class LiveQaRelayTest {
 
     @Test
     void 받아_적기가_실패하면_실패_수를_남기고_오류를_그대로() {
-        when(liveSessionService.checkOpen(7L, "abc123")).thenReturn(started(0));
         when(engineClient.transcribeLive(anyString(), anyDouble(), any()))
                 .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
 
@@ -170,6 +170,18 @@ class LiveQaRelayTest {
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
         verify(liveSessionService).recordFailure(7L, "abc123");
         verify(liveSessionService, never()).recordChunk(any(), any(), anyDouble());
+    }
+
+    @Test
+    void 뒤에서_글_꺼내기가_실패해도_조각_요청은_성공() { // 조각 받아 적기는 됐으니 다음 조각 때 이어서
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(0));
+        when(engineClient.fetchLiveTranscript(anyString(), anyDouble(), eq(false)))
+                .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS);
+
+        verify(liveSessionService).recordChunk(7L, "abc123", 10.0);
+        verify(liveSessionService, never()).markSent(any(), any(), anyDouble());
     }
 
     @Test

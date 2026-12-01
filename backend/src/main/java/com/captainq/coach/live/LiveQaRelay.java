@@ -17,6 +17,8 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
@@ -40,7 +42,8 @@ public class LiveQaRelay {
     private static final int END_ATTEMPTS = 3;
     private static final int CHUNK_ATTEMPTS = 2;
     private static final int MATERIALS_ATTEMPTS = 2;
-    // 녹화 시작 응답을 늦추지 않으려고 Q&A 시작은 뒤에서 (엔진 발표 건 맞추기에 자료 보내기가 끼면 몇 초 걸림)
+    // Q&A 보내기는 뒤에서: 녹화 시작(엔진 발표 건 맞추기에 몇 초)·조각 응답을 늦추지 않게.
+    // 조각 응답이 늦으면 화면 대기열이 밀려 조각을 건너뜀 (엔진 화면 규칙: 대기 6개 넘으면 건너뜀, #157 인서 님 7)
     private static final Executor BACKGROUND = Executors.newVirtualThreadPerTaskExecutor();
 
     private final EngineClient engineClient;
@@ -49,6 +52,10 @@ public class LiveQaRelay {
     private final EngineProjectLinker engineProjectLinker;
     private final KeyMessageService keyMessageService;
     private final JsonMapper jsonMapper;
+
+    Executor background = BACKGROUND; // 시험에서는 바로 실행으로 바꿈
+    // 같은 발표의 조각 글 보내기는 한 줄로: 앞 보내기가 넘긴 위치를 앞으로 옮긴 뒤에 다음 보내기가 그 위치를 읽게 (글이 두 번 안 가게)
+    private final Map<String, Object> sendLocks = new ConcurrentHashMap<>();
 
     /**
      * 녹화 시작: 엔진 받아쓰기 세션을 열고 저장. 화면은 받은 liveId로 조각을 보내고, 분석 올릴 때 timeline.live_caption.live_id에 넣음.
@@ -59,22 +66,21 @@ public class LiveQaRelay {
         String liveId = engineClient.openLiveSession();
         liveSessionService.open(proposalId, liveId);
         if (qaTalkClient.isEnabled()) {
-            BACKGROUND.execute(() -> startQa(proposalId, liveId));
+            background.execute(() -> startQa(proposalId, liveId));
         }
         return new LiveSessionResponse(liveId);
     }
 
     /**
-     * 음성 조각 하나: 엔진이 받아 적음 → (Q&A를 시작했으면) 넘긴 위치 뒤로 새로 확정된 문장을 Q&A에.
-     * 받아 적기가 실패하면 실패 수를 남기고 오류를 그대로 줌 (화면은 다음 조각을 계속 보내면 됨 — 엔진 화면과 같음).
-     * 글 꺼내기·Q&A 보내기가 실패하면 넘긴 위치를 그대로 둠 → 다음 조각 때 그 글까지 같이 보냄
+     * 음성 조각 하나: 엔진이 받아 적음 → 응답은 바로 하고, 새로 확정된 문장을 Q&A로 보내는 건 뒤에서 (sendConfirmedText).
+     * 받아 적기가 실패하면 실패 수를 남기고 오류를 그대로 줌 (화면은 다음 조각을 계속 보내면 됨 — 엔진 화면과 같음)
      */
     public void receiveChunk(Long proposalId, String liveId, double offset, byte[] pcm) {
         if (pcm == null || pcm.length < MIN_BYTES || pcm.length > MAX_BYTES || pcm.length % 2 != 0
                 || offset < 0 || offset > 3600) {
             throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
         }
-        LiveSessionService.LiveState state = liveSessionService.checkOpen(proposalId, liveId);
+        liveSessionService.checkOpen(proposalId, liveId);
         double end = offset + (double) pcm.length / BYTES_PER_SECOND;
 
         EngineLiveTranscript transcribed;
@@ -87,8 +93,8 @@ public class LiveQaRelay {
         liveSessionService.recordChunk(proposalId, liveId, end);
         log.info("실시간 받아쓰기 조각: liveId={} offset={} sec={} engineMs={}", liveId, Math.round(offset),
                 Math.round(end - offset), transcribed.ms());
-        if (qaTalkClient.isEnabled() && state.qaStarted()) {
-            sendConfirmedText(proposalId, liveId, state.nextSince());
+        if (qaTalkClient.isEnabled()) {
+            background.execute(() -> sendConfirmedText(proposalId, liveId));
         }
     }
 
@@ -103,6 +109,7 @@ public class LiveQaRelay {
         LiveSessionService.LiveState state = liveSessionService.checkOpen(proposalId, liveId);
         EngineLiveText transcript = engineClient.fetchLiveTranscript(liveId, 0, true);
         LiveSessionService.LiveEnd ended = liveSessionService.end(proposalId, liveId);
+        sendLocks.remove(liveId); // 이 발표의 조각 보내기는 끝 (늦게 도는 보내기는 Q&A가 "이미 끝남"으로 거절)
         if (ended.alreadyEnded()) { // 동시에 두 번 누름
             return;
         }
@@ -196,28 +203,35 @@ public class LiveQaRelay {
     }
 
     /**
-     * 넘긴 위치(since) 뒤로 새로 확정된 문장을 꺼내 since~next_since 구간으로 Q&A에. 성공하면 넘긴 위치를 앞으로.
-     * 실패하면 그대로 → 다음 조각 때 그 글까지 붙여 (since가 같고 끝이 늘어난 구간으로) 보냄.
-     * Q&A가 다시 켜져 발표를 잊었으면(unknown_talk) 시작부터 다시 알리고 한 번 더
+     * 뒤에서: 넘긴 위치(since) 뒤로 새로 확정된 문장을 꺼내 since~next_since 구간으로 Q&A에. 성공하면 넘긴 위치를 앞으로.
+     * Q&A 시작 전이면 안 보냄 (위치가 그대로라 시작 뒤 조각에서 같이 감). 실패하면 그대로 → 다음 조각 때 그 글까지 붙여
+     * (since가 같고 끝이 늘어난 구간으로) 보냄. Q&A가 다시 켜져 발표를 잊었으면(unknown_talk) 시작부터 다시 알리고 한 번 더.
+     * 같은 발표는 한 줄로 (sendLocks): 위치를 읽고 옮기는 사이에 다른 보내기가 끼면 같은 글이 두 번 감
      */
-    private void sendConfirmedText(Long proposalId, String liveId, double since) {
-        EngineLiveText confirmed;
-        try {
-            confirmed = engineClient.fetchLiveTranscript(liveId, since, false);
-        } catch (BusinessException e) {
-            log.warn("받아 적은 글을 꺼내지 못함 (다음 조각 때 이어서): liveId={} reason={}", liveId, e.getErrorCode());
-            return;
-        }
-        if (confirmed.text() == null || confirmed.text().isBlank() || confirmed.nextSince() == null) {
-            return;
-        }
-        QaResult result = qaTalkClient.sendChunk(liveId, confirmed.text(), since, confirmed.nextSince(), CHUNK_ATTEMPTS);
-        if (result == QaResult.UNKNOWN_TALK && startQaNow(proposalId, liveId)) {
-            result = qaTalkClient.sendChunk(liveId, confirmed.text(), since, confirmed.nextSince(), CHUNK_ATTEMPTS);
-        }
-        // REJECTED(같은 구간이 다른 글 등)는 다시 보내도 같아서 넘긴 것으로 침 — 같은 글을 끝없이 다시 보내지 않게
-        if (result == QaResult.OK || result == QaResult.REJECTED) {
-            liveSessionService.markSent(proposalId, liveId, confirmed.nextSince());
+    void sendConfirmedText(Long proposalId, String liveId) {
+        synchronized (sendLocks.computeIfAbsent(liveId, key -> new Object())) {
+            try {
+                LiveSessionService.LiveState state = liveSessionService.currentState(proposalId, liveId);
+                if (!state.qaStarted()) {
+                    return;
+                }
+                double since = state.nextSince();
+                EngineLiveText confirmed = engineClient.fetchLiveTranscript(liveId, since, false);
+                if (confirmed.text() == null || confirmed.text().isBlank() || confirmed.nextSince() == null) {
+                    return;
+                }
+                QaResult result = qaTalkClient.sendChunk(liveId, confirmed.text(), since, confirmed.nextSince(), CHUNK_ATTEMPTS);
+                if (result == QaResult.UNKNOWN_TALK && startQaNow(proposalId, liveId)) {
+                    result = qaTalkClient.sendChunk(liveId, confirmed.text(), since, confirmed.nextSince(), CHUNK_ATTEMPTS);
+                }
+                // REJECTED(같은 구간이 다른 글·이미 끝남 등)는 다시 보내도 같아서 넘긴 것으로 침 — 같은 글을 끝없이 다시 보내지 않게
+                if (result == QaResult.OK || result == QaResult.REJECTED) {
+                    liveSessionService.markSent(proposalId, liveId, confirmed.nextSince());
+                }
+            } catch (RuntimeException e) { // 뒤에서 도는 일이라 던질 곳이 없음 — 다음 조각 때 이어서
+                log.warn("조각 글을 Q&A로 보내지 못함 (다음 조각 때 이어서): liveId={} error={}", liveId,
+                        e instanceof BusinessException be ? be.getErrorCode() : e.getClass().getSimpleName());
+            }
         }
     }
 }
