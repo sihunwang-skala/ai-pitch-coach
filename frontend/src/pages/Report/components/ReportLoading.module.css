@@ -198,6 +198,7 @@
 .scoreCard {
   align-items: center;
   justify-content: center;
+  gap: var(--space-2-5); /* 제목 · 도넛 · 칩 · 한 줄이 카드 높이 안에 들어가게 */
   height: var(--size-score-card);
 }
 
@@ -229,83 +230,115 @@
   gap: var(--space-3);
 }
 
-/* 회색 막대 하나 — 밝은 빛이 비스듬히 왼쪽에서 오른쪽으로 지나감 */
-.bone {
-  display: block;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(
-      110deg,
-      transparent 30%,
-      var(--color-primary-softer) 50%,
-      transparent 70%
-    )
-    var(--color-stage-bg);
-  background-size: 250% 100%;
-  animation: shimmer 1.8s ease-in-out infinite;
-}
-
-/* 어두운 배너 위: 흰색을 옅게 */
-.boneOnDark {
-  background: linear-gradient(
-      110deg,
-      transparent 30%,
-      var(--color-on-dark-chip) 50%,
-      transparent 70%
-    )
-    var(--color-on-dark-chip);
-  background-size: 250% 100%;
-}
-
+/* 회색 막대의 색과 움직임은 styles/skeleton.module.css — 여기는 크기와 모서리만 */
 .boneTitle {
-  width: 120px;
-  height: var(--space-3);
+  width: 137px;
+  height: 14px;
+}
+
+/* 카드 안 작은 제목 (문제 구간 · 회차별 점수) */
+.boneSmallTitle {
+  width: 104px;
+  height: 12px;
+}
+
+/* 오른쪽 범례·안내 */
+.boneLegend {
+  width: 126px;
+  height: 10px;
+  margin-left: auto;
+}
+
+.toEnd {
+  margin-left: auto;
 }
 
 .boneChip {
-  width: 64px;
-  height: var(--space-5);
+  width: 97px;
+  height: 26px;
+  border-radius: var(--radius-item);
 }
 
 .boneHint {
-  width: 160px;
-  height: var(--space-2-5);
+  width: 218px;
+  height: 10px;
   margin-left: auto;
 }
 
 .boneVideo {
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-item);
+}
+
+/* 문제 구간 왼쪽의 시각 */
+.boneTime {
+  flex-shrink: 0;
+  width: 35px;
+  height: 10px;
 }
 
 .boneShort {
-  width: 40%;
-  height: var(--space-2-5);
+  width: 24%;
+  height: 11px;
 }
 
 .boneLine {
-  width: 80%;
-  height: var(--space-2-5);
+  width: 100%;
+  height: 10px;
 }
 
 .boneTag {
   flex-shrink: 0;
-  width: 56px;
-  height: var(--space-5);
+  width: 73px;
+  height: 26px;
   border-radius: var(--radius-item);
 }
 
 .boneBlock {
-  height: var(--space-8);
+  height: 64px;
   border-radius: var(--radius-item);
 }
 
+/* 장별 칸 — 너비는 장마다 다름(flex-grow로 줌) */
 .boneSlide {
-  flex: 1;
-  height: var(--space-8);
-  border-radius: var(--radius-sm);
+  flex: 1 1 0;
+  min-width: 0;
+  height: 98px;
+  border-radius: var(--radius-item);
+}
+
+/* 장별 칸 아래 양 끝의 시각 */
+.boneTick {
+  width: 27px;
+  height: 10px;
+}
+
+/* 재생 막대 */
+.bonePlayLine {
+  width: 400px;
+  max-width: 100%;
+  height: 10px;
+}
+
+.boneScoreTitle {
+  width: 212px;
+  max-width: 100%;
+  height: 12px;
+}
+
+.boneScoreChip {
+  width: 112px;
+  height: 24px;
+  border-radius: var(--radius-item);
+}
+
+.boneScoreNote {
+  width: 95px;
+  height: 9px;
 }
 
 .boneDonut {
+  flex-shrink: 0; /* 눌려서 타원이 되지 않게 */
   width: var(--size-score-donut);
   height: var(--size-score-donut);
 }
@@ -316,38 +349,176 @@
 }
 
 .boneItem {
-  width: 72px;
-  height: var(--space-6);
+  height: 29px;
+  border-radius: var(--radius-item);
+}
+
+.boneItemHint {
+  width: 95px;
+  height: 11px;
+}
+
+.boneBannerLabel {
+  width: 89px;
+  height: 10px;
+}
+
+.boneBannerTitle {
+  width: 340px;
+  max-width: 100%;
+  height: 16px;
+}
+
+.bannerChips,
+.bannerButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.boneBannerChip {
+  height: 28px;
   border-radius: var(--radius-item);
 }
 
 .boneButton {
   flex-shrink: 0;
-  width: 200px;
+  width: 149px;
+  height: 41px;
+  border-radius: var(--radius-item);
+}
+
+.boneButtonWide {
+  width: 170px;
+}
+
+/* ── 질의응답 리포트 자리 (QaReportLoading — 피그마 v4 '리포트 · 질의응답 리포트'의 배치) ── */
+
+/* 평가위원 카드 셋 */
+.evaluatorRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.evaluatorCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+/* 잘한 점 · 아쉬운 점이 들어갈 흰 상자 */
+.evaluatorBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+/* 숫자 칸 다섯 */
+.statRow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.statTile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-softer);
+}
+
+/* 왼쪽 질문 목록 + 오른쪽 대화 */
+.talkRow {
+  display: grid;
+  grid-template-columns: minmax(0, 0.65fr) minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.questionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-top: var(--space-2);
+}
+
+.talk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.boneAvatar {
+  flex-shrink: 0;
+  width: var(--space-7);
   height: var(--space-7);
+}
+
+.boneHintShort {
+  width: 48px;
+}
+
+.boneNumber {
+  width: 56px;
+  height: var(--space-6);
+  border-radius: var(--radius-item);
+}
+
+.boneNo {
+  flex-shrink: 0;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-item);
+}
+
+/* 말풍선: 질문은 왼쪽, 답변은 오른쪽 */
+.boneBubble {
+  height: var(--space-8);
   border-radius: var(--radius-md);
 }
 
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -150% 0;
-  }
+.boneBubbleRight {
+  align-self: flex-end;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .bone {
-    animation: none;
-  }
+.boneHalf {
+  width: 44%;
+}
+
+.boneButtonEnd {
+  width: 140px;
+  margin-left: auto;
+}
+
+.boneRow {
+  height: var(--space-8);
+  border-radius: var(--radius-md);
 }
 
 @media (max-width: 1100px) {
   .videoRow,
-  .scoreRow {
+  .scoreRow,
+  .evaluatorRow,
+  .talkRow {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .statRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -361,7 +532,7 @@
     align-items: stretch;
   }
 
-  .boneButton {
-    width: 100%;
+  .bannerButtons .boneButton {
+    flex: 1;
   }
 }
