@@ -522,9 +522,14 @@ def _from_numbers(cross, sents, texts, reqs):
             src = "발표 자료" if ours == "발표 자료·스크립트" else "제안서"
             name = "발표 자료" if src == "발표 자료" else "제안서"
             q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 어느 쪽이 맞습니까?")
+            if x.get("same_as_rfp"):
+                # 발표 값이 RFP 기준과는 같고 제안서와만 다름(crosscheck ②, 구현기록 185) — 평가위원은 "RFP에 맞춘 건지, 제안서가 맞는지"를 묻는다
+                q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 RFP 기준과 같은 '{x['said']}'{_ida(x['said'])} 하셨습니다. "
+                     "어느 쪽이 확정된 값입니까?")
             rows.append(_row(T_NUM, f"num|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
                              [doc_ref(src, x["doc"], texts), said_ev], sp, link, "needs_evidence", "adversarial",
-                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"]}))
+                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"],
+                                     "same_as_rfp": bool(x.get("same_as_rfp"))}))
         else:
             rs = reason_near(x["t"], sents)
             q = (f"RFP는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 다르게 제안한 근거는 무엇입니까?")
