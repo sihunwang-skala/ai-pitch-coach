@@ -82,7 +82,7 @@ cd ai/analysis-engine
 | `STT_COMPUTE` | cuda면 `float16`, cpu면 `int8` | 받아 적기 계산 정밀도 |
 | `STT_GPU_URL` | 없음 | 있으면 받아 적기를 GPU 서버(`whisper_server.py`)로 보냄. 실패·바쁨이면 이 컴퓨터 CPU로 |
 | `STT_TERMS` | 꺼짐 | `1`이면 발표 건 용어를 받아 적기 힌트로 넣음(효과가 없어 기본은 끔) |
-| `STT_DOUBLE_CHECK` | 꺼짐 | `1`이면 최초 분석에서 숫자·공식 용어 앞뒤 최대 3초까지 같은 모델(온도 0, 빔 1, 힌트 없음)로 재전사한다. 목표 시각에서 신뢰할 만한 같은 종류의 다른 값·단위나 용어가 하나 검출되면 원본 `words[].double_check`에 “확인해 보세요”를 추가한다. SRT·재채점·빈 응답·반복·낮은 확신·불명확한 결과에는 새 표시를 만들지 않는다. |
+| `STT_DOUBLE_CHECK` | 꺼짐 | `1`이면 최초 분석에서 숫자·공식 용어 앞뒤 최대 3초까지 같은 모델(온도 0, 빔 1, 힌트 없음)로 재전사한다. 목표 시각에서 신뢰할 만한 같은 종류의 다른 값·단위나 용어가 하나 검출되면 원본 `words[].double_check`에 “확인해 보세요”를 추가한다. SRT·재채점·빈 응답·반복·낮은 확신·불명확한 결과에는 새 표시를 만들지 않는다. 운영에서는 재전사 응답 헤더(`X-STT-Second-Pass: 1`)를 지원하는 Whisper GPU 서버를 먼저 배포하고 검증한 뒤 켠다. 구형 GPU 서버는 CPU 대체 경로를 사용한다. 표시는 현재 엔진 리포트 JSON에서 확인할 수 있다. |
 | `RETENTION_DAYS` | `30` | 영상 보관 일수. 지나면 영상만 지우고 점수·전사문은 남김. `0`이면 안 지움 |
 | `MEDIA_BUCKET`, `MEDIA_PREFIX` | `skala-gj-finalproj-g3-1`, `videos/` | `video_url`(S3 presigned GET)로 받을 때 허용하는 버킷·경로 |
 | `MEDIA_URL_HOSTS` | 없음 | 로컬 시험용. 여기 적은 호스트와 정확히 같으면 버킷 검사 생략 |
