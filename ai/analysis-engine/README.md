@@ -57,6 +57,8 @@ cd ai/analysis-engine
   - 실패 리포트의 `error.code`: `VideoTooLong`·`VideoLengthUnknown`(영상 길이 상한 `MAX_VIDEO_MIN`), `MediaUrlExpired`(영상 주소 만료)
 - AI 코치: `POST /api/reports/{sid}/ask` `{"question": "…"}` → 리포트 근거로 답 하나(저장 안 함). `ENGINE_TOKEN`이 없으면 403
 - 녹화 중 받아 적기: `POST /api/live/sessions` → `POST /api/live/transcribe`(15~30초 조각, 앞 조각과 2.5초 겹침) → 분석 때 `timeline.live_caption.live_id`
+  - 받아 적은 글 꺼내기: `GET /api/live/sessions/{live_id}/transcript?since=&final=` → 겹침을 정리한 확정 문장 `sentences[{start, end, text}]`와 이어 붙인 `text`. 다음 호출은 응답의 `next_since`를 `since`로 넘긴다. 녹화가 끝나 마지막 조각까지 보냈으면 `final=true`로 남은 문장을 모두 받는다. `missing`(조각이 오지 않은 구간)·`quiet`(받았는데 단어가 없는 구간)·`received_until`로 빠진 곳을 본다. 세션은 분석 접수 뒤에도 남고 2시간 안 쓰이면 지워진다(404)
+- 발표 전 질문 재료: `GET /api/projects/{pid}/qa_materials` → RFP·제안서·슬라이드만으로 만든 꼬리 질문 재료(요건 경계·RFP와 다른 제안·산술·위험한 곳). 매번 계산하고 저장하지 않으며 LLM을 쓰지 않는다. 발표 말이 필요한 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트 `qa_materials`에만 있고, 리포트가 오면 같은 `key`끼리 합친다
 - 모든 API 칸 설명은 Swagger(`/docs`)와 `docs/openapi.json`, 리포트 칸은 `docs/report_json_형식_1.0.md`
 - 카메라·마이크는 localhost 또는 HTTPS에서만 된다. 같은 와이파이의 다른 컴퓨터에서 쓰려면 8000번 서버를 끄고 `.venv/bin/python tools/serve_lan.py`(자체 인증서 HTTPS + 접속 암호)
 - 실행하면 `data/`(영상·리포트·발표 건)가 생긴다. 개인정보가 있어 Git에서 뺐다(`.gitignore`)
