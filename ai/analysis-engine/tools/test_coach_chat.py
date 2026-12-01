@@ -7,6 +7,8 @@
   ④ 긴 전사문은 한도 안으로 줄이고(transcript_trimmed), 요약·질문만으로 넘치면 413
   ⑤ 엔드포인트: 빈 질문·긴 질문 400, 없는 리포트 404, 실패한 회차 409, LLM 실패 503, 저장 안 함(세션 폴더 그대로)
   ⑥ 엔진 토큰: 서버에 ENGINE_TOKEN이 없으면 꺼짐(403), 요청 토큰이 없거나 다르면 401 — 모두 LLM 0번, 맞는 토큰만 200
+  ⑦ 발표 건 자료·추천 문장(결정기록 42, 12/1): 스크립트 원문 장 나누기, after를 원문 문장으로 맞춤, 없는 장·이미 있는 문장은 null,
+     메시지 연속 빠짐(글로 같은 메시지 찾기), 리포트 질문에 자료가 들어감, 리허설 전 질문(POST /api/projects/{pid}/ask)
 방법: 실제 LLM 없이 — llm.call_llm을 정해진 답을 돌려주는 대역으로 바꾼다. 리포트는 시험용으로 만든다
 실행: .venv/bin/python tools/test_coach_chat.py
 """
@@ -150,7 +152,8 @@ try:
         r = c.post("/api/reports/ok/ask", headers=H, json={"question": "숫자 틀린 곳이 있나요?"})
         check("정상 200", r.status_code, 200)
         check("응답 칸", sorted(r.json()), sorted(["answerable", "answer", "refs", "dropped_refs", "unverified_numbers",
-                                                   "unverified_quotes", "transcript_trimmed", "model"]))
+                                                   "unverified_quotes", "transcript_trimmed", "suggestion", "message_streaks",
+                                                   "materials_trimmed", "model"]))
         check("저장 안 함(세션 폴더 그대로)", sorted(p.name for p in (server.DATA / "ok").iterdir()), before)
         check("빈 질문 400", c.post("/api/reports/ok/ask", headers=H, json={"question": "  "}).status_code, 400)
         check("질문 아님(숫자) 400", c.post("/api/reports/ok/ask", headers=H, json={"question": 3}).status_code, 400)
@@ -183,6 +186,106 @@ try:
         llm.call_llm = too_long
         check("입력 넘침 413", c.post("/api/reports/ok/ask", headers=H, json={"question": "왜요?"}).status_code, 413)
     server.DATA, server.ENGINE_TOKEN = orig
+finally:
+    llm.call_llm = real_call
+
+# ⑦ 발표 건 자료·추천 문장 (결정기록 42)
+SCRIPT = "[슬라이드 1] 인사\n안녕하십니까, 한빛시 민원 AI를 발표하겠습니다.\n[슬라이드 5] 효과\n[손바닥 펼침] 하루 상담이 370통 줄어듭니다. / 정답률이 90%를 넘으면 전 분야로 넓힙니다.\n상담사는 어려운 민원에 집중합니다."
+PROJECT = {"id": "abcd1234", "title": "한빛시 민원 AI", "bid_type": "공공", "time_limit_min": 3.5,
+           "messages": [{"id": "M1", "text": "하루 상담 370통 감소"}, {"id": "M2", "text": "정답률 90% 못 미치면 확대 안 함"}],
+           "slides_text": "[슬라이드 1]\n한빛시 민원 AI\n\n[슬라이드 5]\n효과 370통", "slide_titles": ["한빛시 민원 AI", "", "", "", "효과"],
+           "script_text": SCRIPT, "rfp_text": "제안사는 정답률 목표를 제시하여야 한다.\n개인정보는 암호화하여 저장한다.",
+           "proposal_text": "정답률 90% 미만이면 확대하지 않는다."}
+raw = coach_chat.script_raw(SCRIPT)
+check("스크립트 장 나누기(원문 그대로, 태그·/ 남김)", raw[5].startswith("[손바닥 펼침] 하루 상담이 370통 줄어듭니다. /"), True)
+check("장 번호 = 슬라이드 ∪ 스크립트", coach_chat.slide_numbers(PROJECT), {1, 5})
+check("after: 조사 바뀐 문장도 원문으로", coach_chat._snap_after("상담사는 어려운 민원에 집중해요", raw[5]), "상담사는 어려운 민원에 집중합니다.")
+check("after: 원문에 그대로 있음", coach_chat._snap_after("상담사는 어려운 민원에 집중해요", raw[5]) in SCRIPT, True)
+check("after: 없는 문장은 None(장 끝)", coach_chat._snap_after("예산은 10억입니다", raw[5]), None)
+sug = coach_chat._fix_suggestion({"slide": 5, "sentence": "\"정답률이 90%에 못 미치면 확대하지 않겠습니다.\"",
+                                  "after": "하루 상담이 370통 줄어듭니다."}, PROJECT)
+check("추천 문장 정리(따옴표 뗌)", sug["sentence"], "정답률이 90%에 못 미치면 확대하지 않겠습니다.")
+check("추천 after = 원문 문장", sug["after"], "[손바닥 펼침] 하루 상담이 370통 줄어듭니다.")
+check("추천에 seconds 없음(백엔드가 셈)", sorted(sug), ["after", "sentence", "slide"])
+check("없는 장 → None", coach_chat._fix_suggestion({"slide": 9, "sentence": "새 문장을 넣어요", "after": ""}, PROJECT), None)
+check("slide 0 → None", coach_chat._fix_suggestion({"slide": 0, "sentence": "", "after": ""}, PROJECT), None)
+check("이미 있는 문장 → None", coach_chat._fix_suggestion({"slide": 5, "sentence": "상담사는 어려운 민원에 집중합니다", "after": ""}, PROJECT), None)
+check("발표 건 없으면 → None", coach_chat._fix_suggestion({"slide": 5, "sentence": "새 문장을 넣어요", "after": ""}, None), None)
+check("after 빈 글 → None(장 끝)", coach_chat._fix_suggestion({"slide": 5, "sentence": "새 문장을 넣어요", "after": ""}, PROJECT)["after"], None)
+# 메시지 연속 빠짐: 번호가 바뀌어도 글로 같은 메시지를 찾음
+R1 = {"messages": {"checks": [{"id": "M2", "text": "정답률 90% 못 미치면 확대 안 함", "pass": True}]}}
+R2 = {"messages": {"checks": [{"id": "M3", "text": "정답률 90% 못 미치면 확대 안 함", "pass": False}]}}
+R3 = {"messages": {"checks": [{"id": "M2", "text": "정답률 90% 못 미치면 확대 안 함", "pass": False},
+                              {"id": "M1", "text": "하루 상담 370통 감소", "pass": True}]}}
+st = {x["id"]: x for x in coach_chat.message_streaks([R1, R2, R3], PROJECT["messages"])}
+check("M2 최근 2회차 연속 빠짐(번호 바뀌어도)", (st["M2"]["missed_in_a_row"], st["M2"]["passed"], st["M2"]["judged"]), (2, 1, 3))
+check("M1 판정 1회차", (st["M1"]["missed_in_a_row"], st["M1"]["judged"]), (0, 1))
+check("요약 줄은 2회차 이상 판정된 것만", coach_chat._history_lines(list(st.values())),
+      ["같은 발표 건 회차별 메시지 전달:", "- M2 \"정답률 90% 못 미치면 확대 안 함\": 최근 2회차 연속 빠짐 (판정된 3회차 중 1번 전달)"])
+
+llm.call_llm = lambda s_, u, *a, **k: seen.update(system=s_, user=u) or {
+    "answerable": True, "answer": "5장에 정답률 조건을 넣으세요.", "refs": [],
+    "suggestion": {"slide": 5, "sentence": "정답률이 90%에 못 미치면 확대하지 않겠습니다.", "after": "하루 상담이 370통 줄어듭니다"}}
+try:
+    out = coach_chat.ask(REPORT, "M5를 어디에 넣을까요?", project=PROJECT, history=[R1, R2, R3])
+    check("리포트 질문에 발표 자료가 들어감", "[5장 효과] 스크립트:" in seen["user"] and "꼭 전달할 메시지:" in seen["user"], True)
+    check("리포트 질문에 연속 빠짐 줄", "최근 2회차 연속 빠짐" in seen["user"], True)
+    check("리포트 질문 suggestion", out["suggestion"], {"slide": 5, "sentence": "정답률이 90%에 못 미치면 확대하지 않겠습니다.",
+                                                      "after": "[손바닥 펼침] 하루 상담이 370통 줄어듭니다."})
+    check("자료 숫자(90)는 확인된 숫자", out["unverified_numbers"], [])
+    check("발표 건 없으면 suggestion None(예전 리포트)", coach_chat.ask(REPORT, "M5?")["suggestion"], None)
+    # RFP 조각: 질문과 겹치는 조각만
+    out = coach_chat.ask_project(PROJECT, "정답률 목표는 어떻게 말하죠?", history=[R1, R2, R3])
+    check("리허설 전: 전사문 없이 자료만", "[전사문]" not in seen["user"] and "[발표 건 요약]" in seen["user"], True)
+    check("리허설 전: 질문과 가까운 RFP 조각", "[RFP] 제안사는 정답률 목표를 제시하여야 한다." in seen["user"], True)
+    check("리허설 전: 시스템 프롬프트가 리허설 전용", "리허설을 하기 전" in seen["system"], True)
+    check("리허설 전 suggestion", out["suggestion"]["after"], "[손바닥 펼침] 하루 상담이 370통 줄어듭니다.")
+    llm.call_llm = lambda *a, **k: {"answerable": True, "answer": "3장에서 이 말을 쓰세요.",
+                                    "refs": [{"quote": "[5장] 상담사는 어려운 민원에 집중합니다."}, {"quote": "지어낸 자료 문장입니다"}],
+                                    "suggestion": {"slide": 0, "sentence": "", "after": ""}}
+    out = coach_chat.ask_project(PROJECT, "인용?")
+    check("리허설 전 인용: 자료에 있는 것만, 출처·장은 코드가", [(r["quote"], r["source"], r["slide"], r["t"]) for r in out["refs"]],
+          [("상담사는 어려운 민원에 집중합니다.", "script", 5, None)])
+    check("리허설 전 지어낸 인용 버림", out["dropped_refs"], 1)
+    check("리허설 전 추천 없음 → None", out["suggestion"], None)
+
+    # 엔드포인트: 리포트 질문이 발표 건·회차 기록을 불러옴, 리허설 전 질문
+    orig = server.DATA, server.PROJECTS, getattr(server, "ENGINE_TOKEN", "")
+    with tempfile.TemporaryDirectory() as d:
+        server.DATA, server.PROJECTS = Path(d) / "s", Path(d) / "p"
+        server.DATA.mkdir(); server.PROJECTS.mkdir()
+        server.ENGINE_TOKEN = "s3cret"
+        H = {"X-Engine-Token": "s3cret"}
+        (server.PROJECTS / "abcd1234.json").write_text(json.dumps(PROJECT, ensure_ascii=False))
+        for sid, rep, at in (("a", R1, "2026-12-01T10:00:00+09:00"), ("b", R2, "2026-12-01T11:00:00+09:00"),
+                             ("c", {**REPORT, **R3}, "2026-12-01T12:00:00+09:00"), ("z", R2, "2026-12-01T13:00:00+09:00")):
+            (server.DATA / sid).mkdir()
+            (server.DATA / sid / "report.json").write_text(json.dumps({**rep, "id": sid, "title": "t", "project_id": "abcd1234",
+                                                                       "created": at}, ensure_ascii=False))
+        llm.call_llm = lambda s_, u, *a, **k: seen.update(user=u) or {"answerable": True, "answer": "답", "refs": [],
+                                                                      "suggestion": {"slide": 0, "sentence": "", "after": ""}}
+        r = c.post("/api/reports/c/ask", headers=H, json={"question": "M2는요?"})
+        check("리포트 질문 200", r.status_code, 200)
+        check("이 회차(c)까지만 세고 뒤 회차(z)는 뺌", {x["id"]: x["judged"] for x in r.json()["message_streaks"]}["M2"], 3)
+        r = c.post("/api/projects/abcd1234/ask", headers=H, json={"question": "3장에서 뭘 말할까요?"})
+        check("리허설 전 질문 200", r.status_code, 200)
+        check("리허설 전: 모든 회차(z 포함)", {x["id"]: x["judged"] for x in r.json()["message_streaks"]}["M2"], 4)
+        check("리허설 전 없는 발표 건 404", c.post("/api/projects/ffffffff/ask", headers=H, json={"question": "?"}).status_code, 404)
+        check("리허설 전 빈 질문 400", c.post("/api/projects/abcd1234/ask", headers=H, json={"question": " "}).status_code, 400)
+        calls = []
+        llm.call_llm = lambda *a, **k: calls.append(1) or {"answerable": True, "answer": "답", "refs": [],
+                                                            "suggestion": {"slide": 0, "sentence": "", "after": ""}}
+        server.ENGINE_TOKEN = None
+        check("리허설 전: 서버 토큰 없음 403", c.post("/api/projects/abcd1234/ask", headers=H, json={"question": "?"}).status_code, 403)
+        server.ENGINE_TOKEN = "s3cret"
+        check("리허설 전: 요청 토큰 없음 401", c.post("/api/projects/abcd1234/ask", json={"question": "?"}).status_code, 401)
+        check("리허설 전: 토큰 막힘은 LLM 0번", len(calls), 0)
+
+        def boom2(*a, **k):
+            raise ConnectionError("LLM 꺼짐")
+        llm.call_llm = boom2
+        check("리허설 전 LLM 실패 503", c.post("/api/projects/abcd1234/ask", headers=H, json={"question": "?"}).status_code, 503)
+    server.DATA, server.PROJECTS, server.ENGINE_TOKEN = orig
 finally:
     llm.call_llm = real_call
 

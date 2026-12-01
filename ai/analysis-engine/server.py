@@ -967,22 +967,88 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
     유료 LLM을 부를 수 있다(#125 리뷰). 토큰이 있으면 위 엔진 토큰 확인(401)을 지난 요청만 여기 온다"""
     if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다
         raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    q = _question(body)
+    p = DATA / sid / "report.json"
+    if not p.exists():
+        if (DATA / sid / "error.json").exists():
+            raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
+        raise HTTPException(404)
+    report = json.loads(p.read_text())
+    # 발표 건 자료(메시지·장별 스크립트·RFP·제안서)와 같은 발표 건의 이 회차까지 리포트(메시지 연속 빠짐)를 같이 넣는다(결정기록 42).
+    # 발표 건이 없거나 지워졌으면 예전처럼 리포트만으로 답한다
+    pid = report.get("project_id")
+    project = load_project(pid)
+    history = _project_reports(pid, until=report.get("created")) if project else None
+    try:
+        return coach_chat.ask(report, q, project=project, history=history)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+
+
+def _question(body):
+    """코치 질문 칸 확인(두 엔드포인트 공통): 글이 아니거나 비었으면 400, MAX_QUESTION자 넘으면 400."""
     q = (body.get("question") if isinstance(body, dict) else None) or ""
     q = q.strip() if isinstance(q, str) else ""
     if not q:
         raise HTTPException(400, "질문을 적어 주세요")
     if len(q) > coach_chat.MAX_QUESTION:
         raise HTTPException(400, f"질문은 {coach_chat.MAX_QUESTION}자 이하로 적어 주세요")
-    p = DATA / sid / "report.json"
-    if not p.exists():
-        if (DATA / sid / "error.json").exists():
-            raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
+    return q
+
+
+def _project_reports(pid, until=None):
+    """같은 발표 건의 리포트 목록(오래된 → 최근). until(리포트 created)이 있으면 그 시각까지(그 회차 포함).
+
+    메시지 연속 빠짐(coach_chat.message_streaks)에 쓴다. 읽지 못하는 리포트는 건너뛴다(previous와 같은 방식)
+    """
+    if not pid:
+        return []
+    rows = []
+    cutoff = datetime.fromisoformat(kst(until)) if until else None
+    for d in DATA.iterdir():
+        p = d / "report.json"
+        if not p.exists():
+            continue
+        try:
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict) or r.get("project_id") != pid:
+                continue
+            at = datetime.fromisoformat(kst(r["created"]))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
+            logging.warning("발표 건 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
+            continue
+        if cutoff is None or at <= cutoff:
+            rows.append((at, r))
+    return [r for _, r in sorted(rows, key=lambda x: x[0])]
+
+
+@app.post("/api/projects/{pid}/ask", tags=["발표 건"], summary="AI 코치에게 묻기(리허설 전, 발표 건 자료 근거, 저장 안 함)",
+          responses={400: {"description": "질문이 비었거나 너무 김"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 발표 건"},
+                     413: {"description": "입력이 모델 한도를 넘음"}, 503: {"description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"}})
+def ask_coach_project(pid: str, body: dict = Body(..., examples=[{"question": "3장에서 무엇을 더 말하면 좋을까요?"}])):
+    """리허설 전에 발표 건 자료만으로 질문 하나에 답한다(coach_chat.ask_project, 결정기록 42 — 12/1 인서·승민 요청).
+
+    백엔드 흐름(승민 12/1): POST /api/proposals/{id}/coach → attemptId가 있으면 /api/reports/{sid}/ask, 없으면 ensureProject로
+    자료·고친 스크립트를 맞춘 뒤 이 주소. 스크립트(script_text)는 "[슬라이드 N]" 머리 줄로 장을 나눈 글이어야 장·after를 맞출 수 있다.
+    요청: {"question": "1~500자"}
+    응답: /api/reports/{sid}/ask와 같은 칸. refs[]는 자료 인용({quote, t: null, slide, source}), transcript_trimmed는 false,
+          suggestion {slide, sentence, after} 또는 null (예상 초는 백엔드가 셈), message_streaks(같은 발표 건 지난 회차), materials_trimmed
+    엔진 토큰·사용량 한도·lock은 /api/reports/{sid}/ask와 같다(ENGINE_TOKEN이 없으면 403)"""
+    if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다(리포트 코치와 같은 이유, #125 리뷰)
+        raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    q = _question(body)
+    project = load_project(pid)
+    if not project:
         raise HTTPException(404)
     try:
-        return coach_chat.ask(json.loads(p.read_text()), q)
+        return coach_chat.ask_project(project, q, history=_project_reports(pid))
     except llm.InputTooLong as e:
-        raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
-    except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
+        raise HTTPException(413, f"발표 건 요약과 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 리포트 코치와 같음: 다시 물으면 됨, 원인은 로그에
         traceback.print_exc()
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
