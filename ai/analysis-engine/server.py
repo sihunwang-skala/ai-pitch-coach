@@ -973,13 +973,20 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
         if (DATA / sid / "error.json").exists():
             raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
         raise HTTPException(404)
-    report = json.loads(p.read_text())
-    # 발표 건 자료(메시지·장별 스크립트·RFP·제안서)와 같은 발표 건의 이 회차까지 리포트(메시지 연속 빠짐)를 같이 넣는다(결정기록 42).
-    # 발표 건이 없거나 지워졌으면 예전처럼 리포트만으로 답한다
-    pid = report.get("project_id")
-    project = load_project(pid)
-    history = _project_reports(pid, until=report.get("created")) if project else None
     try:
+        # 읽기도 try 안(#리뷰 4): 깨진 report.json·발표 건 파일이면 예전처럼 503(처리 안 된 500이 아니게)
+        report = json.loads(p.read_text())
+        if not isinstance(report, dict):
+            raise ValueError("리포트 형식 오류")
+        # 발표 건 자료(메시지·장별 스크립트·RFP·제안서)와 같은 발표 건의 이 회차까지 리포트(메시지 연속 빠짐)를 같이 넣는다(결정기록 42).
+        # 발표 건이 없거나 지워졌으면 예전처럼 리포트만으로 답한다
+        pid = report.get("project_id")
+        project = load_project(pid)
+        try:  # 회차 기록을 못 세도 답은 한다(리포트 한 회차만으로)
+            history = _project_reports(pid, until=report.get("created"), sid=sid) if project and report.get("created") else None
+        except (TypeError, ValueError, OverflowError) as exc:
+            logging.warning("코치 회차 기록 건너뜀: %s (%s)", sid, type(exc).__name__)
+            history = None
         return coach_chat.ask(report, q, project=project, history=history)
     except llm.InputTooLong as e:
         raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
@@ -999,8 +1006,10 @@ def _question(body):
     return q
 
 
-def _project_reports(pid, until=None):
-    """같은 발표 건의 리포트 목록(오래된 → 최근). until(리포트 created)이 있으면 그 시각까지(그 회차 포함).
+def _project_reports(pid, until=None, sid=None):
+    """같은 발표 건의 리포트 목록(오래된 → 최근). until(리포트 created)이 있으면 그 시각 전 회차 + sid 회차 자신.
+
+    같은 초에 만들어진 다른 회차는 넣지 않는다(#리뷰 5: kst()가 초 단위로 잘라 뒤 회차가 "같은 시각"으로 들어올 수 있음).
 
     메시지 연속 빠짐(coach_chat.message_streaks)에 쓴다. 읽지 못하는 리포트는 건너뛴다(previous와 같은 방식)
     """
@@ -1020,7 +1029,7 @@ def _project_reports(pid, until=None):
         except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
             logging.warning("발표 건 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
             continue
-        if cutoff is None or at <= cutoff:
+        if cutoff is None or at < cutoff or (sid is not None and r.get("id") == sid):
             rows.append((at, r))
     return [r for _, r in sorted(rows, key=lambda x: x[0])]
 
@@ -1041,8 +1050,12 @@ def ask_coach_project(pid: str, body: dict = Body(..., examples=[{"question": "3
     if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다(리포트 코치와 같은 이유, #125 리뷰)
         raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
     q = _question(body)
-    project = load_project(pid)
-    if not project:
+    try:
+        project = load_project(pid)
+    except (ValueError, OSError) as e:  # 깨진 발표 건 파일 → 503(#리뷰 4)
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+    if not isinstance(project, dict):
         raise HTTPException(404)
     try:
         return coach_chat.ask_project(project, q, history=_project_reports(pid))

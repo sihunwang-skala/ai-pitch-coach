@@ -186,16 +186,21 @@ def script_raw(script):
     원문 그대로의 글이어야 한다. 장을 나누는 머리 줄 규칙("[슬라이드 N]")은 script_by_slide와 같다. 첫 머리 줄 앞은 0번.
     """
     out, cur, buf = {}, 0, []
+
+    def keep():
+        # 같은 장 머리 줄이 두 번 나오면 앞 블록을 덮지 않고 이어 붙인다(#리뷰 6: 덮으면 앞 블록에 있는 문장을 또 추천함)
+        if any(x.strip() for x in buf):
+            body = "\n".join(buf).strip()
+            out[cur] = f"{out[cur]}\n{body}" if cur in out else body
+
     for line in (script or "").splitlines():
         m = re.match(r"\s*\[슬라이드\s*(\d+)", line)
         if m:
-            if any(x.strip() for x in buf):
-                out[cur] = "\n".join(buf).strip()
+            keep()
             cur, buf = int(m.group(1)), []
             continue
         buf.append(line)
-    if any(x.strip() for x in buf):
-        out[cur] = "\n".join(buf).strip()
+    keep()
     return out
 
 
@@ -205,7 +210,12 @@ def sentences_of(text):
     after를 원문 문장으로 맞출 때 후보로 쓴다. 나누는 규칙이 백엔드와 달라도 괜찮다 — 돌려주는 것은 번호가 아니라
     원문의 일부분이라 백엔드의 "그대로 있나" 확인을 늘 통과한다(번호로 주지 않는 이유, 결정기록 42)
     """
-    return [m.group(0).strip() for m in re.finditer(r"[^.!?。\n]+(?:[.!?。]+|$)", text or "", re.M) if m.group(0).strip()]
+    # 문장 부호 뒤가 공백·줄 끝일 때만 나눈다(#리뷰 1): "3.5%"·"www.skala.co.kr"의 마침표에서 자르면 after가 "120억 중 3."처럼
+    # 숫자 가운데에서 끝나고, 백엔드가 그 뒤에 넣어 스크립트가 "3.<추천>5%"로 깨진다. 조각은 줄의 일부분 그대로(strip만)
+    out = []
+    for line in (text or "").splitlines():
+        out += [x.strip() for x in re.split(r"(?<=[.!?。])\s+", line) if x.strip()]
+    return out
 
 
 def _snap_after(after, raw):
@@ -227,7 +237,8 @@ def _snap_after(after, raw):
         if len(n) < 4:
             continue
         r = 1.0 if (min(len(n), len(q)) >= 8 and (q in n or n in q)) else difflib.SequenceMatcher(None, q, n).ratio()
-        if r > score:
+        # 같은 점수면 원문에서 뒤에 있는 문장(#리뷰 2): LLM이 두 문장을 after로 내면 둘 다 포함 1.0인데, 뜻은 "둘째 문장 뒤"다
+        if r >= score:
             best, score = c, r
     return best if score >= AFTER_RATIO else None
 
@@ -370,7 +381,8 @@ def ask(report, question, warn=None, project=None, history=None):
     streaks = message_streaks(history or [report], (project or {}).get("messages") or
                               [{"id": c.get("id"), "text": c.get("text")} for c in (report.get("messages") or {}).get("checks") or []])
     head = "\n".join([summary(report)] + _history_lines(streaks))
-    fixed = f"[리포트 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n\n[전사문]\n"
+    # 칸 이름을 글 바꾸기(replace)로 채우지 않는다(#리뷰 3): 질문·제목에 "[발표 자료]"가 들어 있으면 자료가 질문 칸에 들어간다
+    fixed = f"[리포트 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n\n[전사문]\n"  # 토큰 셈용(자료·전사문 빼고 같은 글)
     room = llm.budget(OUT_TOKENS, SYSTEM) - llm.est_tokens(fixed)
     if room <= 0:
         raise llm.InputTooLong("리포트 요약과 질문만으로 입력 한도를 넘음")
@@ -384,7 +396,8 @@ def ask(report, question, warn=None, project=None, history=None):
         n = slide_at(report, s["start"])
         shown.append({**s, "text": f"[{n}장] {s['text']}"} if n else s)
     text, trimmed = llm._trim_transcript(shown, report.get("findings") or [], room)
-    user = fixed.replace("[발표 자료]\n", f"[발표 자료]\n{mat or '(발표 건 자료 없음)'}\n", 1) + (text or "(전사문 없음)")
+    user = (f"[리포트 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n{mat or '(발표 건 자료 없음)'}\n\n[전사문]\n"
+            + (text or "(전사문 없음)"))
     res = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2, out_tokens=OUT_TOKENS, warn=warn, seed=llm.SEED)
 
     refs, dropped = [], 0

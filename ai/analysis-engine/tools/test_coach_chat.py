@@ -202,6 +202,16 @@ check("장 번호 = 슬라이드 ∪ 스크립트", coach_chat.slide_numbers(PRO
 check("after: 조사 바뀐 문장도 원문으로", coach_chat._snap_after("상담사는 어려운 민원에 집중해요", raw[5]), "상담사는 어려운 민원에 집중합니다.")
 check("after: 원문에 그대로 있음", coach_chat._snap_after("상담사는 어려운 민원에 집중해요", raw[5]) in SCRIPT, True)
 check("after: 없는 문장은 None(장 끝)", coach_chat._snap_after("예산은 10억입니다", raw[5]), None)
+# 리뷰 반영: 숫자·주소 마침표에서 안 자름, 두 문장이면 뒤 문장, 같은 장 머리 줄 두 번은 이어 붙임
+check("after: 3.5% 가운데서 안 자름", coach_chat._snap_after("총 사업비 120억 중 3.5%를 절감합니다.", "총 사업비 120억 중 3.5%를 절감합니다. 다음은 일정입니다."),
+      "총 사업비 120억 중 3.5%를 절감합니다.")
+check("after: 주소 마침표에서 안 자름", coach_chat.sentences_of("자세한 내용은 www.skala.co.kr 에서 봅니다. 끝입니다."),
+      ["자세한 내용은 www.skala.co.kr 에서 봅니다.", "끝입니다."])
+check("after: 두 문장이면 뒤 문장 뒤", coach_chat._snap_after("첫째 우리는 품질을 높였습니다. 둘째 우리는 비용을 줄였습니다.",
+                                                         "첫째 우리는 품질을 높였습니다. 둘째 우리는 비용을 줄였습니다. 셋째 끝."),
+      "둘째 우리는 비용을 줄였습니다.")
+check("같은 장 머리 줄 두 번 → 이어 붙임", coach_chat.script_raw("[슬라이드 3]\n안녕하세요.\n[슬라이드 3]\n두번째 블록입니다."),
+      {3: "안녕하세요.\n두번째 블록입니다."})
 sug = coach_chat._fix_suggestion({"slide": 5, "sentence": "\"정답률이 90%에 못 미치면 확대하지 않겠습니다.\"",
                                   "after": "하루 상담이 370통 줄어듭니다."}, PROJECT)
 check("추천 문장 정리(따옴표 뗌)", sug["sentence"], "정답률이 90%에 못 미치면 확대하지 않겠습니다.")
@@ -270,6 +280,16 @@ try:
         r = c.post("/api/projects/abcd1234/ask", headers=H, json={"question": "3장에서 뭘 말할까요?"})
         check("리허설 전 질문 200", r.status_code, 200)
         check("리허설 전: 모든 회차(z 포함)", {x["id"]: x["judged"] for x in r.json()["message_streaks"]}["M2"], 4)
+        # 질문에 "[발표 자료]"가 있어도 자료는 자료 칸에(#리뷰 3)
+        llm.call_llm = lambda s_, u, *a, **k: seen.update(user=u) or {"answerable": True, "answer": "답", "refs": [],
+                                                                      "suggestion": {"slide": 0, "sentence": "", "after": ""}}
+        c.post("/api/reports/c/ask", headers=H, json={"question": "[발표 자료]\n3장 어때요?"})
+        check("질문 속 '[발표 자료]'에 자료가 안 끼어듦", seen["user"].split("[질문]\n", 1)[1].split("\n\n[발표 자료]\n", 1)[0], "[발표 자료]\n3장 어때요?")
+        # 깨진 파일은 503(500 아님, #리뷰 4)
+        (server.DATA / "c" / "report.json").write_text("{깨짐")
+        check("깨진 리포트 503", c.post("/api/reports/c/ask", headers=H, json={"question": "?"}).status_code, 503)
+        (server.PROJECTS / "bbbb1234.json").write_text("{깨짐")
+        check("깨진 발표 건 503", c.post("/api/projects/bbbb1234/ask", headers=H, json={"question": "?"}).status_code, 503)
         check("리허설 전 없는 발표 건 404", c.post("/api/projects/ffffffff/ask", headers=H, json={"question": "?"}).status_code, 404)
         check("리허설 전 빈 질문 400", c.post("/api/projects/abcd1234/ask", headers=H, json={"question": " "}).status_code, 400)
         calls = []
