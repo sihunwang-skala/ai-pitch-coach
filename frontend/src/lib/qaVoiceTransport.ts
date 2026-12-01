@@ -27,7 +27,8 @@ const EVENT_TYPES = new Set<string>([
   'ERROR',
 ]);
 
-const MESSAGE_START_FAILED = '질의응답 연습을 시작하지 못했어요';
+// 접속권 요청이 응답 없이 실패함(인터넷 끊김 등). 백엔드가 답한 오류는 그 문장을 그대로 씀
+const MESSAGE_START_FAILED = '서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요';
 const MESSAGE_MIC_FAILED = '마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용해 주세요';
 const MESSAGE_DISCONNECTED = '음성 서버와 연결이 끊겼어요';
 
