@@ -1,11 +1,13 @@
 // src/queries/script.ts — 발표 스크립트 조회·저장·AI로 고치기 훅
+import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
 import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 
 const IMAGE_POLL_MS = 5000; // 장표 그림을 기다리며 다시 받는 간격
-const IMAGE_POLL_MAX = 12; // 이만큼 받아도 없으면 그만 (약 1분). 서버에 '만드는 중' 상태가 없어서 못 만든 것과 구분이 안 됨
+// 그림이 없는 것을 본 뒤 이만큼 기다려도 없으면 그만. 서버에 '만드는 중' 상태가 없어서 못 만든 것과 구분이 안 됨
+const IMAGE_WAIT_MS = 60000;
 
 // 그림을 기다리는 중인지 = 장은 있는데 그림이 하나도 없음
 // 그림은 다 만든 뒤 한꺼번에 생겨서(서버가 그림 수를 한 번에 저장), 일부만 있는 것은 기다려도 안 바뀌는 경우
@@ -16,16 +18,33 @@ export function isWaitingForImages(script: ScriptView | undefined): boolean {
   return script.slides.every((slide) => slide.imageUrl === null);
 }
 
+// 그림을 기다리기 시작한 때(waitingSince)와 지금으로, 다시 받을 간격과 다음에 기억할 시작 때를 정함 (계산만)
+// - 기다릴 그림이 없으면 간격 없음(false), 시작 때를 지움 → 다음에 다시 그림이 없어지면(자료를 다시 올림) 새로 1분을 셈
+// - 기다리는 중이면 처음 본 때부터 IMAGE_WAIT_MS 동안만 IMAGE_POLL_MS마다
+export function nextImagePoll(
+  script: ScriptView | undefined,
+  waitingSince: number | null,
+  now: number,
+): { interval: number | false; waitingSince: number | null } {
+  if (!isWaitingForImages(script)) return { interval: false, waitingSince: null };
+  const since = waitingSince ?? now;
+  return { interval: now - since < IMAGE_WAIT_MS ? IMAGE_POLL_MS : false, waitingSince: since };
+}
+
 // 장마다의 스크립트와 키워드 (받기 전에는 data가 undefined)
-// 장표 그림은 자료를 올린 뒤 서버가 뒤에서 만들어서, 처음엔 없다가 몇 초 뒤에 생김 → 없는 동안 몇 번 다시 받아 봄
+// 장표 그림은 자료를 올린 뒤 서버가 뒤에서 만들어서, 처음엔 없다가 몇 초 뒤에 생김 → 없는 동안 1분쯤 다시 받아 봄
+// 기다린 시간은 화면을 열 때마다, 그리고 그림이 생겼다가 다시 없어질 때마다 새로 셈
+// (받은 횟수로 세면 같은 탭에서 오래 본 뒤 자료를 다시 올렸을 때 이미 다 써 버려 기다리지 않음 — #171 승민 님)
 export function useScriptQuery(proposalId: number) {
+  const waitingSince = useRef<number | null>(null);
   return useQuery({
     queryKey: queryKeys.script(proposalId),
     queryFn: () => getScript(proposalId),
-    refetchInterval: (query) =>
-      isWaitingForImages(query.state.data) && query.state.dataUpdateCount <= IMAGE_POLL_MAX
-        ? IMAGE_POLL_MS
-        : false,
+    refetchInterval: (query) => {
+      const next = nextImagePoll(query.state.data, waitingSince.current, Date.now());
+      waitingSince.current = next.waitingSince;
+      return next.interval;
+    },
   });
 }
 
