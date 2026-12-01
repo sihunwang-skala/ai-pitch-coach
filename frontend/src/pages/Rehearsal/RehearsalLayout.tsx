@@ -1,8 +1,12 @@
 // pages/Rehearsal/RehearsalLayout.tsx — '리포트' 메뉴의 틀 (탭: 발표 리포트 · 질의응답 리포트 · 회차 비교)
+// 피그마 v3: 짙은 배경 머리(제안 이름 칩 · '리포트' · 설명) 아래 탭 줄 — 왼쪽 탭, 오른쪽 [회차 고르기][내보내기][다시 연습하기 →]
+import { useState } from 'react';
 import { Navigate, Outlet, useMatch, useNavigate, useParams } from 'react-router';
-import { Loading, SplitPane, Tabs, type TabItem } from '@/components';
+import { Loading, PageHero, Tabs, type TabItem } from '@/components';
+import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
+import { ExportDialog } from '@/pages/Report/components/ExportDialog';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import type { AttemptSummary } from '@/types/api';
@@ -30,6 +34,7 @@ export function RehearsalLayout() {
   const isQaReport = useMatch('/proposals/:proposalId/qa-report') !== null;
   const isCompare = !isReport && !isQaReport;
   const urlAttemptId = parseId(params.attemptId);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   // 회차 목록으로 탭을 정함 — 어느 탭에 있든 같은 목록을 봐서, 회차 비교에서도 발표 리포트로 돌아갈 수 있음
   const { data: attempts, isError: isAttemptsError } = useAttemptsQuery(proposalId ?? 0, {
     enabled: proposalId !== null,
@@ -74,26 +79,67 @@ export function RehearsalLayout() {
     }
   }
 
+  // 탭 줄 오른쪽 큰 버튼: 지금 탭에서 이어서 할 연습 (피그마 button.practice-again)
+  const nextAttemptNo = Math.max(0, ...(attempts ?? []).map((attempt) => attempt.attemptNo)) + 1;
+  const practice = isQaReport
+    ? { label: '질의응답 다시 연습하기', path: paths.qa(proposalId) }
+    : isCompare
+      ? { label: `${nextAttemptNo}회차 연습하기`, path: paths.rehearsal(proposalId) }
+      : { label: '다시 발표 연습하기', path: paths.rehearsal(proposalId) };
+
   return (
-    <SplitPane>
+    <PageHero
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      title="리포트"
+      subtitle="발표 리포트 · 질의응답 리포트 · 회차 비교를 탭으로 나눠 봐요."
+    >
       <div className={styles.tabs}>
         <div className={styles.tabList}>
           <Tabs
+            tone="dark"
             items={items}
             value={isReport ? 'report' : isQaReport ? 'qa-report' : 'compare'}
             onChange={handleTabChange}
           />
         </div>
-        {/* 발표 리포트 탭에서만: 오른쪽에 회차 고르기 (피그마 v4 탭 줄) */}
-        {isReport && urlAttemptId !== null && (
-          <AttemptSelect proposalId={proposalId} attemptId={urlAttemptId} />
-        )}
         {/* 회차 비교 화면에서만: 아직 못 보는 이유 (다른 탭에서는 회차 비교 탭의 title로 보여 줌) */}
         {isCompare && attempts !== undefined && !canCompare && (
           <p className={styles.hint}>{COMPARE_HINT}</p>
         )}
+        <div className={styles.actions}>
+          {/* 발표 리포트 탭에서만: 회차 고르기 */}
+          {isReport && urlAttemptId !== null && (
+            <AttemptSelect tone="dark" proposalId={proposalId} attemptId={urlAttemptId} />
+          )}
+          <button
+            type="button"
+            className={styles.glassButton}
+            disabled={reportAttemptId === null}
+            title={
+              reportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
+            }
+            onClick={() => setIsExportOpen(true)}
+          >
+            내보내기
+          </button>
+          <button
+            type="button"
+            className={styles.practiceButton}
+            onClick={() => navigate(practice.path)}
+          >
+            {practice.label} →
+          </button>
+        </div>
       </div>
       {isWaitingAttempts ? <Loading /> : <Outlet />}
-    </SplitPane>
+      {isExportOpen && reportAttemptId !== null && (
+        <ExportDialog
+          proposalId={proposalId}
+          attemptId={reportAttemptId}
+          doneAttempts={doneAttempts}
+          onClose={() => setIsExportOpen(false)}
+        />
+      )}
+    </PageHero>
   );
 }
