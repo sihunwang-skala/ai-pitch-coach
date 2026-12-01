@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import asyncio, re, time
 from ..contracts import Action, Assessment, Question, Requirement
+from .bridges import Bridges
 from .answer_analyzer import AnswerAnalyzer
 from .coverage import Coverage
 from .interjection import make_policy, Decision
@@ -22,22 +23,14 @@ JSON만: {"verdict":"맞음|부분 맞음|틀림","why":"한국어 한 문장(�
 규칙: 지문과 같은 뜻이면 맞음, 일부만 맞거나 빠진 게 있으면 부분 맞음, 지문과 다르거나 엉뚱하면 틀림. 한국어로만 쓴다."""
 
 IJ_TEMPLATES = {                    # fixed interjection / challenge sentences: no LLM call, and their voice is synthesised ahead of time (instant).
-    # Shape (polite interruption): courtesy opener -> short reason -> hand the floor back. Each sentence is its own voice chunk.
-    "repetition": ["말씀 중에 잠시만요. 같은 설명이 반복되는 것 같아요. 핵심만 한 문장으로 말씀해 주시겠어요?", "말씀 중에 잠시만요. 방금과 같은 이야기인 것 같아요. 새로 덧붙일 내용이 무엇인가요?"],
-    "off_topic": ["말씀 중에 잠시만요. 지금 말씀이 질문과 조금 다른 것 같아요. 질문에 맞춰 다시 말씀해 주시겠어요?", "말씀 중에 잠시만요. 질문과 거리가 있는 것 같아요. 질문에 대한 답부터 다시 말씀해 주시겠어요?"],
-    "overlong": ["말씀 중에 잠시만요. 시간이 길어졌어요. 지금까지 내용의 핵심만 정리해 주시겠어요?", "말씀 중에 잠시만요. 요점부터 짧게 다시 말씀해 주시겠어요?"],
-    "unsupported": ["말씀 중에 잠시만요. 방금 말씀하신 부분의 근거가 무엇인가요?", "말씀 중에 잠시만요. 그 주장을 뒷받침하는 내용이 지문에 있나요?"],
-    "contradiction_prior": ["말씀 중에 잠시만요. 앞서 하신 말씀과 지금 말씀이 다른 것 같아요. 어느 쪽이 맞나요?", "말씀 중에 잠시만요. 앞의 답변과 숫자가 달라진 것 같아요. 정확한 값이 무엇인가요?"],
-    "contradiction_rfp": ["말씀 중에 잠시만요. 방금 말씀하신 수치가 지문의 내용과 다른 것 같아요. 근거가 무엇인가요?", "말씀 중에 잠시만요. 방금 수치가 지문과 맞는지 다시 확인해 주시겠어요?"],
+    # Body only (short reason -> hand the floor back); the polite opener comes from core/bridges.py. Each sentence is its own voice chunk.
+    "repetition": ["같은 설명이 반복되는 것 같아요. 핵심만 한 문장으로 말씀해 주시겠어요?", "방금과 같은 이야기인 것 같아요. 새로 덧붙일 내용이 무엇인가요?"],
+    "off_topic": ["지금 말씀이 질문과 조금 다른 것 같아요. 질문에 맞춰 다시 말씀해 주시겠어요?", "질문과 거리가 있는 것 같아요. 질문에 대한 답부터 다시 말씀해 주시겠어요?"],
+    "overlong": ["시간이 길어졌어요. 지금까지 내용의 핵심만 정리해 주시겠어요?", "요점부터 짧게 다시 말씀해 주시겠어요?"],
+    "unsupported": ["방금 말씀하신 부분의 근거가 무엇인가요?", "그 주장을 뒷받침하는 내용이 지문에 있나요?"],
+    "contradiction_prior": ["앞서 하신 말씀과 지금 말씀이 다른 것 같아요. 어느 쪽이 맞나요?", "앞의 답변과 숫자가 달라진 것 같아요. 정확한 값이 무엇인가요?"],
+    "contradiction_rfp": ["방금 말씀하신 수치가 지문의 내용과 다른 것 같아요. 근거가 무엇인가요?", "방금 수치가 지문과 맞는지 다시 확인해 주시겠어요?"],
 }
-
-# Short spoken bridge before a follow-up: tells the listener it is a follow-up to what they just said (signposting). Written by us; no Korean source found, English guides recommend the same idea.
-FU_ACK = "답변 잘 들었습니다."          # first short sentence of every follow-up bridge (voiced once, cached)
-FU_LEAD_TERM = {"더 자세히": "{t} 부분에 대해 조금 더 여쭤볼게요.", "근거": "{t} 부분의 근거를 여쭤볼게요.", "검증": "{t} 부분은 어떻게 확인하는지 여쭤볼게요.",
-                "순서": "순서와 관련해서 여쭤볼게요.", "더 깊이": "{t} 부분을 조금 더 깊이 여쭤볼게요."}     # names the part of the answer that is being picked up
-FU_LEAD = {k: f"{FU_ACK} " + (v.replace("{t} 부분", "그 부분").replace("{t} ", "그 ")) for k, v in FU_LEAD_TERM.items()}      # same without a term (when no clean term is available)
-FU_LEAD_CANNED = f"{FU_ACK} 관련해서 하나 더 여쭤볼게요."
-FU_LEAD_CHAIN = "좋습니다. 이어서 하나만 더 여쭤볼게요."
 
 GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]에 답하는 중이다. 답변에서 빠진 근거나 모호한 대목 하나를 골라 꼬리질문을 만든다.
 예: 일정이 충분하다고만 하면 그 일정을 받쳐 줄 인력이나 작업량을 묻고, 수치만 말하면 계산이나 전제를 묻는다.
@@ -127,13 +120,14 @@ class QAEngine:
         return None
     def canned_texts(self) -> list[str]:
         """Sentences worth voicing ahead of time, most urgent first: this question's follow-ups, the next question, interjection templates, then the rest of the queue."""
-        say = lambda t: f"{FU_LEAD_CANNED} {t}"
-        self.sync_bank(); pend = self.queue.pending(); out = [FU_LEAD_CANNED, FU_LEAD_CHAIN, FU_ACK, *FU_LEAD.values()]            # the short bridges first: every follow-up needs one
+        say = lambda t: f"{self.lead_for()} {t}"
+        self.sync_bank(); pend = self.queue.pending(); out = [self.bridges.peek("followup"), self.bridges.peek("chain")]            # the short bridges first: every follow-up needs one
         out += [say(t) for t in self.followups_for(self.cur).values() if t]
         ranked = [q for q in pend if q.source == "live"]
         if ranked: pend = [q for q in pend if q.source != "live" or q in ranked[:3]]      # dozens may wait: only the next few are voiced ahead (heat)
         if pend: out += [pend[0].text, *[say(t) for t in self.followups_for(pend[0]).values() if t]]
-        for v in IJ_TEMPLATES.values(): out += v
+        opener = self.bridges.peek("interject")
+        for v in IJ_TEMPLATES.values(): out += [f"{opener} {t}" for t in v]      # all of them, for the demo's slower background voicing
         for q in pend[1:]: out += [q.text, *[say(t) for t in self.followups_for(q).values() if t]]
         seen, res = set(), []
         for t in out:
@@ -156,12 +150,14 @@ class QAEngine:
         """A term worth saying aloud: not an inflected word fragment like '모델 요청한'."""
         if not t or re.search(r"(한|하는|합니다|입니다|하고|하며|이다|된|되는|할|인|는|은|를|을)$", t): return False
         return bool(re.search(r"[A-Za-z0-9]", t)) or len(t.replace(" ", "")) >= 3          # a plain 2-syllable Korean word ("모델", "기업") is too generic to pick up
-    def lead_for(self, typ: str | None, depth: int | None = None, term: str | None = None) -> str:
-        """Spoken bridge before a follow-up: 'I heard you; about <the part you said>, one more question'. Type-specific for the first follow-up, 'one more' for later ones, generic for a prepared candidate."""
+    @property
+    def bridges(self) -> Bridges:
+        if "_bridges" not in self.__dict__: self._bridges = Bridges()
+        return self._bridges
+    def lead_for(self, typ: str | None = None, depth: int | None = None, term: str | None = None) -> str:
+        """Spoken bridge before the next follow-up. The same until it has been spoken, so the audio made ahead of time still matches."""
         d = self.followups if depth is None else depth
-        if d >= 1: return FU_LEAD_CHAIN
-        if typ in FU_LEAD_TERM and self._term_ok(term) or typ == "순서": return f"{FU_ACK} " + FU_LEAD_TERM[typ].format(t=term)
-        return FU_LEAD.get(typ or "", FU_LEAD_CANNED)
+        return self.bridges.peek("chain" if d >= 1 else "followup")
     def _all(self):
         """Every passage sentence (as Requirement objects) when a passage is loaded, else the plain requirement list."""
         return getattr(self, "all_reqs", None) or self.reqs
@@ -239,7 +235,7 @@ class QAEngine:
         if len(flat(quote)) < 4 or flat(quote) not in flat(partial): self.spec_why = "빈틈의 근거 인용이 답변에 없음"; return
         if not (8 <= len(q) <= 110 and q.rstrip().endswith(("?", "？")) and ko_ok(q)) or is_repeat(q, self.asked_texts, th=0.6): self.spec_why = f"만든 질문이 검사에 걸림: {q[:40]}"; return
         if self.cur is cur:
-            typ = str(d.get("type", "")).strip()[:12] or "근거"; lead = FU_LEAD_CHAIN if self.followups >= 1 else FU_LEAD_CANNED
+            typ = str(d.get("type", "")).strip()[:12] or "근거"; lead = self.lead_for(typ)
             self.spec_fu = {"qid": cur.id, "text": partial, "q": q, "type": typ, "sent": self.refs_for(q, 1), "lead": lead, "say": f"{lead} {q}", "gap": gap, "quote": quote}
             self.spec_why = ""
     async def _spec(self, partial: str, cur):
@@ -457,7 +453,7 @@ class QAEngine:
         while True:
             q = self.queue.pop()
             if q is None: return None
-            seen = q.text in self.asked_texts if q.source in ("plan", "live") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
+            seen = q.text in self.asked_texts if q.source in ("plan", "live", "user") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
             if not seen and not self._blocked(q): return q
     def _blocked(self, q) -> bool:
         """Questions the person has mastered in earlier practices (ledger): never asked again."""
@@ -565,8 +561,8 @@ class QAEngine:
                 if sp and sp.get("q") == ft: nq.ref_text = sp["sent"]; self.__dict__.setdefault("used_sents", set()).add(sp["sent"]); self.last_fu_type = sp["type"]       # the chain continues from this sentence
                 is_spec = bool(sp and sp.get("q") == ft)
                 if is_spec: nq.gap = sp.get("gap", ""); nq.gap_quote = sp.get("quote", "")
-                lead = "" if act == Action.CHALLENGE else (sp.get("lead") if is_spec and sp.get("lead") else self.lead_for(None))
-                ft_say = f"{lead} {ft}".strip()
+                lead = self.bridges.peek("check") if act == Action.CHALLENGE else (sp.get("lead") if is_spec and sp.get("lead") else self.lead_for(None))
+                ft_say = f"{lead} {ft}".strip(); self.bridges.used(lead)
                 self.cur_fu = {"type": (sp["type"] if is_spec else "미리 만든 후보") if act != Action.CHALLENGE else "모순 지적", "depth": self.followups + 1}
                 self.answers.append(answer); self.followups += 1
                 self.queue.items.append(nq); self.asked_texts.append(ft); self.cur = nq; self.spoken_full = ft_say; self.heard_chars = len(ft_say)
@@ -647,12 +643,19 @@ class QAEngine:
         """The question starts by copying the (speech-recognised, often garbled) answer."""
         h = buf.strip()[:40]; a = re.sub(r"\s+", "", answer); h = re.sub(r"\s+", "", h)
         return any(h[i:i + 8] in a for i in range(0, max(len(h) - 7, 0)))
+    def fixed_interjection(self, kind: str) -> str:
+        """The fixed sentence the next interruption of this kind would say, opener included; "" when both have been used."""
+        t = next((t for t in IJ_TEMPLATES.get(kind, []) if not self._seen(t)), "")
+        return f"{self.bridges.peek('interject')} {t}" if t else ""
+    def next_interjections(self) -> list[str]:
+        return [s for s in (self.fixed_interjection(k) for k in IJ_TEMPLATES) if s]
+
     async def make_interjection(self, kind: str, partial: str) -> str:
         """Interjection question, generated in full first so it can be checked: it must not repeat (or paraphrase) a question already asked.
         Returns "" when no acceptable question could be made -> the AI stays quiet instead of repeating itself."""
         if getattr(self, "fast_interject", True):                                # fixed sentence per kind: no LLM call, voice synthesised in advance
-            for t in IJ_TEMPLATES.get(kind, []):
-                if not self._seen(t): return t
+            said = self.fixed_interjection(kind)
+            if said: self.bridges.used(self.bridges.peek("interject")); return said
         base = interject_prompt(kind, partial, self.cur.text if self.cur else "", self.asked_texts)
         for attempt in range(2):
             pr = base if attempt == 0 else base + "※ 방금 만든 질문은 이미 한 질문과 같거나 비슷했다. 답변자가 방금 한 말 중 다른 부분을 짚어 완전히 새로운 질문을 만들어라.\n"

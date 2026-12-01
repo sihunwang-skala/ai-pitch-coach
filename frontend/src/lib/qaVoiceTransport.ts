@@ -1,23 +1,29 @@
-// src/lib/qaVoiceTransport.ts — 질의응답 연습의 진짜 음성 연결 (형식: ai/qa-lab/docs/QA_VOICE_PROTOCOL.md)
-// 순서: 소리 장치 켜기 → 마이크 열기 → 내가 추가한 질문 받기 → 접속권 받기 → WebSocket 연결 → AUTH → START
-// 화면 → 서버: {"cmd": …} JSON 글자와 마이크 소리(PCM16 16kHz 바이너리) / 서버 → 화면: JSON 신호와 AI 목소리(PCM16 24kHz 바이너리)
+// src/lib/qaVoiceTransport.ts — 질의응답 음성 서버와 진짜로 연결하는 통로 (WebSocket)
+// 연결 형식: ai/qa-lab/docs/QA_VOICE_PROTOCOL.md (시훈 님, 12/1)
+// 순서: 소리 장치 켜졌는지 → 마이크 열기 → 내가 추가한 질문 받기 → 접속권 받기 → WebSocket 연결 → AUTH → START
+//  - 접속권은 120초 안에 한 번만 쓸 수 있어서 연결 바로 앞에서 받음 (마이크를 못 열면 받지 않음)
+//  - 연결이 10초 안에 안 열리면 실패로 봄
+//  - 마이크: START_ANSWER부터 FINISH_ANSWER(또는 끼어들기·연습 끝)까지 16kHz PCM16을 100ms씩 보냄. 말이 없어도 계속 보냄
+//    FINISH_ANSWER는 100ms가 안 돼 남아 있던 마지막 소리를 먼저 보낸 다음에 보냄
+//  - AI 목소리: 24kHz PCM16 조각을 받아 이어서 틂
+//  - 서버의 '다 읽음(AGENT_SPEAKING done)'은 소리 길이로 계산한 값이라 화면 재생보다 빠를 수 있음
+//    → 화면에서 다 틀 때까지 기다렸다가 넘김 (그래야 답변 녹음이 AI 목소리 끝과 겹치지 않음)
+import { ApiError } from '@/api/client';
 import { getMyQuestions } from '@/api/myQuestions';
-import { requestQaTicket } from '@/api/qaTicket';
+import { getQaTicket } from '@/api/qa';
+import { startMicCapture } from '@/lib/audio/micCapture';
+import { ByteChunker, Downsampler, floatToPcm16 } from '@/lib/audio/pcm';
+import { PcmPlayer } from '@/lib/audio/pcmPlayer';
+import { parseQaServerEvent } from '@/lib/qaEvents';
+import type { QaTransport } from '@/lib/qaTransport';
 import type { QaCommand, QaServerEvent } from '@/types/qa';
-import {
-  createQaVoicePlayer,
-  openQaMic,
-  prepareQaAudio,
-  releaseQaAudio,
-  type QaMic,
-  type QaVoicePlayer,
-} from './qaAudio';
-import { parseQaServerEvent } from './qaEvents';
-import type { QaTransport } from './qaTransport';
 
+const VOICE_OUT_RATE = 24000; // AI 목소리 샘플레이트
+const MIC_CHUNK_BYTES = 3200; // 마이크를 보내는 단위: 100ms (16kHz PCM16). 서버는 한 번에 64,000바이트까지 받음
 const CONNECT_TIMEOUT_MS = 10000; // 이 안에 연결이 안 열리면 실패로 봄
 const MAX_MY_QUESTIONS = 20; // 서버가 받는 '내가 추가한 질문' 최대 개수
 
+// 통로가 정한 오류 문장. 백엔드가 답한 오류(ApiError)는 그 문장을 그대로 씀
 export const QA_MESSAGES = {
   audio: '소리를 켤 수 없어요. 화면을 한 번 누른 뒤 다시 시작해 주세요',
   mic: '마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용한 뒤 다시 시작해 주세요',
@@ -25,208 +31,254 @@ export const QA_MESSAGES = {
   dropped: '음성 서버와 연결이 끊겼어요',
 } as const;
 
-// 음성 서버 주소. 따로 정하지 않으면 지금 화면과 같은 호스트의 /qa/ws/voice (배포 인그레스가 음성 서버로 보냄)
-// 개발 서버에서는 Vite proxy(/qa/ws)가 내 컴퓨터의 음성 서버로 넘김
-export function getQaVoiceUrl(): string {
-  const configured: unknown = import.meta.env.VITE_QA_WS_URL;
-  if (typeof configured === 'string' && configured !== '') return configured;
-  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${window.location.host}/qa/ws/voice`;
+// 연결하는 도중에 통로가 정한 문장으로 멈출 때 (그 밖의 오류는 '연결할 수 없어요'로 바꿈 — 브라우저 문장이 보이지 않게)
+class VoiceStartError extends Error {}
+
+export type VoiceSocket = Pick<WebSocket, 'send' | 'close' | 'onopen' | 'onmessage' | 'onclose'>;
+
+export interface VoicePlayer {
+  enqueue: (data: ArrayBuffer) => void;
+  whenDrained: () => Promise<void>;
+  stop: () => void;
 }
 
-// 연결이 열릴 때까지 기다림. 열리기 전에 오류·닫힘·시간 초과면 던짐
-function openSocket(url: string): Promise<WebSocket> {
-  return new Promise((resolve, reject) => {
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(url);
-    } catch {
-      reject(new Error(QA_MESSAGES.connect));
-      return;
-    }
-    socket.binaryType = 'arraybuffer';
-    const fail = () => {
-      clearTimeout(timer);
-      socket.onopen = socket.onerror = socket.onclose = null;
-      socket.close();
-      reject(new Error(QA_MESSAGES.connect));
-    };
-    const timer = setTimeout(fail, CONNECT_TIMEOUT_MS);
-    socket.onerror = fail;
-    socket.onclose = fail;
-    socket.onopen = () => {
-      clearTimeout(timer);
-      socket.onopen = socket.onerror = socket.onclose = null;
-      resolve(socket);
-    };
-  });
+export interface VoiceMic {
+  setSending: (sending: boolean) => void; // 켜면 그때부터의 소리만 보냄 (꺼져 있던 동안의 소리는 버림)
+  flush: () => void; // 100ms가 안 돼 남아 있던 마지막 조각을 보냄 (답변을 끝낼 때)
+  close: () => void;
 }
 
-export function createVoiceQaTransport(proposalId: number): QaTransport {
+// 바깥 세상(소리 장치·마이크·백엔드·WebSocket·스피커)과 닿는 부분. 시험에서는 가짜로 바꿈
+export interface VoiceDeps {
+  prepareAudio: () => Promise<boolean>; // 소리 장치가 켜졌는지 (브라우저가 막으면 false)
+  openMic: (onChunk: (chunk: ArrayBuffer) => void) => Promise<VoiceMic>;
+  getMyQuestions: () => Promise<string[]>;
+  getTicket: () => Promise<string>;
+  openSocket: () => VoiceSocket;
+  player: VoicePlayer;
+  closeAudio: () => void;
+  connectTimeoutMs?: number;
+}
+
+export function createVoiceTransport(deps: VoiceDeps): QaTransport {
   let listener: (event: QaServerEvent) => void = () => undefined;
-  let connectErrorListener: (message: string) => void = () => undefined;
-  let socket: WebSocket | null = null;
-  let mic: QaMic | null = null;
-  let player: QaVoicePlayer | null = null;
+  let socket: VoiceSocket | null = null;
+  let mic: VoiceMic | null = null;
   let myQuestions: string[] = [];
-  let ready = false; // AUTH까지 보냄 → 명령을 보낼 수 있음
-  let startRequested = false; // 연결이 끝나기 전에 START가 먼저 불림 → 연결되면 바로 보냄
-  let closed = false; // 화면이 닫음 (끝내기·화면 떠남·실패 뒤 정리)
-  let failed = false; // 오류를 이미 화면에 알림 → 뒤따라 오는 '연결 닫힘'은 다시 알리지 않음
-  let queue: Promise<void> = Promise.resolve(); // 신호를 받은 순서대로 넘기려고 한 줄로 세움
+  let isOpen = false;
+  let isClosed = false; // 닫았거나 오류로 끝남 → 더는 신호를 넘기지 않음
+  let hasError = false; // 오류를 이미 알림 (연결이 끊겨도 두 번 알리지 않게)
+  let openTimer: ReturnType<typeof setTimeout> | null = null;
+  let startPending = false; // 연결되기 전에 START를 받음 → 열리면 (연결하면서 받은 내 질문과 함께) 보냄
+  const waiting: string[] = []; // 연결되기 전에 받은 그 밖의 명령
+  let events = Promise.resolve(); // 신호를 받은 순서대로 넘기는 줄 ('다 읽음'은 재생이 끝날 때까지 기다림)
 
-  function sendJson(body: Record<string, unknown>) {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(body));
-  }
-
-  // 마이크·스피커·연결을 모두 정리함. 여러 번 불러도 됨
-  function cleanup() {
-    closed = true;
-    ready = false;
+  function shutdown() {
+    if (isClosed) return;
+    isClosed = true;
+    if (openTimer !== null) clearTimeout(openTimer);
     mic?.close();
     mic = null;
-    player?.stop();
-    player = null;
+    deps.player.stop();
+    deps.closeAudio();
     if (socket !== null) {
-      socket.onmessage = socket.onclose = socket.onerror = null;
+      socket.onclose = null;
       socket.close();
-      socket = null;
     }
-    releaseQaAudio();
   }
 
-  // 연결하다 실패함 (연습을 시작하지 못함)
-  function failConnect(message: string) {
-    if (closed || failed) return;
-    failed = true;
-    cleanup();
-    connectErrorListener(message);
-  }
-
-  // 연습 도중에 끊김
-  function failSession(message: string) {
-    if (closed || failed) return;
-    failed = true;
-    cleanup();
+  function fail(message: string) {
+    if (isClosed || hasError) return;
+    hasError = true;
     listener({ type: 'ERROR', message });
+    shutdown();
   }
 
-  async function handleEvent(event: QaServerEvent) {
-    if (closed) return;
-    if (event.type === 'ERROR') {
-      failSession(event.message);
-      return;
-    }
-    // AI가 끼어들면 마이크 소리를 그만 보냄 (형식 문서 3절)
-    if (event.type === 'AGENT_INTERJECTED') mic?.setSending(false);
-    // '다 읽음'은 서버가 소리 길이로 계산해 보냄 → 화면에서 실제로 다 틀 때까지 기다렸다가 넘김
-    // (먼저 넘기면 질문이 아직 들리는데 답변 차례가 되고, 마이크에 AI 목소리가 들어감)
-    if (event.type === 'AGENT_SPEAKING' && event.state === 'done') await player?.whenIdle();
-    // 기다리는 사이에 화면이 닫았으면 넘기지 않음 (이 사이에 다른 함수가 closed를 바꿈)
-    if (isClosed()) return;
-    listener(event);
+  function sendText(command: object) {
+    const text = JSON.stringify(command);
+    if (isOpen && socket !== null) socket.send(text);
+    else waiting.push(text);
   }
 
-  function isClosed(): boolean {
-    return closed;
+  function startCommand(): object {
+    return myQuestions.length > 0 ? { cmd: 'START', my_questions: myQuestions } : { cmd: 'START' };
   }
 
-  function handleMessage(message: MessageEvent<unknown>) {
-    if (message.data instanceof ArrayBuffer) {
-      player?.enqueue(message.data); // AI 목소리 조각
-      return;
-    }
-    if (typeof message.data !== 'string') return;
-    const event = parseQaServerEvent(message.data);
-    if (event === null) return; // 모르는 신호는 버림
-    queue = queue.then(() => handleEvent(event));
+  function receive(event: QaServerEvent) {
+    if (event.type === 'AGENT_INTERJECTED') mic?.setSending(false); // 끼어들면 바로 마이크를 멈춤
+    if (event.type === 'ERROR') hasError = true; // 서버가 오류를 알리고 끊음 → '끊겼어요'를 또 알리지 않게
+    events = events.then(async () => {
+      if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
+        await deps.player.whenDrained();
+      }
+      if (isClosed) return;
+      listener(event);
+      if (event.type === 'ERROR') shutdown();
+    });
   }
 
-  function sendStart() {
-    sendJson(
-      myQuestions.length > 0 ? { cmd: 'START', my_questions: myQuestions } : { cmd: 'START' },
+  function openSocket(ticket: string) {
+    const opened = deps.openSocket();
+    socket = opened;
+    openTimer = setTimeout(
+      () => fail(QA_MESSAGES.connect),
+      deps.connectTimeoutMs ?? CONNECT_TIMEOUT_MS,
     );
+    opened.onopen = () => {
+      if (openTimer !== null) clearTimeout(openTimer);
+      isOpen = true;
+      opened.send(JSON.stringify({ cmd: 'AUTH', ticket })); // 주소에 넣지 않음 → 접속 기록에 안 남음
+      if (startPending) opened.send(JSON.stringify(startCommand()));
+      startPending = false;
+      waiting.splice(0).forEach((text) => opened.send(text));
+    };
+    opened.onmessage = (message) => {
+      if (isClosed) return;
+      if (typeof message.data !== 'string') {
+        deps.player.enqueue(message.data as ArrayBuffer);
+        return;
+      }
+      const event = parseQaServerEvent(message.data);
+      if (event !== null) receive(event); // 모르는 신호는 버림
+    };
+    opened.onclose = () => {
+      if (openTimer !== null) clearTimeout(openTimer);
+      const wasOpen = isOpen;
+      isOpen = false;
+      // 열리기 전에 닫히면 '연결할 수 없어요', 연습 도중이면 '끊겼어요'
+      if (!hasError) fail(wasOpen ? QA_MESSAGES.dropped : QA_MESSAGES.connect);
+    };
   }
 
   async function connect() {
     try {
-      const context = await prepareQaAudio();
-      if (isClosed()) return;
-      if (context.state !== 'running') throw new Error(QA_MESSAGES.audio);
-      player = createQaVoicePlayer(context);
-
-      let openedMic: QaMic;
+      if (!(await deps.prepareAudio())) throw new VoiceStartError(QA_MESSAGES.audio);
+      if (isClosed) return;
+      let opened: VoiceMic;
       try {
-        openedMic = await openQaMic(context, (chunk) => {
-          if (socket?.readyState === WebSocket.OPEN) socket.send(chunk);
+        opened = await deps.openMic((chunk) => {
+          if (isOpen) socket?.send(chunk);
         });
       } catch {
-        throw new Error(QA_MESSAGES.mic);
+        throw new VoiceStartError(QA_MESSAGES.mic);
       }
-      if (isClosed()) {
-        openedMic.close();
-        return;
-      }
-      mic = openedMic;
-
-      const questions = await getMyQuestions(proposalId);
-      if (isClosed()) return;
-      myQuestions = questions.map((item) => item.text).slice(0, MAX_MY_QUESTIONS);
-
-      // 접속권은 120초 안에 한 번만 쓸 수 있어서 연결 바로 앞에서 받음
-      const { ticket } = await requestQaTicket(proposalId);
-      if (isClosed()) return;
-
-      const opened = await openSocket(getQaVoiceUrl());
-      if (isClosed()) {
+      if (isClosed) {
         opened.close();
         return;
       }
-      socket = opened;
-      opened.onmessage = handleMessage;
-      opened.onerror = () => failSession(QA_MESSAGES.dropped);
-      opened.onclose = () => failSession(QA_MESSAGES.dropped);
-      sendJson({ cmd: 'AUTH', ticket });
-      ready = true;
-      if (startRequested) sendStart();
+      mic = opened;
+      myQuestions = (await deps.getMyQuestions()).slice(0, MAX_MY_QUESTIONS);
+      if (isClosed) return;
+      const ticket = await deps.getTicket();
+      if (isClosed) return;
+      openSocket(ticket);
     } catch (error) {
-      // 서버가 준 문장(ApiError)과 위에서 정한 문장은 그대로, 그 밖에는 연결 실패 문장
-      const message = error instanceof Error ? error.message : '';
-      failConnect(message === '' ? QA_MESSAGES.connect : message);
+      if (error instanceof ApiError || error instanceof VoiceStartError) fail(error.message);
+      else fail(QA_MESSAGES.connect); // 응답 없이 실패함 (인터넷 끊김 등)
     }
   }
 
   void connect();
 
-  function send(command: QaCommand) {
-    if (closed) return;
-    if (command === 'START') {
-      startRequested = true;
-      if (ready) sendStart();
-      return;
-    }
-    if (command === 'START_ANSWER') {
-      sendJson({ cmd: 'START_ANSWER' });
-      mic?.setSending(true);
-      return;
-    }
-    if (command === 'FINISH_ANSWER') {
-      mic?.flush(); // 100ms가 안 돼 남아 있던 마지막 소리까지 보낸 뒤에
-      mic?.setSending(false);
-      sendJson({ cmd: 'FINISH_ANSWER' });
-      return;
-    }
-    sendJson({ cmd: 'END_SESSION' });
-  }
-
   return {
     onEvent: (next) => {
       listener = next;
     },
-    onConnectError: (next) => {
-      connectErrorListener = next;
+    send: (command: QaCommand) => {
+      if (isClosed) return;
+      if (command === 'START') {
+        if (isOpen) sendText(startCommand());
+        else startPending = true;
+        return;
+      }
+      if (command === 'START_ANSWER') {
+        sendText({ cmd: command });
+        mic?.setSending(true);
+        return;
+      }
+      if (command === 'FINISH_ANSWER') mic?.flush(); // 남은 마지막 소리를 먼저 보냄
+      mic?.setSending(false);
+      sendText({ cmd: command });
     },
-    send,
-    close: cleanup,
+    close: () => {
+      if (!isClosed) shutdown();
+    },
   };
+}
+
+// 브라우저에서 쓰는 진짜 부분. AudioContext는 버튼을 누를 때 만들어야 소리가 남 (자동 재생 막기)
+// 주소: 같은 도메인의 /qa/ws/voice (개발 서버는 vite.config.ts가 음성 서버로 넘김). VITE_QA_WS_URL로 바꿀 수 있음
+export function createBrowserVoiceDeps(proposalId: number): VoiceDeps {
+  const context = new AudioContext();
+  const resuming = context.resume().catch(() => undefined);
+  return {
+    prepareAudio: async () => {
+      await resuming;
+      return context.state === 'running';
+    },
+    openMic: (onChunk) => openVoiceMic(context, onChunk),
+    getMyQuestions: async () => (await getMyQuestions(proposalId)).map((item) => item.text),
+    getTicket: async () => (await getQaTicket(proposalId)).ticket,
+    openSocket: () => {
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const url =
+        import.meta.env.VITE_QA_WS_URL || `${scheme}://${window.location.host}/qa/ws/voice`;
+      const ws = new WebSocket(url);
+      ws.binaryType = 'arraybuffer';
+      return ws;
+    },
+    player: new PcmPlayer(context, VOICE_OUT_RATE),
+    closeAudio: () => {
+      void context.close().catch(() => undefined);
+    },
+  };
+}
+
+// 마이크를 열고, 보내기가 켜져 있는 동안 16kHz PCM16을 100ms씩 onChunk로 넘김
+// 답변 녹음이라 잡음 제거·울림 제거를 켬 (발표 녹화와 다름)
+async function openVoiceMic(
+  context: AudioContext,
+  onChunk: (chunk: ArrayBuffer) => void,
+): Promise<VoiceMic> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+  let downsampler = new Downsampler(context.sampleRate);
+  const chunker = new ByteChunker(MIC_CHUNK_BYTES);
+  let sending = false;
+  try {
+    const stopCapture = await startMicCapture(context, stream, (samples) => {
+      if (!sending) return;
+      chunker
+        .push(floatToPcm16(downsampler.push(samples)))
+        .forEach((chunk) => onChunk(chunk.buffer));
+    });
+    return {
+      setSending: (next) => {
+        if (next && !sending) {
+          // 지난 답변의 남은 조각이 섞이지 않게
+          chunker.clear();
+          downsampler = new Downsampler(context.sampleRate);
+        }
+        sending = next;
+      },
+      flush: () => {
+        const rest = chunker.flush();
+        if (rest !== null) onChunk(rest.buffer);
+      },
+      close: () => {
+        sending = false;
+        stopCapture();
+        stream.getTracks().forEach((track) => track.stop());
+      },
+    };
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop()); // 마이크 표시등이 켜진 채 남지 않게
+    throw error;
+  }
 }

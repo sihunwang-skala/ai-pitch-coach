@@ -21,6 +21,7 @@ FORCE_S = 7.0                        # speech without a pause is cut here, so at
 PAUSE_S = 0.7
 PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
+END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
 INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
@@ -83,9 +84,9 @@ def build_engine(talk, llm=None) -> QAEngine:
 class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
-        self.talk = talk; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
+        self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
-        self.tasks: set = set(); self._reset_audio()
+        self.tasks: set = set(); self.open_answer = False; self._reset_audio()
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -95,14 +96,14 @@ class VoiceSession:
         cmd = d.get("cmd")
         if cmd == "START" and self.state == "ready":
             mine = [" ".join(str(x).split())[:500] for x in (d.get("my_questions") or [])][:MAX_USER_Q] if isinstance(d.get("my_questions"), list) else []
-            if mine: add_converted(self.e, [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m])
+            if mine: add_converted(self.e, [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m], keep_wording=True)
             self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
             q = self.e.first_question()
             if q is None:                                              # nothing prepared yet (the session started right after the documents)
                 q = Question(OPENING_FALLBACK, Action.DEEPEN, None, 1.0, "passage", "", status="asked"); self.e._asked(q)
             await self.ask(q.text)
         elif cmd == "START_ANSWER" and self.state in ("asking", "waiting"):
-            self._reset_audio(); self.state = "listening"; self.answer_t0 = time.monotonic()
+            self._reset_audio(); self.state = "listening"; self.answer_t0 = time.monotonic(); self.open_answer = True
             self.e.start_answer(self.e.cur); self._bg(self._voice_ahead())
         elif cmd == "FINISH_ANSWER" and self.state == "listening":
             self.state = "deciding"; await self._finish(time.monotonic())
@@ -131,14 +132,15 @@ class VoiceSession:
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
                 if waiting: likely.append(waiting[0].text)
-                for text in likely[:3]: self._prepare_voice(text)
+                for text in likely[:3] + self.e.next_interjections(): self._prepare_voice(text)      # an interruption cannot be waited for
             except Exception: pass                                     # voicing ahead only saves time; it must never end the session
             await asyncio.sleep(0.5)
 
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False):
         self.state = "asking"
+        if self.evaluator is None or not (followup or interjection or repeat): self.evaluator = evaluator_of(text)      # the same examiner carries on
         await self._event({"type": "QUESTION_STARTED", "text": text, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
-                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": evaluator_of(text)})
+                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
         self.speaking = self._bg(self._speak(text))
 
     async def _speak(self, text: str):
@@ -217,7 +219,7 @@ class VoiceSession:
         self.state = "asking"; act = INTERJECTION_ACTION.get(d.kind, Action.CLARIFY)
         asked = self.e.cur.text if self.e.cur else ""
         self.e.accept_interjection(q, text, synthetic_assessment(d), act)
-        self.turns.append({"question": asked, "answer": text, "interrupted": d.kind, "next": q})
+        self.turns.append({"question": asked, "answer": text, "interrupted": d.kind, "next": q}); self.open_answer = False
         await self._event({"type": "AGENT_INTERJECTED", "kind": d.kind, "reason": d.reason})
         await self._event({"type": "AGENT_THINKING"})
         await self.ask(q, interjection=True)
@@ -228,19 +230,22 @@ class VoiceSession:
             t = getattr(self.e, name, None)
             if t is not None and not t.done(): t.cancel()
         tail = bytes(self.buf[self.cut:])
-        if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))
+        self._cut_tail(tail)
         await self._event({"type": "AGENT_THINKING"})
         failed = [x for x in await asyncio.gather(*self.pieces, return_exceptions=True) if isinstance(x, BaseException)]
         text = await self._words(); heard_at = time.monotonic()
         current = self.e.cur.text
+        if self.state != "deciding": return                            # the practice ended meanwhile: keep_unfinished records the answer
         if not text:                                                   # nothing heard (or speech-to-text failed): the same question again
+            self.open_answer = False
             self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": current})
             await self.ask(current, repeat=True); return
         await self._event({"type": "ANSWER_COMPLETED", "text": text})
         a = self.e.fast_assess(text); v = self.e.quick_verdict(text, current)
         question = ""; action = None
         async for action, token in self.e.plan_and_stream(text, a, forced_action=self.e.next_action(v, a), verdict=v): question += token
-        question = question.strip()
+        if self.state != "deciding": return
+        question = question.strip(); self.open_answer = False
         clarify = getattr(self.e, "last_clarify", None); self.e.last_clarify = None
         repeat = bool(clarify) or action == Action.REPEAT
         followup = not repeat and action in FOLLOW and getattr(self.e.cur, "source", "") not in ("live", "user")
@@ -250,6 +255,24 @@ class VoiceSession:
                            "gap": getattr(self.e.cur, "gap", "") or None, "gap_quote": getattr(self.e.cur, "gap_quote", "") or None,
                            "stt_failed": bool(failed), "pressed": pressed, "stt_s": round(heard_at - pressed, 3), "decide_s": round(time.monotonic() - heard_at, 3)})
         await self.ask(question, followup=followup, repeat=repeat)
+
+    def _cut_tail(self, tail: bytes):
+        if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))
+        self.cut = len(self.buf)                                       # sent once: never transcribed a second time
+
+    async def keep_unfinished(self, limit: float = END_STT_S):
+        """The practice ends (time is up, the screen left) while an answer is open: record what was said. No next question is made.
+        `unfinished` is True when the person had not pressed the button yet."""
+        if not self.open_answer or self.state not in ("listening", "deciding"): return
+        speaking_still = self.state == "listening"; self.state = "ending"; self.open_answer = False
+        if speaking_still: self._cut_tail(bytes(self.buf[self.cut:]))
+        if not self.pieces: return
+        done, late = await asyncio.wait(self.pieces, timeout=limit)
+        heard = [p.result() for p in self.pieces if p in done and not p.cancelled() and not p.exception()]
+        text = heal_spacing(" ".join(x for x in heard if x).strip(), self.vocab)
+        missing = bool(late) or len(heard) < len(self.pieces)
+        if text or missing:
+            self.turns.append({"question": self.e.cur.text, "answer": text, "unfinished": speaking_still, "stt_failed": missing, "next": ""})
 
     def report(self) -> list[dict]:
         return [{k: v for k, v in t.items() if k != "pressed"} for t in self.turns]

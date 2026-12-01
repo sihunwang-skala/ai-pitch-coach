@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { watchAnalysis } from '@/lib/analysisWatch';
-import { createEmptyTimeline } from '@/lib/media';
+import { createLiveTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
@@ -24,6 +24,7 @@ import { ModeBar } from './components/ModeBar';
 import { EMPTY_LIVE_METRICS } from './emptyLiveMetrics';
 import { getNextAttemptNo } from './nextAttemptNo';
 import { useCountdown } from './useCountdown';
+import { useLiveCaption } from './useLiveCaption';
 import { useRecorder, type RecorderState } from './useRecorder';
 import shared from './shared.module.css';
 import styles from './RehearsalLivePage.module.css';
@@ -50,11 +51,13 @@ function Live({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
+  const liveCaption = useLiveCaption(proposalId, stream, recorder.state); // 녹화 중 음성을 받아쓰기 서버로
   const submit = useSubmitRehearsalMutation(proposalId);
   const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
   const { data: attempts } = useAttemptsQuery(proposalId);
   const { data: proposal } = useProposalQuery(proposalId);
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
+  const [isFinishing, setIsFinishing] = useState(false); // 녹화를 멈추고 마지막 받아쓰기 조각을 보내는 중
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
   const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
     null,
@@ -87,8 +90,12 @@ function Live({ proposalId }: { proposalId: number }) {
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
   async function handleFinish() {
+    setIsFinishing(true);
     const video = await recorder.stop();
     const videoSec = recorder.elapsedSec; // 녹화한 시간 = 영상 길이
+    // 마지막 받아쓰기 조각까지 보낸 뒤에 올림 — 엔진은 분석을 받을 때 그때까지 받아 적은 단어를 옮겨 둠
+    const live = await liveCaption.finish();
+    setIsFinishing(false);
     // 녹화한 영상을 올리고, 성공하면 분석 중 창을 띄움
     setUploadRatio(0); // 지난번에 실패했으면 그때 %가 남아 있어서 0부터 다시
     submit.mutate(
@@ -96,7 +103,7 @@ function Live({ proposalId }: { proposalId: number }) {
         source: 'RECORDING',
         video,
         fileName: 'rehearsal.webm',
-        timeline: createEmptyTimeline(),
+        timeline: createLiveTimeline(live),
         onUploadProgress: setUploadRatio,
       },
       { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
@@ -205,11 +212,13 @@ function Live({ proposalId }: { proposalId: number }) {
                       disabled={recorder.state === 'stopped' || submit.isPending}
                       onClick={handleFinish}
                     >
-                      {submit.isPending
-                        ? uploadRatio >= 1
-                          ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
-                          : `올리는 중… ${Math.round(uploadRatio * 100)}%`
-                        : '발표 끝내기'}
+                      {isFinishing
+                        ? '마무리 중…'
+                        : submit.isPending
+                          ? uploadRatio >= 1
+                            ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                            : `올리는 중… ${Math.round(uploadRatio * 100)}%`
+                          : '발표 끝내기'}
                     </button>
                   )}
                 </>

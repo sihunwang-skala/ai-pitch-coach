@@ -35,7 +35,7 @@
 지금 화면의 `send(command: QaCommand)`는 글자만 받습니다. 위처럼 `{"cmd": …}` JSON으로 감싸면 됩니다.
 
 ## 3. 서버 → 화면
-- JSON: `types/qa.ts`의 이벤트 그대로 (칸 추가·변경 없음). `evaluator`는 `security`·`tech`·`business`·`price`.
+- JSON: `types/qa.ts`의 이벤트 그대로 (칸 추가·변경 없음). `evaluator`는 `security`·`tech`·`business`·`price`. **꼬리질문·끼어들기·다시 읽기는 앞 질문의 위원을 그대로** 보냅니다.
 - 바이너리: **AI 목소리 PCM16 little-endian, 모노, 24,000Hz.** 받은 조각을 이어서 재생.
 - 질문 하나의 순서: `AGENT_THINKING` → `QUESTION_STARTED` → `AGENT_SPEAKING started` → (소리) → `synth_done` → `done`
 - `done`은 **서버가 소리 길이로 계산해** 보냅니다. 화면 재생이 늦으면 말씀해 주세요(화면이 재생 끝을 알리는 방식으로 바꿀 수 있음).
@@ -55,3 +55,5 @@
 
 ## 6. 결과 가져오기
 `GET /api/talk/{talk_id}/answers` (X-QA-Token) → 질문·답변·판정·다음 질문·시간. **Q&A 리포트 화면 형식은 아직 정하지 않았습니다.**
+- 연습이 끝날 때 답변 중이던 말은 `unfinished: true`, `next: ""`로 남습니다([답변 끝]을 누른 뒤였다면 `false`). `stt_failed: true`면 일부 말을 받아쓰지 못한 것입니다.
+- `END_SESSION` 직후에는 마지막 받아쓰기 때문에 이 항목이 잠깐(최대 8초) 늦게 보일 수 있습니다.

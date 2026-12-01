@@ -24,7 +24,6 @@ export interface QaState {
   answeredCount: number; // 끝낸 답변 수
   interjectionCount: number; // AI가 끼어든 횟수
   error: string | null;
-  startFailed: boolean; // 연결하다 실패해서 연습을 시작도 못 했으면 true (error에 이유)
 }
 
 export const INITIAL_QA_STATE: QaState = {
@@ -37,14 +36,12 @@ export const INITIAL_QA_STATE: QaState = {
   answeredCount: 0,
   interjectionCount: 0,
   error: null,
-  startFailed: false,
 };
 
 // 화면에서 버튼을 눌러 생기는 일 (서버 신호와 구분하려고 LOCAL_을 붙임)
 export type QaLocalAction =
   | { type: 'LOCAL_COUNTDOWN' } // 연습 시작하기를 누름 → 3초 세기
   | { type: 'LOCAL_START' } // 다 세고 연습이 시작됨
-  | { type: 'LOCAL_CONNECT_FAILED'; message: string } // 음성 서버에 연결하지 못함 (접속권·마이크·서버)
   | { type: 'LOCAL_FINISH_ANSWER' } // 답변 끝내기
   | { type: 'LOCAL_END' }; // 연습 끝내기
 
@@ -67,8 +64,6 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
       return { ...INITIAL_QA_STATE, phase: 'counting' };
     case 'LOCAL_START':
       return { ...state, phase: 'thinking' };
-    case 'LOCAL_CONNECT_FAILED':
-      return { ...state, phase: 'ended', error: action.message, startFailed: true };
     case 'LOCAL_FINISH_ANSWER':
       return { ...state, phase: 'thinking' }; // 다음 질문을 기다림
     case 'LOCAL_END':
@@ -112,6 +107,15 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
     case 'ERROR':
       return { ...state, phase: 'ended', error: action.message };
   }
+}
+
+// 연습이 어떻게 끝났는지 — 끝난 뒤 카드의 제목·문구·버튼을 정함
+//  finished: 오류 없이 끝냄 / notStarted: 첫 질문을 받기 전에 오류(접속권·마이크·연결) / interrupted: 질문을 받은 뒤 오류
+export type QaEnding = 'finished' | 'notStarted' | 'interrupted';
+
+export function getEnding(state: QaState): QaEnding {
+  if (state.error === null) return 'finished';
+  return state.kind === null ? 'notStarted' : 'interrupted';
 }
 
 // 남은 연습 시간(초). totalSec = 정해 둔 연습 시간, elapsedSec = 연습을 시작한 뒤 지난 시간

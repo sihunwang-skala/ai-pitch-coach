@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 // checking: 권한을 묻는 중 / ready: 쓸 수 있음 / blocked: 권한이 막혔거나 마이크가 없음
 export type MicStatus = 'checking' | 'ready' | 'blocked';
 
-// enabled가 false면 아무것도 묻지 않음
+// enabled가 false면 아무것도 묻지 않음 — 질의응답을 쓸 수 없는 배포 화면에서 권한 창이 뜨지 않게
 export function useMicCheck(enabled: boolean): { status: MicStatus; label: string | null } {
   const [status, setStatus] = useState<MicStatus>('checking');
   const [label, setLabel] = useState<string | null>(null); // 마이크 이름 (예: 'MacBook Pro 마이크')

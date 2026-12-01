@@ -98,7 +98,8 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
             except Exception as ex:
                 print(f"[voice {talk.id}] start failed: {type(ex).__name__}", flush=True); return await fail("음성 서버를 준비하지 못했어요")
             if talk.voice is not None:                                  # one practice per presentation: the new one replaces the old
-                talk.answers += talk.voice.report(); await talk.voice.close()
+                old = talk.voice; await old.keep_unfinished()
+                if talk.voice is old: talk.voice = None; talk.answers += old.report(); await old.close()
             session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
             while True:
                 m = await asyncio.wait_for(ws.receive(), IDLE_S)
@@ -117,6 +118,8 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
         except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError): pass
         finally:
             if session is not None:
+                try: await session.keep_unfinished()
+                except Exception as ex: print(f"[voice {talk.id}] last answer not kept: {type(ex).__name__}", flush=True)
                 await session.close()
                 if talk.voice is session: talk.answers += session.report(); talk.voice = None
             try: await ws.close()

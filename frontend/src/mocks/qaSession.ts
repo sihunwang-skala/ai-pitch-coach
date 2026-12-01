@@ -112,7 +112,6 @@ export function createMockQaTransport(): QaTransport {
     onEvent: (next) => {
       listener = next;
     },
-    onConnectError: () => undefined, // 연습용 서버는 연결에 실패하지 않음
     send,
     close,
   };

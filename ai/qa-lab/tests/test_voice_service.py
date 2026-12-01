@@ -164,3 +164,67 @@ def test_a_compound_split_by_speech_to_text_is_joined_again_only_for_document_wo
     vocab = doc_words("배송풀은 총 30명이다. 교육 시간은 6시간이다. 배송 기사를 둔다.")
     assert heal_spacing("기존 배송 풀 20명을 먼저 배치합니다.", vocab) == "기존 배송풀 20명을 먼저 배치합니다."
     assert heal_spacing("교육 시간은 충분합니다.", vocab) == "교육 시간은 충분합니다." and heal_spacing("다음 달 배치", vocab) == "다음 달 배치"
+
+def turns_after_the_end(c, n=1):
+    end = time.monotonic() + 5
+    while len(got := c.get("/api/talk/a1/answers", headers=H).json()["turns"]) < n and time.monotonic() < end: time.sleep(0.02)
+    return got
+
+def test_an_answer_cut_off_by_the_end_is_kept_and_marked_unfinished(voice):
+    c, stt, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
+        first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        s.send("START_ANSWER")
+        for _ in range(2): ws.send_bytes(LOUD)
+        s.send("END_SESSION")
+        turns = turns_after_the_end(c)
+    assert len(turns) == 1 and turns[0]["question"] == first["text"] and stt.text in turns[0]["answer"]
+    assert turns[0]["unfinished"] is True and turns[0]["next"] == "" and turns[0]["stt_failed"] is False
+    assert len(c.get("/api/talk/a1/answers", headers=H).json()["turns"]) == 1          # never recorded twice
+
+def test_a_screen_that_leaves_in_the_middle_of_an_answer_keeps_it_too(voice):
+    c, stt, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER"); ws.send_bytes(LOUD); ws.send_bytes(LOUD)
+        ws.close(); turns = turns_after_the_end(c)      # read before leaving the block: the test client cancels the server task there
+    assert len(turns) == 1 and turns[0]["unfinished"] is True and turns[0]["answer"]
+
+def test_ending_without_an_open_answer_adds_nothing(voice):
+    c, _, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.answer(); s.until_done(); s.send("END_SESSION")
+    turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
+    assert len(turns) == 1 and "unfinished" not in turns[0]
+
+def test_ending_while_the_next_question_is_being_decided_keeps_the_finished_answer(voice):
+    c, stt, _ = voice
+    slow = stt.transcribe
+    async def later(pcm, hint=""):
+        await asyncio.sleep(0.4); return await slow(pcm, hint)
+    stt.transcribe = later
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.answer(); s.until(lambda e: e["type"] == "AGENT_THINKING"); s.send("END_SESSION")
+        turns = turns_after_the_end(c)
+    assert len(turns) == 1 and turns[0]["answer"] and turns[0]["unfinished"] is False
+
+def test_interruptions_are_voiced_while_the_person_is_still_speaking_and_the_same_sentence_is_used(voice, monkeypatch):
+    c, _, tts = voice
+    from qa_lab.core.engine import QAEngine
+    go = {"cut_in": False}
+    async def decide(self, partial, elapsed): return Decision(go["cut_in"], "같은 말이 반복됨", "repetition", "t")
+    monkeypatch.setattr(QAEngine, "should_interject", decide)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER"); ws.send_bytes(LOUD)
+        end = time.monotonic() + 5
+        while not any("같은 설명이 반복" in t for t in tts.said) and time.monotonic() < end: time.sleep(0.02)
+        ahead = list(tts.said)
+        assert any("같은 설명이 반복" in t for t in ahead) and any("시간이 길어졌어요" in t for t in ahead)
+        go["cut_in"] = True
+        for _ in range(5): ws.send_bytes(LOUD)
+        q = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+    assert q["interjection"] is True and q["text"] in ahead and tts.said.count(q["text"]) == 1        # made ahead, not made again
