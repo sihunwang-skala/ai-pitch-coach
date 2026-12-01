@@ -13,7 +13,7 @@ class EventType(str, Enum):
     SESSION_READY="SESSION_READY"; USER_SPEAKING="USER_SPEAKING"; AGENT_SPEAKING="AGENT_SPEAKING"
     AGENT_THINKING="AGENT_THINKING"; QUESTION_STARTED="QUESTION_STARTED"; ANSWER_COMPLETED="ANSWER_COMPLETED"
     AGENT_INTERJECTED="AGENT_INTERJECTED"; SESSION_ENDED="SESSION_ENDED"; REPORT_PROCESSING="REPORT_PROCESSING"
-    REPORT_READY="REPORT_READY"; ERROR="ERROR"; LATENCY="LATENCY"
+    REPORT_READY="REPORT_READY"; ERROR="ERROR"; LATENCY="LATENCY"; TIME_UP="TIME_UP"
 
 class Cmd(str, Enum):
     START="START"; REPEAT_QUESTION="REPEAT_QUESTION"; SKIP_QUESTION="SKIP_QUESTION"
@@ -44,6 +44,8 @@ class Question:
     priority: float = 0.5
     source: str = "presentation"   # presentation | answer | seed
     evidence: str = ""             # RFP clause / quote that grounds it
+    gap: str = ""                  # follow-ups: what the answer left out or left unclear ("" = prepared in advance, no gap identified)
+    gap_quote: str = ""            # the words of the answer that gap refers to
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     status: str = "pending"        # pending | asked | resolved | discarded
 

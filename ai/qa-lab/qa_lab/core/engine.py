@@ -1,5 +1,6 @@
 """QAEngine: Phase A (presentation ingest, candidate queue) + Phase B (adaptive Q&A). Transport-agnostic."""
 from __future__ import annotations
+import os
 import asyncio, re, time
 from ..contracts import Action, Assessment, Question, Requirement
 from .answer_analyzer import AnswerAnalyzer
@@ -7,8 +8,9 @@ from .coverage import Coverage
 from .interjection import make_policy, Decision
 from .llm import LLM
 from .planner import bad_question, decide_action, gen_prompt, fu_prompt, interject_prompt, GEN_SYS, is_repeat, is_repeat_request, clean_q, ko_ok, one_thing
-from .interjection import numeric_conflict, numbers, _unit, _num, _kw
+from .interjection import numeric_conflict, prior_conflict, numbers, _unit, _num, _kw
 from .question_queue import QuestionQueue
+from . import clarify
 
 SEG_SYS = """RFP 평가 보조기. 발표 구간을 보고 JSON만: {"covered":[{"req":"id","score":0~1,"quote":"발표 인용"}],"questions":[{"text":"평가위원이 할 꼬리질문(한국어 1문장)","req":"id","priority":0~1,"evidence":"근거"}]}
 발표가 요구사항을 충분히 설명했으면 covered에 넣고 질문은 만들지 않는다. 수치 근거가 없거나 RFP와 다르거나 빠진 부분만 질문한다. 질문은 최대 2개."""
@@ -36,6 +38,12 @@ FU_LEAD_TERM = {"더 자세히": "{t} 부분에 대해 조금 더 여쭤볼게�
 FU_LEAD = {k: f"{FU_ACK} " + (v.replace("{t} 부분", "그 부분").replace("{t} ", "그 ")) for k, v in FU_LEAD_TERM.items()}      # same without a term (when no clean term is available)
 FU_LEAD_CANNED = f"{FU_ACK} 관련해서 하나 더 여쭤볼게요."
 FU_LEAD_CHAIN = "좋습니다. 이어서 하나만 더 여쭤볼게요."
+
+GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]에 답하는 중이다. 답변에서 빠진 근거나 모호한 대목 하나를 골라 꼬리질문을 만든다.
+예: 일정이 충분하다고만 하면 그 일정을 받쳐 줄 인력이나 작업량을 묻고, 수치만 말하면 계산이나 전제를 묻는다.
+규칙: 질문은 한국어 존댓말 한 문장, 한 가지만, 60자 안팎. 이미 한 질문이나 답변이 이미 설명한 것은 묻지 않는다. [관련 자료]에 없는 사실을 지어내지 않는다.
+답변은 받아쓰기라 숫자나 단어가 틀렸을 수 있으니 표기 오류는 문제 삼지 않는다. 물을 빈틈이 없으면 question을 빈 문자열로 둔다.
+JSON만: {"gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
 
 MAX_FU = 3          # most follow-ups in a row on one question (sources: 1-3 typical; no research standard found)
 
@@ -122,6 +130,8 @@ class QAEngine:
         say = lambda t: f"{FU_LEAD_CANNED} {t}"
         self.sync_bank(); pend = self.queue.pending(); out = [FU_LEAD_CANNED, FU_LEAD_CHAIN, FU_ACK, *FU_LEAD.values()]            # the short bridges first: every follow-up needs one
         out += [say(t) for t in self.followups_for(self.cur).values() if t]
+        ranked = [q for q in pend if q.source == "live"]
+        if ranked: pend = [q for q in pend if q.source != "live" or q in ranked[:3]]      # dozens may wait: only the next few are voiced ahead (heat)
         if pend: out += [pend[0].text, *[say(t) for t in self.followups_for(pend[0]).values() if t]]
         for v in IJ_TEMPLATES.values(): out += v
         for q in pend[1:]: out += [q.text, *[say(t) for t in self.followups_for(q).values() if t]]
@@ -213,8 +223,29 @@ class QAEngine:
         cands = [c for c in cands if c != last] or cands
         return cands[0] if cands else None
     FU_DIR = {"근거": "그렇게 하는 이유", "검증": "어떻게 확인·측정·검증하는지", "더 자세히": "무엇이고 어떻게 하는지 더 자세히", "더 깊이": "어떻게 동작하는지"}
+    def gap_llm(self):
+        """Cloud sessions only: a fast call that finds what the answer leaves out. A local model keeps the rule path (heat, speed)."""
+        if "_gap_llm" not in self.__dict__:
+            from .llm import helper_llm
+            self._gap_llm = helper_llm(self.fast, "QA_FOLLOWUP_MODEL")
+        return self._gap_llm
+    async def _spec_gap(self, llm, partial: str, cur):
+        """Follow-up from the gap in what is being said: a missing basis or a vague point, kept together with the speaker's own words."""
+        d = await asyncio.wait_for(llm.json(GAP_SYS, f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
+        d = d if isinstance(d, dict) else {}
+        q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
+        flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+        if not q or not gap: self.spec_why = "답변에서 더 물을 빈틈을 찾지 못함"; return
+        if len(flat(quote)) < 4 or flat(quote) not in flat(partial): self.spec_why = "빈틈의 근거 인용이 답변에 없음"; return
+        if not (8 <= len(q) <= 110 and q.rstrip().endswith(("?", "？")) and ko_ok(q)) or is_repeat(q, self.asked_texts, th=0.6): self.spec_why = f"만든 질문이 검사에 걸림: {q[:40]}"; return
+        if self.cur is cur:
+            typ = str(d.get("type", "")).strip()[:12] or "근거"; lead = FU_LEAD_CHAIN if self.followups >= 1 else FU_LEAD_CANNED
+            self.spec_fu = {"qid": cur.id, "text": partial, "q": q, "type": typ, "sent": self.refs_for(q, 1), "lead": lead, "say": f"{lead} {q}", "gap": gap, "quote": quote}
+            self.spec_why = ""
     async def _spec(self, partial: str, cur):
         try:
+            llm = self.gap_llm()
+            if llm is not None: await self._spec_gap(llm, partial, cur); return
             g = self.find_ground(partial, cur)
             if not g: self.spec_why = "내 말에서 지문에 근거가 있는 새 단어를 못 찾음"; return        # nothing in the passage to base it on: no follow-up (never an ungrounded one)
             sent, terms = g; typ = self.pick_fu_type(partial, sent, terms[0])
@@ -375,6 +406,11 @@ class QAEngine:
             except Exception: pass
             v = {"verdict": verdict, "why": why, "ref": ref}
         self.__dict__.setdefault("verdicts", []).append(v); return v
+    def add_violation_question(self, hit: dict):
+        """A broken requirement found by the check: asked next, ahead of everything prepared (it names the speaker's own words)."""
+        q = f"앞서 '{hit['quote'].rstrip('.')[:60]}'라고 하셨는데, 필수 요건은 어떻게 지키실 건가요?"
+        item = Question(q, Action.CHALLENGE, None, 1.5, "guard", hit.get("requirement", "")); item.gap = f"필수 요건 위반 가능: {hit.get('requirement', '')}"
+        if not any(x.text == q for x in self.queue.pending()): self.queue.items.append(item); self.__dict__["urgent_q"] = item
     def next_action(self, v: dict, a: Assessment) -> Action:
         """Never drill one area twice: wrong / don't-know -> new area; right or partial -> at most one deeper follow-up, then new area."""
         if a.contradictions and self.followups < 1: return Action.CHALLENGE
@@ -382,11 +418,19 @@ class QAEngine:
         return Action.DEEPEN if self.followups < MAX_FU else Action.SWITCH      # follow-up of a follow-up allowed, at most MAX_FU per question
     def sync_bank(self):
         """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""
+        if getattr(self, "live", None) is not None:
+            from .live_questions import sync_queue
+            if sync_queue(self, self.live) >= 10:
+                for q in self.queue.items:
+                    if q.source == "bank" and q.status == "pending": q.status = "discarded"
+                return
         b = getattr(self, "_bank", None)
         if not b: return
         i = getattr(self, "_bank_i", 0)
         for e in b["qs"][i:]:
-            q = Question(e["q"], Action.DEEPEN if i == 0 else Action.SWITCH, None, 1.0 - 0.02 * i, "bank", ""); q.bank = e; self.queue.add(q); i += 1
+            prio = 1.0 - 0.02 * i
+            if i and getattr(self, "has_plan", False): from .importance import bank_priority; prio = bank_priority(i)     # planned (important) questions come first; the opening question stays first
+            q = Question(e["q"], Action.DEEPEN if i == 0 else Action.SWITCH, None, prio, "bank", ""); q.bank = e; self.queue.add(q); i += 1
         self._bank_i = i
     async def _topic_question(self, topic: str) -> str:
         buf = ""
@@ -403,14 +447,22 @@ class QAEngine:
         if not topic: return None
         try: txt = await asyncio.wait_for(self._topic_question(topic), 4)
         except Exception: txt = ""
-        if not (8 <= len(txt) <= 120): txt = self._topic_template(topic)
+        if not (8 <= len(txt) <= 120) or txt in self.asked_texts: txt = self._topic_template(topic)
+        for _ in range(4):                                                   # never the same sentence twice
+            if txt not in self.asked_texts: break
+            topic = self._next_topic(topic) or topic; txt = self._topic_template(topic)
         return Question(txt, Action.SWITCH, None, 0.4, "skip", "")
     def _pop_fresh(self):
         self.sync_bank()
         while True:
             q = self.queue.pop()
             if q is None: return None
-            if not self._seen(q.text): return q
+            seen = q.text in self.asked_texts if q.source in ("plan", "live") else self._seen(q.text)      # planned questions share a sentence shape: only the exact same one counts as asked
+            if not seen and not self._blocked(q): return q
+    def _blocked(self, q) -> bool:
+        """Questions the person has mastered in earlier practices (ledger): never asked again."""
+        fn = getattr(self, "blocked_fn", None)
+        return bool(fn and fn(q))
     def _next_topic(self, hint: str = "") -> str | None:
         """Next passage sentence for a question made on the spot: the one FARTHEST from the sentences already used (early -> middle -> late, never the neighbourhood of the last topic)."""
         allr = self._all(); used = self.__dict__.setdefault("used_topics", set())
@@ -425,10 +477,11 @@ class QAEngine:
     def _topic_template(self, sent: str) -> str:
         """Safe question when the model could not make one: about the rarest term of the sentence (never the raw sentence, which carries timestamps / fragments)."""
         cands = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9_\-]{2,}|[가-힣]{3,}", sent) if re.search(r"[A-Za-z]", t) or self._term_ok(t)]
-        if not cands: return "이 부분의 핵심 내용을 본인의 말로 설명해 주시겠어요?"
-        return f"{min(cands, key=lambda t: (self._df(t), -len(t)))}에 대해 본인의 말로 설명해 주시겠어요?"
+        if not cands: return "제안서의 수치나 기간 중 하나를 골라 그 근거를 말씀해 주시겠어요?"
+        return f"{min(cands, key=lambda t: (self._df(t), -len(t)))}의 근거나 수치를 말씀해 주시겠어요?"
 
     def first_question(self) -> Question | None:
+        if getattr(self, "live", None) is not None: self.sync_bank()
         q = self.queue.pop()
         if q: self._asked(q)
         return q
@@ -452,10 +505,12 @@ class QAEngine:
         """Zero-LLM assessment for the fast track (Q2/Q4): rule contradictions + length/number/keyword sufficiency heuristics."""
         a = Assessment(); c = numeric_conflict(answer, self._all())
         if c: a.contradictions.append(c)
-        for p in self.answers:
-            for x in numbers(answer):
-                for y in numbers(p):
-                    if _unit(x) == _unit(y) and _num(x) != _num(y) and len(_kw(answer) & _kw(p)) >= 3: a.contradictions.append(f"이전 '{y}' vs '{x}'")
+        pc = prior_conflict(answer, self.answers)
+        if pc: a.contradictions.append(f"이전 '{pc[0]}' vs '{pc[1]}'")
+        g = getattr(self.policy, "guard", None)                          # the requirement check that ran beside the speech: used only if it has already finished
+        if g is not None:
+            g.on_late = self.add_violation_question
+            if g.found: self.add_violation_question(g.found); g.found = None
         w = len(answer.split()); kq = _kw(self.cur.text) if self.cur else set()
         a.sufficiency = min(1.0, 0.25 + (0.25 if numbers(answer) else 0) + (0.2 if w >= 15 else 0) + (0.2 if len(kq & _kw(answer)) >= 2 else 0) + (0.1 if w >= 30 else 0))
         a.off_topic = 0.8 if w >= 25 and len(kq & _kw(answer)) == 0 else 0.0
@@ -463,6 +518,19 @@ class QAEngine:
 
     async def plan_and_stream(self, answer: str, a: Assessment, forced_action: Action | None = None, verdict: dict | None = None, interject_kind: str | None = None):
         """Decide action, then yield (action, token) pairs. Question strategy changes which path is used."""
+        _clar = clarify.classify(answer) if (self.cur and interject_kind is None) else None
+        if _clar:                                                    # "다시 말씀해 주세요" / "더 쉽게 말씀해 주세요": not an answer; the SAME question word for word (easier wording is NOT given: the questioner keeps its stance)
+            self.last_clarify = _clar                                # runtime flags the turn (never graded) and tells the screen
+            for w in re.findall(r"\S+\s*", self.cur.text): yield Action.REPEAT, w
+            return
+        u = self.__dict__.get("urgent_q")
+        if u is not None and u.status == "pending" and interject_kind is None:      # a broken requirement is asked next, whatever else was planned
+            self.urgent_q = None; u.status = "asked"; self.answers.append(answer); self.cur = u; self.asked_texts.append(u.text); self.followups = 0
+            self.spoken_full = u.text; self.heard_chars = len(u.text); self._record(answer, a, Action.CHALLENGE, u.text)
+            for w in re.findall(r"\S+\s*", u.text): yield Action.CHALLENGE, w
+            return
+        if interject_kind is None and getattr(self, "has_plan", False) and not self._dont_know(answer):
+            from .importance import revise_plan; revise_plan(self, answer)     # points just explained are not asked for again
         elapsed = (time.monotonic() - self.t0) / 1800
         act = forced_action or decide_action(a, self.followups, self.queue.peek() is not None, elapsed_ratio=elapsed)
         if act == Action.END and getattr(self, "keep_going", False): act = Action.DEEPEN     # live experiment: only the user ends the session (never run out of questions)
@@ -496,6 +564,7 @@ class QAEngine:
                 sp = getattr(self, "spec_fu", None)
                 if sp and sp.get("q") == ft: nq.ref_text = sp["sent"]; self.__dict__.setdefault("used_sents", set()).add(sp["sent"]); self.last_fu_type = sp["type"]       # the chain continues from this sentence
                 is_spec = bool(sp and sp.get("q") == ft)
+                if is_spec: nq.gap = sp.get("gap", ""); nq.gap_quote = sp.get("quote", "")
                 lead = "" if act == Action.CHALLENGE else (sp.get("lead") if is_spec and sp.get("lead") else self.lead_for(None))
                 ft_say = f"{lead} {ft}".strip()
                 self.cur_fu = {"type": (sp["type"] if is_spec else "미리 만든 후보") if act != Action.CHALLENGE else "모순 지적", "depth": self.followups + 1}
@@ -504,12 +573,24 @@ class QAEngine:
                 self._record(answer, a, act, ft)
                 for w in re.findall(r"\S+\s*", ft_say): yield act, w
                 return
-            if act != Action.CHALLENGE and getattr(self, "keep_going", False) and getattr(self, "_bank", None):     # no follow-up finished in time: drop it, ask the next prepared question instead
+            if getattr(self, "keep_going", False):     # no follow-up finished in time: drop it, ask the next prepared question instead
                 q = self._pop_fresh()
                 if q:
                     self._asked(q); self.answers.append(answer); self._record(answer, a, Action.SWITCH, q.text)
                     for w in re.findall(r"\S+\s*", q.text): yield Action.SWITCH, w
                     return
+        if getattr(self, "keep_going", False) and getattr(self, "fast_followup", True) and not interject_kind:
+            # Time guarantee: after 'answer done' nothing is written by the model. Prepared question, else a fixed sentence about an unused passage sentence.
+            q = self._pop_fresh()
+            if q:
+                self._asked(q); self.answers.append(answer); self._record(answer, a, Action.SWITCH, q.text)
+                for w in re.findall(r"\S+\s*", q.text): yield Action.SWITCH, w
+                return
+            topic = self._next_topic(answer[-200:])
+            txt = self._topic_template(topic) if topic else "방금 말씀하신 내용에서 가장 확신하는 근거 하나를 더 말씀해 주시겠어요?"
+            self._asked(Question(txt, Action.SWITCH, None, 0.4, "fallback", "", status="asked")); self.answers.append(answer); self._record(answer, a, Action.SWITCH, txt)
+            for w in re.findall(r"\S+\s*", txt): yield Action.SWITCH, w
+            return
         ev = self.cur.evidence if self.cur else ""
         if a.contradictions and self.cur and self.cur.req_id:
             ev = ev or self.cov.reqs[self.cur.req_id].text

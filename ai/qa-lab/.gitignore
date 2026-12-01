@@ -31,3 +31,11 @@ data/live_runs/
 models/
 samples/tts/
 backups/
+
+# Q&A benchmark inputs and outputs: contain real RFP/proposal content, never commit
+data/qna_benchmark/
+# (the cache and spend files live under data/qna_benchmark/)
+data/ledger/
+data/live_runs/
+# local record of OpenAI token use
+data/openai_usage*
