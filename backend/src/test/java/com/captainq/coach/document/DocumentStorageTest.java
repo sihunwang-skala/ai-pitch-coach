@@ -104,6 +104,17 @@ class DocumentStorageTest {
     }
 
     @Test
+    void 최종_키는_업로드용_키와_다르고_업로드_키_모양이_아님() {
+        DocumentStorage storage = storage();
+        String key = storage.newUploadKey(7L, DocumentType.RFP, "공고문.pdf");
+
+        String verified = storage.verifiedKeyOf(key);
+
+        assertThat(verified).isEqualTo(key.replace(".pdf", "/original.pdf"));
+        assertThat(storage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", verified)).isFalse(); // 완료에 최종 키를 보내도 안 받음
+    }
+
+    @Test
     void 업로드_주소는_확장자로_정한_파일_종류로_서명() {
         ObjectStorage objectStorage = mock(ObjectStorage.class);
         DocumentStorage storage = new DocumentStorage(objectStorage, legacyDir().toString());

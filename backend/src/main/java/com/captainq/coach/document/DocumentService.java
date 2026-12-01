@@ -50,32 +50,42 @@ public class DocumentService {
      */
     @Transactional
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
-        return record(proposalId, type, file.getOriginalFilename(), pageCount,
+        return record(lockProposal(proposalId), type, file.getOriginalFilename(), pageCount,
                 version -> documentStorage.save(proposalId, type, version, file));
     }
 
     /**
-     * 자료 올리기 - 업로드 완료. 브라우저가 S3에 직접 올린 파일(storageKey)을 이 종류의 최신 버전으로 기록한다.
+     * 자료 올리기 - 업로드 완료. DocumentUploader가 확인해서 최종 키(storageKey)에 저장한 파일을 이 종류의 최신 버전으로 기록한다.
      * 키 모양·크기·쪽 수는 DocumentUploader가 트랜잭션 전에 확인함.
-     * 같은 키로 완료를 두 번 불러도(응답이 끊겨 다시 부름) 버전을 또 올리지 않고 그대로 돌려줌
+     * 같은 키로 완료를 두 번 불러도(응답이 끊겨 다시 부름, 동시에 두 번) 버전을 또 올리지 않고 그대로 돌려줌 —
+     * 늘 있는 제안 줄을 먼저 잠가서, 처음 올리는 종류(잠글 문서 줄이 아직 없음)여도 두 요청이 차례로 판단함 (#175 지원 님 P1)
      */
     @Transactional
     public DocumentResponse completeUpload(Long proposalId, DocumentType type, String fileName, String storageKey,
                                            Integer pageCount) {
-        getProposalEntity(proposalId);
+        Proposal proposal = lockProposal(proposalId);
         Optional<Document> same = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type)
                 .filter(document -> storageKey.equals(document.getStorageKey()));
         if (same.isPresent()) {
             return DocumentResponse.from(same.get());
         }
-        return record(proposalId, type, fileName, pageCount, version -> storageKey);
+        return record(proposal, type, fileName, pageCount, version -> storageKey);
+    }
+
+    // 그 제안의 이 종류 문서가 지금 이 키면 그 문서 (업로드 완료를 다시 부른 것인지 볼 때). 아니면 빈 Optional
+    public Optional<DocumentResponse> findCurrent(Long proposalId, DocumentType type, String storageKey) {
+        return documentRepository.findByProposalIdAndType(proposalId, type)
+                .filter(document -> storageKey.equals(document.getStorageKey()))
+                .map(DocumentResponse::from);
     }
 
     // 새 파일을 이 종류의 문서로 기록. 같은 종류가 있으면 줄을 새로 만들지 않고 버전만 올림
     // keyFor: 새 버전 번호 → 파일의 저장소 키 (multipart는 이때 저장하고, 업로드 완료는 이미 올라간 키)
-    private DocumentResponse record(Long proposalId, DocumentType type, String originalName, Integer pageCount,
+    // proposal: 부르는 쪽이 먼저 잠근 제안 (lockProposal) — 처음 올리는 종류는 잠글 문서 줄이 없어서,
+    // 두 요청이 같이 새 줄을 만들다 유일 제약(제안+종류)에 걸리지 않게 제안 줄로 차례를 세움
+    private DocumentResponse record(Proposal proposal, DocumentType type, String originalName, Integer pageCount,
                                     IntFunction<String> keyFor) {
-        Proposal proposal = getProposalEntity(proposalId);
+        Long proposalId = proposal.getId();
         // 줄을 잠그고 읽음 — 장표 그림 수 저장과 차례를 세워서 옛 그림이 저장소에 남지 않게 (DocumentRepository 주석)
         Optional<Document> found = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type);
 
@@ -89,8 +99,11 @@ public class DocumentService {
             document.replaceFile(originalName, storageKey);
 
             // 순서: 새 파일 저장 → DB 커밋 → 이전 파일 삭제. 이전 파일을 먼저 지우면 커밋이 실패했을 때 둘 다 잃음
+            // 이전 키가 새 키와 같으면(같은 파일) 지우지 않음 — 지우면 방금 기록한 원본이 사라짐
             AfterCommit.run(() -> {
-                documentStorage.delete(previousKey);
+                if (!previousKey.equals(storageKey)) {
+                    documentStorage.delete(previousKey);
+                }
                 deletePreviewImages(previousPreview);
             });
         } else {
@@ -116,7 +129,7 @@ public class DocumentService {
      */
     @Transactional
     public void deleteDocument(Long proposalId, Long documentId) {
-        Proposal proposal = getProposalEntity(proposalId);
+        Proposal proposal = lockProposal(proposalId); // 올리기와 같은 순서(제안 → 문서)로 잠가서 서로 기다리다 멈추지 않게
         Document document = documentRepository.findByIdForUpdate(documentId) // 잠그는 이유는 uploadDocument와 같음
                 .filter(found -> found.getProposal().getId().equals(proposalId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
@@ -253,6 +266,12 @@ public class DocumentService {
         if (!allowed) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
         }
+    }
+
+    // 제안 줄을 잠그고 읽음 (select ... for update). 문서 올리기·지우기는 늘 이것부터 → 같은 제안의 문서 일은 한 번에 하나씩
+    private Proposal lockProposal(Long proposalId) {
+        return proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
     }
 
     private Proposal getProposalEntity(Long proposalId) {

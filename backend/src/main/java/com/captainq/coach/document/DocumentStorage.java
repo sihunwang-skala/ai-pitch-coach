@@ -21,7 +21,10 @@ import java.util.regex.Pattern;
  * 올린 문서(RFP·제안서·발표 자료) 원본을 저장하고 꺼내는 일만 담당.
  * 저장소는 영상·장표 그림과 같은 ObjectStorage — 배포는 S3, 로컬은 폴더(storage.local-dir).
  * 올리기는 영상과 같은 방식: 업로드 주소 발급(newUploadKey · createUploadUrl) → 브라우저가 S3에 직접 PUT → 완료 확인 (12/1 인서 님)
- * 백엔드를 거치지 않아서 배포 인그레스의 요청 크기 한도(20MB)에 걸리지 않음
+ * 백엔드를 거치지 않아서 배포 인그레스의 요청 크기 한도에 걸리지 않음.
+ * 완료 때 확인한 내용은 브라우저가 쓸 수 없는 최종 키(verifiedKeyOf)에 서버가 저장하고, 업로드용 키는 지움 —
+ * 업로드 주소가 살아 있는 동안 같은 주소로 다른 내용을 올려도 기록된 문서는 그대로 (#175 지원 님 P2).
+ * 완료되지 않은 업로드(주소만 받고 그만둠, PUT 뒤 완료 실패)의 업로드용 키는 S3 수명 주기 규칙(15분, 지원 님)으로 지워짐
  *
  * 예전에는 서버 폴더(document.storage-dir)에 바로 썼는데, 배포 컨테이너는 일반 사용자로 돌아서 그 폴더(/app/uploads)에
  * 쓸 권한이 없어 문서 올리기가 늘 500(DOCUMENT_UPLOAD_FAILED)이었음.
@@ -67,6 +70,32 @@ public class DocumentStorage {
         String pattern = Pattern.quote(keyPrefix(proposalId, type)) + UUID_PATTERN
                 + Pattern.quote(extensionOf(fileName));
         return key.matches(pattern);
+    }
+
+    /**
+     * 업로드용 키 → 최종 키. 예 "proposals/1/RFP/{uuid}.pdf" → "proposals/1/RFP/{uuid}/original.pdf"
+     * 업로드 주소는 업로드용 키 하나에만 서명돼서 브라우저는 최종 키에 쓸 수 없음. 같은 업로드면 늘 같은 최종 키라
+     * 완료를 다시 불러도 같은 문서로 알아봄
+     */
+    public String verifiedKeyOf(String uploadKey) {
+        String extension = extensionOf(uploadKey);
+        return uploadKey.substring(0, uploadKey.length() - extension.length()) + "/original" + extension;
+    }
+
+    /**
+     * 확인한 내용을 최종 키에 저장. 이미 있으면 덮어쓰지 않음(처음 한 번만) — 완료가 두 번 와도 처음 확인한 내용이 남음.
+     * 못 쓰면 DOCUMENT_UPLOAD_FAILED
+     */
+    public void putVerified(String key, byte[] content) {
+        try {
+            if (objectStorage.findSize(key).isPresent()) {
+                return;
+            }
+            objectStorage.put(key, content, contentTypeOf(key));
+        } catch (BusinessException e) { // STORAGE_UNAVAILABLE
+            log.error("확인한 문서 저장 실패 key={}", key, e);
+            throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
+        }
     }
 
     // 업로드 주소 (presigned PUT). 파일 종류는 확장자로 정해서 서명 — 브라우저는 받은 헤더를 그대로 넣어 올림

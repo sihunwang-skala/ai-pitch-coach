@@ -55,10 +55,12 @@ public class DocumentController {
         return documentUploader.completeUpload(proposalId, request);
     }
 
-    // 예전 방식 (파일을 백엔드로 보냄). 배포 인그레스가 20MB까지만 받아서 화면은 위 두 단계를 씀
+    // 예전 방식 (파일을 백엔드로 보냄). 화면은 위 두 단계를 쓰고, 이건 Swagger로 시험할 때 씀
     // 프론트가 FormData로 type·file 두 칸을 보냄
     // 같은 종류 재업로드는 새로 만드는 게 아니라 교체라서 201이 아니라 200
-    @Operation(summary = "개요 - 문서 업로드 (같은 종류면 버전 올림)")
+    @Operation(summary = "개요 - 문서 업로드 (예전 방식, 같은 종류면 버전 올림)",
+            description = "화면은 /uploads → S3 PUT → /complete를 씀. 이 API는 파일이 백엔드를 거쳐서 "
+                    + "배포에서는 인그레스 요청 크기 한도(50MB)에도 걸림")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public DocumentResponse uploadDocument(@PathVariable Long proposalId,
                                            @RequestParam DocumentType type,

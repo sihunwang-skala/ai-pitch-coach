@@ -41,6 +41,8 @@ class DocumentServiceTest {
     @BeforeEach
     void setUp() {
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal)); // 올리기·지우기는 제안 줄부터 잠금
+        when(proposal.getId()).thenReturn(7L);
         when(documentRepository.save(any(Document.class))).thenAnswer(call -> call.getArgument(0));
         // 잠그고 읽는 쿼리는 여기서는 그냥 읽는 것과 같게 (잠금 자체는 SlidePreviewSaveTest가 실제 DB로 확인)
         when(documentRepository.findByProposalIdAndTypeForUpdate(any(), any())).thenAnswer(call ->
@@ -67,23 +69,24 @@ class DocumentServiceTest {
     }
 
     @Test
-    void 업로드_완료_브라우저가_올린_키로_버전을_올리고_이전_파일은_커밋_뒤에_지움() {
+    void 업로드_완료_확인한_최종_키로_버전을_올리고_이전_파일은_커밋_뒤에_지움() {
         Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
-        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.hwp";
+        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001/original.hwp";
 
         DocumentResponse response = service.completeUpload(7L, DocumentType.RFP, "공고문.hwp", key, null);
 
         assertThat(response.version()).isEqualTo(2);
         assertThat(response.fileName()).isEqualTo("공고문.hwp");
         assertThat(existing.getStorageKey()).isEqualTo(key);
+        verify(proposalRepository).findByIdForUpdate(7L); // 제안 줄부터 잠금 (P1)
         verify(documentStorage, never()).save(any(), any(), anyInt(), any()); // 파일은 이미 저장소에 있음
         verify(documentStorage).delete("proposals/7/RFP/v1.pdf"); // 트랜잭션 밖이라 바로 (AfterCommit)
     }
 
     @Test
     void 업로드_완료를_같은_키로_두_번_불러도_버전을_또_올리지_않음() {
-        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf";
+        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001/original.pdf";
         Document existing = Document.uploaded(proposal, DocumentType.RFP, "공고문.pdf", key);
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
 
