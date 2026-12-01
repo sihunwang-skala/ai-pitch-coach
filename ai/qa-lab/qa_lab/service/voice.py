@@ -14,7 +14,7 @@ from ..core.interjection import make_policy
 from ..core.contracts_util import synthetic_assessment
 from ..core.live_questions import question_meta
 from ..core import ledger as LD
-from ..core.evaluators import evaluator_of, voice_of, BY_KEY
+from ..core.evaluators import ALL, evaluator_of, voice_of, BY_KEY
 from ..core.panel import brief, owner_of
 from ..core.user_questions import add_converted, quick_convert, ref_for, MAX_USER_Q
 from .speech import IN_RATE, OUT_RATE
@@ -173,10 +173,27 @@ class VoiceSession:
                 canned = self.e.canned_followup("")
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
-                for text in likely[:3] + self.e.next_interjections(): self._prepare_voice(text)      # same evaluator; an interruption cannot be waited for
+                for text in likely[:3]: self._prepare_voice(text)                                    # same evaluator as the one asking
+                nxt = self._next_interrupter()
+                for text in self.e.next_interjections(): self._prepare_voice(text, nxt)              # an interruption cannot be waited for: voiced in the voice of who would cut in
                 if waiting: self._prepare_voice(waiting[0].text, self._owner(waiting[0].text, waiting[0]))          # a new question: its own evaluator
             except Exception: pass                                     # voicing ahead only saves time; it must never end the session
             await asyncio.sleep(0.5)
+
+    def _interrupter(self, kind: str, words: str) -> str:
+        """Who cuts in. A wrong figure or a broken requirement goes to the evaluator whose field it is. Any other interruption goes to
+        the evaluator who has interrupted least so far in this practice, never to the one who is asking at the moment."""
+        if kind.startswith("contradiction"):
+            who = evaluator_of(words)
+            if who != "business": return who
+        pick = self._next_interrupter()
+        counts = self.__dict__.setdefault("interrupts", {}); counts[pick] = counts.get(pick, 0) + 1
+        return pick
+
+    def _next_interrupter(self) -> str:
+        """The evaluator who would cut in next (same rule as _interrupter, nothing counted). Used to voice the ahead-of-time lines."""
+        counts = self.__dict__.get("interrupts", {}); busy = self.evaluator
+        return min((e.key for e in ALL if e.key != busy), key=lambda k: (counts.get(k, 0), [e.key for e in ALL].index(k)))
 
     def _owner(self, text: str, q=None) -> str:
         """Whose question this is: the agent that made it or was given it, else the words of the question."""
@@ -273,9 +290,7 @@ class VoiceSession:
         asked = self.e.cur.text if self.e.cur else ""; meta_now = self._meta()
         self.e.accept_interjection(q, text, synthetic_assessment(d), act)
         self.turns.append({"question": asked, "answer": text, "interrupted": d.kind, "next": q, **meta_now}); self.open_answer = False
-        if d.kind.startswith("contradiction"):                       # a wrong figure or a broken requirement: the examiner who knows that field cuts in
-            expert = evaluator_of(f"{d.reason} {q}")
-            if expert != "business": self.evaluator = expert
+        self.evaluator = self._interrupter(d.kind, f"{d.reason} {q}")          # anyone may cut in; the one who knows the field does for a wrong figure
         await self._event({"type": "AGENT_INTERJECTED", "kind": d.kind, "reason": d.reason})
         await self._event({"type": "AGENT_THINKING"})
         await self.ask(q, interjection=True)

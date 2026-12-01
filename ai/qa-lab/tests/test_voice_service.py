@@ -264,3 +264,10 @@ def test_the_reason_for_not_hearing_fits_what_was_recorded():
     assert loudness(SILENT) == 0 and loudness(LOUD) > 2000 and loudness(b"") == 0
     quiet_with_one_click = SILENT * 4 + LOUD[:640]
     assert loudness(quiet_with_one_click) < 40
+
+def test_any_evaluator_may_interrupt_but_never_the_one_who_is_asking():
+    from qa_lab.service.voice import VoiceSession
+    s = VoiceSession.__new__(VoiceSession); s.evaluator = "tech"
+    picks = [s._interrupter("off_topic", "") for _ in range(10)]
+    assert "tech" not in picks and len(set(picks)) == 5                  # spread over the others, not one of them
+    assert s._interrupter("contradiction_rfp", "예산 150명 규모 숫자가 다릅니다") == "price"
