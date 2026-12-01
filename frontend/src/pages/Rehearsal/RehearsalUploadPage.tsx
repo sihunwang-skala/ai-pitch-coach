@@ -104,6 +104,7 @@ function Upload({ proposalId }: { proposalId: number }) {
   }
 
   async function handleFile(file: File) {
+    if (isBusy) return; // 올리거나 다시 시작하는 중에 끌어다 놓은 파일은 받지 않음 (요청이 겹치지 않게)
     const problem = validateVideo(file);
     setFileError(problem);
     if (problem !== null) return;
