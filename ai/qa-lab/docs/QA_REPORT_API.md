@@ -28,7 +28,7 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
                            "good": "…", "improve": "…", "better_answer": "",     // 빈 글자 = 자료에서 예시 답을 못 만듦
                            "needs_check": false, "evidence": [{"source":"제안서","quote":"…"}],
                            "lens": "성능·안정성", "mine": false, "review": false, "interrupt_kind": null } ] } ],
-  "unanswered": [ { "question": "…", "kind": "question", "reason": "답변 없음" } ],  // 받아쓰기 실패 | 시간이 없어 묻지 못함
+  "unanswered": [ { "question": "…", "kind": "followup", "reason": "답 못함", "ref": "3-2", "evaluator": "security" } ],  // 답 못함(모름) | 답변 없음 | 받아쓰기 실패 | 시간이 없어 묻지 못함(ref 없음). items에도 ref가 있고, evaluators에는 looks_at(보는 것)이 있음
   "coming_back": { "next": [ {"question":"…","reason":"틀렸거나 부족했던 질문","from_practice":2,"correct":0,"need":2} ], "later": [], "done": [] },
   "review_state": { "practice": 1, "items": { } } }
 ```

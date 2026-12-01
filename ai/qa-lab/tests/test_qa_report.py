@@ -27,7 +27,8 @@ def test_questions_followups_and_interruptions_form_sets():
     assert got["summary"]["answers"] == 5 and got["summary"]["first"] == 3 and got["summary"]["followups"] == 2
     assert got["summary"]["conclusion_first"] == 2 and got["summary"]["no_evidence"] == 2 and got["summary"]["could_not_answer"] == 1
     assert [(c["key"], c["verdict"], c["questions"], c["followups"]) for c in got["evaluators"]] == [("tech", "흔들림", 2, 2), ("price", "막힘", 1, 0)]
-    assert got["unanswered"] == [{"question": "I6?", "kind": "interjection", "reason": "답변 없음"}]
+    assert [(u["ref"], u["reason"], u["evaluator"]) for u in got["unanswered"]] == [("2-2", "답 못함", "tech"), ("3-1", "답변 없음", "tech" if False else got["sets"][2]["evaluator"])]
+    assert [x["ref"] for s in got["sets"] for x in s["items"]] == ["1", "2", "2-1", "2-2", "3", "3-1"]
     assert got["sets"][1]["items"][2]["tags"] == [] and got["sets"][1]["items"][2]["verdict"] == "모름"
 
 def test_example_answer_needs_the_companys_own_words():

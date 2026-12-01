@@ -434,7 +434,15 @@ class QAEngine:
         if v["verdict"] in ("모름", "틀림"): return Action.SWITCH
         queue = getattr(self, "queue", None)
         if self.followups >= 1 and queue is not None and any(q.source in ("user", "review") for q in queue.pending()): return Action.SWITCH      # the person's own questions must all get their turn
+        if self.followups >= 1 and self._someone_waits(): return Action.SWITCH        # an evaluator who has not spoken yet comes before a second follow-up
         return Action.DEEPEN if self.followups < MAX_FU else Action.SWITCH      # follow-up of a follow-up allowed, at most MAX_FU per question
+    def _someone_waits(self) -> bool:
+        """With the panel on: is there an evaluator with a waiting question who has not opened a topic in this practice?"""
+        if not getattr(getattr(self, "live", None), "panel", False): return False
+        from .panel import owner_of
+        rows = [q for q in self.queue.items if q.source == "live"]
+        spoke = {owner_of(q.live) for q in rows if q.status == "asked"}
+        return any(q.status == "pending" and owner_of(q.live) not in spoke for q in rows)
     def sync_bank(self):
         """Move questions the background bank has finished since the last call into the live queue (each keeps a link to its model answer)."""
         if getattr(self, "live", None) is not None:

@@ -38,10 +38,50 @@ def test_the_supervisor_owns_the_shared_questions_and_the_words_decide_until_the
     asyncio.run(P.supervise(lq))
     assert a["evaluator"] == "people" and "evaluator" not in b          # an unknown name is not taken
 
-def test_one_examiner_does_not_take_over_but_rank_order_stays():
-    rows = [{"id": i, "rank": r, "evaluator": e} for i, (r, e) in enumerate([(2, "tech"), (2, "tech"), (2, "tech"), (2, "price"), (3, "tech"), (3, "tech"), (3, "tech"), (4, "people")])]
-    got = P.spread(rows)
-    assert [x["id"] for x in got][:4] == [0, 1, 3, 2] and [x["rank"] for x in got] == sorted(x["rank"] for x in got) and len(got) == 8
+COUNTS = {"business": 10, "tech": 2, "security": 3, "price": 20, "people": 11, "external": 3}          # the owner's example
+
+def rows_for(counts):
+    rows = [{"id": f"{k}-{i}", "rank": 2, "evaluator": k} for k, n in counts.items() for i in range(n)]
+    return sorted(rows, key=lambda r: int(r["id"].split("-")[1]))
+
+def test_everyone_gets_two_turns_in_random_rounds_before_anyone_gets_a_third():
+    orders = set()
+    for seed in range(20):
+        got = P.take_turns(rows_for(COUNTS), seed=seed)
+        first = [r["evaluator"] for r in got[:12]]
+        assert sorted(first[:6]) == sorted(COUNTS) and sorted(first[6:]) == sorted(COUNTS)          # two full rounds
+        assert len(got) == 49 and len({r["id"] for r in got}) == 49 and all(a != b for a, b in zip(first, first[1:]))
+        for k in COUNTS: assert [r["id"] for r in got if r["evaluator"] == k] == [f"{k}-{i}" for i in range(COUNTS[k])]        # own order kept
+        most = max(__import__("collections").Counter(r["evaluator"] for r in got[:18]).values())
+        assert most <= 4                                                                           # 49 questions, and still nobody takes over
+        orders.add(tuple(first))
+    assert len(orders) > 5 and P.take_turns(rows_for(COUNTS), seed=3) == P.take_turns(rows_for(COUNTS), seed=3)
+
+def test_the_opener_stays_and_what_was_asked_counts():
+    rows = rows_for({"tech": 3, "price": 3})
+    assert P.take_turns(rows, seed=1)[0] is rows[0]
+    got = P.take_turns(rows, {"tech": 2}, seed=1)                  # tech already opened two topics: price catches up first
+    assert [r["evaluator"] for r in got[:2]] == ["price", "price"]
+    assert [r["evaluator"] for r in P.take_turns(rows_for({"tech": 4, "people": 1}), seed=2)].index("people") <= 2          # few questions: still early
+
+def test_a_second_follow_up_waits_while_an_evaluator_has_not_spoken():
+    from qa_lab.contracts import Action, Question, Assessment
+    eng = QAEngine(type("L", (), {})(), [], strategy="two_track", interjection="rule"); eng.live = type("Q", (), {"panel": True})()
+    def q(key, status):
+        x = Question(key + "?", Action.SWITCH, None, 0.5, "live", "", status=status); x.live = {"evaluator": key, "question": key + "?"}; return x
+    eng.queue.items = [q("tech", "asked"), q("price", "pending")]; eng.followups = 1
+    assert eng.next_action({"verdict": "맞음"}, Assessment()) == Action.SWITCH
+    eng.queue.items = [q("tech", "asked"), q("price", "asked"), q("tech", "pending")]
+    assert eng.next_action({"verdict": "맞음"}, Assessment()) == Action.DEEPEN
+
+def test_two_agents_may_ask_about_the_same_sentence_from_their_own_side():
+    lq = LiveQuestions("", PROP, make([]), make([])); lq.pool.per_quote = 1
+    quote = "투입 인력은 총 7명이며 교육은 두 번 진행한다"
+    ask = lambda t: {"questions": [{"kind": "위험대응", "question": t, "proposal_quote": quote}]}
+    assert lq.pool.add(ask("일곱 명의 역할은 어떻게 나누시나요?"), 0, "발표 전") == 1
+    assert lq.pool.add(ask("교육을 맡을 사람이 그만두면 누가 이어받나요?"), 0, "x", owner="people") == 1
+    assert lq.pool.add(ask("인건비는 어떤 단가로 계산하셨나요?"), 0, "x", owner="price") == 1
+    assert lq.pool.add(ask("인건비에 교육 비용도 들어가 있습니까?"), 0, "x", owner="price") == 0          # its own limit still holds
 
 def test_each_agent_has_its_own_brief():
     briefs = {P.brief(e.key) for e in ALL}

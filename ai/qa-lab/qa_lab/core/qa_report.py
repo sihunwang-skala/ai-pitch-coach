@@ -106,6 +106,7 @@ def build(turns_items: list[dict]) -> dict:
         if item["kind"] == "question" or not sets: sets.append({"n": len(sets) + 1, "evaluator": item["evaluator"], "items": [], "_raw": []})
         view["n"] = sum(len(s["items"]) for s in sets) + 1                      # 질문 1, 2, 3 ... in the order asked
         sets[-1]["items"].append(view); sets[-1]["_raw"].append(item)
+    raws = [s["_raw"] for s in sets]
     for s in sets:
         raw = s.pop("_raw"); m = _mean(raw)
         s["followups"] = sum(i["kind"] == "followup" for i in s["items"]); s["interjections"] = sum(i["kind"] == "interjection" for i in s["items"])
@@ -116,7 +117,7 @@ def build(turns_items: list[dict]) -> dict:
         mine = [i for i in turns_items if i["evaluator"] == key]
         if not mine: continue
         m = _mean(mine)
-        cards.append({"key": key, "name": name, "verdict": "평가하지 못함" if m is None else "잘 받아냄" if m >= 0.75 else "흔들림" if m >= 0.35 else "막힘",
+        cards.append({"key": key, "name": name, "looks_at": ev.looks_at, "verdict": "평가하지 못함" if m is None else "잘 받아냄" if m >= 0.75 else "흔들림" if m >= 0.35 else "막힘",
                       "questions": sum(i["kind"] == "question" for i in mine), "followups": sum(i["kind"] == "followup" for i in mine),
                       "interjections": sum(i["kind"] == "interjection" for i in mine), "good": _first(mine, "good"), "improve": _first(mine, "improve")})
     answered = [i for i in turns_items if i["answer"]]; graded = [i for i in answered if i.get("grade")]
@@ -127,5 +128,12 @@ def build(turns_items: list[dict]) -> dict:
                "conclusion_first": sum(i["grade"]["conclusion_first"] for i in graded),
                "no_evidence": sum(not i["grade"]["has_evidence"] and i["grade"]["verdict"] != "모름" for i in graded),
                "could_not_answer": sum(i["grade"]["verdict"] == "모름" for i in graded)}
-    unanswered = [{"question": i["question"], "kind": i["kind"], "reason": "받아쓰기 실패" if i["stt_failed"] else "답변 없음"} for i in turns_items if not i["answer"]]
+    unanswered = []                                       # no answer, or "I do not know": shown with checkboxes under the report
+    for s in sets:
+        follow = 0
+        for view, raw in zip(s["items"], raws[s["n"] - 1]):
+            follow += view["kind"] != "question"
+            view["ref"] = str(s["n"]) if view["kind"] == "question" else f"{s['n']}-{follow}"        # 3, 3-1, 3-2
+            reason = ("받아쓰기 실패" if raw["stt_failed"] else "답변 없음") if not raw["answer"] else "답 못함" if view["verdict"] == "모름" else ""
+            if reason: unanswered.append({"question": raw["question"], "kind": raw["kind"], "reason": reason, "ref": view["ref"], "evaluator": s["evaluator"]})
     return {"sets": sets, "evaluators": cards, "summary": summary, "unanswered": unanswered}
