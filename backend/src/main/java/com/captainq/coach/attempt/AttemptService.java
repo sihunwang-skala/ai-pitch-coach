@@ -148,7 +148,7 @@ public class AttemptService {
 
     /**
      * 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로, 오늘 분석 사용량 +1.
-     * 지금 살아 있는 선점이 이 요청(claimToken)의 것일 때만. 아니면 409:
+     * 지금 살아 있는 선점이 이 요청(claimToken)의 것일 때만. 아니면 409 ANALYSIS_START_RETRY:
      * - 다른 요청이 넘겨받았거나 이미 분석 중 (넘겨받은 요청도 같은 멱등 키로 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
      * - 선점이 만료됨: 만료된 선점은 하루 한도에서 더는 세지 않아서, 그 자리를 다른 회차가 가져갔을 수 있음.
      *   늦게 성공을 확정하면 한도를 넘음 (#139 지원 님 P1). 엔진이 이미 접수했어도 다시 시작하면 같은 멱등 키라 같은 작업 id를 받음
@@ -161,7 +161,7 @@ public class AttemptService {
         Attempt attempt = getAttemptForUpdate(attemptId);
         if (!attempt.isAnalysisClaimedBy(claimToken)
                 || !attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now())) {
-            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+            throw new BusinessException(ErrorCode.ANALYSIS_START_RETRY); // 화면은 회차를 남기고 분석 시작만 다시
         }
         Video video = videoRepository.findById(videoId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));

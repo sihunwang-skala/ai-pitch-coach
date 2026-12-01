@@ -27,6 +27,10 @@ public enum ErrorCode {
     REPORT_NOT_READY(HttpStatus.CONFLICT, "아직 분석 중이에요. 잠시 후 다시 확인해 주세요"),
     ATTEMPT_ANALYSIS_FAILED(HttpStatus.CONFLICT, "분석에 실패한 회차예요. 영상을 다시 올려 주세요"),
     ATTEMPT_INVALID_STATUS(HttpStatus.CONFLICT, "지금 상태에서는 할 수 없는 작업이에요"),
+    // 분석 시작의 접수 확정이 늦음: 잡아 둔 시간(5분)이 지났거나 다른 요청이 넘겨받음/먼저 시작함 (#139 지원 님).
+    // 영상은 이미 올라가 있어서 회차를 지우지 말고 같은 회차·영상으로 분석 시작만 다시 → 같은 멱등 키라 엔진은 처음 작업을 돌려줌
+    // 다른 409(ATTEMPT_INVALID_STATUS)와 화면에서 구분하려고 따로 둠
+    ANALYSIS_START_RETRY(HttpStatus.CONFLICT, "분석 시작이 늦어졌어요. 같은 영상으로 다시 시작해 주세요"),
     ATTEMPT_ALREADY_IMPORTED(HttpStatus.CONFLICT, "이미 가져온 리포트예요"),
     ATTEMPT_IMPORT_CONFLICT(HttpStatus.CONFLICT, "다른 가져오기와 겹쳤어요. 다시 시도해 주세요"),
     ATTEMPT_CREATE_CONFLICT(HttpStatus.CONFLICT, "다른 요청과 겹쳤어요. 다시 시도해 주세요"),

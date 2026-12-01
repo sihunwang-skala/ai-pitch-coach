@@ -90,7 +90,7 @@ class AnalysisDailyLimitTest {
 
         assertThatThrownBy(() -> attemptService.saveAnalysisStarted(a, claimA.token(), videoA, "videos/a/timeline.json", "ra"))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_INVALID_STATUS);
+                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_START_RETRY);
         assertThat(statusOf(a)).isEqualTo(AttemptStatus.UPLOADING);
         assertThat(statusOf(b)).isEqualTo(AttemptStatus.ANALYZING);
         assertThat(usedToday()).isEqualTo(2); // 한도 2를 넘지 않음
