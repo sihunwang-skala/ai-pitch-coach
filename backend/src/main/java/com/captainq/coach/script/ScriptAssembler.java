@@ -10,7 +10,8 @@ import java.util.List;
 
 /**
  * 스크립트 줄과 핵심 키워드로 화면 값(ScriptView)을 만드는 계산 (DB를 안 봄 → 단위 테스트 대상).
- * 키워드가 들어 있는지는 글자가 그대로 들어 있는지만 봄 (띄어쓰기·표현이 다르면 못 찾음)
+ * 키워드가 들어 있는지는 공백·줄바꿈을 뺀 글자가 그대로 들어 있는지만 봄 (띄어쓰기는 달라도 되고, 표현이 다르면 못 찾음).
+ * 키워드가 문장이라 이 판정은 거칠다 — 뜻으로 보는 판정은 엔진 일 (#155 리뷰)
  */
 @Component
 public class ScriptAssembler {
@@ -37,7 +38,7 @@ public class ScriptAssembler {
 
     // 글을 말하는 데 걸리는 예상 시간(초). 공백을 뺀 글자 수 ÷ 5, 올림. 빈 글이면 0
     int estimateSec(String text) {
-        int length = text.replaceAll("\\s", "").length();
+        int length = compact(text).length();
         return (length + CHARS_PER_SEC - 1) / CHARS_PER_SEC;
     }
 
@@ -52,7 +53,7 @@ public class ScriptAssembler {
     // 그 키워드가 글에 들어 있는 장 번호들 (장 번호 순서). 어느 장에도 없으면 빈 리스트
     List<Integer> findSlideNos(List<ScriptSlide> slides, String keyword) {
         return slides.stream()
-                .filter(slide -> slide.getText().contains(keyword))
+                .filter(slide -> includes(slide.getText(), keyword))
                 .map(ScriptSlide::getSlideNo)
                 .toList();
     }
@@ -60,7 +61,17 @@ public class ScriptAssembler {
     // 이 장의 글에 들어 있는 키워드 수
     int countKeywords(ScriptSlide slide, List<KeyMessage> keyMessages) {
         return (int) keyMessages.stream()
-                .filter(message -> slide.getText().contains(message.getText()))
+                .filter(message -> includes(slide.getText(), message.getText()))
                 .count();
+    }
+
+    // 글에 키워드가 들어 있는지 — 양쪽의 공백·줄바꿈을 빼고 비교. 빈 키워드는 없는 것으로 봄
+    static boolean includes(String text, String keyword) {
+        String compactKeyword = compact(keyword);
+        return !compactKeyword.isEmpty() && compact(text).contains(compactKeyword);
+    }
+
+    private static String compact(String text) {
+        return text.replaceAll("\\s", "");
     }
 }
