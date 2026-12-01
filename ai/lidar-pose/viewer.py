@@ -105,6 +105,7 @@ class Session:
         self.pair_url = None
         self.pair_qr = None
         self.reference = NeutralCalibration()
+        self.frame_seq = 0
         self.change_connection("waiting", "입력 장치를 확인하고 있습니다.")
 
     def set_pairing(self, url):
@@ -141,6 +142,7 @@ class Session:
                 self.calibration = "ready"
             self.connection = "connected"
             self.captured = frame.timestamp
+            self.frame_seq += 1
             self.images = images
             self.tracking = tracking
             self.message = "" if tracking else "양쪽 어깨와 골반 전체가 보이게 서세요. 네 지점의 깊이가 필요합니다."
@@ -174,6 +176,8 @@ class Session:
                 "connection": "waiting" if stalled else self.connection,
                 "message": "새 프레임을 기다리고 있습니다." if stalled else self.message,
                 "tracking": fresh and self.tracking,
+                "frame_seq": self.frame_seq if fresh else None,
+                "frame_age_ms": round((time.monotonic() - self.captured) * 1000) if fresh else None,
                 "angles": self.angles if fresh else None,
                 "movement": self.movement if fresh else None,
                 "calibration": self.calibration,
@@ -329,7 +333,8 @@ def handler_for(session, port):
                     return self.send_data(403)
                 # The full status can contain a Wi-Fi pairing URL. Export only the display fields.
                 status = session.status()
-                values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles", "movement")}
+                values = {k: status[k] for k in ("source", "connection", "tracking", "calibration", "angles",
+                                                  "movement", "frame_seq", "frame_age_ms")}
                 if status["source"] not in ("cable", "demo"):
                     values["angles"] = None
                     values["movement"] = None

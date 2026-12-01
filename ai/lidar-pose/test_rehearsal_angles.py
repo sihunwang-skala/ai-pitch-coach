@@ -32,7 +32,8 @@ class RehearsalAngleTests(unittest.TestCase):
         status, origin, data = self.get("/api/rehearsal/angles", site)
         self.assertEqual((status, origin), (200, site))
         self.assertEqual(json.loads(data), dict(source="cable", connection="waiting",
-                                               calibration="needed", tracking=False, angles=None, movement=None))
+                                               calibration="needed", tracking=False, angles=None, movement=None,
+                                               frame_seq=None, frame_age_ms=None))
         for path in ("/api/status", "/frame.jpg", "/depth.jpg", "/pair.png"):
             self.assertIsNone(self.get(path, site)[1])
         status, origin, _ = self.get("/api/rehearsal/angles", "https://other.example")
@@ -50,6 +51,8 @@ class RehearsalAngleTests(unittest.TestCase):
         status, _, data = self.get("/api/rehearsal/angles", "http://127.0.0.1:8017")
         self.assertEqual(status, 200)
         result = json.loads(data)
+        self.assertEqual(result["frame_seq"], 14)
+        self.assertGreaterEqual(result["frame_age_ms"], 0)
         self.assertIsNotNone(result["angles"]["shoulder"])
         self.assertIsNone(result["angles"]["hip"])
         self.assertIsNone(result["movement"]["hip_advance_cm"])

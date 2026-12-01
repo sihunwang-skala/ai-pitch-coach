@@ -68,6 +68,24 @@ class BodyMotionTests(unittest.TestCase):
             self.assertAlmostEqual(m["left_arm"]["elbow_deg"], 180)
             self.assertIsNone(m["left_arm"]["reach"])
 
+    def test_equal_shoulder_wrist_depth_can_mean_straight_or_bent_elbows(self):
+        for side in ("left", "right"):
+            for bent in (False, True):
+                with self.subTest(side=side, bent=bent):
+                    joints = pose()
+                    shoulder = np.array(joints[f"{side}_shoulder"].xyz)
+                    elbow = shoulder + [0, .17, -.18]
+                    wrist = elbow + [0, -.17 if bent else .17, -.18]
+                    joints[f"{side}_elbow"] = JointSample(elbow, "ok")
+                    joints[f"{side}_wrist"] = JointSample(wrist, "ok")
+                    arm = self.measure(joints)[f"{side}_arm"]
+                    self.assertAlmostEqual(arm["forward_cm"], 36)
+                    self.assertEqual(arm["reach"], None if bent else "forward")
+                    joints[f"{side}_elbow"] = JointSample(wrist, "ok")
+                    motion = self.measure(joints)
+                    self.assertIsNone(motion[f"{side}_arm"])
+                    self.assertEqual(motion["arm_issues"][side], {"reason": "inconsistent_length"})
+
     def test_invalid_arm_does_not_invalidate_other_arm_or_torso(self):
         cases = [(JointSample(None, reason), {"joint": "wrist", "reason": reason})
                  for reason in ("low_visibility", "out_of_frame", "missing_landmark", "missing_depth", "depth_edge")]

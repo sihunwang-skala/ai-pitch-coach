@@ -241,6 +241,7 @@ async function start() {
     recorder.start(1000);
     const t0 = performance.now();
     clock = () => (performance.now() - t0) / 1000;
+    window.dispatchEvent(new CustomEvent("rehearsal-recording-start", { detail: { t0 } }));
   } else {
     video.muted = false;
     video.currentTime = 0;
@@ -346,7 +347,11 @@ async function start() {
     let blob;
     const end = clock();
     if (recorder) {
-      await new Promise((r) => { recorder.onstop = r; recorder.stop(); });
+      await new Promise((resolve) => {
+        recorder.onstop = resolve;
+        recorder.stop();
+        window.dispatchEvent(new CustomEvent("rehearsal-recording-end", { detail: { durationMs: end * 1000 } }));
+      });
       video.srcObject.getTracks().forEach((t) => t.stop()); // 장치는 자막 마무리 전에 먼저 끈다
       blob = new Blob(chunks, { type: recorder.mimeType });
     } else {

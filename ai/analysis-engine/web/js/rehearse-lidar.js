@@ -1,14 +1,16 @@
-// Display only. The rehearsal recorder and analysis payload do not consume these readings.
+// The optional experiment download stays in the browser, independent of the analysis payload.
 const byId = (id) => document.getElementById(id);
 const option = byId("optLidar");
 const panel = byId("lidarPanel");
 const state = byId("lidarState");
 const retry = byId("lidarRetry");
+const exportOption = byId("optLidarExport");
 const mode = byId("mode");
 const endpoint = "http://127.0.0.1:8734/api/rehearsal/angles";
 const readings = { shoulder: byId("lidarShoulder"), hip: byId("lidarHip"), twist: byId("lidarTwist") };
 let session;
 let timer;
+let experiment;
 
 function signed(value, positive, negative, unit) {
   if (!Number.isFinite(value)) return "—";
@@ -19,7 +21,7 @@ function signed(value, positive, negative, unit) {
 function armIssueText(issue) {
   if (!issue) return "—";
   const joint = { shoulder: "어깨", elbow: "팔꿈치", wrist: "손목" }[issue.joint];
-  if (issue.reason === "inconsistent_length") return "팔 길이 불일치 · 어깨부터 손목까지 보여 주세요";
+  if (issue.reason === "inconsistent_length") return "팔 깊이 확인 중 · 카메라 쪽으로 뻗으면 팔꿈치가 가려질 수 있어요";
   if (!joint) return "—";
   switch (issue.reason) {
     case "out_of_frame": return `화면 밖 · ${joint}까지 보여 주세요`;
@@ -67,6 +69,7 @@ function showStatus(data) {
 }
 
 async function poll(signal, timeout) {
+  const requested = performance.now();
   try {
     const response = await fetch(endpoint, {
       credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
@@ -75,14 +78,56 @@ async function poll(signal, timeout) {
     if (!response.ok) throw new Error("receiver unavailable");
     const data = await response.json();
     if (signal.aborted) return;
+    recordSample(requested, data);
+    retry.hidden = true;
     showStatus(data);
     timer = setTimeout(() => poll(signal, 2500), 500);
   } catch {
     if (signal.aborted) return;
+    recordSample(requested, null);
     render("맥에서 최신 ‘측정 시작.command’를 실행하고 브라우저의 로컬 네트워크 접근을 허용하세요.");
     retry.hidden = false;
+    if (experiment) timer = setTimeout(() => poll(signal, 2500), 1000);
   }
 }
+
+function recordSample(requested, data) {
+  if (!experiment || requested < experiment.t0) return;
+  const received = performance.now();
+  const t = Math.round(received - experiment.t0);
+  const frameTime = Number.isFinite(data?.frame_age_ms)
+    ? Math.round((requested + received) / 2 - experiment.t0 - data.frame_age_ms) : null;
+  experiment.samples.push({
+    t_ms: t, frame_t_ms_est: frameTime, frame_seq: data?.frame_seq ?? null,
+    source: data?.source ?? null, connection: data?.connection ?? "unreachable",
+    tracking: data?.tracking ?? false, calibration: data?.calibration ?? null,
+    angles: data?.angles ?? null, movement: data?.movement ?? null,
+  });
+}
+
+window.addEventListener("rehearsal-recording-start", ({ detail }) => {
+  exportOption.disabled = true;
+  if (!option.checked || !exportOption.checked || mode.value !== "camera") return;
+  experiment = { t0: detail.t0, samples: [] };
+  option.disabled = true;
+  refresh();
+});
+
+window.addEventListener("rehearsal-recording-end", ({ detail }) => {
+  const completed = experiment;
+  experiment = null;
+  option.disabled = false;
+  exportOption.disabled = false;
+  disconnect();
+  if (!completed) return;
+  const result = { format: "captainq-lidar-experiment-v1", duration_ms: Math.round(detail.durationMs),
+    samples: completed.samples };
+  const link = document.createElement("a");
+  link.download = `lidar-experiment-${new Date().toISOString().replaceAll(":", "-")}.json`;
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(result)], { type: "application/json" }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+});
 
 function refresh() {
   clearTimeout(timer);
@@ -91,10 +136,13 @@ function refresh() {
   if (mode.value !== "camera") option.checked = false;
   panel.hidden = !option.checked;
   retry.hidden = true;
-  if (panel.hidden) return;
+  if (panel.hidden) {
+    exportOption.checked = false;
+    return;
+  }
   render("맥 수신기 연결 중…");
   session = new AbortController();
-  poll(session.signal, 60000); // Give the first request time for the browser permission prompt.
+  poll(session.signal, experiment ? 2500 : 60000); // Allow time for the initial browser permission prompt.
 }
 
 function disconnect() {
@@ -105,6 +153,5 @@ function disconnect() {
 option.addEventListener("change", refresh);
 retry.addEventListener("click", refresh);
 mode.addEventListener("change", refresh);
-byId("stop").addEventListener("click", disconnect);
 window.addEventListener("pagehide", disconnect);
 disconnect();
