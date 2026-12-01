@@ -3,7 +3,12 @@
 import { useState, type FormEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { KeyMessage } from '@/types/api';
-import { MAX_KEYWORD_LENGTH, MAX_KEYWORDS, getSourceChip } from '../keywordList';
+import {
+  MAX_KEYWORD_LENGTH,
+  MAX_KEYWORDS,
+  getSourceChip,
+  hasNoRoomForSuggestions,
+} from '../keywordList';
 import styles from './cards.module.css';
 import { CloseIcon } from './icons';
 
@@ -31,6 +36,8 @@ export function KeywordsCard({
   // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 직접 추가한 줄은 그대로, 추천 줄만 새로 바뀜
   const hasSuggestions = keywords.some((keyword) => keyword.source === 'AUTO');
   const draftText = isDrafting ? '✦ 만드는 중…' : hasSuggestions ? '✦ 다시 추천' : '✦ AI 추천';
+  // 직접 추가한 줄로 다 찼으면 추천이 들어갈 자리가 없어서 끔 (추가 버튼처럼, #146 승민 님)
+  const noRoom = hasNoRoomForSuggestions(keywords);
 
   // Enter를 누르거나 추가 버튼을 눌렀을 때
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +70,7 @@ export function KeywordsCard({
         <button
           type="button"
           className={styles.draftButton}
-          disabled={isSaving || isDrafting}
+          disabled={isSaving || isDrafting || noRoom}
           aria-busy={isDrafting}
           onClick={onDraft}
         >

@@ -12,6 +12,7 @@ import type {
 
 export const MAX_KEYWORDS = 10; // 서버가 받는 최대 개수 (넘으면 400)
 export const MAX_KEYWORD_LENGTH = 300; // 키워드 하나의 최대 글자 수 (넘으면 400)
+export const MAX_WHY_LENGTH = 500; // 추천 근거(why)의 최대 글자 수 (넘으면 400, 백엔드 KeyMessage.MAX_WHY_LENGTH)
 
 // 줄 왼쪽 칩의 글과 모양 (모양 이름은 cards.module.css의 .recommend · .user)
 export interface SourceChip {
@@ -26,7 +27,8 @@ export function withAdded(current: KeyMessage[], text: string): KeyMessageItem[]
 
 // AI 추천을 받은 뒤의 새 목록 — 직접 추가한 줄은 그대로 위에 두고, 예전 추천 줄은 새 추천으로 바꿈
 // 직접 추가한 글과 같은 추천은 빼고, 서버 최대 개수(MAX_KEYWORDS)까지만 담음
-// 엔진 추천 글은 길이가 정해져 있지 않아서 서버 최대 글자 수(MAX_KEYWORD_LENGTH)로 자름 — 넘으면 저장이 400 (#146 승민 님)
+// 엔진 추천 글·근거는 길이가 정해져 있지 않아서 서버 최대 글자 수(글 MAX_KEYWORD_LENGTH, 근거 MAX_WHY_LENGTH)로 자름
+// — 넘으면 저장이 400 (#146 승민 님)
 export function withSuggestions(
   current: KeyMessage[],
   suggestions: KeyMessageSuggestion[],
@@ -38,9 +40,20 @@ export function withSuggestions(
     const trimmed = text.trim().slice(0, MAX_KEYWORD_LENGTH).trim();
     if (trimmed === '' || taken.has(trimmed)) continue;
     taken.add(trimmed);
-    autoItems.push({ text: trimmed, source: 'AUTO', why, slide });
+    autoItems.push({
+      text: trimmed,
+      source: 'AUTO',
+      why: why === null ? null : why.slice(0, MAX_WHY_LENGTH),
+      slide,
+    });
   }
   return [...userItems, ...autoItems].slice(0, MAX_KEYWORDS);
+}
+
+// 직접 추가한 줄만으로 다 찼는지 — 그러면 추천이 들어갈 자리가 없음
+// (추천 줄까지 합쳐 다 찬 것과는 다름: 그때는 '다시 추천'으로 추천 줄만 새로 바꿀 수 있음)
+export function hasNoRoomForSuggestions(current: KeyMessage[]): boolean {
+  return current.filter((item) => item.source === 'USER').length >= MAX_KEYWORDS;
 }
 
 // 새 목록에 추천 줄이 하나라도 있는지 — 없으면(엔진이 빈 목록을 줌 등) 저장하지 않음
