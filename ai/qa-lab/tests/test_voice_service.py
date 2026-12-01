@@ -92,7 +92,7 @@ def test_silence_makes_no_speech_call_and_the_same_question_is_read_again(voice)
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
         first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         s.answer(SILENT); got = s.until_done(); again = next(e for e in got if e["type"] == "QUESTION_STARTED")
-        assert again["repeat"] is True and again["text"] == first["text"] and stt.calls == 0 and "ANSWER_COMPLETED" not in kinds(got)
+        assert again["repeat"] is True and again["text"] == "마이크 소리가 들어오지 않았어요. 다시 여쭙겠습니다. " + first["text"] and stt.calls == 0 and "ANSWER_COMPLETED" not in kinds(got)
 
 def test_a_speech_to_text_failure_repeats_the_question_instead_of_ending(voice):
     c, stt, _ = voice; stt.fail = True
@@ -108,7 +108,7 @@ def test_asking_to_hear_it_again_repeats_the_same_question(voice):
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
         first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         s.answer(seconds=1); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
-        assert again["repeat"] is True and again["text"] == first["text"] and again["followup"] is False
+        assert again["repeat"] is True and again["text"] == "네, 다시 말씀드릴게요. " + first["text"] and again["followup"] is False
 
 def test_an_interruption_comes_before_its_question(voice, monkeypatch):
     c, stt, _ = voice
@@ -256,3 +256,11 @@ def test_a_question_that_must_come_back_is_asked_once_even_if_also_typed_and_the
             if old in again: break
             s.answer()
         assert old in again
+
+def test_the_reason_for_not_hearing_fits_what_was_recorded():
+    from qa_lab.service.voice import why_unheard, loudness
+    assert "받아쓰기" in why_unheard(True, 5, 900) and "짧게" in why_unheard(False, 0.6, 900)
+    assert "들어오지" in why_unheard(False, 8, 5) and "작게" in why_unheard(False, 8, 150) and "알아듣지" in why_unheard(False, 8, 900)
+    assert loudness(SILENT) == 0 and loudness(LOUD) > 2000 and loudness(b"") == 0
+    quiet_with_one_click = SILENT * 4 + LOUD[:640]
+    assert loudness(quiet_with_one_click) < 40

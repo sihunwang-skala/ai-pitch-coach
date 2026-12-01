@@ -26,10 +26,11 @@ PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
+NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
 INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
-OPENING_FALLBACK = "제안의 핵심 내용과 그 근거를 말씀해 주시겠어요?"
+OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
 def rms(frame: bytes) -> float:
     a = array.array("h"); a.frombytes(frame[: len(frame) // 2 * 2])
     return math.sqrt(sum(x * x for x in a) / len(a)) if a else 0.0
@@ -79,6 +80,19 @@ def build_engine(talk, llm=None) -> QAEngine:
     eng.live = talk.lq
     eng.vocab = getattr(getattr(talk.lq, "pool", None), "vocab", None)          # follow-ups made while speaking pass the same mishearing filter
     return eng
+
+def loudness(pcm: bytes) -> float:
+    """How loud the loud parts were (95th of 100 frames): one click or a long silence does not decide it."""
+    got = sorted(rms(pcm[i:i + FRAME]) for i in range(0, len(pcm) - FRAME + 1, FRAME))
+    return got[int(0.95 * (len(got) - 1))] if got else 0.0
+
+def why_unheard(failed: bool, seconds: float, level: float) -> str:
+    """Said to the person before the question is asked again: what went wrong, as far as the recording shows it."""
+    if failed: return "받아쓰기에 문제가 생겼어요."
+    if seconds < 1.5: return "답변이 너무 짧게 녹음됐어요."
+    if level < NO_SOUND_RMS: return "마이크 소리가 들어오지 않았어요."
+    if level < VOICED_RMS: return "소리가 작게 들렸어요. 마이크에 조금 더 가까이 말씀해 주세요."
+    return "말씀을 알아듣지 못했어요. 조금 더 또렷하게 말씀해 주세요."
 
 class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
@@ -171,14 +185,16 @@ class VoiceSession:
         kept = getattr(q, "evaluator", "")
         return kept if kept in BY_KEY else evaluator_of(text)
 
-    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False):
+    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = ""):
+        """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
         self.state = "asking"
         if self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
             cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
         if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint
-        await self._event({"type": "QUESTION_STARTED", "text": text, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
+        shown = f"{note} {text}" if note else text
+        await self._event({"type": "QUESTION_STARTED", "text": shown, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
                            "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
-        self.speaking = self._bg(self._speak(text))
+        self.speaking = self._bg(self._speak(shown))
 
     async def _speak(self, text: str):
         key = (voice_of(self.evaluator), text); entry = self.cache.get(key)
@@ -282,11 +298,12 @@ class VoiceSession:
             if self.unheard == 2:                                       # twice in a row: not the same question a third time
                 self.e.answers.append(""); moved = self.e._pop_fresh()
                 if moved is not None: self.e._asked(moved)
-            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": moved.text if moved else current, **meta_now})
+            level = loudness(bytes(self.buf)); why = why_unheard(bool(failed), meta_now["seconds"], level)
+            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": moved.text if moved else current, "unheard": why, "level": round(level), **meta_now})
             if self.unheard >= UNHEARD_LIMIT:
-                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else "마이크 소리가 들리지 않아요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
-            if moved is not None: await self.ask(moved.text); return
-            await self.ask(current, repeat=True); return
+                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else f"{why} 세 번 연속 답변을 듣지 못했어요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
+            if moved is not None: await self.ask(moved.text, note=f"{why} 우선 다음 질문으로 넘어갈게요."); return
+            await self.ask(current, repeat=True, note=f"{why} 다시 여쭙겠습니다."); return
         self.unheard = 0
         await self._event({"type": "ANSWER_COMPLETED", "text": text})
         a = self.e.fast_assess(text); v = self.e.quick_verdict(text, current)
@@ -302,7 +319,8 @@ class VoiceSession:
         self.turns.append({"question": current, "answer": text, "verdict": v.get("verdict"), "next": question, "followup": followup, "next_meta": meta,
                            "gap": getattr(self.e.cur, "gap", "") or None, "gap_quote": getattr(self.e.cur, "gap_quote", "") or None,
                            "stt_failed": bool(failed), "pressed": pressed, "stt_s": round(heard_at - pressed, 3), "decide_s": round(time.monotonic() - heard_at, 3), **meta_now})
-        await self.ask(question, followup=followup, repeat=repeat)
+        note = {"repeat": "네, 다시 말씀드릴게요.", "easier": "질문은 그대로 다시 말씀드릴게요."}.get(clarify, "")
+        await self.ask(question, followup=followup, repeat=repeat, note=note)
 
     def _cut_tail(self, tail: bytes):
         if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))

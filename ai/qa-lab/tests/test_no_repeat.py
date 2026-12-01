@@ -51,7 +51,7 @@ def test_nothing_heard_does_not_repeat_one_question_for_ever(voice):
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
         first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")["text"]
         s.answer(SILENT); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
-        assert again["repeat"] is True and again["text"] == first
+        assert again["repeat"] is True and again["text"].endswith(first) and "다시 여쭙겠습니다." in again["text"]
         s.answer(SILENT); second = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         s.answer(SILENT); last = s.until(lambda e: e["type"] == "ERROR")[-1]
         assert "마이크" in last["message"] and (second["text"] != first or second["repeat"] is True)
