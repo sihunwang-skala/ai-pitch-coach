@@ -14,7 +14,8 @@ from ..core.interjection import make_policy
 from ..core.contracts_util import synthetic_assessment
 from ..core.live_questions import question_meta
 from ..core import ledger as LD
-from ..core.evaluators import evaluator_of, voice_of
+from ..core.evaluators import evaluator_of, voice_of, BY_KEY
+from ..core.panel import brief, owner_of
 from ..core.user_questions import add_converted, quick_convert, ref_for, MAX_USER_Q
 from .speech import IN_RATE, OUT_RATE
 
@@ -123,7 +124,8 @@ class VoiceSession:
     def _meta(self) -> dict:
         """What the report needs to know about the question being answered."""
         secs = round(len(self.buf) / 2 / IN_RATE, 1)
-        return {"evaluator": self.evaluator or "business", "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs}
+        row = getattr(self.e.cur, "live", None) or {}
+        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs}
 
     async def _drop_twins(self, q):
         """While the person answers a question made on the spot, the waiting ones that would get the same answer are set aside."""
@@ -158,13 +160,22 @@ class VoiceSession:
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
                 for text in likely[:3] + self.e.next_interjections(): self._prepare_voice(text)      # same evaluator; an interruption cannot be waited for
-                if waiting: self._prepare_voice(waiting[0].text, evaluator_of(waiting[0].text))          # a new question: its own evaluator
+                if waiting: self._prepare_voice(waiting[0].text, self._owner(waiting[0].text, waiting[0]))          # a new question: its own evaluator
             except Exception: pass                                     # voicing ahead only saves time; it must never end the session
             await asyncio.sleep(0.5)
 
+    def _owner(self, text: str, q=None) -> str:
+        """Whose question this is: the agent that made it or was given it, else the words of the question."""
+        row = getattr(q, "live", None)
+        if row: return owner_of(row)
+        kept = getattr(q, "evaluator", "")
+        return kept if kept in BY_KEY else evaluator_of(text)
+
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False):
         self.state = "asking"
-        if self.evaluator is None or not (followup or interjection or repeat): self.evaluator = evaluator_of(text)      # the same examiner carries on
+        if self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
+            cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
+        if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint
         await self._event({"type": "QUESTION_STARTED", "text": text, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
                            "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
         self.speaking = self._bg(self._speak(text))
@@ -246,6 +257,9 @@ class VoiceSession:
         asked = self.e.cur.text if self.e.cur else ""; meta_now = self._meta()
         self.e.accept_interjection(q, text, synthetic_assessment(d), act)
         self.turns.append({"question": asked, "answer": text, "interrupted": d.kind, "next": q, **meta_now}); self.open_answer = False
+        if d.kind.startswith("contradiction"):                       # a wrong figure or a broken requirement: the examiner who knows that field cuts in
+            expert = evaluator_of(f"{d.reason} {q}")
+            if expert != "business": self.evaluator = expert
         await self._event({"type": "AGENT_INTERJECTED", "kind": d.kind, "reason": d.reason})
         await self._event({"type": "AGENT_THINKING"})
         await self.ask(q, interjection=True)

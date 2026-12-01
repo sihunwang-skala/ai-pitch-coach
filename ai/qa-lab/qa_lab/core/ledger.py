@@ -46,7 +46,7 @@ def clean_state(raw) -> dict:
         ref = str(it.get("ref") or "")[:300]; k = qkey(q, ref); retired = it.get("retired") is True
         history = [{"p": num(h.get("p")), "ok": h.get("ok") is True, "verdict": str(h.get("verdict", ""))[:10]} for h in (it.get("history") if isinstance(it.get("history"), list) else [])[-50:] if isinstance(h, dict)]
         out["items"][k] = {"key": k, "q": q, "ref": ref, "a": str(it.get("a") or "")[:600], "streak": num(it.get("streak")), "retired": retired,
-                           "due": None if retired else num(it.get("due")), "history": history, "added": it.get("added") is True}
+                           "due": None if retired else num(it.get("due")), "history": history, "added": it.get("added") is True, "ev": str(it.get("ev") or "")[:12]}
     return out
 
 class Ledger:
@@ -104,6 +104,7 @@ class Ledger:
             k = qkey(r["q"], r.get("ref", ""))
             it = self.items.setdefault(k, {"key": k, "q": r["q"], "ref": r.get("ref", ""), "a": r.get("a") or "", "streak": 0, "retired": False, "due": 0, "history": []})
             if r.get("a"): it["a"] = r["a"]
+            if r.get("ev"): it["ev"] = r["ev"]
             it["history"].append({"p": p, "ok": bool(r["ok"]), "verdict": r.get("verdict", "")}); it["added"] = False; self._idx = None
             if r["ok"]:
                 it["streak"] += 1
@@ -133,7 +134,7 @@ def inject(eng, led: Ledger, p: int, rng=random) -> list[dict]:
         n_wrong += wrong
         q = Question(it["q"], Action.SWITCH, None, prio, "review", it.get("ref", "")[:300]); q.ref_text = it.get("ref", "")[:300]
         q.bank = {"q": it["q"], "a": it.get("a") or None, "ref": it.get("ref", ""), "src": -1}              # instant model answer
-        q.review = {"streak": it.get("streak", 0), "history": it.get("history", [])}
+        q.review = {"streak": it.get("streak", 0), "history": it.get("history", [])}; q.evaluator = it.get("ev") or ""      # the same examiner asks it again
         eng.queue.max_pending += 1; eng.queue.items.append(q)                       # a promised question: never merged away or pushed out
     eng.blocked_fn = lambda q: led.is_retired(q.text, "" if q.source == "plan" else eng.ref_of(q))        # retired questions are skipped when popped
     pend = eng.queue.pending(); keep = [x for x in pend if not led.is_retired(x.text, eng.ref_of(x))]

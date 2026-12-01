@@ -352,7 +352,10 @@ class LiveQuestions:
         """What may be asked right now: nothing is called wrong before it has had its second look."""
         ready = {q["id"]: q for q in self.pool.live() if q["rank"] != 1 or q.get("verified")}
         better = lambda q: (q["rank"], q["id"])
-        return order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
+        rows = order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
+        if not getattr(self, "panel", False): return rows
+        from .panel import spread
+        return spread(rows)
 
     # ---------- the same question in other words ----------
     def mark_same(self, a: dict, b: dict) -> bool:
@@ -413,7 +416,15 @@ class LiveQuestions:
                 t = time.monotonic(); found = await compliance(self._checker(), self.view, self.rfp, self.proposal, self.crit)
                 self._changed({"stage": "제안서-RFP 대조(발표 전)", "call_s": round(time.monotonic() - t, 2), "added": self.pool.add_checked(found, self.at(), "제안서-RFP 대조")})
             await asyncio.gather(first(), documents()); self.stage = "발표 대기"
-        self._dedupe_later()
+        self._dedupe_later(); self._agents_later()
+
+    def _agents_later(self):
+        """The six evaluator agents, after the first questions exist: nothing the practice waits for."""
+        if not getattr(self, "panel", False) or self.__dict__.get("agents_task") is not None: return
+        from .panel import all_agents
+        async def run():
+            await all_agents(self); await self.dedupe()
+        self.agents_task = asyncio.ensure_future(run())
 
     def _hear(self, text: str):
         self.talk = (self.talk + " " + text).strip(); self.pool.docs["발표"] = norm(self.talk); self.pool.spoken = self.talk
@@ -572,10 +583,14 @@ class LiveQuestions:
             await self._confirm("틀린 점 재확인")
             if early: await early
             self._dedupe_later()                                    # what exists already, beside the top-up
+            if self.__dict__.get("agents_task") is not None: await asyncio.gather(self.agents_task, return_exceptions=True)      # theirs count toward the target
             await self._topup(target)
             await self._confirm("틀린 점 재확인(보충)")
             self._attach_all()
             await self._dedupe_done()
+            if getattr(self, "panel", False):
+                from .panel import supervise
+                await supervise(self)
             self.stage = "준비 완료"; self.done = True
             if self.on_change: self.on_change()
 
@@ -637,7 +652,7 @@ def sync_queue(eng, lq) -> int:
     if lq is None: return 0
     items = lq.askable(eng.__dict__.setdefault("order_seed", random.getrandbits(32)))          # a new draw for each practice
     before = eng.__dict__.get("asked_before", set()); skip = eng.__dict__.get("same_skip", set())
-    sig = (tuple((q["id"], q["rank"], q["question"], tuple(q.get("same_as", ()))) for q in items), len(skip))
+    sig = (tuple((q["id"], q["rank"], q["question"], q.get("evaluator"), tuple(q.get("same_as", ()))) for q in items), len(skip))
     if sig == eng.__dict__.get("_live_sig"): return len(items)
     eng.__dict__["_live_sig"] = sig
     mine = [q for q in eng.queue.items if q.source == "live"]

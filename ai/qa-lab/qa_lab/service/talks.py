@@ -61,7 +61,7 @@ class Talk:
                 if not g or i.get("unfinished"): continue                         # not judged, or cut off by the clock: the record is left as it was
                 key = next((k for k, x in self.ledger.items.items() if x["q"] == i["question"]), None)
                 if i["kind"] == "question" or key in tracked:                     # follow-ups only when the person added them
-                    results.append({"q": i["question"], "ref": "", "a": g["better_answer"], "ok": g["verdict"] == "맞음", "verdict": g["verdict"]})
+                    results.append({"q": i["question"], "ref": "", "a": g["better_answer"], "ok": g["verdict"] == "맞음", "verdict": g["verdict"], "ev": i["evaluator"]})
             self.ledger.apply(p, results)
             asked = {i["question"] for i in items}
             for q in mine_not_asked:                                              # added by the person but there was no time: next practice
@@ -103,7 +103,8 @@ class Talk:
         return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": self.end_hash is not None, "missing_pieces": self.missing, **s, **more}
 
     def close(self):
-        for t in list(self.tasks): t.cancel()
+        for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
+            if t is not None: t.cancel()
 
 class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
@@ -150,6 +151,7 @@ class TalkStore:
         check = llm if helper == "same" else helper
         lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm), self._caller(check), crit=crit, core_text=core,
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
+        lq.panel = os.environ.get("QA_PANEL", "1") != "0"              # six evaluator agents; QA_PANEL=0 turns them off
         talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper; talk.run(lq.prepare())
         if body.get("review_state") is not None:                      # the record of earlier practices, as this service returned it last time
             talk.ledger = Ledger(None, body["review_state"]); talk.practices = talk.ledger.practice
@@ -216,7 +218,7 @@ class TalkStore:
     def questions(self, talk_id: str) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
-        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key")
+        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key", "evaluator", "made_by", "lens")
         return 200, t.status(questions=[{"id": q["id"], "question": q["question"], **{k: q.get(k) for k in fields}} for q in t.lq.askable()])
 
     # ---------- tickets for the browser's voice connection: it never sees the server token ----------
@@ -263,7 +265,10 @@ class TalkStore:
         if not all(isinstance(x, list) and len(x) <= 20 and all(isinstance(q, str) and 0 < len(q.strip()) <= 500 for q in x) for x in (add, remove)):
             return _no(422, "bad_questions", "add·remove는 500자 이내 질문 20개까지의 목록이에요")
         for q in remove: t.ledger.drop(" ".join(q.split()))
-        for q in add: t.ledger.add(" ".join(q.split()), t.practices)
+        asked_by = {x.get("question"): x.get("evaluator") for x in t.answers}
+        for q in add:
+            q = " ".join(q.split()); item = t.ledger.add(q, t.practices)
+            if asked_by.get(q): item["ev"] = asked_by[q]
         return 200, {"ok": True, "talk_id": talk_id, "coming_back": t.coming_back(), "review_state": t.ledger.d}
 
     def delete(self, talk_id: str) -> tuple[int, dict]:

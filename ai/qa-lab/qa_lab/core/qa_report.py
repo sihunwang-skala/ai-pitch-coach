@@ -6,6 +6,7 @@ import asyncio
 from .live_questions import grounded_in, norm
 from .prepared_answers import SOURCES, _figures
 from .evaluators import ALL as EVALUATORS
+from .panel import brief
 
 SYS = """당신은 제안 발표 질의응답의 평가위원이다. [질문]에 대한 [답변]을 아래 자료만 근거로 평가한다.
 규칙:
@@ -34,7 +35,7 @@ def items_of(turns: list[dict]) -> list[dict]:
             item = out[-1]
         else:
             kind = "interjection" if prev.get("interrupted") else "followup" if prev.get("followup") else "question"
-            item = {"question": q, "kind": kind if out else "question", "answer": "", "evaluator": t.get("evaluator") or "business",
+            item = {"question": q, "kind": kind if out else "question", "answer": "", "evaluator": t.get("evaluator") or "business", "lens": t.get("lens"),
                     "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False}
             out.append(item)
         if t.get("answer"):
@@ -61,8 +62,9 @@ async def grade(ask, item: dict, rfp_view: str, proposal: str, talk: str, rfp: s
     """-> the judgement, or None when the model did not answer (the report says 'not judged', it never guesses)."""
     cut = "\n[답변이 끊김]\n평가위원이 말하는 도중에 끼어들었다." if item.get("interrupted") or item.get("unfinished") else ""
     user = f"[RFP]\n{rfp_view or '없음'}\n\n[제안서]\n{proposal}\n\n[발표]\n{talk or '없음'}\n\n[질문]\n{item['question']}\n\n[답변]\n{item['answer'][:3000]}{cut}"
+    system = SYS + "\n" + brief(item.get("evaluator")) + "\n위원의 관점은 good과 improve에만 반영한다. verdict, conclusion_first, has_evidence의 기준은 위원이 누구든 같다."
     for _ in range(2):
-        try: raw = await ask(SYS, user)
+        try: raw = await ask(system, user)
         except Exception: raw = None
         if isinstance(raw, dict) and raw.get("verdict") in VERDICTS: return checked(raw, item["question"], item["answer"], {"제안서": proposal, "발표": talk, "RFP": rfp})
     return None
@@ -98,7 +100,7 @@ def build(turns_items: list[dict]) -> dict:
     sets: list[dict] = []
     for item in turns_items:
         g = item.get("grade") or {}
-        view = {"kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "tags": tags(item), "seconds": item["seconds"],
+        view = {"lens": item.get("lens"), "kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "tags": tags(item), "seconds": item["seconds"],
                 "interrupt_kind": item.get("interrupt_kind"), "mine": item["source"] == "user", "review": item["source"] == "review",
                 **{k: g.get(k) for k in ("verdict", "good", "improve", "better_answer", "needs_check", "evidence")}}
         if item["kind"] == "question" or not sets: sets.append({"n": len(sets) + 1, "evaluator": item["evaluator"], "items": [], "_raw": []})
@@ -118,7 +120,8 @@ def build(turns_items: list[dict]) -> dict:
                       "questions": sum(i["kind"] == "question" for i in mine), "followups": sum(i["kind"] == "followup" for i in mine),
                       "interjections": sum(i["kind"] == "interjection" for i in mine), "good": _first(mine, "good"), "improve": _first(mine, "improve")})
     answered = [i for i in turns_items if i["answer"]]; graded = [i for i in answered if i.get("grade")]
-    summary = {"answers": len(answered), "first": sum(i["kind"] == "question" for i in answered), "followups": sum(i["kind"] == "followup" for i in answered),
+    times = [i["seconds"] for i in answered if i.get("seconds")]
+    summary = {"avg_seconds": round(sum(times) / len(times), 1) if times else None, "answers": len(answered), "first": sum(i["kind"] == "question" for i in answered), "followups": sum(i["kind"] == "followup" for i in answered),
                "interjections": sum(i["kind"] == "interjection" for i in answered), "graded": len(graded),
                "verdicts": {v: sum(i["grade"]["verdict"] == v for i in graded) for v in VERDICTS},
                "conclusion_first": sum(i["grade"]["conclusion_first"] for i in graded),

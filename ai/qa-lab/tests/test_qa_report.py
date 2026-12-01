@@ -63,7 +63,7 @@ def test_added_comes_next_practice_even_after_two_correct_answers():
 
 def test_the_record_that_comes_back_from_outside_is_cleaned():
     led = Ledger(None); led.apply(3, [{"q": "q?", "ref": "", "ok": False}])
-    assert clean_state(led.d) == {**led.d, "items": {k: {**v, "added": False} for k, v in led.d["items"].items()}}
+    assert clean_state(led.d) == {**led.d, "items": {k: {**v, "added": False, "ev": ""} for k, v in led.d["items"].items()}}
     assert clean_state({"practice": "x", "items": {"a": 1, "b": {"q": ""}}}) == {"practice": 0, "items": {}}
     assert clean_state("junk") == {"practice": 0, "items": {}} and Ledger(None, {"items": []}).items == {}
 
