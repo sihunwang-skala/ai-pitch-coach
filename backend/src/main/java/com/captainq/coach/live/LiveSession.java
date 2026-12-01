@@ -47,8 +47,6 @@ public class LiveSession extends BaseTimeEntity {
 
     private double nextSince; // Q&A로 넘긴 글의 끝(초). 엔진에 "이 뒤로 새로 확정된 문장"을 물을 때 씀
 
-    private int nextSeq; // 다음에 보낼 조각 글 번호 (0부터 1씩). 보내기가 실패하면 그대로 → 다음에 같은 번호로 다시
-
     private Double lastChunkEnd; // 마지막 조각이 끝난 시각(초) = 녹화 길이 어림
 
     private int chunkCount;  // 엔진이 받아 적은 조각 수
@@ -80,12 +78,8 @@ public class LiveSession extends BaseTimeEntity {
         this.qaStarted = true;
     }
 
-    // 조각 글을 seq 번호로 Q&A에 넘김 → 다음 번호, 넘긴 위치를 앞으로. 이미 넘긴 번호면 그대로 (겹친 요청)
-    void markSent(int seq, double sentUntil) {
-        if (seq != nextSeq) {
-            return;
-        }
-        this.nextSeq++;
+    // 조각 글을 Q&A에 넘김 → 넘긴 위치를 앞으로 (늦게 끝난 요청이 뒤로 되돌리지 않게)
+    void markSent(double sentUntil) {
         this.nextSince = Math.max(this.nextSince, sentUntil);
     }
 

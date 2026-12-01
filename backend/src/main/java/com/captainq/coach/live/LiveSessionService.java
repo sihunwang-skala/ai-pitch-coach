@@ -42,7 +42,7 @@ public class LiveSessionService {
         if (session.isEnded()) {
             throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
         }
-        return new LiveState(session.isQaStarted(), session.getNextSince(), session.getNextSeq());
+        return new LiveState(session.isQaStarted(), session.getNextSince());
     }
 
     // 받아 적은 조각 하나: 수·녹화 길이를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
@@ -56,10 +56,10 @@ public class LiveSessionService {
         getSession(proposalId, liveId, true).markQaStarted();
     }
 
-    // 조각 글을 Q&A로 넘김: 다음 번호·넘긴 위치를 앞으로
+    // 조각 글을 Q&A로 넘김: 넘긴 위치를 앞으로
     @Transactional
-    public void markSent(Long proposalId, String liveId, int seq, double sentUntil) {
-        getSession(proposalId, liveId, true).markSent(seq, sentUntil);
+    public void markSent(Long proposalId, String liveId, double sentUntil) {
+        getSession(proposalId, liveId, true).markSent(sentUntil);
     }
 
     @Transactional
@@ -102,8 +102,8 @@ public class LiveSessionService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND));
     }
 
-    // qaStarted: Q&A에 시작을 알렸나, nextSince: Q&A로 넘긴 글의 끝(초), nextSeq: 다음 조각 글 번호
-    public record LiveState(boolean qaStarted, double nextSince, int nextSeq) {
+    // qaStarted: Q&A에 시작을 알렸나, nextSince: Q&A로 넘긴 글의 끝(초)
+    public record LiveState(boolean qaStarted, double nextSince) {
     }
 
     // recordedSec: 마지막 조각이 끝난 시각 = 녹화 길이 어림 (엔진 received_until과 비교하면 끝부분이 빠졌는지 앎)

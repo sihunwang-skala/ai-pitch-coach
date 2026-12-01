@@ -49,20 +49,19 @@ class LiveSessionServiceTest {
     }
 
     @Test
-    void 보낸_번호만큼_위치와_번호가_앞으로_가고_끝은_한_번만() {
+    void 넘긴_위치는_앞으로만_가고_끝은_한_번만() {
         Long proposalId = saveProposal();
         service.open(proposalId, "live-1");
         service.markQaStarted(proposalId, "live-1");
 
         service.recordChunk(proposalId, "live-1", 20.0);
-        service.markSent(proposalId, "live-1", 0, 12.4);
+        service.markSent(proposalId, "live-1", 12.4);
         service.recordChunk(proposalId, "live-1", 40.0);
-        service.markSent(proposalId, "live-1", 0, 30.0); // 겹친 요청이 같은 번호를 또 표시 → 무시
+        service.markSent(proposalId, "live-1", 10.0); // 늦게 끝난 요청 → 뒤로 안 감
         LiveSessionService.LiveState state = service.checkOpen(proposalId, "live-1");
 
         assertThat(state.qaStarted()).isTrue();
         assertThat(state.nextSince()).isEqualTo(12.4);
-        assertThat(state.nextSeq()).isEqualTo(1);
 
         LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
         LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");

@@ -26,11 +26,11 @@ engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service
   password: ${ENGINE_PASSWORD:}
   token: ${ENGINE_TOKEN:}   # 엔진과 같은 비밀 값. 비어 있으면 안 붙임(로컬 엔진). 배포는 Secret으로 엔진·백엔드에 같은 값
 
-qa-talk: # 꼬리질문(Q&A) 서버 — 녹화 중 받아쓰기 글·최종 전사·질문 재료를 넘김 (12/1 시훈 님). 비어 있으면 안 보냄
+qa-talk: # 꼬리질문(Q&A) 서버 (배포 제안 http://qa-service:8080) — 녹화 중 받아쓰기 글·최종 전사·질문 재료를 넘김 (12/1 시훈 님). 비어 있으면 안 보냄
   base-url: ${QA_BASE_URL:}
   token: ${QA_TOKEN:}   # X-QA-Token 헤더. 환경 변수(k8s Secret)로만
-  llm: ${QA_LLM:}       # /api/talk/start의 llm (Q&A 쪽 값, 비어 있으면 null)
-  helper: ${QA_HELPER:} # /api/talk/start의 helper (Q&A 쪽 값, 비어 있으면 null)
+  llm: ${QA_LLM:}       # /api/talk/start의 llm. 비어 있으면 Q&A 기본값(openai:gpt-6-luna)
+  helper: ${QA_HELPER:} # /api/talk/start의 helper. 비어 있으면 Q&A 기본값(same)
 
 springdoc:
   swagger-ui:
