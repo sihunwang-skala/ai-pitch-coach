@@ -319,12 +319,41 @@ def _split_doc(text):
     return [x.strip(" -·\t") for x in re.split(r"(?<=[.!?。])\s+|\n+", text or "") if x.strip(" -·\t")]
 
 
+# 마디 자르기 (구현기록 188): 쉼표·세미콜론과 "~이고/~이며/~하고/~하며/~되고/~되며/~으며" 뒤 빈칸에서 자른다.
+# 낱말 약속(무상 등)은 문장 전체가 아니라 그 약속이 든 마디끼리 맞춰 본다 — 12/1 디지털새싹 가상 세트에서 발표 "참가비는 전액 무상이고
+# 수료생 전원에게 태블릿을 무상으로 지급합니다"의 두 번째 '무상'(태블릿)이 제안서 "참가비는 전액 무상이며, 노트북·태블릿은 대여 키트로
+# 제공"의 '무상'(참가비)과 같은 약속으로 넘어가 심은 RC5를 놓쳤다. 연결 어미 목록은 디새·한빛 발표 말투에서 나온 것만 [설계값]
+CLAUSE_CUT = re.compile(r"[,;，]\s*|(?<=이고|이며|하고|하며|되고|되며|으며)\s+")
+
+
+def _clause_at(text, a, b):
+    """text[a:b](약속 조각)가 든 마디. 조각이 마디 경계를 넘으면 걸친 마디를 모두 이어 준다."""
+    cuts = [0] + [m.end() for m in CLAUSE_CUT.finditer(text)] + [len(text) + 1]
+    lo = max(c for c in cuts if c <= a)
+    hi = min(c for c in cuts if c >= b) if any(c >= b for c in cuts) else len(text)
+    return text[lo:hi]
+
+
+def _same_clause(sentence, promise, doc_sentence):
+    """낱말 약속이 문서 문장 안 '같은 약속 낱말이 든 마디'와 다른 낱말도 1개 이상 겹치나.
+
+    말한 마디에서 약속 낱말 말고 남는 낱말이 없으면("무상입니다") 가릴 근거가 없어 문장 단위 판정(True)을 그대로 둔다."""
+    if "a" not in promise:
+        return True
+    ctx = C.stems(_clause_at(sentence, promise["a"], promise["b"])) - C.stems(promise["word"])
+    if not ctx:
+        return True
+    word = llm.norm(promise["word"])
+    return any(word in llm.norm(c) and ctx & C.stems(c) for c in CLAUSE_CUT.split(doc_sentence))
+
+
 def find_in_doc(sentence, promise, doc_sents):
     """약속 하나가 문서(제안서) 문장에 있나. 출력: (있는 문장 또는 None, 가장 가까운 문장 또는 None, 겹친 낱말 수).
 
     같은 약속으로 보는 문서 문장 (설계 5절 "숫자·낱말이 겹치는 제안서 문장"):
       ① 말한 문장과 낱말(crosscheck.stems, 앞 2글자)이 1개 이상 겹치고
       ② 약속에 숫자가 있으면 그 숫자(값·단위)가 모두 그 문서 문장에 있고, 숫자가 없으면 약속 낱말(무상 등)이 그 문장에 있음
+         + 그 낱말이 든 마디끼리 다른 낱말이 1개 이상 겹침(_same_clause, 구현기록 188 — 한 문장에 '무상'이 두 대상에 붙을 때)
     예: 말 "무상 유지보수 2년" ↔ 제안서 "무상 유지보수 1년" → ①은 맞지만 ②(2년)가 없어 "찾지 못함", 가장 가까운 문장으로 보여 줌
     낱말 1개 기준은 숫자 대조(check_numbers)와 같은 값(근거 기록 없음, 구현기록 5·7)
     """
@@ -341,7 +370,7 @@ def find_in_doc(sentence, promise, doc_sents):
             have = C.numbers_in(d)
             ok = all(any(abs(hv - v) < 1e-6 and hu == u for hv, hu, _ in have) for v, u in promise["nums"])
         else:
-            ok = bool(word) and word in llm.norm(d)
+            ok = bool(word) and word in llm.norm(d) and _same_clause(sentence, promise, d)
         if ok and o > best_o:
             best, best_o = d, o
     if best is None and promise.get("kind") == "24시간":
@@ -384,8 +413,10 @@ def check_promises(project, sents):
                 continue
             seen.add(key)
             in_rfp = find_in_doc(s["text"], pr, rfp)[0] is not None if rfp else False
+            # clause: 약속이 든 마디(구현기록 188). 낱말 약속은 조각이 '무상' 한 낱말이라 질문 재료가 무엇이 무상인지 보이려고 쓴다
+            clause = _clause_at(s["text"], pr["a"], pr["b"]).strip(" ,;，.")
             items.append({"where": "speech", "t": s["start"], "quote": s["text"], "frag": pr["frag"], "kind": pr["kind"],
-                          "flag": True, "closest": near, "in_rfp": in_rfp,
+                          "clause": clause, "flag": True, "closest": near, "in_rfp": in_rfp,
                           "why": f"제안서에서 찾지 못한 약속 '{pr['frag']}'" + (" (RFP에는 있음)" if in_rfp else "")})
     st = _status(items)
     msg = (f"제안서에서 찾지 못한 약속 {len(items)}곳" if st == ST_FLAG else "말한 약속 표현을 모두 제안서 문장에서 찾음")

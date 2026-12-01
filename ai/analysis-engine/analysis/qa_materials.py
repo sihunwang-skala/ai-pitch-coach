@@ -594,6 +594,9 @@ def _from_messages(messages, project, texts, reqs, msgs_in):
     return rows
 
 
+CLAUSE_MAX = 40  # 질문에 넣는 마디 최대 글자 [설계값: 질문 카드 한 줄 — 디새 "수료생 전원에게 태블릿을 무상으로 지급합니다" 23자]
+
+
 def _from_rules(rule_checks, sents, texts, reqs):
     """규정 점검 RC5(제안서에서 찾지 못한 약속) → 제안서에 없는 약속 재료. 문서 근거는 "비교"(가장 가까운 제안서 문장)."""
     rows = []
@@ -605,8 +608,13 @@ def _from_rules(rule_checks, sents, texts, reqs):
         ev = [speech_ref(it["quote"], sents, t=it["t"])]
         if it.get("closest"):
             ev.append(doc_ref("제안서", it["closest"], texts, role="비교", how="가장 가까운 제안서 문장"))
-        q = f"말씀하신 '{it['frag']}'{_eun(it['frag'])} 제안서 어디에 있습니까?"
-        rows.append(_row(T_PROMISE, f"promise|{llm.norm(it['frag'])}", q, ev, sp, link_requirements(it["quote"], reqs),
+        # 낱말만 있는 약속('무상')은 무엇이 무상인지 안 보여 그 마디("수료생 전원에게 태블릿을 무상으로 지급합니다")로 묻는다.
+        # key도 마디로 — 한 발표에 '무상'이 여러 대상에 붙으면 같은 key로 합쳐지지 않게 (구현기록 188). 숫자 약속은 조각 그대로
+        what = it["frag"]
+        if it.get("kind") == "낱말" and it.get("clause") and len(llm.norm(it["frag"])) <= 4:
+            what = it["clause"][:CLAUSE_MAX]
+        q = f"말씀하신 '{what}'{_eun(what)} 제안서 어디에 있습니까?"
+        rows.append(_row(T_PROMISE, f"promise|{llm.norm(what)}", q, ev, sp, link_requirements(it["quote"], reqs),
                          "needs_evidence", "adversarial", detail={"frag": it["frag"], "kind": it.get("kind"),
                                                                   "in_rfp": it.get("in_rfp")}))
     return rows
