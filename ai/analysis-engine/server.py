@@ -398,8 +398,10 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if research is not None:  # 연구 모드 원자료. 영상과 같은 보관 기간에 같이 지운다(_delete_media)
         with (d / RESEARCH_FILE).open("wb") as f:
             shutil.copyfileobj(research.file, f)
-    # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게). 세션은 메모리에서 지운다
-    live = live_sessions.pop(str((timeline.get("live_caption") or {}).get("live_id") or ""), None)
+    # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게).
+    # 세션은 메모리에 남겨 둔다(예전엔 여기서 지웠음): 꼬리 질문(Q&A)이 영상 업로드·분석 접수 뒤에도 최종 전사를
+    # GET /api/live/sessions/{id}/transcript?final=1로 받을 수 있게 (구현기록 186). 2시간 안 쓰이면 live_session()이 지운다
+    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
     if live and live["covered"]:
         (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
     created = clock.now()
@@ -867,7 +869,71 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
         sess["words"] = A.splice_words(sess["words"], words, offset, end, prev_end)
         sess["covered"].append([round(offset, 2), round(end, 2)])
         sess["t"] = time.time()
+        sess["last_ms"] = round((time.time() - t0) * 1000)  # 마지막 조각 받아 적기에 걸린 시간 — 녹화 끝~최종 전사 시간 어림용 (구현기록 186)
     return {"words": words, "ms": round((time.time() - t0) * 1000)}
+
+
+# ── 녹화 중 받아 적은 글 꺼내기 (구현기록 186, 꼬리 질문 연동 12/1) ──────────────────────────────
+# 왜: 꼬리 질문(qa-lab)은 발표 중에 질문을 만들어서, 녹화 중 15~30초마다 새로 확정된 글(/api/talk/chunk)과 녹화가 끝나자마자
+#     최종 전사(/api/talk/end)가 필요하다. 엔진은 조각마다 그 조각 단어만 돌려주고, 겹친 2.5초를 정리해 쌓은 세션 글은 꺼낼 길이 없었다.
+# 확정: 다음 조각이 앞 조각 끝 LIVE_OVERLAP초를 겹쳐 받아 그 안 단어는 바뀔 수 있다(A.splice_words가 뒤 조각 단어로 바꿈).
+#      그래서 받은 끝 − 2.5초보다 먼저 끝난 문장만, 그리고 마지막 문장은 다음 말이 이어질 수 있어 빼고 "확정"으로 낸다.
+#      final이면(녹화 끝, 마지막 조각까지 받은 뒤) 남은 문장을 모두 낸다.
+# 이어 받기: 응답의 next_since(낸 마지막 문장 끝 초)를 다음 호출의 since로 넘기면 새로 확정된 문장만 온다(문장이 since를 걸치지 않게
+#      확정 경계를 문장 끝에 둠). 단어 시각은 녹화 시작 기준 초.
+LIVE_OVERLAP = 2.5   # 조각 겹침(초) — 프론트 SpeechChunks overlap과 같은 값 (구현기록 56)
+LIVE_GAP_MIN = 0.5   # 받지 못한 구간으로 볼 최소 길이(초) [설계값: 조각 경계 반올림(0.01초)·짧은 끊김은 빼려고]
+LIVE_QUIET = 8.0     # 받아 적었는데 단어가 하나도 없는 구간이 이보다 길면 알려 줌(초) [설계값: 발표 중 8초 넘는 침묵은 드묾 —
+                     # 말이 있었는데 받아 적기가 건너뛴 것일 수 있음(11/16 영상 1에서 10초 건너뜀, 구현기록 56). 침묵인지는 엔진이 모름]
+
+
+def _merge_spans(spans):
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + 1e-6:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+@app.get("/api/live/sessions/{live_id}/transcript", tags=["분석"], summary="녹화 중 받아 적은 글 꺼내기(확정된 문장, 최종 전사)",
+         responses={404: {"description": "없는 세션(2시간 안 쓰여 지워졌거나 엔진을 다시 켬)"}})
+def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
+    """세션에 쌓인 단어(겹침 정리됨)를 문장으로 묶어 돌려준다.
+
+    since: 이 초 이후에 시작한 문장만(앞 응답의 next_since). final: 녹화가 끝나 마지막 조각까지 받았으면 true → 남은 문장 모두.
+    응답: {live_id, final, text(새 문장들을 이은 글), sentences[{start, end, text}], next_since, received_until(받은 음성의 끝 초),
+           confirmed_until(확정 경계 초), chunks(받은 조각 수), missing[[시작, 끝]](받지 못한 구간 — 조각 전송 실패·누락),
+           quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}
+    final에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교."""
+    sess = live_sessions.get(live_id)
+    if sess is None:
+        raise HTTPException(404, "없는 실시간 세션")
+    words = list(sess["words"])
+    covered = _merge_spans([tuple(x) for x in sess["covered"]])
+    received = covered[-1][1] if covered else 0.0
+    confirmed = received if final else max(0.0, received - LIVE_OVERLAP)
+    sents = [{"start": g[0]["start"], "end": g[-1]["end"], "text": " ".join(w["word"] for w in g).strip()}
+             for g in A.sentences(words)]
+    if not final and sents:
+        sents = sents[:-1]  # 마지막 문장은 다음 조각에서 이어질 수 있음
+    new = [x for x in sents if x["start"] >= since - 1e-6 and (final or x["end"] <= confirmed)]
+    missing = [[round(a, 2), round(b, 2)] for (_, a), (b, _) in zip(covered, covered[1:]) if b - a >= LIVE_GAP_MIN]
+    if covered and covered[0][0] >= LIVE_GAP_MIN:
+        missing.insert(0, [0.0, round(covered[0][0], 2)])
+    quiet = []  # 받은 구간 안에서만 본다(받지 못한 구간은 missing에 이미 있음)
+    for a, b in covered:
+        last = a
+        for w in [w for w in words if a <= w["start"] < b] + [{"start": b, "end": b}]:
+            if w["start"] - last >= LIVE_QUIET:
+                quiet.append([round(last, 2), round(w["start"], 2)])
+            last = max(last, w["end"])
+    return {"live_id": live_id, "final": final, "text": " ".join(x["text"] for x in new),
+            "sentences": [{**x, "start": round(x["start"], 2), "end": round(x["end"], 2)} for x in new],
+            "next_since": round(new[-1]["end"], 2) if new else since,
+            "received_until": round(received, 2), "confirmed_until": round(confirmed, 2), "chunks": len(sess["covered"]),
+            "missing": missing, "quiet": quiet, "last_chunk_ms": sess.get("last_ms")}
 
 
 def _report(sid):
