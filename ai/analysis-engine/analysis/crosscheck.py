@@ -636,7 +636,9 @@ def _term_status(r):
     받아 적기가 틀렸을 수도 있어 "판정 불가 — 사람 확인", 나머지는 "안 씀"."""
     if r["used"]:
         return TERM_USED
-    if r["variants"] and all(v["status"] == ST_UNSURE for v in r["variants"]):
+    if re.search(r"[a-z]", phonetic.comparison_key(r["term"])):
+        return ST_UNSURE
+    if r["variants"] and all(v.get("status") == ST_UNSURE for v in r["variants"]):
         return ST_UNSURE
     return TERM_NOT_USED
 

@@ -6,6 +6,8 @@ import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.proposal.Proposal;
@@ -21,7 +23,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -39,8 +43,9 @@ class AttemptServiceTest {
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
             new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5));
+    private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
-            videoRepository, objectStorage, engineClient, analysisProperties);
+            videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -187,6 +192,7 @@ class AttemptServiceTest {
         assertError(() -> service.saveAnalysisStarted(3L, "t1", 12L, "videos/3/12/timeline.json", "r9"),
                 ErrorCode.ATTEMPT_INVALID_STATUS);
         assertThat(analyzing.getEngineReportId()).isEqualTo("r1");
+        verify(dailyUsageLimiter, never()).recordUsed(any());
     }
 
     // ── 회차 목록 ──
@@ -234,28 +240,6 @@ class AttemptServiceTest {
                 .isEqualTo(expected);
     }
 
-    // ── AI 코치가 물을 리포트 (리포트 화면과 같은 규칙) ──
-
-    @Test
-    void AI_코치는_끝난_회차의_엔진_리포트_id로_묻고_분석_중이거나_실패면_막음() {
-        Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{}");
-        Attempt analyzing = Attempt.uploaded(proposal, 2);
-        analyzing.markAnalyzing("engine-2");
-        Attempt failed = Attempt.uploaded(proposal, 3);
-        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
-        when(attemptRepository.findById(1L)).thenReturn(Optional.of(done));
-        when(attemptRepository.findById(2L)).thenReturn(Optional.of(analyzing));
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
-
-        assertThat(service.getReportEngineId(7L, 1L)).isEqualTo("engine-1");
-        assertThatThrownBy(() -> service.getReportEngineId(7L, 2L))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_NOT_READY);
-        assertThatThrownBy(() -> service.getReportEngineId(7L, 3L))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
-    }
-
     // ── 분석 시작 선점 (같은 회차 중복 막기 + 팀 전체 동시 분석 수) ──
 
     @Test
@@ -294,6 +278,60 @@ class AttemptServiceTest {
         assertThat(claim.claimed()).isFalse();
         assertThat(claim.current().status()).isEqualTo(AttemptStatus.ANALYZING);
         verify(attemptRepository, never()).countAnalysesInFlight(any(), any(), any());
+        verify(dailyUsageLimiter, never()).checkAnalysis(anyLong());
+    }
+
+    @Test
+    void 오늘_분석_한도를_다_썼으면_ANALYSIS_DAILY_LIMIT이고_선점하지_않음() { // "잠시 뒤"가 아니라 "오늘 소진"
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        doThrow(new BusinessException(ErrorCode.ANALYSIS_DAILY_LIMIT)).when(dailyUsageLimiter).checkAnalysis(anyLong());
+
+        assertError(() -> service.claimAnalysis(5L), ErrorCode.ANALYSIS_DAILY_LIMIT);
+        assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isFalse();
+        verify(attemptRepository, never()).countAnalysesInFlight(any(), any(), any());
+    }
+
+    @Test
+    void 선점이_만료된_뒤에는_같은_요청의_늦은_성공도_저장하지_않음() { // #139 지원 님 P1: 만료된 자리는 다른 회차가 가져갔을 수 있음
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        uploading.claimAnalysis(LocalDateTime.now().minusMinutes(6), "A"); // 아무도 넘겨받지 않았지만 5분이 지남
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+
+        assertError(() -> service.saveAnalysisStarted(5L, "A", 12L, "videos/5/12/timeline.json", "r1"),
+                ErrorCode.ATTEMPT_INVALID_STATUS);
+        assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
+        verify(dailyUsageLimiter, never()).recordUsed(any());
+    }
+
+    @Test
+    void 회차를_만들기_전_한도_확인은_없는_제안이면_404가_먼저() { // #139 인서 님 1·3
+        when(proposalRepository.existsById(9L)).thenReturn(false);
+
+        assertError(() -> service.checkAnalysisRoom(9L), ErrorCode.PROPOSAL_NOT_FOUND);
+        verify(dailyUsageLimiter, never()).checkAnalysis(anyLong());
+    }
+
+    @Test
+    void 회차를_만들기_전_한도_확인은_분석_시작과_같은_잠금_안에서_선점_중인_수까지_셈() {
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.countFreshClaims(any(), any())).thenReturn(1L);
+
+        service.checkAnalysisRoom(7L);
+
+        verify(attemptRepository).lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK);
+        verify(dailyUsageLimiter).checkAnalysis(1L);
+    }
+
+    @Test
+    void 오늘_한도는_지금_선점_중인_수까지_더해서_봄() { // 접수 전이라 아직 안 셌지만 곧 접수될 요청
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        when(attemptRepository.countFreshClaims(any(), any())).thenReturn(1L);
+
+        service.claimAnalysis(5L);
+
+        verify(dailyUsageLimiter).checkAnalysis(1L);
     }
 
     @Test
@@ -351,8 +389,10 @@ class AttemptServiceTest {
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.UPLOADING);
 
         service.saveAnalysisStarted(5L, b.token(), 12L, "videos/5/12/timeline.json", "r1"); // B만 저장
+        verify(attemptRepository, org.mockito.Mockito.atLeastOnce()).lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK);
         assertThat(uploading.getStatus()).isEqualTo(AttemptStatus.ANALYZING);
         assertThat(uploading.getEngineReportId()).isEqualTo("r1");
+        verify(dailyUsageLimiter).recordUsed(UsageFeature.ANALYSIS); // 오늘 사용량은 B의 접수 한 번만
     }
 
     @Test
@@ -363,5 +403,27 @@ class AttemptServiceTest {
         assertThat(attempt.nextAnalysisRequestKey(13L)).isEqualTo("attempt-5-video-13-1"); // 다른 영상이면 다른 키 (#133 인서 님)
         attempt.markAnalyzing("r1");
         assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("attempt-5-video-12-2");
+    }
+
+    // ── AI 코치가 물을 리포트 (리포트 화면과 같은 규칙) ──
+
+    @Test
+    void AI_코치는_끝난_회차의_엔진_리포트_id로_묻고_분석_중이거나_실패면_막음() {
+        Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{}");
+        Attempt analyzing = Attempt.uploaded(proposal, 2);
+        analyzing.markAnalyzing("engine-2");
+        Attempt failed = Attempt.uploaded(proposal, 3);
+        failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
+        when(attemptRepository.findById(1L)).thenReturn(Optional.of(done));
+        when(attemptRepository.findById(2L)).thenReturn(Optional.of(analyzing));
+        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
+
+        assertThat(service.getReportEngineId(7L, 1L)).isEqualTo("engine-1");
+        assertThatThrownBy(() -> service.getReportEngineId(7L, 2L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.REPORT_NOT_READY);
+        assertThatThrownBy(() -> service.getReportEngineId(7L, 3L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_ANALYSIS_FAILED);
     }
 }
