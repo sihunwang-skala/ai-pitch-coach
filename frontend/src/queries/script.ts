@@ -7,9 +7,13 @@ import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 const IMAGE_POLL_MS = 5000; // 장표 그림을 기다리며 다시 받는 간격
 const IMAGE_POLL_MAX = 12; // 이만큼 받아도 없으면 그만 (약 1분). 서버에 '만드는 중' 상태가 없어서 못 만든 것과 구분이 안 됨
 
-// 그림이 아직 없는 장이 있는지 (장이 없으면 기다릴 그림도 없음)
+// 그림을 기다리는 중인지 = 장은 있는데 그림이 하나도 없음
+// 그림은 다 만든 뒤 한꺼번에 생겨서(서버가 그림 수를 한 번에 저장), 일부만 있는 것은 기다려도 안 바뀌는 경우
+// (줄이 옛 자료 것이거나 그 장만 주소를 못 만듦) → 그때는 다시 받지 않음. 다시 받으면 주소가 새로 만들어져
+// 이미 보이던 그림까지 다시 내려받게 됨 (#171 승민 님)
 export function isWaitingForImages(script: ScriptView | undefined): boolean {
-  return script !== undefined && script.slides.some((slide) => slide.imageUrl === null);
+  if (script === undefined || script.slides.length === 0) return false;
+  return script.slides.every((slide) => slide.imageUrl === null);
 }
 
 // 장마다의 스크립트와 키워드 (받기 전에는 data가 undefined)
