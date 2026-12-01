@@ -23,12 +23,17 @@ public class DocumentUploader {
     private final DocumentService documentService;
     private final DocumentStorage documentStorage;
     private final DocumentPageCounter documentPageCounter;
+    private final SlidePreviewQueue slidePreviewQueue;
 
     // 개요 화면 - 문서 업로드. 저장하기 전에 열어 봄: 못 여는 파일이면 DOCUMENT_BROKEN으로 멈춰서 이전에 올린 파일이 그대로 남음
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         DocumentService.validateFile(type, file);
         Integer pageCount = documentPageCounter.count(file.getOriginalFilename(), readBytes(file));
-        return documentService.uploadDocument(proposalId, type, file, pageCount);
+        DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
+        if (type == DocumentType.SLIDES) {
+            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        }
+        return response;
     }
 
     // 개요 화면 - 올린 문서 목록. 쪽 수를 세기 전에 올린 파일(PENDING)은 먼저 한 번 세서 저장 → 계속 "준비 중"으로 남지 않게

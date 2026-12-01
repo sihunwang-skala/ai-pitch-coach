@@ -6,6 +6,7 @@ import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
 import { REWRITE_TOOLS, getSaveText, getSlideHeading } from '../scriptSlides';
 import styles from './cards.module.css';
+import { SlideImage } from './SlideImage';
 
 interface EditorCardProps {
   slide: ScriptSlide; // 지금 쓰는 장 (저장된 값)
@@ -19,6 +20,7 @@ interface EditorCardProps {
   // 지금 쓴 글(draft)을 넘김 → 저장 안 된 글이면 먼저 저장하고 고침. 고친 글을 돌려주고, 실패하면 null
   onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<string | null>;
   onNext: () => void;
+  onImageError: () => void; // 장표 그림을 못 불러옴 (주소 만료 등)
 }
 
 export function EditorCard({
@@ -32,6 +34,7 @@ export function EditorCard({
   onSave,
   onRewrite,
   onNext,
+  onImageError,
 }: EditorCardProps) {
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
@@ -76,7 +79,7 @@ export function EditorCard({
         )}
       </header>
 
-      {/* 큰 장표 — 그림을 주는 API가 없어서 제목만 */}
+      {/* 큰 장표 — 서버가 만든 그림. 없으면(만드는 중·못 만듦) 제목만 */}
       <section className={styles.stage}>
         <header className={styles.stageHead}>
           <span className={styles.stageIcon} aria-hidden="true" />
@@ -86,7 +89,13 @@ export function EditorCard({
           </span>
         </header>
         <figure className={styles.preview}>
-          <figcaption className={styles.previewTitle}>{slide.title}</figcaption>
+          <SlideImage
+            imageUrl={slide.imageUrl}
+            alt={getSlideHeading(slide)}
+            onLoadError={onImageError}
+          >
+            <figcaption className={styles.previewTitle}>{slide.title}</figcaption>
+          </SlideImage>
         </figure>
       </section>
 

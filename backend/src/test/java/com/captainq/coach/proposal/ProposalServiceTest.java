@@ -106,7 +106,12 @@ class ProposalServiceTest {
         when(videoRepository.findAllByAttemptProposalId(7L)).thenReturn(List.of(analyzed, notAnalyzed));
         Document document = mock(Document.class);
         when(document.getStorageKey()).thenReturn("proposals/7/RFP/v1.pdf");
-        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(document));
+        Document slides = mock(Document.class); // 장표 그림 2장을 만들어 둔 발표 자료 (문서 5번 v3)
+        when(slides.getStorageKey()).thenReturn("proposals/7/SLIDES/v3.pptx");
+        when(slides.getId()).thenReturn(5L);
+        when(slides.getVersion()).thenReturn(3);
+        when(slides.getPreviewPages()).thenReturn(2);
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(document, slides));
 
         service.deleteProposal(7L);
 
@@ -114,7 +119,9 @@ class ProposalServiceTest {
         verify(objectStorage).delete("videos/3/12/original.mp4");
         verify(objectStorage).delete("videos/3/12/timeline.json");
         verify(objectStorage).delete("videos/3/13/original.webm");
-        verify(objectStorage, times(3)).delete(anyString()); // 없는 timeline 키(null)로는 지우기를 부르지 않음
+        verify(objectStorage).delete("slides/7/5-v3/1.jpg");
+        verify(objectStorage).delete("slides/7/5-v3/2.jpg");
+        verify(objectStorage, times(5)).delete(anyString()); // 없는 timeline 키(null), 그림이 없는 문서로는 지우기를 부르지 않음
         verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
     }
 

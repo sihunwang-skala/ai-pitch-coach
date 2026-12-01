@@ -5,6 +5,7 @@ import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.attempt.AttemptStatus;
 import com.captainq.coach.attempt.VideoSource;
 import com.captainq.coach.document.Document;
+import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.engine.EngineClient;
@@ -100,6 +101,11 @@ public class ProposalService {
             }
         }
         List<String> documentKeys = documents.stream().map(Document::getStorageKey).toList();
+        // 발표 자료의 장표 그림 (ObjectStorage의 slides/…). 그림이 없는 문서는 빈 리스트
+        List<String> slidePreviewKeys = documents.stream()
+                .flatMap(document -> new SlidePreview(id, document.getId(), document.getVersion(),
+                        document.getPreviewPages()).keys().stream())
+                .toList();
         // 우리 앱에서 분석을 요청한 회차의 엔진 리포트(영상·전사·채점)만 같이 지움. 업로드 중이던 회차는 null
         // 가져온 회차(ENGINE)는 엔진 화면에서 만든 원본이라 남김 — 엔진에서 계속 볼 수 있고, 다른 제안으로 다시 가져올 수 있게
         List<String> engineReportIds = attempts.stream()
@@ -123,6 +129,7 @@ public class ProposalService {
         AfterCommit.run(() -> {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
+            slidePreviewKeys.forEach(objectStorage::delete);
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
             if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
                 engineClient.deleteProject(engineProjectId);

@@ -3,6 +3,7 @@ package com.captainq.coach.script;
 import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
+import com.captainq.coach.document.SlidePreviewQueue;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.script.dto.ScriptView;
@@ -27,6 +28,7 @@ public class ScriptLoader {
     private final ScriptService scriptService;
     private final DocumentService documentService;
     private final SlideTextReader slideTextReader;
+    private final SlidePreviewQueue slidePreviewQueue;
 
     public ScriptView getScript(Long proposalId) {
         DocumentRef source = documentService.findLatestRef(proposalId, DocumentType.SLIDES).orElse(null);
@@ -34,6 +36,8 @@ public class ScriptLoader {
             List<SlideContent> contents = source == null ? List.of() : readSlides(proposalId);
             scriptService.replaceSlides(proposalId, source, contents);
         }
+        // 장표 그림이 아직 없으면 만들기를 줄 세움 (이 기능 전에 올린 자료, 만들다 서버가 꺼진 경우). 기다리지 않음
+        slidePreviewQueue.request(proposalId);
         return scriptService.getScript(proposalId);
     }
 
