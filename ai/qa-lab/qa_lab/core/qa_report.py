@@ -79,7 +79,7 @@ def tags(item: dict) -> list[str]:
     g = item.get("grade")
     if not item["answer"]: return ["받아쓰기 실패" if item["stt_failed"] else "답변 없음"]
     if not g: return ["평가하지 못함"]
-    if g["verdict"] == "모름": return ["답 못함"]
+    if g["verdict"] == "모름": return []                                   # the verdict says it already
     return [*(["결론부터 답함"] if g["conclusion_first"] else []), *([] if g["has_evidence"] else ["근거 없음"])]
 
 def _mean(items: list[dict]) -> float | None:

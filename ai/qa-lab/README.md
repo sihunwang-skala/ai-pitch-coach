@@ -20,7 +20,7 @@
 - 빠르기 변경에는 `ffmpeg`가 필요해 `deploy/Dockerfile`에 추가했습니다. 없으면 원래 빠르기로 나옵니다. **이미지 빌드는 아직 확인하지 않았습니다.**
 - 화면은 `people`·`external`을 아직 모릅니다('AI 평가위원'으로 표시). `qaConfig.ts`에 추가가 필요합니다.
 
-**리포트** `GET /api/talk/{id}/report?practice=N` → `status`(grading/ready/failed), `evaluators`, `summary`, `sets`(질문+꼬리질문·끼어들기), `unanswered`, `coming_back`, `review_state`. 연습이 끝나면 뒤에서 답변마다 한 번씩 채점합니다. 군말·휴지·억양은 보지 않습니다. 예시 답은 업체 자료의 인용이 코드로 확인될 때만 나옵니다.
+**리포트** `GET /api/talk/{id}/report?practice=N` → `status`(grading/ready/failed), `evaluators`, `summary`, `sets`(질문+꼬리질문·끼어들기), `unanswered`, `coming_back`, `review_state`. 연습이 끝나면 뒤에서 답변마다 한 번씩 채점합니다. 군말·휴지·억양은 보지 않습니다. 요약은 맞음·부분 맞음·틀림·모름·근거 없음의 개수를 보여 줍니다(근거 없음은 앞의 네 판정과 겹쳐 셉니다. 모름은 제외). 예시 답은 업체 자료의 인용이 코드로 확인될 때만 나옵니다.
 
 **다시 출제** (`core/ledger.py`를 서비스에 연결)
 - 맞음: 바로 다음 회차는 아니고 2~4회차 뒤 한 번 더. 두 번 맞으면 끝.
