@@ -36,19 +36,30 @@ public class LiveSessionService {
         liveSessionRepository.save(LiveSession.opened(proposal, engineLiveId));
     }
 
-    // 엔진을 부르기 전에: 이 제안의 세션이고 아직 안 끝났는지. 돌려주는 값 = Q&A로 넘긴 글의 끝(다음 since)
-    public double checkOpen(Long proposalId, String liveId) {
+    // 엔진을 부르기 전에: 이 제안의 세션이고 아직 안 끝났는지. 지금 Q&A로 어디까지 넘겼는지 돌려줌
+    public LiveState checkOpen(Long proposalId, String liveId) {
         LiveSession session = getSession(proposalId, liveId, false);
         if (session.isEnded()) {
             throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
         }
-        return session.getNextSince();
+        return new LiveState(session.isQaStarted(), session.getNextSince(), session.getNextSeq());
     }
 
-    // 받아 적은 조각 하나: 수·녹화 길이·넘긴 위치를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
+    // 받아 적은 조각 하나: 수·녹화 길이를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
     @Transactional
-    public void recordChunk(Long proposalId, String liveId, double chunkEnd, Double nextSince) {
-        getSession(proposalId, liveId, true).recordChunk(chunkEnd, nextSince);
+    public void recordChunk(Long proposalId, String liveId, double chunkEnd) {
+        getSession(proposalId, liveId, true).recordChunk(chunkEnd);
+    }
+
+    @Transactional
+    public void markQaStarted(Long proposalId, String liveId) {
+        getSession(proposalId, liveId, true).markQaStarted();
+    }
+
+    // 조각 글을 Q&A로 넘김: 다음 번호·넘긴 위치를 앞으로
+    @Transactional
+    public void markSent(Long proposalId, String liveId, int seq, double sentUntil) {
+        getSession(proposalId, liveId, true).markSent(seq, sentUntil);
     }
 
     @Transactional
@@ -89,6 +100,10 @@ public class LiveSessionService {
                 : liveSessionRepository.findByEngineLiveId(liveId);
         return found.filter(session -> session.getProposal().getId().equals(proposalId)) // 다른 제안의 세션은 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND));
+    }
+
+    // qaStarted: Q&A에 시작을 알렸나, nextSince: Q&A로 넘긴 글의 끝(초), nextSeq: 다음 조각 글 번호
+    public record LiveState(boolean qaStarted, double nextSince, int nextSeq) {
     }
 
     // recordedSec: 마지막 조각이 끝난 시각 = 녹화 길이 어림 (엔진 received_until과 비교하면 끝부분이 빠졌는지 앎)

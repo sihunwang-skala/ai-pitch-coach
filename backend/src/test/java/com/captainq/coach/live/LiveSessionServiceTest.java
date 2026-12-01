@@ -49,20 +49,26 @@ class LiveSessionServiceTest {
     }
 
     @Test
-    void 조각마다_넘긴_위치가_앞으로만_가고_끝은_한_번만() {
+    void 보낸_번호만큼_위치와_번호가_앞으로_가고_끝은_한_번만() {
         Long proposalId = saveProposal();
         service.open(proposalId, "live-1");
+        service.markQaStarted(proposalId, "live-1");
 
-        service.recordChunk(proposalId, "live-1", 20.0, 12.4);
-        service.recordChunk(proposalId, "live-1", 40.0, null); // 글 꺼내기 실패 → 위치 그대로
-        service.recordChunk(proposalId, "live-1", 35.0, 10.0); // 늦게 끝난 요청 → 뒤로 안 감
-        assertThat(service.checkOpen(proposalId, "live-1")).isEqualTo(12.4);
+        service.recordChunk(proposalId, "live-1", 20.0);
+        service.markSent(proposalId, "live-1", 0, 12.4);
+        service.recordChunk(proposalId, "live-1", 40.0);
+        service.markSent(proposalId, "live-1", 0, 30.0); // 겹친 요청이 같은 번호를 또 표시 → 무시
+        LiveSessionService.LiveState state = service.checkOpen(proposalId, "live-1");
+
+        assertThat(state.qaStarted()).isTrue();
+        assertThat(state.nextSince()).isEqualTo(12.4);
+        assertThat(state.nextSeq()).isEqualTo(1);
 
         LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
         LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");
 
         assertThat(first.alreadyEnded()).isFalse();
-        assertThat(first.chunkCount()).isEqualTo(3);
+        assertThat(first.chunkCount()).isEqualTo(2);
         assertThat(first.recordedSec()).isEqualTo(40.0);
         assertThat(second.alreadyEnded()).isTrue();
         assertThatThrownBy(() -> service.checkOpen(proposalId, "live-1"))

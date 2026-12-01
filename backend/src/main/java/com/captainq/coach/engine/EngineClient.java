@@ -6,6 +6,7 @@ import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineLiveText;
 import com.captainq.coach.engine.dto.EngineLiveTranscript;
+import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
@@ -558,6 +559,23 @@ public class EngineClient {
             return response == null ? null : response.path("qa_materials");
         } catch (RestClientException e) {
             log.warn("엔진 문서 질문 재료 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 엔진 발표 건에 넣어 둔 RFP·제안서 글 (EngineProjectLinker가 맞춰 둔 것). 꼬리질문 시작(/api/talk/start)에 넘김.
+     * 글은 로그에 안 남김
+     */
+    public EngineProjectTexts fetchProjectTexts(String engineProjectId) {
+        try {
+            EngineProjectTexts response = engineRestClient.get()
+                    .uri("/api/projects/{pid}", engineProjectId)
+                    .retrieve()
+                    .body(EngineProjectTexts.class);
+            return response == null ? new EngineProjectTexts(null, null) : response;
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 글 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

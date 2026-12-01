@@ -28,7 +28,9 @@ engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service
 
 qa-talk: # 꼬리질문(Q&A) 서버 — 녹화 중 받아쓰기 글·최종 전사·질문 재료를 넘김 (12/1 시훈 님). 비어 있으면 안 보냄
   base-url: ${QA_BASE_URL:}
-  token: ${QA_TOKEN:}   # Q&A가 인증을 쓰면 환경 변수(k8s Secret)로만
+  token: ${QA_TOKEN:}   # X-QA-Token 헤더. 환경 변수(k8s Secret)로만
+  llm: ${QA_LLM:}       # /api/talk/start의 llm (Q&A 쪽 값, 비어 있으면 null)
+  helper: ${QA_HELPER:} # /api/talk/start의 helper (Q&A 쪽 값, 비어 있으면 null)
 
 springdoc:
   swagger-ui:

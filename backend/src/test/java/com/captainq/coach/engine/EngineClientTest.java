@@ -347,4 +347,16 @@ class EngineClientTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LIVE_AUDIO_INVALID);
     }
+
+    @Test
+    void 엔진_발표_건의_RFP_제안서_글을_꺼냄() { // Q&A 시작(/api/talk/start)에 넘김
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"id\": \"p1\", \"title\": \"신사업\", \"rfp_text\": \"평가항목 | 배점\","
+                        + " \"proposal_text\": null, \"messages\": []}", MediaType.APPLICATION_JSON));
+
+        var texts = engineClient.fetchProjectTexts("p1");
+
+        assertThat(texts.rfpText()).isEqualTo("평가항목 | 배점");
+        assertThat(texts.proposalText()).isNull();
+    }
 }

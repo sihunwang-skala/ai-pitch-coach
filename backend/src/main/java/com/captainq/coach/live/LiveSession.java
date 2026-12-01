@@ -43,7 +43,11 @@ public class LiveSession extends BaseTimeEntity {
 
     private Long attemptId; // 녹화가 끝나 분석을 시작하면 그 회차 (리포트의 질문 재료를 같은 발표로 보내려고)
 
+    private boolean qaStarted; // Q&A에 발표 시작(/api/talk/start)을 알렸는지 — 조각 글은 그 뒤에만 보냄 (Q&A 쪽 순서)
+
     private double nextSince; // Q&A로 넘긴 글의 끝(초). 엔진에 "이 뒤로 새로 확정된 문장"을 물을 때 씀
+
+    private int nextSeq; // 다음에 보낼 조각 글 번호 (0부터 1씩). 보내기가 실패하면 그대로 → 다음에 같은 번호로 다시
 
     private Double lastChunkEnd; // 마지막 조각이 끝난 시각(초) = 녹화 길이 어림
 
@@ -66,13 +70,23 @@ public class LiveSession extends BaseTimeEntity {
         return endedAt != null;
     }
 
-    // 조각 하나를 받아 적음. nextSince = 이번에 Q&A로 넘긴 글의 끝 (글을 못 꺼냈으면 null → 그대로 두고 다음 조각 때 이어서)
-    void recordChunk(double chunkEnd, Double nextSince) {
+    // 조각 하나를 받아 적음
+    void recordChunk(double chunkEnd) {
         this.lastChunkEnd = lastChunkEnd == null ? chunkEnd : Math.max(lastChunkEnd, chunkEnd);
-        if (nextSince != null) {
-            this.nextSince = Math.max(this.nextSince, nextSince); // 늦게 끝난 요청이 앞 위치로 되돌리지 않게
-        }
         this.chunkCount++;
+    }
+
+    void markQaStarted() {
+        this.qaStarted = true;
+    }
+
+    // 조각 글을 seq 번호로 Q&A에 넘김 → 다음 번호, 넘긴 위치를 앞으로. 이미 넘긴 번호면 그대로 (겹친 요청)
+    void markSent(int seq, double sentUntil) {
+        if (seq != nextSeq) {
+            return;
+        }
+        this.nextSeq++;
+        this.nextSince = Math.max(this.nextSince, sentUntil);
     }
 
     void recordFailure() {
