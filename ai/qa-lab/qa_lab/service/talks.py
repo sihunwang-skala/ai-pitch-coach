@@ -2,12 +2,13 @@
 Every operation returns (HTTP status, body). Resending the same request is harmless; a request that contradicts an earlier one is refused.
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
-import asyncio, hashlib, json, os, re, time
+import asyncio, hashlib, json, os, re, secrets, time
 from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
 DEFAULT_LLM = "openai:gpt-6-luna"
+TICKET_S = 120
 LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "openai:gpt-5.4-mini")
 
 def _hash(*parts) -> str: return hashlib.sha256("\x00".join(str(p) for p in parts).encode()).hexdigest()
@@ -16,7 +17,8 @@ def _no(status: int, code: str, error: str, **more) -> tuple[int, dict]: return 
 class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
-        self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
+        self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
+        self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
         self.tasks: set = set(); self.used = time.monotonic()
 
     def run(self, coro):
@@ -36,7 +38,7 @@ class Talk:
 
 class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
-        self.talks: dict[str, Talk] = {}; self.max_talks = max_talks; self.idle_s = idle_s
+        self.talks: dict[str, Talk] = {}; self.tickets: dict = {}; self.max_talks = max_talks; self.idle_s = idle_s
         self.caller = caller            # tests pass their own; the default calls OpenAI
 
     def _caller(self, spec: str):
@@ -79,7 +81,7 @@ class TalkStore:
         check = llm if helper == "same" else helper
         lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm), self._caller(check), crit=crit, core_text=core,
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
-        talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.run(lq.prepare())
+        talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper; talk.run(lq.prepare())
         return 200, talk.status(duplicate=False)
 
     def chunk(self, body: dict) -> tuple[int, dict]:
@@ -108,7 +110,11 @@ class TalkStore:
             return (200, t.status(duplicate=True)) if t.spans[span] == h else _no(409, "chunk_conflict", "같은 구간이 다른 내용으로 왔어요")
         if t.end_hash is not None: return _no(409, "ended", "이미 종료된 발표예요")
         t.spans[span] = h
-        if text.strip(): t.run(t.lq.feed(text.strip()))
+        new = text.strip()
+        before = t.by_start.get(span[0])                     # the relay resends a piece it could not confirm as the SAME start with a later end, with more text
+        if before and span[1] > before[0] and new.startswith(before[1]): new = new[len(before[1]):].strip()      # only what was not heard yet
+        if not before or span[1] > before[0]: t.by_start[span[0]] = (span[1], text.strip())
+        if new: t.run(t.lq.feed(new))
         return 200, t.status(duplicate=False)
 
     def end(self, body: dict) -> tuple[int, dict]:
@@ -141,6 +147,30 @@ class TalkStore:
         if err: return err
         fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key")
         return 200, t.status(questions=[{"id": q["id"], "question": q["question"], **{k: q.get(k) for k in fields}} for q in t.lq.askable()])
+
+    # ---------- tickets for the browser's voice connection: it never sees the server token ----------
+    def ticket(self, talk_id: str) -> tuple[int, dict]:
+        t, err = self._find({"talk_id": talk_id})
+        if err: return err
+        now = time.monotonic()
+        for k, (_, until) in list(self.tickets.items()):
+            if until < now: del self.tickets[k]
+        value = secrets.token_urlsafe(32); self.tickets[value] = (talk_id, now + TICKET_S)
+        return 200, {"ok": True, "talk_id": talk_id, "ticket": value, "expires_in": TICKET_S}
+
+    def redeem(self, value: str):
+        """-> the talk, once. None for a wrong, used or old ticket."""
+        got = self.tickets.pop(str(value or ""), None)
+        if not got or got[1] < time.monotonic(): return None
+        t = self.talks.get(got[0])
+        if t: t.used = time.monotonic()
+        return t
+
+    def answered(self, talk_id: str) -> tuple[int, dict]:
+        t, err = self._find({"talk_id": talk_id})
+        if err: return err
+        live = t.voice.report() if t.voice else []
+        return 200, {"ok": True, "talk_id": talk_id, "turns": t.answers + live}
 
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)

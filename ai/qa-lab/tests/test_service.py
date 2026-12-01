@@ -133,7 +133,7 @@ def test_oversized_and_broken_bodies_and_delete(client):
 
 def test_the_service_loads_no_voice_or_local_model_library():
     code = ("import sys\nfor m in ('numpy','torch','faster_whisper','silero_vad','soundfile','livekit','supertonic'): sys.modules[m]=None\n"
-            "import qa_lab.service.app, qa_lab.core.live_questions\nimport openai\nprint('ok')")
+            "import qa_lab.service.app, qa_lab.service.voice, qa_lab.service.speech, qa_lab.core.live_questions\nimport openai\nprint('ok')")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PYTHONPATH": ".", "PATH": "/usr/bin:/bin"})
     assert r.stdout.strip() == "ok", r.stderr[-800:]
 
@@ -181,3 +181,13 @@ def test_the_start_command_keeps_the_body_of_an_upgrade_request():
                 got += piece
         assert b"unknown_talk" in got, got[-300:]
     finally: p.terminate(); p.wait(10)
+
+def test_the_requests_of_pr_157_including_its_grown_resend(client):
+    """QaTalkClient.java at e3ab4c2: start without llm/helper but with messages; a piece it could not confirm comes again as the same start with a later end."""
+    h = {"X-Qa-Token": TOKEN}; send = lambda path, body: client.post(path, json=body, headers=h)
+    r = send("/api/talk/start", {"talk_id": "a1", "rfp_text": "", "proposal_text": "배송 기사는 총 30명을 확보하여 운영합니다.", "messages": ["당일 배송을 지킨다"]}); assert r.status_code == 200
+    assert send("/api/talk/chunk", {"talk_id": "a1", "text": "배송 이야기를 시작합니다.", "start": 0, "end": 12.4}).status_code == 200      # arrived, but the relay missed the answer
+    assert send("/api/talk/chunk", {"talk_id": "a1", "text": "배송 이야기를 시작합니다. 기사는 서른 명입니다.", "start": 0, "end": 31.0}).status_code == 200
+    wait(client, "a1", lambda s: s["stage"] == "발표 듣는 중"); time.sleep(0.2)
+    assert client.app.state.talks.talks["a1"].lq.said == ["배송 이야기를 시작합니다.", "기사는 서른 명입니다."]
+    assert send("/api/talk/end", {"talk_id": "a1", "text": "배송 이야기를 시작합니다. 기사는 서른 명입니다.", "failed_chunks": 0, "skipped_chunks": 0}).json()["missing_pieces"] == 0

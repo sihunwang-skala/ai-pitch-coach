@@ -27,6 +27,7 @@
 {"talk_id": "abc123def456", "text": "새로 확정된 글", "start": 20.0, "end": 45.3}
 ```
 - 같은 `start`·`end`를 다시 보내면 무시. 같은 구간에 다른 글이면 409 `chunk_conflict`.
+- 같은 `start`에 `end`가 늘어나고 앞 글로 시작하는 글이 오면(못 보낸 것으로 알고 이어 붙인 재전송) **늘어난 부분만** 반영합니다.
 - `start`·`end` 대신 `seq`(0부터 순서대로)를 써도 됩니다.
 
 ### 3. 종료 (백엔드가 지금 보내는 모양 그대로)
@@ -59,6 +60,10 @@
 | 422 · 400 · 413 | `bad_*`, `no_proposal`, `no_talk`, `too_long` | 요청 형식 |
 | 429 · 503 | `too_many_talks`(40개) · `no_model_key` | 서버 상태 |
 
+## 음성 문답
+`POST /api/talk/{talk_id}/ticket` → 화면용 일회용 접속권(120초) / `GET /api/talk/{talk_id}/answers` → 문답 기록.
+화면 연결 형식: [QA_VOICE_PROTOCOL.md](QA_VOICE_PROTOCOL.md)
+
 ## 그 밖
 - `GET /api/live_questions?talk_id=…` — 상태와 순위 질문 목록 / `DELETE /api/talk/{talk_id}` — 자료 삭제 / `GET /health` (인증 없음)
 - 발표는 **메모리에만** 있습니다: 서버 1개(replica 1). 재시작하면 사라지고, 6시간 쓰지 않으면 지웁니다.
@@ -69,4 +74,4 @@
 QA_TOKEN=... OPENAI_API_KEY=... python -m qa_lab.service     # 기본 127.0.0.1:8080
 docker build -f deploy/Dockerfile -t qa-service .            # ai/qa-lab에서
 ```
-`deploy/k8s.example.yaml`은 **초안**입니다. Docker 빌드와 클러스터 적용은 **시험하지 않았습니다.**
+`develop`에 올라가면 `build-qa-service.yaml`이 이미지를 빌드합니다(11:52 첫 빌드 성공). 클러스터 배포는 `g3-1-manifests`의 `base/qa-service.yaml`이 `main`에 들어가면 실행됩니다 — **아직 배포 전.** `deploy/k8s.example.yaml`은 참고용 초안입니다.

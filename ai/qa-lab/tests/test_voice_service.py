@@ -1,0 +1,166 @@
+"""The voice Q&A over WebSocket: the screen's own event types in the screen's order. Fake speech and a scripted model."""
+import array, asyncio, json, time
+import httpx, pytest
+from fastapi.testclient import TestClient
+from qa_lab.core.llm import ScriptedLLM
+from qa_lab.core.interjection import Decision
+from qa_lab.service.app import create_app
+from qa_lab.service.talks import TalkStore
+from qa_lab.service.speech import TeamGpuSTT, clean
+from tests.test_service import fake_caller, start
+
+TOKEN = "unit-test-token-0123456789"; H = {"X-QA-Token": TOKEN}
+# exactly the fields of frontend/src/types/qa.ts
+FIELDS = {"QUESTION_STARTED": {"type", "text", "followup", "fu_type", "fu_depth", "fu_max", "interjection", "repeat", "evaluator"}, "AGENT_THINKING": {"type"},
+          "AGENT_SPEAKING": {"type", "state"}, "USER_SPEAKING": {"type", "partial"}, "ANSWER_COMPLETED": {"type", "text"}, "AGENT_INTERJECTED": {"type", "kind", "reason"}, "ERROR": {"type", "message"}}
+LOUD = array.array("h", [3000, -3000] * 8000).tobytes()        # 1 s of "voice"
+SILENT = bytes(32000)
+
+class FakeSTT:
+    def __init__(self): self.text = "대체 기사 명단을 만들어 결원에 대응하겠습니다."; self.calls = 0; self.fail = False
+    async def transcribe(self, pcm, hint=""):
+        self.calls += 1
+        if self.fail: raise RuntimeError("stt down")
+        return self.text
+class FakeTTS:
+    def __init__(self): self.said = []; self.fail = False
+    async def stream(self, text):
+        self.said.append(text)
+        if self.fail: raise RuntimeError("tts down")
+        yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
+
+@pytest.fixture
+def voice(monkeypatch):
+    monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
+    stt, tts = FakeSTT(), FakeTTS()
+    app = create_app(TalkStore(caller=fake_caller), speech=lambda: (stt, tts), engine_llm=lambda talk: ScriptedLLM(text="그 근거는 무엇인가요?"))
+    with TestClient(app) as c:
+        assert c.post("/api/talk/start", json=start(), headers=H).status_code == 200
+        end = time.monotonic() + 5
+        while not c.get("/api/live_questions", params={"talk_id": "a1"}, headers=H).json()["questions"]:
+            assert time.monotonic() < end; time.sleep(0.02)
+        yield c, stt, tts
+
+class Screen:
+    def __init__(self, ws): self.ws = ws; self.events = []; self.audio = 0
+    def send(self, cmd, **more): self.ws.send_text(json.dumps({"cmd": cmd, **more}))
+    def until(self, pred):
+        got = []
+        while True:
+            m = self.ws.receive()
+            if m.get("bytes") is not None: self.audio += len(m["bytes"]); got.append({"type": "audio"}); continue
+            assert m.get("text") is not None, m
+            e = json.loads(m["text"]); got.append(e); self.events.append(e)
+            assert set(e) == FIELDS[e["type"]], e
+            if pred(e): return got
+    def until_done(self): return self.until(lambda e: e["type"] == "AGENT_SPEAKING" and e["state"] == "done")
+    def answer(self, pcm=LOUD, seconds=2):
+        self.send("START_ANSWER")
+        for _ in range(seconds): self.ws.send_bytes(pcm)
+        self.send("FINISH_ANSWER")
+
+def ticket(c): return c.post("/api/talk/a1/ticket", headers=H).json()["ticket"]
+def kinds(got): return [e["type"] + (":" + e["state"] if e["type"] == "AGENT_SPEAKING" else "") for e in got if e["type"] != "audio" or True]
+
+def test_a_ticket_needs_the_server_token_and_works_once(voice):
+    c, _, _ = voice
+    assert c.post("/api/talk/a1/ticket").status_code == 401 and c.post("/api/talk/nope/ticket", headers=H).json()["code"] == "unknown_talk"
+    good = ticket(c)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=good); s.send("START"); s.until_done()
+    for bad in (good, "made-up", TOKEN):
+        with c.websocket_connect("/ws/voice") as ws:
+            s = Screen(ws); s.send("AUTH", ticket=bad); s.until(lambda e: e["type"] == "ERROR")
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("START"); s.until(lambda e: e["type"] == "ERROR")
+
+def test_a_question_then_an_answer_then_the_next_question_in_the_screens_order(voice):
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
+        got = kinds(s.until_done())
+        assert got[:3] == ["AGENT_THINKING", "QUESTION_STARTED", "AGENT_SPEAKING:started"] and got[-2:] == ["AGENT_SPEAKING:synth_done", "AGENT_SPEAKING:done"] and "audio" in got
+        s.answer(); got = s.until_done(); names = [x for x in kinds(got) if x != "USER_SPEAKING"]
+        assert names.index("AGENT_THINKING") < names.index("ANSWER_COMPLETED") < names.index("QUESTION_STARTED") < names.index("AGENT_SPEAKING:started") < names.index("AGENT_SPEAKING:done")
+        q = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert q["fu_max"] == 3 and q["fu_depth"] == (1 if q["followup"] else 0) and q["repeat"] is False
+    turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
+    assert len(turns) == 1 and turns[0]["answer"] and turns[0]["next"] and turns[0]["first_audio_s"] >= 0
+
+def test_silence_makes_no_speech_call_and_the_same_question_is_read_again(voice):
+    c, stt, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
+        first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        s.answer(SILENT); got = s.until_done(); again = next(e for e in got if e["type"] == "QUESTION_STARTED")
+        assert again["repeat"] is True and again["text"] == first["text"] and stt.calls == 0 and "ANSWER_COMPLETED" not in kinds(got)
+
+def test_a_speech_to_text_failure_repeats_the_question_instead_of_ending(voice):
+    c, stt, _ = voice; stt.fail = True
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.answer(); got = s.until_done()
+        assert next(e for e in got if e["type"] == "QUESTION_STARTED")["repeat"] is True and "ERROR" not in kinds(got)
+    assert c.get("/api/talk/a1/answers", headers=H).json()["turns"][0]["stt_failed"] is True
+
+def test_asking_to_hear_it_again_repeats_the_same_question(voice):
+    c, stt, _ = voice; stt.text = "다시 말씀해 주세요"
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START")
+        first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        s.answer(seconds=1); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        assert again["repeat"] is True and again["text"] == first["text"] and again["followup"] is False
+
+def test_an_interruption_comes_before_its_question(voice, monkeypatch):
+    c, stt, _ = voice
+    async def decide(self, partial, elapsed): return Decision(True, "같은 말이 반복됨", "repetition", "t")
+    from qa_lab.core.engine import QAEngine
+    monkeypatch.setattr(QAEngine, "should_interject", decide)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER")
+        for _ in range(5): ws.send_bytes(LOUD)
+        got = s.until_done(); names = kinds(got)
+        assert names.index("USER_SPEAKING") < names.index("AGENT_INTERJECTED") < names.index("QUESTION_STARTED")
+        assert next(e for e in got if e["type"] == "QUESTION_STARTED")["interjection"] is True
+
+def test_no_voice_for_the_question_is_an_error_the_screen_can_show(voice):
+    c, _, tts = voice; tts.fail = True
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until(lambda e: e["type"] == "ERROR")
+
+def test_my_own_question_is_asked(voice):
+    c, _, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", my_questions=["야간 배송 책임자는 누구인지 설명해 주시겠어요?"])
+        q = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED"); assert "야간 배송" in q["text"]
+
+def test_another_origin_is_refused_when_a_list_is_set(voice, monkeypatch):
+    c, _, _ = voice; monkeypatch.setenv("QA_ALLOWED_ORIGINS", "https://team.example")
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/ws/voice", headers={"origin": "https://other.example"}) as ws: ws.receive_text()
+
+def test_the_team_gpu_adapter_sends_float32_and_waits_when_busy():
+    seen = []
+    def handle(request):
+        seen.append(request.content)
+        return httpx.Response(503) if len(seen) == 1 else httpx.Response(200, json={"words": [{"word": "안녕하세요"}, {"word": " 반갑습니다"}], "dropped_segments": []})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            return await TeamGpuSTT("http://stt.test", "large-v3-turbo", client).transcribe(LOUD[:3200])
+    assert asyncio.run(run()) == "안녕하세요 반갑습니다" and len(seen) == 2 and b'name="model_name"' in seen[1] and len(seen[1]) > 6400
+    assert clean("시청해주셔서 감사합니다.") == "" and clean("네, 감사합니다. 말씀드리겠습니다.") != ""
+
+def test_the_outside_path_works_and_the_documents_words_are_the_speech_hint(voice):
+    from qa_lab.service.voice import speech_hint
+    hint = speech_hint("배송기사는 30명이다. 배송기사의 교육은 매월 한다. 배송기사를 배치한다.")
+    assert "배송기사" in hint and hint.endswith("나올 수 있습니다.") and speech_hint("") == ""
+    c, _, _ = voice
+    with c.websocket_connect("/qa/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+
+def test_a_compound_split_by_speech_to_text_is_joined_again_only_for_document_words():
+    from qa_lab.service.voice import heal_spacing, doc_words
+    vocab = doc_words("배송풀은 총 30명이다. 교육 시간은 6시간이다. 배송 기사를 둔다.")
+    assert heal_spacing("기존 배송 풀 20명을 먼저 배치합니다.", vocab) == "기존 배송풀 20명을 먼저 배치합니다."
+    assert heal_spacing("교육 시간은 충분합니다.", vocab) == "교육 시간은 충분합니다." and heal_spacing("다음 달 배치", vocab) == "다음 달 배치"
