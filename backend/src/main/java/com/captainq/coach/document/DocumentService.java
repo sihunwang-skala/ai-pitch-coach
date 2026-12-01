@@ -15,22 +15,24 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.IntFunction;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class DocumentService {
 
-    // 종류별로 올릴 수 있는 확장자 — 프론트 pages/Overview/documentMeta.ts의 accept와 같아야 함
+    // 종류별로 올릴 수 있는 확장자 — 프론트 pages/Documents/documentRows.ts의 accept와 같아야 함
+    // .hwp·.hwpx는 엔진 /api/extract가 글을 뽑음 (12/1 은주 님. 배포용·암호 문서는 엔진이 못 읽음)
     private static final Map<DocumentType, List<String>> ALLOWED_EXTENSIONS = Map.of(
-            DocumentType.RFP, List.of(".pdf", ".docx"),
-            DocumentType.PROPOSAL_DOC, List.of(".pdf", ".docx"),
+            DocumentType.RFP, List.of(".pdf", ".docx", ".hwp", ".hwpx"),
+            DocumentType.PROPOSAL_DOC, List.of(".pdf", ".docx", ".hwp", ".hwpx"),
             DocumentType.SLIDES, List.of(".pdf", ".pptx"));
 
     private final DocumentRepository documentRepository;
     private final ProposalRepository proposalRepository;
     private final DocumentStorage documentStorage;
-    private final ObjectStorage objectStorage; // 장표 그림 (문서 원본은 아직 DocumentStorage)
+    private final ObjectStorage objectStorage; // 장표 그림 (문서 원본은 DocumentStorage가 같은 저장소에 둠)
 
     // 개요 화면 - 이 제안에 올린 문서 목록. 없으면 빈 리스트 (쪽 수를 세기 전에 올린 파일은 DocumentUploader가 먼저 셈)
     public List<DocumentResponse> getDocuments(Long proposalId) {
@@ -48,8 +50,32 @@ public class DocumentService {
      */
     @Transactional
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
+        return record(proposalId, type, file.getOriginalFilename(), pageCount,
+                version -> documentStorage.save(proposalId, type, version, file));
+    }
+
+    /**
+     * 자료 올리기 - 업로드 완료. 브라우저가 S3에 직접 올린 파일(storageKey)을 이 종류의 최신 버전으로 기록한다.
+     * 키 모양·크기·쪽 수는 DocumentUploader가 트랜잭션 전에 확인함.
+     * 같은 키로 완료를 두 번 불러도(응답이 끊겨 다시 부름) 버전을 또 올리지 않고 그대로 돌려줌
+     */
+    @Transactional
+    public DocumentResponse completeUpload(Long proposalId, DocumentType type, String fileName, String storageKey,
+                                           Integer pageCount) {
+        getProposalEntity(proposalId);
+        Optional<Document> same = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type)
+                .filter(document -> storageKey.equals(document.getStorageKey()));
+        if (same.isPresent()) {
+            return DocumentResponse.from(same.get());
+        }
+        return record(proposalId, type, fileName, pageCount, version -> storageKey);
+    }
+
+    // 새 파일을 이 종류의 문서로 기록. 같은 종류가 있으면 줄을 새로 만들지 않고 버전만 올림
+    // keyFor: 새 버전 번호 → 파일의 저장소 키 (multipart는 이때 저장하고, 업로드 완료는 이미 올라간 키)
+    private DocumentResponse record(Long proposalId, DocumentType type, String originalName, Integer pageCount,
+                                    IntFunction<String> keyFor) {
         Proposal proposal = getProposalEntity(proposalId);
-        String originalName = file.getOriginalFilename();
         // 줄을 잠그고 읽음 — 장표 그림 수 저장과 차례를 세워서 옛 그림이 저장소에 남지 않게 (DocumentRepository 주석)
         Optional<Document> found = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type);
 
@@ -59,7 +85,7 @@ public class DocumentService {
             document = found.get();
             String previousKey = document.getStorageKey();
             SlidePreview previousPreview = previewOf(document); // 버전을 올리기 전에 꺼내 둠
-            String storageKey = documentStorage.save(proposalId, type, document.getVersion() + 1, file);
+            String storageKey = keyFor.apply(document.getVersion() + 1);
             document.replaceFile(originalName, storageKey);
 
             // 순서: 새 파일 저장 → DB 커밋 → 이전 파일 삭제. 이전 파일을 먼저 지우면 커밋이 실패했을 때 둘 다 잃음
@@ -68,12 +94,17 @@ public class DocumentService {
                 deletePreviewImages(previousPreview);
             });
         } else {
-            String storageKey = documentStorage.save(proposalId, type, 1, file);
+            String storageKey = keyFor.apply(1);
             document = documentRepository.save(Document.uploaded(proposal, type, originalName, storageKey));
         }
         document.markExtracted(pageCount);
         proposal.touch(); // 내 제안 목록이 최근 작업순이라, 문서를 올린 제안이 위로 올라오게
         return DocumentResponse.from(document);
+    }
+
+    // 없는 제안이면 404 (업로드 주소를 주기 전에 확인)
+    public void requireProposal(Long proposalId) {
+        getProposalEntity(proposalId);
     }
 
     /**
@@ -203,7 +234,11 @@ public class DocumentService {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
         }
 
-        String fileName = file.getOriginalFilename();
+        validateFileName(type, file.getOriginalFilename());
+    }
+
+    // 이 종류로 올릴 수 있는 파일 이름(확장자)인지. 업로드 주소를 줄 때·완료할 때도 씀
+    static void validateFileName(DocumentType type, String fileName) {
         if (fileName == null) {
             throw new BusinessException(ErrorCode.DOCUMENT_INVALID_FORMAT);
         }

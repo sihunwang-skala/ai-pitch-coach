@@ -67,6 +67,43 @@ class DocumentServiceTest {
     }
 
     @Test
+    void 업로드_완료_브라우저가_올린_키로_버전을_올리고_이전_파일은_커밋_뒤에_지움() {
+        Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
+        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.hwp";
+
+        DocumentResponse response = service.completeUpload(7L, DocumentType.RFP, "공고문.hwp", key, null);
+
+        assertThat(response.version()).isEqualTo(2);
+        assertThat(response.fileName()).isEqualTo("공고문.hwp");
+        assertThat(existing.getStorageKey()).isEqualTo(key);
+        verify(documentStorage, never()).save(any(), any(), anyInt(), any()); // 파일은 이미 저장소에 있음
+        verify(documentStorage).delete("proposals/7/RFP/v1.pdf"); // 트랜잭션 밖이라 바로 (AfterCommit)
+    }
+
+    @Test
+    void 업로드_완료를_같은_키로_두_번_불러도_버전을_또_올리지_않음() {
+        String key = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf";
+        Document existing = Document.uploaded(proposal, DocumentType.RFP, "공고문.pdf", key);
+        when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));
+
+        DocumentResponse response = service.completeUpload(7L, DocumentType.RFP, "공고문.pdf", key, 3);
+
+        assertThat(response.version()).isEqualTo(1);
+        verify(documentStorage, never()).delete(any());
+        verify(proposal, never()).touch();
+    }
+
+    @Test
+    void RFP_제안서는_hwp_hwpx도_받고_발표_자료는_안_받음() {
+        DocumentService.validateFileName(DocumentType.RFP, "공고문.HWP");
+        DocumentService.validateFileName(DocumentType.PROPOSAL_DOC, "제안서.hwpx");
+        assertThatThrownBy(() -> DocumentService.validateFileName(DocumentType.SLIDES, "발표.hwp"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_INVALID_FORMAT);
+    }
+
+    @Test
     void 같은_종류를_다시_올리면_줄을_늘리지_않고_버전만_올림() {
         Document existing = Document.uploaded(proposal, DocumentType.RFP, "예전.pdf", "proposals/7/RFP/v1.pdf");
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.RFP)).thenReturn(Optional.of(existing));

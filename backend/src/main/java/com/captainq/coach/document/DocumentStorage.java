@@ -2,6 +2,8 @@ package com.captainq.coach.document;
 
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.storage.PresignedUpload;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -10,36 +12,96 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
-// 올린 파일을 서버 폴더에 저장하는 일만 담당. 저장 위치는 application.yaml의 document.storage-dir
+/**
+ * 올린 문서(RFP·제안서·발표 자료) 원본을 저장하고 꺼내는 일만 담당.
+ * 저장소는 영상·장표 그림과 같은 ObjectStorage — 배포는 S3, 로컬은 폴더(storage.local-dir).
+ * 올리기는 영상과 같은 방식: 업로드 주소 발급(newUploadKey · createUploadUrl) → 브라우저가 S3에 직접 PUT → 완료 확인 (12/1 인서 님)
+ * 백엔드를 거치지 않아서 배포 인그레스의 요청 크기 한도(20MB)에 걸리지 않음
+ *
+ * 예전에는 서버 폴더(document.storage-dir)에 바로 썼는데, 배포 컨테이너는 일반 사용자로 돌아서 그 폴더(/app/uploads)에
+ * 쓸 권한이 없어 문서 올리기가 늘 500(DOCUMENT_UPLOAD_FAILED)이었음.
+ * 그 폴더는 이제 읽기·지우기만 — 로컬에서 예전에 올린 파일을 저장소에 없을 때 찾아 줌 (다시 올리면 저장소로 감)
+ */
 @Slf4j
 @Component
 public class DocumentStorage {
 
-    private final Path baseDir;
+    // 저장소에 붙일 파일 종류 (확장자 → Content-Type). 모르는 확장자는 octet-stream
+    private static final Map<String, String> CONTENT_TYPES = Map.of(
+            ".pdf", "application/pdf",
+            ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
-    public DocumentStorage(@Value("${document.storage-dir}") String storageDir) {
-        // 절대 경로로 바꿔 둠 — transferTo에 상대 경로를 주면 톰캣 임시 폴더 기준으로 저장됨
-        this.baseDir = Path.of(storageDir).toAbsolutePath().normalize();
+    // 올릴 수 있는 크기 — ErrorCode.DOCUMENT_TOO_LARGE 문구 · 프론트 MAX_DOCUMENT_MB와 같음
+    public static final long MAX_SIZE_BYTES = 50L * 1024 * 1024;
+
+    private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+    private final ObjectStorage objectStorage;
+    private final Path legacyDir; // 예전 서버 폴더 (읽기·지우기만)
+
+    public DocumentStorage(ObjectStorage objectStorage, @Value("${document.storage-dir}") String legacyDir) {
+        this.objectStorage = objectStorage;
+        this.legacyDir = Path.of(legacyDir).toAbsolutePath().normalize();
+    }
+
+    /**
+     * 브라우저가 직접 올릴 새 키. 예 "proposals/1/RFP/0f8c…-….pdf"
+     * 버전 번호는 완료할 때 DB에서 정해져서, 키는 겹치지 않게 무작위로 정함 (두 탭이 같이 올려도 서로 덮어쓰지 않음)
+     */
+    public String newUploadKey(Long proposalId, DocumentType type, String fileName) {
+        return keyPrefix(proposalId, type) + UUID.randomUUID() + extensionOf(fileName);
+    }
+
+    /**
+     * 완료 요청에 온 키가 이 제안·종류·파일 이름으로 우리가 발급한 모양인지.
+     * 아니면 남의 제안 파일이나 다른 경로를 문서로 등록할 수 있어서 거절함
+     */
+    public boolean isUploadKey(Long proposalId, DocumentType type, String fileName, String key) {
+        String pattern = Pattern.quote(keyPrefix(proposalId, type)) + UUID_PATTERN
+                + Pattern.quote(extensionOf(fileName));
+        return key.matches(pattern);
+    }
+
+    // 업로드 주소 (presigned PUT). 파일 종류는 확장자로 정해서 서명 — 브라우저는 받은 헤더를 그대로 넣어 올림
+    public PresignedUpload createUploadUrl(String key, long sizeBytes) {
+        return objectStorage.createUploadUrl(key, contentTypeOf(key), sizeBytes);
+    }
+
+    // 저장소에 실제로 올라간 크기. 없으면 empty (아직 안 올라감)
+    public Optional<Long> findSize(String key) {
+        return objectStorage.findSize(key);
+    }
+
+    private static String keyPrefix(Long proposalId, DocumentType type) {
+        return "proposals/" + proposalId + "/" + type + "/";
+    }
+
+    private String contentTypeOf(String key) {
+        return CONTENT_TYPES.getOrDefault(extensionOf(key), DEFAULT_CONTENT_TYPE);
     }
 
     /**
      * 파일을 저장하고 Document.storageKey에 넣을 키를 돌려준다. 예 "proposals/1/SLIDES/v2.pdf"
-     * 키는 저장 폴더(baseDir) 기준 상대 위치라서, 폴더를 옮기거나 S3로 바꿔도 DB 값은 그대로 쓴다.
+     * (예전 방식: 백엔드가 파일을 받아 저장. 화면은 이제 업로드 주소로 바로 올리고, 이건 multipart API만 씀)
      * 같은 키로 다시 저장하면 덮어쓴다 (저장만 되고 DB 기록이 실패했던 파일이 남아 있어도 문제없음)
      */
     public String save(Long proposalId, DocumentType type, int version, MultipartFile file) {
         // 키에 들어가는 값은 전부 서버가 만든 것. 사용자가 보낸 파일 이름은 확장자만, 그것도 검사해서 씀
-        String storageKey = "proposals/" + proposalId + "/" + type + "/v" + version
-                + extensionOf(file.getOriginalFilename());
+        String extension = extensionOf(file.getOriginalFilename());
+        String storageKey = "proposals/" + proposalId + "/" + type + "/v" + version + extension;
         try {
-            Path target = baseDir.resolve(storageKey);
-            Files.createDirectories(target.getParent());
-            file.transferTo(target);
-
+            objectStorage.put(storageKey, file.getBytes(),
+                    CONTENT_TYPES.getOrDefault(extension, DEFAULT_CONTENT_TYPE));
             log.info("문서 저장 proposalId={} type={} version={}", proposalId, type, version);
             return storageKey;
-        } catch (IOException e) {
+        } catch (IOException | BusinessException e) { // 올린 파일을 못 읽었거나 저장소에 못 씀 (STORAGE_UNAVAILABLE)
             log.error("문서 저장 실패 proposalId={} type={} version={}", proposalId, type, version, e);
             throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
         }
@@ -47,33 +109,54 @@ public class DocumentStorage {
 
     /**
      * 저장해 둔 파일을 통째로 읽는다 (문서는 50MB까지라 메모리에 올려도 됨).
-     * 없는 파일이거나 키가 저장 폴더 밖을 가리키면 DOCUMENT_NOT_FOUND, 읽다가 실패하면 DOCUMENT_READ_FAILED
+     * 저장소에 없으면 예전 폴더에서 찾고, 거기도 없으면 DOCUMENT_NOT_FOUND. 저장소 장애는 DOCUMENT_READ_FAILED
      */
     public byte[] read(String storageKey) {
-        Path path = baseDir.resolve(storageKey).normalize();
-        // 키가 저장 폴더 밖이면 읽지 않음 ("../"로 서버의 다른 파일을 엔진으로 내보내지 않게), 파일이 아니면(없음·폴더) 404
-        if (!path.startsWith(baseDir) || !Files.isRegularFile(path)) {
-            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
-        }
         try {
-            return Files.readAllBytes(path);
-        } catch (IOException e) {
-            log.error("문서 파일을 읽지 못함", e);
+            return objectStorage.get(storageKey);
+        } catch (BusinessException e) {
+            // 없음(STORAGE_OBJECT_NOT_FOUND)·폴더 밖을 가리키는 키(INVALID_INPUT, 로컬 저장소) → 예전 폴더에서 찾음
+            if (e.getErrorCode() == ErrorCode.STORAGE_OBJECT_NOT_FOUND || e.getErrorCode() == ErrorCode.INVALID_INPUT) {
+                return readLegacy(storageKey);
+            }
+            log.error("문서 파일을 읽지 못함 key={}", storageKey, e);
             throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
         }
     }
 
     // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
     public void delete(String storageKey) {
-        Path target = baseDir.resolve(storageKey).normalize();
-        if (!target.startsWith(baseDir)) { // 키가 저장 폴더 밖을 가리키면 건드리지 않음
-            log.warn("저장 폴더 밖을 가리키는 키라 지우지 않음");
+        try {
+            objectStorage.delete(storageKey); // 못 지워도 던지지 않음 (ObjectStorage 규칙)
+        } catch (BusinessException e) { // 로컬 저장소가 폴더 밖을 가리키는 키를 거절함
+            log.warn("저장소 밖을 가리키는 키라 지우지 않음");
+        }
+        deleteLegacy(storageKey); // 예전 폴더에 남은 같은 파일도 (로컬에서 예전에 올린 것)
+    }
+
+    // 예전 폴더의 파일 읽기. 키가 폴더 밖을 가리키거나 파일이 없으면 404 ("../"로 서버의 다른 파일을 엔진으로 내보내지 않게)
+    private byte[] readLegacy(String storageKey) {
+        Path path = legacyDir.resolve(storageKey).normalize();
+        if (!path.startsWith(legacyDir) || !Files.isRegularFile(path)) {
+            throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
+        }
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException e) {
+            log.error("예전 폴더의 문서 파일을 읽지 못함", e);
+            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
+        }
+    }
+
+    private void deleteLegacy(String storageKey) {
+        Path target = legacyDir.resolve(storageKey).normalize();
+        if (!target.startsWith(legacyDir)) { // 키가 예전 폴더 밖을 가리키면 건드리지 않음
             return;
         }
         try {
             Files.deleteIfExists(target);
         } catch (IOException e) {
-            log.warn("문서 파일을 지우지 못함", e);
+            log.warn("예전 폴더의 문서 파일을 지우지 못함", e);
         }
     }
 

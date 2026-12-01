@@ -1,6 +1,10 @@
 package com.captainq.coach.document;
 
+import com.captainq.coach.document.dto.DocumentCompleteRequest;
 import com.captainq.coach.document.dto.DocumentResponse;
+import com.captainq.coach.document.dto.DocumentUploadRequest;
+import com.captainq.coach.document.dto.DocumentUploadResponse;
+import com.captainq.coach.global.storage.PresignedUpload;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 /**
@@ -20,6 +26,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DocumentUploader {
 
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
     private final DocumentService documentService;
     private final DocumentStorage documentStorage;
     private final DocumentPageCounter documentPageCounter;
@@ -30,6 +38,57 @@ public class DocumentUploader {
         DocumentService.validateFile(type, file);
         Integer pageCount = documentPageCounter.count(file.getOriginalFilename(), readBytes(file));
         DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
+        if (type == DocumentType.SLIDES) {
+            slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
+        }
+        return response;
+    }
+
+    /**
+     * 자료 올리기 1단계 — 업로드 주소 발급. 브라우저가 이 주소로 S3에 직접 PUT 함 (백엔드를 거치지 않음, 12/1 인서 님)
+     * DB에는 아직 아무것도 쓰지 않음: 다 올린 뒤 completeUpload에서 기록. 형식·크기는 여기서 먼저 막음
+     */
+    public DocumentUploadResponse requestUpload(Long proposalId, DocumentUploadRequest request) {
+        documentService.requireProposal(proposalId);
+        DocumentService.validateFileName(request.type(), request.fileName());
+        if (request.sizeBytes() > DocumentStorage.MAX_SIZE_BYTES) {
+            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
+        }
+        String key = documentStorage.newUploadKey(proposalId, request.type(), request.fileName());
+        PresignedUpload upload = documentStorage.createUploadUrl(key, request.sizeBytes());
+        return new DocumentUploadResponse(key, upload.url(), upload.headers(),
+                LocalDateTime.ofInstant(upload.expiresAt(), SEOUL));
+    }
+
+    /**
+     * 자료 올리기 2단계 — 업로드 완료. 브라우저가 "다 올렸어요"라고 해도 믿지 않고 저장소에서 확인함:
+     * 우리가 발급한 키인지 → 올라갔는지·크기 → 파일을 열어 쪽 수 세기(못 열면 DOCUMENT_BROKEN) → 문서로 기록.
+     * 너무 크거나 못 여는 파일은 저장소에서 지우고 거절해서, 이전에 올린 파일이 그대로 남음
+     */
+    public DocumentResponse completeUpload(Long proposalId, DocumentCompleteRequest request) {
+        DocumentType type = request.type();
+        String fileName = request.fileName();
+        String key = request.uploadKey();
+        DocumentService.validateFileName(type, fileName);
+        if (!documentStorage.isUploadKey(proposalId, type, fileName, key)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        long size = documentStorage.findSize(key)
+                .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
+        if (size > DocumentStorage.MAX_SIZE_BYTES) { // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않음
+            documentStorage.delete(key);
+            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
+        }
+        Integer pageCount;
+        try {
+            pageCount = documentPageCounter.count(fileName, documentStorage.read(key));
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
+                documentStorage.delete(key); // 못 여는 파일은 남기지 않음
+            }
+            throw e;
+        }
+        DocumentResponse response = documentService.completeUpload(proposalId, type, fileName, key, pageCount);
         if (type == DocumentType.SLIDES) {
             slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
         }

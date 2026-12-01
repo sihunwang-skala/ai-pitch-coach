@@ -64,5 +64,5 @@ slide-preview: # 발표 자료를 장마다 그림으로 (스크립트 화면의
   quality: 0.8      # JPEG 품질
   max-pages: 200    # 이보다 장이 많으면 그림을 만들지 않음
 
-document: # 올린 문서를 저장할 폴더. 로컬은 backend/uploads, 커밋하지 않음
+document: # 문서 원본은 storage(배포 S3 · 로컬 storage.local-dir)에 저장함. 이 폴더는 12/1 전에 로컬에서 올린 파일을 읽기·지우기만 (커밋하지 않음)
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}

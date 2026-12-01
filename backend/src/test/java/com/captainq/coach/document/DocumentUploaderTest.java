@@ -3,10 +3,19 @@ package com.captainq.coach.document;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import com.captainq.coach.document.dto.DocumentCompleteRequest;
+import com.captainq.coach.document.dto.DocumentUploadRequest;
+import com.captainq.coach.document.dto.DocumentUploadResponse;
+import com.captainq.coach.global.storage.PresignedUpload;
 import org.springframework.mock.web.MockMultipartFile;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -72,6 +81,104 @@ class DocumentUploaderTest {
 
         verify(documentPageCounter, never()).count(any(), any());
         verify(documentService, never()).uploadDocument(anyLong(), any(), any(), any());
+    }
+
+    // ── 업로드 주소 → 브라우저가 S3에 직접 PUT → 업로드 완료 ──
+
+    private static final String KEY = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf";
+
+    @Test
+    void 업로드_주소_형식_크기를_먼저_보고_발급() {
+        when(documentStorage.newUploadKey(7L, DocumentType.RFP, "공고문.pdf")).thenReturn(KEY);
+        when(documentStorage.createUploadUrl(KEY, 1000L)).thenReturn(
+                new PresignedUpload("https://s3/put", Map.of("Content-Type", "application/pdf"), Instant.now()));
+
+        DocumentUploadResponse response = uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.RFP, "공고문.pdf", 1000L));
+
+        assertThat(response.uploadKey()).isEqualTo(KEY);
+        assertThat(response.uploadUrl()).isEqualTo("https://s3/put");
+        verify(documentService).requireProposal(7L);
+        verify(documentService, never()).completeUpload(anyLong(), any(), any(), any(), any()); // DB에는 아직 안 씀
+    }
+
+    @Test
+    void 업로드_주소_형식이_틀리거나_너무_크면_주소를_주지_않음() {
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.SLIDES, "발표.hwp", 1000L)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_INVALID_FORMAT);
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.RFP, "큰.pdf", DocumentStorage.MAX_SIZE_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+        verify(documentStorage, never()).createUploadUrl(any(), anyLong());
+    }
+
+    @Test
+    void 업로드_완료_저장소에서_확인하고_쪽_수를_세서_기록() {
+        when(documentStorage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", KEY)).thenReturn(true);
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(1000L));
+        when(documentStorage.read(KEY)).thenReturn(new byte[]{1});
+        when(documentPageCounter.count("공고문.pdf", new byte[]{1})).thenReturn(12);
+
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
+
+        verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", KEY, 12);
+        verify(slidePreviewQueue, never()).request(any());
+    }
+
+    @Test
+    void 업로드_완료_우리가_발급한_키가_아니면_거절() {
+        String other = "proposals/8/RFP/0f8c1a2b-0000-4000-8000-000000000001.pdf"; // 다른 제안의 파일
+        when(documentStorage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", other)).thenReturn(false);
+
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", other)))
+                .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
+        verify(documentStorage, never()).read(any());
+    }
+
+    @Test
+    void 업로드_완료_아직_안_올라갔으면_DOCUMENT_UPLOAD_INCOMPLETE() {
+        when(documentStorage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", KEY)).thenReturn(true);
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE);
+    }
+
+    @Test
+    void 업로드_완료_너무_크거나_못_여는_파일은_저장소에서_지우고_거절() {
+        when(documentStorage.isUploadKey(7L, DocumentType.RFP, "공고문.pdf", KEY)).thenReturn(true);
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_SIZE_BYTES + 1));
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(1000L));
+        when(documentStorage.read(KEY)).thenReturn(new byte[]{1});
+        when(documentPageCounter.count("공고문.pdf", new byte[]{1}))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_BROKEN);
+
+        verify(documentStorage, org.mockito.Mockito.times(2)).delete(KEY);
+        verify(documentService, never()).completeUpload(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 업로드_완료_발표_자료는_기록한_뒤_장표_그림을_줄_세움() {
+        String key = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
+        when(documentStorage.isUploadKey(7L, DocumentType.SLIDES, "발표.pptx", key)).thenReturn(true);
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(1000L));
+        when(documentStorage.read(key)).thenReturn(new byte[]{1});
+
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key));
+
+        var order = inOrder(documentService, slidePreviewQueue);
+        order.verify(documentService).completeUpload(eq(7L), eq(DocumentType.SLIDES), eq("발표.pptx"), eq(key), any());
+        order.verify(slidePreviewQueue).request(7L);
     }
 
     @Test
