@@ -1,0 +1,45 @@
+package com.captainq.coach.live;
+
+import com.captainq.coach.proposal.ProposalRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+
+// 질의응답 리포트·다시 출제 기록의 DB 일 (짧은 트랜잭션). Q&A 서버 호출은 QaReportService가 트랜잭션 밖에서
+@Component
+@RequiredArgsConstructor
+public class QaReportStore {
+
+    private final QaReportRepository qaReportRepository;
+    private final QaReviewStateRepository qaReviewStateRepository;
+    private final ProposalRepository proposalRepository;
+
+    // 같은 발표·연습이면 덮고, 처음이면 새로. 동시에 두 번 처음 저장하면 유니크 제약에 걸림 → 부르는 쪽이 넘김
+    @Transactional
+    public void saveReport(Long proposalId, String talkId, int practice, String reportJson) {
+        qaReportRepository.findByProposalIdAndTalkIdAndPractice(proposalId, talkId, practice)
+                .ifPresentOrElse(report -> report.replace(reportJson),
+                        () -> qaReportRepository.save(new QaReport(
+                                proposalRepository.getReferenceById(proposalId), talkId, practice, reportJson)));
+    }
+
+    @Transactional
+    public void saveReviewState(Long proposalId, String stateJson) {
+        qaReviewStateRepository.findByProposalId(proposalId)
+                .ifPresentOrElse(state -> state.replace(stateJson),
+                        () -> qaReviewStateRepository.save(new QaReviewState(
+                                proposalRepository.getReferenceById(proposalId), stateJson)));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<String> findLatestReport(Long proposalId) {
+        return qaReportRepository.findFirstByProposalIdOrderByIdDesc(proposalId).map(QaReport::getReportJson);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<String> findReviewState(Long proposalId) {
+        return qaReviewStateRepository.findByProposalId(proposalId).map(QaReviewState::getStateJson);
+    }
+}

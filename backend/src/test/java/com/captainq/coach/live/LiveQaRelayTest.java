@@ -46,8 +46,9 @@ class LiveQaRelayTest {
     private final QaTalkClient qaTalkClient = mock(QaTalkClient.class);
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class);
+    private final QaReportService qaReportService = mock(QaReportService.class); // 기본: 다시 출제 기록 없음(빈 Optional)
     private final LiveQaRelay relay = new LiveQaRelay(engineClient, liveSessionService, qaTalkClient,
-            engineProjectLinker, keyMessageService, JSON);
+            engineProjectLinker, keyMessageService, JSON, qaReportService);
     private final List<Long> waits = new ArrayList<>();
 
     private static EngineLiveText text(String text, Double nextSince) {
@@ -76,22 +77,34 @@ class LiveQaRelayTest {
         KeyMessage message = KeyMessage.added(mock(Proposal.class), 0, "보안 인증 확보", KeyMessageSource.USER, null, null);
         when(keyMessageService.findForEngine(7L)).thenReturn(List.of(message));
         when(engineClient.openLiveSession()).thenReturn("abc123");
-        when(qaTalkClient.start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), eq(List.of("보안 인증 확보")), anyInt()))
+        when(qaTalkClient.start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), eq(List.of("보안 인증 확보")), any(), anyInt()))
                 .thenReturn(QaResult.OK);
 
         relay.open(7L);
 
         verify(liveSessionService).open(7L, "abc123");
         InOrder order = inOrder(qaTalkClient, liveSessionService);
-        order.verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), any(), anyInt());
+        order.verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), any(), any(), anyInt());
         order.verify(qaTalkClient).sendQaMaterials(eq("abc123"), any(), anyInt());
         order.verify(liveSessionService).markQaStarted(7L, "abc123");
     }
 
     @Test
+    void 새_발표를_시작할_때_저장해_둔_다시_출제_기록을_넘김() { // 새로 녹화해도 틀렸던 질문이 다시 나오게 (#188)
+        var state = JSON.readTree("{\"practice\": 2, \"items\": {}}");
+        when(qaReportService.reviewStateFor(7L)).thenReturn(java.util.Optional.of(state));
+        when(engineClient.openLiveSession()).thenReturn("abc123");
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+
+        relay.open(7L);
+
+        verify(qaTalkClient).start(eq("abc123"), any(), any(), any(), eq(state), anyInt());
+    }
+
+    @Test
     void Q_A_시작이_안_되면_표시하지_않고_문서_재료도_안_보냄() { // 제안서 글이 없음
         when(engineClient.openLiveSession()).thenReturn("abc123");
-        when(qaTalkClient.start(anyString(), any(), any(), any(), anyInt())).thenReturn(QaResult.NO_PROPOSAL);
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.NO_PROPOSAL);
 
         relay.open(7L);
 
@@ -132,12 +145,12 @@ class LiveQaRelayTest {
         when(engineClient.fetchLiveTranscript("abc123", 0.0, false)).thenReturn(text("앞글 뒷글", 25.1));
         when(qaTalkClient.sendChunk(eq("abc123"), eq("뒷글"), anyDouble(), anyDouble(), anyInt())).thenReturn(QaResult.UNKNOWN_TALK);
         when(qaTalkClient.sendChunk(eq("abc123"), eq("앞글 뒷글"), eq(0.0), eq(25.1), anyInt())).thenReturn(QaResult.OK);
-        when(qaTalkClient.start(anyString(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
 
         relay.receiveChunk(7L, "abc123", 20.0, TEN_SECONDS);
 
         InOrder order = inOrder(qaTalkClient, liveSessionService);
-        order.verify(qaTalkClient).start(eq("abc123"), any(), any(), any(), anyInt());
+        order.verify(qaTalkClient).start(eq("abc123"), any(), any(), any(), any(), anyInt());
         order.verify(qaTalkClient).sendQaMaterials(eq("abc123"), any(), anyInt()); // 문서 재료도 다시 (#157 지원 님 2)
         order.verify(qaTalkClient).sendChunk(eq("abc123"), eq("앞글 뒷글"), eq(0.0), eq(25.1), anyInt());
         order.verify(liveSessionService).markSent(7L, "abc123", 25.1);
@@ -232,13 +245,13 @@ class LiveQaRelayTest {
         when(engineClient.fetchLiveTranscript("abc123", 0, true)).thenReturn(text("전체", 30.0));
         when(liveSessionService.end(7L, "abc123")).thenReturn(new LiveSessionService.LiveEnd(false, 3, 0, 30.0));
         when(liveSessionService.currentState(7L, "abc123")).thenReturn(new LiveSessionService.LiveState(false, 0));
-        when(qaTalkClient.start(anyString(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
         when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt())).thenReturn(QaResult.OK);
 
         relay.end(7L, "abc123", 0);
 
         InOrder order = inOrder(qaTalkClient);
-        order.verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), any(), anyInt());
+        order.verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq("제안서 글"), any(), any(), anyInt());
         order.verify(qaTalkClient).sendQaMaterials(eq("abc123"), any(), anyInt());
         order.verify(qaTalkClient).sendEnd(eq("abc123"), eq("전체"), eq(0), eq(0), anyInt());
     }
@@ -248,7 +261,7 @@ class LiveQaRelayTest {
         when(liveSessionService.currentState(7L, "abc123")).thenReturn(new LiveSessionService.LiveState(false, 0));
         when(engineClient.fetchLiveTranscript("abc123", 0, true)).thenReturn(text("전체", 10.0));
         when(liveSessionService.end(7L, "abc123")).thenReturn(new LiveSessionService.LiveEnd(false, 1, 0, 10.0));
-        when(qaTalkClient.start(anyString(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
         when(qaTalkClient.sendEnd(anyString(), anyString(), anyInt(), anyInt(), anyInt())).thenReturn(QaResult.OK);
 
         relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS);
