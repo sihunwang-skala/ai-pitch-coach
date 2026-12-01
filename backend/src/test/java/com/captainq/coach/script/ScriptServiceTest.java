@@ -70,6 +70,7 @@ class ScriptServiceTest {
         ScriptView view = service.getScript(7L);
 
         assertThat(view.slides()).extracting("imageUrl").containsExactly("https://s3/1.jpg?sig", null);
+        assertThat(view.slidesKey()).isEqualTo("3-v1"); // 자료가 바뀌면 이 값이 바뀜 (화면이 그림을 새로 기다림)
     }
 
     @Test
@@ -80,6 +81,7 @@ class ScriptServiceTest {
 
         when(documentService.findSlidePreview(7L)).thenReturn(Optional.empty());
         assertThat(service.getScript(7L).slides()).extracting("imageUrl").containsExactly(null, null);
+        assertThat(service.getScript(7L).slidesKey()).isNull();
         verify(objectStorage, never()).createDownloadUrl(any());
     }
 

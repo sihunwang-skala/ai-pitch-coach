@@ -17,8 +17,8 @@ function slide(slideNo: number, imageUrl: string | null): ScriptSlide {
   };
 }
 
-function view(slides: ScriptSlide[]): ScriptView {
-  return { slides, keywords: [], estimatedTotalSec: 0, limitSec: null };
+function view(slides: ScriptSlide[], slidesKey: string | null = '11-v1'): ScriptView {
+  return { slides, slidesKey, keywords: [], estimatedTotalSec: 0, limitSec: null };
 }
 
 describe('isWaitingForImages', () => {
@@ -38,30 +38,45 @@ describe('isWaitingForImages', () => {
 });
 
 describe('nextImagePoll', () => {
-  const waiting = view([slide(1, null)]);
-  const ready = view([slide(1, '/img/1.jpg')]);
+  const waiting = view([slide(1, null)], '11-v1');
+  const ready = view([slide(1, '/img/1.jpg')], '11-v1');
+  const waitingNew = view([slide(1, null)], '11-v2'); // 자료를 다시 올림
 
   it('그림이 없는 것을 처음 보면 그때부터 5초마다 다시 받는다', () => {
-    expect(nextImagePoll(waiting, null, 1000)).toEqual({ interval: 5000, waitingSince: 1000 });
-  });
-
-  it('처음 본 때부터 1분이 지나면 그만 받는다 (시작 때는 그대로 기억)', () => {
-    expect(nextImagePoll(waiting, 1000, 60999)).toEqual({ interval: 5000, waitingSince: 1000 });
-    expect(nextImagePoll(waiting, 1000, 61000)).toEqual({ interval: false, waitingSince: 1000 });
-  });
-
-  it('그림이 생기면 시작 때를 지워서, 자료를 다시 올려 그림이 없어지면 새로 1분을 센다', () => {
-    const afterReady = nextImagePoll(ready, 1000, 500000);
-    expect(afterReady).toEqual({ interval: false, waitingSince: null });
-    // 한참 뒤(이미 1분을 훌쩍 넘김) 자료를 다시 올려 그림이 다시 없어짐
-    expect(nextImagePoll(waiting, afterReady.waitingSince, 900000)).toEqual({
+    expect(nextImagePoll(waiting, null, 1000)).toEqual({
       interval: 5000,
-      waitingSince: 900000,
+      wait: { slidesKey: '11-v1', since: 1000 },
+    });
+  });
+
+  it('처음 본 때부터 1분이 지나면 그만 받는다 (기다림은 그대로 기억)', () => {
+    const wait = { slidesKey: '11-v1', since: 1000 };
+    expect(nextImagePoll(waiting, wait, 60999)).toEqual({ interval: 5000, wait });
+    expect(nextImagePoll(waiting, wait, 61000)).toEqual({ interval: false, wait });
+  });
+
+  it('옛 자료에서 1분을 다 쓴 뒤 새 자료를 올리면 다시 기다린다', () => {
+    const used = nextImagePoll(waiting, { slidesKey: '11-v1', since: 1000 }, 500000);
+    expect(used.interval).toBe(false); // 옛 자료는 더 기다리지 않음
+
+    // 화면을 그대로 둔 채 자료가 바뀜 (그림이 생긴 적 없이 바로 새 자료)
+    expect(nextImagePoll(waitingNew, used.wait, 500000)).toEqual({
+      interval: 5000,
+      wait: { slidesKey: '11-v2', since: 500000 },
+    });
+  });
+
+  it('그림이 생기면 기다림을 지워서, 같은 자료의 그림이 다시 없어져도 새로 1분을 센다', () => {
+    const afterReady = nextImagePoll(ready, { slidesKey: '11-v1', since: 1000 }, 500000);
+    expect(afterReady).toEqual({ interval: false, wait: null });
+    expect(nextImagePoll(waiting, afterReady.wait, 900000)).toEqual({
+      interval: 5000,
+      wait: { slidesKey: '11-v1', since: 900000 },
     });
   });
 
   it('장이 없거나 아직 못 받았으면 받지 않는다', () => {
-    expect(nextImagePoll(view([]), null, 1000)).toEqual({ interval: false, waitingSince: null });
-    expect(nextImagePoll(undefined, null, 1000)).toEqual({ interval: false, waitingSince: null });
+    expect(nextImagePoll(view([]), null, 1000)).toEqual({ interval: false, wait: null });
+    expect(nextImagePoll(undefined, null, 1000)).toEqual({ interval: false, wait: null });
   });
 });

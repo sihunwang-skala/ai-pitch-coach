@@ -42,6 +42,11 @@ class DocumentServiceTest {
     void setUp() {
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         when(documentRepository.save(any(Document.class))).thenAnswer(call -> call.getArgument(0));
+        // 잠그고 읽는 쿼리는 여기서는 그냥 읽는 것과 같게 (잠금 자체는 SlidePreviewSaveTest가 실제 DB로 확인)
+        when(documentRepository.findByProposalIdAndTypeForUpdate(any(), any())).thenAnswer(call ->
+                documentRepository.findByProposalIdAndType(call.getArgument(0), call.getArgument(1)));
+        when(documentRepository.findByIdForUpdate(any())).thenAnswer(call ->
+                documentRepository.findById(call.getArgument(0)));
         when(documentStorage.save(any(), any(), anyInt(), any())).thenAnswer(call -> "proposals/7/RFP/v" + call.getArgument(2) + ".pdf");
     }
 
@@ -196,17 +201,13 @@ class DocumentServiceTest {
     }
 
     @Test
-    void 그림_수는_버전이_그대로일_때만_저장() {
-        Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표.pptx", "proposals/7/SLIDES/v1.pptx");
-        when(documentRepository.findById(5L)).thenReturn(Optional.of(slides));
-        when(documentRepository.findById(9L)).thenReturn(Optional.empty());
-
-        assertThat(service.saveSlidePreview(5L, 2, 4)).isFalse(); // 만드는 사이에 다시 올림
-        assertThat(slides.getPreviewPages()).isNull();
-        assertThat(service.saveSlidePreview(9L, 1, 4)).isFalse(); // 만드는 사이에 지움
+    void 그림_수는_조건부_쿼리_하나로_저장하고_바뀐_줄이_없으면_false() { // 실제 DB 동작은 SlidePreviewSaveTest
+        when(documentRepository.markPreviewReady(5L, 1, 4)).thenReturn(1);
+        when(documentRepository.markPreviewReady(5L, 2, 4)).thenReturn(0); // 버전이 다르거나 지워짐
 
         assertThat(service.saveSlidePreview(5L, 1, 4)).isTrue();
-        assertThat(slides.getPreviewPages()).isEqualTo(4);
+        assertThat(service.saveSlidePreview(5L, 2, 4)).isFalse();
+        verify(documentRepository, never()).findById(any()); // 엔티티를 읽어 고치지 않음 (모든 칸을 다시 쓰게 됨)
     }
 
     @Test

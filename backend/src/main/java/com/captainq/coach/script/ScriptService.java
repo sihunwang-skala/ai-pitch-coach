@@ -38,8 +38,9 @@ public class ScriptService {
         List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
         List<KeyMessage> keyMessages = keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(proposalId);
         SlidePreview preview = documentService.findSlidePreview(proposalId).orElse(null);
+        String slidesKey = preview == null ? null : preview.documentId() + "-v" + preview.version();
         return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes(),
-                slide -> imageUrl(slide, preview));
+                slide -> imageUrl(slide, preview), slidesKey);
     }
 
     /**

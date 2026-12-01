@@ -439,6 +439,9 @@ export interface ScriptSlide {
 
 export interface ScriptView {
   slides: ScriptSlide[]; // 장 번호 오름차순. 발표 자료를 올리기 전이면 빈 배열
+  // 지금 올려 둔 발표 자료가 어느 파일인지 ("문서 번호-v버전"). 자료가 없으면 null
+  // 자료가 바뀐 것을 알아채는 데만 씀 → 장표 그림을 새로 기다림 (queries/script.ts)
+  slidesKey: string | null;
   keywords: ScriptKeyword[];
   estimatedTotalSec: number;
   limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null

@@ -50,7 +50,8 @@ public class DocumentService {
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file, Integer pageCount) {
         Proposal proposal = getProposalEntity(proposalId);
         String originalName = file.getOriginalFilename();
-        Optional<Document> found = documentRepository.findByProposalIdAndType(proposalId, type);
+        // 줄을 잠그고 읽음 — 장표 그림 수 저장과 차례를 세워서 옛 그림이 저장소에 남지 않게 (DocumentRepository 주석)
+        Optional<Document> found = documentRepository.findByProposalIdAndTypeForUpdate(proposalId, type);
 
         Document document;
         if (found.isPresent()) {
@@ -85,7 +86,7 @@ public class DocumentService {
     @Transactional
     public void deleteDocument(Long proposalId, Long documentId) {
         Proposal proposal = getProposalEntity(proposalId);
-        Document document = documentRepository.findById(documentId)
+        Document document = documentRepository.findByIdForUpdate(documentId) // 잠그는 이유는 uploadDocument와 같음
                 .filter(found -> found.getProposal().getId().equals(proposalId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
         String storageKey = document.getStorageKey();
@@ -121,14 +122,11 @@ public class DocumentService {
 
     /**
      * 만든 그림 수를 저장하고 true. 만드는 사이에 자료를 다시 올렸거나(버전이 다름) 지웠으면 저장하지 않고 false
-     * → 부른 쪽이 방금 올린 그림을 지움 (쪽 수 세기 saveCount와 같은 버전 확인)
+     * → 부른 쪽이 방금 올린 그림을 지움. 확인과 저장은 쿼리 하나 (DocumentRepository.markPreviewReady)
      */
     @Transactional
     public boolean saveSlidePreview(Long documentId, int version, int pages) {
-        Optional<Document> found = documentRepository.findById(documentId)
-                .filter(document -> document.getVersion() == version);
-        found.ifPresent(document -> document.markPreviewReady(pages));
-        return found.isPresent();
+        return documentRepository.markPreviewReady(documentId, version, pages) == 1;
     }
 
     private static SlidePreview previewOf(Document document) {

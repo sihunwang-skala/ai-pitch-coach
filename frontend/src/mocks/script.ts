@@ -76,6 +76,7 @@ function toView(slides: ScriptSlide[]): ScriptView {
   return {
     slides,
     keywords,
+    slidesKey: slides.length === 0 ? null : 'mock-v1', // 가짜 데이터는 자료가 바뀌지 않음
     estimatedTotalSec: slides.reduce((sum, item) => sum + item.estimatedSec, 0),
     limitSec: 900,
   };
