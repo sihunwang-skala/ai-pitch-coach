@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER
-from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text
+from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text, READY_N
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
@@ -101,7 +101,9 @@ class Talk:
     def status(self, **more) -> dict:
         s = self.lq.status()
         s["errors"] = [": ".join(e.split(": ")[:2]) for e in s["errors"]]      # stage and error kind only: provider messages stay in the server
-        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": self.end_hash is not None, "missing_pieces": self.missing, **s, **more}
+        ended = self.end_hash is not None
+        ready = ended and (self.lq.done or len(self.lq.askable()) >= READY_N)          # the screen may now tell the person to start
+        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, **s, **more}
 
     def close(self):
         for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
@@ -204,7 +206,10 @@ class TalkStore:
             if not (t.end_task and t.end_task.done() and not t.lq.done): return 200, t.status(duplicate=True)      # running or finished: nothing to redo
         if not text.strip() and not t.lq.said: return _no(422, "no_talk", "받은 조각이 없으면 최종 전사(text 또는 transcript)가 필요해요")
         t.missing = sum(counts); t.lq.pool.talk_has_gaps = t.missing > 0
-        t.end_hash = h; t.end_task = t.run(t.lq.finish(text.strip() or None))
+        at_once = not (t.next_seq or t.spans or t.lq.said) and bool(text.strip()) and t.end_hash is None      # no pieces came: an upload or a script
+        t.end_hash = h
+        if at_once: t.run(t.lq.quick(text.strip()))                      # something to ask in about 2 s, while the whole talk is checked
+        t.end_task = t.run(t.lq.finish(text.strip() or None))
         return 200, t.status(duplicate=False)
 
     def materials(self, body: dict) -> tuple[int, dict]:
