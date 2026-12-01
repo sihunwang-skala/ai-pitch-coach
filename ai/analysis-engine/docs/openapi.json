@@ -2442,6 +2442,21 @@
       ],
       "title": "Goal Results",
       "description": "지난 회차 목표 판정 {goal, status, now}"
+     },
+     "form_checks": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/FormCheck"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Form Checks",
+      "description": "점수 밖 발표 형식 체크. 기존 리포트에는 없을 수 있음"
      }
     },
     "additionalProperties": true,
@@ -2720,6 +2735,55 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "FormCheck": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "opening_greeting",
+       "closing_greeting",
+       "time_limit"
+      ],
+      "title": "Kind"
+     },
+     "ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ok",
+      "description": "확인됨 true, 표현 미검출 또는 RC2 주의 false, 확인 안 함 null"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "rule_ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "RC2"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rule Ref",
+      "description": "시간 항목이 참조하는 규정 점검"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "ok",
+     "message"
+    ],
+    "title": "FormCheck"
    }
   }
  },

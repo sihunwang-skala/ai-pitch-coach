@@ -31,7 +31,7 @@ from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
 from . import script as S
 from . import messages as deck_messages
-from . import slide_video, stt_double_check
+from . import form_checks, slide_video, stt_double_check
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -579,6 +579,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 규정 점검 RC1~RC6 (형식 1.8, 구현기록 140·141, 결정기록 35): 규칙 코드만(LLM 없음), 점수에 안 넣음 — total·items와 무관.
     # 발표 건이 없으면 None(숫자 대조와 같은 규칙). duration은 report.time과 같은 값이라 두 칸의 넘긴 초가 같다
     report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms)
+    report["form_checks"] = form_checks.build(words, report["rule_checks"])
     # 질문 재료 qa_materials[] + 30초 카드·평가위원 시선·예비 장표 (형식 1.8, 구현기록 142~146, 결정기록 36). LLM 없음.
     # 숫자 대조·메시지·용어·규정 점검·슬라이드가 모두 정해진 뒤라 여기서 만든다. prev(앞 회차)가 있으면 이월(I6)
     report.update(QM.build(project, report, prev_report=(prev or {}).get("report"), msgs_in=msgs_in))
@@ -771,6 +772,7 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 칸이 없게 되므로(구현기록 80과 같은 어긋남) 없을 때만 채운다 — 규칙 코드라 LLM 없이 몇 ms. 앞 회차는 몰라 이월은 없음
     if "rule_checks" not in report:
         report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"))
+    report["form_checks"] = form_checks.build(report["words"], report["rule_checks"])
     if "qa_materials" not in report:
         report.update(QM.build(project, report))
     report["goals"] = goals.make(report)

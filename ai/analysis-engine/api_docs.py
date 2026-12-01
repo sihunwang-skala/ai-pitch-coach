@@ -71,6 +71,13 @@ class Finding(BaseModel):
         examples=[[{"t": 22.11, "word": "어"}, {"t": 23.15, "word": "음·어(소리)"}]])
 
 
+class FormCheck(BaseModel):
+    kind: Literal["opening_greeting", "closing_greeting", "time_limit"]
+    ok: Optional[bool] = Field(description="확인됨 true, 표현 미검출 또는 RC2 주의 false, 확인 안 함 null")
+    message: str
+    rule_ref: Optional[Literal["RC2"]] = Field(None, description="시간 항목이 참조하는 규정 점검")
+
+
 class Report(Open):
     """report.json 전체. 여기 적은 것 말고도 칸이 더 있다(형식 1.1, 맨 위 칸 43개)."""
     schemaVersion: str = Field(description="report.json 모양의 버전", examples=["1.1"])
@@ -96,6 +103,7 @@ class Report(Open):
     goals: Optional[list[dict[str, Any]]] = Field(None, description="다음 회차 목표")
     goal_results: Optional[list[dict[str, Any]]] = Field(None, description="지난 회차 목표 판정 {goal, status, now}")
     # 형식 1.8 (구현기록 140~147, 결정기록 35·36). 모두 점수(total·items)와 무관, LLM 없이 규칙 코드로 만든다
+    form_checks: Optional[list[FormCheck]] = Field(None, description="점수 밖 발표 형식 체크. 기존 리포트에는 없을 수 있음")
     rule_checks: Optional[dict[str, Any]] = Field(None, description="규정 점검 {in_score: false, flagged, skipped, checks[]{id RC1~RC6, label, "
                                                   "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
                                                   "발표 건이 없으면 null (형식 1.8)")
