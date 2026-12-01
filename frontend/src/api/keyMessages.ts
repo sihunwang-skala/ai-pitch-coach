@@ -1,4 +1,4 @@
-// src/api/keyMessages.ts — 자료 올리기 '핵심 키워드' 불러오기·저장·AI 초안 API 함수
+// src/api/keyMessages.ts — 자료 올리기 '핵심 키워드' 불러오기·저장·AI 추천 API 함수
 import { api } from '@/api/client';
 import {
   mockGetKeyMessages,

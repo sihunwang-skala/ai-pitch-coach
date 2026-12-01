@@ -1,4 +1,4 @@
-// src/queries/keyMessages.ts — 자료 올리기 '핵심 키워드' 조회·저장·AI 초안 훅
+// src/queries/keyMessages.ts — 자료 올리기 '핵심 키워드' 조회·저장·AI 추천 훅
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getKeyMessages, suggestKeyMessages, updateKeyMessages } from '@/api/keyMessages';
 import { queryKeys } from '@/api/queryKeys';
@@ -24,7 +24,7 @@ export function useSaveKeyMessagesMutation(proposalId: number) {
   });
 }
 
-// AI 초안 후보만 받음 (저장은 화면이 목록에 넣은 뒤 useSaveKeyMessagesMutation으로)
+// AI 추천 후보만 받음 (저장은 화면이 목록에 넣은 뒤 useSaveKeyMessagesMutation으로)
 export function useSuggestKeyMessagesMutation(proposalId: number) {
   return useMutation({
     mutationFn: () => suggestKeyMessages(proposalId),

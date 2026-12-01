@@ -1,5 +1,5 @@
 // pages/Documents/components/KeywordsCard.tsx — '2. 핵심 키워드 정리' 카드 (피그마 section.card.keywords)
-// 위: 입력 칸 · ✦ AI 초안 · 추가 / 아래: 키워드 줄들 (칩 · 글 · ✕). 줄이 많으면 목록 안에서만 스크롤
+// 위: 입력 칸 · 추가 · ✦ AI 추천(추천 줄이 있으면 ✦ 다시 추천) / 아래: 키워드 줄들 (칩 · 글 · ✕). 줄이 많으면 목록 안에서만 스크롤
 import { useState, type FormEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { KeyMessage } from '@/types/api';
@@ -10,7 +10,7 @@ import { CloseIcon } from './icons';
 interface KeywordsCardProps {
   keywords: KeyMessage[];
   isSaving: boolean; // 저장하는 중이면 추가·지우기를 잠깐 막음
-  isDrafting: boolean; // AI 초안을 받는 중 (오래 걸릴 수 있음)
+  isDrafting: boolean; // AI 추천을 받는 중 (오래 걸릴 수 있음)
   errorMessage: string | null; // 저장에 실패했을 때 서버가 준 문장
   onAdd: (text: string) => void;
   onRemove: (id: number) => void;
@@ -28,6 +28,9 @@ export function KeywordsCard({
 }: KeywordsCardProps) {
   const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
   const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
+  // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 직접 추가한 줄은 그대로, 추천 줄만 새로 바뀜
+  const hasSuggestions = keywords.some((keyword) => keyword.source === 'AUTO');
+  const draftText = isDrafting ? '✦ 만드는 중…' : hasSuggestions ? '✦ 다시 추천' : '✦ AI 추천';
 
   // Enter를 누르거나 추가 버튼을 눌렀을 때
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -54,6 +57,9 @@ export function KeywordsCard({
           aria-label="핵심 키워드"
           maxLength={MAX_KEYWORD_LENGTH}
         />
+        <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
+          추가
+        </button>
         <button
           type="button"
           className={styles.draftButton}
@@ -61,10 +67,7 @@ export function KeywordsCard({
           aria-busy={isDrafting}
           onClick={onDraft}
         >
-          {isDrafting ? '✦ 만드는 중…' : '✦ AI 초안'}
-        </button>
-        <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
-          추가
+          {draftText}
         </button>
       </form>
 

@@ -74,7 +74,7 @@ function Documents({ proposalId }: { proposalId: number }) {
     saveKeywords.mutate(withRemoved(keywords, id));
   }
 
-  // AI 초안: 후보를 받아 직접 추가한 줄 아래에 추천 줄로 넣고 저장 (받는 동안 목록은 못 고침)
+  // AI 추천: 후보를 받아 직접 추가한 줄 아래에 추천 줄로 넣고 저장 (받는 동안 목록은 못 고침)
   function handleDraftKeywords() {
     saveKeywords.reset(); // 지난 저장 실패 문장을 지움
     suggest.mutate(undefined, {

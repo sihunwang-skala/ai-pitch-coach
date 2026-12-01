@@ -215,7 +215,7 @@
 }
 
 /* ── 핵심 키워드 ── */
-/* 입력 칸 + ✦ AI 초안 + 추가 버튼 */
+/* 입력 칸 + 추가 + ✦ AI 추천 버튼 */
 .keywordForm {
   display: flex;
   align-items: center;
@@ -244,7 +244,7 @@
   color: var(--color-text-sub);
 }
 
-/* ✦ AI 초안이 먼저 눈에 띄게 진한 초록, 추가는 연한 초록 (피그마 button.ai-draft · button) */
+/* ✦ AI 추천이 눈에 띄게 진한 초록, 추가는 연한 초록 (피그마 button.ai-draft · button) */
 .draftButton,
 .addButton {
   flex-shrink: 0;

@@ -24,7 +24,7 @@ export function withAdded(current: KeyMessage[], text: string): KeyMessageItem[]
   return [{ text, source: 'USER', why: null, slide: null }, ...current.map(toItem)];
 }
 
-// AI 초안을 받은 뒤의 새 목록 — 직접 추가한 줄은 그대로 위에 두고, 예전 추천 줄은 새 추천으로 바꿈
+// AI 추천을 받은 뒤의 새 목록 — 직접 추가한 줄은 그대로 위에 두고, 예전 추천 줄은 새 추천으로 바꿈
 // 직접 추가한 글과 같은 추천은 빼고, 서버 최대 개수(MAX_KEYWORDS)까지만 담음
 export function withSuggestions(
   current: KeyMessage[],
