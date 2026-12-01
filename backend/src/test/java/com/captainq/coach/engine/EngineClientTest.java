@@ -295,6 +295,52 @@ class EngineClientTest {
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
     }
 
+    @Test
+    void 리허설_전_코치는_발표_건_주소로_묻고_자료_근거와_추천_문장을_받음() { // 엔진 #189
+        server.expect(requestTo("http://engine/api/projects/p1/ask")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("{\"question\": \"3장에 뭘 더 말할까요?\"}"))
+                .andRespond(withSuccess("""
+                        {"answerable": true, "answer": "보안 인증을 말해 보세요",
+                         "refs": [{"quote": "ISMS-P 인증 보유", "source": "RFP", "page": 12, "t": null, "slide": null}],
+                         "dropped_refs": 0, "unverified_numbers": [], "unverified_quotes": [],
+                         "suggestion": {"slide": 3, "sentence": "저희는 ISMS-P 인증을 보유하고 있습니다.", "after": "보안을 중시합니다."},
+                         "message_streaks": [], "materials_trimmed": false, "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var answer = engineClient.askProjectCoach("p1", "3장에 뭘 더 말할까요?");
+
+        assertThat(answer.refs()).extracting("quote", "source", "page", "t", "slide")
+                .containsExactly(tuple("ISMS-P 인증 보유", "RFP", 12, null, null));
+        assertThat(answer.suggestion()).extracting("slide", "sentence", "after")
+                .containsExactly(3, "저희는 ISMS-P 인증을 보유하고 있습니다.", "보안을 중시합니다.");
+    }
+
+    @Test
+    void 코치_첫_말은_리포트_회차가_있으면_sid로_그_회차까지_셈() {
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener?sid=r2")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"text": "2회차까지 '보안 인증' 메시지를 한 번도 말하지 않았어요", "message_id": "M1",
+                         "message_text": "보안 인증", "missed_in_a_row": 2, "judged": 2}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.fetchCoachOpener("p1", "r2")).get()
+                .extracting("text", "messageText", "missedInARow")
+                .containsExactly("2회차까지 '보안 인증' 메시지를 한 번도 말하지 않았어요", "보안 인증", 2);
+    }
+
+    @Test
+    void 코치_첫_말이_null이거나_엔진_오류면_빈_Optional() { // 첫 말은 없어도 되는 기능 → 화면 기본 인사
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener"))
+                .andRespond(withSuccess("null", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener?sid=r9"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener")).andRespond(withServerError());
+
+        assertThat(engineClient.fetchCoachOpener("p1", null)).isEmpty();
+        assertThat(engineClient.fetchCoachOpener("p1", "r9")).isEmpty();
+        assertThat(engineClient.fetchCoachOpener("p1", null)).isEmpty();
+    }
+
     // ── 실시간 받아쓰기 (Q&A 연동) ──
 
     @Test
