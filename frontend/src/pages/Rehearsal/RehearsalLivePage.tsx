@@ -8,7 +8,13 @@ import { createEmptyTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
-import { useSubmitRehearsalMutation, useAttemptsQuery } from '@/queries/attempts';
+import {
+  getAnalysisRestart,
+  useAttemptsQuery,
+  useRestartAnalysisMutation,
+  useSubmitRehearsalMutation,
+  type AnalysisRestart,
+} from '@/queries/attempts';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -45,6 +51,7 @@ function Live({ proposalId }: { proposalId: number }) {
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
   const submit = useSubmitRehearsalMutation(proposalId);
+  const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
   const { data: attempts } = useAttemptsQuery(proposalId);
   const { data: proposal } = useProposalQuery(proposalId);
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
@@ -67,6 +74,9 @@ function Live({ proposalId }: { proposalId: number }) {
   const limitSec = minutes === null ? DEFAULT_LIMIT_SEC : minutes * 60;
 
   const isOverLimit = recorder.elapsedSec > limitSec;
+  // 둘 중 하나만 오류를 가짐 (다시 시작할 때 올리기 쪽 오류를 비움)
+  const failure = restart.error ?? submit.error;
+  const restartInfo = getAnalysisRestart(failure); // 있으면 '발표 끝내기' 자리에 '분석 다시 시작'
 
   const progress = Math.min(1, recorder.elapsedSec / limitSec);
 
@@ -91,6 +101,15 @@ function Live({ proposalId }: { proposalId: number }) {
       },
       { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
     );
+  }
+
+  // '분석 다시 시작': 남겨 둔 회차·영상으로 분석 시작만 다시 (영상을 다시 올리지 않음)
+  function handleRestart(info: AnalysisRestart) {
+    submit.reset(); // 다시 시작이 실패하면 그 오류만 보이게
+    restart.mutate(info, {
+      onSuccess: (attempt) =>
+        setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec }),
+    });
   }
 
   // TODO: 녹화 중에 다른 화면으로 나가려 하면 한 번 묻기
@@ -153,9 +172,9 @@ function Live({ proposalId }: { proposalId: number }) {
               </div>
             </div>
 
-            {submit.isError && (
+            {failure !== null && (
               <p className={shared.error} role="alert">
-                {submit.error.message}
+                {failure.message}
               </p>
             )}
 
@@ -170,18 +189,29 @@ function Live({ proposalId }: { proposalId: number }) {
                   >
                     {recorder.state === 'paused' ? '이어서 하기' : '일시정지'}
                   </button>
-                  <button
-                    type="button"
-                    className={shared.primary}
-                    disabled={recorder.state === 'stopped' || submit.isPending}
-                    onClick={handleFinish}
-                  >
-                    {submit.isPending
-                      ? uploadRatio >= 1
-                        ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
-                        : `올리는 중… ${Math.round(uploadRatio * 100)}%`
-                      : '발표 끝내기'}
-                  </button>
+                  {restartInfo !== null || restart.isPending ? (
+                    <button
+                      type="button"
+                      className={shared.primary}
+                      disabled={restart.isPending}
+                      onClick={() => restartInfo !== null && handleRestart(restartInfo)}
+                    >
+                      {restart.isPending ? '분석 준비 중…' : '분석 다시 시작'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={shared.primary}
+                      disabled={recorder.state === 'stopped' || submit.isPending}
+                      onClick={handleFinish}
+                    >
+                      {submit.isPending
+                        ? uploadRatio >= 1
+                          ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                          : `올리는 중… ${Math.round(uploadRatio * 100)}%`
+                        : '발표 끝내기'}
+                    </button>
+                  )}
                 </>
               ) : isCounting ? (
                 <>
