@@ -187,7 +187,7 @@ def stt_prompt(project, limit=PROMPT_TERMS_CHARS):
     return (f"주요 용어: {', '.join(picked)}. " if picked else "") + FILLER_PROMPT
 
 
-def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None):
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None, second_pass=False):
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
@@ -213,11 +213,14 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
                 files={"audio": ("audio.f32", audio.astype("<f4", copy=False).tobytes())},
                 # prompt=False(힌트 없음, 짧은 빈틈용)는 빈 글자로 보내면 서버에서 None(군말 문장 힌트)이 된다 → no_prompt로 따로 (구현기록 59)
                 data={"model_name": model_name, "offset": str(offset),
-                      "prompt": prompt or "", "no_prompt": "1" if prompt is False else "", "hotwords": hotwords or ""},
+                      "prompt": prompt or "", "no_prompt": "1" if prompt is False else "", "hotwords": hotwords or "",
+                      **({"second_pass": "1"} if second_pass else {})},
                 timeout=httpx.Timeout(read_timeout, connect=0.5, write=15.0),
                 trust_env=False,
             )
             response.raise_for_status()
+            if second_pass and response.headers.get("X-STT-Second-Pass") != "1":
+                raise httpx.ProtocolError("GPU did not acknowledge the second-pass decoder")
             words = Transcription.model_validate_json(response.content)
             LOG.info("Whisper transcription used GPU")
             _mark_used(GPU_SERVER_DEVICE)
@@ -229,15 +232,16 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
         except (httpx.HTTPError, ValidationError) as exc:
             LOG.info("Whisper GPU request failed (%s); using local transcription", type(exc).__name__)
     _mark_used("/".join(stt_device()))
-    return transcribe_local(audio, model_name, offset, prompt, hotwords, dropped_segments=dropped_segments)
+    return transcribe_local(audio, model_name, offset, prompt, hotwords, dropped_segments=dropped_segments, second_pass=second_pass)
 
 
-def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None):
+def transcribe_local(audio, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None, second_pass=False):
     # Silero VAD로 말소리 없는 구간을 빼고 전사한다 (침묵에서 문장을 지어내는 것 방지).
     # 짧은 멈춤과 군말은 남도록 침묵 기준을 넉넉히 둔다.
     with STT_LOCK:
         segs, _ = _model(model_name).transcribe(
             audio, language="ko", word_timestamps=True,
+            **({"temperature": 0.0, "beam_size": 1} if second_pass else {}),
             initial_prompt=FILLER_PROMPT if prompt is None else (prompt or None), hotwords=hotwords,
             vad_filter=True, vad_parameters={"min_silence_duration_ms": 1500, "speech_pad_ms": 300})
         segs = list(segs)  # 실제 전사는 여기서 일어난다 (지연 생성)

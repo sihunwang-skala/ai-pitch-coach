@@ -31,7 +31,7 @@ from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
 from . import script as S
 from . import messages as deck_messages
-from . import slide_video
+from . import slide_video, stt_double_check
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -596,6 +596,14 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     except Exception as exc:
         # 선택 지표의 실패는 격리하고 이미 완성된 기본 리포트를 보존한다.
         report["warnings"].append(f"톤앤매너 비교 지표를 계산하지 못했습니다 ({type(exc).__name__}).")
+    if not (srt or reuse_words) and stt_double_check.enabled():
+        timer.start("stt_double_check")
+        try:
+            report["words"] = stt_double_check.annotate(wav, words, term_list, project, warnings)
+        except Exception as exc:
+            warnings.append(f"숫자·용어 재전사 확인을 완료하지 못했습니다 ({type(exc).__name__}).")
+        finally:
+            timer.stop("stt_double_check")
     report["timing"] = timer.result()
     return report
 
