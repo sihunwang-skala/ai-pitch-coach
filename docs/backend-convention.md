@@ -34,6 +34,7 @@ com.captainq.coach
 ├─ document/               개요: 문서 업로드 (RFP·제안서·발표 자료)
 ├─ compare/                회차 비교(CompareView)
 ├─ qa/                     질의응답 연습 (내가 추가한 질문)
+├─ live/                   녹화 중 실시간 받아쓰기 → 꼬리질문(Q&A) 서버 중계
 └─ rubric/                 평가 기준 근거(RubricView)
 ```
 
@@ -58,7 +59,7 @@ attempt/
 
 | 폴더 | 담당 |
 |---|---|
-| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙), `keymessage/`(꼭 전달할 메시지), `home/`(제안 홈) | 승민 (팀원1: 분석·결과) |
+| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙), `keymessage/`(꼭 전달할 메시지), `home/`(제안 홈), `live/`(실시간 받아쓰기 → Q&A) | 승민 (팀원1: 분석·결과) |
 | `document/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
 
 **공용 파일 규칙:** `global/` 아래 파일, `engine/EngineClient.java`(둘 다 엔진을 부름), `Attempt.java`는 같이 씁니다. 고치기 전에 단톡에 한 줄 남기고, 작은 PR로 먼저 develop에 합칩니다.

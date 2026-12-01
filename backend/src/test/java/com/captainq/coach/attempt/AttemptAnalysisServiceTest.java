@@ -7,6 +7,7 @@ import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.live.LiveQaRelay;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
@@ -57,9 +58,10 @@ class AttemptAnalysisServiceTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
+    private final LiveQaRelay liveQaRelay = mock(LiveQaRelay.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker);
+            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -93,6 +95,7 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
+        verify(liveQaRelay).sendQaMaterials(3L, DONE_REPORT); // 저장한 뒤 질문 재료를 Q&A로 (실시간 받아쓰기한 회차만 실제로 보냄)
     }
 
     @Test
@@ -281,6 +284,7 @@ class AttemptAnalysisServiceTest {
         ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
         assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 다시 요청할 때도 같은 발표 건
+        verify(liveQaRelay).linkAttempt(eq(7L), any(), eq(5L)); // 실시간 받아쓰기 세션이 있으면 이 회차와 이어 둠
     }
 
     @Test

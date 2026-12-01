@@ -272,4 +272,39 @@ class EngineClientTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
     }
+
+    // ── 실시간 받아쓰기 (Q&A 연동) ──
+
+    @Test
+    void 받아쓰기_세션을_열면_live_id를_돌려줌() {
+        server.expect(requestTo("http://engine/api/live/sessions")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"live_id\": \"abc123def456\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.openLiveSession()).isEqualTo("abc123def456");
+    }
+
+    @Test
+    void 음성_조각을_offset_live_id와_함께_보내고_단어를_받음() {
+        server.expect(requestTo("http://engine/api/live/transcribe?offset=17.500&live_id=abc"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
+                .andRespond(withSuccess("{\"words\": [{\"start\": 18.1, \"end\": 18.6, \"word\": \"안녕\", \"prob\": 0.9}],"
+                        + " \"ms\": 812}", MediaType.APPLICATION_JSON));
+
+        var transcript = engineClient.transcribeLive("abc", 17.5, new byte[6400]);
+
+        assertThat(transcript.words()).extracting("word", "start").containsExactly(tuple("안녕", 18.1));
+        assertThat(transcript.ms()).isEqualTo(812L);
+    }
+
+    @Test
+    void 음성_조각_모양이_틀려_엔진_400이면_LIVE_AUDIO_INVALID() {
+        server.expect(requestTo("http://engine/api/live/transcribe?offset=0.000&live_id=abc"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"0.2~34초 PCM16 음성만 받음\"}"));
+
+        assertThatThrownBy(() -> engineClient.transcribeLive("abc", 0, new byte[6400]))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_AUDIO_INVALID);
+    }
 }

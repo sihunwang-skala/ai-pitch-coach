@@ -4,6 +4,7 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineLiveTranscript;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
@@ -462,6 +463,61 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        }
+    }
+
+    // ── 실시간 받아쓰기 (Q&A 연동, 12/1 시훈 님). 녹화 중 음성 조각 → 엔진 받아쓰기 ──
+
+    // 녹화 시작: 엔진 받아쓰기 세션을 열고 번호(live_id)를 받음. 엔진이 분석 때 이 세션의 단어를 다시 씀(timeline.live_caption.live_id)
+    public String openLiveSession() {
+        try {
+            Map<?, ?> response = engineRestClient.post()
+                    .uri("/api/live/sessions")
+                    .retrieve()
+                    .body(Map.class);
+            Object liveId = response == null ? null : response.get("live_id");
+            if (!(liveId instanceof String id) || id.isBlank()) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return id;
+        } catch (RestClientException e) {
+            log.warn("엔진 받아쓰기 세션 열기 실패: error={}", e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 음성 조각 하나를 받아 적음 (16kHz 모노 PCM16, offset = 녹화 시작부터 이 조각이 시작한 초).
+     * 엔진 400 = 조각 모양이 맞지 않음 → LIVE_AUDIO_INVALID. 받아쓰기(Whisper)가 30초 조각에 몇 초 걸려서 느린 클라이언트로.
+     * 음성·단어는 로그에 남기지 않음 (보안 가이드 7절)
+     */
+    public EngineLiveTranscript transcribeLive(String liveId, double offset, byte[] pcm) {
+        try {
+            EngineLiveTranscript response = engineSlowRestClient.post()
+                    .uri(builder -> builder.path("/api/live/transcribe")
+                            .queryParam("offset", String.format(java.util.Locale.ROOT, "%.3f", offset))
+                            .queryParam("live_id", liveId)
+                            .build())
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .body(pcm)
+                    .retrieve()
+                    .body(EngineLiveTranscript.class);
+            if (response == null || response.words() == null) {
+                return new EngineLiveTranscript(List.of(), null);
+            }
+            return response;
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 실시간 받아쓰기 시간 초과: liveId={}", liveId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }
 }
