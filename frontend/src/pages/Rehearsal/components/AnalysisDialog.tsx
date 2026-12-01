@@ -1,24 +1,24 @@
 // pages/Rehearsal/components/AnalysisDialog.tsx — 발표를 끝내거나 영상을 올린 뒤 뜨는 '분석 중' 창 (피그마 v4 '분석 중 (모달)')
-// 분석 중: 진행 막대 + 발표 팁 / 실패: 이유와 다시 하기 버튼 / 끝남: 발표 리포트로 이동
+// 분석 중: 단계 줄 + 이용 팁 / 실패: 멈춘 단계와 이유, 다시 하기 버튼 (피그마 v3-B '분석 실패 모달') / 끝남: 발표 리포트로 이동
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Loading } from '@/components';
 import { paths } from '@/paths';
-import { useAttemptStatusQuery, useCancelAttemptMutation } from '@/queries/attempts';
-import type { VideoSource } from '@/types/api';
-import { toKnownStage } from '../analysisStage';
+import { isQaLocked } from '@/pages/Qa/qaLock';
+import {
+  useAttemptStatusQuery,
+  useAttemptsQuery,
+  useCancelAttemptMutation,
+} from '@/queries/attempts';
+import type { AnalysisStage, VideoSource } from '@/types/api';
+import { formatDuration } from '@/utils/duration';
+import { getFailedStage, toKnownStage } from '../analysisStage';
 import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
-import { AnalysisSteps } from './AnalysisSteps';
+import { AnalysisSteps, FailedSteps } from './AnalysisSteps';
+import { getAnalysisTips } from './analysisTips';
 import shared from '../shared.module.css';
 import styles from './AnalysisDialog.module.css';
-
-// 분석을 기다리는 동안 돌아가며 보여 줄 발표 팁
-const TIPS = [
-  '문장 끝마다 반 박자 쉬어 보세요. 말이 빨라지는 걸 막고, 듣는 사람이 따라올 틈이 생겨요.',
-  '숫자를 말한 뒤에는 잠깐 멈춰 보세요. 중요한 숫자일수록 여운이 있어야 기억에 남아요.',
-  '슬라이드를 넘기기 전에 청중을 한 번 바라보세요. 화면보다 사람을 볼 때 신뢰가 생겨요.',
-];
 
 const TIP_INTERVAL_MS = 4000; // 팁 하나를 보여 주는 시간
 
@@ -43,7 +43,16 @@ export function AnalysisDialog({
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
   const percent = useFakeProgress(videoSec);
   const cancel = useCancelAttemptMutation(proposalId);
-  const [tipIndex, setTipIndex] = useState(0); // 지금 보여 주는 팁 번호 (0부터)
+  // 질의응답 팁은 연습을 열 수 있을 때만 — 회차 목록을 받기 전에는 모르니 빼 둠 (받으면 목록에 들어옴)
+  const { data: attempts } = useAttemptsQuery(proposalId);
+  const tips = getAnalysisTips(attempts !== undefined && !isQaLocked(attempts));
+  const [tipTick, setTipTick] = useState(0); // 4초마다 1씩 늘어남
+  const tipIndex = tipTick % tips.length; // 지금 보여 주는 팁 번호 (0부터). 팁 수가 바뀌어도 범위 안
+  // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
+  const stage = toKnownStage(data?.stage);
+  // 분석 중에 마지막으로 본 단계 — 실패하면 서버가 단계를 비워 줘서, 어디서 멈췄는지는 이 값으로 보여 줌
+  const [lastStage, setLastStage] = useState<AnalysisStage | null>(null);
+  if (stage !== null && stage !== lastStage) setLastStage(stage);
 
   // 화면에 나타날 때 창을 엶. showModal()이라서 Esc로 닫히고 포커스가 창 안에 머묾
   useEffect(() => {
@@ -53,7 +62,7 @@ export function AnalysisDialog({
   // 4초마다 다음 팁으로 넘김. 마지막 팁 다음에는 처음으로 돌아감
   useEffect(() => {
     const timer = setInterval(() => {
-      setTipIndex((index) => (index + 1) % TIPS.length);
+      setTipTick((tick) => tick + 1);
     }, TIP_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
@@ -66,8 +75,6 @@ export function AnalysisDialog({
   }, [data?.status, proposalId, attemptId, navigate]);
 
   const status = data?.status;
-  // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
-  const stage = toKnownStage(data?.stage);
 
   function handleClose() {
     // 끝났거나 실패한 게 아니면 아직 분석 중으로 봄 — 창이 뜬 직후 상태를 받기 전에 닫아도 알림이 가게
@@ -86,7 +93,14 @@ export function AnalysisDialog({
       },
     });
   }
-  const prevTipIndex = (tipIndex - 1 + TIPS.length) % TIPS.length; // 방금 지나간 팁
+  // 실패 창에서 제안 홈으로: 실패한 회차는 '지난 리허설'에 남겨 두고 창만 닫고 감 (× 닫기와 같음)
+  function handleGoHome() {
+    onClose(false);
+    navigate(paths.home(proposalId));
+  }
+
+  const prevTipIndex = (tipIndex - 1 + tips.length) % tips.length; // 방금 지나간 팁
+  const isRecorded = source === 'RECORDING'; // 실시간 발표로 녹화한 회차 — 실패 창의 버튼과 영상 이름이 달라짐
 
   return (
     <dialog
@@ -117,30 +131,17 @@ export function AnalysisDialog({
           <Loading />
         )
       ) : data.status === 'FAILED' ? (
-        <>
-          <h2 id="analysis-title" className={styles.title}>
-            영상을 분석하지 못했어요
-          </h2>
-          <p className={shared.text}>{describeFail(data.failReason, source)}</p>
-          <div className={shared.actions}>
-            <button
-              type="button"
-              className={shared.primary}
-              disabled={cancel.isPending}
-              onClick={() => handleRetry(paths.rehearsalUpload(proposalId))}
-            >
-              다시 올리기
-            </button>
-            <button
-              type="button"
-              className={shared.outline}
-              disabled={cancel.isPending}
-              onClick={() => handleRetry(paths.rehearsal(proposalId))}
-            >
-              실시간으로 발표하기
-            </button>
-          </div>
-        </>
+        <FailedBody
+          attemptNo={data.attemptNo}
+          failText={describeFail(data.failReason, source)}
+          failedStage={getFailedStage(lastStage, data.failReason)}
+          videoSec={videoSec}
+          isRecorded={isRecorded}
+          isBusy={cancel.isPending}
+          onRecord={() => handleRetry(paths.rehearsal(proposalId))}
+          onUpload={() => handleRetry(paths.rehearsalUpload(proposalId))}
+          onHome={handleGoHome}
+        />
       ) : data.status === 'DONE' ? (
         <>
           <h2 id="analysis-title" className={styles.title}>
@@ -178,21 +179,40 @@ export function AnalysisDialog({
             </span>
           )}
 
+          {/* 이용 팁: 왼쪽 전구 칸 + 오른쪽 글 (왼쪽 정렬) */}
           <aside className={styles.tip}>
-            <strong className={styles.tipHead}>발표 팁</strong>
-            {/* 팁을 모두 같은 자리에 겹쳐 두고 지금 것만 보이게 함 — 앞 팁은 위로 흐려지고 다음 팁이 아래에서 올라옴 */}
-            <div className={styles.tipStage} aria-live="polite">
-              {TIPS.map((tip, index) => (
-                <p
-                  key={tip}
-                  className={`${styles.tipText} ${
-                    index === tipIndex ? styles.tipOn : index === prevTipIndex ? styles.tipPast : ''
-                  }`}
-                  aria-hidden={index !== tipIndex}
-                >
-                  {tip}
-                </p>
-              ))}
+            <span className={styles.tipIcon} aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="currentColor">
+                <circle cx="8" cy="5.5" r="5" />
+                <rect x="5.5" y="8.5" width="5" height="3.5" rx="0.5" />
+                <rect x="5.5" y="13" width="5" height="1.6" rx="0.8" />
+              </svg>
+            </span>
+            <div className={styles.tipBody}>
+              <strong className={styles.tipHead}>이용 팁</strong>
+              {/* 팁을 모두 같은 자리에 겹쳐 두고 지금 것만 보이게 함 — 앞 팁은 위로 흐려지고 다음 팁이 아래에서 올라옴 */}
+              <div className={styles.tipStage} aria-live="polite">
+                {tips.map((tip, index) => (
+                  <p
+                    key={tip.id}
+                    className={`${styles.tipText} ${
+                      index === tipIndex
+                        ? styles.tipOn
+                        : index === prevTipIndex
+                          ? styles.tipPast
+                          : ''
+                    }`}
+                    aria-hidden={index !== tipIndex}
+                  >
+                    {/* 문장마다 새 줄에서 시작 (창이 좁으면 문장 안에서도 줄이 바뀜) */}
+                    {tip.lines.map((line, lineIndex) => (
+                      <span key={lineIndex} className={styles.tipLine}>
+                        {line}
+                      </span>
+                    ))}
+                  </p>
+                ))}
+              </div>
             </div>
           </aside>
 
@@ -204,5 +224,75 @@ export function AnalysisDialog({
 
       {/* TODO: 창을 닫은 뒤 발표 리허설에 다시 들어왔을 때, 분석 중인 회차가 있으면 이 창을 다시 띄우기 (분석 중인 회차를 알려 주는 응답이 필요 — 승민 님과 확인) */}
     </dialog>
+  );
+}
+
+interface FailedBodyProps {
+  attemptNo: number;
+  failText: string; // 무슨 일이 있었는지 + 어떻게 하면 되는지 (describeFail)
+  failedStage: AnalysisStage | null; // 멈춘 단계. 모르면 null → 단계 줄을 숨김
+  videoSec: number | null;
+  isRecorded: boolean; // 실시간 발표로 녹화한 회차인지
+  isBusy: boolean; // 실패한 회차를 지우는 중 → 버튼을 끔
+  onRecord: () => void; // 장치 확인부터 다시 녹화
+  onUpload: () => void; // 영상 파일 올리기
+  onHome: () => void;
+}
+
+// 분석 실패 창의 본문 (피그마 v3-B '분석 실패 모달')
+// 녹화한 회차면 '다시 녹화하기'를, 파일로 올린 회차면 '다시 올리기'를 앞(진한 버튼)에 둠
+function FailedBody({
+  attemptNo,
+  failText,
+  failedStage,
+  videoSec,
+  isRecorded,
+  isBusy,
+  onRecord,
+  onUpload,
+  onHome,
+}: FailedBodyProps) {
+  const videoName = isRecorded ? '녹화한 영상' : '올린 영상';
+  const videoLength = videoSec === null ? '' : ` · ${formatDuration(Math.round(videoSec))}`;
+  const recordButton = (
+    <button
+      key="record"
+      type="button"
+      className={isRecorded ? shared.primary : shared.outline}
+      disabled={isBusy}
+      onClick={onRecord}
+    >
+      {isRecorded ? '다시 녹화하기' : '실시간으로 발표하기'}
+    </button>
+  );
+  const uploadButton = (
+    <button
+      key="upload"
+      type="button"
+      className={isRecorded ? shared.outline : shared.primary}
+      disabled={isBusy}
+      onClick={onUpload}
+    >
+      {isRecorded ? '영상 파일 올리기' : '다시 올리기'}
+    </button>
+  );
+
+  return (
+    <>
+      <h2 id="analysis-title" className={styles.title}>
+        {attemptNo}회차 영상을 분석하지 못했어요
+      </h2>
+      <p className={shared.text}>{failText}</p>
+      {failedStage !== null && <FailedSteps failedStage={failedStage} />}
+      <p className={styles.videoInfo}>
+        {videoName}: {attemptNo}회차{videoLength}
+      </p>
+      <div className={`${shared.actions} ${styles.failActions}`}>
+        {isRecorded ? [recordButton, uploadButton] : [uploadButton, recordButton]}
+        <button type="button" className={shared.outline} disabled={isBusy} onClick={onHome}>
+          제안 홈으로
+        </button>
+      </div>
+    </>
   );
 }

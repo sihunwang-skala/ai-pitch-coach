@@ -16,8 +16,8 @@ import styles from './RehearsalLayout.module.css';
 const MIN_COMPARE_ATTEMPTS = 2; // 회차 비교는 분석이 끝난 회차가 2개부터
 const COMPARE_HINT = '회차 비교는 발표를 2번 분석한 뒤부터 볼 수 있어요';
 
-// 분석이 끝난 회차 중 회차 번호가 가장 큰 것 = 발표 리포트 탭이 열 회차
-function findLatestDone(attempts: AttemptSummary[]): AttemptSummary | null {
+// 회차 번호가 가장 큰 것
+function findLatest(attempts: AttemptSummary[]): AttemptSummary | null {
   return attempts.reduce<AttemptSummary | null>(
     (latest, attempt) =>
       latest === null || attempt.attemptNo > latest.attemptNo ? attempt : latest,
@@ -43,15 +43,27 @@ export function RehearsalLayout() {
   if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
 
   const doneAttempts = (attempts ?? []).filter((attempt) => attempt.status === 'DONE');
-  const latestDone = findLatestDone(doneAttempts);
-  // 발표 리포트 탭이 열 회차: 지금 보고 있는 회차 → 없으면 최근에 끝난 회차
-  const reportAttemptId = urlAttemptId ?? latestDone?.attemptId ?? null;
+  // 발표 리포트를 열 수 있는 회차 = 끝났거나 분석 중인 회차 (분석 중이면 '리포트 만드는 중' 화면)
+  // 올리는 중(UPLOADING)은 빼요 — 올리다 그만둔 회차가 남아 있을 수 있어서
+  const latestReport = findLatest(
+    (attempts ?? []).filter(
+      (attempt) => attempt.status === 'DONE' || attempt.status === 'ANALYZING',
+    ),
+  );
+  // 발표 리포트 탭이 열 회차: 지금 보고 있는 회차 → 없으면 가장 최근 회차 (분석 중이어도)
+  const reportAttemptId = urlAttemptId ?? latestReport?.attemptId ?? null;
+  // 내보낼 회차는 분석이 끝난 회차여야 함 (분석 중인 회차는 내보낼 리포트가 없음 — #174 승민 님)
+  // 보고 있는 회차가 끝난 회차면 그 회차, 아니면(분석 중인 회차를 보는 중 · 다른 탭) 가장 최근에 끝난 회차
+  const isViewingDone = doneAttempts.some((attempt) => attempt.attemptId === urlAttemptId);
+  const exportAttemptId = isViewingDone
+    ? urlAttemptId
+    : (findLatest(doneAttempts)?.attemptId ?? null);
   const canCompare = doneAttempts.length >= MIN_COMPARE_ATTEMPTS;
 
-  // 회차 비교로 들어왔는데 끝난 회차가 1개뿐이면 그 회차의 발표 리포트를 보여 줌 (헤더의 '리포트' 메뉴가 회차 비교로 오기 때문)
-  // 끝난 회차가 하나도 없으면 회차 비교에 머물러 '아직 연습 회차가 없어요' 안내를 봄
-  if (isCompare && attempts !== undefined && !canCompare && latestDone !== null) {
-    return <Navigate to={paths.report(proposalId, latestDone.attemptId)} replace />;
+  // 회차 비교로 들어왔는데 끝난 회차가 2개가 안 되면 가장 최근 회차의 발표 리포트를 보여 줌 (헤더의 '리포트' 메뉴가 회차 비교로 오기 때문)
+  // 첫 회차가 분석 중이면 '리포트 만드는 중'으로 감. 열 회차가 하나도 없으면 회차 비교에 머물러 '아직 연습 회차가 없어요' 안내를 봄
+  if (isCompare && attempts !== undefined && !canCompare && latestReport !== null) {
+    return <Navigate to={paths.report(proposalId, latestReport.attemptId)} replace />;
   }
 
   const items: TabItem[] = [
@@ -114,9 +126,9 @@ export function RehearsalLayout() {
           <button
             type="button"
             className={styles.glassButton}
-            disabled={reportAttemptId === null}
+            disabled={exportAttemptId === null}
             title={
-              reportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
+              exportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
             }
             onClick={() => setIsExportOpen(true)}
           >
@@ -132,11 +144,11 @@ export function RehearsalLayout() {
         </div>
       </div>
       {isWaitingAttempts ? <Loading /> : <Outlet />}
-      {isExportOpen && reportAttemptId !== null && (
+      {isExportOpen && exportAttemptId !== null && (
         <ExportDialog
           proposalId={proposalId}
           fromCompare={isCompare}
-          attemptId={reportAttemptId}
+          attemptId={exportAttemptId}
           doneAttempts={doneAttempts}
           onClose={() => setIsExportOpen(false)}
         />

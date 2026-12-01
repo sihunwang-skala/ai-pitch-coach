@@ -5,12 +5,13 @@ import { useRef, useState, type RefObject } from 'react';
 import { useParams } from 'react-router';
 import { Loading } from '@/components';
 import { useAttemptsQuery } from '@/queries/attempts';
-import { useReportQuery } from '@/queries/report';
+import { isReportNotReady, useReportQuery } from '@/queries/report';
 import type { ReportView, VideoSource } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { CoachChat } from './components/CoachChat';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
+import { ReportLoading } from './components/ReportLoading';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
 import { pickProblems, printTitle } from './reportRules';
@@ -26,7 +27,13 @@ export function ReportPage() {
   // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
   if (proposalId === null || attemptId === null) return null;
   if (isPending) return <Loading />;
-  // 분석 중(409 REPORT_NOT_READY)·실패(409 ATTEMPT_ANALYSIS_FAILED)도 서버 문구를 그대로 보여 줌
+  // 분석 중(409 REPORT_NOT_READY): 리포트 자리를 회색으로 두고 '리포트 만드는 중' — 끝나면 리포트를 다시 받아 바로 바뀜
+  // key: 다른 회차로 넘어가면 지켜보던 회차(떠날 때 알림에 올림)도 새로 정함
+  // 바깥 회색 칸(PaneBody)은 없음 — 리포트 머리(RehearsalLayout, #173) 아래에 카드를 바로 쌓음
+  if (isReportNotReady(error)) {
+    return <ReportLoading key={attemptId} proposalId={proposalId} attemptId={attemptId} />;
+  }
+  // 실패(409 ATTEMPT_ANALYSIS_FAILED)·그 밖의 오류는 서버 문구를 그대로 보여 줌
   if (error) return <p className={styles.error}>{error.message}</p>;
 
   // key: 다른 회차로 넘어가도 같은 라우트라 화면이 그대로 남음 → 회차마다 새로 만들어

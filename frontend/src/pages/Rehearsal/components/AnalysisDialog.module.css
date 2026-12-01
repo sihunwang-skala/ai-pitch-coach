@@ -60,13 +60,40 @@
   transition: width 1s linear; /* 1초마다 바뀌는 값이 끊기지 않고 이어져 보이게 */
 }
 
+/* 이용 팁: 왼쪽 전구 칸 + 오른쪽 글 (피그마 aside.tip, 안쪽 여백 위아래 18 · 좌우 20) */
 .tip {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-4-5);
+  align-items: flex-start;
+  gap: var(--space-3-5);
+  padding: calc(var(--space-4) + var(--space-0-5)) var(--space-4-5);
   border-radius: var(--radius-xl);
   background: var(--color-primary-softer);
+}
+
+/* 흰 네모 안의 청록 전구 */
+.tipIcon {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-7);
+  height: var(--space-7);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.tipIcon svg {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.tipBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 
 .tipHead {
@@ -83,11 +110,21 @@
 .tipText {
   grid-area: 1 / 1;
   font-size: var(--font-lead);
+  line-height: var(--line-height);
   opacity: 0;
   transform: translateY(var(--space-2));
   transition:
     opacity 0.5s ease,
     transform 0.5s ease;
+}
+
+/* 문장마다 새 줄 */
+.tipLine {
+  display: block;
+}
+
+.tipText strong {
+  font-weight: var(--font-weight-bold);
 }
 
 /* 지금 팁: 앞 팁이 빠져나간 뒤에 올라오도록 조금 늦게 시작 */
@@ -106,6 +143,22 @@
   font-size: var(--font-base);
   text-align: center;
   color: var(--color-text-sub);
+}
+
+/* 분석 실패 창: 어느 영상인지 (피그마 p.help — 회색 상자 가운데 글) */
+.videoInfo {
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-softer);
+  font-size: var(--font-base);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
+/* 분석 실패 창의 버튼 줄: 가운데 */
+.failActions {
+  justify-content: center;
+  padding-top: var(--space-1-5);
 }
 
 @media (prefers-reduced-motion: reduce) {

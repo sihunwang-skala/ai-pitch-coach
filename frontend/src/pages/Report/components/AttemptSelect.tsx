@@ -1,5 +1,6 @@
 // pages/Report/components/AttemptSelect.tsx — 리포트 탭 줄 오른쪽의 회차 고르기 (피그마 v4 div.tabbar > select.round)
-// 고르면 그 회차 리포트 주소로 감. 분석이 끝난(DONE) 회차만 고를 수 있고, 나머지는 왜 없는지 헷갈리지 않게 목록에 꺼 둔 채로 보여 줌
+// 고르면 그 회차 리포트 주소로 감. 분석이 끝났거나(DONE) 분석 중인(ANALYZING → '리포트 만드는 중') 회차를 고를 수 있고,
+// 나머지(올리는 중·실패)는 왜 없는지 헷갈리지 않게 목록에 꺼 둔 채로 보여 줌
 import { useNavigate } from 'react-router';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
@@ -48,7 +49,11 @@ export function AttemptSelect({ proposalId, attemptId, tone = 'light' }: Attempt
           <option
             key={attempt.attemptId}
             value={attempt.attemptId}
-            disabled={attempt.status !== 'DONE' && attempt.attemptId !== attemptId}
+            disabled={
+              attempt.status !== 'DONE' &&
+              attempt.status !== 'ANALYZING' &&
+              attempt.attemptId !== attemptId
+            }
           >
             {optionText(attempt)}
           </option>

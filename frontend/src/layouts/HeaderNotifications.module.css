@@ -34,7 +34,7 @@
 
 .title {
   padding: var(--space-1-5) var(--space-2) var(--space-2);
-  font-size: var(--font-base);
+  font-size: var(--font-title);
   font-weight: var(--font-weight-bold);
 }
 
@@ -54,41 +54,76 @@
   list-style: none;
 }
 
+/* 알림 한 줄 (피그마 li): 점 + 글 묶음 + 지우기 */
 .row {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-2) var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-primary-softer);
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border-radius: var(--radius-icon);
+  background: var(--color-primary-soft);
 }
 
-.text,
-.waiting {
+/* 왼쪽 점 — 제목 첫 줄 가운데에 맞춤 */
+.dot {
+  flex-shrink: 0;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-top: var(--space-1-5);
+  border-radius: var(--radius-pill);
+}
+
+.dotFailed {
+  background: var(--color-danger);
+}
+
+.dotDone {
+  background: var(--color-primary);
+}
+
+.dotWaiting {
+  background: var(--color-border);
+}
+
+.body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
   min-width: 0;
-  font-size: var(--font-base);
-  line-height: var(--line-height-tight);
 }
 
 .text {
-  font-weight: var(--font-weight-medium);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
 }
 
+.sub,
 .waiting {
+  font-size: var(--font-base);
+  line-height: var(--line-height);
   color: var(--color-text-sub);
 }
 
+.waiting {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 작은 글씨 안의 버튼 — 글자처럼 보이는 청록 버튼 */
 .action {
-  flex-shrink: 0;
-  padding: var(--space-1-5) var(--space-3);
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-item);
-  background: var(--color-primary);
-  font-size: var(--font-sm);
+  background: transparent;
+  font: inherit;
   font-weight: var(--font-weight-bold);
-  color: var(--color-on-primary);
+  color: var(--color-primary);
   cursor: pointer;
+}
+
+.action:hover {
+  text-decoration: underline;
 }
 
 .remove {
