@@ -30,6 +30,13 @@ NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
 INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
+# Before the real questions (START): mic_test=true -> a mic check; warmup=true -> the mic check and two general practice questions.
+# Nothing of them is graded or recorded. What was heard is sent back (ANSWER_COMPLETED), so the person sees whether the mic works.
+MIC_TEST = "마이크를 확인할게요. 소리가 잘 들리는지 '안녕하세요'라고 말씀해 주세요. 다 말씀하셨으면 '답변 끝내기' 버튼이나 스페이스를 눌러 주세요."
+WARMUP = ("잘 들렸어요. 이제 연습 질문입니다. 좋아하는 음식 하나를 한 문장으로 말씀해 주세요.",
+          "좋아요. 한 번 더 해 볼게요. 오늘 하루 중 가장 기억에 남는 일을 한 문장으로 말씀해 주세요.")
+WARMUP_DONE = "잘 들렸어요. 연습은 여기까지예요. 이 답변은 점수에 들어가지 않아요. 이제 본 질문을 시작하겠습니다."
+MIC_DONE = "마이크가 잘 들려요. 이제 본 질문을 시작하겠습니다."
 OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
 def rms(frame: bytes) -> float:
     a = array.array("h"); a.frombytes(frame[: len(frame) // 2 * 2])
@@ -98,7 +105,7 @@ class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
-        self.state = "ready"; self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
+        self.state = "ready"; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
         self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self._reset_audio()
 
     def _bg(self, coro):
@@ -114,18 +121,51 @@ class VoiceSession:
                 items = [{"raw": m, "q": quick_convert(m), "ref": ref_for(self.talk.passage, m)} for m in mine if m]
                 add_converted(self.e, items, keep_wording=True); self.typed = [it["q"] for it in items if it["q"]]
                 self.talk.prepare_my_answers([it["q"] for it in items if it["q"]])          # for the report: asked wording, answered beside the practice
-            self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
-            await self.talk.wait_grading()                               # the practice just before may still be being judged
-            self._inject_review({"".join(m.split()) for m in mine})
-            q = self.e.first_question()
-            if q is None:                                              # nothing prepared yet (the session started right after the documents)
-                q = Question(OPENING_FALLBACK, Action.DEEPEN, None, 1.0, "passage", "", status="asked"); self.e._asked(q)
-            await self.ask(q.text)
+            self.mine_typed = {"".join(m.split()) for m in mine}
+            seq = ((MIC_TEST,) if d.get("warmup") is True or d.get("mic_test") is True else ()) + (WARMUP if d.get("warmup") is True else ())
+            if seq:                                                     # mic check and/or two general questions first: nothing of them is graded or recorded
+                self.warm_seq = seq; self.warm_on = True; self.warm_i = 0; self.state = "asking"; await self._ask_warm(); return
+            await self._first_real()
         elif cmd == "START_ANSWER" and self.state in ("asking", "waiting"):
             self._reset_audio(); self.state = "listening"; self.answer_t0 = time.monotonic(); self.open_answer = True
-            self.e.start_answer(self.e.cur); self._bg(self._voice_ahead()); self._bg(self._drop_twins(self.e.cur))
+            self.e.start_answer(self.e.cur); self._drop_twins_and_ahead()
         elif cmd == "FINISH_ANSWER" and self.state == "listening":
             self.state = "deciding"; await self._finish(time.monotonic())
+
+    def _drop_twins_and_ahead(self):
+        if self.warm_on: return                                           # nothing is prepared ahead while the practice questions run
+        self._bg(self._voice_ahead()); self._bg(self._drop_twins(self.e.cur))
+
+    async def _first_real(self, note: str = ""):
+        """The real first question: wrong ones from earlier practices come first, then the ranked ones."""
+        self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
+        await self.talk.wait_grading()                               # the practice just before may still be being judged
+        self._inject_review(getattr(self, "mine_typed", set()))
+        q = self.e.first_question()
+        if q is None:                                              # nothing prepared yet (the session started right after the documents)
+            q = Question(OPENING_FALLBACK, Action.DEEPEN, None, 1.0, "passage", "", status="asked"); self.e._asked(q)
+        await self.ask(q.text, note=note)
+
+    async def _ask_warm(self, note: str = "", repeat: bool = False):
+        self.warm_cur = self.warm_seq[self.warm_i]
+        await self.ask(self.warm_cur, repeat=repeat, note=note, forced="business", warm=True)
+        if self.warm_i + 1 < len(self.warm_seq): self._prepare_voice(self.warm_seq[self.warm_i + 1], "business")          # the next practice question, voiced while this one is answered
+
+    async def _finish_warm(self, text: str, failed: list, pressed: float):
+        """An answer to a practice question: only whether it was heard matters. Said why when it was not (this is also the mic check)."""
+        if self.state != "deciding": return
+        self.open_answer = False
+        if not text:
+            self.unheard += 1; secs = self._meta()["seconds"]; why = why_unheard(bool(failed), secs, loudness(bytes(self.buf)))
+            if self.unheard >= UNHEARD_LIMIT:
+                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else f"{why} 세 번 연속 답변을 듣지 못했어요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
+            await self._ask_warm(note=f"{why} 다시 여쭙겠습니다.", repeat=True); return
+        self.unheard = 0
+        await self._event({"type": "ANSWER_COMPLETED", "text": text})
+        self.warm_i += 1
+        if self.warm_i < len(self.warm_seq): await self._ask_warm(); return
+        self.warm_on = False
+        await self._first_real(note=WARMUP_DONE if len(self.warm_seq) > 1 else MIC_DONE)
 
     def _inject_review(self, typed: set):
         """Wrong, half-right and added questions from earlier practices come back; ones answered right twice never do."""
@@ -203,15 +243,16 @@ class VoiceSession:
         kept = getattr(q, "evaluator", "")
         return kept if kept in BY_KEY else evaluator_of(text)
 
-    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = ""):
+    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False):
         """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
         self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
-        if self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
+        if forced: self.evaluator = forced
+        elif self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
             cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
         if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint
         shown = f"{note} {text}" if note else text
         await self._event({"type": "QUESTION_STARTED", "text": shown, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
-                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
+                           "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator, "warmup": warm})
         self.speaking = self._bg(self._speak(shown))
 
     async def _speak(self, text: str):
@@ -282,6 +323,7 @@ class VoiceSession:
         if self.state != "listening" or t0 != self.answer_t0 or not text: return
         self.heard = text
         await self._event({"type": "USER_SPEAKING", "partial": text})
+        if self.warm_on: return                                           # no follow-up or interruption in the practice questions
         self.e.speculate_followup(text)
         d = await self.e.should_interject(text, time.monotonic() - t0)
         if not d.interject or self.state != "listening" or t0 != self.answer_t0: return
@@ -306,6 +348,7 @@ class VoiceSession:
         await self._event({"type": "AGENT_THINKING"})
         failed = [x for x in await asyncio.gather(*self.pieces, return_exceptions=True) if isinstance(x, BaseException)]
         text = await self._words(); heard_at = time.monotonic()
+        if self.warm_on: return await self._finish_warm(text, failed, pressed)
         current = self.e.cur.text; meta_now = self._meta()
         if self.state != "deciding": return                            # the practice ended meanwhile: keep_unfinished records the answer
         if not text:                                                   # nothing heard (or speech-to-text failed)
@@ -345,7 +388,7 @@ class VoiceSession:
     async def keep_unfinished(self, limit: float = END_STT_S):
         """The practice ends (time is up, the screen left) while an answer is open: record what was said. No next question is made.
         `unfinished` is True when the person had not pressed the button yet."""
-        if not self.open_answer or self.state not in ("listening", "deciding"): return
+        if self.warm_on or not self.open_answer or self.state not in ("listening", "deciding"): return          # a practice answer is never kept
         speaking_still = self.state == "listening"; self.state = "ending"; self.open_answer = False
         if speaking_still: self._cut_tail(bytes(self.buf[self.cut:]))
         if not self.pieces: return

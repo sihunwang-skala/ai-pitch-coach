@@ -11,7 +11,7 @@ from tests.test_service import fake_caller, start
 
 TOKEN = "unit-test-token-0123456789"; H = {"X-QA-Token": TOKEN}
 # exactly the fields of frontend/src/types/qa.ts
-FIELDS = {"QUESTION_STARTED": {"type", "text", "followup", "fu_type", "fu_depth", "fu_max", "interjection", "repeat", "evaluator"}, "AGENT_THINKING": {"type"},
+FIELDS = {"QUESTION_STARTED": {"type", "text", "followup", "fu_type", "fu_depth", "fu_max", "interjection", "repeat", "evaluator", "warmup"}, "AGENT_THINKING": {"type"},
           "AGENT_SPEAKING": {"type", "state"}, "USER_SPEAKING": {"type", "partial"}, "ANSWER_COMPLETED": {"type", "text"}, "AGENT_INTERJECTED": {"type", "kind", "reason"}, "ERROR": {"type", "message"}}
 LOUD = array.array("h", [3000, -3000] * 8000).tobytes()        # 1 s of "voice"
 SILENT = bytes(32000)
@@ -271,3 +271,38 @@ def test_any_evaluator_may_interrupt_but_never_the_one_who_is_asking():
     picks = [s._interrupter("off_topic", "") for _ in range(10)]
     assert "tech" not in picks and len(set(picks)) == 5                  # spread over the others, not one of them
     assert s._interrupter("contradiction_rfp", "예산 150명 규모 숫자가 다릅니다") == "price"
+
+def test_a_mic_check_and_two_practice_questions_come_first_and_leave_no_trace_in_the_record(voice):
+    from qa_lab.service.voice import MIC_TEST, WARMUP, WARMUP_DONE
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=True)
+        asked = []
+        for _ in range(3):
+            got = s.until_done(); asked.append(next(e for e in got if e["type"] == "QUESTION_STARTED"))
+            heard = [e for e in got if e["type"] == "ANSWER_COMPLETED"]
+            s.answer()
+        got = s.until_done(); real = next(e for e in got if e["type"] == "QUESTION_STARTED")
+        assert [q["text"] for q in asked] == [MIC_TEST, *WARMUP] and all(q["warmup"] is True for q in asked)
+        assert real["warmup"] is False and real["text"].startswith(WARMUP_DONE) and real["repeat"] is False
+        s.answer(); s.until_done(); s.send("END_SESSION")
+    turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
+    assert turns and all(t["question"] not in (MIC_TEST, *WARMUP) for t in turns)
+
+def test_the_mic_check_alone_says_what_was_heard_and_then_goes_on(voice):
+    from qa_lab.service.voice import MIC_TEST, MIC_DONE
+    c, stt, tts = voice; stt.text = "안녕하세요"
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True)
+        first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED"); assert first["text"] == MIC_TEST and first["warmup"] is True
+        s.answer(); got = s.until_done()
+        assert any(e["type"] == "ANSWER_COMPLETED" and e["text"] == "안녕하세요" for e in got)
+        real = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert real["warmup"] is False and real["text"].startswith(MIC_DONE)
+
+def test_a_practice_answer_that_is_not_heard_gets_the_reason_and_the_same_question(voice):
+    from qa_lab.service.voice import MIC_TEST
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True); s.until_done()
+        s.answer(SILENT); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        assert again["warmup"] is True and again["repeat"] is True and again["text"] == "마이크 소리가 들어오지 않았어요. 다시 여쭙겠습니다. " + MIC_TEST
