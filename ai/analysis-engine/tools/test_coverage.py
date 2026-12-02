@@ -482,7 +482,7 @@ try:
         check("timing에 coverage 칸", "coverage" in rep["timing"], True)
         check("coverage 칸 구성", sorted(rep["coverage"]), sorted(["version", "score_table", "req_source", "weights", "rows", "items",
                                                                 "weighted", "alerts", "time", "messages", "boundaries",
-                                                                "arithmetic", "method", "model"]))
+                                                                "arithmetic", "method", "model", "map"]))  # map: 배점 지도(구현기록 196)
         check("registry 칸 구성", sorted(rep["registry"]), sorted(["version", "facts", "messages", "counts", "fill", "truncated",
                                                                 "method"]))
         check("형식 번호는 그대로(다른 담당이 올림)", rep["schemaVersion"], P.SCHEMA_VERSION)

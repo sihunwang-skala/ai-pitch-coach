@@ -26,3 +26,23 @@
   font-size: var(--font-md);
   color: var(--color-text-sub);
 }
+
+/* 오른쪽 끝 점 세 개 (진행 중 카드의 것과 같은 모양) */
+.moreButton {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-item);
+  background: transparent;
+  font-size: var(--font-xl);
+  line-height: 1.2;
+  color: var(--color-text-sub);
+}
+
+.moreButton:hover {
+  background: var(--color-neutral-bg);
+}
+
+/* 이 줄은 화면 맨 아래에 놓여서, 메뉴를 아래로 열면 화면 밖으로 잘림 → 위로 엶 */
+.row .menuUp {
+  top: auto;
+  bottom: calc(100% + var(--space-2));
+}

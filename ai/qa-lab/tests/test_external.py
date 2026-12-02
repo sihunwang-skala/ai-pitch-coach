@@ -85,3 +85,11 @@ def test_the_switch_decides_whether_the_advisor_step_runs_with_the_agents():
         for flag in (False, True):
             lq = _lq(_nothing); lq.external = flag; ran.clear(); asyncio.run(panel.all_agents(lq)); assert bool(ran) is flag
     finally: X.run_external = orig
+
+
+def test_the_opening_words_change_from_question_to_question_and_a_recent_paper_says_recent():
+    q = "관련 연구에서는 센서를 보정하지 않으면 오경보가 늘었다고 보고합니다. 어떻게 하실 계획입니까?"
+    said = [X.spoken_opener(q, 2020, k, now_year=2026) for k in range(3)]
+    assert len(set(said)) == 3 and all(x.endswith(q.split("관련 연구에서는", 1)[1]) for x in said)
+    assert X.spoken_opener(q, 2025, 0, now_year=2026).startswith("최근 연구를 보면") and not X.spoken_opener(q, 2025, 1, now_year=2026).startswith("최근")
+    other = "센서 보정은 어떻게 하실 계획입니까?"; assert X.spoken_opener(other, 2025, 0, now_year=2026) == other

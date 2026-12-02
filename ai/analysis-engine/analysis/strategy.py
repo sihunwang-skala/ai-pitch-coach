@@ -1107,6 +1107,16 @@ def _llm_table(lines, zones, page_at, starts, base, warn=None):
         return None, f"배점 합계 {sd:g} ≠ 총점 {td:g}"
     if cols == 2 and (tp <= 0 or not num_in_zone(tp) or abs(sp - tp) >= 1e-6):
         return None, f"발표 배점 합계 {sp:g} ≠ 총점 {tp:g}"
+    if cols == 2:
+        # 열 확인 (지원 님 #216 리뷰 P1, 구현기록 203): 값이 줄 어딘가에 있고 열 합계가 맞아도 서류·발표가 뒤바뀐 답
+        #   ("서비스 운영 20 40" ↔ LLM 40/20)이 통과했다. 발표 배점은 배점 지도·질문 순위에 들어가므로 원문 줄의 숫자 순서로 열을 확정한다.
+        #   그 줄 배점 숫자가 두 개면 [서류, 발표] 순서와 같아야 하고(같은 값 50/50은 순서 무관), 하나뿐이면 어느 열인지 모르므로 믿지 않는다
+        for i in leaves:
+            got = pts_at[i["at"]]
+            if len(got) != 2:
+                return None, f"'{i['name'][:20]}' 배점 줄에서 서류·발표 열을 확정할 수 없음(숫자 {len(got)}개)"
+            if (got[0], got[1]) != (i["doc"], i["pres"]):
+                return None, f"'{i['name'][:20]}' 서류·발표 열이 원문 순서와 다름(원문 {got[0]:g}/{got[1]:g}, 답 {i['doc']:g}/{i['pres']:g})"
     res = {**base, "items": [], "columns": cols, "total_doc": td, "total_pres": tp if cols == 2 else None,
            "sum_doc": sd, "sum_pres": sp if cols == 2 else None, "sum_ok": True, "source": "LLM", "reader": "LLM",
            "sections": [], "warnings": ["배점표를 규칙으로 읽지 못해 LLM이 읽고 코드가 원문·숫자·합계를 확인함 — 표를 한 번 확인해 주세요"]}

@@ -1405,6 +1405,55 @@
     }
    }
   },
+  "/api/projects/{pid}/coverage": {
+   "post": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "리허설 전 배점 지도(영상 없이 자료만, LLM 없음, 저장 안 함)",
+    "description": "그 발표 건 자료(RFP·제안서·슬라이드·스크립트)만으로 평가 항목별 배점 지도를 돌려준다 (구현기록 196, 개선계획 9-2).\n\n왜: 배점 지도는 리허설 전(자료 올리기 화면)과 리허설 후(리포트 coverage.map) 두 곳에 같은 표로 나온다. 리포트 쪽은 영상\n    분석이 끝나야 나오므로, 자료만 올린 단계에서 \"배점 큰 항목이 슬라이드·스크립트에 빠졌나\"를 바로 보려면 영상 없는 API가 필요하다.\n방법: coverage.build_map — 칸 판정은 코드(낱말 겹침, LLM 안 씀), 예상 시간 = 항목에 이어진 스크립트 글자(공백 뺌) ÷ 5 올림(결정기록 42).\n매번 계산한다(저장 안 함, 1초 안 목표) → 자료를 고치면 다음 호출에 바로 반영. 리포트의 coverage.map과 같은 모양이고\ncells.speech·spoken_sec·evidence_points만 null(아직 발화 없음). 엔진 토큰 확인은 미들웨어가 한다(다른 발표 건 API와 같음).\nPOST인 이유: 개선계획 9-2 명세와 프론트 호출 약속(계산을 시키는 요청). 발표 건은 바꾸지 않는다.",
+    "operationId": "project_coverage_api_projects__pid__coverage_post",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CoverageMap"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "RFP(또는 배점표)가 없음"
+     },
+     "404": {
+      "description": "발표 건 없음"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/projects/{pid}/slides": {
    "post": {
     "tags": [
@@ -2155,6 +2204,78 @@
      "file"
     ],
     "title": "Body_upload_slides_api_projects__pid__slides_post"
+   },
+   "CoverageMap": {
+    "properties": {
+     "trust": {
+      "type": "boolean",
+      "title": "Trust",
+      "description": "배점표를 믿고 배점으로 가중했나. False면 points·points_share는 null(가중 없음으로 표시)"
+     },
+     "basis": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Basis",
+      "description": "무게 근거: 발표 배점 / 서류 배점(발표 배점 열 없음) / 같은 무게(배점표를 확실히 읽지 못함)"
+     },
+     "time_basis": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Basis",
+      "description": "시간 비율 근거: 스크립트 예상(리허설 전) / 발화(슬라이드 시간표) / 발화(문장 어림) / null"
+     },
+     "items": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Items",
+      "description": "평가 항목마다 {id, name, kind 정성/정량/null, points, points_share, cells{proposal, slides, script, speech}: {status 충족/부분/누락, cover 0~1, ref{row, req_id, quote, line, page, slide, t}} 또는 null(그 자료 없음), expected_sec(스크립트 공백 뺀 글자 ÷ 5 올림), spoken_sec, time_share, time_flag(배점에 비해 짧게/길게), text(화면에 그대로 써도 되는 한 문장)}",
+      "default": []
+     },
+     "evidence_points": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Evidence Points",
+      "description": "근거 있게 다룬 배점 {covered, partial, total, pct, basis 정성/가중 없음}. 리허설 전은 null"
+     },
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings",
+      "description": "배점표 읽기 경고·가중 없음 안내·시간 비율 참고 안내",
+      "default": []
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "required": [
+     "trust"
+    ],
+    "title": "CoverageMap",
+    "description": "POST /api/projects/{pid}/coverage — 리허설 전 배점 지도 (구현기록 196). 리포트 coverage.map과 같은 모양."
    },
    "DocQaMaterials": {
     "properties": {
@@ -3055,7 +3176,7 @@
        }
       ],
       "title": "Coverage",
-      "description": "배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[]}. 발표 건이 없으면 null (형식 1.8)"
+      "description": "배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[], map(배점 지도 — POST /api/projects/{pid}/coverage와 같은 모양 + 발화 칸)}. 발표 건이 없으면 null (형식 1.8)"
      },
      "registry": {
       "anyOf": [

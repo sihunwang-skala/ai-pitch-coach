@@ -356,6 +356,13 @@ try:
     llm.call_llm = fake({**LAYOUT_GOOD, "total_pres": 90})
     tab = strategy.score_table(LAYOUT_X, llm_fallback=True)
     check("LLM 두 열 답: 발표 합계 틀리면 믿지 않음", tab["trust"], False)
+    # 지원 님 #216 리뷰 P1(구현기록 203): 서류·발표를 뒤바꾼 답 — 값은 줄에 있고 열 합계도 100/100으로 같지만 원문 순서와 다르면 믿지 않음
+    FLIP = {"items": [it("수행 역량", 20, p=40), it("추진 계획", 30, p=25), it("교육 과정", 35, p=20), it("확산", 15, p=15)],
+            "total_doc": 100, "total_pres": 100}
+    llm.call_llm = fake(FLIP)
+    tab = strategy.score_table(LAYOUT_X, llm_fallback=True)
+    check("LLM 두 열 답: 서류·발표 열을 뒤바꾸면 믿지 않음", (tab["trust"], any("열이 원문 순서와 다름" in w for w in tab["warnings"])),
+          (False, True))
 finally:
     llm.call_llm = real_call
 
