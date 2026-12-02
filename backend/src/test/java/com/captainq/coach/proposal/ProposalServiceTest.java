@@ -245,6 +245,8 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("live-1", "live-2", "talk-9");
+        // 엔진 받아쓰기 세션은 세션 줄의 번호만 (리포트 쪽 talk_id·attempt-{id}는 엔진 번호가 아님)
+        assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).containsExactly("live-1", "live-2");
     }
 
     @Test
@@ -264,6 +266,7 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("attempt-3");
+        assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).isEmpty();
     }
 
     @Test

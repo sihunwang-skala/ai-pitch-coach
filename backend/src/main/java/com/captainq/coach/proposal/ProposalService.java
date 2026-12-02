@@ -146,7 +146,8 @@ public class ProposalService {
         //  - 녹화 회차: 받아쓰기 세션 번호. 리포트에 저장된 번호도 혹시 몰라 같이
         //  - 영상을 올린 회차: "attempt-{회차 id}" — 세션 줄이 없어 리포트를 열기 전이면 어디에도 안 남음 (#256 지원 님 P2).
         //    실제로 Q&A를 시작했는지 몰라서 분석이 끝난 회차는 모두 보냄 (시작 안 했으면 unknown_talk → 지운 것으로 봄)
-        Set<String> talkIds = new LinkedHashSet<>(liveSessionRepository.findEngineLiveIdsByProposalId(id));
+        List<String> engineLiveIds = liveSessionRepository.findEngineLiveIdsByProposalId(id); // 엔진 받아쓰기 세션 번호 (줄을 지우기 전에)
+        Set<String> talkIds = new LinkedHashSet<>(engineLiveIds);
         talkIds.addAll(qaReportRepository.findTalkIdsByProposalId(id));
         attempts.stream()
                 .filter(attempt -> attempt.getStatus() == AttemptStatus.DONE && attempt.getId() != null)
@@ -180,9 +181,11 @@ public class ProposalService {
         documentKeys.forEach(key -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.DOCUMENT_KEY, key)));
         folders.forEach(folder -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.OBJECT_FOLDER, folder)));
         talkIds.forEach(talkId -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.QA_TALK, talkId)));
+        engineLiveIds.forEach(liveId ->
+                cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_LIVE_SESSION, liveId)));
         proposalCleanup.schedule(cleanupTasks);
 
-        // 엔진은 지금처럼 커밋 뒤 한 번 (EngineClient가 실패를 알려 주지 않아 정리 작업에 넣지 않음)
+        // 엔진 리포트·발표 건은 지금처럼 커밋 뒤 한 번 (deleteReport·deleteProject가 실패를 알려 주지 않아 정리 작업에 넣지 않음)
         AfterCommit.run(() -> {
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
             if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null

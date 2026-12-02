@@ -1,6 +1,7 @@
 package com.captainq.coach.proposal;
 
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.StorageDeleteException;
 import com.captainq.coach.global.transaction.AfterCommit;
@@ -22,7 +23,7 @@ import java.util.List;
  * 지울 파일 키·폴더와 Q&A 발표를 제안 삭제와 같은 트랜잭션에서 proposal_cleanup_task에 적고(schedule), 커밋 뒤 바로 한 번 지움.
  * 성공한 줄은 지우고, 실패하면(S3 목록 권한 없음, DeleteObjects 일부 실패, Q&A 연결 실패 등) 횟수·오류 종류를 남겨 주기 작업(retryDue)이 다시 함.
  * MAX_ATTEMPTS번 실패한 줄은 표에 남겨 두고 더 집지 않음 (사람이 last_error를 보고 확인).
- * 엔진 리포트·발표 건은 여기 넣지 않음 — EngineClient가 실패를 알려 주지 않음 (지금처럼 커밋 뒤 한 번, 실패하면 로그만)
+ * 엔진 받아쓰기 세션은 넣음(deleteLiveSession이 실패를 알려 줌). 엔진 리포트·발표 건은 아직 안 넣음 — deleteReport·deleteProject가 실패를 알려 주지 않음
  *
  * 커밋 뒤(afterCommit)에는 원래 트랜잭션이 끝나서 줄을 고치려면 새 트랜잭션(REQUIRES_NEW)이 필요함.
  * 바깥 요청(S3·Q&A)은 트랜잭션 밖에서 하고, 결과만 새 트랜잭션으로 저장. 같은 작업이 두 번 돌아도 지우기는 결과가 같아 괜찮음 (백엔드가 여러 개여도)
@@ -38,15 +39,17 @@ public class ProposalCleanup {
     private final ObjectStorage objectStorage;
     private final DocumentStorage documentStorage;
     private final QaTalkClient qaTalkClient;
+    private final EngineClient engineClient;
     private final TransactionTemplate newTransaction;
 
     public ProposalCleanup(ProposalCleanupTaskRepository repository, ObjectStorage objectStorage,
-                           DocumentStorage documentStorage, QaTalkClient qaTalkClient,
+                           DocumentStorage documentStorage, QaTalkClient qaTalkClient, EngineClient engineClient,
                            PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.objectStorage = objectStorage;
         this.documentStorage = documentStorage;
         this.qaTalkClient = qaTalkClient;
+        this.engineClient = engineClient;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -112,9 +115,16 @@ public class ProposalCleanup {
                 case OBJECT_FOLDER -> objectStorage.deleteAll(task.getTarget());
                 case DOCUMENT_KEY -> documentStorage.deleteOrThrow(task.getTarget());
                 case QA_TALK -> {
-                    // FAILED(연결 실패·5xx)만 다시. OK(지움·이미 없음)·DISABLED(Q&A 주소 없음)·REJECTED(다시 보내도 같음)는 끝
-                    if (qaTalkClient.deleteTalk(task.getTarget()) == QaResult.FAILED) {
-                        return "QA:FAILED";
+                    // 끝: OK(지움·이미 없음 unknown_talk), DISABLED(Q&A 주소가 없는 서버 = 이 서버로 Q&A 발표를 만든 적 없음)
+                    // 실패로 남김: FAILED(연결 실패·5xx), REJECTED(403 토큰 거절 등 — 고친 뒤 다시 하면 지워지게, #256 지원 님 리뷰)
+                    QaResult result = qaTalkClient.deleteTalk(task.getTarget());
+                    if (result != QaResult.OK && result != QaResult.DISABLED) {
+                        return "QA:" + result;
+                    }
+                }
+                case ENGINE_LIVE_SESSION -> {
+                    if (!engineClient.deleteLiveSession(task.getTarget())) {
+                        return "ENGINE:LIVE_SESSION_FAILED";
                     }
                 }
             }

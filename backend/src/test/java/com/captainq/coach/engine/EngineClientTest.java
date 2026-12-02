@@ -353,6 +353,18 @@ class EngineClientTest {
     // ── 실시간 받아쓰기 (Q&A 연동) ──
 
     @Test
+    void 받아쓰기_세션_지우기는_지웠거나_없으면_true_엔진_오류면_false() { // 제안 삭제의 정리 작업이 false면 다시 시도
+        server.expect(requestTo("http://engine/api/live/sessions/a1")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{\"live_id\": \"a1\", \"deleted\": false}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://engine/api/live/sessions/a2")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        server.expect(requestTo("http://engine/api/live/sessions/a3")).andRespond(withServerError());
+
+        assertThat(engineClient.deleteLiveSession("a1")).isTrue();
+        assertThat(engineClient.deleteLiveSession("a2")).isTrue();
+        assertThat(engineClient.deleteLiveSession("a3")).isFalse();
+    }
+
+    @Test
     void 받아쓰기_세션을_열면_live_id를_돌려줌() {
         server.expect(requestTo("http://engine/api/live/sessions")).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("{\"live_id\": \"abc123def456\"}", MediaType.APPLICATION_JSON));

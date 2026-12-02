@@ -1,6 +1,7 @@
 package com.captainq.coach.proposal;
 
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.StorageDeleteException;
 import com.captainq.coach.live.QaTalkClient;
@@ -34,8 +35,9 @@ class ProposalCleanupTest {
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final QaTalkClient qaTalkClient = mock(QaTalkClient.class);
+    private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalCleanup cleanup = new ProposalCleanup(repository, objectStorage, documentStorage, qaTalkClient,
-            mock(PlatformTransactionManager.class));
+            engineClient, mock(PlatformTransactionManager.class));
 
     @Test
     void 목록_보기_권한이_없어_폴더를_못_지우면_작업이_남고_횟수와_오류_종류를_기록() {
@@ -86,6 +88,50 @@ class ProposalCleanupTest {
         assertThat(failed.getLastError()).isEqualTo("QA:FAILED");
         verify(repository, never()).deleteById(5L);
         verify(repository).deleteById(6L);
+    }
+
+    @Test
+    void Q와A가_토큰을_거절하면_대상과_오류를_남기고_고친_뒤_다시_하면_지움() { // #256 지원 님 P2 — 403도 완료가 아님
+        ProposalCleanupTask task = saved(8L, ProposalCleanupKind.QA_TALK, "live-9");
+        when(qaTalkClient.deleteTalk("live-9")).thenReturn(QaResult.REJECTED);
+
+        cleanup.schedule(List.of(task));
+
+        verify(repository, never()).deleteById(8L);
+        assertThat(task.getTarget()).isEqualTo("live-9");
+        assertThat(task.getAttempts()).isEqualTo(1);
+        assertThat(task.getLastError()).isEqualTo("QA:REJECTED");
+
+        when(qaTalkClient.deleteTalk("live-9")).thenReturn(QaResult.OK); // 토큰을 고침
+        cleanup.run(8L);
+
+        verify(repository).deleteById(8L);
+    }
+
+    @Test
+    void Q와A_주소가_없는_서버면_보낼_곳이_없어_끝() {
+        ProposalCleanupTask task = saved(9L, ProposalCleanupKind.QA_TALK, "live-1");
+        when(qaTalkClient.deleteTalk("live-1")).thenReturn(QaResult.DISABLED);
+
+        cleanup.schedule(List.of(task));
+
+        verify(repository).deleteById(9L);
+    }
+
+    @Test
+    void 엔진_받아쓰기_세션을_못_지우면_남고_다시_성공하면_지움() { // #256 지원 님 P2 — 엔진 #269
+        ProposalCleanupTask task = saved(10L, ProposalCleanupKind.ENGINE_LIVE_SESSION, "abc123def456");
+        when(engineClient.deleteLiveSession("abc123def456")).thenReturn(false);
+
+        cleanup.schedule(List.of(task));
+
+        verify(repository, never()).deleteById(10L);
+        assertThat(task.getLastError()).isEqualTo("ENGINE:LIVE_SESSION_FAILED");
+
+        when(engineClient.deleteLiveSession("abc123def456")).thenReturn(true);
+        cleanup.run(10L);
+
+        verify(repository).deleteById(10L);
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal;
 
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.StorageDeleteException;
 import com.captainq.coach.live.LiveSession;
@@ -17,6 +18,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -33,6 +35,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -81,6 +85,8 @@ class ProposalDeleteIntegrationTest {
     QaReviewStateRepository qaReviewStateRepository;
     @MockitoSpyBean
     ObjectStorage objectStorage; // 진짜 로컬 저장소 + 한 시험에서만 S3 실패 흉내
+    @MockitoBean
+    EngineClient engineClient; // 엔진 대신 (받아쓰기 세션 지우기 성공·실패 흉내)
     @Autowired
     ProposalCleanupTaskRepository cleanupTaskRepository;
     @Autowired
@@ -94,6 +100,7 @@ class ProposalDeleteIntegrationTest {
         Proposal proposal = proposalRepository.findById(id).orElseThrow();
 
         liveSessionRepository.save(LiveSession.opened(proposal, "live-del-1"));
+        when(engineClient.deleteLiveSession("live-del-1")).thenReturn(true);
         qaReportRepository.save(new QaReport(proposal, "live-del-1", 1, "{\"status\":\"ready\"}"));
         qaReviewStateRepository.save(new QaReviewState(proposal, "{\"practice\":1}"));
 
@@ -116,6 +123,30 @@ class ProposalDeleteIntegrationTest {
         assertThat(objectStorage.findSize("proposals/" + other + "/RFP/v1.pdf")).contains(1L);
         assertThat(proposalRepository.findById(other)).isPresent();
         assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty(); // 다 지워서 정리 작업도 안 남음
+        verify(engineClient).deleteLiveSession("live-del-1"); // 엔진 받아쓰기 세션도 지움
+    }
+
+    @Test
+    void 커밋_뒤_엔진_받아쓰기_세션을_못_지우면_정리_작업이_남고_다시_성공하면_사라짐() throws Exception { // #256 지원 님 P2
+        Cookie user2 = login(2);
+        long id = createProposal(user2, "엔진이 실패하는 제안");
+        liveSessionRepository.save(LiveSession.opened(proposalRepository.findById(id).orElseThrow(), "live-del-2"));
+        when(engineClient.deleteLiveSession("live-del-2")).thenReturn(false); // 엔진 연결 실패
+
+        mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
+
+        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        assertThat(left).singleElement().satisfies(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.ENGINE_LIVE_SESSION);
+            assertThat(task.getTarget()).isEqualTo("live-del-2");
+            assertThat(task.getAttempts()).isEqualTo(1);
+            assertThat(task.getLastError()).isEqualTo("ENGINE:LIVE_SESSION_FAILED");
+        });
+
+        when(engineClient.deleteLiveSession("live-del-2")).thenReturn(true); // 엔진이 다시 됨
+        proposalCleanup.run(left.getFirst().getId());
+
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
     }
 
     @Test
