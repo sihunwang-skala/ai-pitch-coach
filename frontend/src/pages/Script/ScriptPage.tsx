@@ -145,7 +145,8 @@ function Script({ proposalId }: { proposalId: number }) {
       {isAllBlank(slides) && (
         <p className={`${shared.text} ${styles.notice}`} role="status">
           올린 발표 자료에 발표자 노트가 없어서 스크립트가 비어 있어요. 지금은 PPT의 발표자 노트를
-          초안으로 가져와요. 장마다 말할 내용을 직접 써 주세요.
+          초안으로 가져와요. 노트가 있는 PPT를 다시 올리면 노트를 초안으로 가져와요. 장마다 말할
+          내용을 직접 써도 돼요.
         </p>
       )}
       {current === undefined ? (
