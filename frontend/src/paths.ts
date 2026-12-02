@@ -3,6 +3,9 @@ export const paths = {
   // 로그인 전 화면
   landing: () => '/',
   login: () => '/login',
+  loginWithSocialError: () => '/login?error=oauth', // 간편 로그인 실패 문구를 띄운 로그인
+  signup: () => '/signup',
+  authCallback: () => '/auth/callback', // 간편 로그인에서 돌아오는 주소 (백엔드가 이리로 보냄)
   pricing: () => '/pricing',
 
   // 제안 밖

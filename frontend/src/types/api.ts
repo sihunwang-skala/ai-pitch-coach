@@ -627,3 +627,31 @@ export interface KeyMessageSuggestion {
   why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
   slide: number | null; // 근거가 있는 장. 모르면 null
 }
+
+// ── 로그인·회원가입 (/api/auth) ─────────────────────────────
+// 간편 로그인 서비스. 주소에는 소문자(google·kakao·naver)로 들어감
+export type SocialProvider = 'google' | 'kakao' | 'naver';
+// 계정을 만든 방법 (이메일 가입 + 간편 로그인 3개)
+export type AuthProvider = 'EMAIL' | 'GOOGLE' | 'KAKAO' | 'NAVER';
+
+// 로그인한 사용자 — GET /api/auth/me, POST /api/auth/login·signup 응답
+export interface AuthUser {
+  userId: number;
+  name: string;
+  email: string;
+  provider: AuthProvider;
+}
+
+// POST /api/auth/signup
+export interface SignupRequest {
+  name: string;
+  email: string;
+  password: string;
+  agreedToTerms: boolean;
+}
+
+// POST /api/auth/login
+export interface LoginRequest {
+  email: string;
+  password: string;
+}

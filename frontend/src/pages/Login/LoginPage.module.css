@@ -98,6 +98,40 @@
   outline-offset: var(--focus-width);
 }
 
+.submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 약관 동의 (회원가입) */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-md);
+  cursor: pointer;
+}
+
+.checkbox {
+  width: var(--size-step);
+  height: var(--size-step);
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+/* 계정이 없나요? 회원가입 · 이미 계정이 있나요? 로그인 */
+.foot {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+  text-align: center;
+}
+
+.footLink {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
 .accounts {
   display: flex;
   flex-direction: column;
