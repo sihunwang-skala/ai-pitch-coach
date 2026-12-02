@@ -4,7 +4,6 @@
 """
 import asyncio
 from contextlib import asynccontextmanager
-import hashlib
 import hmac
 import json
 import logging
@@ -26,8 +25,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 import numpy as np
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from analysis import audio as A
 from analysis import clock
@@ -620,27 +618,7 @@ def _delete_media(d, why, research=True):
             tmp.replace(p)
 
 
-# ── 같은 와이파이의 팀원 접속 (tools/serve_lan.py가 LAN_PASSWORD를 넣고 HTTPS로 띄울 때만 켜짐) ──
-# 방식 출처: gesture-script-demo(Cue)의 팀 테스트 모드 (접속 암호, Host·Origin 확인)
-LAN_PASSWORD = os.environ.get("LAN_PASSWORD")
-LAN_HOSTS = set(filter(None, os.environ.get("LAN_HOSTS", "").split(",")))
-_cookie = hashlib.sha256(f"cue-lan:{LAN_PASSWORD}".encode()).hexdigest() if LAN_PASSWORD else None
-LOGIN = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>접속 암호</title><body style="font-family:sans-serif;max-width:360px;margin:15vh auto;padding:0 16px">
-<h2>발표 코칭 분석 엔진</h2><p>진행자에게 받은 접속 암호를 넣으세요.</p>
-<form method=post action=/lan-login><input name=password type=password autofocus style="width:100%;padding:8px">
-<button style="margin-top:10px;padding:8px 16px">들어가기</button></form>{msg}</body>"""
-
-
-# ── 백엔드↔엔진 공유 토큰 (고도화 25번, 11/29 종합 검토 7-2)
-# 왜: 배포에서 Ingress(hello.yaml)가 엔진 /api를 밖으로 그대로 열어 두어, 팀 공용 basic auth만 알면 모든 사용자의
-#     리포트·전사문을 읽고 지울 수 있었다. 엔진 인증이 없고 백엔드↔엔진 사이에도 확인이 없었다.
-# 방법: ENGINE_TOKEN이 있으면 /api/·/docs-files/ 요청은 X-Engine-Token 헤더가 같아야 한다(다르거나 없으면 401).
-#       백엔드는 같은 값을 engine.token(환경 변수 ENGINE_TOKEN)으로 받아 모든 엔진 호출에 붙인다(RestClientConfig).
-#       비어 있으면(로컬 8001·8002, 엔진 개발 화면) 예전과 똑같이 확인하지 않는다 → 켜는 시점은 배포 Secret으로 정한다.
-# 예외: k8s 확인(startup·readiness·liveness)이 토큰 없이 부르는 GET /api/rubric — 채점 기준표라 사용자 데이터가 없다.
-# 주의: 엔진 개발 화면(/web)은 브라우저라 헤더를 못 붙인다 → 토큰을 켠 배포에서는 화면이 API를 못 부른다(의도: 밖에서 못 쓰게).
-#       LAN_PASSWORD(같은 와이파이 공유)와 같이 켜지 않는다.
+# 백엔드는 엔진 내부 API를 호출할 때 같은 토큰을 X-Engine-Token에 넣는다.
 ENGINE_TOKEN = os.environ.get("ENGINE_TOKEN") or None
 # GET만: k8s probe(startup·readiness·liveness)는 httpGet = GET. 처음엔 HEAD도 넣었는데 /api/rubric은 GET 라우트만 있어
 # HEAD는 토큰과 상관없이 405 → 예외에 둘 이유가 없어 뺌(#113 리뷰, 구현기록 120)
@@ -649,7 +627,7 @@ TOKEN_FREE = {("GET", "/api/rubric")}
 
 def _needs_token(request: Request) -> bool:
     path = request.url.path
-    if not (path.startswith("/api/") or path.startswith("/docs-files/")):
+    if not path.startswith("/api/"):
         return False
     return (request.method, path) not in TOKEN_FREE
 
@@ -660,40 +638,15 @@ async def protect(request: Request, call_next):
         given = request.headers.get("x-engine-token", "")
         if not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
             return JSONResponse({"detail": "엔진 토큰 필요"}, 401)
-    host = request.headers.get("host", "").split(":")[0]
-    if LAN_HOSTS and host not in LAN_HOSTS:
-        return JSONResponse({"detail": "허용되지 않은 주소"}, 403)
     # 다른 사이트가 이 서버로 요청을 보내지 못하게, 바꾸는 요청은 같은 출처만 받는다
     origin = request.headers.get("origin")
     if request.method not in ("GET", "HEAD") and origin and origin.split("//")[-1] != request.headers.get("host"):
         return JSONResponse({"detail": "허용되지 않은 출처"}, 403)
-    if _cookie and request.url.path != "/lan-login" and not hmac.compare_digest(request.cookies.get("cue_lan", ""), _cookie):
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": "접속 암호 필요"}, 401)
-        return HTMLResponse(LOGIN.format(msg=""), 401)
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
-    elif request.url.path.startswith("/web/"):
-        # 화면 파일은 매번 바뀌었는지 확인한다 (고친 뒤에도 예전 스크립트가 캐시에서 돌던 일이 있었음, 구현기록 17)
-        response.headers["Cache-Control"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
-
-
-@app.post("/lan-login")
-async def lan_login(request: Request):
-    form = await request.form()
-    if not LAN_PASSWORD or not hmac.compare_digest(str(form.get("password", "")), LAN_PASSWORD):
-        return HTMLResponse(LOGIN.format(msg="<p style=color:#c00>암호가 맞지 않습니다</p>"), 401)
-    r = RedirectResponse("/", 303)
-    r.set_cookie("cue_lan", _cookie, httponly=True, secure=True, samesite="strict")
-    return r
-
-
-@app.get("/")
-def home():
-    return RedirectResponse("/web/index.html")
 
 
 @app.get("/api/rubric")
@@ -1836,8 +1789,3 @@ def submit_rating(sid: str, body: dict = Body(...)):
         "rubric_version": json.loads(RUBRIC_PATH.read_text())["version"],
     }, ensure_ascii=False, indent=1))
     return {"ok": True}
-
-
-if (ROOT / "docs").is_dir():  # 모델 비교 화면이 읽는 문서(docs/모델비교.md·stt_compare.json). 폴더가 없어도 서버는 뜨게
-    app.mount("/docs-files", StaticFiles(directory=ROOT / "docs"), name="docs")
-app.mount("/web", StaticFiles(directory=ROOT / "web", html=True), name="web")

@@ -11,7 +11,6 @@ RUN apt-get update \
        libgl1 libglib2.0-0 ffmpeg \
        libsndfile1 \
        libgomp1 \
-       curl \
        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -22,8 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 COPY . .
 
-RUN sh tools/fetch_mediapipe.sh \
-    && useradd --create-home --uid 10001 appuser \
+RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data \
     && chown appuser:appuser /app/data
 

@@ -1,6 +1,5 @@
 // src/lib/visionDetect.ts — 브라우저에서 영상의 얼굴·자세·손을 감지해 timeline의 frames를 만듦 (MediaPipe)
 // 감지 코드는 엔진과 같은 것(lib/vision/, 엔진 web/js/vision/의 복사본)을 쓰고, 여기는 그것을 부르는 순서만 둠
-// 엔진 화면(ai/analysis-engine/web/js/rehearse.js)의 analyzeFile("영상 파일 빠른 분석")과 같은 방식
 // 감지를 못 해도 영상 올리기·분석은 계속돼야 해서, 실패는 오류를 던지지 않고 null로 돌려줌
 import { MotionDetector, type FrameHint, type VisionFrame } from '@/lib/vision/detect';
 

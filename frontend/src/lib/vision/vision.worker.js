@@ -2,12 +2,10 @@
 // 직접 고치지 말 것. 원본을 고친 뒤 ai/analysis-engine/tools/sync_vision_to_frontend.sh를 돌린다.
 // 영상 모델을 화면(메인 스레드)과 따로 돌리는 Worker. 화면이 끊기지 않게 한다.
 // 방식 출처: gesture-script-demo(Cue)의 pose.worker.js·details.worker.js (프레임 한 장씩 ImageBitmap으로 받음)
-// 위치: web/js/vision/ — 팀 React 앱도 같은 감지를 쓰게 감지에 필요한 것만 이 폴더에 모았다(고도화 22번, React_감지_연결안_1129).
-//   tools/sync_vision_to_frontend.sh가 frontend/src/lib/vision/으로 복사한다. 그때 아래 "@sync:mediapipe" 줄의 import 경로만
-//   npm 패키지 "@mediapipe/tasks-vision"(같은 0.10.14)으로 바뀐다 — 엔진은 tools/fetch_mediapipe.sh로 받은 파일, 앱은 npm 패키지.
+// tools/sync_vision_to_frontend.sh가 이 모듈을 React 앱으로 복사한다.
 import {
   FilesetResolver, FaceLandmarker, PoseLandmarker, GestureRecognizer,
-} from "@mediapipe/tasks-vision"; // @sync:mediapipe
+} from "@mediapipe/tasks-vision";
 import { classifyPose, interpretHands, FACE_COEFFICIENTS } from "./gesture-core.js";
 
 // MediaPipe는 Worker에서 wasm 로더를 importScripts로 읽는데, 모듈 Worker에서는 그 함수가 오류를 낸다.
@@ -21,9 +19,8 @@ self.importScripts = (...urls) => {
   }
 };
 
-// 모델(.task)·wasm을 받을 주소. 엔진 화면은 기본값(web/vendor/mediapipe/), 앱은 init 때 base로 자기 주소를 넘긴다
-// (앱은 프론트 이미지의 public/mediapipe/에 둠). 끝은 "/"로 맞춘다.
-let BASE = new URL("../../vendor/mediapipe/", import.meta.url).href;
+// React 이미지의 모델·WASM 기본 경로. 초기화 메시지로 다른 경로를 지정할 수 있다.
+let BASE = new URL("/mediapipe/", self.location.href).href;
 let face, faceCrop, pose, hand, lastTs = 0;
 
 // ── 얼굴을 화면 전체에서 못 찾을 때 상반신 코 위치 주변을 잘라 다시 찾기 (구현기록 67, 결정기록 26 "다른 감지로 보완")
