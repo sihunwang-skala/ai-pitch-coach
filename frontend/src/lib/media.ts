@@ -1,5 +1,5 @@
 // src/lib/media.ts — 카메라·마이크를 켤 때 쓰는 설정. 장치 확인과 실시간 발표(녹화)가 반드시 같은 값을 써야 함
-// 엔진 리허설 코드(ai/analysis-engine/web/js/rehearse.js)와 같은 값 — 바꿀 땐 엔진 쪽과 같이
+// React 리허설 녹화 설정.
 import type { LiveCaptionSummary } from '@/lib/liveCaption/liveCaptionSender';
 import { VISION_FPS, type TimelineFrame } from '@/lib/visionDetect';
 

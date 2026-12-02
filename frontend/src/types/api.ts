@@ -328,6 +328,7 @@ export interface ReportNumberMismatch {
   docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
   docSentence: string | null; // 문서 쪽 문장
   startSec: number | null;
+  screenEvidence?: { slide: number; quote: string } | null; // 영상 속 장표에서 확인한 근거
 }
 
 export interface ReportNumbers {

@@ -65,7 +65,7 @@ with TestClient(server.app) as client:
     assert client.get("/api/jobs/"+sys.argv[-1]).json()["status"] == "done"
 """
         args = [sys.executable, "-c", code, str(self.data), damaged.name, malformed.name, empty.name, healthy.name]
-        env = {**os.environ, "ENGINE_TOKEN": "", "LAN_PASSWORD": "", "LAN_HOSTS": "", "RETENTION_DAYS": "30"}
+        env = {**os.environ, "ENGINE_TOKEN": "", "RETENTION_DAYS": "30"}
         subprocess.run(args, cwd=ROOT, env=env, check=True, timeout=30)
         files = [d / "error.json" for d in (damaged, malformed, empty)] + [healthy / "report.json"]
         stamps = [p.stat().st_mtime_ns for p in files]

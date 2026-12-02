@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.update({"ENGINE_TOKEN": "", "LAN_PASSWORD": "", "LAN_HOSTS": ""})
+os.environ.update({"ENGINE_TOKEN": ""})
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from fastapi.testclient import TestClient  # noqa: E402

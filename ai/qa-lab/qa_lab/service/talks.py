@@ -54,6 +54,8 @@ class Talk:
             if before is not None: await asyncio.wait([before])                   # the record is updated in the order practised
             turns = [{**t, "source": "user"} if t.get("question") in self.mine else t for t in turns]
             items = REPORT.items_of(turns)
+            from ..core.stt_fix import fix_all
+            await fix_all(self.lq.gen, items, self.lq.proposal, f"{self.lq.rfp}\n{self.lq.proposal}\n{self.lq.talk}")          # the answers' wrongly heard words, repaired before grading (raw text kept)
             async def docs(q):                                            # the RFP passages for this very question (long RFP: the model orders BM25's candidates)
                 return (await pick_view(self.lq.view, self.lq._checker(), q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp)
             await REPORT.grade_all(self.lq.gen, items, docs)

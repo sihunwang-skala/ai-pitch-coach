@@ -1,12 +1,12 @@
 // 모션 감지: MediaPipe Face Landmarker + Pose Landmarker + Gesture Recognizer를 Worker(vision.worker.js)에서 돌려
 // 10Hz 프레임 하나를 analysis/motion.py·script.py가 읽는 형식으로 만든다. 프레임 칸은 docs/React_감지_연결안_1129.md 3절.
 // 위치: web/js/vision/ — 팀 React 앱과 같이 쓰는 감지 모듈(고도화 22번). tools/sync_vision_to_frontend.sh가 앱으로 복사한다.
-// 이 파일은 MediaPipe를 직접 import하지 않는다(모델은 Worker 안에서만 올림). 모델 비교(benchmark)는 엔진 화면 전용이라 web/js/detect.js에 남겼다.
+// 이 파일은 MediaPipe를 직접 import하지 않는다(모델은 Worker 안에서만 올림).
 
 export class MotionDetector {
   // options.hands: 손 모양 인식(Gesture Recognizer)까지 돌릴지, options.only: 모델 하나만
   // only: 모델 하나만 올림("face" | "pose" | "hand"). 업로드 영상은 모델마다 따로 훑어 순간 부하를 줄인다 (구현기록 43)
-  // base: 모델·wasm 주소(없으면 엔진 web/vendor/mediapipe/). 앱은 "/mediapipe/"처럼 자기 주소를 넘긴다
+  // base: 모델·WASM 주소. React 이미지의 기본 경로는 "/mediapipe/"다.
   async init(onStatus = () => {}, { hands = true, pose = "lite", only = null, base = null } = {}) {
     onStatus("영상 모델 불러오는 중");
     this.worker = new Worker(new URL("./vision.worker.js", import.meta.url), { type: "module" });

@@ -41,8 +41,11 @@ public record ReportEvidence(
             String source,      // 비교한 문서: "제안서" / "RFP" / "발표 자료·스크립트"(제안서 없이 분석해서 대신 쓴 경우, crosscheck.ours)
             String docFragment, // 문서 쪽 숫자 조각 (예 "7개월")
             String docSentence, // 문서 쪽 문장 — 엉뚱한 문장과 짝지었을 수 있어서 같이 보여 줌 (엔진 crosscheck 설명)
-            Double startSec
+            Double startSec,
+            NumberScreenEvidence screenEvidence // 영상 속 장표에서 같은 숫자를 확인했을 때만
     ) {}
+
+    public record NumberScreenEvidence(int slide, String quote) {}
 
     // 말버릇 (report.json habits, 형식 1.2). 점수에는 안 들어감
     public record Habits(

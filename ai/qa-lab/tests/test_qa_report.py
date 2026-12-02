@@ -144,3 +144,16 @@ def test_a_long_feedback_line_is_cut_at_a_sentence_end_never_in_the_middle_of_a_
     long = ("전달 방식을 설명하지 않았어요. " * 20) + "제안서에는 월 1회 교육으로 되어 있어요 그런데 답변은 제 생각에"
     out = whole(long)
     assert len(out) <= LINE_MAX and out.endswith("어요.") and "제 생각에" not in out
+
+def test_the_grading_prompt_separates_plan_questions_from_fact_questions_and_does_not_punish_what_the_documents_leave_out():
+    from qa_lab.core.qa_report import SYS
+    assert "계획·설계·검증·위험 대응 질문" in SYS and "자료에 없다는 이유만으로 감점하지 않는다" in SYS
+    assert "하지 않은 것을 했다고" in SYS and "자료와 모순되는" in SYS            # still punished: claims of work not done, contradictions
+    assert "아래 자료만 근거로" not in SYS and '"제안서에 없다"는 것 자체는 지적하지 않는다' in SYS
+
+def test_grading_prompt_has_severity_overreach_stt_and_readiness_rules_and_the_report_carries_proposal_gap():
+    from qa_lab.core.qa_report import SYS, checked
+    for text in ("부수적 실수는 \"부분 맞음\"", "질문에 없던 조건", "자료의 용어와 한두 글자만 다르면", "이미 있는지 확인한다", "proposal_gap"):
+        assert text in SYS, text
+    g = checked({"verdict": "맞음", "good": "좋아요.", "proposal_gap": "건당 시간의 사전 실측이 없어요."}, "산식은?", "답", {"제안서": "상담사 2명"})
+    assert g["proposal_gap"] == "건당 시간의 사전 실측이 없어요."
