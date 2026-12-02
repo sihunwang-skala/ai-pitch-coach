@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseQaServerEvent } from './qaEvents';
 
 describe('parseQaServerEvent', () => {
-  it('질문 시작 신호를 그대로 읽는다', () => {
+  it('질문 시작 신호를 그대로 읽는다 (연습 질문 표시 warmup 포함)', () => {
     const raw = JSON.stringify({
       type: 'QUESTION_STARTED',
       text: '보안은 어떻게 하나요',
@@ -13,6 +13,7 @@ describe('parseQaServerEvent', () => {
       fu_max: 3,
       interjection: false,
       repeat: false,
+      warmup: true,
       evaluator: 'security',
     });
     expect(parseQaServerEvent(raw)).toEqual({
@@ -24,6 +25,7 @@ describe('parseQaServerEvent', () => {
       fu_max: 3,
       interjection: false,
       repeat: false,
+      warmup: true,
       evaluator: 'security',
     });
   });
@@ -38,6 +40,7 @@ describe('parseQaServerEvent', () => {
       fu_max: 3,
       interjection: false,
       repeat: false,
+      warmup: false,
       evaluator: undefined,
     });
   });

@@ -60,7 +60,11 @@ export interface VoiceDeps {
   connectTimeoutMs?: number;
 }
 
-export function createVoiceTransport(deps: VoiceDeps): QaTransport {
+// start.warmup: 첫 연습이면 true → START에 warmup: true를 붙여 본 질문 전에 연습 질문을 받음
+export function createVoiceTransport(
+  deps: VoiceDeps,
+  start: { warmup?: boolean } = {},
+): QaTransport {
   let listener: (event: QaServerEvent) => void = () => undefined;
   let socket: VoiceSocket | null = null;
   let mic: VoiceMic | null = null;
@@ -105,7 +109,11 @@ export function createVoiceTransport(deps: VoiceDeps): QaTransport {
   }
 
   function startCommand(): object {
-    return myQuestions.length > 0 ? { cmd: 'START', my_questions: myQuestions } : { cmd: 'START' };
+    return {
+      cmd: 'START',
+      ...(myQuestions.length > 0 && { my_questions: myQuestions }),
+      ...(start.warmup === true && { warmup: true }),
+    };
   }
 
   function receive(event: QaServerEvent) {
