@@ -25,6 +25,8 @@ FORCE_S = 7.0                        # speech without a pause is cut here, so at
 PAUSE_S = 0.7
 PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
+TTS_TRIES = 3                        # a voice request that fails before any sound is tried again (a single hiccup used to end the whole practice)
+TTS_RETRY_S = 0.4
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 SILENCE_S = 7.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
@@ -199,8 +201,16 @@ class VoiceSession:
     # ---------- speaking ----------
     async def _synth(self, text: str, voice: str, chunks: list, ready: asyncio.Event):
         try:
-            async for piece in self.tts.stream(text, voice=voice):
-                chunks.append(piece); ready.set()
+            for attempt in range(TTS_TRIES):
+                try:
+                    async for piece in self.tts.stream(text, voice=voice):
+                        chunks.append(piece); ready.set()
+                    return
+                except asyncio.CancelledError: raise
+                except Exception as ex:
+                    print(f"[voice {self.talk.id}] voice failed ({attempt + 1}/{TTS_TRIES}): {type(ex).__name__} {str(ex)[:80]}", flush=True)
+                    if chunks or attempt == TTS_TRIES - 1: raise                  # part of it was already sent: a second start would repeat words
+                    await asyncio.sleep(TTS_RETRY_S)
         finally: ready.set()
 
     def _prepare_voice(self, text: str, evaluator: str | None = None):
