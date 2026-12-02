@@ -31,3 +31,9 @@ def test_the_audio_is_shortened_by_the_speed_and_a_failed_voice_still_fails():
         assert abs(len(out) / 96000 - 1 / 1.2) < 0.06 and len(out) % 2 == 0
         with pytest.raises(RuntimeError): [x async for x in stretch(broken(), 1.2)]
     asyncio.run(run())
+
+def test_counts_before_a_counter_are_given_to_the_voice_as_native_korean_words():
+    from qa_lab.service.speech import _spoken
+    assert _spoken("상담사 두 명의 주당 총 4시간으로 검토할 답") == "상담사 두 명의 주당 총 네 시간으로 검토할 답"
+    assert _spoken("2명이 12시간, 20개, 21건, 3개월, 150명") == "두 명이 열두 시간, 스무 개, 스물한 건, 3개월, 150명"
+    assert _spoken("예산은 4.5시간 · 10%") == "예산은 4.5시간 · 10퍼센트"
