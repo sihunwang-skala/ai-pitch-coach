@@ -251,7 +251,11 @@ function Qa({ proposalId }: { proposalId: number }) {
 
             {phase !== 'ended' && (
               <>
-                <div className={styles.stage}>
+                {/* data-tone = 지금 묻는 평가위원 → 동그라미와 켜진 이름표의 색 (연습 중이 아니면 기본 색) */}
+                <div
+                  className={styles.stage}
+                  data-tone={isRunning ? (state.evaluator ?? undefined) : undefined}
+                >
                   {/* 가운데 동그라미 — 3초 세는 동안에는 안에 숫자, AI가 질문하는 동안에는 뾰족한 모양이 움직임 */}
                   <QaOrb mode={getOrbMode(phase)} countdown={countdown} />
                   {/* 평가위원 6명 — 지금 묻는 위원만 채움 */}

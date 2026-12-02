@@ -13,16 +13,30 @@
   overflow: visible; /* 가장자리가 나올 때 그림판 밖으로 나가도 잘리지 않게 */
 }
 
+/* 동그라미 색 값. 색이라고 알려 줘야(@property) 브라우저가 두 색 사이를 서서히 바꿔 줌 — 안 알려 주면 뚝 바뀜 */
+@property --orb-tone {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #27606c;
+}
+
+.orb {
+  --orb-tone: var(--tone, var(--color-primary)); /* 바깥에서 --tone을 안 주면 기본 청록 */
+
+  transition: --orb-tone 0.8s ease; /* 평가위원이 바뀌면 색이 서서히 넘어감 */
+}
+
+/* 동그라미 색: 왼쪽 위는 그 색 그대로, 오른쪽 아래는 같은 색을 조금 어둡게 */
 .coreFrom {
-  stop-color: var(--color-primary);
+  stop-color: var(--orb-tone);
 }
 
 .coreTo {
-  stop-color: var(--color-accent);
+  stop-color: color-mix(in srgb, var(--orb-tone) 68%, black);
 }
 
 .ring {
-  fill: var(--color-primary);
+  fill: var(--orb-tone);
   opacity: 0.1;
 }
 

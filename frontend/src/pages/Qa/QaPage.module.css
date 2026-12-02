@@ -40,14 +40,14 @@
   font-weight: var(--font-weight-medium);
   color: var(--color-text-sub);
   transition:
-    background 0.3s ease,
-    border-color 0.3s ease,
-    color 0.3s ease;
+    background 0.5s ease,
+    border-color 0.5s ease,
+    color 0.5s ease;
 }
 
 .tagOn {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
+  border-color: var(--tone, var(--color-primary));
+  background: var(--tone, var(--color-primary));
   font-weight: var(--font-weight-bold);
   color: var(--color-on-primary);
 }
@@ -144,6 +144,31 @@
   padding: var(--space-8) var(--space-5);
   border-radius: var(--radius-xl);
   background: var(--color-primary-softer);
+}
+
+/* 지금 묻는 평가위원의 색 — 동그라미(QaOrb)와 켜진 이름표가 이 --tone을 따름. 묻는 위원이 없으면 기본 청록 */
+.stage[data-tone='business'] {
+  --tone: var(--color-qa-business);
+}
+
+.stage[data-tone='tech'] {
+  --tone: var(--color-qa-tech);
+}
+
+.stage[data-tone='security'] {
+  --tone: var(--color-qa-security);
+}
+
+.stage[data-tone='price'] {
+  --tone: var(--color-qa-price);
+}
+
+.stage[data-tone='people'] {
+  --tone: var(--color-qa-people);
+}
+
+.stage[data-tone='external'] {
+  --tone: var(--color-qa-external);
 }
 
 .hint {

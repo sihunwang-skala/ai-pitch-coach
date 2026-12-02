@@ -1,5 +1,6 @@
 // pages/Qa/components/QaOrb.tsx — 질의응답 연습 화면 가운데의 동그라미 (피그마 v4 'figure.voice-orb')
-// 예전의 큰 시계와 소리 막대 자리. AI가 질문을 읽는 동안에는 동그라미의 가장자리 여기저기가 소리 크기 막대처럼 쿵쿵 튀어나옴
+// 예전의 큰 시계와 소리 막대 자리. AI가 질문을 읽는 동안에는 동그라미의 가장자리 여기저기가 소리 크기 막대처럼 길쭉하고 둥글게 쿵쿵 튀어나옴
+// 색은 바깥에서 정한 --tone을 따름 (QaPage가 지금 묻는 평가위원의 색을 넣음, 없으면 기본 청록). 색이 바뀔 때는 서서히 넘어감
 // 지금은 꾸밈 — 진짜 소리 크기에 맞추지는 않음. 나중에 소리 크기를 받으면 AMPLITUDE 자리에 넣으면 됨
 import { useEffect, useRef } from 'react';
 import styles from './QaOrb.module.css';
@@ -10,14 +11,14 @@ export type QaOrbMode = 'idle' | 'counting' | 'speaking' | 'listening';
 
 const SIZE = 200; // 그림판 한 변 (viewBox). 화면 크기는 CSS가 정함
 const CENTER = SIZE / 2;
-const RADIUS = 58; // 가만히 있을 때의 반지름 (튀어나올 자리를 남겨 둠)
+const RADIUS = 62; // 가만히 있을 때의 반지름 (튀어나올 자리를 남겨 둠)
 const POINT_COUNT = 144; // 가장자리를 잇는 점의 개수 (많을수록 매끈함)
 
 // 모습마다 가장자리가 얼마나 튀어나오는지 (가장 세게 튈 때 반지름의 몇 배만큼 나오는지). 0이면 완전한 동그라미
 const AMPLITUDE: Record<QaOrbMode, number> = {
   idle: 0,
   counting: 0,
-  speaking: 0.42,
+  speaking: 0.4,
   listening: 0.04,
 };
 
@@ -40,7 +41,7 @@ const LOBES = [
   { angle: 280, beat: 7.4, offset: 2.4 },
   { angle: 325, beat: 10.6, offset: 5.2 },
 ];
-const LOBE_WIDTH = 0.13; // 혹 하나의 너비 (라디안). 작을수록 좁고 뾰족하게 튐
+const LOBE_WIDTH = 0.17; // 혹 하나의 너비 (라디안). 작을수록 좁고 길쭉하게 튐
 const LOBE_DRIFT = 0.35; // 혹들이 천천히 도는 빠르기 — 늘 같은 자리에서만 튀지 않게
 
 // 두 각도의 차이를 -π ~ π 사이로 (359도와 1도는 2도 차이)
@@ -60,20 +61,20 @@ function getBump(angle: number, seconds: number): number {
   for (const lobe of LOBES) {
     // 박자: sin을 여러 번 곱해서, 천천히 오르내리지 않고 쿵 하고 튀었다가 금방 가라앉게 함
     const pulse = Math.max(0, Math.sin(lobe.beat * seconds + lobe.offset)) ** 4;
-    // 혹의 가운데에서 멀어질수록 빠르게 0에 가까워짐 — 가운데가 뾰족한 산 모양 (둥근 종 모양이 아니라 끝이 선 모양)
+    // 혹의 가운데에서 멀어질수록 0에 가까워짐 — 끝이 둥근 종 모양. 너비가 좁아서 길쭉한 손가락처럼 나옴
     const center = (lobe.angle * Math.PI) / 180 + LOBE_DRIFT * seconds;
     const gap = getAngleGap(angle, center);
-    bump += pulse * Math.exp(-Math.abs(gap) / LOBE_WIDTH);
+    bump += pulse * Math.exp(-((gap / LOBE_WIDTH) ** 2));
   }
   return bump;
 }
 
 // 지금 시각(seconds)과 튀는 정도(amplitude)로 가장자리 선(path의 d)을 만듦
-// 점들을 곡선으로 이음. 점을 촘촘히(144개) 찍어서 혹의 끝이 뭉개지지 않고 뾰족하게 남음
+// 점들을 곡선으로 이음. 점을 촘촘히(144개) 찍어서 좁은 혹도 모양이 뭉개지지 않음
 function getBlobPath(seconds: number, amplitude: number): string {
   // 전체도 박자에 맞춰 살짝 커졌다 작아짐 (쿵 할 때 동그라미가 같이 부풂)
   const beat = Math.max(0, Math.sin(7.1 * seconds)) ** 6;
-  const size = RADIUS * (1 + amplitude * 0.22 * beat);
+  const size = RADIUS * (1 + amplitude * 0.12 * beat);
   const points: { x: number; y: number }[] = [];
   for (let index = 0; index < POINT_COUNT; index += 1) {
     const angle = (Math.PI * 2 * index) / POINT_COUNT;
@@ -149,7 +150,7 @@ export function QaOrb({ mode, countdown }: QaOrbProps) {
           </linearGradient>
         </defs>
         {/* 옅은 테두리 — 동그라미 바깥 */}
-        <circle cx={CENTER} cy={CENTER} r="94" className={styles.ring} />
+        <circle cx={CENTER} cy={CENTER} r="96" className={styles.ring} />
         {/* 동그라미 — 말할 때 가장자리가 울룩불룩해짐 */}
         <path ref={pathRef} d={CIRCLE_PATH} fill="url(#qa-orb-core)" />
       </svg>
