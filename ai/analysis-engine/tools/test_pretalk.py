@@ -105,5 +105,14 @@ rc2b = rules.check_time({"time_limit_min": 1}, 100.0, start=16.0)
 check("⑤ 넘기면 위치는 영상 시각(16+60=76초)·넘긴 초 24", (rc2b["items"][0]["t"], rc2b["over_sec"]), (76.0, 24.0))
 check("⑤ start 없으면 예전과 같음", rules.check_time({"time_limit_min": 1}, 70.0)["over_sec"], 10.0)
 
+# ⑥ #236 리뷰 2차 P1: 장치가 제안 내용인 문장은 남기고, 점검 의도가 분명한 문장만 뺌 (두 방향)
+DEV_TALK = [{"start": 0.5, "end": 5, "text": "카메라는 교실마다 두 대씩 설치하고 영상은 내부 서버에만 보관합니다"},
+            {"start": 6, "end": 10, "text": "마이크는 강단과 학생 좌석의 음성을 각각 수집합니다"}]
+check("⑥ 장치가 주제인 발표 문장은 그대로", pretalk.split(DEV_TALK), (None, []))
+check("⑥ 장치 점검 물음은 뺌", pretalk.is_setup("마이크 괜찮아요?"), True)
+check("⑥ 점검 말투는 뺌", pretalk.is_setup("카메라 켜진 거 맞죠"), True)
+check("⑥ 점검 뒤 장치 발표 문장부터 발표", pretalk.split([{"start": 0, "end": 2, "text": "마이크 들리세요?"}] + DEV_TALK)[0], 0.5)
+check("⑥ 격식체 평서문은 점검 낱말이 있어도 발표", pretalk.is_setup("화면 공유는 관리자 승인 뒤에만 켜집니다"), False)
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
