@@ -28,6 +28,12 @@ import { PendingSaves } from './pendingSaves';
 import { findSlide, getNextSlideNo } from './scriptSlides';
 import styles from './ScriptPage.module.css';
 
+// 화면 머리의 제목·부제 — 받는 중 화면과 받은 뒤 화면이 같이 씀 (#262 승민 님)
+const HERO = {
+  title: '발표 스크립트',
+  subtitle: 'PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요.',
+};
+
 const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
 
 export function ScriptPage() {
@@ -77,8 +83,8 @@ function Script({ proposalId }: { proposalId: number }) {
     return (
       <PageHero
         eyebrow={<ProposalSwitch proposalId={proposalId} />}
-        title="발표 스크립트"
-        subtitle="PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요."
+        title={HERO.title}
+        subtitle={HERO.subtitle}
       >
         <ScriptLoading />
       </PageHero>
@@ -138,8 +144,8 @@ function Script({ proposalId }: { proposalId: number }) {
   return (
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
-      title="발표 스크립트"
-      subtitle="PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요."
+      title={HERO.title}
+      subtitle={HERO.subtitle}
       actionsAtBottom
       actions={
         <button
