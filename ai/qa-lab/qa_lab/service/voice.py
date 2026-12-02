@@ -139,7 +139,8 @@ class VoiceSession:
         """What the report needs to know about the question being answered."""
         secs = round(len(self.buf) / 2 / IN_RATE, 1)
         row = getattr(self.e.cur, "live", None) or {}
-        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs}
+        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs,
+                "asked_at": getattr(self, "asked_at", None), "ended_at": time.monotonic()}
 
     async def _drop_twins(self, q):
         """While the person answers a question made on the spot, the waiting ones that would get the same answer are set aside."""
@@ -204,7 +205,7 @@ class VoiceSession:
 
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = ""):
         """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
-        self.state = "asking"
+        self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
         if self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
             cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
         if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint

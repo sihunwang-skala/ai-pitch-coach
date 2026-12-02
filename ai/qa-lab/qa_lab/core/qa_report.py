@@ -37,11 +37,13 @@ def items_of(turns: list[dict]) -> list[dict]:
         else:
             kind = "interjection" if prev.get("interrupted") else "followup" if prev.get("followup") else "question"
             item = {"question": q, "kind": kind if out else "question", "answer": "", "evaluator": t.get("evaluator") or "business", "lens": t.get("lens"),
-                    "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False}
+                    "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False, "asked_at": None, "ended_at": None}
             out.append(item)
         if t.get("answer"):
             item["answer"] = t["answer"]; item["seconds"] = t.get("seconds"); item["interrupted"] = t.get("interrupted"); item["unfinished"] = bool(t.get("unfinished"))
         item["stt_failed"] = bool(t.get("stt_failed")) and not item["answer"]
+        starts = [x for x in (item["asked_at"], t.get("asked_at")) if x is not None]; ends = [x for x in (item["ended_at"], t.get("ended_at")) if x is not None]
+        item["asked_at"] = min(starts) if starts else None; item["ended_at"] = max(ends) if ends else None
         prev = t
     return out
 
@@ -110,6 +112,8 @@ def build(turns_items: list[dict]) -> dict:
     raws = [s["_raw"] for s in sets]
     for s in sets:
         raw = s.pop("_raw"); m = _mean(raw)
+        start = [i["asked_at"] for i in raw if i["asked_at"] is not None]; end = [i["ended_at"] for i in raw if i["ended_at"] is not None]
+        s["talk_seconds"] = round(max(end) - min(start), 1) if start and end else None          # question starts → last answer ends, for this thread
         s["followups"] = sum(i["kind"] == "followup" for i in s["items"]); s["interjections"] = sum(i["kind"] == "interjection" for i in s["items"])
         s["status"] = "답변 없음" if not any(r["answer"] for r in raw) else "평가하지 못함" if m is None else "충분" if m >= 0.75 else "보통" if m >= 0.45 else "약함"
     cards = []

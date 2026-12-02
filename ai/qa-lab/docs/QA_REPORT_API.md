@@ -16,13 +16,13 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
 `status`가 `grading`이면 1~2초 뒤 다시 부릅니다(시험에서 4~9초). `failed`면 만들지 못한 것입니다.
 
 ```jsonc
-{ "ok": true, "talk_id": "…", "practice": 1, "practices": [1], "status": "ready",
+{ "ok": true, "talk_id": "…", "practice": 1, "practices": [1], "practiced_at": "2026-12-02T03:10:00+00:00", "practice_dates": {"1": "2026-12-02T03:10:00+00:00"}, "status": "ready",
   "summary": { "verdicts": {"맞음":0,"부분 맞음":3,"틀림":1,"모름":2}, "avg_seconds": 21.4,
                "answers": 6, "first": 6, "followups": 0, "interjections": 0, "graded": 6 },   // conclusion_first, no_evidence, could_not_answer도 옴(요약에는 안 씀)
   "evaluators": [ { "key": "tech", "name": "기술 평가위원", "verdict": "흔들림",   // 잘 받아냄 | 흔들림 | 막힘 | 평가하지 못함
                     "questions": 3, "followups": 0, "interjections": 0, "good": ["…"], "improve": ["…"] } ],
   "sets": [ { "n": 1, "evaluator": "tech", "status": "보통",                      // 충분 | 보통 | 약함 | 답변 없음 | 평가하지 못함
-              "followups": 1, "interjections": 0,
+              "followups": 1, "interjections": 0, "talk_seconds": 168.0,   // 대화 시간: 질문을 읽기 시작해서 마지막 답변이 끝날 때까지(초). 재지 못했으면 null
               "items": [ { "n": 1, "kind": "question",                            // question | followup | interjection
                            "label": "질문", "question": "…", "answer": "…", "verdict": "부분 맞음", "tags": ["근거 없음"], "seconds": 21.0,
                            "good": "…", "improve": "…", "better_answer": "",     // 빈 글자 = 자료에서 예시 답을 못 만듦

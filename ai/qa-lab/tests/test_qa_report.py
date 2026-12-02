@@ -31,6 +31,14 @@ def test_questions_followups_and_interruptions_form_sets():
     assert [x["ref"] for s in got["sets"] for x in s["items"]] == ["1", "2", "2-1", "2-2", "3", "3-1"]
     assert got["sets"][1]["items"][2]["tags"] == [] and got["sets"][1]["items"][2]["verdict"] == "모름"
 
+def test_a_thread_has_its_own_talk_time_from_the_question_to_the_last_answer():
+    turns = [{"question": "Q1?", "answer": "a", "next": "F?", "followup": True, "evaluator": "tech", "asked_at": 100.0, "ended_at": 112.0},
+             {"question": "F?", "answer": "b", "next": "Q2?", "evaluator": "tech", "asked_at": 114.0, "ended_at": 131.5},
+             {"question": "Q2?", "answer": "c", "next": "", "evaluator": "price", "asked_at": 133.0, "ended_at": 140.0}]
+    got = R.build(R.items_of(turns))
+    assert [s["talk_seconds"] for s in got["sets"]] == [31.5, 7.0]
+    assert R.build(R.items_of([{"question": "Q?", "answer": "a", "next": ""}]))["sets"][0]["talk_seconds"] is None
+
 def test_a_quote_about_something_else_is_not_shown_as_the_basis():
     docs = {"제안서": "개인정보는 AES-256으로 암호화해 저장한다. 기존 도서관 시스템과는 표준 인터페이스로 연계한다.", "발표": "", "RFP": ""}
     raw = {"verdict": "틀림", "quotes": ["개인정보는 AES-256으로 암호화해 저장한다", "기존 도서관 시스템과는 표준 인터페이스로 연계한다"]}
