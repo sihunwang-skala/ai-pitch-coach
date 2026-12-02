@@ -628,6 +628,34 @@ export interface KeyMessageSuggestion {
   slide: number | null; // 근거가 있는 장. 모르면 null
 }
 
+// ── 로그인·회원가입 (/api/auth) ─────────────────────────────
+// 간편 로그인 서비스. 주소에는 소문자(google·kakao·naver)로 들어감
+export type SocialProvider = 'google' | 'kakao' | 'naver';
+// 계정을 만든 방법 (이메일 가입 + 간편 로그인 3개)
+export type AuthProvider = 'EMAIL' | 'GOOGLE' | 'KAKAO' | 'NAVER';
+
+// 로그인한 사용자 — GET /api/auth/me, POST /api/auth/login·signup 응답
+export interface AuthUser {
+  userId: number;
+  name: string;
+  email: string;
+  provider: AuthProvider;
+}
+
+// POST /api/auth/signup
+export interface SignupRequest {
+  name: string;
+  email: string;
+  password: string;
+  agreedToTerms: boolean;
+}
+
+// POST /api/auth/login
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
 // ── 질의응답 리포트 (GET /api/proposals/{proposalId}/qa/report) — 백엔드 #193 · Q&A 서버 #188 ──
 // 마지막으로 분석이 끝난 회차의 발표에서 마지막 연습 하나. 채점 중이면 GRADING → 1~2초 뒤 다시 받음
 // READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음

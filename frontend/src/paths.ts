@@ -1,8 +1,17 @@
 // src/paths.ts — 화면 주소를 만드는 함수 모음 (화면·틀에서는 주소 문자열을 직접 쓰지 않고 이것만 사용)
+
+// 회원가입을 열었는지 - 기본은 엶. 빌드할 때 VITE_SIGNUP_ENABLED=false면 닫음 (백엔드 AUTH_SIGNUP_ENABLED와 같이)
+// 닫혀 있으면 '무료로 시작'은 로그인으로 가고 회원가입 링크·화면은 숨김
+export const SIGNUP_ENABLED = import.meta.env.VITE_SIGNUP_ENABLED !== 'false';
+
 export const paths = {
   // 로그인 전 화면
   landing: () => '/',
   login: () => '/login',
+  loginWithSocialError: () => '/login?error=oauth', // 간편 로그인 실패 문구를 띄운 로그인
+  signup: () => '/signup',
+  start: () => (SIGNUP_ENABLED ? '/signup' : '/login'), // '무료로 시작' 버튼이 가는 곳
+  authCallback: () => '/auth/callback', // 간편 로그인에서 돌아오는 주소 (백엔드가 이리로 보냄)
   pricing: () => '/pricing',
 
   // 제안 밖

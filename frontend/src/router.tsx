@@ -1,12 +1,12 @@
 // src/router.tsx — 라우트 정의 (주소 → 화면 연결). 주소를 만드는 함수는 src/paths.ts
 // 화면 구성과 순서는 피그마 v4 기준. PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
-import { createBrowserRouter, Navigate } from 'react-router';
+import { createBrowserRouter } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
-import { paths } from '@/paths';
 import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
+import { AuthCallbackPage } from '@/pages/AuthCallback/AuthCallbackPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
@@ -23,6 +23,7 @@ import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
 import { RehearsalUploadPage } from '@/pages/Rehearsal/RehearsalUploadPage';
 import { ScriptPage } from '@/pages/Script/ScriptPage';
+import { SignupPage } from '@/pages/Signup/SignupPage';
 
 export const router = createBrowserRouter([
   // 로그인 전 화면 — 헤더에 로고와 로그인 링크만
@@ -31,7 +32,8 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <RootPage /> }, // 승민 (랜딩)
       { path: '/login', element: <LoginPage /> }, // 인서
-      { path: '/signup', element: <Navigate to={paths.login()} replace /> }, // 회원가입 없음(계정 5개 고정) — 예전 주소로 오면 로그인으로
+      { path: '/signup', element: <SignupPage /> }, // 인서 — 이메일 가입 + 간편 가입(구글·카카오·네이버). VITE_SIGNUP_ENABLED가 꺼져 있으면 로그인으로
+      { path: '/auth/callback', element: <AuthCallbackPage /> }, // 인서 — 간편 로그인에서 돌아오는 곳
       { path: '/pricing', element: <PricingPage /> }, // 승민 (화면만, 결제 없음)
     ],
   },
