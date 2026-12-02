@@ -48,8 +48,12 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       questions: 2,
       followups: 1,
       interjections: 0,
-      good: ['처리 구조를 단계별로 설명했어요'],
-      improve: ['복구 시간을 숫자로 말하지 못했어요'],
+      good: [
+        '요청을 줄 세워 나눠 처리하고 몰리면 서버를 늘린다는 처리 순서를 단계별로 설명했어요.',
+      ],
+      improve: [
+        '복구 시간을 묻자 "최대한 빨리"라고만 답했어요. 제안서 4장에는 장애 발생 뒤 30분 안에 복구한다고 적혀 있어요.',
+      ],
     },
     {
       key: 'security',
@@ -58,7 +62,7 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       questions: 2,
       followups: 1,
       interjections: 0,
-      good: ['인증 보유 사실을 결론부터 말했어요'],
+      good: ['ISMS-P 인증을 2024년에 받았고 이번 사업 범위에도 적용된다고 바로 답했어요.'],
       improve: [],
     },
     {
@@ -69,7 +73,9 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       followups: 0,
       interjections: 1,
       good: [],
-      improve: ['유지보수 비용의 근거를 들지 못했어요'],
+      improve: [
+        '유지보수 비용이 높은 이유로 인력을 더 둔다고만 했어요. 제안서 9장의 상주 인력 3명과 24시간 대응 조건을 같이 말하면 돼요.',
+      ],
     },
     {
       key: 'people',
@@ -78,8 +84,10 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       questions: 1,
       followups: 1,
       interjections: 0,
-      good: ['투입 인력 구성을 역할별로 나눠 답했어요'],
-      improve: ['PM 교체 시 대책을 묻자 답이 길어졌어요'],
+      good: ['투입 인력 8명을 PM·개발·운영 역할별로 나눠 답했어요.'],
+      improve: [
+        'PM 교체 대책을 묻자 답이 끝나지 않았어요. 제안서 7장의 교체 시 2주 인수인계 기간을 먼저 말해 보세요.',
+      ],
     },
     {
       key: 'external',
@@ -127,10 +135,11 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
           question: '장애가 나면 몇 분 안에 복구하나요?',
           answer: '최대한 빨리 복구하도록 하겠습니다.',
           verdict: '틀림',
-          tags: ['근거 없음'],
+          tags: [],
           seconds: 9,
           good: '',
-          improve: '복구 목표 시간을 숫자로 말해 보세요',
+          improve:
+            '복구 시간을 묻는 질문에 "최대한 빨리"라고만 답했어요. 제안서 4장에는 장애가 나면 30분 안에 복구한다고 적혀 있어요.',
           betterAnswer: '대기 서버로 자동 전환해 30분 안에 복구합니다.',
           needsCheck: false,
           evidence: [{ source: '제안서', quote: '장애 발생 시 30분 이내 대기 서버로 전환' }],
@@ -157,7 +166,7 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
           verdict: '맞음',
           tags: [],
           seconds: 14,
-          good: '결론부터 말했어요',
+          good: '인증 이름(ISMS-P)과 받은 해(2024년)를 첫 문장에 바로 말했어요.',
           improve: '',
           betterAnswer: '',
           needsCheck: false,
@@ -177,7 +186,8 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
           tags: [],
           seconds: 6,
           good: '',
-          improve: '보관 기간과 함께 위·변조 방지 방법도 말해 보세요',
+          improve:
+            '보관 기간은 답했지만 위·변조 방지 방법이 빠졌어요. 제안서 6장에는 접속 기록을 별도 서버에 1년 보관하고 해시로 검증한다고 적혀 있어요.',
           betterAnswer: '접속 기록은 1년 보관하고, 별도 저장소에 두어 고칠 수 없게 합니다.',
           needsCheck: false,
           evidence: [{ source: 'RFP', quote: '접속 기록 1년 이상 보관 및 위·변조 방지' }],
@@ -202,10 +212,11 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
           question: '유지보수 비용이 다른 곳보다 높은 이유는요?',
           answer: '음, 그건 저희가 인력을 더 많이 두기 때문인데요, 그러니까…',
           verdict: '모름',
-          tags: ['결론 늦음'],
+          tags: [],
           seconds: 42,
           good: '',
-          improve: '비용 차이의 근거를 먼저 한 문장으로 말해 보세요',
+          improve:
+            '답변은 연 4억 원이라고 했지만 제안서에는 연 3억 6천만 원이에요. 상주 인력 3명과 24시간 대응이 비용 차이의 이유라고 말하면 돼요.',
           betterAnswer: '상주 인력 2명을 포함해서이며, 장애 대응 시간이 절반으로 줄어듭니다.',
           needsCheck: true,
           evidence: [],
@@ -223,7 +234,7 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
           verdict: '부분 맞음',
           tags: [],
           seconds: 5,
-          good: '짧게 다시 말했어요',
+          good: '끼어든 질문에 금액을 다시 짧게 정리해 답했어요.',
           improve: '',
           betterAnswer: '',
           needsCheck: false,

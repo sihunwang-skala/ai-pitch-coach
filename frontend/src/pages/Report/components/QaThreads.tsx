@@ -218,6 +218,9 @@ function Turn({
   const time = formatAnswerTime(item.seconds);
   const canOpen = hasFeedback(item);
   const verdictLabel = item.verdict ?? '채점 안 됨';
+  // 채점된 답은 tags가 비어 있음 (#201부터 '결론부터 답함'·'근거 없음'은 안 옴). 답이 없을 때만 '답변 없음' · '받아쓰기 실패' ·
+  // '평가하지 못함'이 와서, 그때는 '채점 안 됨' 칩 대신 그 칩만 보여 줌
+  const showVerdict = item.verdict !== null || item.tags.length === 0;
   const answer = (item.answer ?? '').trim();
 
   return (
@@ -252,7 +255,7 @@ function Turn({
           {answer === '' ? '(답한 말이 없어요)' : answer}
         </p>
         <div className={styles.replyMeta}>
-          {canOpen ? (
+          {!showVerdict ? null : canOpen ? (
             <button
               type="button"
               className={`${styles.chip} ${styles[verdictTone(item.verdict)]} ${
@@ -293,7 +296,8 @@ function Turn({
   );
 }
 
-// 판정을 펼친 상자. 예시 답은 자료에서 만든 것이라 근거를 같이 보여 줌 (확인이 필요하면 표시)
+// 판정을 펼친 상자. 예시 답은 자료에서 만든 것이라 근거를 같이 보여 줌. 잘한 점 80자 · 아쉬운 점 130자까지 와서 줄바꿈됨
+// 자료에 없는 수치가 섞였으면(needs_check) 맨 아래에 확인 안내
 function Feedback({ item }: { item: QaAnswerItem }) {
   const good = (item.good ?? '').trim();
   const improve = (item.improve ?? '').trim();
@@ -314,9 +318,7 @@ function Feedback({ item }: { item: QaAnswerItem }) {
       )}
       {better !== '' && (
         <div className={styles.feedbackPart}>
-          <span className={styles.feedbackLabel}>
-            이렇게 답해 보세요{item.needsCheck ? ' (자료에서 한 번 더 확인해 주세요)' : ''}
-          </span>
+          <span className={styles.feedbackLabel}>이렇게 답해 보세요</span>
           <p className={styles.feedbackText}>{better}</p>
           {item.evidence.length > 0 && (
             <ul className={styles.evidence}>
@@ -328,6 +330,12 @@ function Feedback({ item }: { item: QaAnswerItem }) {
             </ul>
           )}
         </div>
+      )}
+      {/* 잘한 점 · 아쉬운 점 · 예시 답에 자료에 없는 수치가 섞이면 Q&A가 needs_check를 켬 (#201) */}
+      {item.needsCheck === true && (
+        <p className={styles.checkNote}>
+          자료에서 찾지 못한 수치가 있어요. 발표 전에 자료에서 한 번 더 확인해 주세요.
+        </p>
       )}
     </div>
   );

@@ -579,6 +579,14 @@ button.chip:focus-visible {
   line-height: 1.45;
 }
 
+/* 자료에 없는 수치가 섞였을 때의 확인 안내 */
+.checkNote {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-qa-warn);
+}
+
 .evidence {
   margin: 0;
   padding: 0;
