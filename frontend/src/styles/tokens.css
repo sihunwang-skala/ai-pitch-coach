@@ -308,4 +308,44 @@
   --line-script: 30px; /* 스크립트 줄 높이 */
   --color-stage-bg: #eaeff0; /* 큰 장표 뒤 회색 칸 */
   --tool-pad: 5px 12px; /* 'AI로 고치기' 작은 버튼 안쪽 */
+
+  /* 회차 비교 (피그마 v4 '리포트 · 회차 비교') */
+  --color-compare-segment: #f0f3f4; /* 빠른 비교 버튼 묶음 바탕 */
+  --color-compare-grid: #e8edef; /* 꺾은선 눈금 선 */
+  --color-compare-range: rgba(39, 96, 108, 0.06); /* 꺾은선에서 비교하는 두 회차 사이 */
+  --color-compare-dot: #9fbcc2; /* 비교에 들지 않은 회차의 점 */
+  --color-compare-from: #c9d3d6; /* 앞 회차 막대 (회색) */
+  --color-compare-track: #e3e9eb; /* 시선 도넛 바탕 */
+  --color-compare-done-bg: #e6f0f1; /* '달성' · '변화 없음' 칩 */
+  --color-compare-good-soft: #f0fbf3; /* '가장 좋아진 항목' 칸 */
+  --color-compare-missed: #fef2f2; /* 빠뜨린 키워드 줄 */
+  --color-compare-alert: #dc2626; /* 제한 시간 선 · 넘은 회차 점 · ✕ */
+  --color-compare-within: #d9efe3; /* 발표 시간 막대 — 제한 시간 안 */
+  --color-compare-over: #fde4e4; /* 발표 시간 막대 — 제한 초과 */
+  --color-compare-band: rgba(22, 163, 74, 0.08); /* 질의응답 막대 — 목표를 채운 구간 */
+  --color-compare-target: #16a34a; /* 질의응답 막대 — 목표 점선 */
+  --font-compare-from: 34px; /* 발표 점수 — 앞 회차 */
+  --font-single-value: 30px; /* 회차 1개 화면의 큰 값 */
+  --size-compare-score: 380px; /* 발표 점수 칸 너비 */
+  --size-compare-chart: 230px; /* 발표 점수 칸 · 꺾은선 높이 */
+  --size-compare-chart-pad: 40px; /* 꺾은선 양 끝 여백 (첫 점 · 마지막 점 자리) */
+  --size-compare-axis: 30px; /* 꺾은선 왼쪽 눈금 글자 자리 */
+  --size-compare-range: 206px; /* 두 회차 사이 옅은 칸 높이 */
+  --size-compare-round-row: 216px; /* 꺾은선 아래 회차 이름 줄 위치 */
+  --size-compare-chip-dot: 10px; /* 회차 고르기 칩의 점 */
+  --size-compare-dot: 12px; /* 꺾은선 — 비교에 들지 않은 회차 점 */
+  --size-compare-dot-on: 16px; /* 꺾은선 · 발표 시간 — 비교하는 회차 점 */
+  --size-compare-ring: 3px; /* 빈 동그라미 테두리 */
+  --size-compare-time-title: 170px; /* 발표 시간 줄 왼쪽 제목 칸 */
+  --size-compare-time-bar: 740px; /* 발표 시간 막대 너비 */
+  --size-compare-time-height: 84px; /* 발표 시간 막대 칸 높이 (위 글자 + 막대 + 아래 글자) */
+  --size-compare-word: 74px; /* 군말 줄 왼쪽 말 칸 */
+  --size-compare-word-bar: 150px; /* 군말 막대의 가장 긴 길이 */
+  --size-compare-donut: 104px; /* 시선 도넛 */
+  --size-compare-mark: 40px; /* 키워드 ✓ · ✕ 칸 */
+  --size-compare-keywords: 128px; /* 키워드 목록 높이 (넘으면 스크롤) */
+  --size-compare-bars: 200px; /* 질의응답 막대 칸 높이 */
+  --size-compare-bar: 68px; /* 질의응답 막대 너비 */
+  --size-compare-bar-full: 136px; /* 질의응답 막대 100% 높이 */
+  --size-compare-bar-base: 162px; /* 질의응답 막대 칸 위에서 바닥 선까지 */
 }

@@ -1,7 +1,7 @@
 // pages/Rehearsal/RehearsalLayout.tsx — '리포트' 메뉴의 틀 (탭: 발표 리포트 · 질의응답 리포트 · 회차 비교)
 // 피그마 v3: 짙은 배경 머리(제안 이름 칩 · '리포트' · 설명) 아래 탭 줄 — 왼쪽 탭, 오른쪽 [회차 고르기][내보내기][다시 연습하기 →]
 import { useState } from 'react';
-import { Navigate, Outlet, useMatch, useNavigate, useParams } from 'react-router';
+import { Navigate, Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router';
 import { Loading, PageHero, Tabs, type TabItem } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
@@ -16,6 +16,8 @@ import styles from './RehearsalLayout.module.css';
 
 const MIN_COMPARE_ATTEMPTS = 2; // 회차 비교는 분석이 끝난 회차가 2개부터
 const COMPARE_HINT = '회차 비교는 발표를 2번 분석한 뒤부터 볼 수 있어요';
+// 회차 비교 탭을 직접 눌러서 왔다는 표시 (주소에는 안 보이고 브라우저 방문 기록에 실림)
+const FROM_TAB = { fromTab: true };
 
 // 회차 번호가 가장 큰 것
 function findLatest(attempts: AttemptSummary[]): AttemptSummary | null {
@@ -29,6 +31,7 @@ function findLatest(attempts: AttemptSummary[]): AttemptSummary | null {
 export function RehearsalLayout() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const proposalId = parseId(params.proposalId);
   // 주소에 회차가 있으면 발표 리포트
   const isReport = params.attemptId !== undefined;
@@ -64,10 +67,21 @@ export function RehearsalLayout() {
     ? urlAttemptId
     : (findLatest(doneAttempts)?.attemptId ?? null);
   const canCompare = doneAttempts.length >= MIN_COMPARE_ATTEMPTS;
+  // 끝난 회차가 1개면 회차 비교 탭을 눌러 '비교하려면 한 번 더' 화면(피그마 '회차 비교 (회차 1개)')을 볼 수 있음
+  const canOpenCompare = doneAttempts.length >= 1;
+  const cameFromTab = (location.state as { fromTab?: boolean } | null)?.fromTab === true;
+  const staysOnSingle = canOpenCompare && cameFromTab;
 
   // 회차 비교로 들어왔는데 끝난 회차가 2개가 안 되면 가장 최근 회차의 발표 리포트를 보여 줌 (헤더의 '리포트' 메뉴가 회차 비교로 오기 때문)
   // 첫 회차가 분석 중이면 '리포트 만드는 중'으로 감. 열 회차가 하나도 없으면 회차 비교에 머물러 '아직 연습 회차가 없어요' 안내를 봄
-  if (isCompare && attempts !== undefined && !canCompare && latestReport !== null) {
+  // 단, 끝난 회차가 1개일 때 회차 비교 탭을 직접 눌렀으면 보내지 않음
+  if (
+    isCompare &&
+    attempts !== undefined &&
+    !canCompare &&
+    latestReport !== null &&
+    !staysOnSingle
+  ) {
     return <Navigate to={paths.report(proposalId, latestReport.attemptId)} replace />;
   }
 
@@ -78,9 +92,9 @@ export function RehearsalLayout() {
     {
       value: 'compare',
       label: '회차 비교',
-      disabled: !canCompare && !isCompare,
+      disabled: !canOpenCompare && !isCompare,
       // 꺼진 탭만 보면 왜인지 알 수 없어서, 마우스를 올리면 이유를 보여 줌
-      title: attempts !== undefined && !canCompare ? COMPARE_HINT : undefined,
+      title: attempts !== undefined && !canOpenCompare ? COMPARE_HINT : undefined,
     },
   ];
   // 회차 비교로 들어왔는데 회차 목록을 아직 못 받았으면, 발표 리포트로 보낼지 모르니 비교 화면을 그리지 않고 기다림
@@ -89,7 +103,7 @@ export function RehearsalLayout() {
 
   function handleTabChange(value: string) {
     if (proposalId === null) return;
-    if (value === 'compare') navigate(paths.compare(proposalId));
+    if (value === 'compare') navigate(paths.compare(proposalId), { state: FROM_TAB });
     if (value === 'qa-report') navigate(paths.qaReport(proposalId));
     if (value === 'report' && reportAttemptId !== null) {
       navigate(paths.report(proposalId, reportAttemptId));
@@ -101,7 +115,11 @@ export function RehearsalLayout() {
   const practice = isQaReport
     ? { label: '질의응답 다시 연습하기', path: paths.qa(proposalId) }
     : isCompare
-      ? { label: `${nextAttemptNo}회차 연습하기`, path: paths.rehearsal(proposalId) }
+      ? {
+          // 비교할 회차가 있으면 '다음 회차', 아직 1개뿐이면 몇 회차인지 (피그마 v4)
+          label: canCompare ? '다음 회차 연습하기' : `${nextAttemptNo}회차 연습하기`,
+          path: paths.rehearsal(proposalId),
+        }
       : { label: '다시 발표 연습하기', path: paths.rehearsal(proposalId) };
 
   return (
@@ -120,7 +138,7 @@ export function RehearsalLayout() {
           />
         </div>
         {/* 회차 비교 화면에서만: 아직 못 보는 이유 (다른 탭에서는 회차 비교 탭의 title로 보여 줌) */}
-        {isCompare && attempts !== undefined && !canCompare && (
+        {isCompare && attempts !== undefined && !canOpenCompare && (
           <p className={styles.hint}>{COMPARE_HINT}</p>
         )}
         <div className={styles.actions}>

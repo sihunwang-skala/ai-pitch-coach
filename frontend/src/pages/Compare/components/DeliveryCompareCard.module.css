@@ -1,0 +1,461 @@
+/* 발표 지표 비교 (피그마 v4 card.delivery-compare) */
+
+/* ── 발표 시간 줄 ── */
+.time {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4-5);
+  padding: var(--space-4) var(--space-4-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
+  line-height: normal;
+}
+
+.timeTitles {
+  display: flex;
+  flex: 0 0 var(--size-compare-time-title);
+  flex-direction: column;
+  gap: var(--chip-pad-y);
+}
+
+.timeLimit {
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+.timeChips {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.timePlain {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+/* 막대: 왼쪽 37.5%가 제한 시간 안(초록), 나머지가 초과(빨강). 점 자리는 --from · --to (0~100) */
+.rangeBar {
+  --limit: 37.5%;
+  position: relative;
+  flex: 0 1 var(--size-compare-time-bar);
+  min-width: 0;
+  height: var(--size-compare-time-height);
+  white-space: nowrap;
+}
+
+.zoneWithin,
+.zoneOver {
+  position: absolute;
+  top: 34px;
+  height: var(--space-5);
+}
+
+.zoneWithin {
+  left: 0;
+  width: var(--limit);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--color-compare-within);
+}
+
+.zoneOver {
+  right: 0;
+  left: var(--limit);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--color-compare-over);
+}
+
+.zoneWithinText,
+.zoneOverText {
+  position: absolute;
+  top: 64px;
+  transform: translateX(-50%);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.zoneWithinText {
+  left: calc(var(--limit) / 2);
+  color: var(--color-qa-good);
+}
+
+.zoneOverText {
+  left: calc(var(--limit) + (100% - var(--limit)) / 2);
+  color: var(--color-qa-bad);
+}
+
+/* 제한 시간 선 */
+.limitLine {
+  position: absolute;
+  top: 30px;
+  left: var(--limit);
+  width: var(--focus-width);
+  height: var(--space-7);
+  margin-left: -1px;
+  background: var(--color-compare-alert);
+}
+
+/* 두 점을 잇는 선 */
+.connector {
+  position: absolute;
+  top: 44.5px;
+  left: calc(min(var(--from), var(--to)) * 1%);
+  width: calc(max(var(--from) - var(--to), var(--to) - var(--from)) * 1%);
+  height: var(--chip-pad-y);
+  background: var(--color-primary);
+}
+
+.fromDot,
+.toDot {
+  position: absolute;
+  top: 46px;
+  border-radius: var(--radius-pill);
+  transform: translate(-50%, -50%);
+}
+
+/* 앞 회차: 빈 동그라미 */
+.fromDot {
+  left: calc(var(--from) * 1%);
+  width: var(--size-compare-dot-on);
+  height: var(--size-compare-dot-on);
+  border: var(--size-compare-ring) solid var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+/* 뒤 회차: 채운 동그라미 — 제한 시간을 넘었으면 빨강 */
+.toDot {
+  left: calc(var(--to) * 1%);
+  width: var(--space-4-5);
+  height: var(--space-4-5);
+  border: var(--size-compare-ring) solid var(--color-surface);
+  background: var(--color-primary);
+}
+
+.over .toDot {
+  background: var(--color-compare-alert);
+}
+
+.fromLabel,
+.toLabel {
+  position: absolute;
+}
+
+.fromLabel {
+  top: 10px;
+  left: calc(var(--from) * 1%);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.toLabel {
+  top: 8px;
+  left: calc(var(--to) * 1%);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.over .toLabel {
+  color: var(--color-compare-alert);
+}
+
+/* 점 위 글자를 어디에 맞출지 */
+.labelCenter {
+  transform: translateX(-50%);
+}
+
+.labelStart {
+  transform: translateX(calc(var(--space-1-5) * -1));
+}
+
+.labelEnd {
+  transform: translateX(calc(-100% + var(--space-1-5)));
+}
+
+/* ── 군말 ── */
+.big {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.bigFrom {
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+.bigArrow {
+  font-size: var(--font-md);
+  color: var(--color-text-muted);
+}
+
+.bigTo {
+  font-size: var(--font-qa-stat);
+  font-weight: var(--font-weight-bold);
+}
+
+.caption {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: normal;
+  color: var(--color-text-sub);
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: normal;
+}
+
+.word {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.wordText {
+  flex: 0 0 var(--size-compare-word);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.wordBars {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--chip-pad-y);
+  min-width: 0;
+}
+
+/* 막대 + 횟수. 막대 길이는 --w(0~1) × 150px (가장 많이 나온 횟수가 1) */
+.wordBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.barFrom,
+.barTo {
+  width: calc(var(--size-compare-word-bar) * var(--w));
+  height: var(--space-2);
+  border-radius: var(--space-1);
+}
+
+.barFrom {
+  background: var(--color-compare-from);
+}
+
+.barTo {
+  background: var(--color-primary);
+}
+
+.countFrom {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.countTo {
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.legend {
+  font-size: var(--font-xs);
+  line-height: normal;
+  color: var(--color-text-muted);
+}
+
+/* ── 시선 유지 ── */
+.gazeHint {
+  font-size: var(--font-sm);
+  line-height: normal;
+  color: var(--color-text-sub);
+}
+
+.donuts {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-6);
+  line-height: normal;
+}
+
+.donut {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.donutRing {
+  position: relative;
+  width: var(--size-compare-donut);
+  height: var(--size-compare-donut);
+}
+
+.donutRing svg {
+  display: block;
+}
+
+.donutTrack {
+  fill: none;
+  stroke: var(--color-compare-track);
+}
+
+.donutValue {
+  fill: none;
+  stroke: var(--color-text-muted);
+}
+
+.donutCurrent .donutValue {
+  stroke: var(--color-primary);
+}
+
+.donutText {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+.donutCurrent .donutText {
+  color: var(--color-text);
+}
+
+.donutLabel {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.donutCurrent .donutLabel {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.goal {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: normal;
+  color: var(--color-text-sub);
+}
+
+/* ── 핵심 키워드 ── */
+.keywordCols,
+.keywordTotal {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-right: var(--space-3); /* 목록의 스크롤 막대 자리만큼 */
+  line-height: normal;
+}
+
+.keywordCol {
+  width: var(--size-compare-mark);
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-medium);
+  text-align: center;
+  color: var(--color-text-sub);
+}
+
+.keywords {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  height: var(--size-compare-keywords);
+  margin: 0;
+  padding: 0 var(--space-3) 0 0;
+  overflow-y: auto;
+  list-style: none;
+  line-height: normal;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scroll-thumb) var(--color-scroll-track);
+}
+
+.keyword {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-item);
+}
+
+.keywordText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keywordMissed {
+  background: var(--color-compare-missed);
+}
+
+.keywordMissed .keywordText {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-qa-bad);
+}
+
+.mark {
+  flex: 0 0 var(--size-compare-mark);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.markYes {
+  color: var(--color-primary);
+}
+
+.markNo {
+  color: var(--color-compare-alert);
+}
+
+.keywordTotalLabel {
+  margin-right: auto;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.keywordCount {
+  width: var(--size-compare-mark);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .time {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .timeTitles,
+  .rangeBar {
+    flex: none;
+  }
+}

@@ -1,5 +1,110 @@
 // src/mocks/compare.ts — 회차 비교 응답 예시 (백엔드 compare API가 생기기 전까지 사용)
-import type { CompareView } from '@/types/api';
+import type { CompareRound, CompareTargets, CompareView } from '@/types/api';
+
+// ── 회차 비교 v4 예시 (피그마 '리포트 · 회차 비교'의 값) ──
+const KEYWORDS = [
+  'TCO 30% 절감',
+  '무중단 전환',
+  '보안 인증(ISMS-P) 확보',
+  '24시간 관제 체계',
+  '3단계 구축 일정',
+];
+
+// 키워드 순서대로 전달했는지
+function keywords(delivered: boolean[]) {
+  return KEYWORDS.map((text, index) => ({ text, delivered: delivered[index] }));
+}
+
+function items(delivery: number, gaze: number, structure: number) {
+  return [
+    { key: 'delivery', label: '전달력', score100: delivery },
+    { key: 'gaze_stability', label: '시선 · 안정감', score100: gaze },
+    { key: 'structure', label: '구성', score100: structure },
+  ];
+}
+
+const MOCK_TARGETS: CompareTargets = {
+  presentationMinutes: 15,
+  gazeRatio: 0.6,
+  followupHandledRatio: 0.7,
+  unansweredRatio: 0.1,
+  ungroundedRatio: 0.2,
+};
+
+const MOCK_ROUNDS: CompareRound[] = [
+  {
+    attemptId: 1,
+    attemptNo: 1,
+    date: '2026-11-12T14:07:00',
+    total100: 69,
+    items: items(66, 72, 70),
+    durationSec: 1120,
+    fillerCount: 31,
+    fillerInRange: false,
+    fillerWords: [
+      { word: '어', count: 12 },
+      { word: '음', count: 9 },
+      { word: '그러니까', count: 10 },
+    ],
+    gazeRatio: 0.55,
+    keywords: keywords([true, false, false, true, true]),
+    qa: {
+      questionCount: 14,
+      followupReceived: 9,
+      followupHandled: 3,
+      unanswered: 4,
+      ungrounded: 7,
+    },
+  },
+  {
+    attemptId: 2,
+    attemptNo: 2,
+    date: '2026-11-15T10:30:00',
+    total100: 74,
+    items: items(70, 77, 74),
+    durationSec: 1025,
+    fillerCount: 22,
+    fillerInRange: false,
+    fillerWords: [
+      { word: '어', count: 8 },
+      { word: '음', count: 6 },
+      { word: '그러니까', count: 8 },
+    ],
+    gazeRatio: 0.61,
+    keywords: keywords([true, true, false, true, true]),
+    qa: {
+      questionCount: 16,
+      followupReceived: 10,
+      followupHandled: 5,
+      unanswered: 3,
+      ungrounded: 5,
+    },
+  },
+  {
+    attemptId: 3,
+    attemptNo: 3,
+    date: '2026-11-18T19:12:00',
+    total100: 78,
+    items: items(74, 81, 78),
+    durationSec: 980,
+    fillerCount: 14,
+    fillerInRange: true,
+    fillerWords: [
+      { word: '어', count: 5 },
+      { word: '음', count: 4 },
+      { word: '그러니까', count: 5 },
+    ],
+    gazeRatio: 0.68,
+    keywords: keywords([true, true, false, true, true]),
+    qa: {
+      questionCount: 18,
+      followupReceived: 11,
+      followupHandled: 7,
+      unanswered: 2,
+      ungrounded: 4,
+    },
+  },
+];
 
 // 회차가 3개인 경우 (피그마 예시 값. 발표 점수만 5점 만점으로 바꿈)
 export const MOCK_COMPARE: CompareView = {
@@ -51,6 +156,8 @@ export const MOCK_COMPARE: CompareView = {
     '도입부 1분 말 속도 — 줄었지만 아직 빨라요',
     '결론부 시선 처리 — 결론 3문장은 슬라이드를 보지 않고',
   ],
+  rounds: MOCK_ROUNDS,
+  targets: MOCK_TARGETS,
 };
 
 // 회차가 1개뿐인 경우 — 서버는 200으로 주고, 화면이 "2회차부터 비교할 수 있어요"를 보여 줌
@@ -64,10 +171,18 @@ export const MOCK_COMPARE_SINGLE: CompareView = {
     { key: 'SCORE', label: '발표 점수', values: ['3.3'], deltaText: null, deltaLevel: null },
   ],
   coachingPoints: [],
+  rounds: [{ ...MOCK_ROUNDS[0], attemptId: 21, date: '2026-11-09T11:45:00' }],
+  targets: MOCK_TARGETS,
 };
 
 // 아직 연습한 회차가 없는 경우
-export const MOCK_COMPARE_EMPTY: CompareView = { attempts: [], metrics: [], coachingPoints: [] };
+export const MOCK_COMPARE_EMPTY: CompareView = {
+  attempts: [],
+  metrics: [],
+  coachingPoints: [],
+  rounds: [],
+  targets: MOCK_TARGETS,
+};
 
 // ---- 아래는 VITE_USE_MOCK=true일 때 api/compare.ts가 서버 대신 부르는 함수 ----
 const MOCK_DELAY_MS = 400; // 로딩 화면을 볼 수 있을 만큼만 기다림
