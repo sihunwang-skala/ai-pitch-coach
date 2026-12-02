@@ -6,6 +6,7 @@ import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
 export type QaPhase =
   | 'idle' // 시작 전
   | 'counting' // 연습 시작하기를 누른 뒤 3초를 세는 중
+  | 'guiding' // 첫 질문 전에 AI가 목소리로 연습 방법을 안내하는 중 (남은 시간은 줄지 않음)
   | 'thinking' // AI가 질문을 준비하는 중
   | 'asking' // AI가 질문을 읽는 중 (마이크 꺼짐)
   | 'answering' // 내가 답하는 중 (녹음 중) — 질문이 끝나면 버튼 없이 바로 시작됨
@@ -88,8 +89,14 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
     }
 
     case 'AGENT_SPEAKING':
-      // 질문을 다 읽으면 버튼 없이 바로 답할 차례 (실제 질의응답처럼 곧바로 답해야 함)
-      if (action.state === 'done') return { ...state, phase: 'answering' };
+      // 아직 질문을 하나도 안 받았는데 AI가 말하기 시작함 = 첫 질문 전의 목소리 안내 (피그마 '③-2 첫 질문 전 · 목소리 안내')
+      if (action.state === 'started' && state.kind === null) return { ...state, phase: 'guiding' };
+      if (action.state === 'done') {
+        // 안내가 끝나면 답할 차례가 아니라 첫 질문을 기다림
+        if (state.phase === 'guiding') return { ...state, phase: 'thinking' };
+        // 질문을 다 읽으면 버튼 없이 바로 답할 차례 (실제 질의응답처럼 곧바로 답해야 함)
+        return { ...state, phase: 'answering' };
+      }
       return state;
 
     case 'USER_SPEAKING':

@@ -7,6 +7,7 @@ import type { QaCommand, QaServerEvent, QuestionStartedEvent } from '@/types/qa'
 
 const THINK_MS = 800; // 질문을 준비하는 시간
 const SPEAK_MS = 2500; // 질문을 읽는 시간
+const GUIDE_MS = 3000; // 첫 질문 전에 목소리로 연습 방법을 안내하는 시간
 const PARTIAL_MS = 1000; // 말하는 중 받아쓴 글이 오는 간격
 const INTERJECT_MS = 20000; // 답변이 이만큼 길어지면 끼어듦 (진짜는 75초)
 const FU_MAX = 3;
@@ -27,7 +28,7 @@ export function createMockQaTransport(): QaTransport {
   let interjectTimer: ReturnType<typeof setTimeout> | null = null;
   let step = 0; // PATTERN에서 지금 몇 번째인지
   // 평가위원: 새 질문마다 다음 위원으로, 꼬리질문은 같은 위원이 이어서 물음
-  const EVALUATOR_KEYS = ['security', 'tech', 'business', 'price'];
+  const EVALUATOR_KEYS = ['security', 'tech', 'business', 'price', 'people', 'external'];
   let evaluatorIndex = -1;
   let currentEvaluator = EVALUATOR_KEYS[0];
   function nextEvaluator() {
@@ -76,7 +77,16 @@ export function createMockQaTransport(): QaTransport {
   }
 
   function send(command: QaCommand) {
-    if (command === 'START') ask(PATTERN[0] ?? NORMAL, false);
+    if (command === 'START') {
+      // 첫 질문 전에 목소리 안내: 질문 없이 말하기 시작 → 다 말함 → 그 뒤에 첫 질문
+      emit({ type: 'AGENT_SPEAKING', state: 'started' }, 0);
+      emit({ type: 'AGENT_SPEAKING', state: 'done' }, GUIDE_MS);
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        ask(PATTERN[0] ?? NORMAL, false);
+      }, GUIDE_MS);
+      timers.add(timer);
+    }
     if (command === 'START_ANSWER') {
       let seconds = 0;
       partialTimer = setInterval(() => {

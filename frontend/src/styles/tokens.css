@@ -200,6 +200,9 @@
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
   --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */
+  --size-qa-orb: 160px; /* 질의응답 연습 가운데 동그라미 */
+  --size-qa-action: 56px; /* 질의응답 연습 큰 동그란 버튼 (연습 시작하기 · 답변 끝내기) */
+  --size-qa-exit: 40px; /* 질의응답 연습 작은 동그란 버튼 (연습 끝내기) */
   --size-wave: 44px; /* 소리 막대 높이 */
   --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
   --size-back-button: 36px; /* 제목 왼쪽 뒤로가기 동그란 버튼 */

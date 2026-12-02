@@ -1,5 +1,8 @@
 // pages/Qa/QaPage.tsx — 질의응답 연습 화면 (피그마 v4 '질의응답 연습'). AI가 목소리로 묻고, 목소리로 답함
-// 버튼은 셋: 연습 시작하기 → (누르면 사라지고 3초를 셈) → 답변 끝내기 · 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
+// 평가위원 6명은 동그라미 아래 이름표로, 남은 시간은 카드 머리 오른쪽에 작은 시계와 함께 (피그마 12/2). 위쪽 평가위원 줄은 없앰
+// 가운데에는 동그라미(QaOrb) — AI가 질문하는 동안 뾰족한 모양이 움직임. 큰 시계와 소리 막대는 없앰 (12/2)
+// 버튼은 셋, 모두 동그란 그림 버튼: 연습 시작하기(▶) → (누르면 사라지고 3초를 셈) → 답변 끝내기(■) · 오른쪽 끝에 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
+// 들어오면 마이크 확인 창(QaMicDialog)이 먼저 뜸. 첫 질문 전에 AI가 목소리로 안내하면 그동안은 '안내 중'으로 보여 주고 남은 시간은 줄지 않음
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
@@ -16,14 +19,14 @@ import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
 import { QaConnecting } from './components/QaConnecting';
 import { QaDoneDialog } from './components/QaDoneDialog';
+import { QaMicDialog } from './components/QaMicDialog';
+import { QaOrb, type QaOrbMode } from './components/QaOrb';
 import styles from './QaPage.module.css';
-import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin } from './qaConfig';
+import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin, getShortName } from './qaConfig';
 import { isQaLocked } from './qaLock';
 import { getEnding, getRemainingSec, type QaEnding, type QaPhase } from './qaSession';
 import { useMicCheck } from './useMicCheck';
 import { useQaSession } from './useQaSession';
-
-const WAVE_BARS = 28; // 소리 막대 개수
 
 // 끝난 뒤 카드 제목
 const ENDED_TITLE: Record<QaEnding, string> = {
@@ -36,18 +39,30 @@ const ENDED_TITLE: Record<QaEnding, string> = {
 function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding): string {
   if (phase === 'idle') return '준비되면 연습 시작하기를 눌러 주세요';
   if (phase === 'counting') return '곧 질의응답을 시작해요';
+  if (phase === 'guiding') return '연습 방법을 안내하고 있어요';
   if (phase === 'thinking') return '다음 질문을 준비하는 중';
   if (phase === 'asking') return `${asker}의 질문을 듣는 중`;
   if (phase === 'answering') return `${asker}의 질문에 답하는 중`;
   return ENDED_TITLE[ending];
 }
 
-// 가운데 칸의 안내 문구
+// 가운데 동그라미가 보여 줄 모습
+function getOrbMode(phase: QaPhase): QaOrbMode {
+  if (phase === 'counting') return 'counting';
+  if (phase === 'asking' || phase === 'guiding') return 'speaking'; // AI가 말하는 중 (질문 · 첫 질문 전 안내)
+  if (phase === 'answering') return 'listening'; // 내가 답하는 중
+  return 'idle';
+}
+
+// 제목 아래 안내 문구
 function getHint(phase: QaPhase): string {
   if (phase === 'idle')
     return `연습 시작하기를 누르면 ${COUNTDOWN_SEC}초를 센 뒤 첫 질문이 나와요.`;
   if (phase === 'counting') {
     return `마이크 앞에서 준비해 주세요. ${COUNTDOWN_SEC}초 뒤에 첫 질문이 나와요.`;
+  }
+  if (phase === 'guiding') {
+    return '답을 다 말하면 답변 끝내기를 눌러 주세요. 안내가 끝나면 첫 질문이 나와요.';
   }
   return '질문은 음성으로만 들려줘요. 글자는 연습이 끝난 뒤 리포트에서 볼 수 있어요.';
 }
@@ -96,6 +111,28 @@ function QaFrame({ proposalId, children }: { proposalId: number; children: React
   );
 }
 
+// 남은 시간 옆의 작은 원 시계 — 남은 만큼만 채워짐. fraction = 남은 시간 ÷ 전체 시간 (0~1)
+function TimeClock({ fraction }: { fraction: number }) {
+  const rest = Math.min(1, Math.max(0, fraction));
+  // 맨 위에서 시작해 시계 방향으로 rest만큼 채운 부채꼴. 끝점은 각도로 구함 (가운데 12,12 · 반지름 9)
+  const angle = Math.PI * 2 * rest;
+  const x = 12 + 9 * Math.sin(angle);
+  const y = 12 - 9 * Math.cos(angle);
+  return (
+    <svg viewBox="0 0 24 24" className={styles.clock} aria-hidden="true">
+      <circle cx="12" cy="12" r="11" className={styles.clockBack} />
+      {rest >= 1 ? (
+        <circle cx="12" cy="12" r="9" className={styles.clockFill} />
+      ) : (
+        <path
+          d={`M12 12 L12 3 A9 9 0 ${rest > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)} Z`}
+          className={styles.clockFill}
+        />
+      )}
+    </svg>
+  );
+}
+
 // 카드 아래 '알아 두세요' 줄 — 시작 전과 준비하는 동안 보여 줌
 function QaTip() {
   return (
@@ -128,21 +165,24 @@ function QaGate({ proposalId }: { proposalId: number }) {
 
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } =
-    useQaSession({ proposalId });
+  const { state, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } = useQaSession({
+    proposalId,
+  });
   const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const { phase } = state;
-  // 마이크를 확인하는 동안(시작 전)에는 연습 화면 자리를 회색으로 — 확인이 끝나면 마이크 상태와 버튼이 그 자리에 나옴
+  // 마이크를 확인하는 동안(시작 전)에는 연습 화면 자리를 회색으로 — 그 위에 마이크 확인 창이 떠 있음
   const isPreparing = phase === 'idle' && IS_QA_AVAILABLE && mic.status === 'checking';
   const ending = getEnding(state);
   const isRunning = phase === 'thinking' || phase === 'asking' || phase === 'answering';
+  // 연습 시작하기를 누른 뒤부터 끝내기 전까지 (3초 세기 · 목소리 안내 포함) — 이때 답변 끝내기와 연습 끝내기가 보임
+  const isStarted = phase === 'counting' || phase === 'guiding' || isRunning;
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
   const countdown = useCountdown(COUNTDOWN_SEC, phase === 'counting', begin);
 
   const asker = EVALUATORS.find((item) => item.key === state.evaluator)?.name ?? 'AI 평가위원';
-  const isSpeaking = phase === 'asking' || phase === 'answering'; // 누군가 말하는 중 (소리 막대가 움직임)
+  const isSpeaking = phase === 'asking' || phase === 'answering'; // 질문이 오가는 중 (묻는 위원을 진하게)
   const remainingSec = getRemainingSec(practiceMin * 60, sessionSec);
   // 연습 시간이 다 됐는지. sessionSec는 다시 시작할 때만 0이 되므로, 끝난 뒤에도 '시간이 다 돼서 끝났는지' 알 수 있음
   const isTimeUp = remainingSec === 0;
@@ -171,6 +211,10 @@ function Qa({ proposalId }: { proposalId: number }) {
   const [isDoneClosed, setIsDoneClosed] = useState(false);
   const isDoneOpen = phase === 'ended' && state.error === null && !isDoneClosed;
 
+  // 들어왔을 때 뜨는 마이크 확인 창을 닫았는지. 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움
+  const [isMicClosed, setIsMicClosed] = useState(false);
+  const isMicOpen = IS_QA_AVAILABLE && phase === 'idle' && !isMicClosed;
+
   // '다시 연습하기'를 눌렀을 때
   function handleRetry() {
     setIsDoneClosed(false);
@@ -186,105 +230,119 @@ function Qa({ proposalId }: { proposalId: number }) {
         </div>
       ) : (
         <div className={styles.page}>
-          {/* 평가위원 줄 — 지금 묻는 위원만 진하게. 오른쪽에 남은 연습 시간 */}
-          <div className={styles.bar}>
-            <span className={styles.barLabel}>AI 평가위원</span>
-            <ul className={styles.evaluators}>
-              {EVALUATORS.map((item) => {
-                const isAsking = isSpeaking && item.key === state.evaluator;
-                return (
-                  <li
-                    key={item.key}
-                    className={`${styles.evaluator} ${isAsking ? styles.asking : ''}`}
-                    aria-current={isAsking ? 'true' : undefined}
-                  >
-                    {item.name}
-                    {isAsking && ' · 질문 중'}
-                  </li>
-                );
-              })}
-            </ul>
-            <span className={styles.timeLeft}>
-              남은 시간 <strong>{formatClock(remainingSec)}</strong>
-            </span>
-          </div>
-
           <section className={styles.card}>
+            {/* 카드 머리 — 왼쪽: 제목과 안내 한 줄 / 오른쪽: 녹음 중 칩과 남은 연습 시간 */}
             <div className={styles.cardHead}>
-              <h2 className={styles.cardTitle}>{getCardTitle(phase, asker, ending)}</h2>
+              <div className={styles.headText}>
+                <h2 className={styles.cardTitle}>{getCardTitle(phase, asker, ending)}</h2>
+                {phase !== 'ended' && <p className={styles.hint}>{getHint(phase)}</p>}
+              </div>
               {phase === 'answering' && (
                 <span className={`${shared.chip} ${shared.bad} ${styles.recChip}`}>녹음 중</span>
+              )}
+              {phase !== 'ended' && (
+                <span className={styles.timeLeft}>
+                  <TimeClock fraction={remainingSec / (practiceMin * 60)} />
+                  <span className={styles.hidden}>남은 시간</span>
+                  <strong>{formatClock(remainingSec)}</strong>
+                </span>
               )}
             </div>
 
             {phase !== 'ended' && (
               <>
                 <div className={styles.stage}>
-                  {/* 3초 세는 동안에는 남은 숫자, 그 밖에는 답변 시간 (답하는 중이 아니면 00:00) */}
-                  <p
-                    className={styles.time}
-                    role="timer"
-                    aria-live={phase === 'counting' ? 'polite' : 'off'}
-                  >
-                    {phase === 'counting'
-                      ? countdown
-                      : formatClock(phase === 'answering' ? answerSec : 0)}
-                  </p>
-                  {/* 소리 막대 — 말하는 동안에만 움직임 (지금은 꾸밈. 진짜 소리 크기는 연결 뒤에) */}
-                  <div
-                    className={`${styles.wave} ${isSpeaking ? styles.waveOn : ''}`}
-                    aria-hidden="true"
-                  >
-                    {Array.from({ length: WAVE_BARS }, (_, index) => (
-                      <span key={index} style={{ animationDelay: `${(index % 7) * 0.09}s` }} />
-                    ))}
-                  </div>
-                  <p className={styles.hint}>{getHint(phase)}</p>
+                  {/* 가운데 동그라미 — 3초 세는 동안에는 안에 숫자, AI가 질문하는 동안에는 뾰족한 모양이 움직임 */}
+                  <QaOrb mode={getOrbMode(phase)} countdown={countdown} />
+                  {/* 평가위원 6명 — 지금 묻는 위원만 채움 */}
+                  <ul className={styles.tags} aria-label="AI 평가위원">
+                    {EVALUATORS.map((item) => {
+                      const isAsking = isSpeaking && item.key === state.evaluator;
+                      return (
+                        <li
+                          key={item.key}
+                          className={`${styles.tag} ${isAsking ? styles.tagOn : ''}`}
+                          aria-current={isAsking ? 'true' : undefined}
+                        >
+                          {getShortName(item)}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
 
+                {/* 아래 줄 — 가운데: 시작 전에는 연습 시작하기(▶), 시작한 뒤에는 답변 끝내기(■) / 오른쪽 끝: 연습 끝내기 */}
                 <div className={styles.buttons}>
-                  {/* 시작 전: 왼쪽에 마이크 상태, 오른쪽에 연습 시작하기 */}
+                  <p className={styles.notice} role="status">
+                    {phase === 'idle' &&
+                      !IS_QA_AVAILABLE &&
+                      '질의응답 연습은 준비 중이에요. 음성 연결이 끝나면 시작할 수 있어요.'}
+                    {/* 마이크 확인 창을 닫은 뒤에도 왜 못 누르는지 알 수 있게 */}
+                    {phase === 'idle' && IS_QA_AVAILABLE && mic.status === 'blocked' && (
+                      <span className={shared.error}>
+                        마이크를 쓸 수 없어요. 브라우저 설정에서 마이크를 허용해 주세요.
+                      </span>
+                    )}
+                  </p>
                   {phase === 'idle' ? (
-                    <>
-                      <p className={styles.mic} role="status">
-                        {!IS_QA_AVAILABLE &&
-                          '질의응답 연습은 준비 중이에요. 음성 연결이 끝나면 시작할 수 있어요.'}
-                        {IS_QA_AVAILABLE &&
-                          mic.status === 'checking' &&
-                          '마이크를 확인하고 있어요…'}
-                        {IS_QA_AVAILABLE && mic.status === 'ready' && (
-                          <>
-                            <span className={styles.micDot} aria-hidden="true" />
-                            마이크가 잘 들려요{mic.label !== null && ` · ${mic.label}`}
-                          </>
-                        )}
-                        {IS_QA_AVAILABLE && mic.status === 'blocked' && (
-                          <span className={shared.error}>
-                            마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용한 뒤 새로고침해
-                            주세요.
-                          </span>
-                        )}
-                      </p>
-                      <button
-                        type="button"
-                        className={shared.primary}
-                        disabled={!IS_QA_AVAILABLE || mic.status !== 'ready'}
-                        onClick={start}
-                      >
-                        연습 시작하기
-                      </button>
-                    </>
-                  ) : (
-                    // 시작한 뒤: 연습 시작하기는 사라지고 그 자리에 답변 끝내기 (답하는 중에만 켜짐)
                     <button
                       type="button"
-                      className={`${shared.primary} ${styles.right}`}
+                      className={styles.round}
+                      disabled={!IS_QA_AVAILABLE || mic.status !== 'ready'}
+                      onClick={start}
+                    >
+                      <span className={styles.roundCircle}>
+                        {/* 재생 세모 */}
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                          <path
+                            d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"
+                            fill="currentColor"
+                          />
+                        </svg>
+                      </span>
+                      연습 시작하기
+                    </button>
+                  ) : (
+                    // 시작한 뒤: 답변 끝내기 (답하는 중에만 켜짐)
+                    <button
+                      type="button"
+                      className={styles.round}
                       disabled={phase !== 'answering'}
                       onClick={finishAnswer}
                     >
+                      <span className={styles.roundCircle}>
+                        {/* 정지 네모 */}
+                        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                          <rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" />
+                        </svg>
+                      </span>
                       답변 끝내기
                     </button>
                   )}
+                  <div className={styles.buttonsEnd}>
+                    {isStarted && (
+                      <button
+                        type="button"
+                        className={`${styles.round} ${styles.roundSmall}`}
+                        onClick={end}
+                      >
+                        <span className={styles.roundCircle}>
+                          {/* 문 밖으로 나가는 화살표 */}
+                          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                            <path
+                              d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                        연습 끝내기
+                      </button>
+                    )}
+                  </div>
                 </div>
               </>
             )}
@@ -328,20 +386,26 @@ function Qa({ proposalId }: { proposalId: number }) {
             )}
           </section>
 
-          {/* 카드 아래 줄 — 시작 전: 알아 둘 것 / 시작한 뒤: 진행 상황과 연습 끝내기 */}
+          {/* 카드 아래 줄 — 시작 전: 알아 둘 것 / 연습 중: 진행 상황 */}
           {phase === 'idle' && <QaTip />}
-          {(phase === 'counting' || isRunning) && (
-            <div className={styles.footer}>
-              <p className={styles.footerText}>
-                {isRunning &&
-                  `답변 ${state.answeredCount}개 저장됨 · 연습 시간 ${practiceMin}분 중 ${formatClock(sessionSec)} 지남`}
-              </p>
-              <button type="button" className={shared.primary} onClick={end}>
-                연습 끝내기
-              </button>
-            </div>
+          {isRunning && (
+            <p className={styles.footerText}>
+              답변 {state.answeredCount}개 저장됨 · 연습 시간 {practiceMin}분 중{' '}
+              {formatClock(sessionSec)} 지남
+            </p>
           )}
         </div>
+      )}
+
+      {/* 들어왔을 때: 마이크 확인 창 (권한이 막혔으면 다시 확인 버튼) */}
+      {isMicOpen && (
+        <QaMicDialog
+          proposalId={proposalId}
+          status={mic.status}
+          label={mic.label}
+          onRetry={mic.retry}
+          onClose={() => setIsMicClosed(true)}
+        />
       )}
 
       {/* 연습을 끝냈을 때 창 */}

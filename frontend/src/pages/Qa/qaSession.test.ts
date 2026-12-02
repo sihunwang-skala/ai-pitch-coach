@@ -60,3 +60,26 @@ describe('getEnding', () => {
     expect(getEnding(qaReducer(failed, { type: 'LOCAL_COUNTDOWN' }))).toBe('finished');
   });
 });
+
+describe('첫 질문 전 목소리 안내', () => {
+  it('질문을 받기 전에 AI가 말하면 안내 중이고, 다 말하면 답할 차례가 아니라 질문을 기다림', () => {
+    const guiding = run([
+      { type: 'LOCAL_COUNTDOWN' },
+      { type: 'LOCAL_START' },
+      { type: 'AGENT_SPEAKING', state: 'started' },
+    ]);
+    expect(guiding.phase).toBe('guiding');
+    expect(qaReducer(guiding, { type: 'AGENT_SPEAKING', state: 'done' }).phase).toBe('thinking');
+  });
+
+  it('질문을 받은 뒤에 AI가 말하는 것은 안내가 아님 — 다 읽으면 답할 차례', () => {
+    const state = run([
+      { type: 'LOCAL_COUNTDOWN' },
+      { type: 'LOCAL_START' },
+      QUESTION,
+      { type: 'AGENT_SPEAKING', state: 'started' },
+    ]);
+    expect(state.phase).toBe('asking');
+    expect(qaReducer(state, { type: 'AGENT_SPEAKING', state: 'done' }).phase).toBe('answering');
+  });
+});

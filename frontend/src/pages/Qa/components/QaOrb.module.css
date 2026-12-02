@@ -1,0 +1,41 @@
+/* pages/Qa/components/QaOrb.module.css — 질의응답 연습 가운데 동그라미 (가장자리 움직임은 QaOrb.tsx가 그림) */
+
+.orb {
+  position: relative;
+  width: var(--size-qa-orb);
+  height: var(--size-qa-orb);
+}
+
+.art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible; /* 가장자리가 나올 때 그림판 밖으로 나가도 잘리지 않게 */
+}
+
+.coreFrom {
+  stop-color: var(--color-primary);
+}
+
+.coreTo {
+  stop-color: var(--color-accent);
+}
+
+.ring {
+  fill: var(--color-primary);
+  opacity: 0.1;
+}
+
+/* 세는 숫자 — 동그라미 한가운데 */
+.count {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-timer);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-on-primary);
+}

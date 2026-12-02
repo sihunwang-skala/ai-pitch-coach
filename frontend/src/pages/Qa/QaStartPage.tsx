@@ -22,7 +22,7 @@ import {
   withEdited,
   withRemoved,
 } from './myQuestionList';
-import { EVALUATORS, getPracticeMin } from './qaConfig';
+import { EVALUATORS, getPracticeMin, getShortName } from './qaConfig';
 import { isQaLocked } from './qaLock';
 
 // 진행 방법 — 화면에 보이는 순서 그대로
@@ -33,7 +33,7 @@ const STEPS = [
 ];
 
 // 평가위원 이름에서 '평가위원'을 뗀 짧은 이름 (보안 · 기술 · 사업 · 가격)
-const EVALUATOR_NAMES = EVALUATORS.map((item) => item.name.replace(' 평가위원', '')).join(' · ');
+const EVALUATOR_NAMES = EVALUATORS.map(getShortName).join(' · ');
 
 export function QaStartPage() {
   const params = useParams();

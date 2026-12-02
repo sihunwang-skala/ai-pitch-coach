@@ -6,6 +6,8 @@ import { INITIAL_QA_STATE, qaReducer } from './qaSession';
 export function useQaSession(options: QaTransportOptions) {
   const [state, dispatch] = useReducer(qaReducer, INITIAL_QA_STATE);
   const transportRef = useRef<QaTransport | null>(null);
+  // 이번 연습에서 질문을 하나라도 받았는지 — 첫 질문 전의 목소리 안내와 질문을 구분함
+  const hasQuestionRef = useRef(false);
   // 연습 시작하기를 누를 때 쓸 값 (제안을 바꾸면 바뀜 — 늘 최신 값을 들고 있음)
   const optionsRef = useRef(options);
   useEffect(() => {
@@ -34,7 +36,7 @@ export function useQaSession(options: QaTransportOptions) {
     return () => clearInterval(timer);
   }, [isAnswering]);
 
-  // 연습이 진행되는 동안 (질문 준비 · 질문 · 답변)
+  // 연습이 진행되는 동안 (질문 준비 · 질문 · 답변). 첫 질문 전의 목소리 안내(guiding)는 넣지 않음 — 안내하는 동안에는 남은 시간이 줄지 않게
   const isRunning =
     state.phase === 'thinking' || state.phase === 'asking' || state.phase === 'answering';
   useEffect(() => {
@@ -50,6 +52,7 @@ export function useQaSession(options: QaTransportOptions) {
     const transport = createQaTransport(optionsRef.current);
     transportRef.current = transport;
     setIsConnected(false);
+    hasQuestionRef.current = false;
     transport.onEvent((event) => {
       setIsConnected(true);
       // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
@@ -58,7 +61,9 @@ export function useQaSession(options: QaTransportOptions) {
         transportRef.current = null;
       }
       // AI가 질문을 다 읽으면(화면 재생까지 끝나면) 버튼 없이 바로 답변을 받기 시작함: 답변 시간을 0으로 되돌리고 서버에 알림
-      if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
+      if (event.type === 'QUESTION_STARTED') hasQuestionRef.current = true;
+      // 첫 질문 전의 목소리 안내가 끝난 것이면 답변을 받지 않음 (질문을 받은 적이 있을 때만)
+      if (event.type === 'AGENT_SPEAKING' && event.state === 'done' && hasQuestionRef.current) {
         setAnswerSec(0);
         transport.send('START_ANSWER');
       }
