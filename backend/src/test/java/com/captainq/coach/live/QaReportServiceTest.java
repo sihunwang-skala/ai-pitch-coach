@@ -69,6 +69,43 @@ class QaReportServiceTest {
     }
 
     @Test
+    void 연습_날짜와_대화_시간_번호를_화면_이름으로_넘김() { // Q&A #196
+        String withDates = """
+                {"practice": 2, "status": "ready",
+                 "practiced_at": "2026-12-02T03:10:00+00:00", "practice_dates": {"1": "2026-12-01T09:00:00+00:00", "2": "2026-12-02T03:10:00+00:00"},
+                 "evaluators": [{"key": "security", "name": "보안·법규 평가위원", "looks_at": "정보보안, 개인정보"}],
+                 "sets": [{"n": 3, "evaluator": "security", "talk_seconds": 168.0, "items": [
+                   {"n": 5, "ref": "3", "kind": "question", "question": "개인정보는요?", "verdict": "부분 맞음"},
+                   {"n": 6, "ref": "3-1", "kind": "followup", "question": "보관 기간은요?", "verdict": "모름"}]}],
+                 "unanswered": [{"question": "보관 기간은요?", "kind": "followup", "reason": "답 못함", "ref": "3-1", "evaluator": "security"}]}
+                """;
+        when(qaTalkClient.fetchReport("abc123")).thenReturn(new QaReply(QaResult.OK, JSON.readTree(withDates)));
+
+        var report = service.getLatest(7L).report();
+
+        assertThat(report.practicedAt()).isEqualTo("2026-12-02T03:10:00+00:00");
+        assertThat(report.practiceDates()).containsEntry("1", "2026-12-01T09:00:00+00:00").hasSize(2);
+        assertThat(report.evaluators().getFirst().looksAt()).isEqualTo("정보보안, 개인정보");
+        assertThat(report.sets().getFirst().talkSeconds()).isEqualTo(168.0);
+        assertThat(report.sets().getFirst().items()).extracting("ref").containsExactly("3", "3-1");
+        assertThat(report.unanswered().getFirst())
+                .extracting("reason", "ref", "evaluator").containsExactly("답 못함", "3-1", "security");
+    }
+
+    @Test
+    void 새_항목이_없는_예전_리포트도_읽힘() { // #196 전에 저장한 리포트 → 새 칸은 null
+        when(qaTalkClient.fetchReport("abc123")).thenReturn(new QaReply(QaResult.UNKNOWN_TALK, null));
+        when(qaReportStore.findLatestReport(7L)).thenReturn(Optional.of(READY));
+
+        var report = service.getLatest(7L).report();
+
+        assertThat(report.practicedAt()).isNull();
+        assertThat(report.practiceDates()).isNull();
+        assertThat(report.sets().getFirst().talkSeconds()).isNull();
+        assertThat(report.sets().getFirst().items().getFirst().ref()).isNull();
+    }
+
+    @Test
     void 채점_중이면_저장하지_않고_GRADING() { // 화면이 1~2초 뒤 다시 부름
         when(qaTalkClient.fetchReport("abc123"))
                 .thenReturn(new QaReply(QaResult.OK, JSON.readTree("{\"practice\": 3, \"status\": \"grading\"}")));
