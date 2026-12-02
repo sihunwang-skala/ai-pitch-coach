@@ -488,16 +488,137 @@ def check_terms_group(terms):
                   limits="영어 용어를 소리대로 받아 적으면 다른 이름으로 잡힐 수 있음")
 
 
+# ── [E3] 규정 대상 자동 후보 (구현기록 201) ──────────────────
+# 왜: RC1(PM)·RC3(회사 식별)은 발표 건의 pm_name·company_names 칸이 있어야 돈다. 팀 앱에는 이 칸을 넣는 화면이 없어 늘 "확인 안 함"이었다
+#     (계획 9-1: 확인 칸은 있으면 좋음, 엔진 자동 후보는 반드시). → 제안서 글에서 코드로 후보를 찾는다(LLM 없음).
+# 방법: PM = "사업 책임자(PM)"·"PM" 바로 뒤의 사람 이름(한글 2~4자, 직함은 뗌) / 회사 = "주식회사 X"·"(주)X"·"㈜X"·"X 주식회사" → 짧은 이름 X.
+#   사용자가 넣은 값이 있으면 그것만 쓴다(자동 후보는 빈 칸만 채움). 점검 결과에 auto 칸(찾은 값·원문)을 남겨 화면이 "자동 후보"라고 보일 수 있게
+# 한계: 표 칸이 어긋나 뽑힌 글(이름이 다른 줄)은 못 찾음. 경쟁사(RC4)는 제안서에 없어 자동 후보 없음 — 비교+낮춤 표현은 지금처럼 이름 없이 봄
+_PM_RE = re.compile(r"(?:사업\s*책임자|총괄\s*책임자|프로젝트\s*매니저)\s*(?:\(\s*PM\s*\))?\s*[:：|]?\s*(?P<n>[가-힣]{2,4})(?=[\s,|)(·]|$)"
+                    r"|(?<![A-Za-z])PM\s*[:：|]?\s*(?P<m>[가-힣]{2,4})(?=[\s,|)(·]|$)")
+_NOT_NAME = {"직접", "발표", "선정", "지정", "변경", "이름", "성명", "경력", "역할", "투입", "포함", "책임", "담당", "필수", "이상", "본인"}
+# PM 이름이라는 긍정 근거 (지원 님 #231 재리뷰 3, 구현기록 207): 줄·칸 끝에 온 "자격"·"요건" 같은 요건 제목을 이름으로 잡던 것.
+#   ① 흔한 한국 성씨로 시작(국가통계 성씨 상위 — 100위 밖 성씨는 놓칠 수 있음, 놓치면 "확인 안 함"이라 안전한 쪽)
+#   ② 요건·서류 제목 낱말이 아님. 둘 다 맞아야 후보. 첫 후보가 걸러지면 다음 "사업 책임자(PM) …"를 계속 본다
+_SURNAMES = set("김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반라왕금옥육인맹제모남궁탁국어은편용예봉경봉사부가복태목형피두감음빈동온호범좌팽승간상시갈단견당화창")
+_REQ_WORDS = {"자격", "요건", "제출", "서류", "경력", "등급", "기준", "조건", "사항", "업무", "역할", "선임", "배치", "기술", "인력", "평가", "증빙",
+              "충족", "해당", "이상", "미만", "필수", "우대", "명시", "기재", "작성", "구성", "제안", "사업", "책임", "관리", "교체", "변경",
+              # 지원 님 #231 재리뷰 4(구현기록 208): 성씨 글자로 시작하는 PM 문단 낱말 — "권한"(권)·"부재"(부)를 이름으로 잡았다
+              "권한", "부재", "공석", "미정", "겸임", "대리", "대행", "임명", "지정", "선정", "승인", "보고", "결정", "정보", "현황", "연락",
+              "소속", "직위", "직급", "성명", "학력", "전담", "상주", "투입", "참여", "수행", "교육", "보안", "안전", "품질", "일정", "위임",
+              "위원", "협의", "조정", "통제", "주관", "총괄", "지휘", "감독", "검토", "확인", "부여", "부서", "부문", "고객", "기간", "신규",
+              "조직", "전문", "경험", "이력", "실적", "자료", "문서", "양식", "별첨", "첨부", "참조", "아래", "하기", "다음", "없음", "미기재"}
+
+
+_COMPOUND = ("남궁", "황보", "제갈", "선우", "독고", "사공", "서문")
+_PM_TITLE_AFTER = re.compile(r"\s*(?:PM|님|책임|수석|선임|이사|상무|전무|부장|차장|과장|팀장|대표|본부장|센터장|위원|박사)(?![가-힣])")
+
+
+def _looks_like_name(n):
+    if len(n) == 4 and not n.startswith(_COMPOUND):
+        return False  # 4자는 복성만 — "인수인계"·"현장투입" 같은 문단 제목(재리뷰 5)
+    return n[0] in _SURNAMES and n not in _REQ_WORDS and not any(w in n for w in ("자격", "요건", "서류", "경력"))
+
+
+# PM 이름 바로 뒤: 칸·줄 끝이거나 직함 (구현기록 206)
+_PM_AFTER = re.compile(r"\s*(?:$|[\n|,·)(/]|(?:PM|님|책임|수석|선임|이사|상무|전무|부장|차장|과장|팀장|대표|본부장|센터장|위원|박사)(?![가-힣]))", re.M)
+_OWN_ROLE = re.compile(r"제안\s*사|제안\s*업체|주관\s*(?:사|기관|업체)|대표\s*(?:사|수급)|당사|우리\s*회사")
+_OTHER_ROLE = re.compile(r"협력\s*(?:사|업체)|하도급|공동\s*수급|구성원|참여\s*(?:사|업체)|컨소시엄\s*구성|파트너")
+_CO_RE = re.compile(r"(?:주식회사|\(주\)|㈜)\s*(?P<a>[가-힣A-Za-z0-9]{2,15})|(?P<b>[가-힣A-Za-z0-9]{2,15})\s*(?:주식회사|\(주\)|㈜)")
+
+
+def auto_targets(project):
+    """제안서(+회사 소개) 글 → {"pm_name": {value, quote}|None, "company_names": {value: [..], quote}|None}."""
+    p = project or {}
+    text = "\n".join(str(p.get(k) or "") for k in ("proposal_text", "company_text"))
+    # PM 후보 고르기 (지원 님 #231 재리뷰 5, 구현기록 210 — 낱말 목록을 늘리는 대신 근거의 세기로 고른다):
+    #   센 근거 = "사업 책임자(PM) 김하늘"처럼 역할 말 + 이름 / 약한 근거 = "PM 김하늘"(문단 제목 "PM 인수인계"·"PM 현장투입"과 모양이 같음).
+    #   ① 센 근거가 있으면 그것만 본다 — 서로 다른 이름이 둘 이상이면 확정하지 않음(RC1 보류)
+    #   ② 센 근거가 없으면 약한 근거는 "PM: 김하늘"·"PM | 김하늘"처럼 칸 구분이 있거나 뒤에 직함이 붙을 때만
+    #   이름 꼴: 흔한 성씨로 시작, 요건 낱말 아님, 2~3자(복성 남궁·황보·제갈·선우·독고·사공·서문만 4자), 뒤가 칸·줄 끝이나 직함
+    strong, weak = [], []
+    for m in _PM_RE.finditer(text):
+        n = TITLE_TAIL.sub("", m.group("n") or m.group("m") or "")
+        if len(n) < 2 or n in _NOT_NAME or not _looks_like_name(n) or not _PM_AFTER.match(text, m.end()):
+            continue
+        cand = {"value": n, "quote": _clip(text, m.start(), m.end())}
+        if m.group("n"):
+            strong.append(cand)
+        elif re.match(r"\s*[:：|]", text[m.start() + 2:m.start() + 6]) or _PM_TITLE_AFTER.match(text, m.end()):
+            weak.append(cand)
+    pool = strong or weak
+    names = list(dict.fromkeys(c["value"] for c in pool))
+    pm = pool[0] if len(names) == 1 else None
+    # 회사: 모든 법인 이름을 모아 역할로 고른다 (지원 님 #231 리뷰 P2, 구현기록 203 — "협력사: 주식회사 나무솔" 다음 줄
+    #   "제안사: 주식회사 큐랩"에서 첫 이름(나무솔)을 제안사로 확정해 RC3가 "걸린 곳 없음"이 됨).
+    #   ① 같은 줄 이름 앞에 제안사·주관사·대표사 같은 역할 말 → 그 회사 ② 역할 말이 없으면 협력사·하도급 등으로 표시된 이름을 빼고
+    #   남은 회사가 하나뿐일 때만 ③ 그래도 여럿이면 확정하지 않음(company_names None, candidates에 후보) → RC3 "확인 안 함 + 후보 안내"
+    found, prev_end = [], 0
+    for m in _CO_RE.finditer(text):
+        short = m.group("a") or m.group("b")
+        short = C.JOSA.sub("", short) if len(short) > 2 else short  # "큐랩이"·"나무솔과" → 이름만
+        # 역할 말은 이 이름과 같은 칸에서만 본다(지원 님 재리뷰 1): 줄 시작·칸 구분(| ; , 탭)·앞 회사 이름 뒤 중 가장 가까운 곳부터.
+        #   "제안사: 주식회사 큐랩 | 협력사: 주식회사 나무솔"에서 나무솔이 앞 칸의 "제안사"를 물려받지 않게. 칸에 둘 다 있으면 이름에 가까운 쪽
+        cell = max(text.rfind("\n", 0, m.start()), *(text.rfind(ch, 0, m.start()) for ch in "|;,\t"), prev_end - 1) + 1
+        head = text[cell:m.start()]
+        mo = [x.end() for x in _OWN_ROLE.finditer(head)]
+        mt = [x.end() for x in _OTHER_ROLE.finditer(head)]
+        role = None if not (mo or mt) else "own" if (mo and (not mt or mo[-1] > mt[-1])) else "other"
+        prev_end = m.end()
+        found.append({"short": short, "full": re.sub(r"\s+", " ", m.group(0)).strip(), "quote": _clip(text, m.start(), m.end()),
+                      "role": role})
+    co, candidates = None, []
+    # 제안사 역할 회사가 서로 다르게 둘 이상이면(제안사 큐랩 · 주관사 나무솔) 확정하지 않는다(지원 님 재리뷰 1). 같은 회사 반복은 하나로
+    own = list(dict.fromkeys(f["short"] for f in found if f["role"] == "own"))
+    rest = list(dict.fromkeys(f["short"] for f in found if f["role"] != "other"))
+    name = own[0] if len(own) == 1 else (None if own else (rest[0] if len(rest) == 1 else None))
+    pick = next((f for f in found if f["short"] == name), None) if name else None
+    if pick:
+        # 짧은 이름만: "큐랩"이 "주식회사 큐랩" 안에서도 낱말 전체로 잡혀, 정식 이름까지 넣으면 같은 곳을 두 번 센다
+        co = {"value": [pick["short"]], "full": pick["full"], "quote": pick["quote"]}
+    elif found:
+        candidates = list(dict.fromkeys(f["short"] for f in found))
+    return {"pm_name": pm, "company_names": co, "company_candidates": candidates}
+
+
+def _with_auto(project):
+    """빈 칸(pm_name·company_names)만 자동 후보로 채운 발표 건 사본 + 채운 것 목록."""
+    p = dict(project or {})
+    got = auto_targets(p)
+    used = {}
+    if not str(p.get("pm_name") or "").strip() and got["pm_name"]:
+        p["pm_name"] = got["pm_name"]["value"]
+        used["pm_name"] = got["pm_name"]
+    if not names_list(p.get("company_names")) and got["company_names"]:
+        p["company_names"] = got["company_names"]["value"]
+        used["company_names"] = got["company_names"]
+    return p, used
+
+
 # ── 묶기 ────────────────────────────────────────────────────
 def check_all(project, sents, duration, terms=None, start=0.0):
     """규정 점검 6가지를 묶어 report.rule_checks로. 발표 건이 없으면 None(숫자 대조 crosscheck와 같은 규칙).
 
     출력: {"in_score": False, "checks": [RC1~RC6], "flagged": 걸린 점검 수, "skipped": 확인 안 한 점검 수, "note"}
+    [E3] pm_name·company_names가 비면 제안서에서 찾은 후보로 점검하고, 그 점검에 auto {칸: 값, quote} 를 붙인다
     """
     if not project:
         return None
-    checks = [check_pm(project), check_time(project, duration, start), check_company(project, sents),
+    project, used = _with_auto(project)  # [E3] 빈 칸만 제안서에서 찾은 후보로
+    many = [] if names_list(project.get("company_names")) else auto_targets(project).get("company_candidates") or []
+    rc3 = (_check("RC3", "회사 식별", ST_SKIP, f"제안서에 회사가 여럿({', '.join(many)}) — 우리 회사를 정하지 못해 점검하지 않음. "
+                  "회사명을 넣으면 점검함", candidates=many) if many else check_company(project, sents))
+    checks = [check_pm(project), check_time(project, duration, start), rc3,
               check_competitor(project, sents), check_promises(project, sents), check_terms_group(terms)]
+    # [E3] 자동 후보를 쓴 점검에 표시: auto = 찾은 값·원문, 문구 끝에 "(제안서에서 찾은 후보)"
+    for c in checks:
+        key = {"RC1": "pm_name", "RC3": "company_names"}.get(c["id"])
+        if key in used:
+            c["auto"] = {key: used[key]["value"], "quote": used[key]["quote"]}
+            if key == "pm_name" and not str(project.get("presenter_name") or project.get("presenter_role") or "").strip():
+                # 발표자 입력이 없으면 대조가 아니라 알림: "발표자 이름이 비어 대조하지 못함"보다 무엇을 볼지 말한다
+                c["message"] = f"제안서의 PM 후보 {used[key]['value']} — 발표자가 PM인지 확인해 보세요"
+            c["message"] += " (제안서에서 찾은 후보)"
     return {"in_score": False, "checks": checks,
             "flagged": sum(c["status"] == ST_FLAG for c in checks), "skipped": sum(c["status"] == ST_SKIP for c in checks),
             "note": "점수에 넣지 않음. 감점 여부는 공고·평가위원이 정함 — 엔진은 위치만 보임"}
