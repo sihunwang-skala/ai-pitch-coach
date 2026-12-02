@@ -779,7 +779,7 @@ LIVE_TTL_SEC = 7200  # 안 쓰인 세션을 지우는 시간(초) [설계값: �
 
 def _sweep_live(now=None):
     """오래 안 쓰인 실시간 세션을 메모리에서 지운다. 예전엔 새 세션을 열 때만 돌아서, 새 녹화가 없으면 엔진을 다시 켤 때까지
-    전사가 메모리에 남았다(보안 점검표 3번 "삭제 뒤에도 전사가 남을 수 있음", 인서 님 12/2 → 구현기록 209). 세션 요청마다 돈다"""
+    전사가 메모리에 남았다(보안 점검표 3번 "삭제 뒤에도 전사가 남을 수 있음", 승민 님 12/2 → 구현기록 209). 세션 요청마다 돈다"""
     now = now or time.time()
     for k in [k for k, v in live_sessions.items() if now - v["t"] > LIVE_TTL_SEC]:
         live_sessions.pop(k, None)
@@ -846,7 +846,7 @@ def _merge_spans(spans):
 @app.delete("/api/live/sessions/{live_id}", tags=["분석"], summary="실시간 받아 적기 세션 지우기(메모리의 녹화 중 전사)",
             responses={200: {"description": "{live_id, deleted} — 없던 세션이어도 200(deleted false), 여러 번 불러도 됨"}})
 def delete_live_session(live_id: str):
-    """제안·회차를 지울 때 백엔드가 부른다(보안 점검표 3번, 인서 님 #256 — 구현기록 209).
+    """제안·회차를 지울 때 백엔드가 부른다(보안 점검표 3번, 승민 님 질문·#256 제안 삭제 정리 — 구현기록 209).
 
     녹화 중 받아 적은 전사는 메모리 세션에만 있고, 분석 접수 때 회차 폴더 live_words.json으로 복사된다. 회차(리포트)를 지우면
     폴더째 지워지지만 메모리 세션은 남았다(질의응답이 업로드 뒤에도 최종 전사를 받아 가도록 일부러 남김, 구현기록 186).
