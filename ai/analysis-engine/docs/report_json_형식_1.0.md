@@ -25,6 +25,9 @@
 > | `emphasis[].cues`·`cue_count`·`observed`, `deictic[]` | #147 | 강조 단서별 True/False/None(`loud`·`pause_after`·`pitch`·`gesture`), `"1/4"`, 관측 문장. `deictic[]` = "보시는 것처럼" 같은 말마다 가리키기·슬라이드 보기 관측 |
 > | `findings` 새 code `SLIDE_STARE`·`SLIDE_REF`, `type` `"hold"` | #147 | 3절 표. 근거가 약하면(손끝이 닿은 걸 못 봄, 쉼이 전환·되말하기 후보 등) 고칠 점 대신 `type: "hold"`(확인) |
 > | `words[].double_check` | #148 | `STT_DOUBLE_CHECK=1`일 때만. 숫자·용어를 다시 들어 다른 값이 뚜렷하면 그 어절에 `"확인해 보세요"`. 없으면 일치 또는 보류 |
+> | `coverage.map` | 구현기록 196 | **배점 지도** — 리허설 전 API `POST /api/projects/{pid}/coverage`(영상 없이 자료만, LLM 없음, 저장 안 함) 응답과 **같은 모양**, 리포트에서는 발화 칸이 채워짐. 기존 `coverage` 칸(`rows`·`items`·`weighted` …)은 그대로. `{trust, basis, time_basis, items[], evidence_points, warnings[]}` |
+> | `coverage.map.items[]` | 구현기록 196 | 평가 항목마다 `{id, name, kind("정성"/"정량"/null), points, points_share, cells{proposal, slides, script, speech}, expected_sec, spoken_sec, time_share, time_flag, text}`. `cells.*` = `{status: "충족"/"부분"/"누락", cover: 0~1, ref: {row, req_id, quote, line, page, slide, t} 또는 null(누락)}`, 그 자료가 없으면 칸 자체가 `null`. `expected_sec` = 항목에 이어진 스크립트 글자(공백 뺌) ÷ 5 올림(백엔드 스크립트 예상 시간과 같은 식, 스크립트 없으면 `null`). `spoken_sec`은 리포트에서만. `time_share` = 리허설 전 예상 시간끼리·리포트 발화 시간끼리 비율, `time_flag` = `"배점에 비해 짧게"`/`"배점에 비해 길게"`/null. `text` = 화면에 그대로 써도 되는 한 문장(예 `"개인정보 보호(15점) — 제안서·스크립트에 없음"`). `trust`가 false면 `points`·`points_share`·`time_flag`는 `null`(가중 없음) |
+> | `coverage.map.evidence_points` | 구현기록 196 | 근거 있게 다룬 배점 `{covered, partial, total, pct(0~100), basis}` = (발화 칸 충족 항목 배점 + 부분 항목 배점 ½) ÷ 배점 합. `basis` `"정성"`(배점표를 믿고 유형을 읽음 — 정성 항목만 배점 가중) / `"가중 없음"`(유형이 없거나 배점표를 못 믿음 — 항목 수로). 리허설 전(발화 없음)은 `null` |
 
 
 > **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.

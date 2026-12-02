@@ -9,11 +9,13 @@
   items[]: 평가 항목별 묶음 — 배점(서류·발표), 칸별 커버 비율, 발표 시간·시간 비율 vs 배점 비율
   weighted: 칸별 배점 가중 커버리지(0~1), alerts[]: 배점 큰 항목 빠짐을 맨 위로, 배점 대비 짧게·길게 말한 항목
   messages[]: 메시지 중요도(S7, 코드 점수·순위), boundaries[]: 요건 경계(여유 0·못 미침·넘음), arithmetic[]: 산술 검사
+  map: 배점 지도 — 평가 항목 한 행에 칸 4개·예상/발화 시간·대표 지표(evidence_points). 리허설 전 API(build_map)와 같은 모양 (구현기록 196)
 방법: 요구사항마다 칸별 BM25 후보 3개(search.py) → LLM이 "요구사항 1 + 후보 조각"만 보고 칸마다 충족·부분·누락과 인용 → 코드가 인용이
   그 후보 조각에 실제로 있는지 확인(없으면 누락으로 내림). LLM을 못 쓰면(use_llm False, COVERAGE_LLM=off, 호출 실패) 낱말 비율로 코드 판정.
   긴 문서를 통째로 넣지 않는 이유: 로컬 qwen3:8b 8,192토큰, 긴 입력 가운데를 놓침(lost in the middle). 짧은 쌍 판정이 그 대안
 요건 경계·산술 함수(bounds_in·check_bound·boundary_checks·arithmetic_in)는 질의응답 재료(QM3)와 같이 쓰는 공용 함수다
 """
+import math
 import os
 import re
 
@@ -641,6 +643,206 @@ def message_importance(project, items, weights, sents, duration, messages=None, 
     return out
 
 
+# ── 배점 지도 (리허설 전·후 같은 모양, 구현기록 196) ─────────────────────────────────
+# 왜 (개선계획 2-1·2-2·9-2): 프론트가 "배점 지도" 표 하나를 리허설 전(자료만 — POST /api/projects/{pid}/coverage)과
+#   리허설 후(리포트 coverage.map) 두 곳에 그린다. 두 곳이 같은 모양이어야 화면 코드가 하나로 끝나므로 모양을 한 함수(coverage_map)가 만든다.
+#   기존 coverage.items[]는 칸 이름·뜻(cover 비율·points_doc/pres·time_sec)이 이미 형식 문서에 있어 바꾸지 않고, 지도는 별도 키 map에 둔다.
+# 무엇: 평가 항목(배점표의 아래 항목) 한 행 = 배점·배점 비율 + 칸 4개(제안서·슬라이드·스크립트·발화) 충족·부분·누락 + 근거 위치(ref)
+#   + 예상 발표 시간(스크립트 글자 ÷ 5) + 발화 시간 + 시간 비율·짧게/길게 + 화면에 그대로 써도 되는 한 문장(text)
+#   + 대표 지표 evidence_points("근거 있게 다룬 배점", 개선계획 2-3)
+
+# 항목 칸 상태 [설계값]: 그 항목에 이어진 행(요구사항)들의 칸 점수 평균(충족 1·부분 0.5·누락 0)이 0.75 이상이면 충족, 0보다 크면 부분, 0이면 누락.
+#   1.0(모두 충족)만 충족으로 두면 요구사항 4개 중 하나가 "부분"이어도 항목 전체가 부분이 되어 표가 ◐로 덮인다.
+#   0.75 = 요구사항 4개 중 3개 충족 + 1개 누락까지 충족. 한빛시·디새 정답 표와 칸 일치율을 잰 뒤 다시 맞출 값
+MAP_FULL = 0.75
+# 예상 발표 시간 = 공백 뺀 글자 수 ÷ 5, 올림 [결정기록 42]: 백엔드 ScriptAssembler.estimateSec(CHARS_PER_SEC = 5)와 같은 식이라
+#   스크립트 화면의 예상 시간과 배점 지도의 예상 시간이 같은 단위로 보인다
+CHARS_PER_SEC = 5
+MAP_COLS = (("proposal", "제안서"), ("slides", "슬라이드"), ("script", "스크립트"), ("speech", "리허설 발화"))
+
+
+def _nchars(text):
+    """공백(띄어쓰기·줄바꿈)을 뺀 글자 수 — 백엔드 compact(text).length()와 같음."""
+    return len(re.sub(r"\s", "", text or ""))
+
+
+def script_items(items, rows, project, context=None):
+    """평가 항목마다 이어진 스크립트 글자 수(공백 뺌). 출력: ({id: 글자}, 이어진 글자 합, 스크립트 전체 글자)
+
+    방법(item_time과 같은 잇기 규칙 — 발표 시간과 예상 시간이 같은 기준으로 나뉘게):
+      ① 스크립트에 [슬라이드 N] 줄이 있으면 장마다 "슬라이드 글자 + 그 장 대사"를 한 덩어리로 평가 항목에 잇는다(장 제목에 항목 이름이
+         있으면 그 항목 먼저 — _link). 장 단위가 문장 단위보다 덜 흔들린다(한빛시 대본에서 문장 잇기가 두 항목에 걸친 문장을 한쪽으로 몰았음)
+      ② [슬라이드 N] 앞의 줄(0번)이나 장 표시가 없는 스크립트는 문장마다 잇는다
+    """
+    by = script_by_slide((project or {}).get("script_text") or "")
+    total = sum(_nchars(b) for b in by.values())
+    if not items or not total:
+        return {}, 0, total
+    docs = _item_docs(items, rows, context)
+    slides = parse_slides_text((project or {}).get("slides_text") or "")
+    slide_text = {s["n"]: s["text"] for s in slides}
+    heads = {s["n"]: " ".join(s["text"].splitlines()[:2]) for s in slides}  # 첫 두 줄("05 기대 효과" / 부제) — item_time과 같음
+    chars = {}
+    numbered = sorted(n for n in by if n)
+    if numbered:
+        ids = _link([slide_text.get(n, "") + " " + by[n] for n in numbered], items, docs, [heads.get(n, "") for n in numbered])
+        for n, i in zip(numbered, ids):
+            if i:
+                chars[i] = chars.get(i, 0) + _nchars(by[n])
+    loose = [x.strip() for x in re.split(r"(?<=[.!?다요])\s+", by.get(0, "")) if x.strip()]
+    for sent, i in zip(loose, _link(loose, items, docs)):
+        if i:
+            chars[i] = chars.get(i, 0) + _nchars(sent)
+    return chars, sum(chars.values()), total
+
+
+def _map_cell(mine, key):
+    """항목 칸 하나: 이어진 행들의 칸을 모아 {status, cover, ref}. 그 자료가 없으면(칸이 모두 None) None.
+
+    ref = 가장 잘 맞은 행의 근거 위치 {row, req_id, quote, line·page(제안서), slide(슬라이드·스크립트), t(발화 초)}. 누락이면 None
+    """
+    got = [(r, r["cells"][key]) for r in mine if (r.get("cells") or {}).get(key)]
+    if not got:
+        return None
+    cover = sum(STATUS_SCORE[c["status"]] for _, c in got) / len(got)
+    status = "충족" if cover >= MAP_FULL else "부분" if cover > 0 else "누락"
+    ref = None
+    hits = [(r, c) for r, c in got if c["status"] != "누락"]
+    if hits:
+        r, c = max(hits, key=lambda rc: STATUS_SCORE[rc[1]["status"]])  # 같은 점수면 앞 행(요구사항 순서)
+        ref = {"row": r["id"], "req_id": r.get("req_id"), "quote": c.get("quote") or ""}
+        ref.update({k: c[k] for k in ("line", "page", "slide", "t") if c.get(k) is not None})
+    return {"status": status, "cover": round(cover, 2), "ref": ref}
+
+
+def _map_text(name, points, cells, flag, ps, ts, pre):
+    """화면에 그대로 써도 되는 한 문장. 예: "개인정보 보호(20점) — 슬라이드·스크립트에 없음",
+    "사업 이해도(15점) — 배점의 19%인데 예상 발표 시간의 40%". 없는 칸 → 시간 → 일부만 → 모두 있음 순으로 고른다."""
+    label = name + (f"({points:g}점)" if points is not None else "")
+    nm = dict(MAP_COLS)
+    missing = [nm[k] for k, _ in MAP_COLS if cells.get(k) and cells[k]["status"] == "누락"]
+    partial = [nm[k] for k, _ in MAP_COLS if cells.get(k) and cells[k]["status"] == "부분"]
+    parts = []
+    if missing:
+        parts.append(f"{'·'.join(missing)}에 없음")
+    if flag:
+        parts.append(f"배점의 {ps:.0%}인데 {'예상 ' if pre else ''}발표 시간의 {ts:.0%}")
+    if not parts and partial:
+        parts.append(f"{'·'.join(partial)}에 일부만 있음")
+    if not parts:
+        parts.append("올린 자료에 모두 있음" if any(cells.values()) else "비교할 자료 없음")
+    return f"{label} — {', '.join(parts)}"
+
+
+def evidence_points(items, trust):
+    """대표 지표 "근거 있게 다룬 배점"(개선계획 2-3): Σ(발화 칸 충족 항목 배점 + 부분은 ½) ÷ Σ(배점). 발화 칸이 없으면(리허설 전) None.
+
+    basis "정성": 배점표를 믿고(trust) 항목 유형(kind)을 읽었을 때 — 정성 항목만, 배점으로 가중(발표가 움직일 수 있는 점수는 정성 항목뿐, 결정기록 33)
+    basis "가중 없음": 유형이 없거나 배점표를 못 믿을 때 — 모든 항목을 1개씩 센다(fail-closed: 틀린 배점으로 확신 있는 %를 내지 않음, 개선계획 2-3)
+    출력: {covered 충족 배점(또는 항목 수), partial 부분 배점(½ 하기 전), total, pct(0~100, 소수 1자리), basis}
+    """
+    said = [i for i in items if i["cells"].get("speech")]
+    if not said:
+        return None
+    pool, basis = None, "가중 없음"
+    if trust and any(i.get("kind") for i in items):
+        q = [i for i in said if i.get("kind") == "정성" and i.get("points")]
+        if q:
+            pool, basis = [(i, i["points"]) for i in q], "정성"
+    if pool is None:
+        pool = [(i, 1) for i in said]
+    st = lambda i: i["cells"]["speech"]["status"]  # noqa: E731
+    covered = sum(w for i, w in pool if st(i) == "충족")
+    partial = sum(w for i, w in pool if st(i) == "부분")
+    total = sum(w for _, w in pool)
+    return {"covered": round(covered, 2), "partial": round(partial, 2), "total": round(total, 2),
+            "pct": round(100 * (covered + partial / 2) / total, 1) if total else None, "basis": basis}
+
+
+def coverage_map(tab, rows, project, sum_items, time, wbasis, context=None, has_speech=False):
+    """배점 지도 — API 응답(리허설 전)과 리포트 coverage.map(리허설 후)이 같은 모양.
+
+    입력: tab 배점표, rows 추적 표 행(cells 붙은 것), project 발표 건, sum_items summarize의 items, time summarize의 time,
+          wbasis 무게 근거 이름, has_speech 발화(전사 문장)가 있나
+    출력: {trust, basis, time_basis, items[{id, name, kind, points, points_share, cells{proposal, slides, script, speech},
+           expected_sec, spoken_sec, time_share, time_flag, text}], evidence_points, warnings}
+    fail-closed: 배점표를 못 믿으면(trust False) points·points_share·시간 플래그를 None으로 — 배점 % 대신 "가중 없음"(구현기록 196)
+    시간: 리허설 전은 스크립트 예상 시간끼리 비율, 리허설 후는 발화 시간(summarize, 슬라이드 시간표가 있을 때만 플래그)
+    """
+    leaf = [i for i in tab.get("items", []) if i.get("leaf", True)]
+    trust = bool(tab.get("trust")) and bool(leaf)
+    w, _ = _weights(tab)
+    total_w = sum(w.values()) or 0.0
+    by_sum = {i["id"]: i for i in sum_items or []}
+    chars, linked_c, total_c = script_items(leaf, rows, project, context)
+    # 예상 시간 비율을 믿는 조건은 발화 시간과 같게(TIME_MIN_LINKED): 스크립트 대부분이 인사·일반 설명이면 비율이 흔들린다
+    pre_time_ok = bool(total_c) and linked_c / total_c >= TIME_MIN_LINKED
+    out = []
+    for it in leaf:
+        mine = [r for r in rows if r.get("eval_item") == it["id"]]
+        cells = {k: _map_cell(mine, k) for k, _ in MAP_COLS}
+        pts = w.get(it["id"]) if trust else None
+        ps = round(pts / total_w, 3) if trust and total_w and pts is not None else None
+        exp = math.ceil(chars.get(it["id"], 0) / CHARS_PER_SEC) if total_c else None
+        s = by_sum.get(it["id"]) or {}
+        if has_speech:
+            spoken = s.get("time_sec") if time and time.get("basis") else None
+            ts = s.get("time_share")
+            flag = s.get("time_flag") if trust else None  # summarize가 슬라이드 시간표로 잰 때만 낸 플래그를 그대로
+        else:
+            spoken = None
+            ts = round(chars.get(it["id"], 0) / linked_c, 3) if linked_c else None
+            flag = None
+            if trust and pre_time_ok and ps and ts is not None:
+                flag = "배점에 비해 짧게" if ts < ps * TIME_SHORT else "배점에 비해 길게" if ts > ps * TIME_LONG else None
+        out.append({"id": it["id"], "name": it["name"], "kind": it.get("kind"), "points": pts, "points_share": ps,
+                    "cells": cells, "expected_sec": exp, "spoken_sec": spoken, "time_share": ts, "time_flag": flag,
+                    "text": _map_text(it["name"], pts, cells, flag, ps, ts, not has_speech)})
+    warnings = list(tab.get("warnings") or [])
+    if not leaf:
+        warnings.append("RFP에서 평가 항목 배점표를 찾지 못해 배점 지도를 만들지 못함 — 배점표(score_items)를 넣어 주세요")
+    elif not trust:
+        warnings.append("배점표를 확실히 읽지 못해 배점·배점 비율 대신 가중 없음으로 표시 — 배점표(score_items)를 넣으면 배점으로 계산")
+    if has_speech:
+        time_basis = {"슬라이드": "발화(슬라이드 시간표)", "문장": "발화(문장 어림)"}.get((time or {}).get("basis"))
+        if time and time.get("note"):
+            warnings.append(time["note"])
+    else:
+        time_basis = "스크립트 예상" if total_c else None
+        if total_c and not pre_time_ok:
+            warnings.append(f"스크립트 중 평가 항목과 이어진 부분이 {linked_c / total_c:.0%}뿐이라 예상 시간 비율은 참고만")
+    return {"trust": trust, "basis": wbasis if leaf else None, "time_basis": time_basis, "items": out,
+            "evidence_points": evidence_points(out, trust), "warnings": warnings}
+
+
+def _core(project, sents, words, slides_report, use_llm, warn, basis):
+    """build·build_map이 같이 쓰는 앞부분: 배점표 → 추적 표 행 → 칸 판정(matrix) → 항목 묶음(summarize)."""
+    basis = basis or strategy.rfp_basis(project.get("rfp_text") or "", project.get("strategy"), project.get("score_items"))
+    tab = basis["score_table"]
+    leaf = [i for i in tab.get("items", []) if i.get("leaf", True)]
+    ctx = item_context(leaf, project.get("rfp_text") or "")
+    rows = _rows(basis, ctx)
+    cols = _columns(project, sents)
+    w, _ = _weights(tab)
+    rows, method = matrix(rows, cols, use_llm=use_llm, warn=warn, sents=sents, words=words, weights=w)
+    items, weighted, alerts, wbasis, time = summarize(rows, tab, project, sents, slides_report, ctx)
+    return {"basis": basis, "tab": tab, "leaf": leaf, "ctx": ctx, "rows": rows, "cols": cols, "w": w, "method": method,
+            "items": items, "weighted": weighted, "alerts": alerts, "wbasis": wbasis, "time": time}
+
+
+def build_map(project, warn=None):
+    """리허설 전 배점 지도(POST /api/projects/{pid}/coverage, 구현기록 196): 영상·발화 없이 자료(RFP·제안서·슬라이드·스크립트)만.
+
+    LLM 안 씀(use_llm False → 칸 판정은 낱말 겹침) — 자료를 올린 직후 1초 안에 보이려고(개선계획 9-2). 저장 안 함(매번 계산).
+    메시지 중요도·요건 경계·산술은 지도에 안 쓰므로 돌리지 않는다. RFP·배점표가 없으면 None
+    """
+    project = project or {}
+    if not ((project.get("rfp_text") or "").strip() or (project.get("score_items") or "").strip()):
+        return None
+    c = _core(project, None, None, None, False, warn if warn is not None else [], None)
+    return coverage_map(c["tab"], c["rows"], project, c["items"], c["time"], c["wbasis"], c["ctx"], has_speech=False)
+
+
 # ── 묶기 ──────────────────────────────────────────────────────────────
 def build(project, sents=None, words=None, messages=None, slides_report=None, duration=None, use_llm=True, warn=None,
           basis=None):
@@ -654,15 +856,11 @@ def build(project, sents=None, words=None, messages=None, slides_report=None, du
     if not ((project.get("rfp_text") or "").strip() or (project.get("score_items") or "").strip()):
         return None
     warn = warn if warn is not None else []
-    basis = basis or strategy.rfp_basis(project.get("rfp_text") or "", project.get("strategy"), project.get("score_items"))
-    tab = basis["score_table"]
-    leaf = [i for i in tab.get("items", []) if i.get("leaf", True)]
-    ctx = item_context(leaf, project.get("rfp_text") or "")
-    rows = _rows(basis, ctx)
-    cols = _columns(project, sents)
-    w, _ = _weights(tab)
-    rows, method = matrix(rows, cols, use_llm=use_llm, warn=warn, sents=sents, words=words, weights=w)
-    items, weighted, alerts, wbasis, time = summarize(rows, tab, project, sents, slides_report, ctx)
+    c = _core(project, sents, words, slides_report, use_llm, warn, basis)
+    basis, tab, leaf, ctx, rows, cols, w, method = (c[k] for k in ("basis", "tab", "leaf", "ctx", "rows", "cols", "w", "method"))
+    items, weighted, alerts, wbasis, time = (c[k] for k in ("items", "weighted", "alerts", "wbasis", "time"))
+    # 배점 지도(리허설 후): 리허설 전 API와 같은 모양 + 발화 칸·발화 시간·대표 지표 (구현기록 196). query를 지우기 전에 만든다
+    cmap = coverage_map(tab, rows, project, items, time, wbasis, ctx, has_speech=bool(sents))
     msgs = message_importance(project, leaf, w, sents, duration, messages, _item_docs(leaf, rows, ctx) if leaf else None)
     # 요건 경계·산술은 슬라이드를 줄마다 본다: 장 하나를 통째로 보면 표의 "현재 1,200통 / 목표 약 830통 / 744통의 절반, 370통 감소"
     # 칸이 한 줄로 이어져 "830 − 744 = 370"처럼 엉뚱한 산술이 생겼다(한빛시 슬라이드 6으로 확인)
@@ -681,4 +879,5 @@ def build(project, sents=None, words=None, messages=None, slides_report=None, du
             "req_source": basis.get("req_source"), "weights": wbasis,
             "rows": rows, "items": items, "weighted": weighted, "alerts": alerts, "time": time,
             "messages": msgs, "boundaries": bounds, "arithmetic": arith,
-            "method": method, "model": llm.LLM_MODEL if method and "llm" in method else None}
+            "method": method, "model": llm.LLM_MODEL if method and "llm" in method else None,
+            "map": cmap}

@@ -108,7 +108,7 @@ class Report(Open):
     qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건마다 30초 카드 {id, value, rfp_quote, proposal, margin, speech, answer_30s} (I7, 형식 1.8)")
     evaluator_view: list[dict[str, Any]] = Field(default=[], description="평가항목 순서 두 줄 {requirement, memo{quote, t}, ask[], lines[]} — 등급·점수 없음 (QA1, 형식 1.8)")
     backup_slides: list[dict[str, Any]] = Field(default=[], description="예비 장표 추천 {after_slide, title, count, materials[], evidence[]} (QA5, 형식 1.8)")
-    coverage: Optional[dict[str, Any]] = Field(None, description="배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[]}. 발표 건이 없으면 null (형식 1.8)")
+    coverage: Optional[dict[str, Any]] = Field(None, description="배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[], map(배점 지도 — POST /api/projects/{pid}/coverage와 같은 모양 + 발화 칸)}. 발표 건이 없으면 null (형식 1.8)")
     registry: Optional[dict[str, Any]] = Field(None, description="4축 사실 레지스트리 {facts[](RFP·제안서·슬라이드·발화), messages[]{id, evidence_status confirmed/asserted/missing, numbers}}. 발표 건이 없으면 null (형식 1.8)")
     message_quality: Optional[dict[str, Any]] = Field(None, description="메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)")
 
@@ -120,6 +120,19 @@ class DocQaMaterials(Open):
                                               "speech_ref·said_at은 null. key가 리포트와 같은 규칙이라 리포트가 오면 key로 합침")
     qa_materials_info: Optional[dict[str, Any]] = Field(None, description="리포트와 같은 모양 + stage. 재료가 없으면 null")
     qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건 30초 카드(리포트와 같음), speech는 null")
+
+class CoverageMap(Open):
+    """POST /api/projects/{pid}/coverage — 리허설 전 배점 지도 (구현기록 196). 리포트 coverage.map과 같은 모양."""
+    trust: bool = Field(description="배점표를 믿고 배점으로 가중했나. False면 points·points_share는 null(가중 없음으로 표시)")
+    basis: Optional[str] = Field(None, description="무게 근거: 발표 배점 / 서류 배점(발표 배점 열 없음) / 같은 무게(배점표를 확실히 읽지 못함)")
+    time_basis: Optional[str] = Field(None, description="시간 비율 근거: 스크립트 예상(리허설 전) / 발화(슬라이드 시간표) / 발화(문장 어림) / null")
+    items: list[dict[str, Any]] = Field(default=[], description="평가 항목마다 {id, name, kind 정성/정량/null, points, points_share, "
+                                        "cells{proposal, slides, script, speech}: {status 충족/부분/누락, cover 0~1, ref{row, req_id, quote, line, page, slide, t}} "
+                                        "또는 null(그 자료 없음), expected_sec(스크립트 공백 뺀 글자 ÷ 5 올림), spoken_sec, time_share, "
+                                        "time_flag(배점에 비해 짧게/길게), text(화면에 그대로 써도 되는 한 문장)}")
+    evidence_points: Optional[dict[str, Any]] = Field(None, description="근거 있게 다룬 배점 {covered, partial, total, pct, basis 정성/가중 없음}. 리허설 전은 null")
+    warnings: list[str] = Field(default=[], description="배점표 읽기 경고·가중 없음 안내·시간 비율 참고 안내")
+
 
 class FailedReport(BaseModel):
     schemaVersion: str = "1.1"
