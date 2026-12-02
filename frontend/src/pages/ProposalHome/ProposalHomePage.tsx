@@ -10,6 +10,7 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useProposalHomeQuery, useProposalsQuery } from '@/queries/proposals';
+import { useQaReportSync } from '@/queries/qaReport';
 import type { AttemptSummary } from '@/types/api';
 import { countDaysUntil, formatMonthDay } from '@/utils/date';
 import { formatClock } from '@/utils/duration';
@@ -24,6 +25,7 @@ import {
   homeTitle,
   homeTodoItems,
   isPresentationOver,
+  needsQaSync,
   recentAttempts,
   stepLineReached,
   type CalendarDay,
@@ -46,6 +48,7 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
   const { data, isPending, isError, error } = useProposalsQuery();
   const homeQuery = useProposalHomeQuery(proposalId);
   const attemptsQuery = useAttemptsQuery(proposalId);
+  useQaReportSync(proposalId, needsQaSync(homeQuery.data)); // 질의응답을 마치고 바로 홈으로 왔을 때 ④ 반영
 
   if (isPending || homeQuery.isPending || attemptsQuery.isPending) return <Loading />;
   if (isError) return <p>{error.message}</p>;

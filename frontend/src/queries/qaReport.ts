@@ -1,4 +1,5 @@
 // src/queries/qaReport.ts — 질의응답 리포트 조회 · 다음 연습 질문 고르기 (백엔드 #193)
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getQaReport, nextQaRound } from '@/api/qa';
 import { queryKeys } from '@/api/queryKeys';
@@ -20,6 +21,19 @@ export function useQaReportQuery(
     refetchInterval: (query) =>
       query.state.data?.status === 'GRADING' ? QA_GRADING_POLL_MS : false,
   });
+}
+
+// 제안 홈: 질의응답을 끝내고 리포트 탭을 안 열었으면 서버에 리포트가 아직 저장되지 않아 ④가 '연습했어요'로 안 바뀜.
+// 홈에서 리포트를 한 번 받아 두면 서버가 받으면서 저장함 → 다 만들어졌으면(READY) 홈 숫자를 다시 받음.
+// 채점 중이면 useQaReportQuery가 알아서 다시 받음. 받을 게 없으면(NONE) 그대로 둠
+export function useQaReportSync(proposalId: number, needed: boolean) {
+  const queryClient = useQueryClient();
+  const { data } = useQaReportQuery(proposalId, { enabled: needed });
+  const isReady = data?.status === 'READY';
+  useEffect(() => {
+    if (!needed || !isReady) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) });
+  }, [needed, isReady, proposalId, queryClient]);
 }
 
 // 받은 '다음에 나오는 질문'을 캐시의 리포트에 넣음 (리포트 전체를 다시 받지 않아도 화면이 바뀜)
