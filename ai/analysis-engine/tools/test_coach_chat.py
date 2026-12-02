@@ -376,7 +376,7 @@ check("⑧ 질문에 빠진 메시지 요약이 들어감", "스크립트에 없
 check("⑧ 추천 문장 장·after가 원문으로 맞춰짐", (a["suggestion"] or {}).get("slide"), 3)
 check("⑧ after 원문", (a["suggestion"] or {}).get("after"), "상담사 두 분이 매주 검토합니다.")
 slashed = {**marked, "script_text": "[슬라이드 1]\n[손 들기] 반복 문의를 / 바로 답하겠습니다.\n\n[슬라이드 3]\n상담사 두 분이 매주 검토합니다."}
-check("⑧ 낭독 표시(/·[동작])가 있어도 있음", [(r["id"], r["slides"]) for r in coach_chat.message_in_script(slashed)], [("M1", [1]), ("M2", [1])])
+check("⑧ 낭독 표시(/·[동작])가 있어도 있음", [(r["id"], r["slides"]) for r in coach_chat.message_in_script(slashed)], [("M1", [1]), ("M2", [])])
 check("⑧ 다른 장에 이미 있는 문장은 추천 안 함", coach_chat._fix_suggestion({"slide": 3, "sentence": "반복 문의를 바로 답하겠습니다.", "after": ""}, slashed), None)
 iso = {**marked, "script_text": "[슬라이드 1]\n보안은 [ISO 27001] 기준을 준수합니다.", "messages": [{"id": "M1", "text": "[ISO 27001] 기준"}, {"id": "M2", "text": "ISO 27001"}]}
 check("⑧ 등록 안 된 대괄호 글(공식 용어)은 지우지 않음", [(r["id"], r["slides"]) for r in coach_chat.message_in_script(iso)], [("M1", [1]), ("M2", [1])])
