@@ -1,4 +1,4 @@
-/* 발표 스크립트 (피그마 v4) — 왼쪽: 장표 / 가운데: 큰 장표 + 스크립트 / 오른쪽: 키워드 반영 */
+/* 발표 스크립트 (피그마 v4) — 왼쪽: 장표 / 가운데: 큰 장표 + 스크립트 / 오른쪽: 키워드 반영 + AI 코치 */
 /* 제목 오른쪽 '스크립트 내보내기' — 어두운 배경 위의 반투명 버튼 */
 .exportButton {
   padding: var(--space-3) var(--space-4-5);
@@ -35,6 +35,13 @@
   flex-shrink: 0;
   gap: var(--space-6);
   width: var(--size-script-side);
+}
+
+/* AI 코치 카드 자리: 키워드 반영 카드 아래 남는 높이를 채움. 카드는 이 칸을 꽉 채워서(absolute) 대화가 길어져도 줄이 늘지 않음 */
+.coach {
+  position: relative;
+  flex: 1;
+  min-height: var(--size-script-coach);
 }
 
 .footer {

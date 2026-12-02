@@ -16,6 +16,19 @@ export function insertSentence(slideText: string, sentence: string, after: strin
   return `${slideText.slice(0, cut)} ${text}${slideText.slice(cut)}`;
 }
 
+// 답의 근거로 삼을 회차: 마지막으로 분석이 끝난 회차. 없으면(리허설 전) null → 올린 자료만으로 답함
+export function findLatestDone<T extends { attemptNo: number; status: string }>(
+  attempts: T[],
+): T | null {
+  return attempts
+    .filter((attempt) => attempt.status === 'DONE')
+    .reduce<T | null>(
+      (latest, attempt) =>
+        latest === null || attempt.attemptNo > latest.attemptNo ? attempt : latest,
+      null,
+    );
+}
+
 // 첫 말 아래 칩의 질문 — 묻기는 대화를 기억하지 않아서 메시지 글을 질문에 넣음
 export function openerQuestion(messageText: string): string {
   return `'${messageText}' 넣을 문장 추천해 줘`;

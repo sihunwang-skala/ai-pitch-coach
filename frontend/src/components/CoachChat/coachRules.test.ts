@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CoachRef } from '@/types/api';
-import { insertSentence, openerQuestion, refSourceLabel } from './coachRules';
+import { findLatestDone, insertSentence, openerQuestion, refSourceLabel } from './coachRules';
 
 describe('insertSentence', () => {
   const slide = '첫 문장입니다. 둘째 문장입니다.';
@@ -74,5 +74,21 @@ describe('refSourceLabel', () => {
   it('쪽을 모르면 출처만', () => {
     expect(refSourceLabel(ref('RFP', null))).toBe('RFP');
     expect(refSourceLabel(ref('PROPOSAL', null))).toBe('제안서');
+  });
+});
+
+describe('findLatestDone', () => {
+  it('분석이 끝난 회차 가운데 번호가 가장 큰 것', () => {
+    const attempts = [
+      { attemptId: 1, attemptNo: 1, status: 'DONE' },
+      { attemptId: 3, attemptNo: 3, status: 'ANALYZING' },
+      { attemptId: 2, attemptNo: 2, status: 'DONE' },
+    ];
+    expect(findLatestDone(attempts)?.attemptId).toBe(2);
+  });
+
+  it('끝난 회차가 없으면 null (리허설 전)', () => {
+    expect(findLatestDone([{ attemptNo: 1, status: 'FAILED' }])).toBeNull();
+    expect(findLatestDone([])).toBeNull();
   });
 });

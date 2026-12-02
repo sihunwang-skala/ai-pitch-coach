@@ -39,6 +39,16 @@ export function EditorCard({
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
   const [undoText, setUndoText] = useState<string | null>(null);
+  // 저장된 글이 이 칸 밖에서 바뀌면(AI 코치의 [스크립트에 넣기]) 따라감 — 손대지 않은 글일 때만
+  // 쓰던 글이 있으면 그대로 둠 (ScriptPage가 넣기 전에 쓰던 글을 먼저 저장해서, 보통은 손대지 않은 상태로 옴)
+  const [savedText, setSavedText] = useState(slide.text);
+  if (slide.text !== savedText) {
+    setSavedText(slide.text);
+    if (draft === savedText) {
+      setDraft(slide.text);
+      setUndoText(null);
+    }
+  }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {

@@ -1,13 +1,17 @@
 // pages/Script/ScriptPage.tsx — 발표 스크립트 (피그마 v4 · 발표 스크립트)
-// 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 / 아래: 발표 리허설로 가는 버튼
-// ※ 피그마의 'AI 코치' 카드와 '빠진 키워드 넣을 위치 추천'은 API 모양이 아직 없어서 넣지 않거나 꺼 둠
+// 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 + AI 코치(늘 열려 있음) / 아래: 발표 리허설로 가는 버튼
+// AI 코치는 다른 화면의 오른쪽 아래 창과 같은 기능 (components/CoachChat) — 여기서는 카드로 늘 열려 있음
+// ※ 피그마의 '빠진 키워드 넣을 위치 추천'은 API 모양이 아직 없어서 꺼 둠
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Loading, PageHero } from '@/components';
+import { CoachChat } from '@/components/CoachChat/CoachChat';
+import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { useAttemptsQuery } from '@/queries/attempts';
 import {
   useRewriteSlideMutation,
   useSaveSlideScriptMutation,
@@ -19,6 +23,7 @@ import { EditorCard } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
+import { PendingSaves } from './pendingSaves';
 import { findSlide, getNextSlideNo } from './scriptSlides';
 import styles from './ScriptPage.module.css';
 
@@ -44,6 +49,11 @@ function Script({ proposalId }: { proposalId: number }) {
     void refetch();
   }
   const saveSlide = useSaveSlideScriptMutation(proposalId);
+  // AI 코치의 근거 회차: 마지막으로 분석이 끝난 회차. 없으면 올린 자료만 (오른쪽 아래 창과 같은 규칙)
+  const attempts = useAttemptsQuery(proposalId);
+  const coachBasis = findLatestDone(attempts.data ?? []);
+  // 보낸 저장들 — AI 코치가 [스크립트에 넣기]를 하기 전에 모두 끝나기를 기다림 (pendingSaves.ts)
+  const [pendingSaves] = useState(() => new PendingSaves());
   const rewrite = useRewriteSlideMutation(proposalId);
 
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
@@ -54,6 +64,9 @@ function Script({ proposalId }: { proposalId: number }) {
 
   function handleSelect(slideNo: number) {
     if (isRewriting) return;
+    // 앞 장의 저장이 아직 가는 중이면 그대로 둠 → 코치가 넣을 때 끝나기를 기다림 (#195 승민 님 1)
+    // 이미 실패한 저장만 치움: 장을 옮기면 쓰던 글은 버려져서, 그 실패가 코치의 넣기를 계속 막을 이유가 없음
+    pendingSaves.leave();
     setSelectedNo(slideNo);
   }
 
@@ -67,7 +80,17 @@ function Script({ proposalId }: { proposalId: number }) {
 
   function handleSave(text: string) {
     if (current === undefined) return;
-    saveSlide.mutate({ slideNo: current.slideNo, text });
+    // 실패 문구는 saveError가 보여 줌. 실패를 언제 치울지는 pendingSaves가 정함
+    pendingSaves.add(saveSlide.mutateAsync({ slideNo: current.slideNo, text }));
+  }
+
+  // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
+  // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장과 앞 장들의 가는 중인 저장이 모두 끝나기를 기다림
+  async function handleBeforeCoachInsert() {
+    if (isRewriting) throw new Error('AI가 스크립트를 고치는 중이에요. 끝난 뒤에 넣어 주세요.');
+    if (!(await pendingSaves.settle())) {
+      throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
+    }
   }
 
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
@@ -144,6 +167,25 @@ function Script({ proposalId }: { proposalId: number }) {
           />
           <div className={styles.side}>
             <KeywordCheckCard keywords={keywords} />
+            {/* AI 코치 카드 자리 — 가운데 카드 높이에 맞춰 남는 만큼. 회차 목록을 받은 뒤에 그림 (근거 회차가 바뀌면 대화가 새로 시작돼서) */}
+            <div className={styles.coach}>
+              {!attempts.isPending && (
+                <CoachChat
+                  key={coachBasis?.attemptId ?? 'materials'}
+                  docked
+                  proposalId={proposalId}
+                  attemptId={coachBasis?.attemptId ?? null}
+                  intro={
+                    coachBasis === null
+                      ? '올린 자료를 근거로 답해요. 대화는 저장되지 않아요.'
+                      : `${coachBasis.attemptNo}회차 리포트를 근거로 답해요. 대화는 저장되지 않아요.`
+                  }
+                  placeholder="이 제안에 대해 물어보기"
+                  onBeforeInsert={handleBeforeCoachInsert}
+                  onInserted={handleSelect}
+                />
+              )}
+            </div>
           </div>
         </div>
       )}
