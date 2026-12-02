@@ -151,7 +151,7 @@ try:
         sp_ref = [i["cells"]["speech"]["ref"] for i in rm["items"] if i["cells"]["speech"]["status"] != "누락"]
         check("발화 ref에 시각 t", bool(sp_ref) and all(isinstance(x.get("t"), float) for x in sp_ref), True)
         ep = rm["evidence_points"]
-        check("evidence_points 칸", set(ep or {}), {"covered", "partial", "total", "pct", "basis"})
+        check("evidence_points 칸", set(ep or {}), {"covered", "partial", "total", "pct", "basis", "display"})
         check("유형(kind) 없음 → 가중 없음, total = 항목 수", (ep["basis"], ep["total"]), ("가중 없음", 7))
         check("pct = (충족 + 부분 ½) ÷ 전체", ep["pct"], round(100 * (ep["covered"] + ep["partial"] / 2) / ep["total"], 1))
         check("발화 시간 근거(슬라이드 시간표 없음 → 문장 어림)", rm["time_basis"], "발화(문장 어림)")
@@ -167,9 +167,11 @@ try:
                {"kind": "정성", "points": 10, "cells": {"speech": cell("누락")}},
                {"kind": "정량", "points": 40, "cells": {"speech": cell("누락")}}]
         check("정성만 배점 가중, 부분 ½: (30 + 20/2) ÷ 60", coverage.evidence_points(its, True),
-              {"covered": 30, "partial": 20, "total": 60, "pct": 66.7, "basis": "정성"})
+              {"covered": 30, "partial": 20, "total": 60, "pct": 66.7, "basis": "정성",
+               "display": "정성 배점 60점 중 40점어치를 근거 있게 다룸 (66.7%)"})
         check("배점표 못 믿음 → 가중 없음(4개 중 충족 1·부분 1)", coverage.evidence_points(its, False),
-              {"covered": 1, "partial": 1, "total": 4, "pct": 37.5, "basis": "가중 없음"})
+              {"covered": 1, "partial": 1, "total": 4, "pct": 37.5, "basis": "가중 없음",
+               "display": "4개 중 충족 1·부분 1 (항목 기준·가중 없음)"})
         check("유형 없음 → 가중 없음", coverage.evidence_points([dict(i, kind=None) for i in its], True)["basis"], "가중 없음")
         check("발화 칸 없음 → null", coverage.evidence_points([{"kind": "정성", "points": 5, "cells": {"speech": None}}], True), None)
 
@@ -196,3 +198,17 @@ finally:
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
+
+
+# --- 12/2 보탬: evidence_points.display (가중 없음이면 % 대신 개수 문장) ---
+def _check_display():
+    from analysis.coverage import evidence_points
+    mk = lambda st, k=None, p=None: {"kind": k, "points": p, "cells": {"speech": {"status": st}}}  # noqa: E731
+    e = evidence_points([mk("충족"), mk("충족"), mk("부분"), mk("부분")], trust=False)
+    assert e["basis"] == "가중 없음" and e["display"] == "4개 중 충족 2·부분 2 (항목 기준·가중 없음)", e
+    e = evidence_points([mk("충족", "정성", 30), mk("부분", "정성", 10), mk("누락", "정량", 5)], trust=True)
+    assert e["basis"] == "정성" and e["display"].startswith("정성 배점 40점 중 35점어치"), e
+    print("display 확인 통과")
+
+
+_check_display()

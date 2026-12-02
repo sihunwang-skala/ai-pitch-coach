@@ -130,7 +130,7 @@ class CoverageMap(Open):
                                         "cells{proposal, slides, script, speech}: {status 충족/부분/누락, cover 0~1, ref{row, req_id, quote, line, page, slide, t}} "
                                         "또는 null(그 자료 없음), expected_sec(스크립트 공백 뺀 글자 ÷ 5 올림), spoken_sec, time_share, "
                                         "time_flag(배점에 비해 짧게/길게), text(화면에 그대로 써도 되는 한 문장)}")
-    evidence_points: Optional[dict[str, Any]] = Field(None, description="근거 있게 다룬 배점 {covered, partial, total, pct, basis 정성/가중 없음}. 리허설 전은 null")
+    evidence_points: Optional[dict[str, Any]] = Field(None, description="근거 있게 다룬 배점 {covered, partial, total, pct, basis 정성/가중 없음, display 화면 문장 — 가중 없음이면 % 대신 \"4개 중 충족 2·부분 2 (항목 기준·가중 없음)\"}. 리허설 전은 null")
     warnings: list[str] = Field(default=[], description="배점표 읽기 경고·가중 없음 안내·시간 비율 참고 안내")
 
 

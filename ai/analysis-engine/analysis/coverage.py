@@ -755,8 +755,17 @@ def evidence_points(items, trust):
     covered = sum(w for i, w in pool if st(i) == "충족")
     partial = sum(w for i, w in pool if st(i) == "부분")
     total = sum(w for _, w in pool)
+    pct = round(100 * (covered + partial / 2) / total, 1) if total else None
+    # 화면용 문장 display (12/2 지원 님 피드백, 구현기록 196 보탬): 무게 기준에 따라 숫자를 다르게 읽어야 한다.
+    # - "정성": 배점으로 가중 → "정성 배점 40점 중 28점어치"처럼 점수로 말할 수 있음
+    # - "가중 없음": 항목을 1개씩 셈 → %만 쓰면 배점처럼 오해되므로 "4개 중 충족 2·부분 2"를 주 문장으로(녹화01 75% 사례)
+    if basis == "정성":
+        got = covered + partial / 2
+        display = f"정성 배점 {total:g}점 중 {got:g}점어치를 근거 있게 다룸 ({pct:g}%)"
+    else:
+        display = f"{int(total)}개 중 충족 {int(covered)}·부분 {int(partial)} (항목 기준·가중 없음)"
     return {"covered": round(covered, 2), "partial": round(partial, 2), "total": round(total, 2),
-            "pct": round(100 * (covered + partial / 2) / total, 1) if total else None, "basis": basis}
+            "pct": pct, "basis": basis, "display": display}
 
 
 def coverage_map(tab, rows, project, sum_items, time, wbasis, context=None, has_speech=False):
