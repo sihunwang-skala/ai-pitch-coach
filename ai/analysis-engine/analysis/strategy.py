@@ -268,7 +268,7 @@ def score_table(text, llm_fallback=False, warn=None):
     출력: 아래 _line_table과 같은 칸 + "reader"(줄|구역|칸 위치|LLM), "sections"(구역 읽기의 구역 [{name, points, sum, ok, kind,
       parent, sub}], 없으면 []), 항목마다 "verified"(합계 검사를 통과한 표의 항목인가). source는 규칙이면 "표"·"줄 안 배점", LLM이면 "LLM"
     """
-    res = _line_table(text)
+    res = _col_order(_line_table(text), text)
     res.setdefault("trust", False)  # 줄 읽기가 항목을 하나도 못 찾으면 trust 칸이 없었다 → 늘 둔다(없음 = 믿지 않음과 같은 뜻)
     res.setdefault("reader", "줄" if res.get("source") != "줄 안 배점" else "줄 안 배점")
     res.setdefault("sections", [])
@@ -283,6 +283,7 @@ def score_table(text, llm_fallback=False, warn=None):
         starts.append(starts[-1] + len(ln) + 1)
     base = {"declared": res.get("declared"), "declared_quote": res.get("declared_quote", ""), "warnings": []}
     alt, zones = _extra_rules(clean, lines, page_at, starts, base)
+    alt = _col_order(alt, text) if alt is not None else None
     if alt is not None:
         alt["warnings"].insert(0, f"배점표를 {alt['reader']} 읽기로 읽음(구역·총점 합계가 맞음)")
         return alt
@@ -292,6 +293,30 @@ def score_table(text, llm_fallback=False, warn=None):
             return got
         if why:
             res["warnings"].append(f"LLM 표 읽기도 확인을 통과하지 못함({why}) — 배점 가중에 쓰지 않음")
+    return res
+
+
+def _col_order(res, text):
+    """두 열 표의 열 순서를 머리글로 맞춘다 (지원 님 #216 재리뷰 P1, 구현기록 204).
+
+    규칙 읽기(줄·구역·칸 위치)는 숫자 둘 중 앞을 서류, 뒤를 발표로 읽는다. "평가항목 | 발표 배점 | 서류 배점"처럼 발표가 앞인 표는
+    거꾸로 읽혀 발표 배점이 배점 지도·질문 순위에 잘못 들어갔다. 첫 항목 줄 앞 8줄 안에서 "서류"·"발표"가 같이 있는 머리글 줄을 찾아
+    발표가 앞이면 두 열을 바꾼다. 머리글을 못 찾으면 그대로 둔다(예전과 같음 — 실제 RFP 4건은 모두 서류 → 발표 순서 [실측])
+    """
+    if not res or res.get("columns") != 2 or not res.get("items"):
+        return res
+    lines = _clean(text).replace("\f", "\n").split("\n")
+    first = min((i.get("line") or 0) for i in res["items"]) - 1
+    for ln in reversed(lines[max(0, first - 8):max(0, first)]):
+        md, mp = DOC_COL.search(ln), PRES_COL.search(ln)
+        if md and mp:
+            if mp.start() < md.start():
+                for i in res["items"]:
+                    i["points_doc"], i["points_pres"] = i.get("points_pres"), i.get("points_doc")
+                for a, b in (("total_doc", "total_pres"), ("sum_doc", "sum_pres")):
+                    res[a], res[b] = res.get(b), res.get(a)
+                res.setdefault("warnings", []).append("머리글이 발표 → 서류 순서라 두 열을 바꿔 읽음")
+            break
     return res
 
 
@@ -1096,11 +1121,24 @@ def _llm_table(lines, zones, page_at, starts, base, warn=None):
         # 열 확인 (지원 님 #216 리뷰 P1, 구현기록 203): 값이 줄 어딘가에 있고 열 합계가 맞아도 서류·발표가 뒤바뀐 답
         #   ("서비스 운영 20 40" ↔ LLM 40/20)이 통과했다. 발표 배점은 배점 지도·질문 순위에 들어가므로 원문 줄의 숫자 순서로 열을 확정한다.
         #   그 줄 배점 숫자가 두 개면 [서류, 발표] 순서와 같아야 하고(같은 값 50/50은 순서 무관), 하나뿐이면 어느 열인지 모르므로 믿지 않는다
+        # 열 순서는 머리글에서 정한다(지원 님 재리뷰 P1, 구현기록 204): "평가항목 | 발표 배점 | 서류 배점"처럼 발표가 앞인 표가 있다.
+        #   첫 배점 줄 앞의 머리글 줄 중 "서류"·"발표"(DOC_COL·PRES_COL)가 같이 있는 줄에서 먼저 나온 쪽이 첫 열. 그런 줄이 없으면 순서를
+        #   모르므로 믿지 않는다(가중 끔) — 모르는 순서로 발표 배점을 쓰면 배점 지도·질문 순위가 틀린다
+        first_pts = next((k for k, x in enumerate(pts_at) if x), len(zl))
+        order = None
+        for ln in zl[:first_pts]:
+            md, mp_ = DOC_COL.search(ln), PRES_COL.search(ln)
+            if md and mp_:
+                order = "doc_first" if md.start() < mp_.start() else "pres_first"
+                break
+        if order is None:
+            return None, "머리글에서 서류·발표 열 순서를 찾지 못함"
         for i in leaves:
             got = pts_at[i["at"]]
             if len(got) != 2:
                 return None, f"'{i['name'][:20]}' 배점 줄에서 서류·발표 열을 확정할 수 없음(숫자 {len(got)}개)"
-            if (got[0], got[1]) != (i["doc"], i["pres"]):
+            want = (i["doc"], i["pres"]) if order == "doc_first" else (i["pres"], i["doc"])
+            if (got[0], got[1]) != want:
                 return None, f"'{i['name'][:20]}' 서류·발표 열이 원문 순서와 다름(원문 {got[0]:g}/{got[1]:g}, 답 {i['doc']:g}/{i['pres']:g})"
     res = {**base, "items": [], "columns": cols, "total_doc": td, "total_pres": tp if cols == 2 else None,
            "sum_doc": sd, "sum_pres": sp if cols == 2 else None, "sum_ok": True, "source": "LLM", "reader": "LLM",

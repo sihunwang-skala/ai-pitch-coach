@@ -363,6 +363,37 @@ try:
     tab = strategy.score_table(LAYOUT_X, llm_fallback=True)
     check("LLM 두 열 답: 서류·발표 열을 뒤바꾸면 믿지 않음", (tab["trust"], any("열이 원문 순서와 다름" in w for w in tab["warnings"])),
           (False, True))
+    # 지원 님 재리뷰 P1(구현기록 204): 머리글이 "발표 → 서류"인 표 — 원문 순서에 맞는 답(서류 40/발표 20 …)은 믿고, 거꾸로 낸 답은 믿지 않음
+    PRES_FIRST = """평가 항목 및 배점 (기술 100점)
+비고 세부 기준 별도
+평가항목        발표 배점   서류 배점
+서비스 운영      20    40
+품질 관리        30    10
+정보 보안        50    50
+합계            100   100"""
+    # LLM 길만 보려고 규칙 읽기(줄·구역·칸 위치)를 이 시험 동안 "못 믿음"으로 막는다
+    real_line, real_extra = strategy._line_table, strategy._extra_rules
+    strategy._line_table = lambda text: {**real_line(text), "trust": False}
+    strategy._extra_rules = lambda *a, **k: (None, real_extra(*a, **k)[1])
+    try:
+        for label, ans, want in (
+                ("원문 순서에 맞는 답 → 믿음", {"items": [it("서비스 운영", 40, p=20), it("품질 관리", 10, p=30), it("정보 보안", 50, p=50)],
+                                           "total_doc": 100, "total_pres": 100}, True),
+                ("서류·발표를 거꾸로 낸 답 → 믿지 않음", {"items": [it("서비스 운영", 20, p=40), it("품질 관리", 30, p=10),
+                                                         it("정보 보안", 50, p=50)], "total_doc": 100, "total_pres": 100}, False)):
+            llm.call_llm = fake(ans)
+            tab = strategy.score_table(PRES_FIRST, llm_fallback=True)
+            check(f"발표가 앞인 머리글(LLM 길): {label}", tab["trust"], want)
+        llm.call_llm = fake({"items": [it("서비스 운영", 40, p=20), it("품질 관리", 10, p=30), it("정보 보안", 50, p=50)],
+                             "total_doc": 100, "total_pres": 100})
+        tab = strategy.score_table(PRES_FIRST.replace("평가항목        발표 배점   서류 배점\n", "평가항목        배점\n"), llm_fallback=True)
+        check("머리글에 서류·발표가 없으면 열 순서를 몰라 믿지 않음(LLM 길)", (tab["trust"], any("열 순서" in w for w in tab["warnings"])),
+              (False, True))
+    finally:
+        strategy._line_table, strategy._extra_rules = real_line, real_extra
+    rule = strategy.score_table(PRES_FIRST)
+    check("발표가 앞인 머리글: 규칙 읽기도 열을 바꿔 읽음(서류 40·10·50)", [(i["points_doc"], i["points_pres"]) for i in rule["items"]],
+          [(40.0, 20.0), (10.0, 30.0), (50.0, 50.0)])
 finally:
     llm.call_llm = real_call
 
