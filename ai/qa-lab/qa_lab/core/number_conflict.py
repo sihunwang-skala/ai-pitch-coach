@@ -32,6 +32,31 @@ def _sino(word: str) -> int:
         else: total += (digit or 1) * {"천": 1000, "백": 100, "십": 10}[ch]; digit = 0
     return total + digit
 
+# For transcript comparison, keep the counter separate so a changed unit is visible.
+NATIVE_COUNT = rf"(?:(?:{'|'.join(_TENS)})(?:\s?(?:{'|'.join(_ONES)}))?|(?:{'|'.join(_ONES)}))"
+SINO_COUNT = r"[영공일이삼사오육칠팔구십백천만억조]+"
+
+def written_count(word: str) -> str:
+    """Canonical value of a written Korean count, preserving ambiguous digit strings verbatim."""
+    compact = word.replace(" ", "")
+    for tens, value in _TENS.items():
+        if compact.startswith(tens):
+            return str(value + _ONES.get(compact[len(tens):], 0))
+    if compact in _ONES:
+        return str(_ONES[compact])
+    if compact in ("영", "공"):
+        return "0"
+    # A spoken code such as "일이삼" is not the cardinal 123.
+    group = r"(?:[일이삼사오육칠팔구]?천)?(?:[일이삼사오육칠팔구]?백)?(?:[일이삼사오육칠팔구]?십)?[일이삼사오육칠팔구]?"
+    total = 0
+    for scale, factor in (("조", 10**12), ("억", 10**8), ("만", 10**4)):
+        if scale in compact:
+            part, compact = compact.split(scale, 1)
+            if not re.fullmatch(group, part):
+                return word
+            total += (_sino(part) if part else 1) * factor
+    return str(total + _sino(compact)) if re.fullmatch(group, compact) else word
+
 def digits_from_words(text: str) -> str:
     """Only clear counts followed by a unit. A lone "한" ("한 번 더", "한 가지") is left as it is."""
     def native(m):
