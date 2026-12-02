@@ -1070,7 +1070,9 @@ def _missing_numbers(message, quote, sentences, t, found=None):
     if not scanned:
         return []
     i = next((k for k, s in enumerate(sentences) if s["start"] == t), None)
-    pieces = [quote] + ([s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else [])
+    # 인용 위치를 찾았으면 인용 글은 따로 넣지 않는다: 인용은 그 문장의 일부라, 정정 앞에서 잘린 인용("취약계층 교육은 6000명")을
+    #   별도 발화처럼 넣으면 철회한 6000이 최종 값으로 되살아났다(지원 님 #220 재리뷰, 구현기록 204). 원래 전사 문장으로 판단한다
+    pieces = [s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else [quote]
     ctx = " ".join(pieces)
     have = numbers_in(ctx)
     # 창 안에서도 고쳐 말해 철회한 앞 값은 뺀다(지원 님 #220 리뷰: "6000명, 아 죄송합니다 4200명으로 정정"의 6000을 인정하던 길).
