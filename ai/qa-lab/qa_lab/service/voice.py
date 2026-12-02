@@ -39,8 +39,6 @@ INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_pri
 MIC_TEST = "마이크를 확인할게요. 소리가 잘 들리는지 '안녕하세요'라고 말씀해 주세요. 다 말씀하셨으면 '답변 끝내기' 버튼이나 스페이스를 눌러 주세요."
 WARMUP = ("잘 들렸어요. 이제 연습 질문입니다. 좋아하는 음식 하나를 한 문장으로 말씀해 주세요.",
           "좋아요. 한 번 더 해 볼게요. 오늘 하루 중 가장 기억에 남는 일을 한 문장으로 말씀해 주세요.")
-WARMUP_DONE = "잘 들렸어요. 연습은 여기까지예요. 이 답변은 점수에 들어가지 않아요. 이제 본 질문을 시작하겠습니다."
-MIC_DONE = "마이크가 잘 들려요. 이제 본 질문을 시작하겠습니다."
 OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
 def rms(frame: bytes) -> float:
     a = array.array("h"); a.frombytes(frame[: len(frame) // 2 * 2])
@@ -170,7 +168,7 @@ class VoiceSession:
         self.warm_i += 1
         if self.warm_i < len(self.warm_seq): await self._ask_warm(); return
         self.warm_on = False
-        await self._first_real(note=WARMUP_DONE if len(self.warm_seq) > 1 else MIC_DONE)
+        await self._first_real()                                         # the real question starts at once, no word about the practice
 
     def _inject_review(self, typed: set):
         """Wrong, half-right and added questions from earlier practices come back; ones answered right twice never do."""
@@ -306,7 +304,7 @@ class VoiceSession:
             loud = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])) >= VOICED_RMS; self.scanned += FRAME
             if loud: self.voiced = True; self.quiet = 0.0; self.silent_s = 0.0
             else: self.quiet += 0.02; self.silent_s += 0.02
-            if self.silent_s >= SILENCE_S and not self.warm_on:
+            if self.silent_s >= SILENCE_S:
                 self.silent_s = 0.0; self._bg(self._silence_cut()); break          # once per stretch of silence
             length = (self.scanned - self.cut) / 2 / IN_RATE
             if self.voiced and ((self.quiet >= PAUSE_S and length >= 1.5) or length >= FORCE_S): self._cut_piece()
@@ -325,6 +323,8 @@ class VoiceSession:
         """7 s of silence while answering. First time: the evaluator asks the question again (what was said so far is kept). Second time
         for the same question: with something said, the answer is over; with nothing said, the next question comes ("답변이 없으셔서…")."""
         if self.state != "listening": return
+        if self.warm_on:                                               # a practice question: said why nothing was heard and asked again (counts toward the unheard limit)
+            self.state = "deciding"; await self._finish_warm("", [], time.monotonic()); return
         t0 = self.answer_t0
         if self.silence_n >= 1:
             said = await self._said_so_far()
