@@ -354,3 +354,24 @@ def test_seven_seconds_of_silence_in_a_practice_question_says_why_and_asks_again
         for _ in range(8): ws.send_bytes(SILENT)                                           # nothing said, no button pressed
         again = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
         assert again["warmup"] is True and again["repeat"] is True and again["text"].endswith(MIC_TEST) and "다시 여쭙겠습니다" in again["text"]
+
+def test_steady_room_noise_and_a_click_do_not_hide_seven_seconds_of_silence(voice):
+    from qa_lab.service.voice import SILENCE_REASK
+    noise = array.array("h", [380, -380] * 8000).tobytes()                    # a laptop microphone with auto gain: above the "voiced" level all the time
+    click = array.array("h", [9000, -9000] * 160).tobytes() + array.array("h", [380, -380] * 7680).tobytes()      # one 10 ms click inside a second of room noise
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        s.send("START_ANSWER")
+        ws.send_bytes(click)
+        for _ in range(7): ws.send_bytes(noise)                                               # 8 s of noise and one click, nobody speaking
+        again = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
+        assert again["repeat"] is True and again["text"].startswith(SILENCE_REASK)
+
+def test_real_speech_still_holds_the_silence_timer_back(voice):
+    c, stt, tts = voice; stt.text = "예비 서버로 전환합니다."
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done(); s.send("START_ANSWER")
+        for _ in range(4): ws.send_bytes(LOUD); ws.send_bytes(bytes(16000))                  # 4 x (1 s of voice, 0.5 s quiet): never 7 s of quiet
+        s.send("FINISH_ANSWER"); got = s.until_done()
+        assert not any(e["type"] == "QUESTION_STARTED" and e.get("repeat") for e in got)
