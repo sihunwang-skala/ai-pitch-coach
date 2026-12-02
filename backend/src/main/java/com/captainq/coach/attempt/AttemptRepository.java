@@ -45,6 +45,12 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     long countAnalysesInFlight(@Param("analyzing") AttemptStatus analyzing, @Param("uploading") AttemptStatus uploading,
                                @Param("since") LocalDateTime since);
 
+    // 한 사용자(제안 주인)의 진행 중인 분석 수 — 위와 같은 규칙을 그 사용자의 제안에만
+    @Query("select count(a) from Attempt a where a.proposal.ownerId = :ownerId and (a.status = :analyzing"
+            + " or (a.status = :uploading and a.analysisClaimedAt > :since))")
+    long countAnalysesInFlightByOwner(@Param("ownerId") Long ownerId, @Param("analyzing") AttemptStatus analyzing,
+                                      @Param("uploading") AttemptStatus uploading, @Param("since") LocalDateTime since);
+
     // 지금 선점 중인 회차 수 (선점이 since보다 최근인 것만) — 아직 접수 전이라 하루 한도를 셀 때 더함
     @Query("select count(a) from Attempt a where a.status = :uploading and a.analysisClaimedAt > :since")
     long countFreshClaims(@Param("uploading") AttemptStatus uploading, @Param("since") LocalDateTime since);

@@ -61,7 +61,7 @@ class AttemptAnalysisServiceTest {
     private final LiveQaRelay liveQaRelay = mock(LiveQaRelay.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay);
+            new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;

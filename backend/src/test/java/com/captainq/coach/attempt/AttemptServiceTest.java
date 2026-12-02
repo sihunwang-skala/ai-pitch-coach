@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -42,7 +43,7 @@ class AttemptServiceTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
-            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5));
+            new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5));
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
             videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter);
@@ -253,6 +254,20 @@ class AttemptServiceTest {
         assertThat(claim.claimed()).isTrue();
         assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isTrue();
         verify(attemptRepository).lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK); // 세고 선점하는 동안 한 줄로
+    }
+
+    @Test
+    void 같은_사용자의_분석이_이미_진행_중이면_429_다른_사용자_자리는_남김() { // 보안 점검 #37
+        when(proposal.getOwnerId()).thenReturn(3L);
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        when(attemptRepository.countAnalysesInFlight(any(), any(), any())).thenReturn(1L); // 팀 자리는 남음
+        when(attemptRepository.countAnalysesInFlightByOwner(eq(3L), any(), any(), any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.claimAnalysis(5L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_USER_BUSY);
+        assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isFalse();
     }
 
     @Test

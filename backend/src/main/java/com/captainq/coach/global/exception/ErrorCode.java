@@ -46,6 +46,7 @@ public enum ErrorCode {
     ATTEMPT_IMPORT_CONFLICT(HttpStatus.CONFLICT, "다른 가져오기와 겹쳤어요. 다시 시도해 주세요"),
     ATTEMPT_CREATE_CONFLICT(HttpStatus.CONFLICT, "다른 요청과 겹쳤어요. 다시 시도해 주세요"),
     ANALYSIS_QUEUE_FULL(HttpStatus.TOO_MANY_REQUESTS, "지금 분석이 밀려 있어요. 잠시 뒤에 다시 시도해 주세요"),
+    ANALYSIS_USER_BUSY(HttpStatus.TOO_MANY_REQUESTS, "이미 분석 중인 영상이 있어요. 그 분석이 끝난 뒤 다시 시도해 주세요"),
     // 하루 한도 (팀 전체, 한국 시간 자정에 다시 채워짐). "잠시 뒤 다시"와 화면에서 구분하려고 코드를 나눔
     ANALYSIS_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 영상 분석 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     KEY_MESSAGE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 메시지 자동 추출 횟수를 다 썼어요. 내일 다시 시도해 주세요"),

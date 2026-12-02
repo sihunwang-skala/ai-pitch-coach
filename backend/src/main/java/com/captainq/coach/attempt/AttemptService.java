@@ -196,6 +196,12 @@ public class AttemptService {
         if (inFlight >= analysisProperties.maxInFlight()) {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL);
         }
+        // 한 사람이 팀 전체 자리를 다 차지하지 않게 사용자별로도 셈 (보안 점검 #37). 주인 없는 옛 제안(로그인 전)은 팀 한도만
+        Long ownerId = attempt.getProposal().getOwnerId();
+        if (ownerId != null && attemptRepository.countAnalysesInFlightByOwner(ownerId, AttemptStatus.ANALYZING,
+                AttemptStatus.UPLOADING, now.minus(claimTimeout)) >= analysisProperties.maxInFlightPerUser()) {
+            throw new BusinessException(ErrorCode.ANALYSIS_USER_BUSY);
+        }
         String token = UUID.randomUUID().toString();
         attempt.claimAnalysis(now, token);
         return AnalysisClaim.acquired(token);
