@@ -21,10 +21,10 @@ import { parseId } from '@/utils/params';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
-import { EMPTY_LIVE_METRICS } from './emptyLiveMetrics';
 import { getNextAttemptNo } from './nextAttemptNo';
 import { useCountdown } from './useCountdown';
 import { useLiveCaption } from './useLiveCaption';
+import { useLiveMetrics } from './useLiveMetrics';
 import { useLiveVision } from './useLiveVision';
 import { useRecorder, type RecorderState } from './useRecorder';
 import shared from './shared.module.css';
@@ -54,6 +54,12 @@ function Live({ proposalId }: { proposalId: number }) {
   const recorder = useRecorder(stream);
   const liveCaption = useLiveCaption(proposalId, stream, recorder.state); // 녹화 중 음성을 받아쓰기 서버로
   const liveVision = useLiveVision(videoRef, recorder.state); // 녹화 중 카메라 화면에서 시선·몸짓을 감지
+  // 위 두 훅이 모은 소리·장면으로 2초마다 오른쪽 실시간 지표를 새로 만듦
+  const liveMetrics = useLiveMetrics(recorder.state, {
+    audio: liveCaption.snapshot,
+    frames: liveVision.frames,
+    recordedSec: recorder.elapsedSec,
+  });
   const submit = useSubmitRehearsalMutation(proposalId);
   const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
   const { data: attempts } = useAttemptsQuery(proposalId);
@@ -251,7 +257,7 @@ function Live({ proposalId }: { proposalId: number }) {
             </div>
           </section>
 
-          <LiveMetrics metrics={EMPTY_LIVE_METRICS} isMeasuring={isRecording} />
+          <LiveMetrics metrics={liveMetrics} isMeasuring={isRecording} />
         </div>
 
         <p className={styles.footnote}>
