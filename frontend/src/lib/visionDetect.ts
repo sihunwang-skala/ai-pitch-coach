@@ -116,13 +116,38 @@ function openVideo(url: string): Promise<HTMLVideoElement | null> {
 }
 
 const MAX_SEEK_FAILS_IN_A_ROW = 3; // 연달아 이만큼 못 옮기면 이 영상은 감지를 그만둠 (장면마다 12초씩 기다리지 않게)
+const MAX_FRAME_FAILURES_IN_A_ROW = 3;
+const MODEL_INIT_TIMEOUT_MS = 60_000;
+const FRAME_TIMEOUT_MS = 10_000;
 
 export interface DetectFileOptions {
   onProgress?: (ratio: number) => void; // 감지한 비율 0~1
   signal?: AbortSignal; // 그만두기 (건너뛰기, 화면을 떠남)
 }
 
-type PassResult = 'complete' | 'unavailable' | 'stopped';
+type PassResult = 'complete' | 'init-failed' | 'stopped';
+
+// 응답 없이 종료된 Worker를 계속 기다리지 않고, 건너뛰기/화면 이탈에도 응답한다.
+function waitForWorker<T>(work: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = (error: unknown) => {
+      dispose();
+      reject(error);
+    };
+    const onAbort = () => stop(signal?.reason);
+    const timer = setTimeout(() => stop(new Error('영상 모델 응답 시간 초과')), timeoutMs);
+    const dispose = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    work.then((result) => {
+      dispose();
+      resolve(result);
+    }, stop);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 async function detectPass(
   video: HTMLVideoElement,
@@ -135,12 +160,17 @@ async function detectPass(
   const detector = new MotionDetector();
   try {
     try {
-      await detector.init(undefined, { base: VISION_BASE, pose: POSE_MODEL, only });
+      await waitForWorker(
+        detector.init(undefined, { base: VISION_BASE, pose: POSE_MODEL, only }),
+        MODEL_INIT_TIMEOUT_MS,
+        signal,
+      );
     } catch {
-      return 'unavailable';
+      return signal?.aborted ? 'stopped' : 'init-failed';
     }
     let found = 0;
     let seekFails = 0;
+    let frameFailures = 0;
     for (let i = 0; i / VISION_FPS < duration; i += 1) {
       if (signal?.aborted) return 'stopped';
       const t = i / VISION_FPS;
@@ -154,14 +184,24 @@ async function detectPass(
       if (signal?.aborted) return 'stopped';
       const prev = byTime.get(t);
       const hint = only !== null && only !== 'pose' && prev !== undefined ? toHint(prev) : null;
-      // 한 프레임을 못 읽어도 다음 프레임은 계속 감지한다.
-      const frame = await detector.detect(video, t, hint).catch(() => null);
-      if (frame === null) continue;
+      const frame = await waitForWorker(
+        detector.detect(video, t, hint).catch(() => null),
+        FRAME_TIMEOUT_MS,
+        signal,
+      );
+      if (frame === null) {
+        // 단발성 오류는 건너뛴다. 연속 실패하면 앞부분만 분석에 쓰이지 않게 결과를 버린다.
+        // 사람이 안 보이는 프레임은 pose/face가 false인 응답이라 실패로 세지 않는다.
+        frameFailures += 1;
+        if (frameFailures >= MAX_FRAME_FAILURES_IN_A_ROW) return 'stopped';
+        continue;
+      }
+      frameFailures = 0;
       byTime.set(t, { ...prev, ...toTimelineFrame(frame) });
       found += 1;
     }
     if (signal?.aborted) return 'stopped';
-    return found > 0 ? 'complete' : 'unavailable';
+    return found > 0 ? 'complete' : 'stopped'; // 감지 결과가 없으면 모션 없이 업로드한다.
   } finally {
     detector.close();
   }
@@ -182,7 +222,7 @@ export async function detectVideoFile(
     const byTime = new Map<number, TimelineFrame>();
     const result = await detectPass(video, duration, byTime, null, options);
     if (result === 'stopped') return null;
-    if (result === 'unavailable') {
+    if (result === 'init-failed') {
       // 모델을 함께 올릴 수 없는 기기에서는 한 번에 하나씩 올리는 방식으로 다시 시도한다.
       for (const [index, pass] of PASSES.entries()) {
         const passResult = await detectPass(video, duration, byTime, pass, {
@@ -196,11 +236,12 @@ export async function detectVideoFile(
     options.onProgress?.(1);
     return frames.length > 0 ? frames : null;
   } catch {
+    // 영상/Worker를 사용할 수 없거나 감지 중 끊기면 부분 모션 없이 올린다.
     return null;
   } finally {
     if (video !== null) {
       video.removeAttribute('src');
-      video.load();
+      video.load(); // 잡고 있던 영상 풀기
     }
     URL.revokeObjectURL(url);
   }
