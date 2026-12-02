@@ -135,6 +135,18 @@ def test_one_voice_hiccup_does_not_end_the_practice(voice):
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); got = s.until_done()
         assert not any(e["type"] == "ERROR" for e in got) and any(e["type"] == "QUESTION_STARTED" for e in got)
 
+def test_deleting_the_talk_stops_a_practice_that_is_running(voice):
+    c, _, _ = voice
+    store = c.app.state.talks if hasattr(c.app.state, "talks") else None
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        session = store.talks["a1"].voice; assert session is not None and session.state != "closed"
+        assert c.delete("/api/talk/a1", headers=H).status_code == 200
+        end = time.monotonic() + 3
+        while session.state != "closed" and time.monotonic() < end: time.sleep(0.02)
+        assert session.state == "closed"                       # the practice was stopped with its talk
+        assert c.delete("/api/talk/a1", headers=H).json()["code"] == "unknown_talk"          # already gone: the backend treats this as done
+
 def test_my_own_question_is_asked(voice):
     c, _, _ = voice
     with c.websocket_connect("/ws/voice") as ws:
