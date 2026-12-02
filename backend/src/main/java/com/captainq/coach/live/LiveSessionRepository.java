@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface LiveSessionRepository extends JpaRepository<LiveSession, Long> {
@@ -18,4 +19,8 @@ public interface LiveSessionRepository extends JpaRepository<LiveSession, Long> 
     Optional<LiveSession> findByEngineLiveIdForUpdate(@Param("engineLiveId") String engineLiveId);
 
     Optional<LiveSession> findFirstByAttemptIdOrderByIdDesc(Long attemptId);
+
+    // 제안의 받아쓰기 세션 번호 전부 = Q&A 서버의 발표 번호(talk_id). 제안을 지울 때 Q&A 쪽 발표도 지우려고
+    @Query("select s.engineLiveId from LiveSession s where s.proposal.id = :proposalId")
+    List<String> findEngineLiveIdsByProposalId(@Param("proposalId") Long proposalId);
 }

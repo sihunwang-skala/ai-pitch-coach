@@ -12,9 +12,15 @@ import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -23,6 +29,7 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -164,6 +171,38 @@ public class S3ObjectStorage implements ObjectStorage {
             s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
         } catch (SdkException e) {
             log.warn("파일을 지우지 못함: key={}", key, e);
+        }
+    }
+
+    // 목록을 1,000개씩 받아 한 번에 지움 (DeleteObjects 한도도 1,000개). 목록을 받는 동안 지워도 다음 쪽은 이어 받는 표(continuationToken)로 받음
+    @Override
+    public void deleteAll(String prefix) {
+        if (!ObjectStorage.isFolderPrefix(prefix)) {
+            log.warn("폴더 모양이 아닌 접두어라 지우지 않음: prefix={}", prefix);
+            return;
+        }
+        int deleted = 0;
+        try {
+            String token = null;
+            do {
+                ListObjectsV2Response page = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(bucket).prefix(prefix).continuationToken(token).build());
+                List<ObjectIdentifier> keys = new ArrayList<>();
+                page.contents().forEach(object -> keys.add(ObjectIdentifier.builder().key(object.key()).build()));
+                if (!keys.isEmpty()) {
+                    DeleteObjectsResponse response = s3Client.deleteObjects(DeleteObjectsRequest.builder().bucket(bucket)
+                            .delete(Delete.builder().objects(keys).quiet(true).build()).build());
+                    deleted += keys.size() - response.errors().size();
+                    if (!response.errors().isEmpty()) {
+                        log.warn("폴더 안 파일 일부를 지우지 못함: prefix={} failed={} code={}", prefix,
+                                response.errors().size(), response.errors().getFirst().code());
+                    }
+                }
+                token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+            } while (token != null);
+            log.info("폴더 안 파일 지움: prefix={} count={}", prefix, deleted);
+        } catch (SdkException e) {
+            log.warn("폴더 안 파일을 지우지 못함: prefix={} deleted={}", prefix, deleted, e);
         }
     }
 

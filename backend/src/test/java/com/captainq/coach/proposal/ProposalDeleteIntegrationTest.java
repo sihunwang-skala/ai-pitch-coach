@@ -1,0 +1,134 @@
+package com.captainq.coach.proposal;
+
+import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.live.LiveSession;
+import com.captainq.coach.live.LiveSessionRepository;
+import com.captainq.coach.live.QaReport;
+import com.captainq.coach.live.QaReportRepository;
+import com.captainq.coach.live.QaReviewState;
+import com.captainq.coach.live.QaReviewStateRepository;
+import com.jayway.jsonpath.JsonPath;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 제안을 지우면 딸린 자료가 남지 않음 (보안 점검표 3번).
+ * 진짜 Postgres에서 받아쓰기 세션·질의응답 리포트·다시 출제 기록 줄이 FK(ON DELETE CASCADE)로 같이 지워지는지,
+ * 로컬 저장소에서 DB에 키가 없는 파일(옛 버전 문서·장표 그림, 끝내지 않은 업로드)까지 지워지고 다른 제안 파일은 남는지 봄.
+ * Docker가 없으면 건너뜀
+ */
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(properties = {
+        "spring.jpa.show-sql=false",
+        "analysis.poll-interval-ms=3600000",
+        "auth.jwt-secret=integration-test-secret-integration-test-secret",
+        "auth.required=true",
+        "qa-talk.base-url=",                // Q&A 서버로 보내지 않음
+        "engine.base-url=http://127.0.0.1:9", // 혹시 불러도 내 컴퓨터의 엔진(8000)을 건드리지 않게
+})
+@AutoConfigureMockMvc
+class ProposalDeleteIntegrationTest {
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
+
+    static final Path STORAGE_DIR = tempDir();
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("storage.local-dir", STORAGE_DIR::toString);
+        registry.add("document.storage-dir", () -> STORAGE_DIR.resolve("legacy").toString());
+    }
+
+    @Autowired
+    MockMvc mvc;
+    @Autowired
+    ProposalRepository proposalRepository;
+    @Autowired
+    LiveSessionRepository liveSessionRepository;
+    @Autowired
+    QaReportRepository qaReportRepository;
+    @Autowired
+    QaReviewStateRepository qaReviewStateRepository;
+    @Autowired
+    ObjectStorage objectStorage;
+
+    @Test
+    void 제안을_지우면_질의응답_줄과_제안_폴더의_파일이_모두_지워지고_다른_제안은_그대로() throws Exception {
+        Cookie user2 = login(2);
+        long id = createProposal(user2, "지울 제안");
+        long other = createProposal(user2, "남길 제안");
+        Proposal proposal = proposalRepository.findById(id).orElseThrow();
+
+        liveSessionRepository.save(LiveSession.opened(proposal, "live-del-1"));
+        qaReportRepository.save(new QaReport(proposal, "live-del-1", 1, "{\"status\":\"ready\"}"));
+        qaReviewStateRepository.save(new QaReviewState(proposal, "{\"practice\":1}"));
+
+        // DB에 키가 남지 않은 파일들 (옛 버전 문서, 끝내지 않은 업로드, 옛 버전 장표 그림)과 다른 제안 파일
+        objectStorage.put("proposals/" + id + "/RFP/v1.pdf", new byte[]{1}, "application/pdf");
+        objectStorage.put("proposals/staging/" + id + "/RFP/0f8c.pdf", new byte[]{2}, "application/pdf");
+        objectStorage.put("slides/" + id + "/5-v1/1.jpg", new byte[]{3}, "image/jpeg");
+        objectStorage.put("proposals/" + other + "/RFP/v1.pdf", new byte[]{4}, "application/pdf");
+
+        mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
+
+        assertThat(proposalRepository.findById(id)).isEmpty();
+        assertThat(liveSessionRepository.findByEngineLiveId("live-del-1")).isEmpty();
+        assertThat(qaReportRepository.existsByProposalId(id)).isFalse();
+        assertThat(qaReviewStateRepository.findByProposalId(id)).isEmpty();
+
+        assertThat(objectStorage.findSize("proposals/" + id + "/RFP/v1.pdf")).isEmpty();
+        assertThat(objectStorage.findSize("proposals/staging/" + id + "/RFP/0f8c.pdf")).isEmpty();
+        assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
+        assertThat(objectStorage.findSize("proposals/" + other + "/RFP/v1.pdf")).contains(1L);
+        assertThat(proposalRepository.findById(other)).isPresent();
+    }
+
+    private Cookie login(int n) throws Exception {
+        MvcResult result = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user" + n + "@captainq.dev\",\"password\":\"captainq" + n + "!\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return result.getResponse().getCookie("captainq_auth");
+    }
+
+    private long createProposal(Cookie cookie, String title) throws Exception {
+        MvcResult result = mvc.perform(post("/api/proposals").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"" + title + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.id")).longValue();
+    }
+
+    private static Path tempDir() {
+        try {
+            return Files.createTempDirectory("proposal-delete-test");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

@@ -15,6 +15,9 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.live.LiveSessionRepository;
+import com.captainq.coach.live.QaReportRepository;
+import com.captainq.coach.live.QaTalkClient;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
@@ -30,7 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -46,9 +51,12 @@ public class ProposalService {
     private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
     private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
     private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
-    private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
+    private final LiveSessionRepository liveSessionRepository; // 녹화 중 받아쓰기 세션 (줄은 DB가 같이 지움, 번호만 읽음)
+    private final QaReportRepository qaReportRepository;       // 질의응답 리포트 (줄은 DB가 같이 지움, 발표 번호만 읽음)
+    private final DocumentStorage documentStorage; // 문서 파일 (ObjectStorage + 예전 서버 폴더)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
+    private final QaTalkClient qaTalkClient;       // Q&A 서버의 발표 지우기 (커밋 뒤에만)
     private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
     // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
@@ -99,7 +107,7 @@ public class ProposalService {
                 request.qaMinutes());
     }
 
-    // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 영상·회차·문서 줄을 먼저 지우고(FK), 파일은 커밋 뒤에 지움. 없는 제안이면 404
+    // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 줄을 먼저 지우고(FK), 파일·엔진·Q&A 쪽은 커밋 뒤에 지움. 없는 제안이면 404
     @Transactional
     public void deleteProposal(Long id) {
         Proposal proposal = getProposalEntity(id);
@@ -139,7 +147,21 @@ public class ProposalService {
 
         String engineProjectId = proposal.getEngineProjectId(); // 줄을 지우기 전에 꺼내 둠
 
+        // Q&A 서버에 남은 발표(발표 글·문답) 번호. 받아쓰기 세션 번호가 곧 talk_id이고, 리포트 쪽 번호도 혹시 몰라 같이
+        Set<String> talkIds = new LinkedHashSet<>(liveSessionRepository.findEngineLiveIdsByProposalId(id));
+        talkIds.addAll(qaReportRepository.findTalkIdsByProposalId(id));
+
+        // 키가 DB에 안 남은 파일까지 치울 폴더 (옛 버전 문서·장표 그림, 끝내지 않은 업로드, 회차 폴더의 남은 파일)
+        // 숫자 id 뒤에 "/"를 붙여 다른 제안 폴더(예 7 → 70)는 건드리지 않음
+        List<String> folders = new ArrayList<>(List.of(
+                "proposals/" + id + "/",          // 문서 원본 (모든 버전)
+                "proposals/staging/" + id + "/",  // 주소만 받고 완료하지 않은 문서 업로드
+                SlidePreview.folderOf(id)));      // 장표 그림 (모든 버전)
+        attempts.stream().map(Attempt::getId).filter(attemptId -> attemptId != null)
+                .forEach(attemptId -> folders.add("videos/" + attemptId + "/")); // 회차의 영상·timeline (videos/{회차}/{영상}/…)
+
         // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문·메시지 → 제안). 순서가 바뀌면 FK 제약에 걸림
+        // 받아쓰기 세션·질의응답 리포트·다시 출제 기록(live_session, qa_report, qa_review_state)은 FK가 ON DELETE CASCADE라 제안과 같이 지워짐
         videoRepository.deleteAll(videos);
         attemptRepository.deleteAllByProposalId(id);
         documentRepository.deleteAllByProposalId(id);
@@ -149,10 +171,13 @@ public class ProposalService {
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
+        // 키로 하나씩 지운 뒤 폴더째 한 번 더: 폴더 지우기는 S3 목록 보기 권한이 필요해서, 권한이 없어도 DB에 있던 파일은 지워지게
         AfterCommit.run(() -> {
             videoKeys.forEach(objectStorage::delete);
-            documentKeys.forEach(documentStorage::delete);
+            documentKeys.forEach(documentStorage::delete); // 예전 서버 폴더(로컬)의 같은 파일도
             slidePreviewKeys.forEach(objectStorage::delete);
+            folders.forEach(objectStorage::deleteAll);
+            talkIds.forEach(qaTalkClient::deleteTalk); // 실패해도 로그만 (QaTalkClient.deleteTalk)
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
             if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
                 engineClient.deleteProject(engineProjectId);

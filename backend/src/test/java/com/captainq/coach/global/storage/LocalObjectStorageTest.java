@@ -70,4 +70,34 @@ class LocalObjectStorageTest {
         assertThatThrownBy(() -> storage().put("../../etc/passwd", new byte[0], "text/plain"))
                 .isInstanceOf(BusinessException.class);
     }
+
+    @Test
+    void 폴더째_지우면_그_제안_폴더만_없어짐() { // 제안 삭제 — proposals/7/을 지워도 proposals/70/은 그대로
+        LocalObjectStorage storage = storage();
+        storage.put("proposals/7/RFP/v1.pdf", new byte[]{1}, "application/pdf");
+        storage.put("proposals/7/SLIDES/0f8c/original.pptx", new byte[]{2}, "application/octet-stream");
+        storage.put("proposals/70/RFP/v1.pdf", new byte[]{3}, "application/pdf");
+
+        storage.deleteAll("proposals/7/");
+        storage.deleteAll("proposals/7/"); // 이미 없어도 에러 없음
+
+        assertThat(storage.findSize("proposals/7/RFP/v1.pdf")).isEmpty();
+        assertThat(storage.findSize("proposals/7/SLIDES/0f8c/original.pptx")).isEmpty();
+        assertThat(tempDir.resolve("proposals/7")).doesNotExist();
+        assertThat(storage.findSize("proposals/70/RFP/v1.pdf")).contains(1L);
+    }
+
+    @Test
+    void 폴더_모양이_아니거나_저장_폴더_밖이면_폴더째_지우지_않음() { // 실수로 저장소 전체를 지우지 않게
+        LocalObjectStorage storage = storage();
+        storage.put("proposals/7/RFP/v1.pdf", new byte[]{1}, "application/pdf");
+
+        storage.deleteAll("proposals/7"); // "/"로 안 끝남
+        storage.deleteAll("");
+        storage.deleteAll("/");
+        storage.deleteAll("proposals/../");
+        storage.deleteAll(null);
+
+        assertThat(storage.findSize("proposals/7/RFP/v1.pdf")).contains(1L);
+    }
 }
