@@ -1206,6 +1206,47 @@
      }
     }
    }
+  },
+  "/api/live/sessions/{live_id}": {
+   "delete": {
+    "tags": [
+     "분석"
+    ],
+    "summary": "실시간 받아 적기 세션 지우기(메모리의 녹화 중 전사)",
+    "description": "제안·회차를 지울 때 백엔드가 부른다(보안 점검표 3번, 인서 님 #256 — 구현기록 209).\n\n녹화 중 받아 적은 전사는 메모리 세션에만 있고, 분석 접수 때 회차 폴더 live_words.json으로 복사된다. 회차(리포트)를 지우면\n폴더째 지워지지만 메모리 세션은 남았다(질의응답이 업로드 뒤에도 최종 전사를 받아 가도록 일부러 남김, 구현기록 186).\n이 주소가 그 메모리 세션을 바로 지운다. 음성은 원래 저장하지 않는다.",
+    "operationId": "delete_live_session_api_live_sessions__live_id__delete",
+    "parameters": [
+     {
+      "name": "live_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Live Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{live_id, deleted} — 없던 세션이어도 200(deleted false), 여러 번 불러도 됨",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {

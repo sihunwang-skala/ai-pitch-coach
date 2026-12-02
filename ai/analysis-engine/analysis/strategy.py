@@ -136,6 +136,9 @@ ROW_RE = _RowRe()
 INLINE_RE = re.compile(r"배점\s*(\d+(?:\.\d+)?)\s*점")
 # [E5] 칸 나눔 표의 구역 칸 "정성적 평가 (65) | 사업 이해도 | 10 | …" — 이름(숫자·괄호 없음, 20자 이내) (배점) | 나머지
 _PIPE_SEC_RE = re.compile(r"^\s*(?P<name>[^\d()|]{1,20}?)\s*\(\s*\d{1,3}(?:\.\d+)?\s*점?\s*\)\s*\|\s*(?P<rest>.+)$")
+# [E5] PDF 글의 구역 칸: 괄호 배점만 있는 줄 "(65)", 줄 앞에 붙은 구역 "입찰가격(20) 입찰가격 20 …"
+_BARE_SEC_RE = re.compile(r"\(\s*\d{1,3}(?:\.\d+)?\s*점?\s*\)")
+_INLINE_SEC_RE = re.compile(r"^\s*(?P<name>[^\d()|\s][^\d()|]{0,19}?)\s*\(\s*\d{1,3}(?:\.\d+)?\s*점?\s*\)\s+(?P<rest>\S.*\d.*)$")
 # 표 앞 제목의 총점("5. 평가 기준 (기술 80점)"), 문서 전체의 기술 배점("기술평가 90점", "기술 80점+가격 20점")
 DECLARED_RE = re.compile(r"기술\s*(?:평가|능력\s*평가)?\s*(?:점수)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*점")
 NEAR_TOTAL_RE = re.compile(r"(\d+(?:\.\d+)?)\s*점\s*(?:만점)?\s*\)?\s*$|총\s*(\d+(?:\.\d+)?)\s*점|(\d+(?:\.\d+)?)\s*점\s*만점")
@@ -373,6 +376,18 @@ def _line_table(text):
             m = ROW_RE.match(s)
         elif s.lstrip().startswith("|") and pending_parent:
             s = s.lstrip()[1:].strip()
+            m = ROW_RE.match(s)
+        # [E5] PDF 글(pypdf)에서 칸 합치기 구역 칸이 두 줄("정성적평가" / "(65)")로, 또는 줄 앞에 붙어("입찰가격(20) 입찰가격 20 …")
+        #   나온다(데모 한빛시 RFP PDF 12/2, 구현기록 200). 구역 이름은 다음 항목들의 부모로, 괄호 배점 줄은 버린다
+        nxt_s = rows[k + 1][1].strip() if k + 1 < len(rows) else ""
+        if not m and _BARE_SEC_RE.fullmatch(nxt_s) and len(s.strip()) <= 20 and not re.search(r"\d", s):
+            pending_parent = s.strip()
+            continue
+        if not m and _BARE_SEC_RE.fullmatch(s.strip()):
+            continue
+        mi = None if mp else _INLINE_SEC_RE.match(s)
+        if mi:
+            pending_parent, s = mi.group("name").strip(), mi.group("rest")
             m = ROW_RE.match(s)
         if not m:
             nxt = rows[k + 1][2] if k + 1 < len(rows) else None
@@ -957,6 +972,14 @@ LLM_NEAR_BEFORE, LLM_NEAR_AFTER = 2, 8
 _PTS_TOK = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d+)?)(?![\d,]|\s?(?:개월|년|%|명|시간|일|건|원|억|만|차|단계|호|조|월|등급|개|곳|쪽|분|초|배|회|\)))")
 
 
+def _grand_subtotal(ln):
+    """표 끝의 "소 계 100"(기술평가 전체 소계)인가 — 부문 소계("소 계 20")와 가르려고 숫자가 50 이상일 때만 (구현기록 205).
+    한국보건사회연구원 RFP(E6 독립 검증)는 배점표가 쪽을 넘고 끝 줄이 "소 계 100"이라 구역이 첫 쪽에서 끊겨 합계가 85로 모자랐다"""
+    d = _ds(ln)
+    m = re.match(r"소계(\d+(?:\.\d+)?)", d)
+    return bool(m) and float(m.group(1)) >= 50
+
+
 def _llm_zone(lines, zones):
     """LLM에 줄 배점표 구역: 머리글 후보 중 "끝 줄(합계 줄, 없으면 규칙 읽기가 멈춘 줄)까지의 숫자 줄"이 가장 많은 것.
     합계 줄은 머리글 3줄 뒤부터 찾는다(전남 꼴처럼 "계 100"이 머리글 바로 아래 있으면 규칙 읽기가 멈춘 줄까지).
@@ -965,7 +988,7 @@ def _llm_zone(lines, zones):
     for h, rule_end, _n in zones:
         tot = next((j for j in range(h + 4, min(len(lines), h + LLM_ZONE_MAX_LINES))
                     if _TOTAL_RE.match(lines[j].strip()) or _ds(re.split(r"\s{2,}", lines[j].strip())[0]) in ("합계", "총계")
-                    and re.search(r"\d", lines[j])), None)
+                    and re.search(r"\d", lines[j]) or _grand_subtotal(lines[j])), None)
         end = max(rule_end, (tot + 1) if tot is not None else 0)
         end = min(end, h + LLM_ZONE_MAX_LINES)
         start = max(0, h - 1)  # 머리글 위 제목 한 줄까지만 — 더 위의 본문("입찰가격평가 : 10점")은 보내지 않음
@@ -1467,3 +1490,62 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
             strategy["risks"].append({"req": p["req"], "text": f"요구사항 {p['req']}의 충족 방법에 회사 정보 근거가 없음",
                                       "why": "실적으로 뒷받침하지 못하면 질문이 나온다", "auto": True})
     return strategy
+
+
+# ── [E3] 공식 용어 자동 후보 (구현기록 201) ─────────────────────
+# 왜: 용어 점검(RC6·crosscheck.check_terms)은 발표 건의 terms 칸이나 전략(build, LLM)의 terms가 있어야 돈다. 팀 앱은 terms를 보내지
+#     않고 전략도 만들지 않아 팀 앱 분석에서는 RC6가 늘 "확인 안 함"이었다(계획 9-2). → RFP 글에서 코드로 후보를 뽑는다(LLM 없음, 매번 같음).
+# 방법: ① 「」·『』 안 이름(시스템·플랫폼 이름 — 전남 RFP「AI 오픈 플랫폼」) ② "사업명" 줄의 값에서 앞 연도("2026년")와 뒤 꼬리
+#     ("구축 사업"·"사업"·"용역"·"구축")를 뗀 핵심 이름. 「」가 사업명 안에 있으면 그 이름만 쓴다(사업명 전체는 발표에서 줄여 말함).
+#     ①은 글 앞 HEAD_CHARS 안에서만, 법령·규정·가이드 이름은 뺌. 실제 RFP 4건 + 한빛시로 확인: 한빛시 → "한빛시 AI 민원 안내 서비스"(엔진 예시 세트에 사람이 넣은 값과 같음)
+# 한계: 사업명이 쪽 머리말 목차("1. 사업명· · · 2")에만 있으면 건너뜀. 공식 용어가 RFP 본문 다른 곳에만 있으면 못 찾음
+_QUOTE_NAME = re.compile(r"[「『]\s*([^」』\n]{2,30}?)\s*[」』]")
+_BIZ_LINE = re.compile(r"(?:사|과)\s*업\s*명\s*\)?\s*[:：|]?\s*(?P<v>[^\n|·]{4,80})")  # 과업명(연구 용역 RFP, 수협 E6)
+# 사업명 칸이 아니라 실적·인력 표 머리글("사업명 | 사업개요 용역금액(천원) 참여기간 … 발주처 비고")인 줄 — 머리글 낱말이 둘 이상이면 건너뜀
+_TABLE_HEAD_WORDS = re.compile(r"사업개요|용역금액|참여기간|발주처|비고|담당업무|계약금액|수행기간|직위")
+# pypdf가 숫자를 줄 끝으로 옮긴 사업명("년 년 정보시스템 … 사업 : 2027 ~2028 □") — 앞 짝 잃은 "년"·뒤 ": 숫자…" 꼬리를 뗀다 (구현기록 205)
+_ORPHAN_HEAD = re.compile(r"^(?:\s*(?:년|월|차|회)\s+)+")
+_MOVED_TAIL = re.compile(r"\s*[:：]\s*[\d\s~.년월□]*$|\s*□\s*$")
+_BIZ_TAIL = re.compile(r"\s*(?:구축\s*)?(?:사업|용역)\s*$|\s*구축\s*$")
+MAX_AUTO_TERMS = 3
+HEAD_CHARS = 3000  # 「」 이름은 앞부분(표지·사업 개요)에서만 — 뒤쪽 「」는 서식·참고 문서 이름이 많음(U-LMS·수출입은행에서 확인)
+# 「」 안의 법령·규정 이름은 공식 용어가 아님(디지털새싹「고등교육법」, 수출입은행「…보안 가이드라인」에서 확인)
+_LAW_NAME = re.compile(r"(?:법|법률|령|규칙|규정|기준|지침|가이드라인|가이드|조건|고시|훈령|조례|조|항|호)(?:\s*제?\s*\d+\s*(?:조|항|호)(?:의\s*\d+\s*항?)?)?\s*(?:\([^)]*\))?\s*$")
+
+
+def auto_terms(rfp_text):
+    """RFP 글 → [{term, quote}] (최대 3개, 원문에 그대로 있는 말만). 글이 없으면 []."""
+    text = rfp_text or ""
+    out = []
+
+    def add(t, quote):
+        t = re.sub(r"\s+", " ", t).strip(" :：|-·")
+        t = re.sub(r"^\d{4}\s*년\s*", "", t)  # 앞 연도("2025년 지역 주도형 …")
+        t = re.sub(r"\s+[가-힣]$", "", t)  # 줄이 끊긴 끝 글자 하나("… 시스템 구", U-LMS)
+        if _LAW_NAME.search(t):
+            return
+        if any(t in x["term"] or x["term"] in t for x in out):
+            return  # 이미 뽑은 이름과 겹침("…컨설팅" ↔ "…컨설팅 용역")
+        if len(t) >= 3 and t in re.sub(r"\s+", " ", text):
+            out.append({"term": t, "quote": quote.strip()[:80]})
+    for m in _BIZ_LINE.finditer(text):
+        v = m.group("v").strip()
+        if len(_TABLE_HEAD_WORDS.findall(v)) >= 2:
+            continue  # 실적·인력 표 머리글
+        v = _MOVED_TAIL.sub("", _ORPHAN_HEAD.sub("", v)).strip()
+        if re.search(r"[·.]{3,}|\d+\s*$", v) and len(re.sub(r"[·.\s\d]", "", v)) < 4:
+            continue  # 목차 줄
+        inner = _QUOTE_NAME.findall(v)
+        if inner:
+            for t in inner:
+                add(t, m.group(0))
+        else:
+            core = _BIZ_TAIL.sub("", re.sub(r"^\s*\d{4}\s*년\s*", "", v))
+            add(core, m.group(0))
+        break  # 사업명은 첫 줄만(뒤의 "사업명"은 실적 표 머리 등)
+    for m in _QUOTE_NAME.finditer(text[:HEAD_CHARS]):
+        if len(out) >= MAX_AUTO_TERMS:
+            break
+        add(m.group(1), text[max(0, m.start() - 20):m.end() + 10])
+    return out[:MAX_AUTO_TERMS]
+
