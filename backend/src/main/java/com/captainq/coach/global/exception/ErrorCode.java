@@ -26,6 +26,10 @@ public enum ErrorCode {
     // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
     SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 DocumentStorage.MAX_SIZE_BYTES · application.yaml의 multipart 제한과 같이 바꾸기
+    // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 맞지 않아요"),
+    EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "회차를 찾을 수 없어요"),

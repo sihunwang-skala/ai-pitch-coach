@@ -1,0 +1,131 @@
+package com.captainq.coach.auth;
+
+import com.captainq.coach.auth.oauth2.CookieAuthorizationRequestRepository;
+import com.captainq.coach.auth.oauth2.SocialClientRegistrations;
+import com.captainq.coach.auth.oauth2.SocialLoginHandlers;
+import com.captainq.coach.global.exception.ErrorCode;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.savedrequest.NullRequestCache;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 로그인 규칙 (12/2 인서 님)
+ * - /api/auth/signup·login·logout·oauth2/**, /api/health는 누구나. 나머지 /api/**는 로그인 필요 → 401 {code:UNAUTHORIZED}
+ * - /api 밖(Swagger, /internal/engine-archive 등 엔진이 부르는 주소)은 지금처럼 열어 둠 (엔진 보관함은 자체 토큰으로 막음)
+ * - 세션을 안 만듦: 로그인은 JWT 쿠키(AuthTokenService), 간편 로그인 중간 상태도 쿠키(CookieAuthorizationRequestRepository)
+ * - CSRF는 끔: 쿠키가 SameSite=Lax라 다른 사이트의 POST·PUT·DELETE에는 로그인 쿠키가 안 실림
+ */
+@Configuration
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET) // 웹 없이 켜는 시험에서는 빠짐
+public class SecurityConfig {
+
+    static final String AUTHORIZATION_BASE = "/api/auth/oauth2/authorization";
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
+                                                   AuthProperties properties, ClientRegistrationRepository registrations) {
+        SocialLoginHandlers handlers = new SocialLoginHandlers(authService, tokenService, properties);
+        http
+                .csrf(csrf -> csrf.disable())
+                .httpBasic(basic -> basic.disable())
+                .formLogin(form -> form.disable())
+                .logout(logout -> logout.disable()) // 로그아웃은 AuthController (쿠키 지우고 204)
+                .requestCache(cache -> cache.requestCache(new NullRequestCache()))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login", "/api/auth/logout").permitAll()
+                        .requestMatchers("/api/auth/oauth2/**").permitAll()
+                        .requestMatchers("/api/health").permitAll()
+                        .requestMatchers("/api/**").authenticated()
+                        .anyRequest().permitAll())
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(unauthorized())
+                        .accessDeniedHandler((request, response, denied) -> writeUnauthorized(response)))
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService), UsernamePasswordAuthenticationFilter.class)
+                .oauth2Login(oauth -> oauth
+                        .authorizationEndpoint(endpoint -> endpoint
+                                .authorizationRequestResolver(onlyConfigured(registrations))
+                                .authorizationRequestRepository(new CookieAuthorizationRequestRepository(tokenService, properties)))
+                        .redirectionEndpoint(endpoint -> endpoint.baseUri(SocialClientRegistrations.CALLBACK_PATH + "*"))
+                        .authorizedClientRepository(new NoStoreAuthorizedClientRepository())
+                        .successHandler(handlers.success())
+                        .failureHandler(handlers.failure()));
+        return http.build();
+    }
+
+    // 클라이언트 ID가 없는(꺼진) 서비스는 null → 필터가 넘기고 AuthController.socialDisabled가 /login?error=oauth로 보냄
+    private static OAuth2AuthorizationRequestResolver onlyConfigured(ClientRegistrationRepository registrations) {
+        DefaultOAuth2AuthorizationRequestResolver delegate =
+                new DefaultOAuth2AuthorizationRequestResolver(registrations, AUTHORIZATION_BASE);
+        return new OAuth2AuthorizationRequestResolver() {
+            @Override
+            public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+                try {
+                    return delegate.resolve(request);
+                } catch (IllegalArgumentException e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public OAuth2AuthorizationRequest resolve(HttpServletRequest request, String clientRegistrationId) {
+                try {
+                    return delegate.resolve(request, clientRegistrationId);
+                } catch (IllegalArgumentException e) {
+                    return null;
+                }
+            }
+        };
+    }
+
+    private static AuthenticationEntryPoint unauthorized() {
+        return (request, response, exception) -> writeUnauthorized(response);
+    }
+
+    private static void writeUnauthorized(HttpServletResponse response) throws java.io.IOException {
+        ErrorCode code = ErrorCode.UNAUTHORIZED;
+        response.setStatus(code.getStatus().value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write("{\"code\":\"" + code.name() + "\",\"message\":\"" + code.getMessage() + "\"}");
+    }
+
+    // 서비스(구글 등)의 액세스 토큰은 로그인에만 쓰고 버림. 기본값은 서버 메모리에 사용자마다 쌓아 둠
+    private static final class NoStoreAuthorizedClientRepository implements OAuth2AuthorizedClientRepository {
+        @Override
+        public <T extends OAuth2AuthorizedClient> T loadAuthorizedClient(String clientRegistrationId,
+                org.springframework.security.core.Authentication principal, HttpServletRequest request) {
+            return null;
+        }
+
+        @Override
+        public void saveAuthorizedClient(OAuth2AuthorizedClient authorizedClient,
+                org.springframework.security.core.Authentication principal, HttpServletRequest request,
+                HttpServletResponse response) {
+        }
+
+        @Override
+        public void removeAuthorizedClient(String clientRegistrationId,
+                org.springframework.security.core.Authentication principal, HttpServletRequest request,
+                HttpServletResponse response) {
+        }
+    }
+}

@@ -66,3 +66,22 @@ slide-preview: # 발표 자료를 장마다 그림으로 (스크립트 화면의
 
 document: # 문서 원본은 storage(배포 S3 · 로컬 storage.local-dir)에 저장함. 이 폴더는 12/1 전에 로컬에서 올린 파일을 읽기·지우기만 (커밋하지 않음)
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}
+
+auth: # 로그인 (12/2). /api/**는 로그인 필요 (/api/auth·/api/health 빼고). 값은 환경 변수(배포는 k8s Secret)로만
+  front-url: ${FRONT_URL:http://localhost:5173}   # 간편 로그인 뒤 돌아갈 화면 (성공 /auth/callback, 실패 /login?error=oauth)
+  jwt-secret: ${AUTH_JWT_SECRET:}   # 로그인 쿠키 서명 비밀 값 32바이트 이상 (openssl rand -base64 48). 비면 켤 때마다 새로 만듦 → 배포는 꼭 넣기
+  session-ttl: 7d                   # 로그인 유지 시간
+  cookie:
+    name: captainq_auth
+    secure: ${AUTH_COOKIE_SECURE:true}   # https에서만 쿠키 보냄. Chrome·Firefox는 http://localhost도 됨, Safari로 로컬 확인하면 false
+  oauth2:
+    redirect-base: ${OAUTH2_REDIRECT_BASE:${FRONT_URL:http://localhost:5173}}   # 서비스가 돌아올 주소 = 이 값 + /api/auth/oauth2/callback/{google|kakao|naver}. 각 콘솔에 등록
+    google: # 클라이언트 ID가 비면 그 서비스 간편 로그인은 꺼짐 (누르면 /login?error=oauth)
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+    kakao:
+      client-id: ${KAKAO_CLIENT_ID:}         # REST API 키
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+    naver:
+      client-id: ${NAVER_CLIENT_ID:}
+      client-secret: ${NAVER_CLIENT_SECRET:}
