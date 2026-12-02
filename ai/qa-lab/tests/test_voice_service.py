@@ -27,6 +27,7 @@ class FakeTTS:
     async def stream(self, text, voice=None):
         self.said.append(text)
         if self.fail: raise RuntimeError("tts down")
+        if getattr(self, "fail_first", 0) > 0: self.fail_first -= 1; raise RuntimeError("tts hiccup")
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
 
 @pytest.fixture
@@ -127,6 +128,12 @@ def test_no_voice_for_the_question_is_an_error_the_screen_can_show(voice):
     c, _, tts = voice; tts.fail = True
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until(lambda e: e["type"] == "ERROR")
+
+def test_one_voice_hiccup_does_not_end_the_practice(voice):
+    c, _, tts = voice; tts.fail_first = 1
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); got = s.until_done()
+        assert not any(e["type"] == "ERROR" for e in got) and any(e["type"] == "QUESTION_STARTED" for e in got)
 
 def test_my_own_question_is_asked(voice):
     c, _, _ = voice
