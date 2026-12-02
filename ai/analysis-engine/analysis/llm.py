@@ -979,47 +979,167 @@ MIN_OVERLAP = 0.0
 ENUM_UNITS = ("곳", "개")
 
 
-def _missing_numbers(message, quote, sentences, t):
-    """메시지에 든 '숫자 + 단위' 중 인용(+앞 3문장·뒤 3문장)에 없는 것의 원문 조각 목록. 메시지에 숫자가 없으면 [].
+# 발표 전체에서 메시지 숫자를 찾을 때 "같은 내용을 말한 문장"으로 볼 증거: 메시지에서 그 숫자 앞뒤 낱말 몇 개까지 볼지 [설계값].
+# 3이면 "최소 목표 4,200명 대비"의 4,200명 → 최소·목표·대비, "8시간 기본연수 뒤 현장에" → 기본연수·현장… 처럼 그 숫자를 꾸미는
+# 낱말이 들어온다. 더 넓히면 메시지의 다른 숫자 쪽 낱말까지 섞여 다른 맥락의 같은 숫자를 받아 줄 위험이 커진다 (구현기록 197)
+NEAR_WORDS = 3
+# 먼 길의 대상 확인에서 "바로 앞 낱말"로 치지 않는 사과·정정 말 (구현기록 203)
+SAY_SORRY = re.compile(r"죄송|미안|정정|아니|다시|잘못")
+
+# 고쳐 말함 사이말(메시지 숫자 확인 전용): "5,000명, 아 죄송합니다 6,000명"처럼 사과·정정 말이 끼면 앞 값은 철회한 값이다.
+# crosscheck.CORRECTION_GAP(숫자 대조용)은 빈칸·쉼표·"아니"만 받아 이 꼴을 못 잡는다. 숫자 대조 규칙은 그대로 두고 여기서만 더한다.
+# 정정 말이 하나 이상 있어야 한다(쉼표만 있는 "3개월, 6개월" 나열은 crosscheck 규칙대로만 본다) [설계값, 구현기록 197]
+SAY_AGAIN_GAP = re.compile(r"^[\s,.…·]*(?:(?:아|어|음|아니|아니요|아니고|아니라|말고|죄송합니다|죄송해요|미안합니다|정정합니다|"
+                           r"정정하겠습니다|정정|다시\s*말씀드리면|잘못\s*말씀드렸습니다|잘못\s*말했습니다)[\s,.…·]*)+$")
+
+# 낱말 끝 서술어("교육한다"·"관리하겠습니다"·"보장합니다")를 떼서 "교육"·"관리"·"보장"으로 맞춘다. crosscheck.JOSA는 "합니다"만 뗀다 [설계값]
+_VERB_END = re.compile(r"(하겠습니다|했습니다|합니다|한다|하는|하고|하며|하여|해서|하기|하면|할)$")
+
+
+def _content_words(text, spans):
+    """글의 내용 낱말 [(시작 자리, 낱말)]. spans = 숫자 자리 [(시작, 끝)] — 그 자리는 빈칸으로 가려 숫자를 낱말로 세지 않는다.
+
+    낱말 다듬기: 한글·영문 2글자 이상 → 끝 조사(crosscheck.JOSA)·서술어 끝(_VERB_END) 떼기 → 흔한 말(crosscheck.STOP·
+    search.STOP — "이상"·"모든"·"있습니다" 등)·단위 낱말(crosscheck.UNITS)·한 글자 빼기.
+    앞 2글자(crosscheck.stems)나 두 글자 묶음(search.tokens)이 아니라 다듬은 낱말 전체로 비교한다: 10분 전사의
+    "참여·협업 20%"(성과 평가 비율)가 메시지 "사각지대 참여자 비율 20%"와 앞 2글자 "참여"로 겹쳐 잘못 전달이 되는 것을 막으려고 (구현기록 197)
+    """
+    from . import crosscheck, search
+    chars = list(text or "")
+    for a, b in spans:
+        chars[a:b] = " " * (b - a)
+    out = []
+    for m in re.finditer(r"[가-힣A-Za-z]{2,}", "".join(chars)):
+        w = crosscheck.JOSA.sub("", m.group(0)) if len(m.group(0)) > 2 else m.group(0)
+        w = _VERB_END.sub("", w) if len(w) > 3 else w
+        w = w.lower()
+        if len(w) < 2 or w in crosscheck.STOP or w in search.STOP or w in crosscheck.UNITS:
+            continue
+        out.append((m.start(), w))
+    return out
+
+
+def _final_numbers(text):
+    """문장에서 말한 '숫자 + 단위' 중 고쳐 말해 철회한 앞 값을 뺀 것 [(값, 단위)].
+
+    철회 판단: crosscheck._correction(숫자 대조와 같은 규칙: "200통, 아니 300통", "2분이 2시간씩") 또는 같은 단위 두 숫자 사이가
+    사과·정정 말뿐(SAY_AGAIN_GAP: "5,000명, 아 죄송합니다 6,000명"). 고친 뒤 값(6,000명)은 남는다 (구현기록 167·197)
+    """
+    from . import crosscheck
+    nums = crosscheck._said_numbers(text)
+    out = []
+    for i, x in enumerate(nums):
+        nxt = nums[i + 1] if i + 1 < len(nums) else None
+        if crosscheck._correction(text, nums, i):
+            continue
+        if nxt and nxt["unit"] == x["unit"] and SAY_AGAIN_GAP.match(text[x["b"]:nxt["a"]]):
+            continue
+        out.append((x["v"], x["unit"]))
+    return out
+
+
+def _missing_numbers(message, quote, sentences, t, found=None):
+    """메시지에 든 '숫자 + 단위' 중 발표에서 말했다고 볼 수 없는 것의 원문 조각 목록. 메시지에 숫자가 없으면 [].
 
     왜: 낱말 겹침을 끈 뒤 "일부만·주제만" 말한 것을 거를 장치가 AI 판단뿐이었다. 11/27 녹화01에서 M5 "정답률 90%에
         못 미치는 항목은 확대하지 않는다"를 '90%' 없이 말했고(인용 "기대에 못 미치는 항목은 확대하지 않습니다"),
         M6 "대기 시간을 7분에서 3분 안쪽으로"를 주제만 말했는데(인용 "대기 시간이 길다는 불만") AI는 둘 다 전달로 봄
         (구현기록 105 끝·114). 제안 발표의 메시지는 숫자가 약속의 핵심이라, 숫자를 빼면 전달이 아니다
     방법: crosscheck.numbers_in으로 메시지·문맥의 숫자를 읽어(한글 숫자 "여섯 달" = 6개월, "구십 퍼센트" = 90%,
-        "일 년" = 1년) 값과 단위가 같은 것이 문맥에 있는지 본다.
-        - 문맥 = 인용 + 인용 문장 앞 3문장·뒤 3문장. 처음엔 앞뒤 1문장이었는데 시험 세트(tools/message_testset.py)에서
+        "일 년" = 1년) 값과 단위가 같은 것을 아래 두 길 중 하나로 찾으면 "말함"이다.
+        ① 창 안: 인용 + 인용 문장 앞 3문장·뒤 3문장. 처음엔 앞뒤 1문장이었는데 시험 세트(tools/message_testset.py)에서
           나눠 말한 메시지(두 문장 사이에 다른 문장 2개)의 숫자를 놓쳐 맞게 전달한 것을 빠뜨림으로 만듦(2건, 구현기록 114)
+        ② 발표 전체 + 공유 낱말 (구현기록 197): 창 밖이라도 발표 어느 문장이든 같은 값·같은 단위가 있고(고쳐 말해 철회한 앞 값은
+          빼고 최종 값만 — _final_numbers), 그 문장이 메시지에서 그 숫자 앞뒤 NEAR_WORDS개 내용 낱말(_content_words) 중
+          하나 이상을 그대로 가지고 있으면 인정한다.
+          왜: 12/2 재시험(디지털새싹 확장 15칸, docs/LLM후보_재시험_1202.md)에서 "최소 목표 4,200명"은 발표 앞부분,
+          "6,000명·143%"는 뒷부분에 흩어져 있어, AI가 "전달"이라 답하고 인용도 맞는데 세 모델 모두 4~6칸을 '부분'으로 깎음.
+          왜 그냥 발표 전체가 아닌가: 같은 숫자가 다른 맥락에 나오면(10분 전사의 성과 배점 "참여·협업 20%" ↔ 메시지 "사각지대
+          참여자 비율 20%") 말하지 않은 메시지를 "전달"로 만든다. 잘못 전달이 가장 해로운 오류라 같은 내용이라는 증거(공유 낱말)를 함께 요구
         - 값 1("한 곳", "1개")과 100%는 보지 않는다. "하나의 저장소로", "모든 통화를"처럼 숫자 없이 말하는 게 보통이라
           (시험 세트 2건 잘못 빠뜨림). 약속의 핵심인 숫자(90%, 7분→3분, 370통)는 이런 말로 바꾸기 어렵다
         - 곳·개(ENUM_UNITS)는 보지 않는다. "세 곳에서 같은 답"을 "전화든 누리집이든 메신저든"처럼 하나씩 들어 말하면
           숫자가 없다(11/27 녹화01 M2 — 정답 전달인데 빠뜨림으로 나옴, 구현기록 114)
         - "백 개 중 아흔다섯 개" = 95% 같은 비율 바꿔 말하기는 못 읽는다(시험 세트 1건 잘못 빠뜨림, 남은 한계)
+    found: dict를 넘기면 찾은 숫자마다 어느 길로 찾았는지 적는다(디버그용) —
+        {원문 조각: {"how": "창 안"}} 또는 {원문 조각: {"how": "발표 전체", "t": 문장 시각, "shared": [공유 낱말]}}
     """
-    from .crosscheck import numbers_in
-    want = [(v, u, f) for v, u, f in numbers_in(message)
-            if v != 1 and not (u == "%" and v == 100) and u not in ENUM_UNITS]
-    if not want:
+    from .crosscheck import _said_numbers, _scan, numbers_in
+    scanned = [(v, u, f, a, b) for v, u, f, a, b in _scan(message)
+               if v != 1 and not (u == "%" and v == 100) and u not in ENUM_UNITS]
+    if not scanned:
         return []
     i = next((k for k, s in enumerate(sentences) if s["start"] == t), None)
-    ctx = " ".join([quote] + ([s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else []))
+    # 인용 위치를 찾았으면 인용 글은 따로 넣지 않는다: 인용은 그 문장의 일부라, 정정 앞에서 잘린 인용("취약계층 교육은 6000명")을
+    #   별도 발화처럼 넣으면 철회한 6000이 최종 값으로 되살아났다(지원 님 #220 재리뷰, 구현기록 204). 원래 전사 문장으로 판단한다
+    pieces = [s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else [quote]
+    ctx = " ".join(pieces)
     have = numbers_in(ctx)
-    return [frag for v, u, frag in want if not any(abs(v - hv) < 1e-6 and u == hu for hv, hu, _ in have)]
+    # 창 안에서도 고쳐 말해 철회한 앞 값은 뺀다(지원 님 #220 리뷰: "6000명, 아 죄송합니다 4200명으로 정정"의 6000을 인정하던 길).
+    #   철회된 값이 창 안 다른 곳에서 최종 값으로 또 나오면 그대로 둔다 (구현기록 203)
+    final = {(v, u) for p_ in pieces for v, u in _final_numbers(p_)}
+    dropped = {(x["v"], x["unit"]) for p_ in pieces for x in _said_numbers(p_)} - final
+    have = [h for h in have if not any(abs(h[0] - dv) < 1e-6 and h[1] == du for dv, du in dropped)]
+    # 메시지 낱말(숫자 자리는 가림) — 숫자마다 앞뒤 NEAR_WORDS개를 그 숫자의 "주변 낱말"로 쓴다
+    mwords = _content_words(message, [(a, b) for _, _, _, a, b in _scan(message)])
+    # 발표 문장마다 (철회 뺀 숫자, 내용 낱말 집합)은 숫자가 창 밖일 때만 한 번 만든다
+    whole = None
+    miss = []
+    for v, u, frag, a, b in scanned:
+        if any(abs(v - hv) < 1e-6 and u == hu for hv, hu, _ in have):
+            if found is not None:
+                found[frag] = {"how": "창 안"}
+            continue
+        near = {w for _, w in [x for x in mwords if x[0] < a][-NEAR_WORDS:] + [x for x in mwords if x[0] >= b][:NEAR_WORDS]}
+        if whole is None:
+            whole = []
+            for s in sentences:
+                fin = _final_numbers(s["text"])
+                if fin:
+                    spans = [(x, y, vv, uu) for vv, uu, _, x, y in _scan(s["text"])]
+                    cw = _content_words(s["text"], [(x, y) for x, y, *_ in spans])
+                    whole.append((s, fin, {w for _, w in cw}, cw, spans))
+        mall = {w for _, w in mwords}
+
+        def same_target(cw, spans):
+            """[E1 #220 리뷰, 구현기록 203] 먼 문장에서 그 숫자 바로 앞 내용 낱말(숫자가 세는 대상·지표)이 메시지에 없는 말이면 다른 대상.
+            "내부 직원 교육 참가자는 6000명" ↔ 메시지 "취약계층 디지털 교육을 6000명에게": 공유 낱말 '교육'은 있지만 대상 '참가자'가 다름.
+            바로 앞이 사과·정정 말("아 죄송합니다 6,000명")이거나 앞 낱말이 없으면 막지 않는다(공유 낱말 조건은 그대로)"""
+            for x, y, vv, uu in spans:
+                if abs(vv - v) < 1e-6 and uu == u:
+                    prev = [w for k, w in cw if k < x]
+                    w = prev[-1] if prev else ""
+                    # 조사가 덜 떨어진 꼴("목표인" ↔ 메시지 "목표")도 같은 말로: 한쪽이 다른 쪽으로 시작하면(2글자 이상) 같음
+                    if not w or SAY_SORRY.search(w) or any(w.startswith(m) or m.startswith(w) for m in mall if len(m) >= 2):
+                        return True
+            return False
+        hit = next(((s, sorted(near & words)) for s, fin, words, cw, spans in whole
+                    if near & words and any(abs(v - hv) < 1e-6 and u == hu for hv, hu in fin) and same_target(cw, spans)), None)
+        if hit:
+            if found is not None:
+                found[frag] = {"how": "발표 전체", "t": hit[0]["start"], "shared": hit[1]}
+            continue
+        miss.append(frag)
+    return miss
 
 
 def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=False):
     """messages: [{"id": "M1", "text": ...}] → 메시지마다 전달함/빠뜨림, 인용, 시각.
 
     입력: 전사문 문장, 꼭 전달할 메시지, 제목, warn, votes(기본 3), _retry(안에서만 씀)
-    출력: {checks: [{id, text, pass, llm_pass, quote, t, reason, rejected, overlap, votes, unstable, level, missing_numbers}],
+    출력: {checks: [{id, text, pass, llm_pass, quote, t, reason, rejected, overlap, votes, unstable, level, missing_numbers,
+                     numbers_found}],
            delivered, total, partial, model} (다시 물었으면 retried도). 메시지나 전사문이 없으면 None.
           level = "전달"/"부분"/"미전달", missing_numbers = '부분'일 때 빠진 숫자 조각, partial = '부분' 수 (구현기록 157, S10 ①)
+          numbers_found = 보여 주는 판단(인용)에서 찾은 메시지 숫자마다 찾은 길 {조각: {how: "창 안"|"발표 전체", t, shared}}
+          (디버그용, 화면은 안 씀. 구현기록 197)
 
     AI는 votes번(기본 3) 묻는다. 한 번의 판단마다 코드가 확인한다
     1. 인용이 전사문에 있나(locate, norm 뒤 6글자 이상) → 없으면 "인용이 전사문에 없음"
     2. 메시지와 인용(+다음 문장)의 낱말 겹침이 MIN_OVERLAP 이상인가 → 아니면 "낱말이 거의 겹치지 않음"
        (지금 0이라 거르지 않음, 겹침 값은 참고로 남김)
-    3. 메시지에 숫자가 있으면 인용 앞뒤에 같은 숫자가 있나 → 없으면 "메시지의 숫자 … 를 말하지 않음(일부만)"
+    3. 메시지에 숫자가 있으면 인용 앞뒤 3문장에, 또는 발표 전체에서 메시지의 그 숫자 주변 낱말을 공유하는 문장에 같은 숫자가 있나
+       (_missing_numbers, 구현기록 197) → 없으면 "메시지의 숫자 … 를 말하지 않음(일부만)"
     모두 통과한 판단만 "전달함 1표". 과반이면 전달함. 표가 갈리면 unstable.
     다시 묻기: 메시지 절반 이상이 "인용이 전사문에 없음"이면 모델이 메시지 문장을 인용으로 베낀 것으로 보고
     주의 문구를 붙여 한 번만 더 묻는다(영상 2·3·7이 0/4로 나온 일, 구현기록 33).
@@ -1050,23 +1170,25 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
             ov = _overlap(m["text"], x.get("quote", ""), sentences, t) if said and t is not None else None
             if ov is not None and ov < MIN_OVERLAP:
                 why = f"인용한 문장이 메시지와 낱말이 거의 겹치지 않음 ({ov:.0%}, 다른 내용일 수 있음)"
-            miss = []
+            miss, how = [], {}
             if said and t is not None and not why:
-                miss = _missing_numbers(m["text"], x.get("quote", ""), sentences, t)
+                # how: 찾은 숫자마다 창 안/발표 전체(+공유 낱말) 중 어느 길로 찾았나 — 디버그용 칸 numbers_found (구현기록 197)
+                miss = _missing_numbers(m["text"], x.get("quote", ""), sentences, t, found=how)
                 if miss:  # 숫자가 약속의 핵심 — 빼고 말했으면 일부만 전달 (구현기록 114)
                     why = f"메시지의 숫자({', '.join(miss)})를 말하지 않음 — 일부만 전달"
             ok = said and not why
             per_vote[v] = per_vote.get(v, False) or ok
             partial_vote[v] = partial_vote.get(v, False) or bool(miss)
             cand = {"llm_pass": said, "pass": ok, "quote": x.get("quote", "") if said else "", "t": t,
-                    "reason": _clean_reason(x.get("reason", "")), "rejected": why, "overlap": ov}
+                    "reason": _clean_reason(x.get("reason", "")), "rejected": why, "overlap": ov, "numbers_found": how}
             if miss and part is None:
                 part = {"quote": cand["quote"], "t": t, "missing": miss}
             if best is None or (ok and not best["pass"]) or (miss and not best["pass"] and not best.get("_miss")):
                 best = {**cand, "_miss": bool(miss)}  # 전달 표가 없으면 '숫자만 빠짐' 판단의 인용을 먼저 보여 준다
         vs = [per_vote.get(v, False) for v in range(votes)] if answers[m["id"]] else []
         passed = bool(vs) and sum(vs) * 2 > len(vs)
-        best = best or {"llm_pass": False, "pass": False, "quote": "", "t": None, "reason": "응답 없음", "rejected": ""}
+        best = best or {"llm_pass": False, "pass": False, "quote": "", "t": None, "reason": "응답 없음", "rejected": "",
+                        "numbers_found": {}}
         best.pop("_miss", None)
         if not passed and best["pass"]:
             best = {**best, "pass": False, "rejected": f"다수결 {sum(vs)}/{len(vs)}"}
