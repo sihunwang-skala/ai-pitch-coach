@@ -6,6 +6,7 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
 ## 병합하면 바로 바뀌는 것 (연동 전에도)
 - 질문 음성이 위원 6명의 목소리·빠르기로 나옵니다.
 - 위원 에이전트가 질문 준비에 참여합니다(`QA_PANEL=0`이면 끔).
+- 항목의 `proposal_gap`: 답은 정확해도 질문이 요구한 것 중 제안서·계획에 근거가 아직 없는 부분(한 문장). 답을 깎는 말이 아니라 제안 보완점이라서 `improve`와 따로 둡니다. 없으면 빈 글자(화면에서 안 써도 깨지지 않습니다).
 - 외부 자문 평가위원은 학술 논문(OpenAlex, 인용 20회 이상 저널·학회 논문)을 바탕으로 한 질문도 준비합니다. 발표 전·중에 뒤에서만 찾고(답변 뒤 시간에는 영향이 없음), 밖으로 나가는 것은 영어 일반 학술 검색어뿐입니다(한글·숫자·자료 속 이름이면 보내지 않음). `QA_EXTERNAL=0`이면 끔. 그 질문의 항목에는 `external`(`title`, `authors`, `year`, `venue`, `doi`, `cited_by`, `paper_quote`, `finding`)이 더해지고, 없으면 `null`입니다.
 - 같은 발표를 다시 연습하면 틀리거나 부족했던 질문이 다시 나옵니다(서버 메모리에만 있어 재배포하면 지워짐).
 - 연습이 끝날 때마다 답변을 채점합니다(리포트를 안 봐도 모델 호출이 생김). 바로 다시 시작하면 첫 질문 전에 앞 채점을 최대 3초 기다립니다.
@@ -28,7 +29,7 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
               "items": [ { "n": 1, "kind": "question",                            // question | followup | interjection
                            "label": "질문", "question": "…", "answer": "…", "verdict": "부분 맞음", "tags": [], "seconds": 21.0,
                            "good": "…", "improve": "…", "better_answer": "",     // 빈 글자 = 자료에서 예시 답을 못 만듦
-                           "needs_check": false, "evidence": [{"source":"제안서","quote":"…"}],
+                           "needs_check": false, "proposal_gap": "", "evidence": [{"source":"제안서","quote":"…"}],
                            "lens": "성능·안정성", "external": null, "mine": false, "review": false, "interrupt_kind": null } ] } ],
   "unanswered": [ { "question": "…", "kind": "followup", "reason": "답 못함", "ref": "3-2", "evaluator": "security" } ],  // 답 못함(모름) | 답변 없음 | 받아쓰기 실패 | 시간이 없어 묻지 못함(ref 없음). items에도 ref가 있고, evaluators에는 looks_at(보는 것)이 있음
   "coming_back": { "next": [ {"question":"…","reason":"틀렸거나 부족했던 질문","from_practice":2,"correct":0,"need":2} ], "later": [], "done": [] },
