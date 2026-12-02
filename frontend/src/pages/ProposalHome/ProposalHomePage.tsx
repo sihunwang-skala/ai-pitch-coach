@@ -2,7 +2,7 @@
 // 처음 들어왔을 때: 4단계 안내 카드 / 연습한 뒤: 최근 연습 영상 카드. 둘 다 아래에 발표 팁 띠 · 이어서 할 일 · 발표까지 달력
 // 제목·발표일은 내 제안 목록에서, 단계·할 일은 제안 홈 API에서, 최근 연습·달력은 회차 목록에서
 // 서버는 숫자만 주고, 문구·상태는 homeRules.ts가 정함
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Button, Loading, PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -185,21 +185,54 @@ function RecentCard({ proposalId, attempts }: { proposalId: number; attempts: At
   );
 }
 
-// 발표 팁 띠 — 4초마다 다음 팁. 움직임을 줄이도록 설정한 사용자에게는 첫 팁만
+// 발표 팁 띠 — 4초마다 다음 팁. 띠(배경)는 그대로 두고 글만 납작한 블록처럼 위로 한 면 굴러감
+// 지난 팁 글은 위로 누우며 흐려지고, 다음 팁 글이 아래에서 일어서며 또렷해짐 (두 글이 같은 축을 중심으로 같이 돎)
+// 움직임을 줄이도록 설정한 사용자에게는 첫 팁만 (넘기지 않음)
 function TipBanner() {
-  const [index, setIndex] = useState(0);
+  const [tick, setTick] = useState(0); // 넘긴 횟수. 지금 팁 = tick번째, 지난 팁 = tick - 1번째
+  const stageRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = setInterval(
-      () => setIndex((value) => (value + 1) % HOME_TIPS.length),
-      TIP_INTERVAL_MS,
-    );
+    const timer = setInterval(() => setTick((value) => value + 1), TIP_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
+
+  // 블록 축의 깊이 = 글 칸 높이의 반. 팁 길이·화면 폭에 따라 줄 수가 바뀌어서 재서 CSS 변수로 넘김
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (stage === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      stage.style.setProperty('--tip-depth', `${entry.contentRect.height / 2}px`);
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+
+  const current = HOME_TIPS[tick % HOME_TIPS.length];
+  const previous = tick === 0 ? null : HOME_TIPS[(tick - 1) % HOME_TIPS.length];
+
   return (
-    <p className={styles.tip} role="note" aria-label="발표 팁">
-      {HOME_TIPS[index]}
-    </p>
+    <div className={styles.tip} role="note" aria-label="발표 팁">
+      <div ref={stageRef} className={styles.tipStage}>
+        {/* key: 넘길 때마다 두 글을 새로 그려서 움직임이 처음부터 다시 돎 */}
+        {previous !== null && (
+          <p
+            key={`out-${tick}`}
+            className={`${styles.tipText} ${styles.tipOut}`}
+            aria-hidden="true"
+          >
+            {previous}
+          </p>
+        )}
+        <p
+          key={`in-${tick}`}
+          className={`${styles.tipText} ${previous !== null ? styles.tipIn : ''}`}
+        >
+          {current}
+        </p>
+      </div>
+    </div>
   );
 }
 

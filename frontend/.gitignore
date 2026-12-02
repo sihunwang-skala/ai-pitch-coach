@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# MediaPipe 모델·wasm (tools/fetch-mediapipe.sh로 받음, 이미지는 Dockerfile이 받음)
+public/mediapipe

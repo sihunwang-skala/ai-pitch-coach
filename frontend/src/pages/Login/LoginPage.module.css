@@ -98,17 +98,6 @@
   outline-offset: var(--focus-width);
 }
 
-.foot {
-  font-size: var(--font-md);
-  color: var(--color-text-sub);
-  text-align: center;
-}
-
-.footLink {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
 .accounts {
   display: flex;
   flex-direction: column;

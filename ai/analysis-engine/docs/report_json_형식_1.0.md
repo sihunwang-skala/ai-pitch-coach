@@ -1,4 +1,31 @@
-# report.json 형식 1.0 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5 → 1.6 (2026-11-08, 11/9·11/17·11/19·11/27·11/30 보완)
+# report.json 형식 1.0 → … → 1.6 → 1.7 → 1.8 (2026-11-08, 11/9·11/17·11/19·11/27·11/30·12/1 보완)
+
+> **1.8 (11/30, #129) — 칸만 추가, 지운·바꾼 칸 없음, 모두 점수 밖(`total`·`items` 그대로).** 발표 건(project)이 없으면 `coverage`·`registry`·`rule_checks`·`message_quality`는 `null`, 질문 재료 칸은 빈 목록이다.
+> | 칸 | 모양 | 뜻 |
+> |---|---|---|
+> | `coverage` | `{version, score_table, req_source, weights, rows[], items[], weighted{proposal, slides, script, speech}, alerts[], time, messages[], boundaries[], arithmetic[], method, model}` | 배점표·요구사항 추적 표. `score_table.items[]` = `{id, name, points, quote, …}`(RFP 배점), `rows[]` = 요구사항마다 제안서·슬라이드·스크립트·발화에 있는지, `weighted` = 배점 가중 커버리지(0~1, 예 `{"proposal": 0.974, "slides": 0.786, "script": 0.796, "speech": 0.688}`), `alerts[]` = "배점 큰데 발표에서 안 말함" 같은 알림, `boundaries[]` = RFP 한도(이상·이내)와 제안 값, `arithmetic[]` = 합계 계산 확인 |
+> | `registry` | `{version, facts[], …}` | 4축(RFP·제안서·슬라이드·발화) 사실 목록과 메시지 근거 상태. 질문 재료가 읽는 중간 결과 |
+> | `rule_checks` | `{in_score: false, checks[], flagged, skipped, note}` | 규정 점검 RC1~RC6(PM 발표·시간·회사 식별·경쟁사·제안서 밖 약속·공식 용어). `checks[]` = `{id, label, status, message, items[], …}`, `status`는 `"확인해 보세요"`(걸림)·`"걸린 곳 없음"`·`"확인 안 함"`(입력이 없어 점검 안 함). 예: RC2 시간 `{"limit_sec": 300, "duration": 253.6, "left_sec": 46.4, "left_ratio": 0.155}` |
+> | `qa_materials[]` | `{id, rank, type, question, question_type, requirement_refs[], evidence_refs[{source, quote, role, how}], speech_ref{said, t, quote, text}, said_at, status, answer_status, practice, priority{score, weight, points}, persona, persona_name, key, …}` | 꼬리 질문 재료(LLM 없음). `type` = `"숫자 차이"`·`"제안서에 없는 약속"`·`"RFP와 다른 제안"`·`"빠뜨린 메시지"`·`"용어 바뀜"`·`"요건 경계"`·`"산술"`·`"위험한 곳"`. `key`로 회차 사이 같은 재료를 잇는다 |
+> | `qa_materials_info` | `{count, by_type, weights, carried, resolved, prev_count, resolve_rate, …}` | 재료 개수·종류별 수, 지난 회차에서 이어진·풀린 수 |
+> | `qa_cards[]` | `{id, value, unit, bound, rfp_quote, proposal{quote, value}, …}` | RFP 숫자 조건마다 30초 답변 카드 |
+> | `evaluator_view[]`, `backup_slides[]` | 목록 | 평가위원 시선 질문, 예비 장표 후보 |
+> | `message_quality` | `{messages[{id, text, warnings[]}], warned, title_flow, status}` | 메시지 문장 품질 경고(예: `two_claims` 한 문장에 주장 둘) |
+> | `messages.checks[]` | `level`·`missing_numbers`·`partial` 추가 | 부분 전달(숫자 빠뜨림 등) |
+>
+> **1.7 (11/30, #126) — 숫자·용어 판정 상태 추가, 지운·이름 바뀐 칸 없음.** `crosscheck.mismatches[]`에 `status`·`base_kind`·`checks`·`prob`. `kind`에 새 값 3개(`"확인해 보세요"`·`"고쳐 말함 — 확인해 보세요"`·`"판정 불가 — 사람 확인"`). `terms.terms[]`·`variants[]`에 `status`(·`prob`). 백엔드는 `kind`를 글자 그대로 넘기고 `schemaVersion`은 `"1."`로 시작만 본다. 빨강은 `"틀림"`만.
+>
+> **1.8 뒤에 더한 칸 (12/1까지, 형식 번호 그대로, 모두 점수 밖)**
+> | 칸 | PR | 모양·뜻 |
+> |---|---|---|
+> | `timing` | #121 | 단계별 초: `stt`·`llm`·`audio`·`motion`·`script`·`judge`·`coverage`·`habits`·`slide_video`·`stt_double_check` 중 돈 것 + `total`. 한 시계로 재고 한 번만 반올림 |
+> | `eval_window`, `capture_check`, `clarity_comparison`, `scores_v1_candidate`, `baseline`, `scene_cards[]`, `emphasis[]`, `resolved_cards[]`, `points_clock[]` | #135 | 리허설 촬영 점검(`capture_check.items[] = {kind, ok, value, message}`, `badge`), 장면 카드(`{id, t0, t1, observation, next_action, basis, evidence_level, confidence_badge}`), 강조 장면, 후보 점수(비교용, 기존 `total`과 별개) |
+> | `prosody` | #141 | 비교용 `{pitch_range_st, pitch_range_raw_st, pitch_octave_suspect_ratio, pauses{count, within, between, per_min, median_sec, long_count, …}, articulation{rate(음절/초), …}, loudness_variation{sd_db, range_db, …}}` |
+> | `dropped_segments` | #142 | Whisper 필터가 버린 문장 `[{t0, t1, text, reason, prob}]`. 이번 분석에서 기록하지 않았으면(SRT·전사 재사용) `null`, 기록했는데 0건이면 `[]` |
+> | `emphasis[].cues`·`cue_count`·`observed`, `deictic[]` | #147 | 강조 단서별 True/False/None(`loud`·`pause_after`·`pitch`·`gesture`), `"1/4"`, 관측 문장. `deictic[]` = "보시는 것처럼" 같은 말마다 가리키기·슬라이드 보기 관측 |
+> | `findings` 새 code `SLIDE_STARE`·`SLIDE_REF`, `type` `"hold"` | #147 | 3절 표. 근거가 약하면(손끝이 닿은 걸 못 봄, 쉼이 전환·되말하기 후보 등) 고칠 점 대신 `type: "hold"`(확인) |
+> | `words[].double_check` | #148 | `STT_DOUBLE_CHECK=1`일 때만. 숫자·용어를 다시 들어 다른 값이 뚜렷하면 그 어절에 `"확인해 보세요"`. 없으면 일치 또는 보류 |
+
 
 > **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.
 > - `slide_totals[]` = `{"slide_id", "page", "visits": [그 화면을 본 visit 목록], "dur": 초 합, "word_count", "syllable_count", "speech_sec": 말한 초 합, "spm": 음절/분}`. `spm`은 합친 음절 ÷ 합친 말한 시간(구간별 spm의 평균이 아님), 말한 시간이 0이면 `null`. 감지로 나누지 않은 리포트는 `[]`
@@ -95,6 +122,8 @@ API에서는 똑같이 받는다.
 | `LONG_SILENCE` | `{start, end}` (문장 사이 침묵, events.long_silences에도 `after` 앞 단어와 함께) |
 | `BODY_SWAY` | `{start, end, value}` (value = 5초 창 흔들림 최댓값, 어깨너비 배수) |
 | `GOOD_GESTURE` | `{t}` 손짓 시각 |
+| `SLIDE_STARE` | `{start, end, speech_sec}` 몸을 슬라이드 쪽으로 돌린 구간과 그 안에서 말한 초 (#147) |
+| `SLIDE_REF` | `{start, end, point: [a, b], turn: [a, b]}` 가리킨 구간·몸 돌린 구간 (#147) |
 | `FAST_SPEECH`·`SLOW_SPEECH` | `[]` — 10초 평균이라 순간 시각이 없음 |
 
 기준표 0.8·형식 1.2 때 맨 위 `events`에 더한 칸(findings의 events와 따로):
@@ -119,13 +148,15 @@ API에서는 똑같이 받는다.
 | `QUIET_VOICE` | improve | delivery | 목소리가 작아졌어요 (평소보다 NdB 작음) | 평소보다 작은 dB | null |
 | `TRAILING_DROP` | improve | delivery | 말끝이 작아져요 (NdB 감소) | 감소 dB | null |
 | `FILLER` | improve | **delivery** | 군말이 N번 나왔어요 (어, 음, 그러니까, 소리로 찾은 음·어 N) | 횟수 | null |
-| `MID_PAUSE` | improve | confidence | 문장 중간에 N초 멈췄어요 | 가장 긴 멈춤(초) | null |
+| `MID_PAUSE` | improve 또는 hold | confidence | 문장 중간에 N초 쉼이 있었어요 (+ " · 다음 부분으로 넘어가기 직전이에요(전환 후보)" / " · 앞의 말을 처음부터 다시 한 것일 수 있어요(되말하기 후보)" — 이때 hold) | 가장 긴 멈춤(초) | null |
 | `GAZE_AWAY` | improve | confidence | 아래쪽을 N초 봤어요 (대본을 봤을 수 있어요) / 위쪽을 N초 봤어요 / 옆쪽을 N초 봤어요 | 벗어난 초 | null |
-| `FACE_TOUCH` | improve | confidence | 손으로 얼굴을 만졌어요 | 횟수 | null |
-| `LONG_SILENCE` | improve | confidence | 문장 사이에 N초 말이 끊겼어요 — 기준표 0.8부터 | 가장 긴 침묵(초) | null |
-| `BODY_SWAY` | improve | confidence | 몸이 좌우로 흔들려요 (N초) — 기준표 0.8부터 | 흔들린 초 | null |
+| `FACE_TOUCH` | improve 또는 hold | confidence | 손으로 얼굴을 만졌어요 / 손끝이 닿은 걸 못 보면 "손이 얼굴 근처에 머물렀어요 (닿았는지는 영상으로 확인해 보세요)"(hold) | 횟수 | null |
+| `LONG_SILENCE` | improve 또는 hold | confidence | 두 발화 사이에 N초 쉼이 있었어요 (+ 전환·되말하기 후보 문구, 이때 hold) — 기준표 0.8부터 | 가장 긴 침묵(초) | null |
+| `BODY_SWAY` | improve 또는 hold | confidence | 몸이 좌우로 N번 왕복했어요 (N초) / 한 번만 옮겼다 돌아오면 "몸 위치가 한쪽으로 옮겨졌다 돌아왔어요"(hold) — 기준표 0.8부터 | 흔들린 초 | null |
 | `FACE_NOT_VISIBLE` | hold | confidence | 얼굴이 화면에 안 보여요 (N초): 이 구간 시선·표정은 판단 보류 | 안 보인 초 | null |
-| `GOOD_GESTURE` | good | tone_manner | 청중을 보며 손짓을 섞어 설명했어요 (손짓 N회) | 손짓 수 | null |
+| `GOOD_GESTURE` | good | tone_manner | 이 구간에서 손 움직임이 N회 감지됐어요 (12/1 #147부터. 예전: 청중을 보며 손짓을 섞어 설명했어요) | 손짓 수 | null |
+| `SLIDE_STARE` | improve | confidence | 슬라이드 쪽으로 몸을 돌린 N초 중 M초 동안 말했어요 (#147, 감지 칸 `tw`가 있을 때만) | 몸 돌린 초 | null |
+| `SLIDE_REF` | good | tone_manner | 슬라이드를 가리키고 바로 청중으로 돌아왔어요 (가리키기 N번) (#147, `tw`·`hy`가 있을 때만) | 가리키기 수 | null |
 
 노션 표와 다른 점 두 가지:
 - **`TRAILING_DROP`을 더했다.** 노션 목록에 없던 경고("말끝이 작아져요")다.
