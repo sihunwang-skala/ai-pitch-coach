@@ -1,5 +1,6 @@
 // pages/Documents/documentRows.ts — '1. 자료 올리기' 카드의 줄 정보와 화면에 보일 글을 만드는 계산
-// (피그마 자료 올리기) 제안서 · RFP · 발표 자료 세 줄. RFP·제안서는 숫자 대조와 예상 질문의 재료라 선택으로 둠
+// (피그마 자료 올리기) 제안서 · RFP · 발표 자료 세 줄. RFP는 예상 질문의 재료라 선택으로 둠
+// 제안서는 필수 — 질의응답 서버가 제안서 글이 없으면 연습을 시작하지 않음 (접속권 API 409 QA_NEEDS_PROPOSAL)
 import type { DocumentResponse, DocumentType, ExtractStatus } from '@/types/api';
 
 export interface UploadRowMeta {
@@ -24,8 +25,8 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     key: 'proposal',
     type: 'PROPOSAL_DOC',
     badge: '제안',
-    label: '제안서 (선택)',
-    hint: '말한 숫자를 맞춰 보는 기준이 돼요',
+    label: '제안서 (필수)',
+    hint: '질의응답 질문과 숫자 대조의 기준이 돼요',
     accept: '.pdf,.docx,.hwp,.hwpx',
     formats: 'PDF · Word(.docx) · 한글(.hwp·.hwpx)',
     unit: '쪽',
@@ -88,4 +89,19 @@ export function getStatusChip(status: ExtractStatus): StatusChip {
 // 줄들 가운데 올린 것이 몇 개인지 ('3개 중 N개 올림'의 N)
 export function countUploaded(documents: DocumentResponse[]): number {
   return UPLOAD_ROWS.filter((row) => findDocument(documents, row.type) !== undefined).length;
+}
+
+// 질의응답 연습에 쓸 제안서가 없을 때 보여 줄 안내 (자료 올리기 · 질의응답 연습 시작 전에 같이 씀)
+export const NEEDS_PROPOSAL_TEXT = '제안서를 올려야 질의응답 연습을 할 수 있어요';
+export const PROPOSAL_FAILED_TEXT =
+  '제안서를 읽지 못했어요. 다시 올려야 질의응답 연습을 할 수 있어요';
+
+// 질의응답 연습을 막아야 하면 그 안내 문장, 괜찮으면 null
+// 읽기에 실패한 제안서(FAILED)는 글이 없어서 안 올린 것과 같음. 읽는 중(PENDING)은 곧 끝나서 막지 않음
+// (그래도 글이 없으면 접속권 API가 409로 막고, 연습 화면이 자료 올리기로 안내함)
+export function getProposalNotice(documents: DocumentResponse[]): string | null {
+  const proposal = findDocument(documents, 'PROPOSAL_DOC');
+  if (proposal === undefined) return NEEDS_PROPOSAL_TEXT;
+  if (proposal.extractStatus === 'FAILED') return PROPOSAL_FAILED_TEXT;
+  return null;
 }

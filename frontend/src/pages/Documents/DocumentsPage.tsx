@@ -24,7 +24,7 @@ import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
 import { UploadCard, type RowError } from './components/UploadCard';
-import { checkDocumentSize, findDocument } from './documentRows';
+import { checkDocumentSize, findDocument, getProposalNotice } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
@@ -159,7 +159,11 @@ function Documents({ proposalId }: { proposalId: number }) {
             presentationMinutes={proposal?.presentationMinutes}
             qaMinutes={proposal?.qaMinutes}
           />
-          <NextStepCard proposalId={proposalId} hasSlides={hasSlides} />
+          <NextStepCard
+            proposalId={proposalId}
+            hasSlides={hasSlides}
+            proposalNotice={getProposalNotice(documents)}
+          />
         </div>
       </div>
       {slidesToReplace !== null && (

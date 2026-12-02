@@ -1,6 +1,7 @@
 // pages/Qa/QaStartPage.tsx — 질의응답 연습 · 시작 전 (피그마 v4 '질의응답 연습 — 시작 전')
 // 위: 진행 방법 세 단계 / 아래: 내가 추가한 질문 (입력 줄 + 목록) / 맨 아래 오른쪽: 연습하러 가기
 // AI가 만든 질문 목록은 보여 주지 않음 — 미리 보면 외워서 답하게 됨 (11/24)
+// 제안서가 없으면 연습하러 가기 대신 안내 + 자료 올리기 버튼 (시작해도 접속권 API가 409 QA_NEEDS_PROPOSAL로 막음)
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Loading, PageHero } from '@/components';
@@ -8,7 +9,9 @@ import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
+import { getProposalNotice } from '@/pages/Documents/documentRows';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useDocumentsQuery } from '@/queries/documents';
 import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
 import { useProposalQuery } from '@/queries/proposals';
 import type { MyQuestion } from '@/types/api';
@@ -50,6 +53,9 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const isFull = questions.length >= MAX_QUESTIONS;
   const { data: proposal } = useProposalQuery(proposalId);
   const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
+  const documents = useDocumentsQuery(proposalId); // 제안서를 올렸는지 보려고 받음
+  // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (못 받아도 서버 409가 막고 연습 화면이 안내함)
+  const proposalNotice = documents.data === undefined ? null : getProposalNotice(documents.data);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
@@ -277,13 +283,31 @@ function QaStart({ proposalId }: { proposalId: number }) {
         </section>
 
         <div className={styles.cta}>
-          <button
-            type="button"
-            className={`${shared.primary} ${styles.go}`}
-            onClick={() => navigate(paths.qaPractice(proposalId))}
-          >
-            연습하러 가기
-          </button>
+          {proposalNotice === null ? (
+            <button
+              type="button"
+              className={`${shared.primary} ${styles.go}`}
+              // 문서 목록을 받는 동안은 제안서가 있는지 몰라서 잠깐 꺼 둠
+              disabled={documents.isPending}
+              onClick={() => navigate(paths.qaPractice(proposalId))}
+            >
+              연습하러 가기
+            </button>
+          ) : (
+            // 제안서가 없음: 시작하면 오류가 나서 버튼 대신 안내와 자료 올리기로 가는 버튼
+            <>
+              <p className={styles.notice} role="status">
+                {proposalNotice}
+              </p>
+              <button
+                type="button"
+                className={`${shared.primary} ${styles.go}`}
+                onClick={() => navigate(paths.documents(proposalId))}
+              >
+                자료 올리기로 가기
+              </button>
+            </>
+          )}
         </div>
       </div>
     </PageHero>
