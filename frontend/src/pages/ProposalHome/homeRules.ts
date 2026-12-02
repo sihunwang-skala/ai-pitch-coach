@@ -2,7 +2,7 @@
 // 화면(ProposalHomePage)과 나눠 둠: 문구·배지 규칙만 바꿔도 화면은 그대로
 import { paths } from '@/paths';
 import type { AttemptSummary, HomeTodoTarget, ProposalHomeView } from '@/types/api';
-import { toDateKey } from '@/utils/date';
+import { formatDday, toDateKey } from '@/utils/date';
 
 export interface HomeStep {
   label: string;
@@ -18,9 +18,26 @@ export function todoPath(target: HomeTodoTarget, proposalId: number): string {
   return paths.qa(proposalId);
 }
 
-// 히어로 아래 한 줄
-export function homeSummary(home: ProposalHomeView): string {
+// 발표일이 지났는지. 발표 당일까지는 준비 중 (내 제안의 '지난 발표'와 같은 기준). 발표일을 안 정했으면 false
+export function isPresentationOver(daysLeft: number | null): boolean {
+  return daysLeft !== null && daysLeft < 0;
+}
+
+// 히어로 제목: '제안 발표 D-5' · 발표일이 지났으면 '발표가 끝났어요' (D+6처럼 지난 날을 세지 않음)
+export function homeTitle(daysLeft: number | null): string {
+  if (daysLeft === null) return '제안 발표 준비';
+  if (isPresentationOver(daysLeft)) return '발표가 끝났어요';
+  return `제안 발표 ${formatDday(daysLeft)}`;
+}
+
+// 히어로 아래 한 줄. 발표가 끝났으면 더 다듬자는 말 대신 결과를 돌아보자는 말
+export function homeSummary(home: ProposalHomeView, isOver = false): string {
   const count = home.attempts.length;
+  if (isOver) {
+    return count === 0
+      ? '연습 기록 없이 발표를 마쳤어요.'
+      : `${countWord(count)} 연습했어요. 리포트에서 연습 결과를 돌아봐요.`;
+  }
   if (count === 0) {
     return home.analyzing
       ? '첫 리허설을 분석하고 있어요. 끝나면 무엇을 고칠지 알려 드려요.'
@@ -34,6 +51,45 @@ const COUNT_WORDS = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '
 
 export function countWord(count: number): string {
   return count >= 1 && count <= COUNT_WORDS.length ? `${COUNT_WORDS[count - 1]} 번` : `${count}번`;
+}
+
+// 이어서 할 일 한 줄 (화면이 바로 쓰는 모양: 누르면 갈 주소까지)
+export interface HomeTodoItem {
+  title: string;
+  text: string;
+  action: string;
+  path: string;
+}
+
+// 이어서 할 일. 평소에는 서버가 고른 것 그대로, 발표가 끝났으면 리허설·연습을 권하지 않고 '리포트 보기' 하나
+// (끝난 회차가 2개부터 회차 비교, 1개면 비교할 게 없으니 그 회차 리포트로)
+export function homeTodoItems(
+  home: ProposalHomeView,
+  proposalId: number,
+  isOver: boolean,
+): HomeTodoItem[] {
+  if (isOver) {
+    const [only, ...rest] = home.attempts;
+    if (only === undefined) return [];
+    return [
+      {
+        title: '연습 결과 돌아보기',
+        text:
+          rest.length === 0
+            ? '리허설 리포트로 연습한 결과를 다시 볼 수 있어요.'
+            : '회차 비교로 연습하며 나아진 점을 다시 볼 수 있어요.',
+        action: '리포트 보기',
+        path:
+          rest.length === 0 ? paths.report(proposalId, only.attemptId) : paths.compare(proposalId),
+      },
+    ];
+  }
+  return home.todos.map((todo) => ({
+    title: todo.title,
+    text: todo.text,
+    action: todo.action,
+    path: todoPath(todo.target, proposalId),
+  }));
 }
 
 // 4단계: ① 자료 올리기 ② 발표 스크립트(선택) ③ 발표 리허설 ④ 질의응답 연습
@@ -73,8 +129,8 @@ export function homeSteps(home: ProposalHomeView, proposalId: number): HomeStep[
     },
     {
       label: '질의응답 연습',
-      note: rehearsalDone ? '연습할 수 있어요' : null,
-      state: state(3, false), // 질의응답 결과는 아직 홈에 안 옴 → 완료로 표시하지 않음
+      note: home.qaPracticed ? '연습했어요' : rehearsalDone ? '연습할 수 있어요' : null,
+      state: state(3, home.qaPracticed), // 질의응답 리포트가 있으면 완료
       path: paths.qa(proposalId),
     },
   ];
@@ -164,7 +220,7 @@ function calendarTitle(daysLeft: number | null): string {
   return daysLeft > 0 ? `발표까지 ${daysLeft}일` : '발표가 끝났어요';
 }
 
-// 오늘이 있는 달을 그림. 연습한 날은 회차의 연습 시각(rehearsedAt) 날짜
+// 오늘이 있는 달을 그림 (발표가 끝났으면 발표일이 있는 달 — 지난 발표일이 달력에 보이게). 연습한 날은 회차의 연습 시각(rehearsedAt) 날짜
 // 연속 연습: 오늘부터 하루씩 거꾸로 세되, 오늘 아직 안 했으면 어제부터 셈 (오늘 아침에 끊긴 것으로 보지 않게)
 export function homeCalendar(
   presentationDate: string | null,
@@ -177,8 +233,12 @@ export function homeCalendar(
       .filter((attempt) => attempt.status === 'DONE' && attempt.rehearsedAt !== null)
       .map((attempt) => (attempt.rehearsedAt ?? '').slice(0, 10)),
   );
-  const year = today.getFullYear();
-  const month = today.getMonth();
+  const shown =
+    presentationDate !== null && isPresentationOver(daysLeft)
+      ? new Date(Number(presentationDate.slice(0, 4)), Number(presentationDate.slice(5, 7)) - 1, 1)
+      : today;
+  const year = shown.getFullYear();
+  const month = shown.getMonth();
   const todayKey = toDateKey(today);
   const firstWeekday = new Date(year, month, 1).getDay();
   const lastDay = new Date(year, month + 1, 0).getDate();
