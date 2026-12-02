@@ -167,6 +167,34 @@ def _covered(seg, spans):
     return cut >= 0.5 * span
 
 
+def _pieces(seg, spans):
+    """seg에서 spans(값 없음)를 뺀 나머지 = 실제로 관측한 조각들."""
+    out, a = [], seg["start"]
+    for x, y in _merge(spans):
+        if y <= a or x >= seg["end"]:
+            continue
+        if x > a:
+            out.append({"start": a, "end": x})
+        a = max(a, y)
+    if a < seg["end"]:
+        out.append({"start": a, "end": seg["end"]})
+    return out
+
+
+def _seen_overlap(a, b, gaps, slack=MATCH_SLACK):
+    """두 구간이 양쪽 센서가 실제로 관측한 시간에서 겹치나 (#197 지원 님 리뷰 3).
+    엔진 돌림은 추적을 놓친 장면을 건너 이어지므로(5~9초인데 5.5~8.5초는 웹캠이 못 봄) 원래 구간끼리 겹침을 세면 못 본 시간에 1/1 포착이 된다.
+    → 결측(웹캠·LiDAR)을 뺀 조각끼리만 본다. MATCH_SLACK 여유는 조각 사이 틈이 결측과 겹치지 않을 때만 쓴다(결측을 건너 맞추지 않음)."""
+    for pa in _pieces(a, gaps):
+        for pb in _pieces(b, gaps):
+            if pa["start"] < pb["end"] and pb["start"] < pa["end"]:
+                return True
+            lo, hi = min(pa["end"], pb["end"]), max(pa["start"], pb["start"])
+            if hi - lo < slack and not any(x < hi and lo < y for x, y in gaps):
+                return True
+    return False
+
+
 def compare(timeline, experiment, deg, rules, lidar_deg=None):
     """웹캠(엔진) 기준값 deg 하나의 결과 딕셔너리. lidar_deg가 없으면 LiDAR도 deg로 자른다(예전 동작)."""
     series = lidar_series(experiment)
@@ -175,13 +203,15 @@ def compare(timeline, experiment, deg, rules, lidar_deg=None):
     miss = lidar_missing(series, end)
     wmiss = webcam_missing(timeline, end)
     eng, base, side = engine_turns(timeline, deg, rules)
-    # 겹침 = LiDAR 돌림 중 엔진 돌림과 일부라도(MATCH_SLACK 여유) 겹친 것. 겹친 길이까지는 안 본다 → 시간 표가 그 차이를 보여 줌
-    caught = [x for x in lid if any(_overlap(x, e) for e in eng)]
+    # 겹침 = LiDAR 돌림 중 엔진 돌림과 일부라도(MATCH_SLACK 여유) 겹친 것 — 양쪽이 실제로 관측한 시간에서만 (_seen_overlap).
+    # 겹친 길이까지는 안 본다 → 시간 표가 그 차이를 보여 줌
+    gaps = _merge(miss + wmiss)
+    caught = [x for x in lid if any(_seen_overlap(x, e, gaps) for e in eng)]
     # 엔진이 못 잡았는데 그 시간 절반 이상 웹캠 값이 없었으면 놓침이 아니라 웹캠 판단 불가 → 분모에서 뺀다
     web_unknown = [x for x in lid if x not in caught and _covered(x, wmiss)]
     missed = [x for x in lid if x not in caught and x not in web_unknown]
-    unknown = [e for e in eng if not any(_overlap(e, x) for x in lid) and _covered(e, miss)]
-    wrong = [e for e in eng if not any(_overlap(e, x) for x in lid) and not _covered(e, miss)]
+    unknown = [e for e in eng if not any(_seen_overlap(e, x, gaps) for x in lid) and _covered(e, miss)]
+    wrong = [e for e in eng if not any(_seen_overlap(e, x, gaps) for x in lid) and not _covered(e, miss)]
     # 시간 표: GRID초 칸마다 엔진 돌림·LiDAR 돌림·LiDAR 값 없음
     def inside(t, spans):
         return any(s["start"] <= t < s["end"] for s in spans)

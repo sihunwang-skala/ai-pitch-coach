@@ -125,6 +125,18 @@ class CompareEngineTurns(unittest.TestCase):
         self.assertNotIn("구형 파일", same)
         self.assertIn("구형 파일", "\n".join(report(TIMELINE, exp, [20], RULES)))   # 한쪽 ID 없음 → 안내
 
+    def test_webcam_lost_during_turn_is_not_caught(self):
+        # #197 지원 님 리뷰 3: 엔진 돌림 5~9초(−30°)인데 5.5~8.5초는 pose=False, LiDAR 돌림은 6~8초(+30°)
+        # → 포착 0 · 웹캠 판단 불가 1 · 측정 불가. 겹침 여유(0.5초)가 결측을 건너 맞추지도 않아야 함
+        frames = [dict(f, tw=-30.0 if 5 <= f["t"] < 9 else 0.0, pose=not (5.5 <= f["t"] < 8.5)) for f in TIMELINE["frames"]]
+        exp = dict(EXPERIMENT, samples=[dict(sample(i), angles={"shoulder": 30.0 if 6 <= i / 2 < 8 else 1.0, "hip": 0.0, "twist": 0.0})
+                                        for i in range(60)])
+        r = compare({"frames": frames}, exp, 20, RULES, 20)
+        self.assertEqual([round(x["start"]) for x in r["engine_turns"]], [5])
+        self.assertEqual((len(r["caught"]), len(r["web_unknown"]), r["judged"]), (0, 1, 0))
+        self.assertEqual(r["seconds"]["both"], 0.0)
+        self.assertIn("| 20° | 1 | 1 | 측정 불가 | 1 |", "\n".join(report({"frames": frames}, exp, [20], RULES)))
+
     def test_rejects_other_format(self):
         with self.assertRaises(ValueError):
             lidar_series({"format": "x", "samples": []})
