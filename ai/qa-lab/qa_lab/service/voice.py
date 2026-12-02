@@ -182,7 +182,7 @@ class VoiceSession:
         """What the report needs to know about the question being answered."""
         secs = round(len(self.buf) / 2 / IN_RATE + self.carry_s, 1)
         row = getattr(self.e.cur, "live", None) or {}
-        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs,
+        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "external": row.get("external"), "seconds": secs,
                 "asked_at": getattr(self, "asked_at", None), "ended_at": time.monotonic()}
 
     async def _drop_twins(self, q):
