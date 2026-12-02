@@ -263,6 +263,7 @@ def clean_kind(label) -> str:
 
 class Pool:
     def __init__(self, crit, rfp, proposal, talk):
+        self.no_proposal = False                # no proposal came: "a new promise beyond the proposal" has nothing to compare with
         self.talk_has_gaps = False              # pieces of the recording are missing: "the talk skipped this" cannot be claimed
         self.per_quote = 2                      # rank 2-4 questions allowed on one proposal sentence; raised only when a short proposal runs out
         self.core_numbers: set[str] = set()      # numbers of the team's "messages that must get across": questions about them come early
@@ -274,6 +275,7 @@ class Pool:
         n = 0
         for it in (d.get("questions") or []) if isinstance(d, dict) else []:
             if not isinstance(it, dict): continue
+            if self.no_proposal and str(it.get("kind", "")) == "새약속": self.rejected.append({"why": "제안서가 없어 새 약속은 비교할 수 없음", "question": str(it.get("question", "")), "proposal_quote": "", "talk_quote": "", "stage": stage}); continue
             q = str(it.get("question", "")).strip(); pq = str(it.get("proposal_quote", "")).strip(); tq = str(it.get("talk_quote", "")).strip()
             kind = clean_kind(it.get("kind")); rank = KINDS[kind]
             said_q = q; q = self.vocab.clean_question(q, f"{self.spoken} {tq} {spoken}") if q else q
@@ -417,6 +419,7 @@ class LiveQuestions:
     Q&A, never inside an answer turn. `ordered()` is always usable: it returns what is ready so far."""
     def __init__(self, rfp: str, proposal: str, gen, check, crit=None, core_text: str = "", materials=None, on_change=None, log=None):
         self.rfp, self.proposal, self.gen, self.check = rfp or "", proposal, gen, check
+        self.proposal_missing = not (proposal or "").strip()          # no proposal came: the talk stands in for it once it is over (no talk-vs-proposal questions)
         self.crit = crit if crit is not None else (criteria(split_materials(f"[RFP: r]\n{rfp}")) if rfp else [])
         self.pool = Pool(self.crit, self.rfp, proposal, ""); self.view = RfpView(self.rfp); self.rows: list[dict] = []; self.errors: list[str] = []
         self.pool.core_numbers = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", core_text) if len(n) >= 2}
@@ -485,6 +488,7 @@ class LiveQuestions:
     async def prepare(self):
         """Documents only, before the talk: first questions, and the proposal checked against the RFP."""
         async with self.lock:
+            if self.proposal_missing: self.stage = "발표 대기"; return          # nothing to read before the talk
             self.stage = "발표 전 준비"; quota = ", ".join(f"{c} {max(1, round(12 * p / (sum(x for _, x in self.crit) or 1)))}개" for c, p in self.crit)
             async def first():
                 d, secs = await self._make(self._head(self.proposal) + "\n\n[이번에 할 일]\n발표 전이다. 제안서를 읽고 질문 12개를 만든다." + (f" 평가 항목별 개수: {quota}." if quota else "") + " kind는 핵심주장, 실현가능성, 위험대응, 차별성, 수치근거 위주로 쓴다. 핵심주장은 3개 이상 쓴다. 문서끼리 확실히 틀린 점이 있으면 불일치나 요건위반도 쓴다.")
@@ -681,6 +685,7 @@ class LiveQuestions:
         async with self.lock:
             if talk and len(norm(talk)) >= 0.8 * len(norm(self.talk)):       # the final transcript wins over the pieces (it has the last words, spliced)
                 self.talk = ""; self._hear(" ".join(msentences(talk)))
+            if self.proposal_missing and self.talk: self.proposal = self.talk; self.pool.docs["제안서"] = norm(self.talk); self.pool.no_proposal = True          # the questions' quotes are checked against it
             early = asyncio.ensure_future(self.add_materials()) if self.materials else None      # rows already here: checked beside the sentence check
             if self.talk:
                 self.stage = "발표 후 검수"; await self._audit(); await self._confirm("틀린 점 재확인(검수)")

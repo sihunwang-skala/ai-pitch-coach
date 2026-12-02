@@ -90,7 +90,8 @@ HANBIT_PROPOSAL = """1. 사업 이해
 5. 기대 효과 (목표)
 하루 전화 상담 건수 1,200건 약 830건 (하루 370통 감소)
 평일 오후 평균 대기 7분 이상 3분 이내"""
-PDF = Path("/Users/choieunju/project/Skala_final/07_리허설_대본/촬영_1127/03_제안요청서_한빛시.pdf")
+# 12/2 데모 RFP를 정성·정량 구역으로 바꿨다(E5, 구현기록 200) → 이 시험의 기대값(4항목·기술 80)은 11/27 판 PDF 기준이라 그 판을 본다
+PDF = Path("/Users/choieunju/project/Skala_final/07_리허설_대본/촬영_1127/03_제안요청서_한빛시_1127판.pdf.bak")
 
 
 def rfp_from_pdf():
