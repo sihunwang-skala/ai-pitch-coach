@@ -151,5 +151,14 @@ check("⑨ 제안 근거 첫 문장은 그대로(두 문장 모두 발표)", pre
 check("⑨ 단서 없는 장치 상태 평서문은 발표", [pretalk.is_setup(x) for x in ("카메라 화면이 어둡게 나옵니다", "교실 마이크가 꺼져 있습니다")], [False, False])
 check("⑨ 녹화 단서가 있으면 점검", [pretalk.is_setup(x) for x in ("지금 카메라 화면이 어둡게 나옵니다", "제 마이크가 꺼져 있습니다")], [True, True])
 
+# ⑩ 지원 님 재리뷰 5(구현기록 212): 발표의 시연 예고·인용은 다시 해 보기 규칙에 안 걸림 / 장치 점검 재시도만 뺌
+DEMO_FIRST = [{"start": 0.0, "end": 4.0, "text": "먼저 시범 운영의 이중화 절차를 테스트해 보겠습니다."},
+              {"start": 5.0, "end": 9.0, "text": "장애가 나면 예비 서버가 바로 이어받습니다."}]
+check("⑩ 시연 예고 첫 문장은 발표", pretalk.split(DEMO_FIRST), (None, []))
+check("⑩ 시연·확인 문장은 발표", [pretalk.is_setup(x) for x in ("이제 실제 화면으로 시연해 보겠습니다", "응답 속도를 확인해 보겠습니다",
+                                                       "보안 절차를 다시 시작해 보는 과정을 보여 드리겠습니다")], [False, False, False])
+check("⑩ 장치 점검 재시도는 점검", [pretalk.is_setup(x) for x in ("마이크 테스트 중입니다", "소리 확인해 보겠습니다", "다시 연결해 보겠습니다",
+                                                         "잠시만 기다려 주세요")], [True, True, True, True])
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
