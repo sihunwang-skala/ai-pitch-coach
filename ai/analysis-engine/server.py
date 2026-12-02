@@ -819,7 +819,7 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
     _sweep_live()
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
-    words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
+    words = await run_in_threadpool(lambda: A.transcribe(audio, A.STT_MODEL, offset, live=True))  # 실시간 대기 시간(구현기록 220)
     sess = live_sessions.get(live_id)
     if sess is not None:
         end = offset + len(audio) / A.SR

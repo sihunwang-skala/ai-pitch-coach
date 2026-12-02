@@ -265,6 +265,20 @@ def slide_events(pose, r):
     return {"side": "right" if side > 0 else "left", "points": points, "looks": looks, "turns": turns}
 
 
+# 최소 관측량·프레임 끊김 (12/3 지원 님, 구현기록 220) [설계값]
+# 왜: 손이 안 보인 합성 입력에서 얼굴 만지기 0회·손짓 0%가 나왔고(못 본 것을 "안 함"으로), 프레임이 14초 끊긴 입력에서는
+#     끊기기 전·후 프레임이 둘 다 "벗어남"이라 그 빈 14초 전체가 시선 이탈로 잡혔다.
+MIN_OBS_FRAMES = 30   # 시선·미소를 낼 최소 얼굴(또는 고개 숙임) 프레임 = 3초(감지 간격 0.1초). 그보다 적으면 측정 불가
+MIN_HAND_SHARE = 0.15  # 손목이 보인 비율(양손 합 ÷ 2×상반신 프레임)이 이보다 낮으면 손짓·얼굴 만지기 측정 불가(예전 경고 기준과 같은 값)
+FRAME_GAP_SEC = 1.0   # 이웃 프레임 사이가 이보다 길면 끊김 — 그 사이는 관찰 못 함(감지 간격 0.1초의 10배)
+
+
+def frame_gaps(frames, gap=FRAME_GAP_SEC):
+    """프레임이 gap초 넘게 끊긴 구간 [{start, end, reason: "frame_gap"}] (시각순 프레임 가정)."""
+    return [{"start": a["t"], "end": b["t"], "reason": "frame_gap"}
+            for a, b in zip(frames, frames[1:]) if b["t"] - a["t"] > gap]
+
+
 def analyze_motion(frames, rules, duration):
     """영상 감지 결과(프레임 목록)로 몸·얼굴 지표, 1초 그래프, 사건 목록, 경고를 만든다.
 
@@ -322,8 +336,9 @@ def analyze_motion(frames, rules, duration):
     seen = lambda f: bool(f.get("face")) or id(f) in down  # noqa: E731 — 시선을 판정할 수 있는 프레임
     front = lambda f: bool(gaze_front(f, r)) and id(f) not in down  # noqa: E731
     looked = [f for f in frames if seen(f)]
-    m["gaze_front_ratio"] = (sum(front(f) for f in looked) / len(looked)) if looked else None
-    m["smile_ratio"] = (sum(f["smile"] > r["smile_threshold"] for f in face) / len(face)) if face else None
+    # 최소 관측량(구현기록 220): 3초도 못 본 것으로 비율을 내지 않는다
+    m["gaze_front_ratio"] = (sum(front(f) for f in looked) / len(looked)) if len(looked) >= MIN_OBS_FRAMES else None
+    m["smile_ratio"] = (sum(f["smile"] > r["smile_threshold"] for f in face) / len(face)) if len(face) >= MIN_OBS_FRAMES else None
 
     # ── 2) 상반신: 어깨 둘 다 잡힌 프레임만. 모든 거리는 어깨너비(sw)로 나눠서 카메라 거리와 상관없게 한다
     pose = [f for f in frames if f.get("pose") and f.get("ls") and f.get("rs")]
@@ -331,6 +346,9 @@ def analyze_motion(frames, rules, duration):
     active = [False] * len(pose)  # 상반신 프레임이 적어 손짓을 못 재도 그래프용 길이는 맞춘다
     if len(pose) >= 20:
         sw = np.median([_dist(f["ls"], f["rs"]) for f in pose]) or 0.2
+        # 손이 보였나(구현기록 220): 손목이 보인 비율이 낮으면 얼굴 만지기·손짓은 "0"이 아니라 측정 불가. 예전엔 경고만 하고 0회·0%를 냈다
+        wrist_seen = sum(f.get(sd + "Vis", 0) >= r["wrist_visibility"] for f in pose for sd in ("lw", "rw"))
+        hands_seen = wrist_seen >= MIN_HAND_SHARE * 2 * len(pose)
         # ── 2-1) 몸 흔들림: 어깨 중심 x좌표의 흔들림
         mid_x = np.array([(f["ls"][0] + f["rs"][0]) / 2 for f in pose])
         # 5초(50프레임) 창별 흔들림의 평균: 천천히 자리 옮기는 것보다 좌우로 흔드는 것을 잡는다
@@ -403,7 +421,7 @@ def analyze_motion(frames, rules, duration):
                     if f["t"] - start >= 0.5:
                         touches.append({"start": start, "end": f["t"], "kind": "near"})  # 손목 규칙 = 닿았는지는 모름(구현기록 181)
                     start = None
-        m["face_touch_per_min"] = len(touches) / minutes
+        m["face_touch_per_min"] = len(touches) / minutes if hands_seen else None
         sl = slide_events(pose, r)
         if sl is not None:
             events["slide"] = sl
@@ -427,7 +445,6 @@ def analyze_motion(frames, rules, duration):
         pose_g = smooth_frames(pose, r.get("smooth_window"), keys=("lw", "rw"))
         min_raise = r.get("gesture_min_raise")  # 없으면(옛 기준표) 높이를 보지 않는다 = 기준표 0.6과 같은 결과
         active = [False] * len(pose)
-        visible = 0  # 손목이 보인 프레임 수(양손 합) — 손이 화면 밖이면 경고하려고 센다
 
         def raised(f, side):
             """이 프레임에서 손목이 손짓 높이에 있나 (min_raise가 없으면 항상 참)."""
@@ -440,14 +457,13 @@ def analyze_motion(frames, rules, duration):
             for i in range(1, len(pose)):
                 f, prev = pose_g[i], pose_g[i - 1]
                 ok = f.get(side + "Vis", 0) >= vis_thr and prev.get(side + "Vis", 0) >= vis_thr
-                visible += f.get(side + "Vis", 0) >= vis_thr
                 if ok and f["t"] > prev["t"] and raised(f, side):  # 낮은 손(무릎·책상)의 움직임은 0으로 둔다
                     speeds[i] = _dist(f[side], prev[side]) / sw / (f["t"] - prev["t"])
             for i in range(len(pose)):
                 if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(pose_g[i]):  # 앞뒤 2프레임씩 = 0.5초 평균
                     active[i] = True
         # 얼굴 만지는 중 빼기(구현기록 65): 정답 초안 대비 엔진 손짓 182 → 157, 초안 손짓 구간 안 57 → 64%, 초안 구간을 잡은 수 61 → 60
-        m["gesture_ratio"] = sum(active) / len(pose)
+        m["gesture_ratio"] = sum(active) / len(pose) if hands_seen else None
         # ── 2-4) 손짓 횟수와 크기: 쉬었다가(gesture_min_gap_sec 이상) 다시 움직이기 시작한 시점을 손짓 한 번으로 센다
         last_on = -9
         for i, f in enumerate(pose_g):
@@ -464,12 +480,11 @@ def analyze_motion(frames, rules, duration):
         # 손짓이 하나도 없을 때: 손이 화면에 보였으면 "손짓 안 함" = 크기 0, 손이 거의 안 보였으면 측정 불가(None).
         # 왜(구현기록 64): 예전엔 손짓이 없으면 늘 None이라 그 부분이 점수에서 빠졌다. 손 높이 문턱으로 무릎 위 손의 가짜 손짓이
         #   사라지자(영상 1·5) 크기가 None이 되어 손을 전혀 안 쓴 발표의 톤앤매너가 3.8 → 4.1로 오히려 올랐다
-        hands_seen = visible >= 0.15 * 2 * len(pose)
         #   옛 기준표(gesture_min_raise 없음)로 다시 채점할 때는 옛 결과와 같게 None을 유지한다
         m["gesture_size"] = (float(np.mean([g["size"] for g in gestures])) if gestures
                              else (0.0 if hands_seen and min_raise is not None else None))
         if not hands_seen:
-            warnings.append("손이 화면에 거의 안 보임: 제스처는 '손이 안 보임'으로 해석")
+            warnings.append("손이 화면에 거의 안 보임: 손짓·얼굴 만지기는 측정 불가로 둠")
 
     else:
         warnings.append("상반신이 거의 감지되지 않아 자세·제스처 지표를 계산하지 못함")
@@ -496,9 +511,15 @@ def analyze_motion(frames, rules, duration):
     # ── 4) 시선이 벗어난 구간 (1초 이상 연속). 얼굴이 안 잡힌 프레임은 "벗어남"이 아니라 "관찰 못 함"이다:
     # 얼굴이 없으면 그 구간을 끊고, 따로 unobserved 구간으로 모은다 (구현기록 27, 녹화 가이드 C-6)
     def runs(pred):
-        """pred(프레임)가 참인 상태가 1초 이상 이어진 구간 목록 [{start, end}]."""
-        out, s0 = [], None
+        """pred(프레임)가 참인 상태가 1초 이상 이어진 구간 목록 [{start, end}].
+        프레임이 FRAME_GAP_SEC 넘게 끊기면 구간도 끊는다 — 빈 시간을 앞뒤 상태로 채우지 않음(구현기록 220)."""
+        out, s0, prev = [], None, None
         for f in frames:
+            if s0 is not None and prev is not None and f["t"] - prev["t"] > FRAME_GAP_SEC:
+                if prev["t"] - s0 >= 1:
+                    out.append({"start": s0, "end": prev["t"]})
+                s0 = None
+            prev = f
             on = pred(f)
             if on and s0 is None:
                 s0 = f["t"]
@@ -524,7 +545,11 @@ def analyze_motion(frames, rules, duration):
             dp = float(np.median([f["pitch"] for f in seg])) - bp
             dy = float(np.median([f["yaw"] for f in seg])) - by
             a["dir"] = ("down" if dp < 0 else "up") if abs(dp) >= abs(dy) else "side"
-    unobserved = runs(lambda f: not seen(f))
+    gaps = frame_gaps(frames)
+    # 프레임이 끊긴 구간도 관찰 못 함(판단 보류) — 구간 지적은 "얼굴 안 보임"처럼 보류로 나간다(구현기록 220)
+    unobserved = sorted(runs(lambda f: not seen(f)) + gaps, key=lambda u: u["start"])
+    if gaps:
+        warnings.append(f"영상 감지가 끊긴 구간 {len(gaps)}곳(합계 {sum(g['end'] - g['start'] for g in gaps):.0f}초)은 측정 불가로 둠")
     lost = sum(u["end"] - u["start"] for u in unobserved)
     if unobserved and len(face) >= 0.5 * len(frames):  # 얼굴이 절반도 안 보였으면 위 1)에서 이미 경고함
         warnings.append(f"얼굴이 안 보인 구간 {len(unobserved)}곳(합계 {lost:.0f}초)은 시선·표정 판단에서 뺐음 (보류)")

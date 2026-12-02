@@ -187,7 +187,23 @@ def stt_prompt(project, limit=PROMPT_TERMS_CHARS):
     return (f"주요 용어: {', '.join(picked)}. " if picked else "") + FILLER_PROMPT
 
 
-def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None, second_pass=False):
+# GPU 받아 적기 대기 시간(초) — 실시간 자막과 전체 영상 전사를 나눔 (12/3 지원 님, 구현기록 220) [설계값]
+# 왜: 예전엔 12초가 넘으면 모두 120초를 기다려, 녹화 중 15~30초 자막 조각도 GPU가 멈추면 2분 동안 자막이 안 나왔다.
+#     실시간 조각은 GPU에서 1~2초면 끝나는 길이라 15초 넘으면 포기하고 로컬로 넘긴다. 전체 영상은 그대로 120초
+LIVE_STT_TIMEOUT = float(os.environ.get("STT_LIVE_TIMEOUT_SEC", "15"))
+FILE_STT_TIMEOUT = float(os.environ.get("STT_FILE_TIMEOUT_SEC", "120"))
+SHORT_STT_TIMEOUT = 4.0  # 12초 이하 짧은 조각(빈틈 다시 받아 적기 등) — 예전 값 그대로
+
+
+def stt_timeout(n_samples, live=False):
+    """GPU 요청 읽기 대기 시간(초). live = 녹화 중 실시간 자막 조각."""
+    if n_samples <= 12 * SR:
+        return SHORT_STT_TIMEOUT
+    return LIVE_STT_TIMEOUT if live else FILE_STT_TIMEOUT
+
+
+def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None, hotwords=None, *, dropped_segments=None, second_pass=False,
+               live=False):
     """소리를 한국어로 받아 적어 단어 목록을 만든다.
 
     입력: audio = 16kHz 소리, model_name = Whisper 모델 이름, offset = 단어 시각에 더할 초(나눠 받아 적을 때)
@@ -205,8 +221,8 @@ def transcribe(audio: np.ndarray, model_name=STT_MODEL, offset=0.0, prompt=None,
     """
     gpu_url = os.environ.get("STT_GPU_URL")
     if gpu_url and 0 < audio.size * 4 <= MAX_GPU_AUDIO_BYTES:
-        # 자막 요청은 짧게 기다리고, 영상 전사는 더 긴 오디오를 보낼 수 있다.
-        read_timeout = 4.0 if audio.size <= 12 * SR else 120.0
+        # 짧은 조각·실시간 자막은 짧게 기다리고, 영상 전사는 더 긴 오디오를 보낼 수 있다(구현기록 220)
+        read_timeout = stt_timeout(audio.size, live)
         try:
             response = httpx.post(
                 f"{gpu_url.rstrip('/')}/transcribe",
