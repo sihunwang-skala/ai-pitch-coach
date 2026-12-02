@@ -437,6 +437,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     if timeline.get("fast_file"):
         warnings.append("영상 파일 빠른 분석: 재생하지 않고 0.1초 간격으로 장면을 감지함 (실시간 알림 없음)")
     speech_sec = A.speaking_time(words)[0] if words else 0
+    talk_dur = dur - pre_start if pre_sents else dur  # 발표 길이(녹화 앞 점검 대화 뺌) — 제한 시간·시간 목표용
     score_hold = pretalk.hold(speech_sec)  # 발표 말소리가 MIN_SPEECH_SEC보다 짧으면 총점 보류(구현기록 204)
     if pre_sents:
         warnings.append(f"녹화 앞 점검 대화 {len(pre_sents)}문장({pre_start:.0f}초까지)은 발표가 아니라 채점에서 뺐습니다")
@@ -564,7 +565,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "transcript": sents, "words": words, "dropped_segments": dropped_segments.result(),
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
-        "time": time_info(project, dur, messages),
+        # 제한 시간은 점검 대화를 뺀 발표 길이로(#236 지원 님 리뷰 P2). messages_at 등 시각은 영상 시각 그대로
+        "time": time_info(project, talk_dur, messages),
+        "talk_duration": round(talk_dur, 1),
         "slides": slides, "slide_totals": slide_totals(slides),
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": None,  # 맨 끝(return 직전)에 채운다 — total에 뒤 단계(말버릇·인상)까지 넣으려고
@@ -593,7 +596,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         timer.stop("coverage")
     # 규정 점검 RC1~RC6 (형식 1.8, 구현기록 140·141, 결정기록 35): 규칙 코드만(LLM 없음), 점수에 안 넣음 — total·items와 무관.
     # 발표 건이 없으면 None(숫자 대조와 같은 규칙). duration은 report.time과 같은 값이라 두 칸의 넘긴 초가 같다
-    report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms)
+    report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms, start=pre_start if pre_sents else 0.0)
     # 질문 재료 qa_materials[] + 30초 카드·평가위원 시선·예비 장표 (형식 1.8, 구현기록 142~146, 결정기록 36). LLM 없음.
     # 숫자 대조·메시지·용어·규정 점검·슬라이드가 모두 정해진 뒤라 여기서 만든다. prev(앞 회차)가 있으면 이월(I6)
     report.update(QM.build(project, report, prev_report=(prev or {}).get("report"), msgs_in=msgs_in))
@@ -786,7 +789,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 형식 1.7 칸(규정 점검·질문 재료)은 대본·상황과 무관해 다시 계산하지 않는다. 다만 옛 리포트를 다시 채점하면 번호만 1.7이 되고
     # 칸이 없게 되므로(구현기록 80과 같은 어긋남) 없을 때만 채운다 — 규칙 코드라 LLM 없이 몇 ms. 앞 회차는 몰라 이월은 없음
     if "rule_checks" not in report:
-        report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"))
+        report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"),
+                                                start=((report.get("pre_talk") or {}).get("end") or 0.0))
     if "qa_materials" not in report:
         report.update(QM.build(project, report))
     report["goals"] = goals.make(report)

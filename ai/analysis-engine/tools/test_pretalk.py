@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from analysis import pipeline as P, pretalk  # noqa: E402
+from analysis import pipeline as P, pretalk, rules  # noqa: E402
 
 fails = []
 
@@ -89,6 +89,21 @@ try:
                 check("③ 충분한 발표: 전사에 점검 말 없음", any("마이크" in s["text"] for s in rep["transcript"]), False)
 finally:
     P.A.transcribe = real_transcribe
+
+# ④ #236 지원 님 리뷰 P1: 첫 인사 없는 기술 발표 첫 문장은 빼지 않음(주제 낱말만으로는 점검 아님)
+TECH = [{"start": 0.5, "end": 5, "text": "권한 관리는 역할별로 나누고 외부 접속은 이중 인증으로 보호합니다"},
+        {"start": 6, "end": 11, "text": "보안 설정은 관리자 승인 뒤에만 바뀌며 실시간으로 이력을 남깁니다"},
+        {"start": 12, "end": 15, "text": "월간 감사 보고서를 제출합니다"}]
+check("④ 기술 발표 첫 문장들 그대로", pretalk.split(TECH), (None, []))
+check("④ 테스트 결과 설명도 발표", pretalk.is_setup("부하 테스트 결과 초당 500건을 처리했습니다"), False)
+check("④ 장치 말은 점검", pretalk.is_setup("카메라 켜진 거 맞죠?"), True)
+
+# ⑤ #236 리뷰 P2: 제한 시간은 점검 뺀 발표 길이로, 위치는 영상 시각
+rc2 = rules.check_time({"time_limit_min": 1}, 70.0, start=16.0)
+check("⑤ 70초 영상·앞 16초 점검·제한 1분 → 54초 발표, 넘김 없음", (rc2["status"] != "걸림" and rc2["over_sec"], rc2["duration"]), (0.0, 54.0))
+rc2b = rules.check_time({"time_limit_min": 1}, 100.0, start=16.0)
+check("⑤ 넘기면 위치는 영상 시각(16+60=76초)·넘긴 초 24", (rc2b["items"][0]["t"], rc2b["over_sec"]), (76.0, 24.0))
+check("⑤ start 없으면 예전과 같음", rules.check_time({"time_limit_min": 1}, 70.0)["over_sec"], 10.0)
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

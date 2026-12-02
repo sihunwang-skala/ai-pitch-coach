@@ -37,7 +37,7 @@ def make(report, limit=3):
     tm = report.get("time") or {}
     if tm.get("limit_sec") and tm.get("over_sec", 0) > 0:
         goals.append({"id": "time", "kind": "time", "limit_sec": tm["limit_sec"],
-                      "text": f"제한 시간 {tm['limit_sec'] / 60:g}분 안에 끝내기 (이번 {report['duration'] / 60:.1f}분, {tm['over_sec']:.0f}초 초과)"})
+                      "text": f"제한 시간 {tm['limit_sec'] / 60:g}분 안에 끝내기 (이번 {_talk(report) / 60:.1f}분, {tm['over_sec']:.0f}초 초과)"})
     # ── 3) 점수가 낮고 비중이 큰 지표를 항목마다 하나씩, 남은 칸만큼
     parts = []
     for iid, it in report["items"].items():
@@ -92,7 +92,12 @@ def evaluate(prev_goals, report):
                 r["status"] = "나아짐" if better else "그대로"
                 r["now"] = f"숫자({', '.join(now_miss)})만 빠짐" + (f" — \"{c['quote']}\"" if c.get("quote") else "")
         elif g["kind"] == "time":
-            r["status"] = "달성" if report["duration"] <= g["limit_sec"] else "그대로"
-            r["now"] = f"{report['duration'] / 60:.1f}분"
+            r["status"] = "달성" if _talk(report) <= g["limit_sec"] else "그대로"
+            r["now"] = f"{_talk(report) / 60:.1f}분"
         out.append(r)
     return out
+
+
+def _talk(report):
+    """시간 목표에 쓰는 발표 길이: 녹화 앞 점검 대화를 뺀 talk_duration, 없으면(예전 리포트) duration (#236 리뷰 P2, 구현기록 204)."""
+    return report.get("talk_duration", report["duration"])
