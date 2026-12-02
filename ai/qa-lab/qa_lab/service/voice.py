@@ -27,6 +27,9 @@ PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
 TTS_TRIES = 3                        # a voice request that fails before any sound is tried again (a single hiccup used to end the whole practice)
 TTS_RETRY_S = 0.4
+MAX_PACE = 1.5                       # sound arriving faster than this multiple of real time is dropped (a client cannot start many transcriptions by sending a long answer at once)
+PACE_BURST_S = 3.0                   # ... after this much head start
+STT_AT_ONCE = 8                      # transcriptions running at the same time, all practices together
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 SILENCE_S = 7.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
@@ -45,6 +48,11 @@ MIC_TEST = "마이크를 확인할게요. 소리가 잘 들리는지 '안녕하�
 WARMUP = ("잘 들렸어요. 이제 연습 질문입니다. 좋아하는 음식 하나를 한 문장으로 말씀해 주세요.",
           "좋아요. 한 번 더 해 볼게요. 오늘 하루 중 가장 기억에 남는 일을 한 문장으로 말씀해 주세요.")
 OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
+_GATE: list = []
+def _stt_gate() -> asyncio.Semaphore:
+    if not _GATE: _GATE.append(asyncio.Semaphore(STT_AT_ONCE))
+    return _GATE[0]
+
 def rms(frame: bytes) -> float:
     a = array.array("h"); a.frombytes(frame[: len(frame) // 2 * 2])
     return math.sqrt(sum(x * x for x in a) / len(a)) if a else 0.0
@@ -308,11 +316,12 @@ class VoiceSession:
     # ---------- listening ----------
     def _reset_audio(self):
         self.buf = bytearray(); self.cut = 0; self.scanned = 0; self.quiet = 0.0; self.voiced = False; self.pieces: list[asyncio.Task] = []
-        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0
+        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0; self.listen_t0 = time.monotonic()
         self.window = collections.deque(maxlen=150); self.run = 0; self.floor = 0.0          # the last 3 s of loudness: the room's own noise is its low end
 
     async def audio(self, data: bytes):
         if self.state != "listening" or len(self.buf) > MAX_ANSWER_S * IN_RATE * 2: return
+        if (len(self.buf) + len(data)) / 2 / IN_RATE > (time.monotonic() - self.listen_t0) * MAX_PACE + PACE_BURST_S: return          # faster than speech can be spoken
         self.buf += data
         while self.scanned + FRAME <= len(self.buf):
             level = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])); loud = level >= VOICED_RMS; self.scanned += FRAME
@@ -382,7 +391,8 @@ class VoiceSession:
         self.pieces.append(self._bg(self._hear(piece)))
 
     async def _hear(self, pcm: bytes) -> str:
-        got = await self.stt.transcribe(pcm, self.hint)
+        async with _stt_gate():
+            got = await self.stt.transcribe(pcm, self.hint)
         return "" if got and self.hint and (got in self.hint or "같은 용어가 나올 수" in got) else got      # the hint itself read back: not speech
 
     async def _words(self) -> str:

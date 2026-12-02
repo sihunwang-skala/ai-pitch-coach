@@ -33,6 +33,7 @@ class FakeTTS:
 @pytest.fixture
 def voice(monkeypatch):
     monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 1e9)          # these tests send whole answers at once; the pacing limit has its own test
     stt, tts = FakeSTT(), FakeTTS()
     app = create_app(TalkStore(caller=fake_caller), speech=lambda: (stt, tts), engine_llm=lambda talk: ScriptedLLM(text="그 근거는 무엇인가요?"))
     with TestClient(app) as c:
@@ -394,3 +395,13 @@ def test_real_speech_still_holds_the_silence_timer_back(voice):
         for _ in range(4): ws.send_bytes(LOUD); ws.send_bytes(bytes(16000))                  # 4 x (1 s of voice, 0.5 s quiet): never 7 s of quiet
         s.send("FINISH_ANSWER"); got = s.until_done()
         assert not any(e["type"] == "QUESTION_STARTED" and e.get("repeat") for e in got)
+
+
+def test_sound_arriving_faster_than_speech_is_dropped(voice, monkeypatch):
+    monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 3.0)
+    c, stt, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done(); s.send("START_ANSWER")
+        for _ in range(100): ws.send_bytes(bytes(3200))                      # 100 x 0.1 s = 10 s of sound, sent in an instant
+        time.sleep(0.3); session = c.app.state.talks.talks["a1"].voice
+        assert len(session.buf) / 2 / 16000 <= 3.6                           # about the 3 s head start (+ what real time allowed meanwhile), not 10 s
