@@ -2,6 +2,7 @@ package com.captainq.coach.script;
 
 import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.exception.BusinessException;
@@ -215,6 +216,54 @@ class ScriptServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.SCRIPT_SLIDE_NOT_FOUND);
+    }
+
+    // ── 엔진에 넣을 스크립트 ──
+
+    @Test
+    void 엔진에_보낼_스크립트는_장마다_슬라이드_표시를_붙여_빈_줄로_이음() { // 엔진이 노트로 만드는 모양과 같게
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", " 안녕하십니까. \n"), slide(2, "목차", "")));
+
+        assertThat(service.findForEngine(7L)).contains("[슬라이드 1]\n안녕하십니까.\n\n[슬라이드 2]\n");
+    }
+
+    @Test
+    void 옛_자료로_만든_스크립트는_엔진에_보내지_않음() { // 자료를 바꾼 뒤 화면을 안 열었으면 장 번호가 어긋남
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(new DocumentRef(3L, 2)));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "안녕하십니까.")));
+
+        assertThat(service.findForEngine(7L)).isEmpty();
+    }
+
+    @Test
+    void 모든_장을_비웠으면_빈_글을_보내_엔진에_남은_예전_글을_지움() { // #190 인서 님 2
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", " "), slide(2, "목차", "")));
+
+        assertThat(service.findForEngine(7L)).contains("");
+    }
+
+    @Test
+    void 노트의_시간_표시는_엔진처럼_지우고_보냄() { // 안 지우면 엔진이 줄 앞 [30초]를 모르는 동작 태그로 읽음 (#190 인서 님 3)
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "[30초] 안녕하십니까. [약 1분 쉬고] [손 들기] 시작합니다.")));
+
+        assertThat(service.findForEngine(7L)).contains("[슬라이드 1]\n안녕하십니까. [손 들기] 시작합니다.");
+    }
+
+    @Test
+    void 발표_자료나_스크립트_줄이_없으면_엔진에_보내지_않음() {
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.empty());
+        assertThat(service.findForEngine(7L)).isEmpty();
+
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L)).thenReturn(List.of());
+        assertThat(service.findForEngine(7L)).isEmpty();
     }
 
     private ScriptSlide slide(int slideNo, String title, String text) {

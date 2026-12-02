@@ -115,6 +115,28 @@ class EngineClientTest {
         return JSON.readValue(((MockClientHttpRequest) request).getBodyAsString(), Map.class);
     }
 
+    // ── 스크립트 ──
+
+    @Test
+    void 스크립트는_script_text_칸만_보냄() { // 다른 칸(발표 자료 글 등)은 그대로 두게
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
+                .andExpect(request -> assertThat(bodyOf(request))
+                        .isEqualTo(Map.of("script_text", "[슬라이드 1]\n안녕하십니까.")))
+                .andRespond(withSuccess());
+
+        engineClient.updateProjectScript("p1", "[슬라이드 1]\n안녕하십니까.");
+        server.verify();
+    }
+
+    @Test
+    void 스크립트_넣기_엔진_500이면_ENGINE_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/projects/p1")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> engineClient.updateProjectScript("p1", "[슬라이드 1]\n안녕하십니까."))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
     // ── 꼭 전달할 메시지 ──
 
     @Test
