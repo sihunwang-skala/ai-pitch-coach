@@ -66,3 +66,26 @@ slide-preview: # 발표 자료를 장마다 그림으로 (스크립트 화면의
 
 document: # 문서 원본은 storage(배포 S3 · 로컬 storage.local-dir)에 저장함. 이 폴더는 12/1 전에 로컬에서 올린 파일을 읽기·지우기만 (커밋하지 않음)
   storage-dir: ${DOCUMENT_STORAGE_DIR:./uploads}
+
+auth: # 로그인 (12/2). 값은 환경 변수(배포는 k8s Secret)로만. 배포(storage.s3.enabled=true)는 AUTH_JWT_SECRET이 없으면 안 켜짐
+  front-url: ${FRONT_URL:http://localhost:5173}   # 간편 로그인 뒤 돌아갈 화면 (성공 /auth/callback, 실패 /login?error=oauth)
+  jwt-secret: ${AUTH_JWT_SECRET:}   # 로그인 쿠키 서명 비밀 값 32바이트 이상 (openssl rand -base64 48). 비면 켤 때마다 새로 만듦 → 배포는 꼭 넣기
+  session-ttl: 7d                   # 로그인 유지 시간
+  required: ${AUTH_REQUIRED:true}   # /api/**에 로그인 필요 (12/2 인서 님: 기본으로 켬). 옛 프론트(계정 5개를 브라우저에서만 로그인)를 잠깐 살려야 할 때만 false
+  signup-enabled: ${AUTH_SIGNUP_ENABLED:true}    # 새 계정 만들기(이메일 가입·간편 로그인 첫 로그인). required도 켜져 있어야 열림 — 로그인 강제 전에는 로그인 없는 요청이 모든 제안을 봐서. 막아야 할 때 false
+  demo-password: ${AUTH_DEMO_PASSWORD:}   # 운영의 계정 5개 비밀번호 (k8s Secret). 계정을 처음 만들 때만 씀 (바꿔도 있는 계정 비밀번호는 그대로). 비면 운영에서는 안 만듦. 로컬·시험은 개발용 captainqN!
+  allowed-origins: ${AUTH_ALLOWED_ORIGINS:}   # CSRF 막기: /api의 POST·PUT·PATCH·DELETE를 받을 화면 주소 (쉼표로 여러 개, scheme·host·포트까지 같아야 함). front-url은 늘 허용, 로컬(S3 안 씀)은 localhost:5173·5174·8080도
+  cookie:
+    name: captainq_auth
+    secure: ${AUTH_COOKIE_SECURE:true}   # https에서만 쿠키 보냄. Chrome·Firefox는 http://localhost도 됨, Safari로 로컬 확인하면 false
+  oauth2:
+    redirect-base: ${OAUTH2_REDIRECT_BASE:${FRONT_URL:http://localhost:5173}}   # 서비스가 돌아올 주소 = 이 값 + /api/auth/oauth2/callback/{google|kakao|naver}. 각 콘솔에 등록
+    google: # 클라이언트 ID가 비면 그 서비스 간편 로그인은 꺼짐 (누르면 /login?error=oauth)
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+    kakao:
+      client-id: ${KAKAO_CLIENT_ID:}         # REST API 키
+      client-secret: ${KAKAO_CLIENT_SECRET:}
+    naver:
+      client-id: ${NAVER_CLIENT_ID:}
+      client-secret: ${NAVER_CLIENT_SECRET:}

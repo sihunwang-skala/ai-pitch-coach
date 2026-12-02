@@ -64,6 +64,12 @@
   --color-toast: #0f1217; /* 토스트 배경 */
   --color-shadow: rgba(15, 18, 23, 0.08); /* 카드 그림자 */
 
+  /* 색 — 간편 로그인 버튼 (각 서비스의 버튼 안내에 맞춘 색) */
+  --color-kakao: #fee500;
+  --color-kakao-text: rgba(0, 0, 0, 0.85);
+  --color-naver: #03c75a;
+  --color-naver-text: #ffffff;
+
   /* 간격 */
   --space-0-5: 2px;
   --space-1: 4px;

@@ -2,7 +2,7 @@
 evaluator, and a summary. One model call per answer judges it against the person's materials; everything counted is counted by code.
 Fillers, pauses and intonation are not judged here: only correctness, evidence, logic and completeness."""
 from __future__ import annotations
-import asyncio
+import asyncio, re
 from .live_questions import grounded_in, norm
 from .prepared_answers import SOURCES, _figures
 from .evaluators import ALL as EVALUATORS
@@ -15,6 +15,7 @@ SYS = """당신은 제안 발표 질의응답의 평가위원이다. [질문]에
 - 묻는 것의 일부라도 자료에 맞게 답했으면 "틀림"이 아니라 "부분 맞음"이다.
 - 답변은 음성을 받아쓴 글이다. 받아쓰기 철자, 말버릇, 군말, 어순은 평가하지 않는다.
 - 결론을 먼저 말했는지는 평가하지 않는다. 수치·방법·사례 같은 근거는 필수가 아니다. 질문이 근거나 방법, 수치를 직접 묻는데 답이 그것을 빠뜨렸을 때만 improve에 쓰고, 묻지 않았으면 근거가 없다고 탓하지 않는다.
+- good과 improve는 발표자에게 직접 말하듯 "~했어요", "~해 보세요"로 쓴다("답변은 ~했습니다"처럼 남의 글처럼 쓰지 않는다). 문장은 반드시 끝까지 쓴다.
 - good은 답변에서 실제로 잘한 점을 구체적으로 한 문장(80자 이내)으로 쓴다. 막연한 칭찬은 쓰지 않고, 잘한 점이 없으면 빈 글자.
 - improve는 무엇이 틀렸거나 빠졌는지를 구체적으로 한두 문장(130자 이내)으로 쓴다. 답변이 자료와 다른 말을 했으면 두 내용을 나란히 적고(예: 답변은 6개월, 제안서는 8개월), 빠진 것이 있으면 자료에 있는 올바른 내용을 알려 준다. 자료에 없는 내용은 만들지 않는다. "부족합니다", "보완이 필요합니다" 같은 막연한 말은 쓰지 않는다. 지적할 것이 없으면 빈 글자.
 - better_answer는 "이렇게 답하면 좋아요" 예시다. [제안서]나 [발표]에서 업체가 한 말로만, 발표자가 말하듯 존댓말 2~3문장 200자 이내. 업체 자료에 답이 없으면 빈 글자. 자료에 없는 사실·수치는 쓰지 않는다.
@@ -47,13 +48,21 @@ def items_of(turns: list[dict]) -> list[dict]:
         prev = t
     return out
 
+LINE_MAX = 300
+
+def whole(text: str, limit: int = LINE_MAX) -> str:
+    """A feedback line is never cut in the middle of a sentence: too long -> kept up to the last full sentence within the limit."""
+    if len(text) <= limit: return text
+    ends = [m.end() for m in re.finditer(r"[.!?。]|(?<=[요다죠까])(?=\s)", text[:limit])]
+    return text[:ends[-1]].strip() if ends else text[:limit].rsplit(" ", 1)[0].strip()
+
 def checked(raw: dict, question: str, answer: str, docs: dict) -> dict:
     texts = {k: norm(v) for k, v in docs.items() if v}; evidence = []
     for q in (raw.get("quotes") if isinstance(raw.get("quotes"), list) else [])[:3]:
         where = next((s for s in SOURCES if s in texts and grounded_in(str(q), texts[s])), "")
         if where and _kw(str(q)) & _kw(question): evidence.append({"source": where, "quote": str(q).strip()[:240]})      # a quote about something else is not shown as the question's basis
     verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "부분 맞음"
-    line = lambda k: " ".join(str(raw.get(k, "")).split())[:160]
+    line = lambda k: whole(" ".join(str(raw.get(k, "")).split()))
     better = " ".join(str(raw.get("better_answer", "")).split())[:400]
     if not any(e["source"] != "RFP" for e in evidence): better = ""          # no quote of theirs that code can find: no example answer
     known = _figures(" ".join([question, answer, *docs.values()]))
