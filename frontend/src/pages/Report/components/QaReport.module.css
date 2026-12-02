@@ -304,12 +304,12 @@ button.chip:focus-visible {
   gap: var(--space-4-5);
 }
 
-/* 왼쪽 질문 목록 — 높이는 대화 칸과 같게 고정, 넘으면 스크롤 (피그마 '대화가 짧을 때'도 같은 높이) */
+/* 왼쪽 질문 목록 — 질문 수만큼만 차지하고, 6개를 넘으면 스크롤 (대화 칸과 같은 줄이라 둘 중 긴 쪽 높이에 맞춰짐) */
 .questionList {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  height: var(--size-qa-pane);
+  max-height: var(--size-qa-pane);
   margin: 0;
   padding: 0 var(--space-4) 0 0;
   overflow-y: auto;
@@ -407,12 +407,12 @@ button.chip:focus-visible {
   background: var(--tone);
 }
 
-/* 오른쪽 대화 — 넘으면 스크롤 */
+/* 오른쪽 대화 — 내용만큼만 차지하고, 가장 큰 높이를 넘으면 스크롤 */
 .thread {
   display: flex;
   flex-direction: column;
   gap: var(--space-3-5);
-  height: var(--size-qa-pane);
+  max-height: var(--size-qa-pane);
   padding: var(--space-4-5) var(--space-qa-thread-x);
   overflow-y: auto;
   border-radius: var(--radius-qa-inner);
