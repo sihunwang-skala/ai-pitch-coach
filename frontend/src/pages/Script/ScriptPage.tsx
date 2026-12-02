@@ -54,6 +54,9 @@ function Script({ proposalId }: { proposalId: number }) {
   const coachBasis = findLatestDone(attempts.data ?? []);
   // 보낸 저장들 — AI 코치가 [스크립트에 넣기]를 하기 전에 모두 끝나기를 기다림 (pendingSaves.ts)
   const [pendingSaves] = useState(() => new PendingSaves());
+  // 마지막으로 보낸 저장 — 저장은 하나씩 차례로 보냄. 멈출 때마다 저장해서 같은 장 저장이 겹칠 수 있는데,
+  // 겹쳐 보내면 늦게 보낸 글보다 먼저 보낸 글이 나중에 저장될 수 있음
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const rewrite = useRewriteSlideMutation(proposalId);
 
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
@@ -81,7 +84,12 @@ function Script({ proposalId }: { proposalId: number }) {
   function handleSave(text: string) {
     if (current === undefined) return;
     // 실패 문구는 saveError가 보여 줌. 실패를 언제 치울지는 pendingSaves가 정함
-    pendingSaves.add(saveSlide.mutateAsync({ slideNo: current.slideNo, text }));
+    const slideNo = current.slideNo;
+    const save = lastSave.current
+      .catch(() => undefined) // 앞 저장이 실패해도 이 저장은 보냄
+      .then(() => saveSlide.mutateAsync({ slideNo, text }));
+    lastSave.current = save;
+    pendingSaves.add(save);
   }
 
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
