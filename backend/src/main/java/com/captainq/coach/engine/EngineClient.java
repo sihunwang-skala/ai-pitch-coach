@@ -3,6 +3,7 @@ package com.captainq.coach.engine;
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineCoachAnswer;
+import com.captainq.coach.engine.dto.EngineCoachOpener;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineLiveText;
 import com.captainq.coach.engine.dto.EngineLiveTranscript;
@@ -37,6 +38,7 @@ import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 // 분석 엔진 호출만 담당 — 서비스에서 트랜잭션 밖에서 부르기 (5절)
 @Slf4j
@@ -459,9 +461,23 @@ public class EngineClient {
      * 질문·답·인용은 로그에 찍지 않음 (전사문이 섞임, 보안 가이드 7절)
      */
     public EngineCoachAnswer askCoach(String engineReportId, String question) {
+        return postCoach("/api/reports/{id}/ask", engineReportId, question, ErrorCode.ENGINE_REPORT_NOT_FOUND);
+    }
+
+    /**
+     * 리허설 전 AI 코치 (POST /api/projects/{id}/ask, 엔진 #189). 발표 건 자료(스크립트·장표·RFP·제안서·메시지)를 근거로 답함.
+     * 응답 모양·오류 규칙은 askCoach와 같고 404만 다름: 발표 건 없음(ensureProject 바로 뒤라 드묾)이나 엔진 #189 배포 전(주소 없음)이라
+     * "리포트를 찾을 수 없어요"는 리허설 전에 어색함 → COACH_UNAVAILABLE ("잠시 뒤 다시", #192 인서 님 1)
+     */
+    public EngineCoachAnswer askProjectCoach(String engineProjectId, String question) {
+        return postCoach("/api/projects/{id}/ask", engineProjectId, question, ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    // 두 코치 주소 공통. notFound: 엔진 404일 때의 우리 오류. 질문 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
+    private EngineCoachAnswer postCoach(String path, String engineId, String question, ErrorCode notFound) {
         try {
             EngineCoachAnswer answer = engineSlowRestClient.post()
-                    .uri("/api/reports/{id}/ask", engineReportId)
+                    .uri(path, engineId)
                     .body(Map.of("question", question))
                     .retrieve()
                     .body(EngineCoachAnswer.class);
@@ -470,23 +486,53 @@ public class EngineClient {
             }
             return answer;
         } catch (HttpClientErrorException.NotFound e) {
-            throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+            if (notFound != ErrorCode.ENGINE_REPORT_NOT_FOUND) {
+                log.warn("AI 코치 주소·발표 건을 엔진이 모름(404): path={} engineId={}", path, engineId);
+            }
+            throw new BusinessException(notFound);
         } catch (HttpClientErrorException e) {
             if (e.getStatusCode().value() == 413) {
                 throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
             }
-            log.warn("AI 코치 호출 실패: engineReportId={} status={}", engineReportId, e.getStatusCode().value());
+            log.warn("AI 코치 호출 실패: path={} engineId={} status={}", path, engineId, e.getStatusCode().value());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         } catch (ResourceAccessException e) {
             if (isTimeout(e)) { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 따로 (#139 인서 님 2)
-                log.warn("AI 코치 시간 초과: engineReportId={}", engineReportId);
+                log.warn("AI 코치 시간 초과: path={} engineId={}", path, engineId);
                 throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
             }
-            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            log.warn("AI 코치 호출 실패: path={} engineId={} error={}", path, engineId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         } catch (RestClientException e) {
-            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            log.warn("AI 코치 호출 실패: path={} engineId={} error={}", path, engineId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * AI 코치 첫 말 (GET /api/projects/{id}/coach_opener?sid=, 엔진 #189). LLM을 안 불러서 하루 한도와 상관없음.
+     * engineReportId가 있으면(리포트 화면에서 열 때) 그 회차까지만 셈.
+     * 첫 말은 없어도 되는 기능이라 엔진 오류·404(그 회차가 이 발표 건 것이 아님)·null 응답 모두 빈 Optional → 화면 기본 인사
+     */
+    public Optional<EngineCoachOpener> fetchCoachOpener(String engineProjectId, String engineReportId) {
+        try {
+            EngineCoachOpener opener = engineRestClient.get()
+                    .uri(builder -> {
+                        builder.path("/api/projects/{id}/coach_opener");
+                        if (engineReportId != null) {
+                            builder.queryParam("sid", engineReportId);
+                        }
+                        return builder.build(engineProjectId);
+                    })
+                    .retrieve()
+                    .body(EngineCoachOpener.class);
+            return Optional.ofNullable(opener).filter(found -> found.text() != null && !found.text().isBlank());
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            log.warn("AI 코치 첫 말을 받지 못함 (기본 인사로): engineProjectId={} error={}",
+                    engineProjectId, e.getClass().getSimpleName());
+            return Optional.empty();
         }
     }
 
