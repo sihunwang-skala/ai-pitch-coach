@@ -83,12 +83,14 @@ def checked(raw: dict, question: str, answer: str, docs: dict) -> dict:
 async def grade(ask, item: dict, rfp_view: str, proposal: str, talk: str, rfp: str) -> dict | None:
     """-> the judgement, or None when the model did not answer (the report says 'not judged', it never guesses)."""
     cut = "\n[답변이 끊김]\n평가위원이 말하는 도중에 끼어들었다." if item.get("interrupted") or item.get("unfinished") else ""
-    user = f"[RFP]\n{rfp_view or '없음'}\n\n[제안서]\n{proposal}\n\n[발표]\n{talk or '없음'}\n\n[질문]\n{item['question']}\n\n[답변]\n{item['answer'][:3000]}{cut}"
+    said = item.get("answer_fixed") or item["answer"]
+    unsure = ("\n\n[받아쓰기가 불확실한 구절]\n" + "\n".join(f"- {x}" for x in item["stt_uncertain"]) + "\n이 구절 때문에 감점하지 않는다.") if item.get("stt_uncertain") else ""
+    user = f"[RFP]\n{rfp_view or '없음'}\n\n[제안서]\n{proposal}\n\n[발표]\n{talk or '없음'}\n\n[질문]\n{item['question']}\n\n[답변]\n{said[:3000]}{unsure}{cut}"
     system = SYS + "\n" + brief(item.get("evaluator")) + "\n위원의 관점은 good과 improve에만 반영한다. verdict의 기준은 위원이 누구든 같다."
     for _ in range(2):
         try: raw = await ask(system, user)
         except Exception: raw = None
-        if isinstance(raw, dict) and raw.get("verdict") in VERDICTS: return checked(raw, item["question"], item["answer"], {"제안서": proposal, "발표": talk, "RFP": rfp})
+        if isinstance(raw, dict) and raw.get("verdict") in VERDICTS: return checked(raw, item["question"], said, {"제안서": proposal, "발표": talk, "RFP": rfp})
     return None
 
 async def grade_all(ask, items: list[dict], docs_for, limit: int = 6):
@@ -128,7 +130,7 @@ def build(turns_items: list[dict]) -> dict:
     sets: list[dict] = []
     for item in turns_items:
         g = item.get("grade") or {}
-        view = {"lens": item.get("lens"), "external": _paper(item.get("external")), "kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "tags": tags(item), "seconds": item["seconds"],
+        view = {"lens": item.get("lens"), "external": _paper(item.get("external")), "kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "answer_fixed": item.get("answer_fixed"), "stt_uncertain": item.get("stt_uncertain") or [], "tags": tags(item), "seconds": item["seconds"],
                 "interrupt_kind": item.get("interrupt_kind"), "mine": item["source"] == "user", "review": item["source"] == "review",
                 **{k: g.get(k) for k in ("verdict", "good", "improve", "better_answer", "needs_check", "evidence", "proposal_gap")}}
         if item["kind"] == "question" or not sets: sets.append({"n": len(sets) + 1, "evaluator": item["evaluator"], "items": [], "_raw": []})
