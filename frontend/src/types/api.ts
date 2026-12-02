@@ -603,3 +603,108 @@ export interface KeyMessageSuggestion {
   why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
   slide: number | null; // 근거가 있는 장. 모르면 null
 }
+
+// ── 질의응답 리포트 (GET /api/proposals/{proposalId}/qa/report) — 백엔드 #193 · Q&A 서버 #188 ──
+// 마지막으로 분석이 끝난 회차의 발표에서 마지막 연습 하나. 채점 중이면 GRADING → 1~2초 뒤 다시 받음
+// READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음
+export type QaReportStatus = 'READY' | 'GRADING' | 'FAILED' | 'NONE';
+
+export interface QaReportResponse {
+  status: QaReportStatus;
+  report: QaReport | null; // READY일 때만
+}
+
+// 답 판정 — 채점 전이거나 평가에 실패한 답은 null
+export type QaVerdict = '맞음' | '부분 맞음' | '틀림' | '모름';
+
+export interface QaReport {
+  practice: number; // 몇 번째 연습 (녹화를 새로 해도 이어짐)
+  summary: QaReportSummary;
+  evaluators: QaEvaluatorCard[]; // 위원별 카드
+  sets: QaQuestionSet[]; // 질문과 꼬리질문 묶음 (위원이 처음 물은 질문 하나 + 그 꼬리질문·끼어들기)
+  unanswered: QaUnanswered[]; // 답하지 못한 질문
+  comingBack: QaComingBack; // 다음 연습에 다시 나오는 질문
+}
+
+export interface QaReportSummary {
+  verdicts: Partial<Record<QaVerdict, number>>; // 판정별 답 수
+  avgSeconds: number | null; // 평균 답변 시간(초)
+  answers: number | null; // 답한 수
+  first: number | null; // 처음 질문 수
+  followups: number | null; // 꼬리질문 수
+  interjections: number | null; // 끼어들기 수
+  graded: number | null; // 채점한 답 수
+}
+
+// 위원별 판정: 잘 받아냄 · 흔들림 · 막힘 · 평가하지 못함
+export interface QaEvaluatorCard {
+  key: string; // business · tech · security · price · people · external
+  name: string; // 예 "기술 평가위원"
+  verdict: string;
+  questions: number | null;
+  followups: number | null;
+  interjections: number | null;
+  good: string[];
+  improve: string[];
+}
+
+// 묶음 상태: 충분 · 보통 · 약함 · 답변 없음 · 평가하지 못함
+export interface QaQuestionSet {
+  n: number;
+  evaluator: string; // 위원 key (evaluators의 key와 같음)
+  status: string;
+  followups: number | null;
+  interjections: number | null;
+  items: QaAnswerItem[];
+}
+
+export type QaItemKind = 'question' | 'followup' | 'interjection';
+
+export interface QaAnswerItem {
+  n: number;
+  kind: QaItemKind;
+  label: string | null; // 예 "질문" · "꼬리질문"
+  question: string;
+  answer: string | null; // 발표자가 답한 말 (받아쓰기)
+  verdict: QaVerdict | null;
+  tags: string[]; // 예 "근거 없음"
+  seconds: number | null; // 답하는 데 걸린 시간
+  good: string | null;
+  improve: string | null;
+  betterAnswer: string | null; // 자료에서 만든 예시 답. 빈 글이면 못 만듦
+  needsCheck: boolean | null;
+  evidence: { source: string; quote: string }[]; // 예시 답의 근거 (제안서 · RFP …)
+  lens: string | null; // 위원이 본 관점 (예 "성능·안정성")
+  mine: boolean | null; // 내가 추가한 질문
+  review: boolean | null; // 지난 연습에서 다시 나온 질문
+  interruptKind: string | null;
+}
+
+// 답변 없음 · 받아쓰기 실패 · 시간이 없어 묻지 못함
+export interface QaUnanswered {
+  question: string;
+  kind: QaItemKind;
+  reason: string;
+}
+
+// next: 다음 연습에 나옴 · later: 맞혀서 몇 회차 뒤 한 번 더 · done: 두 번 맞혀 끝 (화면은 next만 보여도 됨)
+export interface QaComingBack {
+  next: QaComingQuestion[];
+  later: QaComingQuestion[];
+  done: QaComingQuestion[];
+}
+
+export interface QaComingQuestion {
+  question: string;
+  reason: string | null; // 예 "틀렸거나 부족했던 질문" · "내가 추가한 질문"
+  fromPractice: number | null; // 몇 번째 연습부터 나오나
+  correct: number | null; // 맞힌 횟수
+  need: number | null; // 끝나려면 맞혀야 하는 횟수
+}
+
+// POST /api/proposals/{proposalId}/qa/report/next-round → QaComingBack
+// 리포트의 + 버튼: 다음 연습에 질문 넣기·빼기 (각 20개, 질문 500자까지). '내 질문'(매 연습 묻는 것)과 다름 — 다음 한 번만
+export interface QaNextRoundRequest {
+  add: string[];
+  remove: string[];
+}

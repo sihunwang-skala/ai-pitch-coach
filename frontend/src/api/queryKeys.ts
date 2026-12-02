@@ -13,5 +13,6 @@ export const queryKeys = {
   myQuestions: (proposalId: number) => ['myQuestions', proposalId] as const,
   keyMessages: (proposalId: number) => ['keyMessages', proposalId] as const,
   script: (proposalId: number) => ['script', proposalId] as const,
+  qaReport: (proposalId: number) => ['qaReport', proposalId] as const,
   rubric: (version: string) => ['rubric', version] as const,
 };

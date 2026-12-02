@@ -4,6 +4,11 @@
 //  409 QA_TALK_NOT_READY(분석이 끝난 회차 없음) · 409 QA_NEEDS_PROPOSAL(제안서 필요) · 503 QA_UNAVAILABLE(Q&A 서버 안 닿음)
 // 처음 부를 때 Q&A가 발표를 모르면 백엔드가 리포트로 발표를 만들어서 몇 초 걸릴 수 있음 (화면은 그동안 START를 들고 기다림)
 import { api } from '@/api/client';
+import { mockGetQaReport, mockNextQaRound } from '@/mocks/qaReport';
+import type { QaComingBack, QaNextRoundRequest, QaReportResponse } from '@/types/api';
+
+// 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
+const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
 
 export interface QaTicket {
   ticket: string;
@@ -13,4 +18,20 @@ export interface QaTicket {
 // 제안 단위로 받음: 백엔드가 마지막으로 분석이 끝난 회차의 발표(talk_id)를 골라 접속권을 받음
 export function getQaTicket(proposalId: number): Promise<QaTicket> {
   return api<QaTicket>(`/api/proposals/${proposalId}/qa/ticket`, { method: 'POST' });
+}
+
+// 질의응답 리포트 (마지막 연습). 백엔드 #193: Q&A 서버에서 받아 저장하고, 서버가 잊었으면 저장해 둔 마지막 리포트를 줌
+export function getQaReport(proposalId: number): Promise<QaReportResponse> {
+  if (USE_MOCK) return mockGetQaReport(proposalId);
+  return api<QaReportResponse>(`/api/proposals/${proposalId}/qa/report`);
+}
+
+// 리포트의 + 버튼: 다음 연습에 질문 넣기·빼기 → 바뀐 '다음에 나오는 질문'
+// 409 QA_TALK_GONE: Q&A 서버가 다시 켜져 이 연습을 잊음 (질의응답 연습을 한 번 더 시작하면 다시 고를 수 있음)
+export function nextQaRound(proposalId: number, body: QaNextRoundRequest): Promise<QaComingBack> {
+  if (USE_MOCK) return mockNextQaRound(proposalId, body);
+  return api<QaComingBack>(`/api/proposals/${proposalId}/qa/report/next-round`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }
