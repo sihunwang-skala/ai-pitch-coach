@@ -18,6 +18,7 @@ import difflib
 import re
 
 from . import llm, messages as M, search
+from .script import GESTURES
 
 MAX_QUESTION = 500  # 질문 글자 수 상한: 대화창 한 칸에 쓰는 질문 길이로 넉넉히. 근거 기록 없음(설계값)
 MAX_REFS = 3        # 답 하나에 붙이는 발표자 말 인용 수. 화면에서 카드 3개 안쪽. 설계값
@@ -357,7 +358,11 @@ def materials(project, question, room):
         # 장 표시 앞 글(표시가 아예 없으면 스크립트 전부)도 근거로 넣는다(구현기록 198). 장 번호를 모르니 인용의 slide는 None,
         # 추천 문장(suggestion)은 장 번호가 있어야 해서 이 글로는 after를 맞추지 않는다(_fix_suggestion이 장 스크립트만 봄)
         cap = UNSPLIT_SCRIPT_CHARS if len(script) == 1 else SCRIPT_CHARS
-        put(f"[장 구분 없는 스크립트]:\n{script[0][:cap]}", ("SCRIPT", None, script[0][:cap]))
+        # 입력 자리가 모자라면 블록을 통째로 버리지 않고 들어가는 앞부분만 남긴다(#227 지원 님 리뷰 2: 예산이 작을 때 전부 빠짐).
+        # 글자 수를 줄여 가며 맞춘다 — 앞부분(인사·결론)이 근거로 가장 자주 쓰임
+        text = script[0][:cap]
+        while text and not put(f"[장 구분 없는 스크립트]:\n{text}", ("SCRIPT", None, text)):
+            text = text[:len(text) * 3 // 4] if len(text) > 200 else ""
     docs = []
     for key, src, name in (("rfp_text", "RFP", "RFP"), ("proposal_text", "PROPOSAL", "제안서")):
         # page: 원문에서 쪽을 알 때만(search.pages_of — PDF 쪽 나눔·"- 3 -" 같은 쪽 표시), 글로 붙여 넣은 문서는 None
@@ -484,10 +489,15 @@ def project_summary(project, streaks):
 
 
 def _compact(text):
-    """빠진 메시지 찾기용 비교 글: 공백·줄바꿈(스크립트 화면 기준과 같음) + 낭독 표시("/" 끊어 읽기, "[손 들기]" 동작 태그)를 뺀다.
+    """빠진 메시지 찾기용 비교 글: 공백·줄바꿈(스크립트 화면 기준과 같음) + 낭독 표시("/" 끊어 읽기, 등록된 동작 태그 "[손 들기]" 등)를 뺀다.
     낭독 표시를 빼는 이유: 한빛 예시 대본처럼 "반복 문의를 / 밤낮없이"로 적으면 메시지가 대본에 있는데도 "빠짐"이 되고, 코치가
     이미 다른 장에 있는 문장을 또 넣으라고 추천했다(12/2 확인, 구현기록 198). 화면(백엔드)은 아직 공백만 빼서 이 경우만 다를 수 있음"""
-    return re.sub(r"\s+|/|\[[^\]]{1,20}\]", "", str(text or ""))
+    return _TAGS.sub("", str(text or ""))
+
+
+# 낭독 표시: "/"(끊어 읽기)와 대본 규칙에 등록된 동작 태그만(script.GESTURES 영어 키·한국어 이름). 대괄호 안이라도 등록되지 않은 글
+# ("[ISO 27001]" 같은 공식 용어)은 지우지 않는다 — 지우면 메시지가 대본에 있는데도 "빠짐"으로 봄(#227 지원 님 리뷰 1)
+_TAGS = re.compile(r"\s+|/|\[\s*(?:" + "|".join(re.escape(n) for n in sorted({*GESTURES, *GESTURES.values()}, key=len, reverse=True)) + r")\s*\]")
 
 
 def message_in_script(project):
