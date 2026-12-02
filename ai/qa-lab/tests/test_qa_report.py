@@ -136,3 +136,11 @@ def test_every_wrong_one_is_asked_before_any_new_question():
     eng2 = Eng(); eng2.queue = QuestionQueue(); led2 = Ledger(None); led2.apply(1, [{"q": "한 번 맞은 질문인가요?", "ref": "", "ok": True}], random.Random(0))
     inject(eng2, led2, 9)
     assert LIVE_BASE - 6 * LIVE_STEP < eng2.queue.pending()[0].priority < LIVE_BASE                     # reached early, not after every new one
+
+def test_a_long_feedback_line_is_cut_at_a_sentence_end_never_in_the_middle_of_a_word():
+    from qa_lab.core.qa_report import whole, LINE_MAX
+    short = "방식을 설명하지 않고 다른 사람이 안다고만 말하셨어요."
+    assert whole(short) == short
+    long = ("전달 방식을 설명하지 않았어요. " * 20) + "제안서에는 월 1회 교육으로 되어 있어요 그런데 답변은 제 생각에"
+    out = whole(long)
+    assert len(out) <= LINE_MAX and out.endswith("어요.") and "제 생각에" not in out

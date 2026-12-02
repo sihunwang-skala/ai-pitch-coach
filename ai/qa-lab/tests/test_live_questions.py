@@ -212,3 +212,20 @@ def test_speech_that_arrives_before_the_talk_text_is_attached_later():
         await lq.feed(SAID)
         assert q["talk_quote"] == SAID
     asyncio.run(run())
+
+def test_a_question_with_a_missing_verb_is_made_whole_or_not_asked_and_a_failed_check_leaves_it():
+    lq = make()
+    for text, quote in (("찾은 근거도 상담사에게 하는 이유는 무엇입니까?", "배송 기사는 총 30명을 확보하여 운영합니다."), ("기사 30명은 어떤 기준으로 정하셨습니까?", "배송 기사는 총 30명을 확보하여 운영합니다."),
+                        ("물량 목표는 이렇게 잡고 그리고 인력은 어떻게 하는지", "월 배송 물량 목표는 800건으로 설정합니다.")):
+        assert lq.pool.add({"questions": [{"kind": "수치근거", "criterion": "납품 계획", "proposal_quote": quote, "question": text}]}, 0.0, "t") == 1, text
+    by_text = {q["question"]: q for q in lq.pool.live()}
+    async def silent(s, u): return {}                                   # the check fails: nothing changes, looked at again next time
+    lq.check = silent; asyncio.run(lq._read_check("t"))
+    assert len(lq.pool.live()) == len(by_text) and not any(q.get("form_checked") for q in lq.pool.live())
+    async def check(s, u):
+        assert s == LQ.FORM_SYS and "하는 이유" in u
+        return {"forms": [{"n": 1, "ok": False, "fixed": "찾은 근거를 상담사에게 제공하는 이유는 무엇입니까?"}, {"n": 2, "ok": True, "fixed": ""}, {"n": 3, "ok": False, "fixed": ""}]}
+    ids = list(by_text.values()); lq.check = check; asyncio.run(lq._read_check("t"))
+    live = {q["id"]: q for q in lq.pool.live()}
+    assert live[ids[0]["id"]]["question"] == "찾은 근거를 상담사에게 제공하는 이유는 무엇입니까?"
+    assert live[ids[1]["id"]]["question"] == "기사 30명은 어떤 기준으로 정하셨습니까?" and ids[2]["id"] not in live      # whole kept, cut-off one not asked
