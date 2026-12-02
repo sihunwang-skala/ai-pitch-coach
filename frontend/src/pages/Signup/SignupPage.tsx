@@ -1,5 +1,5 @@
 // pages/Signup/SignupPage.tsx — 회원가입 (피그마 '회원가입' 프레임: 이름·이메일·비밀번호·약관 동의)
-// 아래 간편 가입(구글·카카오·네이버)은 그 서비스 인증을 받아 서버가 계정을 만듦. 성공하면 내 제안으로 감
+// 아래 간편 가입(구글)은 그 서비스 인증을 받아 서버가 계정을 만듦. 성공하면 내 제안으로 감
 // 화면 모양은 로그인과 같아서 로그인 스타일을 같이 씀
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';

@@ -8,7 +8,7 @@ const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 
 // 간편 로그인 시작 주소 - GET /api/auth/oauth2/authorization/{provider}
-// 브라우저가 이 주소로 이동하면 서버가 구글·카카오·네이버 로그인 창으로 보내고,
+// 브라우저가 이 주소로 이동하면 서버가 구글 로그인 창으로 보내고,
 // 끝나면 서버가 쿠키를 심은 뒤 /auth/callback(실패면 /login?error=oauth)으로 돌려보냄.
 // 처음 온 사람은 서버가 그 자리에서 계정을 만듦(= 간편 회원가입)
 export function socialLoginUrl(provider: SocialProvider): string {

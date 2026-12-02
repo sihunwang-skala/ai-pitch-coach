@@ -78,7 +78,7 @@ public class AuthService {
         if (linked.isPresent()) {
             return linked.get().getUser();
         }
-        if (profile.email() == null) { // 카카오·네이버에서 이메일 제공에 동의하지 않음
+        if (profile.email() == null) { // 서비스가 이메일을 주지 않음
             throw new SocialLoginException("서비스가 이메일을 주지 않았어요");
         }
         String email = normalizeEmail(profile.email());

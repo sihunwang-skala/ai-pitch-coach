@@ -629,10 +629,10 @@ export interface KeyMessageSuggestion {
 }
 
 // ── 로그인·회원가입 (/api/auth) ─────────────────────────────
-// 간편 로그인 서비스. 주소에는 소문자(google·kakao·naver)로 들어감
-export type SocialProvider = 'google' | 'kakao' | 'naver';
-// 계정을 만든 방법 (이메일 가입 + 간편 로그인 3개)
-export type AuthProvider = 'EMAIL' | 'GOOGLE' | 'KAKAO' | 'NAVER';
+// 간편 로그인 서비스. 주소에는 소문자(google)로 들어감. 카카오·네이버는 12/2에 뺌
+export type SocialProvider = 'google';
+// 계정을 만든 방법 (이메일 가입 + 구글 간편 로그인)
+export type AuthProvider = 'EMAIL' | 'GOOGLE';
 
 // 로그인한 사용자 — GET /api/auth/me, POST /api/auth/login·signup 응답
 export interface AuthUser {

@@ -1,5 +1,5 @@
 // src/lib/session.ts — 로그인 상태 보관 (브라우저 저장소)
-// 로그인은 모두 서버가 함 (계정 5개 · 이메일 가입 · 간편 로그인(구글·카카오·네이버))
+// 로그인은 모두 서버가 함 (계정 5개 · 이메일 가입 · 간편 로그인(구글))
 // 진짜 로그인 유지는 서버 쿠키가 하고, 여기엔 화면에 보일 이름·이메일만 둠
 // 가짜 데이터 모드(VITE_USE_MOCK=true)에서는 api/auth.ts가 서버 대신 src/mocks/auth.ts로 대조함
 import { getMe, login, logout } from '@/api/auth';

@@ -14,7 +14,7 @@ class AuthTokenServiceTest {
         AuthProperties.Client off = new AuthProperties.Client("", "");
         return new AuthProperties("http://localhost:5173", secret, ttl, true, true, "",
                 new AuthProperties.Cookie("captainq_auth", true),
-                new AuthProperties.OAuth2("http://localhost:5173", off, off, off));
+                new AuthProperties.OAuth2("http://localhost:5173", off));
     }
 
     private static final String SECRET = "test-secret-test-secret-test-secret-123456";
@@ -22,8 +22,8 @@ class AuthTokenServiceTest {
     @Test
     void 발급한_토큰을_다시_읽음() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
-        String token = service.issue(42, AuthProvider.KAKAO);
-        assertThat(service.parse(token)).contains(new AuthPrincipal(42, AuthProvider.KAKAO));
+        String token = service.issue(42, AuthProvider.GOOGLE);
+        assertThat(service.parse(token)).contains(new AuthPrincipal(42, AuthProvider.GOOGLE));
     }
 
     @Test
@@ -58,6 +58,6 @@ class AuthTokenServiceTest {
     @Test
     void 비밀값이_없으면_임시_키() {
         AuthTokenService service = new AuthTokenService(props("", Duration.ofDays(7)), false);
-        assertThat(service.parse(service.issue(7, AuthProvider.NAVER))).isPresent();
+        assertThat(service.parse(service.issue(7, AuthProvider.GOOGLE))).isPresent();
     }
 }
