@@ -193,7 +193,9 @@ class Pool:
         self.core_numbers: set[str] = set()      # numbers of the team's "messages that must get across": questions about them come early
         self.crit = crit; self.docs = {"제안서": norm(proposal), "발표": norm(talk), "RFP": norm(rfp)}; self.q: dict[int, dict] = {}; self.rejected: list[dict] = []; self.log: list[dict] = []
         self.vocab = Vocabulary(f"{rfp}\n{proposal}"); self.spoken = talk or ""          # the transcript as it was heard
-    def add(self, d: dict, at: float, stage: str, spoken: str = "") -> int:
+    def add(self, d: dict, at: float, stage: str, spoken: str = "", owner: str = "") -> int:
+        """owner: an evaluator agent's own questions. The limit of questions per proposal sentence is then counted among its own:
+        another evaluator asking about the same sentence from another side is not a repeat (same wording and same meaning still are)."""
         n = 0
         for it in (d.get("questions") or []) if isinstance(d, dict) else []:
             if not isinstance(it, dict): continue
@@ -206,12 +208,13 @@ class Pool:
             why = ("전사에 빠진 구간이 있어 판단할 수 없음" if self.talk_has_gaps and kind == "짧게넘어감" and stage != "발표 전" else "형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
                    else "중복" if any(same_question(q, x["question"]) and not DUP.different_figures(q, x["question"]) or rank == 1 and x["rank"] == 1 and (same_wrong_point(q, x["question"]) or
                                        kind == x["kind"] and p_ok and norm(pq) == norm(x["proposal_quote"]) and norm(tq if t_ok else "") == norm(x["talk_quote"])) for x in self.q.values())
-                   else "같은 근거 반복" if rank > 1 and p_ok and sum(x["rank"] > 1 and norm(x["proposal_quote"]) == norm(pq) for x in self.q.values()) >= self.per_quote else "")
+                   else "같은 근거 반복" if rank > 1 and p_ok and sum(x["rank"] > 1 and norm(x["proposal_quote"]) == norm(pq) and (not owner or x.get("made_by") == owner) for x in self.q.values()) >= self.per_quote else "")
             if why: self.rejected.append({"why": why, "question": q, "proposal_quote": pq, "talk_quote": tq, "stage": stage}); continue
             c = str(it.get("criterion", "")).strip(); i = max(self.q, default=0) + 1
             nums = set(re.findall(r"\d[\d,]*", pq + " " + tq))
             self.q[i] = {"id": i, "rank": rank, "kind": kind, "rfp_quote": str(it.get("rfp_quote", ""))[:200], "core": bool({n.replace(",", "") for n in nums} & self.core_numbers), "criterion": c if c in dict(self.crit) else "", "points": dict(self.crit).get(c, 0),
                          "proposal_quote": pq if p_ok else "", "talk_quote": tq if t_ok else "", "question": q, "utterance": tq or pq, "status": "open", "ready_at": round(at, 1), "stage": stage, "material_id": str(it.get("material_id", "")), "material_key": str(it.get("material_key", ""))}; n += 1
+            if owner: self.q[i].update(evaluator=owner, made_by=owner)
         return n
     def add_checked(self, items: list[dict], at: float, stage: str) -> int:
         """Findings of the sentence-by-sentence check. A wrong point replaces a milder question already made about the same words."""
@@ -354,8 +357,8 @@ class LiveQuestions:
         better = lambda q: (q["rank"], q["id"])
         rows = order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
         if not getattr(self, "panel", False): return rows
-        from .panel import spread
-        return spread(rows)
+        from .panel import order_turns
+        return order_turns(rows)
 
     # ---------- the same question in other words ----------
     def mark_same(self, a: dict, b: dict) -> bool:
@@ -665,10 +668,17 @@ def sync_queue(eng, lq) -> int:
     if not eng.asked_texts and items and items[0]["rank"] == 1:          # what was asked before may have taken the opening away: still open gently
         calm = next((x for x in items if x["rank"] > 1), None)
         if calm: items = [calm] + [x for x in items if x is not calm]
+    def askable_now(x):
+        if x["id"] in skip or done_ids & set(x.get("same_as", ())): return False
+        return not (x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in done_quotes) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts)
+    items_now = [x for x in items if askable_now(x)]
+    if getattr(lq, "panel", False):                                       # the order across evaluators: rank first, fewest asked first among equal ranks
+        from .panel import order_turns, owner_of
+        opened: dict = {}
+        for a in asked: opened[owner_of(a.live)] = opened.get(owner_of(a.live), 0) + 1
+        items_now = order_turns(items_now, opened)
     n = 0
-    for x in items:
-        if x["id"] in skip or done_ids & set(x.get("same_as", ())): continue
-        if x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in done_quotes) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts: continue
+    for x in items_now:
         quote = x["proposal_quote"] or x["talk_quote"] or x.get("rfp_quote", "")
         q = Question(x["question"], Action.SWITCH, None, round(LIVE_BASE - LIVE_STEP * n, 6), "live", quote)
         q.live = x; q.ref_text = quote; q.reason = f"{x['rank']}순위 · {x['kind']}" + (f" · {x['criterion']}({x['points']}점)" if x["criterion"] else "")

@@ -6,6 +6,7 @@ import asyncio
 from .live_questions import grounded_in, norm
 from .prepared_answers import SOURCES, _figures
 from .evaluators import ALL as EVALUATORS
+from .interjection import _kw
 from .panel import brief
 
 SYS = """당신은 제안 발표 질의응답의 평가위원이다. [질문]에 대한 [답변]을 아래 자료만 근거로 평가한다.
@@ -36,11 +37,13 @@ def items_of(turns: list[dict]) -> list[dict]:
         else:
             kind = "interjection" if prev.get("interrupted") else "followup" if prev.get("followup") else "question"
             item = {"question": q, "kind": kind if out else "question", "answer": "", "evaluator": t.get("evaluator") or "business", "lens": t.get("lens"),
-                    "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False}
+                    "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False, "asked_at": None, "ended_at": None}
             out.append(item)
         if t.get("answer"):
             item["answer"] = t["answer"]; item["seconds"] = t.get("seconds"); item["interrupted"] = t.get("interrupted"); item["unfinished"] = bool(t.get("unfinished"))
         item["stt_failed"] = bool(t.get("stt_failed")) and not item["answer"]
+        starts = [x for x in (item["asked_at"], t.get("asked_at")) if x is not None]; ends = [x for x in (item["ended_at"], t.get("ended_at")) if x is not None]
+        item["asked_at"] = min(starts) if starts else None; item["ended_at"] = max(ends) if ends else None
         prev = t
     return out
 
@@ -48,7 +51,7 @@ def checked(raw: dict, question: str, answer: str, docs: dict) -> dict:
     texts = {k: norm(v) for k, v in docs.items() if v}; evidence = []
     for q in (raw.get("quotes") if isinstance(raw.get("quotes"), list) else [])[:3]:
         where = next((s for s in SOURCES if s in texts and grounded_in(str(q), texts[s])), "")
-        if where: evidence.append({"source": where, "quote": str(q).strip()[:240]})
+        if where and _kw(str(q)) & _kw(question): evidence.append({"source": where, "quote": str(q).strip()[:240]})      # a quote about something else is not shown as the question's basis
     verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "부분 맞음"
     line = lambda k: " ".join(str(raw.get(k, "")).split())[:120]
     better = " ".join(str(raw.get("better_answer", "")).split())[:400]
@@ -106,8 +109,11 @@ def build(turns_items: list[dict]) -> dict:
         if item["kind"] == "question" or not sets: sets.append({"n": len(sets) + 1, "evaluator": item["evaluator"], "items": [], "_raw": []})
         view["n"] = sum(len(s["items"]) for s in sets) + 1                      # 질문 1, 2, 3 ... in the order asked
         sets[-1]["items"].append(view); sets[-1]["_raw"].append(item)
+    raws = [s["_raw"] for s in sets]
     for s in sets:
         raw = s.pop("_raw"); m = _mean(raw)
+        start = [i["asked_at"] for i in raw if i["asked_at"] is not None]; end = [i["ended_at"] for i in raw if i["ended_at"] is not None]
+        s["talk_seconds"] = round(max(end) - min(start), 1) if start and end else None          # question starts → last answer ends, for this thread
         s["followups"] = sum(i["kind"] == "followup" for i in s["items"]); s["interjections"] = sum(i["kind"] == "interjection" for i in s["items"])
         s["status"] = "답변 없음" if not any(r["answer"] for r in raw) else "평가하지 못함" if m is None else "충분" if m >= 0.75 else "보통" if m >= 0.45 else "약함"
     cards = []
@@ -116,7 +122,7 @@ def build(turns_items: list[dict]) -> dict:
         mine = [i for i in turns_items if i["evaluator"] == key]
         if not mine: continue
         m = _mean(mine)
-        cards.append({"key": key, "name": name, "verdict": "평가하지 못함" if m is None else "잘 받아냄" if m >= 0.75 else "흔들림" if m >= 0.35 else "막힘",
+        cards.append({"key": key, "name": name, "looks_at": ev.looks_at, "verdict": "평가하지 못함" if m is None else "잘 받아냄" if m >= 0.75 else "흔들림" if m >= 0.35 else "막힘",
                       "questions": sum(i["kind"] == "question" for i in mine), "followups": sum(i["kind"] == "followup" for i in mine),
                       "interjections": sum(i["kind"] == "interjection" for i in mine), "good": _first(mine, "good"), "improve": _first(mine, "improve")})
     answered = [i for i in turns_items if i["answer"]]; graded = [i for i in answered if i.get("grade")]
@@ -127,5 +133,12 @@ def build(turns_items: list[dict]) -> dict:
                "conclusion_first": sum(i["grade"]["conclusion_first"] for i in graded),
                "no_evidence": sum(not i["grade"]["has_evidence"] and i["grade"]["verdict"] != "모름" for i in graded),
                "could_not_answer": sum(i["grade"]["verdict"] == "모름" for i in graded)}
-    unanswered = [{"question": i["question"], "kind": i["kind"], "reason": "받아쓰기 실패" if i["stt_failed"] else "답변 없음"} for i in turns_items if not i["answer"]]
+    unanswered = []                                       # no answer, or "I do not know": shown with checkboxes under the report
+    for s in sets:
+        follow = 0
+        for view, raw in zip(s["items"], raws[s["n"] - 1]):
+            follow += view["kind"] != "question"
+            view["ref"] = str(s["n"]) if view["kind"] == "question" else f"{s['n']}-{follow}"        # 3, 3-1, 3-2
+            reason = ("받아쓰기 실패" if raw["stt_failed"] else "답변 없음") if not raw["answer"] else "답 못함" if view["verdict"] == "모름" else ""
+            if reason: unanswered.append({"question": raw["question"], "kind": raw["kind"], "reason": reason, "ref": view["ref"], "evaluator": s["evaluator"]})
     return {"sets": sets, "evaluators": cards, "summary": summary, "unanswered": unanswered}

@@ -41,7 +41,8 @@ public class ScriptAssembler {
     }
 
     // 글을 말하는 데 걸리는 예상 시간(초). 공백을 뺀 글자 수 ÷ 5, 올림. 빈 글이면 0
-    int estimateSec(String text) {
+    // AI 코치 추천 문장의 예상 초도 이걸로 셈 (넣은 뒤 스크립트 화면 예상 시간이 같은 만큼 늘게, 12/1 인서 님·은주 님과 정함)
+    public int estimateSec(String text) {
         int length = compact(text).length();
         return (length + CHARS_PER_SEC - 1) / CHARS_PER_SEC;
     }

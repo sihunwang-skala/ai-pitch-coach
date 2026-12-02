@@ -167,6 +167,9 @@
   --size-coach-panel: 380px; /* AI 코치 대화창 너비 (피그마 aside.ai-coach[open], 그림자 빼고) */
   --radius-coach-panel: 20px; /* AI 코치 대화창 모서리 */
   --font-coach-title: 17px; /* AI 코치 대화창 제목 */
+  --size-coach-avatar: 28px; /* 스크립트 화면 코치 카드: 코치 말 앞 동그란 ✦ */
+  --size-coach-send: 32px; /* 스크립트 화면 코치 카드: 동그란 보내기 버튼 */
+  --line-height-coach: 22px; /* 스크립트 화면 코치 카드: 대화 글 줄 높이 */
   --size-step-circle: 44px; /* 분석 단계 줄의 동그라미 */
 
   /* 발표 리포트 */
@@ -280,7 +283,8 @@
 
   /* 발표 스크립트 */
   --size-script-slides: 248px; /* 왼쪽 장표 카드 너비 */
-  --size-script-side: 340px; /* 오른쪽 키워드 반영 카드 너비 */
+  --size-script-side: 340px; /* 오른쪽 키워드 반영 · AI 코치 카드 너비 */
+  --size-script-coach: 430px; /* 오른쪽 AI 코치 카드의 가장 작은 높이 (가운데 카드가 더 길면 남는 만큼 늘어남) */
   --size-slide-preview: 540px; /* 가운데 큰 장표 너비 (16:9) */
   --size-script-text: 190px; /* 스크립트 입력 칸 최소 높이 */
   --size-keyword-check: 168px; /* 키워드 반영 목록 높이 (넘으면 스크롤) */

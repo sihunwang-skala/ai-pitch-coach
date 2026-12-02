@@ -1,7 +1,7 @@
 """The panel: six evaluator agents and one supervisor.
 An agent is its own instructions and its own model calls: it makes questions from its viewpoint (all six side by side, in the
 background), writes the follow-ups while it is the one asking, and comments on the answers it received.
-The supervisor gives every shared question one owner (one call for a batch) and, in code, keeps one examiner from taking over.
+The supervisor gives every shared question one owner (one call for a batch); in code, the asking order across evaluators is decided by rank (see order_turns), not handed out by turn.
 Wrong points are found once by the shared fact check and checked again; an agent never calls anything wrong by itself."""
 from __future__ import annotations
 import asyncio, re, time
@@ -66,7 +66,7 @@ async def agent_questions(lq, key: str, n: int = PER_AGENT) -> int:
     d, _ = await lq._make(user, brief(key))
     rows = d.get("questions") if isinstance(d.get("questions"), list) else []
     d = {**d, "questions": [r for r in rows if isinstance(r, dict) and r.get("kind") not in WRONG_KINDS][:n]}
-    before = set(lq.pool.q); added = lq.pool.add(d, lq.at(), f"위원 {key}")
+    before = set(lq.pool.q); added = lq.pool.add(d, lq.at(), f"위원 {key}", owner=key)
     names = [n for n, _ in LENSES[key]]; lens = {str(r.get("question", "")).strip(): r.get("lens") for r in d["questions"]}
     for i in set(lq.pool.q) - before:
         row = lq.pool.q[i]; row["evaluator"] = key; row["made_by"] = key
@@ -97,14 +97,21 @@ async def supervise(lq):
 def owner_of(row: dict) -> str:
     return row.get("evaluator") or evaluator_of(row.get("question", ""))
 
-def spread(rows: list[dict], streak: int = 2) -> list[dict]:
-    """The same examiner does not start more than `streak` new topics in a row, as long as another has one of the same rank:
-    the asking order by rank is never changed."""
-    rows = list(rows); out: list[dict] = []
-    while rows:
-        pick = 0
-        if len(out) >= streak and len({owner_of(r) for r in out[-streak:]}) == 1:
-            who = owner_of(out[-1])
-            pick = next((i for i, r in enumerate(rows) if r["rank"] == rows[0]["rank"] and owner_of(r) != who), 0)
-        out.append(rows.pop(pick))
+STREAK = 2               # one evaluator may ask this many in a row, only while another one has a question of the same rank waiting
+
+def order_turns(rows: list[dict], asked: dict | None = None, streak: int = STREAK) -> list[dict]:
+    """The asking order across evaluators. It is the rank order (the most important question first); an evaluator with no question
+    says nothing, and nothing is handed out by turn. Two small rules only: nobody asks `streak` questions in a row while another
+    evaluator waits with a question of the same rank, and among equal ranks the evaluator who has asked least so far goes first
+    (so inside one rank it works out close to taking turns, without forcing anyone to speak).
+    asked: how many new topics each evaluator has already opened in this practice."""
+    left = list(rows); done = dict(asked or {}); out: list[dict] = []
+    while left:
+        top = left[0]["rank"]; same = [r for r in left if r["rank"] == top]
+        last = [owner_of(r) for r in out[-streak:]]
+        blocked = len(last) == streak and len(set(last)) == 1 and last[0] is not None
+        pool = [r for r in same if not (blocked and owner_of(r) == last[0])] or same
+        pick = min(pool, key=lambda r: (done.get(owner_of(r), 0), left.index(r)))            # least asked first, then rank order
+        left.remove(pick); out.append(pick); done[owner_of(pick)] = done.get(owner_of(pick), 0) + 1
     return out
+

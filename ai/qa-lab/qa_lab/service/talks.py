@@ -3,6 +3,7 @@ Every operation returns (HTTP status, body). Resending the same request is harml
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time
+from datetime import datetime, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER
@@ -23,7 +24,7 @@ class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
         self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
-        self.ledger = Ledger(None); self.practices = 0; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
+        self.ledger = Ledger(None); self.practices = 0; self.practiced_at: dict[int, str] = {}; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
         self.tasks: set = set(); self.used = time.monotonic()
@@ -42,7 +43,7 @@ class Talk:
         if not any(t.get("question") for t in turns): return
         self.practices += 1; p = self.practices
         self.ledger.d["practice"] = max(self.ledger.practice, p)
-        self.reports[p] = {"status": "grading"}
+        self.reports[p] = {"status": "grading"}; self.practiced_at[p] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         for old in sorted(self.reports)[:-KEEP_REPORTS]: del self.reports[old]
         mine = [q for q in typed if q not in {t.get("question") for t in turns}]
         before = self.grading
@@ -255,7 +256,7 @@ class TalkStore:
         if p not in t.reports: return _no(404, "no_report", "끝난 연습의 리포트가 없어요")
         r = t.reports[p]
         more = {"coming_back": t.coming_back(), "review_state": t.ledger.d} if r["status"] == "ready" else {}
-        return 200, {"ok": True, "talk_id": talk_id, "practice": p, "practices": sorted(t.reports), **r, **more}
+        return 200, {"ok": True, "talk_id": talk_id, "practice": p, "practices": sorted(t.reports), "practiced_at": t.practiced_at.get(p), "practice_dates": {str(k): v for k, v in t.practiced_at.items() if k in t.reports}, **r, **more}
 
     def next_round(self, talk_id: str, body: dict) -> tuple[int, dict]:
         """{"add": [question...], "remove": [question...]} : the + button of the report, and taking it back."""

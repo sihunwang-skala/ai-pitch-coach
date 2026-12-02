@@ -14,5 +14,7 @@ export const queryKeys = {
   keyMessages: (proposalId: number) => ['keyMessages', proposalId] as const,
   script: (proposalId: number) => ['script', proposalId] as const,
   qaReport: (proposalId: number) => ['qaReport', proposalId] as const,
+  coachOpener: (proposalId: number, attemptId: number | null) =>
+    ['coachOpener', proposalId, attemptId] as const,
   rubric: (version: string) => ['rubric', version] as const,
 };

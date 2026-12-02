@@ -347,10 +347,122 @@
   cursor: default;
 }
 
+/* ── 늘 열려 있는 카드 (발표 스크립트 화면 오른쪽 칸, 피그마 aside.card.coach) ──
+   놓일 자리(높이)는 부르는 화면이 정함: position: relative인 칸을 꽉 채움 → 대화가 길어져도 카드가 커지지 않고 안에서 스크롤 */
+.docked {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  padding: var(--space-4-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  overflow: hidden;
+}
+
+.docked .head {
+  padding-left: var(--space-3);
+}
+
+.docked .log {
+  gap: var(--space-3-5);
+}
+
+.docked .turn {
+  gap: var(--space-3-5);
+}
+
+/* 코치의 말: 동그란 ✦ + 글 (말풍선 없음) */
+.coachLine {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+
+.avatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-coach-avatar);
+  height: var(--size-coach-avatar);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+}
+
+.docked .answer {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  line-height: var(--line-height-coach);
+}
+
+.docked .answerText {
+  line-height: var(--line-height-coach);
+}
+
+/* 실패 문구는 빨간 칸 그대로 */
+.docked .failed {
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-danger-bg);
+}
+
+/* 내 질문: 옅은 회색 말풍선 */
+.docked .question {
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+  color: var(--color-text);
+  line-height: var(--line-height-coach);
+}
+
+/* 칩: 대화와 입력칸 사이, 모서리 10 */
+.docked .suggestions {
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+}
+
+.docked .suggestion {
+  border-radius: var(--radius-md);
+}
+
+.suggestion:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.docked .inputBox {
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+}
+
+/* 동그란 보내기 버튼 (화살표) */
+.docked .send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-coach-send);
+  height: var(--size-coach-send);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+
+/* 피그마: 비어 있을 때도 진한 버튼 그대로 */
+.docked .send:disabled {
+  opacity: 1;
+}
+
 /* 인쇄·PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
 @media print {
   .fab,
-  .panel {
+  .panel,
+  .docked {
     display: none;
   }
 }
