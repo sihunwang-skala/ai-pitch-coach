@@ -19,6 +19,7 @@ public record EngineReportHeader(
         @JsonProperty("project_id") String engineProjectId,
         @JsonProperty("rubric_version") String rubricVersion,   // 점수 기준표 버전 (점수 비교는 같은 버전끼리만)
         @JsonProperty("total") Double totalScore,
+        String attemptId,                                       // 분석 접수 때 보낸 회차 id 그대로 (글자). 가져온·옛 리포트엔 없음(null)
         EngineError error                                       // 실패한 리포트만 {code, message}. 성공이면 null
 ) {
 

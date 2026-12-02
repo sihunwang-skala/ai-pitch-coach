@@ -92,12 +92,21 @@ public class LiveSessionService {
         return new LiveEnd(alreadyEnded, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
     }
 
-    // 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 다른 제안의 세션이면 무시 (화면이 잘못 넣은 번호)
+    /**
+     * 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 이은 세션이면 true.
+     * 이 제안의 세션이 아니거나(화면이 잘못 넣은·남의 번호) 이미 다른 회차에 이어진 세션이면 잇지 않고 false →
+     * 부르는 쪽이 그 번호를 엔진에 보내지 않음 (엔진이 그 세션의 받아쓰기를 이 회차 리포트에 섞지 않게)
+     */
     @Transactional
-    public void linkAttempt(Long proposalId, String liveId, Long attemptId) {
-        liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
+    public boolean linkAttempt(Long proposalId, String liveId, Long attemptId) {
+        return liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
                 .filter(session -> session.getProposal().getId().equals(proposalId))
-                .ifPresent(session -> session.linkAttempt(attemptId));
+                .filter(session -> session.getAttemptId() == null || session.getAttemptId().equals(attemptId))
+                .map(session -> {
+                    session.linkAttempt(attemptId);
+                    return true;
+                })
+                .orElse(false);
     }
 
     // 분석이 끝난 회차의 받아쓰기 세션 번호 (Q&A가 같은 발표로 묶는 번호). 실시간 받아쓰기 없이 올린 영상이면 빈 값
