@@ -8,6 +8,7 @@ import com.captainq.coach.document.Document;
 import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -26,6 +27,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,6 +36,8 @@ import java.util.List;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ProposalService {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul"); // '지난 발표'를 가르는 오늘 날짜
 
     private final ProposalRepository proposalRepository;
     private final AttemptRepository attemptRepository;
@@ -47,11 +52,25 @@ public class ProposalService {
     private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
     // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
+    // 카드의 준비 단계·최근 점수는 제안마다 발표 자료·회차를 보고 계산 (제안 홈과 같은 규칙, ProposalProgress)
     public List<ProposalSummaryResponse> getProposals(){
         List<Proposal> proposals = proposalAccess.currentUserId()
                 .map(proposalRepository::findAllByOwnerIdOrderByUpdatedAtDesc)
                 .orElseGet(() -> proposalAccess.anonymousAllowed() ? proposalRepository.findAllByOrderByUpdatedAtDesc() : List.of());
-        return proposals.stream().map(ProposalSummaryResponse::from).toList();
+        LocalDate today = LocalDate.now(SEOUL);
+        return proposals.stream()
+                .map(proposal -> ProposalSummaryResponse.from(proposal, progressOf(proposal), today))
+                .toList();
+    }
+
+    // 제안 하나의 준비 단계·최근 점수. 제안이 적어서(사람마다 몇 개) 제안마다 두 번 조회함
+    private ProposalProgress progressOf(Proposal proposal) {
+        boolean slidesUploaded = documentRepository.findByProposalIdAndType(proposal.getId(), DocumentType.SLIDES).isPresent();
+        Attempt latestDone = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposal.getId()).stream()
+                .filter(attempt -> attempt.getStatus() == AttemptStatus.DONE)
+                .reduce((first, second) -> second) // 회차 순이라 마지막이 가장 최근
+                .orElse(null);
+        return ProposalProgress.of(slidesUploaded, latestDone);
     }
 
     // 새 제안 생성 후 id 반환. 주인 = 로그인한 사용자 (로그인 강제 전 로그인 없이 만들면 주인 없음 → 다음에 켤 때 user1에게)
