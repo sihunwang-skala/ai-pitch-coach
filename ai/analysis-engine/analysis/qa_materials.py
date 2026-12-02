@@ -25,6 +25,7 @@ import re
 
 from . import crosscheck as C, llm, qa
 from .messages import parse_slides_text
+from .rules import SUBJECT_NOUN
 
 # ── 재료 종류와 순서 가중 ────────────────────────────────────
 T_NUM = "숫자 차이"              # 말한 숫자가 제안서(우리 문서)와 다름 — check_numbers "틀림"
@@ -594,21 +595,76 @@ def _from_messages(messages, project, texts, reqs, msgs_in):
     return rows
 
 
+CLAUSE_MAX = 40  # 질문에 넣는 마디 최대 글자 [설계값: 질문 카드 한 줄 — 디새 "수료생 전원에게 태블릿을 무상으로 지급합니다" 23자]
+
+
+def _promise_excerpt(clause, frag):
+    """약속이 포함된 연속 인용. 긴 마디는 약속 앞뒤 어절 경계에서 자른다."""
+    if len(clause) <= CLAUSE_MAX:
+        return clause
+    pos = clause.find(frag)
+    if pos < 0 or len(frag) >= CLAUSE_MAX:
+        return frag
+    start = max(0, min(pos - (CLAUSE_MAX - len(frag)) // 2, len(clause) - CLAUSE_MAX))
+    end = start + CLAUSE_MAX
+    if start and not clause[start - 1].isspace():
+        space = clause.find(" ", start, pos)
+        if space >= 0:
+            start = space + 1
+    if end < len(clause) and not clause[end].isspace():
+        space = clause.rfind(" ", pos + len(frag), end)
+        if space >= 0:
+            end = space
+    return clause[start:end].strip()
+
+
 def _from_rules(rule_checks, sents, texts, reqs):
     """규정 점검 RC5(제안서에서 찾지 못한 약속) → 제안서에 없는 약속 재료. 문서 근거는 "비교"(가장 가까운 제안서 문장)."""
     rows = []
+    clause_rows = {}
     rc5 = next((c for c in (rule_checks or {}).get("checks", []) if c["id"] == "RC5"), None)
     for it in (rc5 or {}).get("items", []):
         if not it.get("flag"):
             continue
-        sp = {"said": True, "t": it["t"], "quote": it["quote"][:120]}
-        ev = [speech_ref(it["quote"], sents, t=it["t"])]
+        # 낱말만 있는 약속('무상')은 무엇이 무상인지 안 보여 질문은 그 마디("수료생 전원에게 태블릿을 무상으로 지급합니다")로 묻는다.
+        # key는 마디 글로 만들지 않는다 — 받아 적은 글이 회차마다 조금씩 달라 이월(carry_over)이 끊긴다(12/1 사용자 지적).
+        # 대신 낱말 + 가장 가까운 제안서 문장(문서라 회차마다 같음)으로: 한 발표에 '무상'이 다른 대상에 붙어 가까운 문장이 다르면
+        # key가 갈린다. 가까운 문장이 없으면 예전 key "promise|낱말"을 기본으로 쓴다.
+        # 숫자 약속은 조각("무상 유지보수 3년")이 이미 대상을 가려 예전 key 그대로 (구현기록 188)
+        what, key = it["frag"], f"promise|{llm.norm(it['frag'])}"
+        quote = topic = it["quote"]
+        word_only = it.get("word_only")
+        if word_only is None:  # 앞 버전에서 저장한 RC5에는 이 칸이 없다.
+            word_only = it.get("kind") == "낱말" and not C.numbers_in(it["frag"])
+        if word_only and it.get("clause"):
+            topic = it["clause"]
+            what = _promise_excerpt(topic, it["frag"])
+            quote = topic if len(topic) <= 120 else what
+            if it.get("closest"):
+                key += f"|{llm.norm(it['closest'])[:40]}"
+        sp = {"said": True, "t": it["t"], "quote": quote[:120]}
+        # 짧은 마디도 원래 전사 문장을 먼저 확인한 뒤 그 안의 실제 인용을 사용한다.
+        verified = speech_ref(it["quote"], sents, t=it["t"])
+        ev = [{**verified, "quote": sp["quote"]}] if verified and quote in it["quote"] else []
         if it.get("closest"):
             ev.append(doc_ref("제안서", it["closest"], texts, role="비교", how="가장 가까운 제안서 문장"))
-        q = f"말씀하신 '{it['frag']}'{_eun(it['frag'])} 제안서 어디에 있습니까?"
-        rows.append(_row(T_PROMISE, f"promise|{llm.norm(it['frag'])}", q, ev, sp, link_requirements(it["quote"], reqs),
+        q = f"말씀하신 '{what}'{_eun(what)} 제안서 어디에 있습니까?"
+        rows.append(_row(T_PROMISE, key, q, ev, sp, link_requirements(topic, reqs),
                          "needs_evidence", "adversarial", detail={"frag": it["frag"], "kind": it.get("kind"),
                                                                   "in_rfp": it.get("in_rfp")}))
+        if word_only and it.get("clause"):
+            before, _, after = topic.partition(it["frag"])
+            subjects = SUBJECT_NOUN.findall(before)
+            subject = subjects[-1] if subjects else next((m[1] for m in SUBJECT_NOUN.finditer(after)), None)
+            if subject:
+                clause_rows.setdefault(key, {}).setdefault(subject, []).append(rows[-1])
+    # 비교 근거까지 같은 두 약속은 명시된 대상(태블릿·상담)으로 구분한다.
+    # 보통의 단일 약속이나 같은 대상을 반복한 경우는 기존 이월 키를 사용한다.
+    for by_subject in clause_rows.values():
+        if len(by_subject) > 1:
+            for subject, group in by_subject.items():
+                for row in group:
+                    row["key"] += f"|{subject}"
     return rows
 
 
