@@ -276,4 +276,30 @@ class AuthIntegrationTest {
                         .content(signupBody("가입", email, "abcd1234")))
                 .andExpect(status().isConflict());
     }
+
+    @Test
+    void 다른_곳에서_온_상태_바꾸는_요청은_403() throws Exception {
+        MvcResult login = mvc.perform(post("/api/auth/login").header("Origin", "http://front.test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user1@captainq.dev\",\"password\":\"captainq1!\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        Cookie cookie = authCookie(login);
+
+        mvc.perform(post("/api/auth/logout").cookie(cookie).header("Origin", "https://g2-1.skala-gj.com"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN_ORIGIN"));
+        mvc.perform(post("/api/proposals").cookie(cookie).header("Origin", "https://evil.example")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/proposals/1/attempts/1/analyze").cookie(cookie).header("Origin", "https://evil.example"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/proposals").cookie(cookie).header("Origin", "http://front.test")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\"}"))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/auth/logout").cookie(cookie).header("Origin", "http://front.test"))
+                .andExpect(status().isNoContent());
+    }
 }

@@ -30,6 +30,7 @@ public enum ErrorCode {
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 맞지 않아요"),
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
+    FORBIDDEN_ORIGIN(HttpStatus.FORBIDDEN, "허용되지 않은 곳에서 온 요청이에요"), // CSRF 막기 (OriginCheckFilter)
     SIGNUP_DISABLED(HttpStatus.FORBIDDEN, "지금은 새로 가입할 수 없어요"), // 운영에서 가입을 꺼 둠 (auth.signup-enabled)
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),

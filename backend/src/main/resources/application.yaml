@@ -73,7 +73,8 @@ auth: # 로그인 (12/2). 값은 환경 변수(배포는 k8s Secret)로만. 배�
   session-ttl: 7d                   # 로그인 유지 시간
   required: ${AUTH_REQUIRED:false}  # true면 /api/**에 로그인 필요. 프론트가 계정 5개도 서버 로그인으로 바뀌어 배포·재로그인 확인된 뒤 켬 (단계적 전환)
   signup-enabled: ${AUTH_SIGNUP_ENABLED:true}    # 새 계정 만들기(이메일 가입·간편 로그인 첫 로그인). 제안은 주인만 보므로 기본으로 엶. 막아야 할 때 false
-  demo-password: ${AUTH_DEMO_PASSWORD:}   # 운영의 계정 5개 비밀번호 (k8s Secret). 비면 운영에서는 안 만듦. 로컬·시험은 개발용 captainqN!
+  demo-password: ${AUTH_DEMO_PASSWORD:}   # 운영의 계정 5개 비밀번호 (k8s Secret). 계정을 처음 만들 때만 씀 (바꿔도 있는 계정 비밀번호는 그대로). 비면 운영에서는 안 만듦. 로컬·시험은 개발용 captainqN!
+  allowed-origins: ${AUTH_ALLOWED_ORIGINS:}   # CSRF 막기: /api의 POST·PUT·PATCH·DELETE를 받을 화면 주소 (쉼표로 여러 개). front-url과 요청을 받은 주소는 늘 허용
   cookie:
     name: captainq_auth
     secure: ${AUTH_COOKIE_SECURE:true}   # https에서만 쿠키 보냄. Chrome·Firefox는 http://localhost도 됨, Safari로 로컬 확인하면 false
