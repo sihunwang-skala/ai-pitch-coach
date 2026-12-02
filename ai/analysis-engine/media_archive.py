@@ -12,13 +12,17 @@ BASE = os.environ.get("ENGINE_ARCHIVE_BASE_URL", "http://backend:8080").rstrip("
 MARKER = "archive-name"
 
 
+class ArchiveUnavailable(OSError):
+    """A transient error communicating with the signer or object store."""
+
+
 def request(method, directory, name, **kwargs):
     try:
         response = httpx.request(method, f"{BASE}/internal/engine-archive/{directory.name}/{name}",
                                  headers={"X-Archive-Token": TOKEN}, timeout=15, **kwargs)
         response.raise_for_status()
     except httpx.HTTPError:
-        raise OSError("엔진 영상 저장소 요청 실패") from None
+        raise ArchiveUnavailable("엔진 영상 저장소 요청 실패") from None
     return response
 
 
@@ -32,7 +36,7 @@ def save(directory, name, stream):
             result = client.put(data["url"], headers=headers, content=iter(lambda: stream.read(1024 * 1024), b""))
             result.raise_for_status()
     except httpx.HTTPError:
-        raise OSError("엔진 미디어 S3 업로드 실패") from None
+        raise ArchiveUnavailable("엔진 미디어 S3 업로드 실패") from None
 
 
 def archived(directory):

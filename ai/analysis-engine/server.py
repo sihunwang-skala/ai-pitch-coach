@@ -97,6 +97,11 @@ jobs: dict[str, dict] = {}
 lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
 
 
+@app.exception_handler(archive.ArchiveUnavailable)
+async def archive_unavailable(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "영상 저장소 연결 실패. 잠시 뒤 다시 시도해 주세요."})
+
+
 def _safe_url(url):
     """기록용 주소: presigned 주소의 ?뒤(서명·자격 증명)는 남기지 않는다."""
     u = urlsplit(url)
@@ -375,14 +380,20 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
     d = DATA / sid
     d.mkdir()
     try:
+        # 구현기록 174: 접수 키를 먼저 남기고 실패한 세션은 제거해 같은 키로 재시도할 수 있게 한다.
         if idem_key:
             _write_text(d / IDEM_FILE, idem_key)
         return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
     except Exception:
-        name = archive.archived(d)
-        if name:
-            archive.request("DELETE", d, name)
-        shutil.rmtree(d, ignore_errors=True)
+        try:
+            name = archive.archived(d)
+            if name:
+                archive.request("DELETE", d, name)
+        except OSError:
+            logging.warning("접수 실패 후 보관 객체 정리 확인 필요: %s", sid)
+        finally:
+            shutil.rmtree(d)
+
         raise
 
 
@@ -403,8 +414,12 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
             if ext not in MEDIA_EXTS:
                 raise HTTPException(400, "지원하지 않는 미디어 확장자")
             media = d / f"media{ext}"
-            (d / archive.MARKER).write_text(media.name)
             archive.save(d, media.name, upload.file)
+            try:
+                (d / archive.MARKER).write_text(media.name)
+            except OSError:
+                archive.request("DELETE", d, media.name)
+                raise
         else:
             with media.open("wb") as f:
                 shutil.copyfileobj(upload.file, f)
@@ -1682,7 +1697,7 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
     if archive.TOKEN:
         import io
         await run_in_threadpool(archive.save, p.parent, media.name, io.BytesIO(body))
-    try:
+    def save_turn():
         with qa_save_lock:
             s = json.loads(p.read_text())
             turn["n"] = len(s["turns"])
@@ -1690,6 +1705,9 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
             tmp = p.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(s, ensure_ascii=False, indent=1))
             tmp.replace(p)
+
+    try:
+        await run_in_threadpool(save_turn)
     except Exception:
         if archive.TOKEN:
             await run_in_threadpool(archive.request, "DELETE", p.parent, media.name)
