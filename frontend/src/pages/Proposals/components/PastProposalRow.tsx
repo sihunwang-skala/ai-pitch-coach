@@ -37,7 +37,12 @@ export function PastProposalRow({ proposal }: PastProposalRowProps) {
         결과 보기
       </Button>
       {/* 점 세 개 — 발표일을 잘못 넣어 여기로 왔을 때 고치거나, 끝난 제안을 지울 수 있게 (진행 중 카드와 같은 메뉴) */}
-      <Menu label="⋯" triggerClassName={styles.moreButton} panelClassName={styles.menuUp}>
+      <Menu
+        label="⋯"
+        triggerLabel={`${proposal.title} 메뉴`}
+        triggerClassName={styles.moreButton}
+        panelClassName={styles.menuUp}
+      >
         <MenuItem onClick={() => setDialog('edit')}>제안 정보 수정</MenuItem>
         <MenuItem tone="danger" onClick={() => setDialog('delete')}>
           이 제안 삭제

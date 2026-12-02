@@ -45,7 +45,11 @@ export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps)
         </span>
         {/* 오른쪽 위 점 세 개 — 이 제안 고치기·지우기 */}
         <div className={styles.more}>
-          <Menu label="⋯" triggerClassName={styles.moreButton}>
+          <Menu
+            label="⋯"
+            triggerLabel={`${proposal.title} 메뉴`}
+            triggerClassName={styles.moreButton}
+          >
             <MenuItem onClick={() => setDialog('edit')}>제안 정보 수정</MenuItem>
             <MenuItem tone="danger" onClick={() => setDialog('delete')}>
               이 제안 삭제
