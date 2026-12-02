@@ -400,6 +400,18 @@ def _write_text(p, text):
         f.write(text)
 
 
+def _save_live_words(d, timeline):
+    """녹화 중 받아 적은 단어를 회차 폴더 live_words.json으로 옮긴다(서버를 다시 켜도 다시 분석할 수 있게). 옮겼으면 True.
+    만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다 — 접수 전에 청소부터(지원 님 #269 재리뷰:
+    2시간 1초 지난 세션을 접수하면 전사가 다시 저장됐음, 구현기록 212)"""
+    _sweep_live()
+    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
+    if not (live and live["covered"]):
+        return False
+    (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    return True
+
+
 def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
         media = d / f"media{_check_media_url(url)}"
@@ -430,9 +442,9 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게).
     # 세션은 메모리에 남겨 둔다(예전엔 여기서 지웠음): 꼬리 질문(Q&A)이 영상 업로드·분석 접수 뒤에도 최종 전사를
     # GET /api/live/sessions/{id}/transcript?final=1로 받을 수 있게 (구현기록 186). 2시간 안 쓰이면 live_session()이 지운다
-    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
-    if live and live["covered"]:
-        (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    # 만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다(지원 님 #269 재리뷰 — 2시간 1초 지난 세션을
+    #   접수하면 전사가 live_words.json에 다시 저장됐음, 구현기록 212). 접수 전에 청소부터
+    _save_live_words(d, timeline)
     created = clock.now()
     meta = {"title": title, "created": created, "project_id": timeline.get("project_id"), "consent": timeline.get("consent")}
     if url:
