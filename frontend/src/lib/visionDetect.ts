@@ -32,7 +32,7 @@ export async function createLiveDetector(): Promise<MotionDetector | null> {
   }
 }
 
-// 영상 파일은 모델마다 따로 훑음: 자세 → 얼굴 → 손. 한 번에 모델 하나만 메모리에 둠 (엔진 화면과 같음)
+// 모델을 함께 초기화할 수 없을 때만 자세 → 얼굴 → 손을 따로 훑어 순간 메모리 사용량을 줄인다.
 // 자세를 먼저 훑는 까닭: 얼굴·손을 훑을 때 같은 시각의 코·어깨·손목 위치(hint)로 발표자의 얼굴·손을 고름
 const PASSES = ['pose', 'face', 'hand'] as const;
 type Pass = (typeof PASSES)[number];
@@ -48,7 +48,7 @@ function toHint(frame: TimelineFrame): FrameHint {
   };
 }
 
-// 세 모델의 결과가 모두 있는 시각만 시간 순으로 남김 (한 모델이라도 빠진 장면은 엔진 화면도 버림)
+// 세 검출 결과가 모두 있는 시각만 시간 순으로 남긴다.
 export function mergePasses(byTime: Map<number, TimelineFrame>): TimelineFrame[] {
   return [...byTime.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -122,60 +122,85 @@ export interface DetectFileOptions {
   signal?: AbortSignal; // 그만두기 (건너뛰기, 화면을 떠남)
 }
 
-// 영상 파일을 재생하지 않고 0.1초씩 위치만 옮기며 감지함. 못 했거나 그만뒀으면 null → 감지 없이 올림
+type PassResult = 'complete' | 'unavailable' | 'stopped';
+
+async function detectPass(
+  video: HTMLVideoElement,
+  duration: number,
+  byTime: Map<number, TimelineFrame>,
+  only: Pass | null,
+  { onProgress, signal }: DetectFileOptions,
+): Promise<PassResult> {
+  if (signal?.aborted) return 'stopped';
+  const detector = new MotionDetector();
+  try {
+    try {
+      await detector.init(undefined, { base: VISION_BASE, pose: POSE_MODEL, only });
+    } catch {
+      return 'unavailable';
+    }
+    let found = 0;
+    let seekFails = 0;
+    for (let i = 0; i / VISION_FPS < duration; i += 1) {
+      if (signal?.aborted) return 'stopped';
+      const t = i / VISION_FPS;
+      if (i % VISION_FPS === 0) onProgress?.(t / duration);
+      if (!(await seekTo(video, t))) {
+        seekFails += 1;
+        if (seekFails >= MAX_SEEK_FAILS_IN_A_ROW) return 'stopped';
+        continue;
+      }
+      seekFails = 0;
+      if (signal?.aborted) return 'stopped';
+      const prev = byTime.get(t);
+      const hint = only !== null && only !== 'pose' && prev !== undefined ? toHint(prev) : null;
+      // 한 프레임을 못 읽어도 다음 프레임은 계속 감지한다.
+      const frame = await detector.detect(video, t, hint).catch(() => null);
+      if (frame === null) continue;
+      byTime.set(t, { ...prev, ...toTimelineFrame(frame) });
+      found += 1;
+    }
+    if (signal?.aborted) return 'stopped';
+    return found > 0 ? 'complete' : 'unavailable';
+  } finally {
+    detector.close();
+  }
+}
+
+// 업로드 영상은 0.1초마다 한 번만 읽어 같은 Worker에서 자세·얼굴·손을 차례로 감지한다.
 export async function detectVideoFile(
   file: Blob,
-  { onProgress, signal }: DetectFileOptions = {},
+  options: DetectFileOptions = {},
 ): Promise<TimelineFrame[] | null> {
+  if (options.signal?.aborted) return null;
   const url = URL.createObjectURL(file);
-  let detector: MotionDetector | null = null;
   let video: HTMLVideoElement | null = null;
   try {
     video = await openVideo(url);
     if (video === null) return null;
     const duration = video.duration;
     const byTime = new Map<number, TimelineFrame>();
-
-    for (let k = 0; k < PASSES.length; k += 1) {
-      const pass: Pass = PASSES[k];
-      if (signal?.aborted) return null;
-      detector = new MotionDetector();
-      await detector.init(undefined, { base: VISION_BASE, pose: POSE_MODEL, only: pass });
-      let found = 0;
-      let seekFails = 0;
-      for (let i = 0; i / VISION_FPS < duration; i += 1) {
-        if (signal?.aborted) return null;
-        const t = Math.round(i * 10) / 100; // 0, 0.1, 0.2 … (소수 오차 없이)
-        if (i % VISION_FPS === 0) onProgress?.((k + t / duration) / PASSES.length);
-        if (!(await seekTo(video, t))) {
-          seekFails += 1;
-          if (seekFails >= MAX_SEEK_FAILS_IN_A_ROW) return null;
-          continue;
-        }
-        seekFails = 0;
-        const prev = byTime.get(t);
-        const hint = pass !== 'pose' && prev !== undefined ? toHint(prev) : null;
-        // 한 장면이 실패해도 다음 장면은 계속 (Worker가 죽었으면 모든 장면이 실패 → 아래 found 0으로 끝남)
-        const frame = await detector.detect(video, t, hint).catch(() => null);
-        if (frame === null) continue;
-        byTime.set(t, { ...prev, ...toTimelineFrame(frame) });
-        found += 1;
+    const result = await detectPass(video, duration, byTime, null, options);
+    if (result === 'stopped') return null;
+    if (result === 'unavailable') {
+      // 모델을 함께 올릴 수 없는 기기에서는 한 번에 하나씩 올리는 방식으로 다시 시도한다.
+      for (const [index, pass] of PASSES.entries()) {
+        const passResult = await detectPass(video, duration, byTime, pass, {
+          signal: options.signal,
+          onProgress: (ratio) => options.onProgress?.((index + ratio) / PASSES.length),
+        });
+        if (passResult !== 'complete') return null;
       }
-      detector.close();
-      detector = null;
-      if (found === 0) return null; // 이 모델로 한 장면도 못 읽음 → 나머지 모델을 돌려도 남는 장면이 없음
     }
-
     const frames = mergePasses(byTime);
-    onProgress?.(1);
+    options.onProgress?.(1);
     return frames.length > 0 ? frames : null;
   } catch {
-    return null; // 모델을 못 받음(404 등), 브라우저가 Worker·WebAssembly를 못 씀 등
+    return null;
   } finally {
-    detector?.close();
     if (video !== null) {
       video.removeAttribute('src');
-      video.load(); // 잡고 있던 영상 풀기
+      video.load();
     }
     URL.revokeObjectURL(url);
   }
