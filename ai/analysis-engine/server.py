@@ -254,13 +254,30 @@ def _download(url, dest):
         raise RuntimeError(f"받은 영상이 비어 있음 ({_safe_url(url)})")
 
 
+def _write_result(path, result):
+    """같은 디렉터리의 임시 파일에 저장을 마친 뒤 결과를 한 번에 공개한다."""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+            tmp = Path(stream.name)
+            json.dump(result, stream, ensure_ascii=False, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp.replace(path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
     live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
-    archived_name = archive.archived(DATA / sid)
+    archived_name = None
     temporary_media = None
     try:
+        archived_name = archive.archived(DATA / sid)
         if archived_name:
             url = archive.download_url(DATA / sid, archived_name)
         if url:
@@ -284,14 +301,14 @@ def _run(sid, media, timeline, title, url=None):
         rep["created"] = job["created"]  # 회차 순서는 분석이 끝난 시각이 아니라 접수 시각
         rep["media"] = media.name if not url else f"media{media.suffix}"
         rep["sample"] = timeline.get("sample", False)
-        (DATA / sid / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
+        _write_result(DATA / sid / "report.json", rep)
         job.update(status="done", step="완료", stage=None)  # stage는 running일 때만 값이 있다
     except Exception as e:
         traceback.print_exc()
         job.update(status="error", step=str(e), stage=None)
         # 실패도 파일로 남긴다: 서버를 다시 켜도 백엔드가 실패 이유를 받을 수 있게 (팀 요청 3절, 구현기록 35)
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
-        (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
+        _write_result(DATA / sid / "error.json", _failed(sid, title, job["created"], timeline, e))
     finally:
         if temporary_media:
             temporary_media.unlink(missing_ok=True)
@@ -464,6 +481,9 @@ def _worker():
         args = work_q.get()
         try:
             _run(*args)
+        except Exception:
+            # 결과 기록이나 임시 파일 정리까지 실패한 회차 뒤에도 다음 요청을 처리한다.
+            logging.exception("리허설 작업 처리 실패: %s", args[0])
         finally:
             work_q.task_done()
 
@@ -489,7 +509,10 @@ def _resume_unfinished():
                 raise ValueError("meta.json 형식 오류")
             if meta.get("source_url"):
                 continue  # S3 다운로드 주소 재발급은 백엔드 담당
-            title = meta.get("title") or title
+            saved_title = meta.get("title")
+            if isinstance(saved_title, str) and saved_title:
+                saved_title.encode("utf-8")
+                title = saved_title
             created = _session_created(d, meta)
             media = next(d.glob("media.*"), None)
             name = archive.archived(d)
@@ -506,10 +529,8 @@ def _resume_unfinished():
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
             try:
-                tmp = d / "error.json.tmp"
-                tmp.write_text(json.dumps(failure, ensure_ascii=False))
-                tmp.replace(d / "error.json")
-            except OSError:
+                _write_result(d / "error.json", failure)
+            except (OSError, ValueError, TypeError, RecursionError):
                 logging.exception("리허설 복구 실패 기록 저장 불가: %s", d.name)
 
 
@@ -623,9 +644,7 @@ def _delete_media(d, why, research=True):
             if not isinstance(r, dict):
                 raise ValueError("report.json 형식 오류")
             r["media_deleted"] = {"at": clock.now(), "why": why}
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(r, ensure_ascii=False))
-            tmp.replace(p)
+            _write_result(p, r)
 
 
 # 백엔드는 엔진 내부 API를 호출할 때 같은 토큰을 X-Engine-Token에 넣는다.
@@ -715,16 +734,110 @@ async def analyze_upload(request: Request):
     return {"id": sid}
 
 
+def _report_number(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("리포트에 유한하지 않은 숫자가 있음")
+    return number
+
+
+def _list_meta(d):
+    try:
+        meta = _meta(d)
+        if isinstance(meta, dict):
+            json.dumps(meta, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return meta
+    except (ValueError, OSError, RecursionError):
+        pass
+    return {}
+
+
+def _failed_row(result):
+    return {k: result.get(k) for k in ("id", "title", "created", "project_id", "status", "error")}
+
+
+def _success_row(r):
+    if (r.get("status") or "DONE") != "DONE":
+        raise ValueError("성공 리포트 상태 오류")
+    messages = r.get("messages") or {}
+    goals = r.get("goal_results") or []
+    return {"id": r["id"], "status": "DONE", "attemptId": r.get("attemptId"),
+            "title": r["title"], "created": r["created"], "duration": r["duration"],
+            "total": r["total"], "total_100": r["total_100"], "sample": r.get("sample", False),
+            "project_id": r.get("project_id"),
+            "messages": [messages["delivered"], messages["total"]] if messages else None,
+            "goals": [sum(g["status"] == "달성" for g in goals), len(goals)] if goals else None,
+            "media_deleted": bool(r.get("media_deleted")),
+            "items": {k: v["score"] for k, v in r["items"].items()}}
+
+
+class ReportCorrupted(ValueError):
+    """저장된 회차 결과를 읽을 수 없음."""
+
+
+def _saved_result(d):
+    """결과와 목록 행을 검증한다. 정상 실패 기록이 있으면 손상된 성공 리포트보다 우선한다."""
+    damaged = False
+    for filename in ("report.json", "error.json"):
+        try:
+            with (d / filename).open(encoding="utf-8") as stream:
+                raw = stream.read()
+            r = json.loads(raw, parse_float=_report_number, parse_constant=_report_number)
+            # JSON 문자열의 고립된 서로게이트는 읽히지만 응답을 UTF-8로 내보낼 수 없다.
+            if re.search(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}", raw):
+                json.dumps(r, ensure_ascii=False).encode("utf-8")
+            if not isinstance(r, dict) or r.get("id") != d.name:
+                raise ValueError("리포트 회차 ID 오류")
+            _times(r)
+            if datetime.fromisoformat(r["created"]).tzinfo is None:
+                raise ValueError("리포트 접수 시각에 시간대가 없음")
+            if filename == "report.json":
+                # 1.3 이전 리포트는 읽을 때 저장된 점수로 100점 칸을 채운다.
+                if "total_100" not in r:
+                    r["total_100"] = scoring.total_100(r["total"])
+                    scoring.add_score_100(r["items"])
+                row = _success_row(r)
+            else:
+                if r["status"] != "FAILED" or not {"code", "message"} <= r["error"].keys():
+                    raise ValueError("실패 리포트 형식 오류")
+                row = _failed_row(r)
+            D.ReportRow.model_validate(row, strict=True)
+            return r, row
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
+            damaged = True
+            logging.warning("저장된 리허설 결과를 읽을 수 없음: %s/%s (%s)", d.name, filename, type(exc).__name__)
+    if damaged:
+        meta = _list_meta(d)
+        title = meta.get("title")
+        try:
+            created = _session_created(d, meta)
+        except (ValueError, OverflowError, OSError):
+            created = clock.now()
+        failure = _failed(d.name, title if isinstance(title, str) and title else "제목 없음", created, {},
+                          ReportCorrupted("저장된 리포트를 읽을 수 없어요."))
+        return failure, _failed_row(failure)
+    return None
+
+
 @app.get("/api/jobs/{sid}", tags=["분석"], summary="분석 진행 상태", responses={200: {"model": D.Job}},
          description="done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유. "
                      "stage는 화면용 단계 코드: running이면 QUEUED / TRANSCRIBING / MEASURING / REPORTING, done·error면 null")
 def job(sid: str):
-    if sid in jobs:
-        return jobs[sid]
-    if (DATA / sid / "report.json").exists():
-        return {"status": "done", "step": "완료", "stage": None}  # 서버를 다시 켜 메모리에 작업이 없을 때(파일로 판단)
-    if (DATA / sid / "error.json").exists():
-        return {"status": "error", "step": json.loads((DATA / sid / "error.json").read_text())["error"]["message"], "stage": None}
+    active = jobs.get(sid)
+    if active and active["status"] == "running":
+        return active
+    saved = _saved_result(DATA / sid)
+    if saved is not None:
+        _, row = saved
+        if row["status"] == "FAILED":
+            return {"status": "error", "step": row["error"]["message"], "stage": None}
+        if active and active["status"] == "done":
+            return active
+        return {"status": "done", "step": "완료", "stage": None}
+    if active and active["status"] == "error":
+        return active
     raise HTTPException(404)
 
 
@@ -733,28 +846,18 @@ def job(sid: str):
 def reports():
     out = []
     for d in sorted(DATA.iterdir()):
-        p = d / "report.json"
-        if p.exists():
-            r = json.loads(p.read_text())
-            m = r.get("messages") or {}
-            gr = r.get("goal_results") or []
-            # status는 모든 행에 넣는다(예전엔 성공 행에 없었음 — "없으면 성공"이 헷갈린다는 팀 요청, 구현기록 48)
-            out.append({"id": r["id"], "status": r.get("status") or "DONE", "attemptId": r.get("attemptId"),
-                        "title": r["title"], "created": kst(r["created"]),
-                        "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
-                        # 100점 칸(형식 1.4, 구현기록 100). 1.3 이전 리포트는 칸이 없어 총점으로 바로 계산
-                        "total_100": r.get("total_100", scoring.total_100(r["total"])),
-                        "project_id": r.get("project_id"), "split": _meta(d).get("split"),
-                        "messages": [m["delivered"], m["total"]] if m else None,
-                        "goals": [sum(g["status"] == "달성" for g in gr), len(gr)] if gr else None,
-                        "media_deleted": bool(r.get("media_deleted")),
-                        "items": {k: v["score"] for k, v in r["items"].items()}})
-        elif d.name in jobs and jobs[d.name]["status"] == "running":
-            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"],
-                        "stage": jobs[d.name].get("stage")})
-        elif (d / "error.json").exists():
-            f = json.loads((d / "error.json").read_text())
-            out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")} | {"created": kst(f.get("created"))})
+        if not d.is_dir():
+            continue
+        saved = _saved_result(d)
+        active = jobs.get(d.name)
+        if saved is not None:
+            _, row = saved
+            if row["status"] == "DONE":
+                row["split"] = _list_meta(d).get("split")
+            out.append(row)
+        elif active and active["status"] == "running":
+            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": active["step"],
+                        "stage": active.get("stage")})
     return out
 
 
@@ -762,17 +865,10 @@ def reports():
          responses={200: {"model": D.Report | D.FailedReport, "description": "성공이면 report.json 전체(Report), 실패한 분석이면 FailedReport"},
                     404: {"description": "없는 세션"}})
 def report(sid: str):
-    p = DATA / sid / "report.json"
-    if not p.exists():
-        e = DATA / sid / "error.json"
-        if e.exists():  # 실패한 분석: status "FAILED"와 error만 든 리포트
-            return _times(json.loads(e.read_text()))
+    saved = _saved_result(DATA / sid)
+    if saved is None:
         raise HTTPException(404)
-    r = json.loads(p.read_text())
-    if "total_100" not in r and "total" in r:  # 형식 1.3 이전 리포트: 저장된 점수로 100점 칸만 채움(total_basis는 기준표가 필요해 안 채움, 구현기록 100)
-        r["total_100"] = scoring.total_100(r["total"])
-        scoring.add_score_100(r.get("items") or {})
-    return _times(r)
+    return saved[0]
 
 
 def _times(r):

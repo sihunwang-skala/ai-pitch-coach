@@ -35,6 +35,85 @@ class RecoveryRetentionTest(unittest.TestCase):
         (d / "media.wav").write_bytes(b"test")
         return d
 
+    def test_interrupted_write_leaves_only_the_last_complete_result(self):
+        d = self.session(1, 1)
+        for name in ("report.json", "error.json"):
+            with self.subTest(name=name):
+                path = d / name
+                old = {"title": "이전 결과"}
+
+                def interrupt_write(result, stream, **kwargs):
+                    stream.write('{"title":')
+                    stream.flush()
+                    current = json.loads(path.read_text()) if path.exists() else None
+                    self.assertEqual(current, expected)
+                    raise OSError("저장 중단")
+
+                for expected in (None, old):
+                    if expected is not None:
+                        server._write_result(path, old)
+                    with patch.object(server.json, "dump", side_effect=interrupt_write):
+                        with self.assertRaisesRegex(OSError, "저장 중단"):
+                            server._write_result(path, {"title": "새 결과"})
+                    current = json.loads(path.read_text()) if path.exists() else None
+                    self.assertEqual(current, expected)
+                    self.assertEqual(list(d.glob(".*.tmp")), [])
+                server._write_result(path, {"title": "새 결과"})
+                self.assertEqual(json.loads(path.read_text()), {"title": "새 결과"})
+
+    def test_damaged_reports_do_not_break_list_or_mask_a_saved_failure(self):
+        valid = self.session(1, 1)
+        old_report = {"id": valid.name, "title": "이전 버전 리포트", "created": "2026-11-09T14:07:12+09:00",
+                      "duration": 60.0, "total": 4.0, "items": {"delivery": {"score": 4.0}}}
+        (valid / "report.json").write_text(json.dumps(old_report))
+        (valid / "meta.json").write_text("{")
+        bad_json = self.session(1, 2)
+        (bad_json / "report.json").write_text("{")
+        bad_dates = self.session(1, 3)
+        (bad_dates / "report.json").write_text(json.dumps({**old_report, "id": bad_dates.name, "created": "깨진 날짜"}))
+        bad_shape = self.session(1, 4)
+        (bad_shape / "report.json").write_text(json.dumps({**old_report, "id": bad_shape.name, "items": [1]}))
+        bad_error = self.session(1, 5)
+        (bad_error / "error.json").write_bytes(b"\xff")
+        bad_number = self.session(1, 6)
+        (bad_number / "report.json").write_text(json.dumps({**old_report, "id": bad_number.name, "duration": float("nan")}))
+        saved_failure = self.session(1, 7)
+        (saved_failure / "report.json").write_text("[")
+        failure = server._failed(saved_failure.name, "분석 실패", old_report["created"], {}, RuntimeError("전사 실패"))
+        (saved_failure / "error.json").write_text(json.dumps(failure))
+        pending = self.session(1, 8)
+        (pending / ".report.json.abandoned.tmp").write_text('{"title":')
+        bad_text = self.session(1, 9)
+        (bad_text / "report.json").write_text(json.dumps({**old_report, "id": bad_text.name, "transcript": ["\ud800"]}))
+
+        with patch.object(server, "ENGINE_TOKEN", None):
+            client = TestClient(server.app)
+            response = client.get("/api/reports")
+            self.assertEqual(response.status_code, 200)
+            rows = {row["id"]: row for row in response.json()}
+            self.assertEqual(rows[valid.name]["status"], "DONE")
+            self.assertEqual(rows[valid.name]["total_100"], 75)
+            self.assertIsNone(rows[valid.name]["split"])
+            self.assertEqual(client.get(f"/api/jobs/{valid.name}").json()["status"], "done")
+            detail = client.get(f"/api/reports/{valid.name}").json()
+            self.assertEqual(detail["items"]["delivery"]["score_100"], 75)
+            for d in (bad_json, bad_dates, bad_shape, bad_error, bad_number, bad_text):
+                with self.subTest(sid=d.name):
+                    self.assertEqual(rows[d.name]["status"], "FAILED")
+                    self.assertEqual(rows[d.name]["error"]["code"], "ReportCorrupted")
+                    detail = client.get(f"/api/reports/{d.name}")
+                    self.assertEqual(detail.status_code, 200)
+                    self.assertEqual(detail.json()["error"], rows[d.name]["error"])
+                    self.assertEqual(client.get(f"/api/jobs/{d.name}").json()["status"], "error")
+            self.assertEqual(rows[saved_failure.name]["error"], failure["error"])
+            self.assertEqual(client.get(f"/api/reports/{saved_failure.name}").json()["error"], failure["error"])
+            self.assertNotIn(pending.name, rows)
+            self.assertEqual(client.get(f"/api/jobs/{pending.name}").status_code, 404)
+            self.assertEqual(client.get(f"/api/reports/{pending.name}").status_code, 404)
+
+        self.assertEqual((bad_json / "report.json").read_text(), "{")
+        self.assertEqual((bad_error / "error.json").read_bytes(), b"\xff")
+
     def test_restart_two_processes(self):
         damaged = self.session(2, 1)
         (damaged / "timeline.json").unlink()
@@ -42,9 +121,11 @@ class RecoveryRetentionTest(unittest.TestCase):
         (malformed / "meta.json").write_text("{")
         empty = self.session(2, 3)
         (empty / "media.wav").write_bytes(b"")
+        (empty / "meta.json").write_text('{"title": NaN}')
         corrupt_report = self.session(3, 5)
         (corrupt_report / "report.json").write_text("{")
         healthy = self.session(1, 4)
+        (healthy / ".report.json.abandoned.tmp").write_text("{")
         with wave.open(str(healthy / "media.wav"), "wb") as wav:
             wav.setparams((1, 2, 16000, 0, "NONE", ""))
             wav.writeframes(bytes(32000))
@@ -55,7 +136,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import server
 server.DATA = Path(sys.argv[1])
-server.analyze = lambda *a, **kw: {"status": "DONE"}
+server.analyze = lambda *a, **kw: {"status": "DONE", "title": "복구", "duration": 1.0, "total": None, "items": {}}
 with TestClient(server.app) as client:
     assert client.get("/api/rubric").status_code == 200
     server.work_q.join()
@@ -64,7 +145,8 @@ with TestClient(server.app) as client:
         assert client.get(f"/api/reports/{sid}").json()["status"] == "FAILED"
     assert client.get("/api/jobs/"+sys.argv[-1]).json()["status"] == "done"
 """
-        args = [sys.executable, "-c", code, str(self.data), damaged.name, malformed.name, empty.name, healthy.name]
+        args = [sys.executable, "-c", code, str(self.data), damaged.name, malformed.name, empty.name,
+                corrupt_report.name, healthy.name]
         env = {**os.environ, "ENGINE_TOKEN": "", "RETENTION_DAYS": "30"}
         subprocess.run(args, cwd=ROOT, env=env, check=True, timeout=30)
         files = [d / "error.json" for d in (damaged, malformed, empty)] + [healthy / "report.json"]
