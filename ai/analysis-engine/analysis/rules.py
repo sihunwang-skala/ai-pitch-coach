@@ -327,14 +327,25 @@ def _split_doc(text):
 # 수료생 전원에게 태블릿을 무상으로 지급합니다"의 두 번째 '무상'(태블릿)이 제안서 "참가비는 전액 무상이며, 노트북·태블릿은 대여 키트로
 # 제공"의 '무상'(참가비)과 같은 약속으로 넘어가 심은 RC5를 놓쳤다. 연결 어미 목록은 디새·한빛 발표 말투에서 나온 것만 [설계값]
 CLAUSE_CUT = re.compile(r"[;；]\s*|(?<=이고|이며|하고|하며|되고|되며|으며)[,，]?\s+")
+# "점검을 실시하며, 비용은 무상"에서 비용은 바로 앞의 점검을 받는다.
+# "교육 비용은 무상"처럼 새 대상이 나오면 별도 마디로 둔다.
+COST_CONTINUATION = re.compile(r"(?:(?:그|해당)\s+)?(?:비용|요금)(?:은|는|이|가)(?=\s)")
+SUBJECT_NOUN = re.compile(r"(?<![가-힣A-Za-z0-9])([가-힣A-Za-z0-9]{2,}?)(?:은|는|이|가|을|를|도)(?=\s|[.,;]|$)")
+
+
+def _clause_spans(text):
+    start = 0
+    for cut in CLAUSE_CUT.finditer(text):
+        if COST_CONTINUATION.match(text, cut.end()):
+            continue
+        yield start, cut.end()
+        start = cut.end()
+    yield start, len(text)
 
 
 def _clause_at(text, a, b):
     """text[a:b](약속 조각)가 든 마디. 조각이 마디 경계를 넘으면 걸친 마디를 모두 이어 준다."""
-    cuts = [0] + [m.end() for m in CLAUSE_CUT.finditer(text)] + [len(text) + 1]
-    lo = max(c for c in cuts if c <= a)
-    hi = min(c for c in cuts if c >= b) if any(c >= b for c in cuts) else len(text)
-    return text[lo:hi]
+    return "".join(text[lo:hi] for lo, hi in _clause_spans(text) if lo < b and a < hi)
 
 
 def _same_clause(sentence, promise, doc_sentence):
@@ -347,7 +358,12 @@ def _same_clause(sentence, promise, doc_sentence):
     if not ctx:
         return True
     word = llm.norm(promise["word"])
-    return any(word in llm.norm(c) and ctx & C.stems(c) for c in CLAUSE_CUT.split(doc_sentence))
+    ctx = ctx - {"제공", "진행", "실시"} or ctx
+    for lo, hi in _clause_spans(doc_sentence):
+        clause = doc_sentence[lo:hi]
+        if word in llm.norm(clause) and ctx & C.stems(clause):
+            return True
+    return False
 
 
 def find_in_doc(sentence, promise, doc_sents):
@@ -360,15 +376,25 @@ def find_in_doc(sentence, promise, doc_sents):
     예: 말 "무상 유지보수 2년" ↔ 제안서 "무상 유지보수 1년" → ①은 맞지만 ②(2년)가 없어 "찾지 못함", 가장 가까운 문장으로 보여 줌
     낱말 1개 기준은 숫자 대조(check_numbers)와 같은 값(근거 기록 없음, 구현기록 5·7)
     """
-    st = C.stems(sentence)
+    spoken = sentence
+    if promise.get("kind") == "낱말" and not promise["nums"] and "a" in promise:
+        spoken = _clause_at(sentence, promise["a"], promise["b"])
+    st = C.stems(spoken)
+    # 낱말 하나만 겹쳐도 '태블릿은'처럼 명시된 대상이 문서 한 곳에서 정확히 확인되면 비교 근거로 쓴다.
+    subjects = {n for n in SUBJECT_NOUN.findall(spoken) if len(n) >= 3} if not promise["nums"] else set()
     word = llm.norm(promise["word"])
-    best, best_o, near, near_o = None, 0, None, 0
+    best, best_o, near = None, 0, None
+    near_rank, tied = (0, 0), False
     for d in doc_sents:
         o = len(st & C.stems(d))
-        if o > near_o:
-            near, near_o = d, o
         if o < 1:
             continue
+        doc_words = {C.JOSA.sub("", w) for w in re.findall(r"[가-힣A-Za-z0-9]+", d)} if subjects else set()
+        rank = (len(subjects & doc_words), o)
+        if rank > near_rank:
+            near, near_rank, tied = d, rank, False
+        elif rank == near_rank and d != near:
+            tied = True
         if promise["nums"]:
             have = C.numbers_in(d)
             ok = all(any(abs(hv - v) < 1e-6 and hu == u for hv, hu, _ in have) for v, u in promise["nums"])
@@ -384,8 +410,9 @@ def find_in_doc(sentence, promise, doc_sents):
             if any(abs(hv - 24) < 1e-6 and hu == "시간" for hv, hu, _ in C.numbers_in(d)):
                 best, best_o = d, len(st & C.stems(d))
                 break
-    # 가장 가까운 문장은 겹침 CLOSEST_MIN(2)개 이상일 때만 보인다 — 1개만 겹친 문장("교육")은 엉뚱한 문장을 보여 줘서(11/30 확인)
-    if near_o < CLOSEST_MIN:
+    # 낱말 겹침 2개 미만일 때는 마디의 대상 명사가 한 문장에만 정확히 맞아야 비교 근거를 붙인다.
+    subject_hits, near_o = near_rank
+    if near_o < CLOSEST_MIN and (not subject_hits or tied):
         near = None
     return best, near, (best_o if best else near_o)
 
@@ -411,15 +438,16 @@ def check_promises(project, sents):
             found, near, _ = find_in_doc(s["text"], pr, docs)
             if found:
                 continue
-            key = (llm.norm(pr["frag"]), s["start"])
+            clause = _clause_at(s["text"], pr["a"], pr["b"]).strip(" ,;，；.")
+            word_only = pr["kind"] == "낱말" and not pr["nums"]
+            key = (llm.norm(pr["frag"]), s["start"], clause if word_only else "")
             if key in seen:
                 continue
             seen.add(key)
             in_rfp = find_in_doc(s["text"], pr, rfp)[0] is not None if rfp else False
             # clause: 약속이 든 마디(구현기록 188). 낱말 약속은 조각이 '무상' 한 낱말이라 질문 재료가 무엇이 무상인지 보이려고 쓴다
-            clause = _clause_at(s["text"], pr["a"], pr["b"]).strip(" ,;，.")
             items.append({"where": "speech", "t": s["start"], "quote": s["text"], "frag": pr["frag"], "kind": pr["kind"],
-                          "clause": clause, "flag": True, "closest": near, "in_rfp": in_rfp,
+                          "clause": clause, "word_only": word_only, "flag": True, "closest": near, "in_rfp": in_rfp,
                           "why": f"제안서에서 찾지 못한 약속 '{pr['frag']}'" + (" (RFP에는 있음)" if in_rfp else "")})
     st = _status(items)
     msg = (f"제안서에서 찾지 못한 약속 {len(items)}곳" if st == ST_FLAG else "말한 약속 표현을 모두 제안서 문장에서 찾음")

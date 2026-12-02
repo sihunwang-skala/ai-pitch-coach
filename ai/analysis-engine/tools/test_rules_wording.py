@@ -81,5 +81,59 @@ check("① 질문은 마디로", any("태블릿을 무상으로 지급합니다"
 r2 = promise_rows(["참가비는 전액 무상이고 수료생 모두에게 태블릿을 무상으로 나눠 드립니다.",
                    "수료생 사후 관리는 거점 멘토 상담을 무상으로 해 드려요."])
 check("② 말이 조금 달라도 key 같음(이월 이어짐)", sorted(x["key"] for x in r2), k1)
+
+
+def analyze_promises(doc, said, prev=None):
+    project = {"proposal_text": doc}
+    sents = [{"start": 7.2, "end": 15, "text": said}]
+    rc = R.check_promises(project, sents)
+    report = Q.build(project, {"transcript": sents, "rule_checks": {"checks": [rc]}}, prev_report=prev)
+    return rc["items"], [r for r in report["qa_materials"] if r["type"] == Q.T_PROMISE], report["qa_materials_info"]
+
+
+cost_doc = "보안 점검은 매년 실시하며, 비용은 전액 무상입니다."
+check("대상을 이어받는 비용 마디", analyze_promises(cost_doc, "보안 점검을 무상으로 제공합니다.")[0], [])
+check("다른 대상을 무상으로 약속하면 경고", len(analyze_promises(cost_doc, "태블릿을 무상으로 제공합니다.")[0]), 1)
+check("새 대상의 비용은 분리", len(analyze_promises("점검을 실시하며, 교육 비용은 무상입니다.", "점검을 무상으로 제공합니다.")[0]), 1)
+
+doc = "서버 유지보수는 1년 유상 지원입니다."
+said = "서버 유지보수는 2년 무상입니다."
+_, rows, _ = analyze_promises(doc, said)
+old_key = "promise|2년무상"
+prev = {"id": "prev", "qa_materials": [dict(rows[0], key=old_key)]}
+_, rows, info = analyze_promises(doc, said, prev)
+check("짧은 숫자 약속은 기존 키로 이월", (rows[0]["key"], rows[0]["carried_from"], info["resolved"]), (old_key, "prev", []))
+old_rc = R.check_promises({"proposal_text": doc}, [{"start": 7.2, "text": said}])
+for item in old_rc["items"]:
+    del item["word_only"]
+legacy = Q.build({"proposal_text": doc}, {"transcript": [{"start": 7.2, "text": said}],
+                                          "rule_checks": {"checks": [old_rc]}}, prev_report=prev)
+check("구형 RC5 재료도 숫자 약속 키 유지", legacy["qa_materials"][0]["key"], old_key)
+
+tablet = "태블릿은 대여 키트로 제공한다."
+counsel = "수료생 사후 상담은 유료로 운영한다."
+said = "태블릿은 무상이고 수료생 사후 상담도 무상입니다."
+for doc in (tablet + "\n" + counsel, counsel + "\n" + tablet):
+    items, rows, _ = analyze_promises(doc, said)
+    check("두 무상 약속의 비교 문장이 각각 맞음", [x["closest"] for x in items], [tablet, counsel])
+    check("질문 재료도 두 개", len({r["key"] for r in rows}), 2)
+    for r in rows:
+        quote = r["speech_ref"]["quote"]
+        evidence = [e["quote"] for e in r["evidence_refs"] if e["source"] == "제안서"]
+        check("질문의 발화와 문서 근거가 같은 대상", ("태블릿" in quote, "상담" in quote),
+              (evidence == [tablet], evidence == [counsel]))
+for doc in ("태블릿과 수료생 사후 상담은 별도 신청 대상입니다.", "교육 일정은 추후 공지합니다."):
+    keys = {r["key"] for r in analyze_promises(doc, said)[1]}
+    reverse = "수료생 사후 상담도 무상이고 태블릿은 무상입니다."
+    check("비교 근거가 같거나 없어도 두 대상이 남음", len(keys), 2)
+    check("두 약속을 반대로 말해도 같은 키", {r["key"] for r in analyze_promises(doc, reverse)[1]}, keys)
+
+said = "이번 사업에서는 지역 거점 교육장에 참석한 모든 초등학생과 중학생 그리고 보호자분들 모두에게 새로운 태블릿을 무상으로 지급합니다."
+_, rows, _ = analyze_promises(tablet, said)
+check("긴 인용에서도 대상과 약속이 남음", "태블릿을 무상으로 지급" in rows[0]["question"], True)
+check("긴 낱말 약속의 대상도 질문에 포함", "보안 교육을 추가 비용 없이" in
+      analyze_promises("보안 교육은 유료입니다.", "보안 교육을 추가 비용 없이 진행합니다.")[1][0]["question"], True)
+_, short_rows, _ = analyze_promises("교육은 온라인으로 진행합니다.", "참가비를 안내하고 무상입니다.")
+check("짧은 마디의 발화 근거도 유지", short_rows[0]["evidence_refs"][0]["quote"], "무상입니다")
 print("실패:", bad or "없음")
 sys.exit(1 if bad else 0)
