@@ -27,7 +27,8 @@ MAX_ANSWER_S = 240.0
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 SILENCE_S = 7.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
-SILENCE_NOTE = "말씀이 없으셔서 끼어들겠습니다. 어려우시면 아는 부분만 먼저 말씀해 주세요."
+SILENCE_REASK = "질문을 다시 말씀드리겠습니다."                                  # what an evaluator does when the presenter says nothing: ask again, no coaching
+SILENCE_SKIP = "답변이 없으셔서 다음 질문으로 넘어가겠습니다."                    # and when there is still nothing: go on to the next question
 NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
@@ -217,7 +218,7 @@ class VoiceSession:
                 canned = self.e.canned_followup("")
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
-                self._prepare_voice(SILENCE_NOTE)
+                if self.e.cur is not None: self._prepare_voice(f"{SILENCE_REASK} {self.e.cur.text}")          # the question asked again after a silence
                 for text in likely[:3]: self._prepare_voice(text)                                    # same evaluator as the one asking
                 nxt = self._next_interrupter()
                 for text in self.e.next_interjections(): self._prepare_voice(text, nxt)              # an interruption cannot be waited for: voiced in the voice of who would cut in
@@ -301,25 +302,46 @@ class VoiceSession:
         if len(self.buf) - self.partial_at >= PARTIAL_S * IN_RATE * 2 and (self.partial_task is None or self.partial_task.done()):
             self.partial_at = len(self.buf); self.partial_task = self._bg(self._partial())
 
-    async def _silence_cut(self):
-        """7 s of silence while answering. First time: say so and let the person go on (what was said so far is kept). Second time for the
-        same question: the answer is over (the normal end of an answer, which also says why nothing was heard)."""
-        if self.state != "listening": return
-        t0 = self.answer_t0
-        if self.silence_n >= 1:
-            self.state = "deciding"; await self._finish(time.monotonic()); return
-        self.silence_n += 1
+    async def _said_so_far(self) -> str:
         pieces, tail = list(self.pieces), bytes(self.buf[self.cut:])
         try:
             done = " ".join(x for x in await asyncio.gather(*pieces, return_exceptions=True) if isinstance(x, str) and x)
             extra = await self._hear(tail) if len(tail) > IN_RATE and rms(tail) >= VOICED_RMS / 2 else ""
-        except Exception: done, extra = "", ""
+        except Exception: return ""
+        return heal_spacing(f"{done} {extra}".strip(), self.vocab)
+
+    async def _silence_cut(self):
+        """7 s of silence while answering. First time: the evaluator asks the question again (what was said so far is kept). Second time
+        for the same question: with something said, the answer is over; with nothing said, the next question comes ("답변이 없으셔서…")."""
+        if self.state != "listening": return
+        t0 = self.answer_t0
+        if self.silence_n >= 1:
+            said = await self._said_so_far()
+            if self.state != "listening" or t0 != self.answer_t0: return
+            self.state = "deciding"
+            if self.carry or said: await self._finish(time.monotonic())
+            else: await self._skip_silent()
+            return
+        self.silence_n += 1
+        said = await self._said_so_far()
         if self.state != "listening" or t0 != self.answer_t0: return
-        said = heal_spacing(f"{done} {extra}".strip(), self.vocab)
         self.carry = f"{self.carry} {said}".strip(); self.carry_s += round(len(self.buf) / 2 / IN_RATE, 1)
-        self.state = "asking"; await self._event({"type": "AGENT_INTERJECTED", "kind": "silence", "reason": "정적 7초"})
+        self.state = "asking"; await self._event({"type": "AGENT_THINKING"})
+        await self.ask(self.e.cur.text, repeat=True, note=SILENCE_REASK)
+
+    async def _skip_silent(self):
+        """Nothing was said through two stretches of silence: noted as not answered, and on to the next question."""
+        self.open_answer = False; self.unheard += 1
+        current = self.e.cur.text; meta = self._meta()
+        if self.unheard >= UNHEARD_LIMIT:
+            self.turns.append({"question": current, "answer": "", "stt_failed": False, "next": "", "unheard": "정적", **meta})
+            await self._event({"type": "ERROR", "message": "계속 답변이 없어요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
+        self.e.answers.append(""); moved = self.e._pop_fresh()
+        if moved is not None: self.e._asked(moved)
+        self.turns.append({"question": current, "answer": "", "stt_failed": False, "next": moved.text if moved else current, "unheard": "정적", **meta})
         await self._event({"type": "AGENT_THINKING"})
-        await self.ask(SILENCE_NOTE, interjection=True)
+        if moved is not None: await self.ask(moved.text, note=SILENCE_SKIP)
+        else: await self.ask(current, repeat=True, note=SILENCE_REASK)
 
     def _cut_piece(self):
         end = self.scanned

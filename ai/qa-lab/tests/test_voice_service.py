@@ -307,32 +307,37 @@ def test_a_practice_answer_that_is_not_heard_gets_the_reason_and_the_same_questi
         s.answer(SILENT); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         assert again["warmup"] is True and again["repeat"] is True and again["text"] == "마이크 소리가 들어오지 않았어요. 다시 여쭙겠습니다. " + MIC_TEST
 
-def test_seven_seconds_of_silence_cuts_in_once_and_what_was_said_before_is_kept(voice):
-    from qa_lab.service.voice import SILENCE_NOTE
+def test_seven_seconds_of_silence_asks_the_question_again_and_what_was_said_before_is_kept(voice):
+    from qa_lab.service.voice import SILENCE_REASK
     c, stt, tts = voice; stt.text = "예비 서버로 전환해서 복구합니다."
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         s.send("START_ANSWER"); ws.send_bytes(LOUD); ws.send_bytes(LOUD)
         for _ in range(8): ws.send_bytes(SILENT)                                           # 8 s of nothing after 2 s of speech
         got = s.until(lambda e: e["type"] == "QUESTION_STARTED")
-        cut = next(e for e in got if e["type"] == "QUESTION_STARTED")
-        assert any(e["type"] == "AGENT_INTERJECTED" and e["kind"] == "silence" for e in got)
-        assert cut["interjection"] is True and cut["text"] == SILENCE_NOTE and cut["followup"] is False
+        again = next(e for e in got if e["type"] == "QUESTION_STARTED")
+        assert again["text"] == f"{SILENCE_REASK} {first['text']}" and again["repeat"] is True and again["interjection"] is False and again["followup"] is False
         s.until_done(); s.send("START_ANSWER"); ws.send_bytes(LOUD); ws.send_bytes(LOUD); s.send("FINISH_ANSWER")     # goes on, then presses the button
         s.until(lambda e: e["type"] == "ANSWER_COMPLETED"); s.until_done(); s.send("END_SESSION")
     turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
     assert turns[0]["question"] == first["text"] and turns[0]["answer"].count("복구합니다") >= 2           # both parts are one answer to the same question
 
-def test_a_second_seven_seconds_of_silence_ends_the_answer(voice):
+def test_a_second_silence_with_nothing_said_goes_on_to_the_next_question(voice):
+    from qa_lab.service.voice import SILENCE_SKIP
+    from qa_lab.contracts import Action, Question
     c, stt, tts = voice
     with c.websocket_connect("/ws/voice") as ws:
-        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        eng = c.app.state.talks.talks["a1"].voice.e; eng.queue.items.append(Question("일정은 어떻게 관리하시겠습니까?", Action.SWITCH, None, 0.9, "user", ""))     # a next question exists
         s.send("START_ANSWER")
         for _ in range(8): ws.send_bytes(SILENT)
-        s.until_done(); s.send("START_ANSWER")                                              # the note was said; silence goes on
+        s.until_done(); s.send("START_ANSWER")                                              # the question was asked again; silence goes on
         for _ in range(8): ws.send_bytes(SILENT)
-        again = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
-        assert again["repeat"] is True and "마이크 소리가 들어오지 않았어요" in again["text"]      # nothing was heard at all: said why, asked again
+        nxt = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
+        assert nxt["text"].startswith(SILENCE_SKIP) and nxt["repeat"] is False and first["text"] not in nxt["text"]
+        s.send("END_SESSION")
+    turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
+    assert turns[0]["question"] == first["text"] and turns[0]["answer"] == ""
 
 def test_a_long_answer_is_not_cut_in_on_for_its_length():
     from qa_lab.core.interjection import RulePolicy
