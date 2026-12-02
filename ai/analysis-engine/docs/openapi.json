@@ -546,6 +546,142 @@
     }
    }
   },
+  "/api/projects/{pid}/ask": {
+   "post": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "AI 코치에게 묻기(리허설 전, 발표 건 자료 근거, 저장 안 함)",
+    "description": "리허설 전에 발표 건 자료만으로 질문 하나에 답한다(coach_chat.ask_project, 결정기록 42 — 12/1 인서·승민 요청).\n\n백엔드 흐름(승민 12/1): POST /api/proposals/{id}/coach → attemptId가 있으면 /api/reports/{sid}/ask, 없으면 ensureProject로\n자료·고친 스크립트를 맞춘 뒤 이 주소. 스크립트(script_text)는 \"[슬라이드 N]\" 머리 줄로 장을 나눈 글이어야 장·after를 맞출 수 있다.\n요청: {\"question\": \"1~500자\"}\n응답: /api/reports/{sid}/ask와 같은 칸. refs[]는 자료 인용({quote, t: null, slide, source}), transcript_trimmed는 false,\n      suggestion {slide, sentence, after} 또는 null (예상 초는 백엔드가 셈), message_streaks(같은 발표 건 지난 회차), materials_trimmed\n엔진 토큰·사용량 한도·lock은 /api/reports/{sid}/ask와 같다(ENGINE_TOKEN이 없으면 403)",
+    "operationId": "ask_coach_project_api_projects__pid__ask_post",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "examples": [
+         {
+          "question": "3장에서 무엇을 더 말하면 좋을까요?"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "400": {
+      "description": "질문이 비었거나 너무 김"
+     },
+     "401": {
+      "description": "엔진 토큰이 없거나 다름"
+     },
+     "403": {
+      "description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"
+     },
+     "404": {
+      "description": "없는 발표 건"
+     },
+     "413": {
+      "description": "입력이 모델 한도를 넘음"
+     },
+     "503": {
+      "description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{pid}/coach_opener": {
+   "get": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "AI 코치 첫 말(창을 열 때, LLM 없음 — 코치 한도 안 씀)",
+    "description": "창을 열 때 코치가 먼저 거는 한 줄(coach_chat.opener, 인서 12/1). 같은 발표 건 회차들의 메시지 연속 빠짐으로 코드가 만든다.\n\nsid가 있으면(리포트 화면에서 열 때) 그 회차까지만 센다. 없으면 모든 회차.\n응답: {\"text\": \"2회차까지 '…' 메시지를 한 번도 말하지 않았어요\", \"message_id\", \"message_text\", \"missed_in_a_row\", \"judged\"}\n      또는 null(리허설 전이거나 빠진 메시지가 없음 → 화면 기본 인사)\nLLM을 부르지 않아 ENGINE_TOKEN 꺼짐(403) 규칙은 두지 않는다(다른 발표 건 GET과 같음, 엔진 토큰 확인은 미들웨어가 함)",
+    "operationId": "coach_opener_api_projects__pid__coach_opener_get",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     },
+     {
+      "name": "sid",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "404": {
+      "description": "없는 발표 건, 또는 sid가 이 발표 건의 회차가 아님"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/reports/{sid}/srt": {
    "get": {
     "summary": "Report Srt",
