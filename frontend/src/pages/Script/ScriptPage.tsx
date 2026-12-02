@@ -23,17 +23,11 @@ import { EditorCard } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
+import { PendingSaves } from './pendingSaves';
 import { findSlide, getNextSlideNo } from './scriptSlides';
 import styles from './ScriptPage.module.css';
 
 const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
-
-// 마지막으로 보낸 저장. 실패한 채로 그 장에 남아 있으면 코치의 넣기를 막음 (쓰던 글이 저장 안 된 채라 넣은 글과 서로 덮어씀)
-interface LastSave {
-  promise: Promise<unknown>;
-  failed: boolean;
-  left: boolean; // 저장을 보낸 뒤 다른 장으로 갔는지
-}
 
 export function ScriptPage() {
   const proposalId = parseId(useParams().proposalId);
@@ -58,8 +52,8 @@ function Script({ proposalId }: { proposalId: number }) {
   // AI 코치의 근거 회차: 마지막으로 분석이 끝난 회차. 없으면 올린 자료만 (오른쪽 아래 창과 같은 규칙)
   const attempts = useAttemptsQuery(proposalId);
   const coachBasis = findLatestDone(attempts.data ?? []);
-  // 마지막 저장 — AI 코치가 [스크립트에 넣기]를 하기 전에 이게 끝나기를 기다림
-  const lastSaveRef = useRef<LastSave | null>(null);
+  // 보낸 저장들 — AI 코치가 [스크립트에 넣기]를 하기 전에 모두 끝나기를 기다림 (pendingSaves.ts)
+  const [pendingSaves] = useState(() => new PendingSaves());
   const rewrite = useRewriteSlideMutation(proposalId);
 
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
@@ -70,13 +64,9 @@ function Script({ proposalId }: { proposalId: number }) {
 
   function handleSelect(slideNo: number) {
     if (isRewriting) return;
-    // 앞 장의 저장이 아직 가는 중이면 그대로 둠 → 코치가 그 장에 넣을 때 끝나기를 기다림 (#195 승민 님 1)
+    // 앞 장의 저장이 아직 가는 중이면 그대로 둠 → 코치가 넣을 때 끝나기를 기다림 (#195 승민 님 1)
     // 이미 실패한 저장만 치움: 장을 옮기면 쓰던 글은 버려져서, 그 실패가 코치의 넣기를 계속 막을 이유가 없음
-    const last = lastSaveRef.current;
-    if (last !== null) {
-      if (last.failed) lastSaveRef.current = null;
-      else last.left = true;
-    }
+    pendingSaves.leave();
     setSelectedNo(slideNo);
   }
 
@@ -90,26 +80,15 @@ function Script({ proposalId }: { proposalId: number }) {
 
   function handleSave(text: string) {
     if (current === undefined) return;
-    const save: LastSave = {
-      promise: saveSlide.mutateAsync({ slideNo: current.slideNo, text }),
-      failed: false,
-      left: false,
-    };
-    lastSaveRef.current = save;
-    // 실패 문구는 saveError가 보여 줌. 그 장을 이미 떠났으면 실패한 저장을 치움 (위 handleSelect와 같은 이유)
-    save.promise.catch(() => {
-      save.failed = true;
-      if (save.left && lastSaveRef.current === save) lastSaveRef.current = null;
-    });
+    // 실패 문구는 saveError가 보여 줌. 실패를 언제 치울지는 pendingSaves가 정함
+    pendingSaves.add(saveSlide.mutateAsync({ slideNo: current.slideNo, text }));
   }
 
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
-  // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장이 끝나기를 기다림
+  // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장과 앞 장들의 가는 중인 저장이 모두 끝나기를 기다림
   async function handleBeforeCoachInsert() {
     if (isRewriting) throw new Error('AI가 스크립트를 고치는 중이에요. 끝난 뒤에 넣어 주세요.');
-    try {
-      await lastSaveRef.current?.promise;
-    } catch {
+    if (!(await pendingSaves.settle())) {
       throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
     }
   }
