@@ -63,6 +63,42 @@ const REST_TIPS: AnalysisTip[] = [
     ],
   },
   {
+    // 평가위원 6명 (qaConfig EVALUATORS — 사업·관리 · 기술 · 보안·법규 · 가격·구매 · 인력·지원 · 외부 자문)
+    id: 'qa-panel',
+    lines: [
+      <>
+        질의응답에서는 <strong>평가위원 6명</strong>이
+      </>,
+      <>
+        사업·기술·보안처럼 <strong>분야별로</strong> 질문해요.
+      </>,
+    ],
+  },
+  {
+    // 꼬리질문은 묻던 위원이 이어 감 (ai/qa-lab README '꼬리질문·끼어들기 담당')
+    id: 'qa-followup-same',
+    lines: [
+      <>
+        <strong>꼬리질문</strong>은 방금 질문한
+      </>,
+      <>
+        <strong>같은 평가위원</strong>이 이어서 물어요.
+      </>,
+    ],
+  },
+  {
+    // 답하는 중 7초 넘게 소리가 끊기면 같은 질문을 다시 읽음 (ai/qa-lab README '정적 대응')
+    id: 'qa-silence',
+    lines: [
+      <>
+        답하다가 <strong>7초 넘게 조용하면</strong>
+      </>,
+      <>
+        평가위원이 <strong>같은 질문을 다시</strong> 읽어 줘요.
+      </>,
+    ],
+  },
+  {
     // 연습 중 알아 둘 것 (QaPage QaTip)
     id: 'qa-repeat',
     lines: [
@@ -73,13 +109,27 @@ const REST_TIPS: AnalysisTip[] = [
     ],
   },
   {
-    // 질의응답 시작 화면의 '질문 추가' (QaStartPage, myQuestionList)
+    // 질의응답 시작 화면의 '질문 추가' (QaStartPage, myQuestionList). 넣은 질문은 연습마다 나옴 (ai/qa-lab README)
     id: 'qa-my-question',
     lines: [
       <>
         꼭 받고 싶은 질문은 <strong>질문 추가</strong>로
       </>,
-      '미리 넣어 두면 연습 중에 물어봐요.',
+      <>
+        넣어 두면 연습할 때마다 <strong>매번</strong> 물어봐요.
+      </>,
+    ],
+  },
+  {
+    // 질의응답 리포트의 + 버튼으로 고르고 [다음 회차에 넣기] (Report qaReportRules · QaNextRound)
+    id: 'qa-next-round',
+    lines: [
+      <>
+        질의응답 리포트에서 <strong>+</strong>로 고른 질문은
+      </>,
+      <>
+        <strong>다음 회차에 넣기</strong>로 다시 연습해요.
+      </>,
     ],
   },
   {
@@ -123,6 +173,88 @@ const REST_TIPS: AnalysisTip[] = [
       </>,
       <>
         순서로 준비하고 <strong>리포트</strong>로 확인해요.
+      </>,
+    ],
+  },
+  {
+    // 자료 올리기 '2. 핵심 키워드 정리' 카드의 ✦ AI 추천 (Documents KeywordsCard)
+    id: 'keywords',
+    lines: [
+      <>
+        <strong>핵심 키워드 정리</strong>에서 <strong>✦ AI 추천</strong>을 누르면
+      </>,
+      '꼭 말해야 할 키워드를 골라 줘요.',
+    ],
+  },
+  {
+    // 발표 스크립트는 장표 목록에서 장을 골라 씀, ✦ AI로 고치기 (Script EditorCard · scriptSlides REWRITE_TOOLS)
+    id: 'script',
+    lines: [
+      <>
+        발표 스크립트는 <strong>장마다</strong> 따로 쓰고
+      </>,
+      <>
+        <strong>✦ AI로 고치기</strong>로 다듬을 수 있어요.
+      </>,
+    ],
+  },
+  {
+    // 발표 리허설의 두 방식 탭 '실시간 발표' · '영상 올리기' (RehearsalLayout)
+    id: 'rehearsal-mode',
+    lines: [
+      <>
+        리허설은 <strong>실시간 발표</strong>로 녹화하거나
+      </>,
+      <>
+        찍어 둔 영상을 <strong>영상 올리기</strong>로 올려요.
+      </>,
+    ],
+  },
+  {
+    // 실시간 발표: 발표 시작하기 → 5초 세고 녹화 (RehearsalLivePage COUNTDOWN_SEC)
+    id: 'rehearsal-countdown',
+    lines: [
+      <>
+        <strong>발표 시작하기</strong>를 누르면
+      </>,
+      <>
+        <strong>5초</strong>를 센 뒤 녹화가 시작돼요.
+      </>,
+    ],
+  },
+  {
+    // 제한 시간을 넘기면 시간이 빨간 글씨 + '제한 시간을 넘었어요' 칩 (RehearsalLivePage isOverLimit)
+    id: 'rehearsal-over',
+    lines: [
+      <>
+        발표가 <strong>제한 시간</strong>을 넘기면
+      </>,
+      <>
+        시간이 <strong>빨간 글씨</strong>로 바뀌어요.
+      </>,
+    ],
+  },
+  {
+    // 분석이 끝난 회차가 2개부터 회차 비교 (Compare compareState MIN_COMPARE_ATTEMPTS)
+    id: 'compare',
+    lines: [
+      <>
+        분석한 회차가 <strong>2개 이상</strong>이면
+      </>,
+      <>
+        리포트의 <strong>회차 비교</strong>로 나아진 점을 봐요.
+      </>,
+    ],
+  },
+  {
+    // 리포트 내보내기: PDF · 이미지(PNG) · 글자만 복사 (Report ExportDialog)
+    id: 'export',
+    lines: [
+      <>
+        리포트는 <strong>내보내기</strong>로
+      </>,
+      <>
+        <strong>PDF·이미지</strong>로 저장하거나 글자만 복사해요.
       </>,
     ],
   },

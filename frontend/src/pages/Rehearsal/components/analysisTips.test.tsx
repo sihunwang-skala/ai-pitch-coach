@@ -6,12 +6,23 @@ import { getAnalysisTips } from './analysisTips';
 const REST = [
   'qa-start',
   'qa-answer',
+  'qa-panel',
+  'qa-followup-same',
+  'qa-silence',
   'qa-repeat',
   'qa-my-question',
+  'qa-next-round',
   'coach',
   'coach-insert',
   'seek',
   'first-time',
+  'keywords',
+  'script',
+  'rehearsal-mode',
+  'rehearsal-countdown',
+  'rehearsal-over',
+  'compare',
+  'export',
   'proposal',
 ];
 
