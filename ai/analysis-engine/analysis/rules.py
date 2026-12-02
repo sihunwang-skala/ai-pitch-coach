@@ -494,6 +494,8 @@ def check_terms_group(terms):
 _PM_RE = re.compile(r"(?:사업\s*책임자|총괄\s*책임자|프로젝트\s*매니저)\s*(?:\(\s*PM\s*\))?\s*[:：|]?\s*(?P<n>[가-힣]{2,4})(?=[\s,|)(·]|$)"
                     r"|(?<![A-Za-z])PM\s*[:：|]?\s*(?P<m>[가-힣]{2,4})(?=[\s,|)(·]|$)")
 _NOT_NAME = {"직접", "발표", "선정", "지정", "변경", "이름", "성명", "경력", "역할", "투입", "포함", "책임", "담당", "필수", "이상", "본인"}
+_OWN_ROLE = re.compile(r"제안\s*사|제안\s*업체|주관\s*(?:사|기관|업체)|대표\s*(?:사|수급)|당사|우리\s*회사")
+_OTHER_ROLE = re.compile(r"협력\s*(?:사|업체)|하도급|공동\s*수급|구성원|참여\s*(?:사|업체)|컨소시엄\s*구성|파트너")
 _CO_RE = re.compile(r"(?:주식회사|\(주\)|㈜)\s*(?P<a>[가-힣A-Za-z0-9]{2,15})|(?P<b>[가-힣A-Za-z0-9]{2,15})\s*(?:주식회사|\(주\)|㈜)")
 
 
@@ -507,13 +509,29 @@ def auto_targets(project):
         if len(n) >= 2 and n not in _NOT_NAME:
             pm = {"value": n, "quote": _clip(text, m.start(), m.end())}
             break
-    co = None
-    m = _CO_RE.search(text)
-    if m:
+    # 회사: 모든 법인 이름을 모아 역할로 고른다 (지원 님 #231 리뷰 P2, 구현기록 203 — "협력사: 주식회사 나무솔" 다음 줄
+    #   "제안사: 주식회사 큐랩"에서 첫 이름(나무솔)을 제안사로 확정해 RC3가 "걸린 곳 없음"이 됨).
+    #   ① 같은 줄 이름 앞에 제안사·주관사·대표사 같은 역할 말 → 그 회사 ② 역할 말이 없으면 협력사·하도급 등으로 표시된 이름을 빼고
+    #   남은 회사가 하나뿐일 때만 ③ 그래도 여럿이면 확정하지 않음(company_names None, candidates에 후보) → RC3 "확인 안 함 + 후보 안내"
+    found = []
+    for m in _CO_RE.finditer(text):
         short = m.group("a") or m.group("b")
+        short = C.JOSA.sub("", short) if len(short) > 2 else short  # "큐랩이"·"나무솔과" → 이름만
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        head = text[line_start:m.start()]
+        role = "own" if _OWN_ROLE.search(head) else "other" if _OTHER_ROLE.search(head) else None
+        found.append({"short": short, "full": re.sub(r"\s+", " ", m.group(0)).strip(), "quote": _clip(text, m.start(), m.end()),
+                      "role": role})
+    co, candidates = None, []
+    own = [f for f in found if f["role"] == "own"]
+    rest = list(dict.fromkeys(f["short"] for f in found if f["role"] != "other"))
+    pick = own[0] if own else (next(f for f in found if f["short"] == rest[0]) if len(rest) == 1 else None)
+    if pick:
         # 짧은 이름만: "큐랩"이 "주식회사 큐랩" 안에서도 낱말 전체로 잡혀, 정식 이름까지 넣으면 같은 곳을 두 번 센다
-        co = {"value": [short], "full": re.sub(r"\s+", " ", m.group(0)).strip(), "quote": _clip(text, m.start(), m.end())}
-    return {"pm_name": pm, "company_names": co}
+        co = {"value": [pick["short"]], "full": pick["full"], "quote": pick["quote"]}
+    elif found:
+        candidates = list(dict.fromkeys(f["short"] for f in found))
+    return {"pm_name": pm, "company_names": co, "company_candidates": candidates}
 
 
 def _with_auto(project):
@@ -540,7 +558,10 @@ def check_all(project, sents, duration, terms=None):
     if not project:
         return None
     project, used = _with_auto(project)  # [E3] 빈 칸만 제안서에서 찾은 후보로
-    checks = [check_pm(project), check_time(project, duration), check_company(project, sents),
+    many = [] if names_list(project.get("company_names")) else auto_targets(project).get("company_candidates") or []
+    rc3 = (_check("RC3", "회사 식별", ST_SKIP, f"제안서에 회사가 여럿({', '.join(many)}) — 우리 회사를 정하지 못해 점검하지 않음. "
+                  "회사명을 넣으면 점검함", candidates=many) if many else check_company(project, sents))
+    checks = [check_pm(project), check_time(project, duration), rc3,
               check_competitor(project, sents), check_promises(project, sents), check_terms_group(terms)]
     # [E3] 자동 후보를 쓴 점검에 표시: auto = 찾은 값·원문, 문구 끝에 "(제안서에서 찾은 후보)"
     for c in checks:

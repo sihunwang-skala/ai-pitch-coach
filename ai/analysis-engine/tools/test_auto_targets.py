@@ -42,7 +42,20 @@ def main():
                                                   "company_names": "다른회사"}, sents, 200)["checks"]}
     assert "auto" not in mine["RC1"] and mine["RC1"]["status"] == rules.ST_CLEAR
     assert "auto" not in mine["RC3"] and mine["RC3"]["status"] == rules.ST_CLEAR
-    print("자동 후보 시험 통과 4/4")
+    # 5. 지원 님 #231 리뷰: 협력사가 먼저 나와도 역할 말("제안사")이 붙은 회사를 고름 / 역할 말 없이 회사가 여럿이면 확정하지 않음
+    two = "협력사: 주식회사 나무솔\n제안사: 주식회사 큐랩\n사업 책임자(PM) 김하늘"
+    got = rules.auto_targets({"proposal_text": two})
+    assert got["company_names"]["value"] == ["큐랩"], got
+    r = {c["id"]: c for c in rules.check_all({"proposal_text": two}, [{"start": 1.0, "end": 3.0, "text": "제안사 큐랩입니다"}], 200)["checks"]}
+    assert r["RC3"]["status"] == rules.ST_FLAG, r["RC3"]
+    vague = "주식회사 나무솔과 주식회사 큐랩이 함께합니다"
+    got = rules.auto_targets({"proposal_text": vague})
+    assert got["company_names"] is None and got["company_candidates"] == ["나무솔", "큐랩"], got
+    r = {c["id"]: c for c in rules.check_all({"proposal_text": vague}, [{"start": 1.0, "end": 3.0, "text": "큐랩입니다"}], 200)["checks"]}
+    assert r["RC3"]["status"] == rules.ST_SKIP and r["RC3"]["candidates"] == ["나무솔", "큐랩"], r["RC3"]
+    only_partner = "협력사: 주식회사 나무솔\n주식회사 큐랩 제안서"
+    assert rules.auto_targets({"proposal_text": only_partner})["company_names"]["value"] == ["큐랩"]
+    print("자동 후보 시험 통과 5/5")
 
 
 if __name__ == "__main__":
