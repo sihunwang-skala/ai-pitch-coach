@@ -89,7 +89,20 @@ def main():
         assert got and got["value"] == "김하늘", (t, got)
     for t in ("사업 책임자(PM) 권한", "사업 책임자(PM) 부재 시 대리인 지정", "사업 책임자(PM) | 공석 |"):
         assert rules.auto_targets({"proposal_text": t})["pm_name"] is None, t
-    print("자동 후보 시험 통과 11/11")
+    # 12. 지원 님 재리뷰 5(구현기록 210): 문단 제목 "PM 인수인계"·"PM 현장투입" 뒤에 역할+이름이 있으면 그 이름 /
+    #     약한 근거만 있으면 칸 구분·직함이 있을 때만 / 서로 다른 센 근거 둘이면 확정 안 함
+    for t in ("PM 인수인계\n사업 책임자(PM) 김하늘", "PM 현장투입\n사업 책임자(PM) 김하늘"):
+        got = rules.auto_targets({"proposal_text": t})["pm_name"]
+        assert got and got["value"] == "김하늘", (t, got)
+    r = {c["id"]: c for c in rules.check_all({"proposal_text": "PM 인수인계\n사업 책임자(PM) 김하늘", "presenter_name": "김하늘"}, [], 200)["checks"]}
+    assert r["RC1"]["status"] == rules.ST_CLEAR, r["RC1"]
+    assert rules.auto_targets({"proposal_text": "PM 인수인계 계획"})["pm_name"] is None
+    assert rules.auto_targets({"proposal_text": "PM 현장투입"})["pm_name"] is None
+    assert rules.auto_targets({"proposal_text": "PM: 김하늘"})["pm_name"]["value"] == "김하늘"
+    assert rules.auto_targets({"proposal_text": "PM 김민준 책임"})["pm_name"]["value"] == "김민준"
+    assert rules.auto_targets({"proposal_text": "사업 책임자(PM) 김하늘\n총괄 책임자 박서준"})["pm_name"] is None
+    assert rules.auto_targets({"proposal_text": "사업 책임자(PM) 남궁민수\n"})["pm_name"]["value"] == "남궁민수"
+    print("자동 후보 시험 통과 12/12")
 
 
 if __name__ == "__main__":

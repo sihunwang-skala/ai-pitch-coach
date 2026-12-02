@@ -507,7 +507,13 @@ _REQ_WORDS = {"자격", "요건", "제출", "서류", "경력", "등급", "기�
               "조직", "전문", "경험", "이력", "실적", "자료", "문서", "양식", "별첨", "첨부", "참조", "아래", "하기", "다음", "없음", "미기재"}
 
 
+_COMPOUND = ("남궁", "황보", "제갈", "선우", "독고", "사공", "서문")
+_PM_TITLE_AFTER = re.compile(r"\s*(?:PM|님|책임|수석|선임|이사|상무|전무|부장|차장|과장|팀장|대표|본부장|센터장|위원|박사)(?![가-힣])")
+
+
 def _looks_like_name(n):
+    if len(n) == 4 and not n.startswith(_COMPOUND):
+        return False  # 4자는 복성만 — "인수인계"·"현장투입" 같은 문단 제목(재리뷰 5)
     return n[0] in _SURNAMES and n not in _REQ_WORDS and not any(w in n for w in ("자격", "요건", "서류", "경력"))
 
 
@@ -522,14 +528,24 @@ def auto_targets(project):
     """제안서(+회사 소개) 글 → {"pm_name": {value, quote}|None, "company_names": {value: [..], quote}|None}."""
     p = project or {}
     text = "\n".join(str(p.get(k) or "") for k in ("proposal_text", "company_text"))
-    pm = None
+    # PM 후보 고르기 (지원 님 #231 재리뷰 5, 구현기록 210 — 낱말 목록을 늘리는 대신 근거의 세기로 고른다):
+    #   센 근거 = "사업 책임자(PM) 김하늘"처럼 역할 말 + 이름 / 약한 근거 = "PM 김하늘"(문단 제목 "PM 인수인계"·"PM 현장투입"과 모양이 같음).
+    #   ① 센 근거가 있으면 그것만 본다 — 서로 다른 이름이 둘 이상이면 확정하지 않음(RC1 보류)
+    #   ② 센 근거가 없으면 약한 근거는 "PM: 김하늘"·"PM | 김하늘"처럼 칸 구분이 있거나 뒤에 직함이 붙을 때만
+    #   이름 꼴: 흔한 성씨로 시작, 요건 낱말 아님, 2~3자(복성 남궁·황보·제갈·선우·독고·사공·서문만 4자), 뒤가 칸·줄 끝이나 직함
+    strong, weak = [], []
     for m in _PM_RE.finditer(text):
         n = TITLE_TAIL.sub("", m.group("n") or m.group("m") or "")
-        # 이름이라는 긍정 근거가 있을 때만(지원 님 #231 재리뷰 2, 구현기록 206): 이름 뒤가 칸·줄 끝(줄바꿈 | , · ) ( 끝)이거나
-        #   직함("수석"·"책임"·"이사" …)이어야 한다. "사업 책임자(PM) 자격 요건을 충족하는 자"의 "자격"처럼 뒤에 말이 이어지면 이름이 아님
-        if len(n) >= 2 and n not in _NOT_NAME and _looks_like_name(n) and _PM_AFTER.match(text, m.end()):
-            pm = {"value": n, "quote": _clip(text, m.start(), m.end())}
-            break
+        if len(n) < 2 or n in _NOT_NAME or not _looks_like_name(n) or not _PM_AFTER.match(text, m.end()):
+            continue
+        cand = {"value": n, "quote": _clip(text, m.start(), m.end())}
+        if m.group("n"):
+            strong.append(cand)
+        elif re.match(r"\s*[:：|]", text[m.start() + 2:m.start() + 6]) or _PM_TITLE_AFTER.match(text, m.end()):
+            weak.append(cand)
+    pool = strong or weak
+    names = list(dict.fromkeys(c["value"] for c in pool))
+    pm = pool[0] if len(names) == 1 else None
     # 회사: 모든 법인 이름을 모아 역할로 고른다 (지원 님 #231 리뷰 P2, 구현기록 203 — "협력사: 주식회사 나무솔" 다음 줄
     #   "제안사: 주식회사 큐랩"에서 첫 이름(나무솔)을 제안사로 확정해 RC3가 "걸린 곳 없음"이 됨).
     #   ① 같은 줄 이름 앞에 제안사·주관사·대표사 같은 역할 말 → 그 회사 ② 역할 말이 없으면 협력사·하도급 등으로 표시된 이름을 빼고
