@@ -10,6 +10,7 @@ import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.home.dto.ProposalHomeView;
+import com.captainq.coach.live.QaReportRepository;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.Test;
@@ -33,8 +34,9 @@ class ProposalHomeServiceTest {
     private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
     private final DocumentRepository documentRepository = mock(DocumentRepository.class); // 기본: 발표 자료 없음
     private final ReportDigestReader reportDigestReader = mock(ReportDigestReader.class);
-    private final ProposalHomeService service =
-            new ProposalHomeService(proposalRepository, attemptRepository, documentRepository, reportDigestReader);
+    private final QaReportRepository qaReportRepository = mock(QaReportRepository.class); // 기본: 질의응답 연습 안 함
+    private final ProposalHomeService service = new ProposalHomeService(proposalRepository, attemptRepository,
+            documentRepository, reportDigestReader, qaReportRepository);
 
     private final Proposal proposal = Proposal.builder().title("신사업 제안").presentationMinutes(15).build();
 
@@ -57,6 +59,20 @@ class ProposalHomeServiceTest {
         assertThat(home.attempts()).extracting("attemptNo", "messagesDelivered", "fillerCount")
                 .containsExactly(tuple(1, 4, 14));
         verify(reportDigestReader, never()).read(analyzing); // 리포트가 없는 회차는 읽지 않음
+    }
+
+    @Test
+    void 질의응답_리포트가_있으면_연습한_것으로_보고_할_일에서_뺌() {
+        Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{}");
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(done));
+        when(reportDigestReader.read(done)).thenReturn(new ReportDigest(1L, 1, 300.0, 5, 5, null, 0, true));
+        when(qaReportRepository.existsByProposalId(7L)).thenReturn(true);
+
+        ProposalHomeView home = service.getHome(7L);
+
+        assertThat(home.qaPracticed()).isTrue();
+        assertThat(home.todos()).extracting("target").doesNotContain(HomeTodoTarget.QA);
     }
 
     @Test
