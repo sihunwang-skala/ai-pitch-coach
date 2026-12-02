@@ -55,7 +55,13 @@ def main():
     assert r["RC3"]["status"] == rules.ST_SKIP and r["RC3"]["candidates"] == ["나무솔", "큐랩"], r["RC3"]
     only_partner = "협력사: 주식회사 나무솔\n주식회사 큐랩 제안서"
     assert rules.auto_targets({"proposal_text": only_partner})["company_names"]["value"] == ["큐랩"]
-    print("자동 후보 시험 통과 5/5")
+    # 6. 독립 RFP에서 깨진 꼴(구현기록 205): 숫자가 밀린 사업명 줄, 실적 표 머리글, 과업명
+    assert [x["term"] for x in strategy.auto_terms("사업명 년 년 정보시스템 자원 통합 유지관리 사업 : 2027 ~2028 □")] == ["정보시스템 자원 통합 유지관리"]
+    assert strategy.auto_terms("사업명 사업개요 용역금액(천원) 참여기간 발주처 비고") == []
+    assert [x["term"] for x in strategy.auto_terms("1. 과 업 명 : 2026년 어업고용인력 실태조사 연구")] == ["어업고용인력 실태조사 연구"]
+    # 7. 배점표 구역 끝 "소 계 100"(부문 소계 "소 계 20"과 가름)
+    assert strategy._grand_subtotal("소 계 100") and not strategy._grand_subtotal("소 계 20")
+    print("자동 후보 시험 통과 7/7")
 
 
 if __name__ == "__main__":
