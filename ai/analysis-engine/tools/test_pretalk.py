@@ -1,0 +1,94 @@
+"""발표 시작 전 점검 대화 빼기 + 총점 보류 시험 (analysis/pretalk.py, 12/2 지원 님 요청, 구현기록 204).
+
+무엇
+  ① 문장 판정: 점검 말(마이크·권한·설정)은 점검, 발표 시작 말(안녕하십니까·말씀드리겠습니다)이 있으면 점검 낱말이 있어도 발표
+  ② split: 맨 앞 점검 문장만 빼고, 발표 중간의 점검 말은 그대로 / 점검으로 시작하지 않으면 예전과 같음
+  ③ 전체 분석(받아 적기 대역): 회차 13 같은 39초 점검 대화 → 총점·100점 null, score_hold, 경고 / 충분히 발표한 녹화 → 예전처럼 총점
+방법: 실제 Whisper·LLM 없이 — 받아 적기를 정해진 단어로 바꾸고, 소리는 ffmpeg 사인파
+실행: .venv/bin/python tools/test_pretalk.py
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from analysis import pipeline as P, pretalk  # noqa: E402
+
+fails = []
+
+
+def check(name, got, want):
+    ok = got == want
+    print(("✓" if ok else "✗"), name, "→", got, "" if ok else f"(기대 {want})")
+    if not ok:
+        fails.append(name)
+
+
+def words_of(lines, gap=0.25):
+    """[(시작초, 문장)] → 단어 목록(단어마다 0.35초, 문장 끝에 마침표)."""
+    out = []
+    for t0, text in lines:
+        t = t0
+        toks = text.split()
+        for i, w in enumerate(toks):
+            out.append({"start": round(t, 2), "end": round(t + 0.35, 2), "word": w + ("." if i == len(toks) - 1 else ""),
+                        "probability": 0.9})
+            t += 0.35 + gap
+    return out
+
+
+# ① 문장 판정
+check("① 마이크 점검은 점검", pretalk.is_setup("마이크가 안 켜진 거 아니에요?"), True)
+check("① 권한 설정 불평은 점검", pretalk.is_setup("마이크 권한 설정 다 되어 있는데 왜 안 되냐?"), True)
+check("① 맞장구만은 점검", pretalk.is_setup("네."), True)
+check("① 발표 시작 말이 있으면 발표", pretalk.is_setup("안녕하십니까, 보안 설정 방안을 말씀드리겠습니다."), False)
+check("① 보통 발표 문장은 발표", pretalk.is_setup("하루 평균 1200통의 전화가 들어옵니다."), False)
+
+# ② split
+S13 = [{"start": 0.5, "end": 3.0, "text": "마이크가 안 켜진 거 아니에요?"},
+       {"start": 4.0, "end": 8.0, "text": "마이크 권한 설정 다 되어 있는데 왜 안 되냐?"},
+       {"start": 9.0, "end": 9.5, "text": "네."},
+       {"start": 12.0, "end": 20.0, "text": "안녕하십니까 실시간 발표를"}]
+start, pre = pretalk.split(S13)
+check("② 앞 점검 3문장을 빼고 발표 시작 12초", (start, len(pre)), (12.0, 3))
+check("② 첫 문장이 발표면 예전과 같음", pretalk.split(S13[3:]), (None, []))
+mid = [S13[3], {"start": 25, "end": 27, "text": "마이크 잘 들리시나요?"}]
+check("② 발표 중간 점검 말은 그대로", pretalk.split(mid), (None, []))
+check("② 전부 점검이면 시작 = 마지막 끝", pretalk.split(S13[:2]), (8.0, S13[:2]))
+check("② drop_before", [w["start"] for w in pretalk.drop_before([{"start": 1}, {"start": 12}], 12.0)], [12])
+check("③ hold 29초 → 보류", (pretalk.hold(29.0) or {}).get("message"), "평가할 발표 발화가 부족해요")
+check("③ hold 30초 → 없음", pretalk.hold(30.0), None)
+
+# ③ 전체 분석 (받아 적기 대역)
+SETUP_13 = [(0.5, "마이크가 안 켜진 거 아니에요?"), (4.0, "마이크 권한 설정 다 되어 있는데 왜 안 되냐?"),
+            (9.0, "설정 다시 눌러 볼게요"), (14.0, "소리 안 들리면 말해 줘"), (20.0, "카메라 켜진 거 맞죠?"),
+            (34.0, "실시간 발표를")]
+TALK = [(i * 6.0, "오늘 한빛시 민원 안내 서비스의 반복 문의를 줄이는 방법을 차례로 말씀드리겠습니다") for i in range(12)]
+real_transcribe = P.A.transcribe
+try:
+    with tempfile.TemporaryDirectory() as d:
+        for name, lines, secs in (("회차13", SETUP_13, 39.1), ("충분한 발표", [(0.5, "마이크 됐나요?")] + [(t + 4, x) for t, x in TALK], 80.0)):
+            wav = Path(d) / f"{len(lines)}.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=220:duration={secs}", str(wav)],
+                           check=True)
+            ws = words_of(lines)
+            P.A.transcribe = lambda *a, _w=ws, **k: [dict(x) for x in _w]
+            rep = P.analyze(wav, {}, "시험", use_llm=False, log=lambda s: None)
+            if name == "회차13":
+                check("③ 회차 13: 총점 null", (rep["total"], rep["total_100"]), (None, None))
+                check("③ 회차 13: score_hold 안내", (rep["score_hold"] or {}).get("message"), "평가할 발표 발화가 부족해요")
+                check("③ 회차 13: 점검 5문장 뺌", len(rep["pre_talk"]["sentences"]), 5)
+                check("③ 회차 13: 경고에 측정 보류", any("측정 보류" in w for w in rep["warnings"]), True)
+            else:
+                check("③ 충분한 발표: 총점 있음", rep["total"] is not None and rep["total_100"] is not None, True)
+                check("③ 충분한 발표: 보류 없음", rep["score_hold"], None)
+                check("③ 충분한 발표: 앞 점검 1문장만 뺌", len(rep["pre_talk"]["sentences"]), 1)
+                check("③ 충분한 발표: 전사에 점검 말 없음", any("마이크" in s["text"] for s in rep["transcript"]), False)
+finally:
+    P.A.transcribe = real_transcribe
+
+print("\n실패:", fails if fails else "없음")
+sys.exit(1 if fails else 0)
