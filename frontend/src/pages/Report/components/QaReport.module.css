@@ -515,7 +515,7 @@ button.chip:focus-visible {
   color: var(--color-text-sub);
 }
 
-/* 동그라미 + : 다음 회차에 넣기 (넣었으면 채워진 ✓) */
+/* 동그라미 + : 다음 회차에 넣을 질문 고르기 (골라 두면 테두리만 파란 ✓, 넣었으면 채워진 ✓) */
 .add {
   display: flex;
   flex-shrink: 0;
@@ -535,9 +535,8 @@ button.chip:focus-visible {
 
 .add[aria-pressed='true'] {
   border-color: var(--color-primary);
-  background: var(--color-primary);
   font-size: var(--font-sm);
-  color: var(--color-on-primary);
+  color: var(--color-primary);
 }
 
 .add:disabled {
@@ -545,8 +544,10 @@ button.chip:focus-visible {
   opacity: 0.6;
 }
 
-/* 이미 넣은 질문 — 흐리게 하지 않고 ✓ 그대로, 누를 수 없음 */
+/* 이미 넣은 질문 — 채워진 ✓, 흐리게 하지 않고 누를 수 없음 (골라 둔 ✓와 헷갈리지 않게, #219 리뷰 4) */
 .add.addLocked:disabled {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   cursor: default;
   opacity: 1;
 }
