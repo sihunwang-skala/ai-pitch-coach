@@ -2908,6 +2908,19 @@
       "title": "Slide Totals",
       "description": "영상의 고유 화면별 합계 {slide_id, page, visits, dur, word_count, syllable_count, speech_sec, spm}. spm은 총 발화 시간 기준."
      },
+     "slide_number_checks": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slide Number Checks",
+      "description": "[J1] SLIDE_NUMBER_CHECK=1일 때 슬라이드·제안서에 함께 나온 숫자와 발화 대조 {compared, findings[]{slide, t, speech, slide_ref, proposal_ref}}. 실제 장 번호·시각 또는 자료가 없으면 null."
+     },
      "timing": {
       "anyOf": [
        {

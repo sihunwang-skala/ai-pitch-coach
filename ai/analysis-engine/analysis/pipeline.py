@@ -557,6 +557,14 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
     scoring.attach_slides(report["findings"], report["slides"])
     scoring.attach_slides(report["findings_raw"], report["slides"])
+    # [J1] 대본 추정이나 리포트가 채워 넣은 첫 장을 제외하고 실제 전환 기록만 사용한다.
+    from . import slide_check
+    if slide_check.enabled():
+        report["slide_number_checks"] = None
+        try:
+            report["slide_number_checks"] = slide_check.check(project, sents, words, slide_timeline.get("slides"), dur)
+        except (KeyError, ValueError, TypeError) as exc:
+            warnings.append(f"슬라이드 숫자 대조를 완료하지 못했습니다 ({type(exc).__name__}).")
     # 배점 커버리지(report.coverage)·4축 레지스트리(report.registry) — 차별점 ③, 구현기록 139
     # 슬라이드 시간표(report["slides"])로 평가 항목별 발표 시간을 재므로 리포트를 묶은 뒤에 한다. 발표 건이 없으면 두 칸 모두 null.
     # 칸만 더한다(형식 1.8에 포함). 질문 재료(아래 QM.build)가 이 결과를 읽으므로 먼저 만든다. 실패해도 리포트는 나온다(경고만)
