@@ -44,18 +44,22 @@ public class ProposalService {
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
+    private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
-    // 제안 목록 (최근 작업순)
+    // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
     public List<ProposalSummaryResponse> getProposals(){
-        return proposalRepository.findAllByOrderByUpdatedAtDesc()
-                .stream().map(ProposalSummaryResponse::from)
-                .toList();
+        List<Proposal> proposals = proposalAccess.currentUserId()
+                .map(proposalRepository::findAllByOwnerIdOrderByUpdatedAtDesc)
+                .orElseGet(() -> proposalAccess.anonymousAllowed() ? proposalRepository.findAllByOrderByUpdatedAtDesc() : List.of());
+        return proposals.stream().map(ProposalSummaryResponse::from).toList();
     }
 
-    // 새 제안 생성 후 id 반환
+    // 새 제안 생성 후 id 반환. 주인 = 로그인한 사용자 (로그인 강제 전 로그인 없이 만들면 주인 없음 → 다음에 켤 때 user1에게)
     @Transactional
     public Long createProposal(ProposalCreateRequest request){
-        Proposal savedProposal = proposalRepository.save(request.toEntity());
+        Proposal proposal = request.toEntity();
+        proposalAccess.currentUserId().ifPresent(proposal::assignOwner);
+        Proposal savedProposal = proposalRepository.save(proposal);
         return savedProposal.getId();
     }
 

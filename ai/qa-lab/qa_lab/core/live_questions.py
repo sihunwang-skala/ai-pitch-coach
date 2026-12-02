@@ -126,6 +126,28 @@ async def verify_wrong_points(ask, view, proposal: str, talk: str, questions: li
             out.append({"id": q["id"], "answered": i in got, "confirmed": v.get("confirmed") is True, "why": str(v.get("why", ""))[:160], "soft_question": str(v.get("soft_question", ""))[:200]})
     return out
 
+
+FORM_SYS = """당신은 평가위원이 소리 내어 읽을 질문 문장을 읽어 보고 문장이 온전한지만 확인한다. 질문의 내용이 맞는지는 보지 않는다.
+온전하지 않은 문장: 서술어(동사)나 목적어가 빠져 뜻이 이어지지 않는다 / 명사만 이어 붙였다 / 조사가 어긋났다 / 말이 중간에 끊겼다 / 소리로 들으면 무엇을 묻는지 알 수 없다.
+ok=true: 문장이 끝까지 읽히고 무엇을 묻는지 분명하다(조금 딱딱해도 괜찮다).
+ok=false이면 fixed에 같은 것을 묻는 온전한 존댓말 한 문장(70자 안팎)을 쓴다. 원래 문장에 있는 낱말과 수치만 쓰고 새 사실을 더하지 않는다. 고칠 수 없으면 fixed를 빈 글자로 둔다.
+JSON만: {"forms":[{"n":1,"ok":true,"fixed":""}]}"""
+
+async def check_forms(ask, questions: list[dict]) -> list[dict]:
+    """Does each question read as a whole sentence? -> [{"id", "answered", "ok", "fixed"}] (an unanswered one is left as it is)."""
+    out = []
+    for k in range(0, len(questions), 10):
+        g = questions[k:k + 10]
+        d = await ask(FORM_SYS, "[확인할 질문]\n" + "\n".join(f"{i + 1}. {q['question']}" for i, q in enumerate(g)))
+        got = {}
+        for v in (d.get("forms") or []) if isinstance(d, dict) else []:
+            try: got[int(v.get("n"))] = v
+            except Exception: pass
+        for i, q in enumerate(g, 1):
+            v = got.get(i, {})
+            out.append({"id": q["id"], "answered": i in got, "ok": v.get("ok") is not False, "fixed": " ".join(str(v.get("fixed", "")).split())[:200]})
+    return out
+
 # ---------- first questions at once, when the whole talk arrives together (uploaded recording, script) ----------
 QUICK_N = 3             # how many are made side by side
 QUICK_CHARS = 300       # each from about this many characters of the talk, whole sentences only
@@ -581,9 +603,24 @@ class LiveQuestions:
         found += [{"kind": "짧게넘어감", "criterion": v.get("criterion", ""), "proposal_quote": items[as_int(v["n"]) - 1], "talk_quote": "", "question": v.get("question", "")} for v in skipped]
         self._changed({"stage": "문장별 검수", "call_s": round(time.monotonic() - t, 2), "added": self.pool.add_checked(found, self.at(), "문장별 검수"), "sentences": len(sents), "proposal_items": len(items)})
 
+    async def _read_check(self, stage: str):
+        """Every question is read once as a sentence: one with a missing verb or object is made whole (same point, same words), or not asked at all."""
+        todo = [q for q in self.pool.live() if not q.get("form_checked") and not q.get("quick")]
+        if not todo: return
+        t = time.monotonic(); fixed = dropped = 0
+        for v in await check_forms(self._checker(), todo):
+            q = self.pool.q.get(v["id"])
+            if q is None or not v["answered"]: continue            # no answer is not a "no": looked at again next time
+            q["form_checked"] = True
+            if v["ok"]: continue
+            if len(v["fixed"]) >= 10: q.update(question=v["fixed"], reworded_from=q["question"]); fixed += 1
+            else: q.update(status="resolved", dropped="문장이 온전하지 않음"); dropped += 1
+        self._changed({"stage": stage + " · 문장 확인", "call_s": round(time.monotonic() - t, 2), "added": 0, "checked": len(todo), "fixed": fixed, "dropped": dropped})
+
     async def _confirm(self, stage: str):
         """Before anything is called wrong: one more look. What it does not confirm is NOT asked at all (2026-12-01: only wrong points that
         matter are asked; a softened version of an unconfirmed one was still a question about nothing)."""
+        await self._read_check(stage)
         todo = [q for q in self.pool.live() if q["rank"] == 1 and not q.get("verified") and not q.get("verifying")]
         if not todo: return
         t = time.monotonic(); down = 0

@@ -12,9 +12,11 @@ export interface QaTransport {
 
 // proposalId: 접속권과 '내가 추가한 질문'을 받을 제안 (내 질문은 연결할 때 새로 받아 START에 같이 보냄)
 // warmup: 첫 연습이면 true → START에 warmup: true를 같이 보내 본 질문 전에 연습 질문을 받음 (#201)
+// micDeviceId: 마이크 확인 창에서 고른 마이크 ('' 또는 없으면 브라우저 기본 마이크)
 export interface QaTransportOptions {
   proposalId: number;
   warmup?: boolean;
+  micDeviceId?: string;
 }
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 연습용 서버를 씀 (api/videos.ts와 같은 규칙)
@@ -28,7 +30,7 @@ export const IS_QA_AVAILABLE = USE_MOCK || USE_VOICE;
 // 연습 시작하기를 누를 때 부름 (버튼을 누른 때 만들어야 AI 목소리를 틀 수 있음). 만들자마자 연결을 시작함
 export function createQaTransport(options: QaTransportOptions): QaTransport {
   if (USE_MOCK) return createMockQaTransport({ warmup: options.warmup });
-  return createVoiceTransport(createBrowserVoiceDeps(options.proposalId), {
+  return createVoiceTransport(createBrowserVoiceDeps(options.proposalId, options.micDeviceId), {
     warmup: options.warmup,
   });
 }

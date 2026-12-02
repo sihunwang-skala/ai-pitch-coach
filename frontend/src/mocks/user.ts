@@ -1,5 +1,6 @@
-// src/mocks/user.ts — 미리 넣어 둔 계정 5개 (회원가입 없이 이 계정으로만 로그인)
-// 백엔드 로그인(auth)이 생기면 이 파일은 지우고 서버에 맡김. 비밀번호는 개발용 예시 값
+// src/mocks/user.ts — 미리 넣어 둔 계정 5개 (서버에도 같은 계정이 있음, 백엔드 DemoAccountSeeder가 서버 켤 때 없으면 만듦. 운영은 AUTH_DEMO_PASSWORD 비밀번호)
+// 가짜 데이터 모드(src/mocks/auth.ts)의 로그인 대조와 개발 서버 로그인 화면의 '테스트 계정'에서만 씀 → 배포 빌드에는 들어가지 않음
+// 비밀번호는 개발용 예시 값 (운영 서버 계정은 다른 비밀번호)
 export interface MockAccount {
   email: string;
   password: string;
