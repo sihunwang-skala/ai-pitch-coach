@@ -32,7 +32,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <RootPage /> }, // 승민 (랜딩)
       { path: '/login', element: <LoginPage /> }, // 인서
-      { path: '/signup', element: <SignupPage /> }, // 인서 — 이메일 가입 + 간편 가입(구글·카카오·네이버). VITE_SIGNUP_ENABLED가 꺼져 있으면 로그인으로
+      { path: '/signup', element: <SignupPage /> }, // 인서 — 이메일 가입 + 간편 가입(구글). VITE_SIGNUP_ENABLED가 꺼져 있으면 로그인으로
       { path: '/auth/callback', element: <AuthCallbackPage /> }, // 인서 — 간편 로그인에서 돌아오는 곳
       { path: '/pricing', element: <PricingPage /> }, // 승민 (화면만, 결제 없음)
     ],

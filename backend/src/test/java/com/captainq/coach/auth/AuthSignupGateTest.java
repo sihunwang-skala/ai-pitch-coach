@@ -28,7 +28,7 @@ class AuthSignupGateTest {
         AuthProperties.Client off = new AuthProperties.Client("", "");
         AuthProperties props = new AuthProperties("http://localhost:5173", "", Duration.ofDays(7), required, signupEnabled, "",
                 new AuthProperties.Cookie("captainq_auth", true),
-                new AuthProperties.OAuth2("http://localhost:5173", off, off, off));
+                new AuthProperties.OAuth2("http://localhost:5173", off));
         UserRepository users = mock(UserRepository.class);
         UserSocialAccountRepository socials = mock(UserSocialAccountRepository.class);
         PasswordEncoder encoder = mock(PasswordEncoder.class);

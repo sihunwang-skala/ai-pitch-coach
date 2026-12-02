@@ -24,7 +24,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient' // 엔진 호출용 RestClient.Builder 자동 설정
     implementation 'org.springframework.boot:spring-boot-starter-security' // 로그인 (이메일 가입·로그인, /api/** 막기)
-    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client' // 구글·카카오·네이버 간편 로그인
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client' // 구글 간편 로그인
     implementation 'org.springframework.security:spring-security-oauth2-jose' // 로그인 쿠키의 JWT 서명·검사 (Nimbus)
     implementation 'org.springframework.boot:spring-boot-starter-flyway' // DB 마이그레이션 (ddl-auto가 못 고치는 것만, db/migration)
     runtimeOnly 'org.flywaydb:flyway-database-postgresql' // Flyway 10부터 PostgreSQL 지원이 따로 나뉨

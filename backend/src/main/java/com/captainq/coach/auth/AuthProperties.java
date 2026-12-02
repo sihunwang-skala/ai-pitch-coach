@@ -18,10 +18,10 @@ public record AuthProperties(
 ) {
     public record Cookie(String name, boolean secure) {}
 
-    // redirectBase: 서비스가 돌아올 주소의 앞부분. {redirectBase}/api/auth/oauth2/callback/{google|kakao|naver}를 각 콘솔에 등록
-    public record OAuth2(String redirectBase, Client google, Client kakao, Client naver) {}
+    // redirectBase: 서비스가 돌아올 주소의 앞부분. {redirectBase}/api/auth/oauth2/callback/google을 구글 콘솔에 등록
+    public record OAuth2(String redirectBase, Client google) {}
 
-    // clientId가 비어 있으면 그 서비스 간편 로그인은 꺼짐 (누르면 /login?error=oauth)
+    // clientId가 비어 있으면 구글 간편 로그인은 꺼짐 (누르면 /login?error=oauth)
     public record Client(String clientId, String clientSecret) {
         public boolean enabled() {
             return clientId != null && !clientId.isBlank();

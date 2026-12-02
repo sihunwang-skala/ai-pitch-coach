@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 로그인 전체 흐름을 임시 PostgreSQL에서 확인 (V4 users 표, 개발용 계정 5개, 쿠키, /api/** 막기, 간편 로그인 연결).
  * 운영의 최종 모습(auth.required=true, 가입 켬)으로 켬. 스위치를 끈 모습은 AuthSwitchesIntegrationTest
- * 구글만 가짜 클라이언트 ID로 켜고 카카오·네이버는 꺼 둠. Docker가 없으면 건너뜀
+ * 구글만 가짜 클라이언트 ID로 켬 (카카오·네이버는 12/2에 뺌). Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
@@ -213,10 +213,10 @@ class AuthIntegrationTest {
     @Test
     void 간편_로그인_처음이면_계정을_만들고_다시_오면_같은_계정() {
         String email = uniqueEmail();
-        User first = authService.loginWithSocial(new SocialProfile(AuthProvider.KAKAO, "k-" + email, email, false, "카카오"));
-        User again = authService.loginWithSocial(new SocialProfile(AuthProvider.KAKAO, "k-" + email, email, false, "카카오"));
+        User first = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, false, "구글"));
+        User again = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, false, "구글"));
         assertThat(again.getId()).isEqualTo(first.getId());
-        assertThat(first.getName()).isEqualTo("카카오");
+        assertThat(first.getName()).isEqualTo("구글");
         assertThat(first.getPasswordHash()).isNull();
     }
 
@@ -231,7 +231,7 @@ class AuthIntegrationTest {
                 new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email.toUpperCase(), true, "구글")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
         assertThatThrownBy(() -> authService.loginWithSocial(
-                new SocialProfile(AuthProvider.NAVER, "n-" + email, null, false, "네이버")))
+                new SocialProfile(AuthProvider.GOOGLE, "g2-" + email, null, false, "구글")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
 
         // 이메일 로그인은 그대로 됨
@@ -246,29 +246,30 @@ class AuthIntegrationTest {
         User google = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글"));
         assertThat(google.isEmailVerified()).isTrue();
 
-        User kakao = authService.loginWithSocial(new SocialProfile(AuthProvider.KAKAO, "k-" + email, email, true, "카카오"));
-        assertThat(kakao.getId()).isEqualTo(google.getId());
-        assertThat(kakao.getName()).isEqualTo("구글"); // 이름은 처음 가입한 그대로
+        // 같은 이메일의 다른 구글 회원 번호 (확인된 이메일) → 같은 계정
+        User other = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g2-" + email, email, true, "다른 이름"));
+        assertThat(other.getId()).isEqualTo(google.getId());
+        assertThat(other.getName()).isEqualTo("구글"); // 이름은 처음 가입한 그대로
 
-        // 네이버는 확인 여부를 안 줘서 연결하지 않음
+        // 확인 안 된 이메일이면 연결하지 않음
         assertThatThrownBy(() -> authService.loginWithSocial(
-                new SocialProfile(AuthProvider.NAVER, "n-" + email, email, false, "네이버")))
+                new SocialProfile(AuthProvider.GOOGLE, "g3-" + email, email, false, "확인 안 됨")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
     }
 
     @Test
     void 확인_안_된_간편_계정에는_확인된_간편_로그인도_연결하지_않음() {
         String email = uniqueEmail();
-        authService.loginWithSocial(new SocialProfile(AuthProvider.NAVER, "n-" + email, email, false, "네이버"));
+        authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, false, "확인 안 됨"));
         assertThatThrownBy(() -> authService.loginWithSocial(
-                new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글")))
+                new SocialProfile(AuthProvider.GOOGLE, "g2-" + email, email, true, "구글")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
     }
 
     @Test
     void 간편_로그인으로만_가입한_계정은_비밀번호_로그인_안_됨() throws Exception {
         String email = uniqueEmail();
-        authService.loginWithSocial(new SocialProfile(AuthProvider.NAVER, "n-" + email, email, true, "네이버"));
+        authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글"));
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + email + "\",\"password\":\"abcd1234\"}"))
                 .andExpect(status().isUnauthorized());
