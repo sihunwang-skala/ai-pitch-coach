@@ -13,6 +13,8 @@ import os
 import queue
 import re
 import shutil
+import tempfile
+import media_archive as archive
 import threading
 import time
 import traceback
@@ -254,10 +256,15 @@ def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
     live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
-    if url:  # 임시 디스크에 받는다(PVC 아님)
-        MEDIA_TMP.mkdir(parents=True, exist_ok=True)
-        media = MEDIA_TMP / f"{sid}{media.suffix}"
+    archived_name = archive.archived(DATA / sid)
+    temporary_media = None
     try:
+        if archived_name:
+            url = archive.download_url(DATA / sid, archived_name)
+        if url:
+            MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+            media = MEDIA_TMP / f"{sid}{media.suffix}"
+            temporary_media = media
         if url:  # 분석 lock 밖에서 받는다. 받는 동안 다른 요청(실시간 자막 등)이 막히지 않게
             job.update(step="영상 받는 중", stage="TRANSCRIBING")  # 영상 받기도 화면에서는 "받아쓰기" 단계 (구현기록 87)
             _download(url, media)
@@ -284,8 +291,9 @@ def _run(sid, media, timeline, title, url=None):
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
         (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
     finally:
-        if url:  # 성공·실패와 관계없이 임시 파일을 지운다. 원본은 S3(백엔드)에 있다
-            media.unlink(missing_ok=True)
+        if temporary_media:
+            temporary_media.unlink(missing_ok=True)
+        if url and not archived_name:
             _delete_media(DATA / sid, "원본은 S3에 있음(엔진은 분석 동안만 임시 디스크에 둠)", research=False)
 
 
@@ -366,15 +374,14 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
     sid = sid or _new_sid()
     d = DATA / sid
     d.mkdir()
-    if not idem_key:
-        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
-    # 키 있는 접수: 영상 복사보다 먼저 키를 남기고(위 설명 "저장"), 접수가 중간에 실패하면 폴더째 지운다.
-    # 안 지우면 키 파일이 든 반쪽 폴더가 남아, 같은 키로 다시 접수한 정상 회차보다 먼저 만든 것이라 엔진을 다시 켰을 때
-    # 그 실패 폴더 id를 돌려준다 (#PR 독립 리뷰 1, 구현기록 174)
     try:
-        _write_text(d / IDEM_FILE, idem_key)
+        if idem_key:
+            _write_text(d / IDEM_FILE, idem_key)
         return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
     except Exception:
+        name = archive.archived(d)
+        if name:
+            archive.request("DELETE", d, name)
         shutil.rmtree(d, ignore_errors=True)
         raise
 
@@ -391,8 +398,16 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     elif upload is not None:
         ext = Path(upload.filename or "media.webm").suffix or ".webm"
         media = d / f"media{ext}"
-        with media.open("wb") as f:
-            shutil.copyfileobj(upload.file, f)
+        if archive.TOKEN:
+            ext = ext.lower()
+            if ext not in MEDIA_EXTS:
+                raise HTTPException(400, "지원하지 않는 미디어 확장자")
+            media = d / f"media{ext}"
+            (d / archive.MARKER).write_text(media.name)
+            archive.save(d, media.name, upload.file)
+        else:
+            with media.open("wb") as f:
+                shutil.copyfileobj(upload.file, f)
     else:
         media = d / f"media{media_src.suffix}"
         shutil.copy(media_src, media)
@@ -453,7 +468,10 @@ def _resume_unfinished():
             title = meta.get("title") or title
             created = _session_created(d, meta)
             media = next(d.glob("media.*"), None)
-            if not media or not media.is_file() or media.stat().st_size == 0:
+            name = archive.archived(d)
+            if name:
+                media = d / name
+            elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
             saved = json.loads((d / "timeline.json").read_text())
             if not isinstance(saved, dict):
@@ -548,7 +566,7 @@ def purge_old_media():
                 continue
             if not ((d / "report.json").is_file() or (d / "error.json").is_file()):
                 continue
-            if not (next(d.glob("media.*"), None) or (d / RESEARCH_FILE).is_file()):
+            if not (next(d.glob("media.*"), None) or archive.archived(d) or (d / RESEARCH_FILE).is_file()):
                 continue
             try:
                 meta = _meta(d)
@@ -566,6 +584,10 @@ RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 
 
 def _delete_media(d, why, research=True):
     """영상(과 연구 모드 원자료)을 지운다. research=False는 S3 영상 임시 파일만 지울 때(원자료는 보관 기간까지 남김)."""
+    name = archive.archived(d)
+    if name:
+        archive.request("DELETE", d, name)
+        (d / archive.MARKER).unlink(missing_ok=True)
     for m in d.glob("media.*"):
         m.unlink(missing_ok=True)
     if research:
@@ -1112,8 +1134,12 @@ def upload_srt(sid: str, body: dict = Body(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     d = DATA / sid
+    name = archive.archived(d)
+    source = d / name if name else next(d.glob("media.*"), None)
+    if source is None:
+        raise HTTPException(404, "원본 영상 없음")
     (d / "srt_words.json").write_text(json.dumps(words, ensure_ascii=False))
-    _start(sid, next(d.glob("media.*")), json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
+    _start(sid, source, json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
     return {"ok": True}
 
 
@@ -1144,8 +1170,12 @@ def update_script(sid: str, body: dict = Body(...)):
 
 
 @app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
-def media(sid: str):
-    m = next((DATA / sid).glob("media.*"), None)
+async def media(sid: str, request: Request):
+    d = _sid_dir(sid)
+    name = archive.archived(d)
+    if name:
+        return await archive.playback(d, name, request.headers.get("range"))
+    m = next(d.glob("media.*"), None)
     if not m:
         raise HTTPException(404, "영상이 지워졌거나 없음")
     return FileResponse(m)
@@ -1170,6 +1200,8 @@ def delete_session(sid: str):
     d = _sid_dir(sid)
     if jobs.get(sid, {}).get("status") == "running":
         raise HTTPException(409, "분석 중에는 지울 수 없음")
+    if archive.archived(d):
+        _delete_media(d, "회차 삭제")
     shutil.rmtree(d)
     jobs.pop(sid, None)
     return {"ok": True}
@@ -1547,6 +1579,9 @@ def llm_info():
 
 
 # ── 질의응답 연습 ────────────────────────────────────────────
+qa_save_lock = threading.Lock()
+
+
 def _qa_path(qid):
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", qid):
         raise HTTPException(404)
@@ -1620,11 +1655,21 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
         raise HTTPException(400, "녹음이 너무 짧거나 김")
     n = len(s["turns"])
     media = QA / qid / f"answer_{n:02d}.webm"
-    media.write_bytes(body)
     from starlette.concurrency import run_in_threadpool
 
+    if archive.TOKEN:
+        media = p.parent / f"answer_{uuid.uuid4().hex}.webm"
+
     def work():
-        wav = A.load_audio(media)
+        if archive.TOKEN:
+            MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=MEDIA_TMP, suffix=".webm") as tmp:
+                tmp.write(body)
+                tmp.flush()
+                wav = A.load_audio(Path(tmp.name))
+        else:
+            media.write_bytes(body)
+            wav = A.load_audio(media)
         words = A.transcribe(wav)
         history = [{"q": t["q"], "answer": t["eval"]["answer"]} for t in s["turns"] if t["qi"] == qi]
         warn = []
@@ -1634,9 +1679,21 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
     words, ev, warn, dur = await run_in_threadpool(work)
     turn = {"n": n, "qi": qi, "depth": depth, "q": asked, "persona": question["persona_name"],
             "media": media.name, "duration": round(dur, 1), "words": words, "eval": ev, "warnings": warn}
-    s = json.loads(p.read_text())  # 그동안 바뀌었을 수 있으니 다시 읽는다
-    s["turns"].append(turn)
-    p.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    if archive.TOKEN:
+        import io
+        await run_in_threadpool(archive.save, p.parent, media.name, io.BytesIO(body))
+    try:
+        with qa_save_lock:
+            s = json.loads(p.read_text())
+            turn["n"] = len(s["turns"])
+            s["turns"].append(turn)
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+            tmp.replace(p)
+    except Exception:
+        if archive.TOKEN:
+            await run_in_threadpool(archive.request, "DELETE", p.parent, media.name)
+        raise
     return turn
 
 
@@ -1651,7 +1708,12 @@ def qa_finish(qid: str):
 
 
 @app.get("/api/qa/{qid}/media/{name}")
-def qa_media(qid: str, name: str):
+async def qa_media(qid: str, name: str, request: Request):
+    p = _qa_path(qid)
+    if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
+        if not any(t.get("media") == name for t in json.loads(p.read_text())["turns"]):
+            raise HTTPException(404)
+        return await archive.playback(p.parent, name, request.headers.get("range"))
     if not re.fullmatch(r"answer_\d{2}\.webm", name):
         raise HTTPException(404)
     f = _qa_path(qid).parent / name
@@ -1672,7 +1734,13 @@ def qa_written(qid: str):
 
 @app.delete("/api/qa/{qid}")
 def qa_delete(qid: str):
-    shutil.rmtree(_qa_path(qid).parent)
+    with qa_save_lock:
+        p = _qa_path(qid)
+        for turn in json.loads(p.read_text())["turns"]:
+            name = turn.get("media", "")
+            if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
+                archive.request("DELETE", p.parent, name)
+        shutil.rmtree(p.parent)
     return {"ok": True}
 
 
