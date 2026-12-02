@@ -261,6 +261,36 @@
   --color-scroll-track: #e2e8ec; /* 목록 스크롤 막대 바탕 */
   --color-scroll-thumb: #99a8ad; /* 목록 스크롤 막대 */
 
+  /* 질의응답 리포트 (피그마 v5 '리포트 · 질의응답 리포트') — 판정 색은 칩 배경 + 글자 한 쌍 */
+  --color-qa-good: #15803d; /* 맞음 · 충분 · 잘 받아냄 · 잘한 점 */
+  --color-qa-good-bg: #dcfce7;
+  --color-qa-warn: #b45309; /* 부분 맞음 · 약함 · 흔들림 · 아쉬운 점 · 꼬리질문 1 */
+  --color-qa-warn-bg: #fef3c7;
+  --color-qa-bad: #b91c1c; /* 틀림 · 답변 없음 · 막힘 · 끼어든 질문 · 꼬리질문 2부터 */
+  --color-qa-bad-bg: #fee2e2;
+  --color-qa-neutral-bg: #eef2f3; /* 보통 · 평가하지 못함 · 맞힘 n/m */
+  --color-qa-avatar-bg: #e2e8f0; /* 대화 속 위원 한 글자 동그라미 */
+  --color-qa-miss-bg: #fef6f6; /* 답하지 못한 질문 칸 */
+  --color-qa-miss-border: #f7cccc;
+  --color-qa-scroll: #c4cfd4; /* 목록 · 대화 스크롤 막대 */
+  --color-qa-selected-border: rgba(39, 96, 108, 0.5); /* 고른 질문 줄 테두리 */
+  --color-qa-feedback-border: rgba(39, 96, 108, 0.35); /* 판정 아래 피드백 상자 테두리 */
+  --radius-qa-inner: 18px; /* 위원 카드 · 대화 칸 */
+  --radius-qa-bubble-tail: 4px; /* 말풍선 꼬리 쪽 모서리 */
+  --size-qa-list: 500px; /* 왼쪽 질문 목록 너비 */
+  --size-qa-pane: 337px; /* 질문 목록 · 대화 칸 높이 (넘으면 스크롤) */
+  --size-qa-badge: 36px; /* 위원 카드 두 글자 동그라미 */
+  --size-qa-number: 28px; /* 질문 번호 칸 · + 버튼 */
+  --size-qa-mini: 22px; /* 대화 속 위원 한 글자 동그라미 */
+  --size-qa-check: 18px; /* 답하지 못한 질문 체크 칸 */
+  --size-qa-dot: 7px; /* 꼬리질문 판정 점 */
+  --size-qa-chip-dot: 6px; /* 칩 안 점 */
+  --font-qa-stat: 28px; /* 이번 질의응답 전체의 큰 숫자 */
+  --font-qa-card-title: 17px; /* 평가위원별로 보면 · 질문과 꼬리질문 제목 */
+  --font-qa-thread: 16px; /* 대화 칸 제목 */
+  --space-qa-thread-x: 22px; /* 대화 칸 좌우 여백 */
+  --size-qa-empty-icon: 64px; /* 끝난 연습 없음 동그라미 */
+
   /* 발표 스크립트 */
   --size-script-slides: 248px; /* 왼쪽 장표 카드 너비 */
   --size-script-side: 340px; /* 오른쪽 키워드 반영 · AI 코치 카드 너비 */
