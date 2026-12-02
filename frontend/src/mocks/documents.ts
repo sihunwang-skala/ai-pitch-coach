@@ -95,3 +95,12 @@ export function mockUploadDocument(
   store.set(proposalId, [...documents.filter((document) => document.type !== type), uploaded]);
   return wait(uploaded);
 }
+
+export function mockDeleteDocument(proposalId: number, documentId: number): Promise<void> {
+  const documents = getStored(proposalId);
+  store.set(
+    proposalId,
+    documents.filter((document) => document.id !== documentId),
+  );
+  return wait(undefined);
+}

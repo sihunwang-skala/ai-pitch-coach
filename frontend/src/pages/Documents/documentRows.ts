@@ -1,5 +1,5 @@
 // pages/Documents/documentRows.ts — '1. 자료 올리기' 카드의 줄 정보와 화면에 보일 글을 만드는 계산
-// (피그마 v3-B · 자료 올리기) 발표 자료 · RFP · 제안서 세 줄. RFP·제안서는 숫자 대조와 예상 질문의 재료라 선택으로 둠
+// (피그마 자료 올리기) 제안서 · RFP · 발표 자료 세 줄. RFP·제안서는 숫자 대조와 예상 질문의 재료라 선택으로 둠
 import type { DocumentResponse, DocumentType, ExtractStatus } from '@/types/api';
 
 export interface UploadRowMeta {
@@ -9,19 +9,26 @@ export interface UploadRowMeta {
   label: string;
   hint: string; // 이름 아래 설명
   accept: string; // 파일 선택 창에서 고를 수 있는 확장자
+  formats: string; // 안 올린 칸에 보여 줄 올릴 수 있는 형식 (accept와 같은 것)
   unit: string; // 분량 단위
 }
 
-// 화면에 그리는 순서
+// 올릴 수 있는 파일 크기(MB) — 백엔드 DocumentStorage.MAX_SIZE_BYTES와 같음
+// 서버도 업로드 주소를 줄 때 막지만, 보내기 전에 화면에서 먼저 알려 줌 (파일은 S3로 바로 가서 인그레스 한도와는 상관없음)
+export const MAX_DOCUMENT_MB = 50;
+
+// 화면에 그리는 순서 — 제안서 → RFP → 발표 자료 (11/30 피그마)
+// accept는 서버 DocumentService의 허용 확장자와 같음. .hwp·.hwpx는 엔진이 글을 뽑음 (12/1 은주 님, 배포용·암호 문서는 못 읽음)
 export const UPLOAD_ROWS: UploadRowMeta[] = [
   {
-    key: 'slides',
-    type: 'SLIDES',
-    badge: 'PPT',
-    label: '발표 자료',
-    hint: '스크립트 초안의 재료가 돼요',
-    accept: '.pdf,.pptx',
-    unit: '장',
+    key: 'proposal',
+    type: 'PROPOSAL_DOC',
+    badge: '제안',
+    label: '제안서 (선택)',
+    hint: '말한 숫자를 맞춰 보는 기준이 돼요',
+    accept: '.pdf,.docx,.hwp,.hwpx',
+    formats: 'PDF · Word(.docx) · 한글(.hwp·.hwpx)',
+    unit: '쪽',
   },
   {
     key: 'rfp',
@@ -29,19 +36,27 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     badge: 'RFP',
     label: 'RFP (선택)',
     hint: '예상 질문을 뽑는 재료가 돼요',
-    accept: '.pdf,.docx', // 서버 DocumentService의 허용 확장자와 같음
+    accept: '.pdf,.docx,.hwp,.hwpx',
+    formats: 'PDF · Word(.docx) · 한글(.hwp·.hwpx)',
     unit: '쪽',
   },
   {
-    key: 'proposal',
-    type: 'PROPOSAL_DOC',
-    badge: '제안',
-    label: '제안서 (선택)',
-    hint: '말한 숫자를 맞춰 보는 기준이 돼요',
-    accept: '.pdf,.docx',
-    unit: '쪽',
+    key: 'slides',
+    type: 'SLIDES',
+    badge: 'PPT',
+    label: '발표 자료',
+    hint: '스크립트 초안의 재료가 돼요',
+    accept: '.pdf,.pptx',
+    formats: 'PDF · PowerPoint(.pptx)',
+    unit: '장',
   },
 ];
+
+// 올리기 전에 크기 확인. 너무 크면 줄 아래에 보여 줄 문장, 괜찮으면 null
+export function checkDocumentSize(sizeBytes: number): string | null {
+  if (sizeBytes <= MAX_DOCUMENT_MB * 1024 * 1024) return null;
+  return `파일이 너무 커요. ${MAX_DOCUMENT_MB}MB까지 올릴 수 있어요`;
+}
 
 // 상태 칩의 글과 색 (색 이름은 Rehearsal/shared.module.css의 칩 색)
 export interface StatusChip {
@@ -73,11 +88,4 @@ export function getStatusChip(status: ExtractStatus): StatusChip {
 // 줄들 가운데 올린 것이 몇 개인지 ('3개 중 N개 올림'의 N)
 export function countUploaded(documents: DocumentResponse[]): number {
   return UPLOAD_ROWS.filter((row) => findDocument(documents, row.type) !== undefined).length;
-}
-
-// 줄 오른쪽 버튼의 글
-export function getButtonText(isUploading: boolean, hasDocument: boolean): string {
-  if (isUploading) return '올리는 중…';
-  if (hasDocument) return '바꾸기';
-  return '올리기';
 }

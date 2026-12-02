@@ -29,6 +29,7 @@ def main():
             if used != t["used"] or len(keep) != len(t["variants"]):
                 note.append(f"{t['term']}: 썼나 {t['used']}→{used}, 다른 이름 {len(t['variants'])}→{len(keep)}")
             t["used"], t["variants"] = used, keep
+            t["status"] = C._term_status(t)
         cross = []
         for c in (r.get("messages") or {}).get("checks", []):
             if c.get("quote") and c.get("t") is not None and c.get("overlap") is not None:

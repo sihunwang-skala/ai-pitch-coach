@@ -23,6 +23,9 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient' // 엔진 호출용 RestClient.Builder 자동 설정
+    implementation 'org.springframework.boot:spring-boot-starter-security' // 로그인 (이메일 가입·로그인, /api/** 막기)
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client' // 구글 간편 로그인
+    implementation 'org.springframework.security:spring-security-oauth2-jose' // 로그인 쿠키의 JWT 서명·검사 (Nimbus)
     implementation 'org.springframework.boot:spring-boot-starter-flyway' // DB 마이그레이션 (ddl-auto가 못 고치는 것만, db/migration)
     runtimeOnly 'org.flywaydb:flyway-database-postgresql' // Flyway 10부터 PostgreSQL 지원이 따로 나뉨
     implementation platform('software.amazon.awssdk:bom:2.31.0') // AWS SDK v2 모듈 버전을 한 곳에서 맞춤
@@ -36,6 +39,7 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
     testImplementation 'org.springframework.boot:spring-boot-testcontainers' // 마이그레이션 시험용 임시 PostgreSQL (Docker 필요)
     testImplementation 'org.testcontainers:testcontainers-postgresql'
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'

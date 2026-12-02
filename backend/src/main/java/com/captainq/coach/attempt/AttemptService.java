@@ -14,6 +14,8 @@ import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
+import com.captainq.coach.global.usage.DailyUsageLimiter;
+import com.captainq.coach.global.usage.UsageFeature;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -38,9 +40,26 @@ public class AttemptService {
     private final ObjectStorage objectStorage;
     private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
     private final AnalysisProperties analysisProperties;
+    private final DailyUsageLimiter dailyUsageLimiter;
 
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
     static final long ANALYSIS_START_LOCK = 31_0001L;
+
+    /**
+     * 회차를 만들기 전에 오늘 분석 자리가 남았는지 (#139 인서 님 1) — 영상을 다 올린 뒤에야 "오늘은 끝"이 뜨지 않게.
+     * 자리를 잡지는 않음(잡는 건 분석 시작 claimAnalysis). 그사이 다른 분석이 마지막 자리를 가져가면 분석 시작에서 429.
+     * 분석 시작과 같은 잠금 안에서 셈 → 접수가 확정되는 순간과 겹쳐 같은 회차를 두 번 세지 않음 (#139 지원 님 P2).
+     * 없는 제안은 한도보다 먼저 404. noRollbackFor: 거절 수(daily_usage.rejected)를 남기려고
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public void checkAnalysisRoom(Long proposalId) {
+        if (!proposalRepository.existsById(proposalId)) {
+            throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        }
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
+        LocalDateTime since = LocalDateTime.now().minus(analysisProperties.claimTimeout());
+        dailyUsageLimiter.checkAnalysis(attemptRepository.countFreshClaims(AttemptStatus.UPLOADING, since));
+    }
 
     // 회차 만들기 — 영상을 올리기 전에 먼저 회차 번호를 받음 (업로드 중 상태로 시작)
     @Transactional
@@ -96,18 +115,20 @@ public class AttemptService {
         return currentEngineProjectId(proposalId);
     }
 
-    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고)
+    // 엔진 발표 건에 발표 자료를 보냈음: 보낸 버전을 남김 (같은 버전은 다음 분석 때 다시 안 보내려고). null = 지운 자료를 엔진에서 비웠음
     @Transactional
-    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, int version) {
-        proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, version);
+    // expected = 보내기 전에 읽은 기록. 그 사이 바뀌었으면(문서를 지움 등) 남기지 않음 (ProposalRepository.markEngineSlidesSent)
+    public void saveEngineSlidesVersion(Long proposalId, String engineProjectId, Integer expected, Integer version) {
+        proposalRepository.markEngineSlidesSent(proposalId, engineProjectId, expected, version);
     }
 
     // 엔진 발표 건에 RFP·제안서를 글로 보냈음: 종류별로 보낸 버전을 남김
     @Transactional
-    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type, int version) {
+    public void saveEngineTextVersion(Long proposalId, String engineProjectId, DocumentType type,
+                                      Integer expected, Integer version) {
         switch (type) {
-            case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, version);
-            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, version);
+            case RFP -> proposalRepository.markEngineRfpSent(proposalId, engineProjectId, expected, version);
+            case PROPOSAL_DOC -> proposalRepository.markEngineProposalDocSent(proposalId, engineProjectId, expected, version);
             default -> throw new IllegalArgumentException("글로 보내는 문서가 아님: " + type); // 발표 자료는 saveEngineSlidesVersion
         }
     }
@@ -125,20 +146,28 @@ public class AttemptService {
 
     // ── 아래 save~는 AttemptAnalysisService가 엔진 호출(트랜잭션 밖)을 끝낸 뒤 부르는 저장 단계 ──
 
-    // 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로
-    // 지금 선점이 이 요청(claimToken)의 것일 때만. 선점이 만료돼 다른 요청이 넘겨받았거나 이미 분석 중이면 409
-    // (넘겨받은 요청도 같은 멱등 키로 엔진을 불러 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
+    /**
+     * 분석 요청이 접수됨: timeline 위치를 영상에 남기고 회차를 ANALYZING으로, 오늘 분석 사용량 +1.
+     * 지금 살아 있는 선점이 이 요청(claimToken)의 것일 때만. 아니면 409 ANALYSIS_START_RETRY:
+     * - 다른 요청이 넘겨받았거나 이미 분석 중 (넘겨받은 요청도 같은 멱등 키로 같은 작업 id를 받으니 그쪽이 저장함, #133 지원 님 P2)
+     * - 선점이 만료됨: 만료된 선점은 하루 한도에서 더는 세지 않아서, 그 자리를 다른 회차가 가져갔을 수 있음.
+     *   늦게 성공을 확정하면 한도를 넘음 (#139 지원 님 P1). 엔진이 이미 접수했어도 다시 시작하면 같은 멱등 키라 같은 작업 id를 받음
+     * 분석 시작(claimAnalysis)과 같은 잠금을 먼저 잡음: 선점 → 사용으로 옮기는 순간이 한도를 세는 두 SQL 사이에 끼지 않게 (#139 지원 님 P2)
+     */
     @Transactional
     public AttemptStatusResponse saveAnalysisStarted(Long attemptId, String claimToken, Long videoId,
                                                      String timelineKey, String engineReportId) {
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK); // 잠금 순서는 claimAnalysis와 같게: 분석 시작 잠금 → 회차 줄
         Attempt attempt = getAttemptForUpdate(attemptId);
-        if (!attempt.isAnalysisClaimedBy(claimToken)) {
-            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        if (!attempt.isAnalysisClaimedBy(claimToken)
+                || !attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now())) {
+            throw new BusinessException(ErrorCode.ANALYSIS_START_RETRY); // 화면은 회차를 남기고 분석 시작만 다시
         }
         Video video = videoRepository.findById(videoId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         video.assignTimelineKey(timelineKey);
         attempt.markAnalyzing(engineReportId);
+        dailyUsageLimiter.recordUsed(UsageFeature.ANALYSIS); // 실제로 접수된 것만 셈 (같은 트랜잭션이라 저장이 실패하면 같이 되돌아감)
         return AttemptStatusResponse.from(attempt);
     }
 
@@ -146,10 +175,12 @@ public class AttemptService {
      * 분석 시작 선점 — 엔진을 부르기 전에 짧은 트랜잭션으로 (컨벤션: 엔진 호출은 트랜잭션 밖).
      * 1) 분석 시작 요청을 한 줄로 세움 (DB 잠금) → 아래 확인과 선점 사이에 다른 요청이 끼어들지 않음
      * 2) 같은 회차가 이미 시작됐거나(올리는 중이 아님) 다른 요청이 선점 중이면 지금 상태만 돌려줌 — 한도에서 세지 않음
-     * 3) 팀 전체 진행 중 분석이 maxInFlight건이면 429 ANALYSIS_QUEUE_FULL (로그인 전 사용량 제한, 지원 님 요청)
-     * 4) 아니면 선점 시각을 적음 → 이 요청이 엔진을 부름
+     * 3) 오늘 분석 한도(접수 + 지금 선점 중)를 다 썼으면 429 ANALYSIS_DAILY_LIMIT — 기다려도 안 풀려서 동시 한도보다 먼저 봄
+     * 4) 팀 전체 진행 중 분석이 maxInFlight건이면 429 ANALYSIS_QUEUE_FULL ("잠시 뒤 다시", 로그인 전 사용량 제한, 지원 님 요청)
+     * 5) 아니면 선점 시각을 적음 → 이 요청이 엔진을 부름
+     * noRollbackFor: 429는 회차를 바꾸기 전에 던져서 되돌릴 게 없고, 하루 한도에 걸린 기록(daily_usage.rejected)은 남겨야 함
      */
-    @Transactional
+    @Transactional(noRollbackFor = BusinessException.class)
     public AnalysisClaim claimAnalysis(Long attemptId) {
         attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
         Attempt attempt = getAttemptForUpdate(attemptId);
@@ -158,6 +189,8 @@ public class AttemptService {
         if (attempt.getStatus() != AttemptStatus.UPLOADING || attempt.isAnalysisClaimed(claimTimeout, now)) {
             return AnalysisClaim.alreadyStarted(AttemptStatusResponse.from(attempt));
         }
+        dailyUsageLimiter.checkAnalysis(
+                attemptRepository.countFreshClaims(AttemptStatus.UPLOADING, now.minus(claimTimeout)));
         long inFlight = attemptRepository.countAnalysesInFlight(
                 AttemptStatus.ANALYZING, AttemptStatus.UPLOADING, now.minus(claimTimeout));
         if (inFlight >= analysisProperties.maxInFlight()) {

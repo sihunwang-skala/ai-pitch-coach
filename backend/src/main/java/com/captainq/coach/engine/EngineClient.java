@@ -3,7 +3,11 @@ package com.captainq.coach.engine;
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineCoachAnswer;
+import com.captainq.coach.engine.dto.EngineCoachOpener;
 import com.captainq.coach.engine.dto.EngineJob;
+import com.captainq.coach.engine.dto.EngineLiveText;
+import com.captainq.coach.engine.dto.EngineLiveTranscript;
+import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
 import com.captainq.coach.global.exception.BusinessException;
@@ -22,9 +26,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
@@ -32,6 +38,7 @@ import java.net.http.HttpTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 // 분석 엔진 호출만 담당 — 서비스에서 트랜잭션 밖에서 부르기 (5절)
 @Slf4j
@@ -233,7 +240,7 @@ public class EngineClient {
 
     /**
      * RFP·제안서 파일에서 글자를 뽑음 (POST /api/extract, #91). 엔진은 파일을 저장하지 않고 글만 돌려줌.
-     * 엔진이 확장자(.pdf·.docx)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
+     * 엔진이 확장자(.pdf·.docx·.hwp·.hwpx — hwp는 12/1 은주 님이 넣는 중)로 형식을 골라서, 이름은 "document.pdf"처럼 확장자만 살려 보냄 (uploadSlides와 같은 이유)
      * 엔진 400(스캔 PDF·깨진 파일·hwp 등)은 사용자 파일 문제라 DOCUMENT_TEXT_UNREADABLE, 그 밖의 실패는 ENGINE_UNAVAILABLE
      * 뽑은 글(RFP·제안서 본문)은 로그에 찍지 않음
      */
@@ -288,6 +295,27 @@ public class EngineClient {
     }
 
     /**
+     * 발표 건의 스크립트(script_text)를 스크립트 화면의 글로 바꿈 (PUT /api/projects/{id}, 이 칸만).
+     * 발표 자료를 올리면 엔진이 pptx 노트로 이 칸을 채우는데, 사용자가 스크립트 화면에서 고친 글은 여기로만 넘어감.
+     * 엔진은 이 글로 장 넘김 시각을 추정하고, 스크립트대로 말했는지 보고, 메시지를 추천함
+     * 스크립트 글은 로그에 찍지 않음 (사용자가 적은 제안 내용) — 길이만
+     */
+    public void updateProjectScript(String engineProjectId, String scriptText) {
+        try {
+            engineRestClient.put()
+                    .uri("/api/projects/{id}", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("script_text", scriptText))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건에 스크립트를 넣지 못함: engineProjectId={} length={}",
+                    engineProjectId, scriptText.length(), e);
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
      * 발표 건의 꼭 전달할 메시지를 우리 목록으로 바꿈 (PUT /api/projects/{id}, messages 칸만).
      * 엔진은 보낸 순서대로 M1, M2 …로 번호를 매기고, 분석 때 이 메시지를 말했는지 판정함. 빈 목록이면 엔진 메시지도 비움
      * 메시지 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
@@ -318,23 +346,36 @@ public class EngineClient {
     /**
      * 꼭 전달할 메시지 자동 추출 (POST /api/projects/{id}/messages/auto). 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음.
      * 엔진 400 = 발표 자료·스크립트가 없음 → KEY_MESSAGE_NEEDS_SLIDES.
-     * 2분 초과 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않으려고 분석이 끝날 때까지 기다렸다 뽑음(server.auto_messages의 lock)
-     * → 분석이 돌고 있으면 늦어짐. 연결 실패가 아니라 "잠시 뒤 다시"라서 따로 둠. 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
+     * 엔진 503 = ENGINE_BUSY: 엔진은 분석과 AI를 겹쳐 쓰지 않음. #129부터는 분석 중이면 기다리지 않고 바로 503 (아무것도 안 뽑음).
+     * 2분 초과 = ENGINE_TIMEOUT: 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 503과 나눔 (#139 인서 님 2).
+     * 그 밖의 실패(AI 오류 500 등)는 ENGINE_UNAVAILABLE
      * 오래 걸려서 engineSlowRestClient로 부름
      */
     public List<KeyMessageSuggestionResponse> suggestMessages(String engineProjectId) {
         EngineMessageSuggestions response;
         try {
             response = engineSlowRestClient.post()
-                    .uri("/api/projects/{id}/messages/auto", engineProjectId)
+                    // save=false: 후보만 받고 엔진 발표 건 메시지는 그대로 (사용자가 고른 것만 PUT으로 저장).
+                    // 엔진 기본값이 버전마다 달라서(#123 저장 안 함 / #129 save 기본 true) 백엔드가 늘 직접 정함. 모르는 엔진은 무시
+                    .uri("/api/projects/{id}/messages/auto?save=false", engineProjectId)
                     .retrieve()
                     .body(EngineMessageSuggestions.class);
         } catch (HttpClientErrorException.BadRequest e) {
+            // 엔진 400 두 가지(자료가 하나도 없음 / RFP만 있음, 엔진 #131) → 문구 하나로 둘 다 안내
             throw new BusinessException(ErrorCode.KEY_MESSAGE_NEEDS_SLIDES);
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) { // 나눠도 모델 입력 한도에 못 넣음 (엔진 #126). 다시 보내도 같아서 자료를 줄이라고 안내
+                throw new BusinessException(ErrorCode.KEY_MESSAGE_SOURCE_TOO_LONG);
+            }
+            log.warn("엔진 메시지 자동 추출 실패: engineProjectId={} status={}", engineProjectId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            // 엔진이 리허설 분석 중 (#129, Retry-After 30초). 발표 건 메시지는 그대로라 잠시 뒤 다시 누르면 됨
+            throw new BusinessException(ErrorCode.ENGINE_BUSY);
         } catch (ResourceAccessException e) {
             if (isTimeout(e)) {
                 log.warn("엔진 메시지 자동 추출 시간 초과: engineProjectId={}", engineProjectId);
-                throw new BusinessException(ErrorCode.ENGINE_BUSY);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
             }
             log.warn("엔진 메시지 자동 추출 실패: engineProjectId={}", engineProjectId, e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
@@ -420,9 +461,23 @@ public class EngineClient {
      * 질문·답·인용은 로그에 찍지 않음 (전사문이 섞임, 보안 가이드 7절)
      */
     public EngineCoachAnswer askCoach(String engineReportId, String question) {
+        return postCoach("/api/reports/{id}/ask", engineReportId, question, ErrorCode.ENGINE_REPORT_NOT_FOUND);
+    }
+
+    /**
+     * 리허설 전 AI 코치 (POST /api/projects/{id}/ask, 엔진 #189). 발표 건 자료(스크립트·장표·RFP·제안서·메시지)를 근거로 답함.
+     * 응답 모양·오류 규칙은 askCoach와 같고 404만 다름: 발표 건 없음(ensureProject 바로 뒤라 드묾)이나 엔진 #189 배포 전(주소 없음)이라
+     * "리포트를 찾을 수 없어요"는 리허설 전에 어색함 → COACH_UNAVAILABLE ("잠시 뒤 다시", #192 인서 님 1)
+     */
+    public EngineCoachAnswer askProjectCoach(String engineProjectId, String question) {
+        return postCoach("/api/projects/{id}/ask", engineProjectId, question, ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    // 두 코치 주소 공통. notFound: 엔진 404일 때의 우리 오류. 질문 글은 로그에 찍지 않음 (사용자가 적은 제안 내용)
+    private EngineCoachAnswer postCoach(String path, String engineId, String question, ErrorCode notFound) {
         try {
             EngineCoachAnswer answer = engineSlowRestClient.post()
-                    .uri("/api/reports/{id}/ask", engineReportId)
+                    .uri(path, engineId)
                     .body(Map.of("question", question))
                     .retrieve()
                     .body(EngineCoachAnswer.class);
@@ -431,16 +486,164 @@ public class EngineClient {
             }
             return answer;
         } catch (HttpClientErrorException.NotFound e) {
-            throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+            if (notFound != ErrorCode.ENGINE_REPORT_NOT_FOUND) {
+                log.warn("AI 코치 주소·발표 건을 엔진이 모름(404): path={} engineId={}", path, engineId);
+            }
+            throw new BusinessException(notFound);
         } catch (HttpClientErrorException e) {
             if (e.getStatusCode().value() == 413) {
                 throw new BusinessException(ErrorCode.COACH_INPUT_TOO_LONG);
             }
-            log.warn("AI 코치 호출 실패: engineReportId={} status={}", engineReportId, e.getStatusCode().value());
+            log.warn("AI 코치 호출 실패: path={} engineId={} status={}", path, engineId, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 따로 (#139 인서 님 2)
+                log.warn("AI 코치 시간 초과: path={} engineId={}", path, engineId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("AI 코치 호출 실패: path={} engineId={} error={}", path, engineId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
         } catch (RestClientException e) {
-            log.warn("AI 코치 호출 실패: engineReportId={} error={}", engineReportId, e.getClass().getSimpleName());
+            log.warn("AI 코치 호출 실패: path={} engineId={} error={}", path, engineId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * AI 코치 첫 말 (GET /api/projects/{id}/coach_opener?sid=, 엔진 #189). LLM을 안 불러서 하루 한도와 상관없음.
+     * engineReportId가 있으면(리포트 화면에서 열 때) 그 회차까지만 셈.
+     * 첫 말은 없어도 되는 기능이라 엔진 오류·404(그 회차가 이 발표 건 것이 아님)·null 응답 모두 빈 Optional → 화면 기본 인사
+     */
+    public Optional<EngineCoachOpener> fetchCoachOpener(String engineProjectId, String engineReportId) {
+        try {
+            EngineCoachOpener opener = engineRestClient.get()
+                    .uri(builder -> {
+                        builder.path("/api/projects/{id}/coach_opener");
+                        if (engineReportId != null) {
+                            builder.queryParam("sid", engineReportId);
+                        }
+                        return builder.build(engineProjectId);
+                    })
+                    .retrieve()
+                    .body(EngineCoachOpener.class);
+            return Optional.ofNullable(opener).filter(found -> found.text() != null && !found.text().isBlank());
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            log.warn("AI 코치 첫 말을 받지 못함 (기본 인사로): engineProjectId={} error={}",
+                    engineProjectId, e.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    // ── 실시간 받아쓰기 (Q&A 연동, 12/1 시훈 님). 녹화 중 음성 조각 → 엔진 받아쓰기 ──
+
+    // 녹화 시작: 엔진 받아쓰기 세션을 열고 번호(live_id)를 받음. 엔진이 분석 때 이 세션의 단어를 다시 씀(timeline.live_caption.live_id)
+    public String openLiveSession() {
+        try {
+            Map<?, ?> response = engineRestClient.post()
+                    .uri("/api/live/sessions")
+                    .retrieve()
+                    .body(Map.class);
+            Object liveId = response == null ? null : response.get("live_id");
+            if (!(liveId instanceof String id) || id.isBlank()) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return id;
+        } catch (RestClientException e) {
+            log.warn("엔진 받아쓰기 세션 열기 실패: error={}", e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 음성 조각 하나를 받아 적음 (16kHz 모노 PCM16, offset = 녹화 시작부터 이 조각이 시작한 초). 단어는 엔진 세션에 쌓임.
+     * 엔진 400 = 조각 모양이 맞지 않음 → LIVE_AUDIO_INVALID. 받아쓰기(Whisper)가 30초 조각에 몇 초 걸려서 느린 클라이언트로.
+     * 음성·단어는 로그에 남기지 않음 (보안 가이드 7절)
+     */
+    public EngineLiveTranscript transcribeLive(String liveId, double offset, byte[] pcm) {
+        try {
+            EngineLiveTranscript response = engineSlowRestClient.post()
+                    .uri(builder -> builder.path("/api/live/transcribe")
+                            .queryParam("offset", String.format(java.util.Locale.ROOT, "%.3f", offset))
+                            .queryParam("live_id", liveId)
+                            .build())
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .body(pcm)
+                    .retrieve()
+                    .body(EngineLiveTranscript.class);
+            return response == null ? new EngineLiveTranscript(List.of(), null) : response;
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 실시간 받아쓰기 시간 초과: liveId={}", liveId);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 실시간 받아쓰기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 녹화 중 받아 적은 글 꺼내기 (엔진 #154). since 뒤로 새로 확정된 문장만, finalText면 남은 문장까지 모두.
+     * 엔진 404 = 세션이 없음(2시간 안 쓰여 지워졌거나 엔진을 다시 켬) → LIVE_SESSION_NOT_FOUND. 글은 로그에 안 남김
+     */
+    public EngineLiveText fetchLiveTranscript(String liveId, double since, boolean finalText) {
+        try {
+            EngineLiveText response = engineRestClient.get()
+                    .uri(builder -> builder.path("/api/live/sessions/{liveId}/transcript")
+                            .queryParam("since", String.format(java.util.Locale.ROOT, "%.2f", since))
+                            .queryParam("final", finalText)
+                            .build(liveId))
+                    .retrieve()
+                    .body(EngineLiveText.class);
+            if (response == null) {
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return response;
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND);
+        } catch (RestClientException e) {
+            log.warn("엔진 받아 적은 글 꺼내기 실패: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 발표 전 문서끼리 질문 재료 (엔진 #150, GET /api/projects/{pid}/qa_materials). RFP와 제안서가 둘 다 있어야 재료가 나옴.
+     * 발표 말이 필요 없어서 자료를 올린 직후 만들 수 있음 (LLM 없음, 1초 안). 행 모양은 리포트의 qa_materials와 같음
+     */
+    public JsonNode fetchDocumentQaMaterials(String engineProjectId) {
+        try {
+            JsonNode response = engineRestClient.get()
+                    .uri("/api/projects/{pid}/qa_materials", engineProjectId)
+                    .retrieve()
+                    .body(JsonNode.class);
+            return response == null ? null : response.path("qa_materials");
+        } catch (RestClientException e) {
+            log.warn("엔진 문서 질문 재료 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 엔진 발표 건에 넣어 둔 RFP·제안서 글 (EngineProjectLinker가 맞춰 둔 것). 꼬리질문 시작(/api/talk/start)에 넘김.
+     * 글은 로그에 안 남김
+     */
+    public EngineProjectTexts fetchProjectTexts(String engineProjectId) {
+        try {
+            EngineProjectTexts response = engineRestClient.get()
+                    .uri("/api/projects/{pid}", engineProjectId)
+                    .retrieve()
+                    .body(EngineProjectTexts.class);
+            return response == null ? new EngineProjectTexts(null, null) : response;
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 글 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }
 }

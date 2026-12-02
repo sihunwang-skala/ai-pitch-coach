@@ -35,9 +35,11 @@ async def run_scenario(make_runtime, scn: dict, realtime=True, timeout_after=25.
     events, audio_chunks = [], []
     rt = make_runtime(eng, events.append, lambda pcm, m: audio_chunks.append((time.monotonic(), len(pcm))))
     audio, sr = sf.read(scn["wav"], dtype="float32"); assert sr == 16000
-    fr = 512; t0 = time.monotonic(); actual_end = t0 + scn["speech_end_s"]
+    fr = 512; t0 = time.monotonic(); actual_end = t0 + scn["speech_end_s"]; pressed = False
     for i in range(0, len(audio) - fr, fr):
         await rt.feed(audio[i:i + fr])
+        if getattr(rt, "turn_mode", "auto") == "manual" and not pressed and (i + fr) / 16000 >= scn["speech_end_s"]:
+            pressed = True; await rt.finish_answer()        # test assumption: the user presses 'answer done' exactly when the speech really ends
         if realtime:
             wait = t0 + (i + fr) / 16000 - time.monotonic()
             if wait > 0: await asyncio.sleep(wait)

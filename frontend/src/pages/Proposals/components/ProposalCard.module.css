@@ -26,6 +26,12 @@
   color: var(--color-primary);
 }
 
+/* 발표일이 가장 가까운 제안만 진한 바탕 */
+.ddayNearest {
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+}
+
 .date {
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);

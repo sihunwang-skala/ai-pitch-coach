@@ -3,7 +3,7 @@
  "info": {
   "title": "발표 코칭 분석 엔진 API",
   "description": "영상·발표 자료·스크립트로 발표를 분석해 report.json을 만든다. 기본 흐름: POST /api/analyze → GET /api/jobs/{id}가 done → GET /api/reports/{id}. 칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C",
-  "version": "report 형식 1.5"
+  "version": "report 형식 1.8"
  },
  "paths": {
   "/lan-login": {
@@ -87,6 +87,10 @@
          "attempt_id": {
           "type": "string",
           "description": "백엔드 연습 ID. 리포트의 attemptId로 그대로 돌아옴 (선택)"
+         },
+         "idempotency_key": {
+          "type": "string",
+          "description": "멱등 키(선택, 200자까지). 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 돌려준다(처음 작업이 실패했어도). 엔진을 다시 켜도 기억함(세션 폴더). 없으면 매번 새 작업. 엔진은 글자 그대로 비교만 한다. 백엔드는 attempt-{회차}-video-{영상}-{번호}(11/30 20:01 승민) — 영상 주소 만료로 새로 접수할 땐 다른 키"
          },
          "research": {
           "type": "string",
@@ -385,6 +389,285 @@
         "schema": {}
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/live/sessions/{live_id}/transcript": {
+   "get": {
+    "tags": [
+     "분석"
+    ],
+    "summary": "녹화 중 받아 적은 글 꺼내기(확정된 문장, 최종 전사)",
+    "description": "세션에 쌓인 단어(겹침 정리됨)를 문장으로 묶어 돌려준다.\n\nsince: 이 초 이후에 시작한 문장만(앞 응답의 next_since). final: 녹화가 끝나 마지막 조각까지 받았으면 true → 남은 문장 모두.\n응답: {live_id, final, text(새 문장들을 이은 글), sentences[{start, end, text}], next_since, received_until(받은 음성의 끝 초),\n       confirmed_until(확정 경계 초), chunks(받은 조각 수), missing[[시작, 끝]](조각이 오지 않은 구간 — 화면 SpeechChunks는 말소리 구간만 보내므로 긴 침묵이거나\n       전송 실패. 둘은 엔진이 구분 못 함 → 전송 실패 수는 보내는 쪽이 셈, 승민 #154 리뷰 12/1),\n       quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}\nfinal에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교.",
+    "operationId": "live_transcript_api_live_sessions__live_id__transcript_get",
+    "parameters": [
+     {
+      "name": "live_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Live Id"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 0.0,
+       "title": "Since"
+      }
+     },
+     {
+      "name": "final",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Final"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "404": {
+      "description": "없는 세션(2시간 안 쓰여 지워졌거나 엔진을 다시 켬)"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/reports/{sid}/ask": {
+   "post": {
+    "tags": [
+     "리포트"
+    ],
+    "summary": "AI 코치에게 묻기(리포트 근거, 질문 하나에 답 하나, 저장 안 함)",
+    "description": "리포트 하나를 근거로 발표자 질문 하나에 답한다(analysis/coach_chat.py). 대화는 저장하지 않는다.\n\n요청: {\"question\": \"1~500자\"}\n응답: {\"answerable\": 리포트로 답할 수 있었나, \"answer\": 답, \"refs\": [{\"quote\": 발표자가 한 말(전사문에 그대로 있는 것만), \"t\": 초, \"slide\": 그때 장 번호(모르면 null), \"slide_in_answer\": 답이 장을 하나만 말했을 때 그 장과 같은가(false면 다른 장의 말, 장을 둘 이상 말하면 null)}],\n       \"dropped_refs\": 전사문에 없어 버린 인용 수, \"unverified_numbers\": 리포트·전사문·질문에 없는 숫자(화면이 '확인 필요' 표시에 씀),\n       \"unverified_quotes\": 답 글에 따옴표로 쓴 말 중 전사문·리포트에 없는 것,\n       \"transcript_trimmed\": 전사문을 줄여 넣었나, \"model\"}\n분석 lock은 잡지 않는다: 분석이 도는 동안에도 답하게(LLM 동시 요청은 llm의 LLM_MAX_CONCURRENCY가 막음).\n사용량 한도는 백엔드가 센다(팀 결정 11/30).\nENGINE_TOKEN이 없으면 꺼져 있다(403): 토큰이 없으면 Ingress를 지난 요청이 백엔드(회차 소유권·사용량 한도)를 거치지 않고\n유료 LLM을 부를 수 있다(#125 리뷰). 토큰이 있으면 위 엔진 토큰 확인(401)을 지난 요청만 여기 온다",
+    "operationId": "ask_coach_api_reports__sid__ask_post",
+    "parameters": [
+     {
+      "name": "sid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Sid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "examples": [
+         {
+          "question": "어디를 먼저 고치면 좋을까요?"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "400": {
+      "description": "질문이 비었거나 너무 김"
+     },
+     "401": {
+      "description": "엔진 토큰이 없거나 다름"
+     },
+     "403": {
+      "description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"
+     },
+     "404": {
+      "description": "없는 리포트"
+     },
+     "409": {
+      "description": "분석이 실패한 회차(리포트 없음)"
+     },
+     "413": {
+      "description": "입력이 모델 한도를 넘음"
+     },
+     "503": {
+      "description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{pid}/ask": {
+   "post": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "AI 코치에게 묻기(리허설 전, 발표 건 자료 근거, 저장 안 함)",
+    "description": "리허설 전에 발표 건 자료만으로 질문 하나에 답한다(coach_chat.ask_project, 결정기록 42 — 12/1 인서·승민 요청).\n\n백엔드 흐름(승민 12/1): POST /api/proposals/{id}/coach → attemptId가 있으면 /api/reports/{sid}/ask, 없으면 ensureProject로\n자료·고친 스크립트를 맞춘 뒤 이 주소. 스크립트(script_text)는 \"[슬라이드 N]\" 머리 줄로 장을 나눈 글이어야 장·after를 맞출 수 있다.\n요청: {\"question\": \"1~500자\"}\n응답: /api/reports/{sid}/ask와 같은 칸. refs[]는 자료 인용({quote, t: null, slide, source}), transcript_trimmed는 false,\n      suggestion {slide, sentence, after} 또는 null (예상 초는 백엔드가 셈), message_streaks(같은 발표 건 지난 회차), materials_trimmed\n엔진 토큰·사용량 한도·lock은 /api/reports/{sid}/ask와 같다(ENGINE_TOKEN이 없으면 403)",
+    "operationId": "ask_coach_project_api_projects__pid__ask_post",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "examples": [
+         {
+          "question": "3장에서 무엇을 더 말하면 좋을까요?"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "400": {
+      "description": "질문이 비었거나 너무 김"
+     },
+     "401": {
+      "description": "엔진 토큰이 없거나 다름"
+     },
+     "403": {
+      "description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"
+     },
+     "404": {
+      "description": "없는 발표 건"
+     },
+     "413": {
+      "description": "입력이 모델 한도를 넘음"
+     },
+     "503": {
+      "description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{pid}/coach_opener": {
+   "get": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "AI 코치 첫 말(창을 열 때, LLM 없음 — 코치 한도 안 씀)",
+    "description": "창을 열 때 코치가 먼저 거는 한 줄(coach_chat.opener, 인서 12/1). 같은 발표 건 회차들의 메시지 연속 빠짐으로 코드가 만든다.\n\nsid가 있으면(리포트 화면에서 열 때) 그 회차까지만 센다. 없으면 모든 회차.\n응답: {\"text\": \"2회차까지 '…' 메시지를 한 번도 말하지 않았어요\", \"message_id\", \"message_text\", \"missed_in_a_row\", \"judged\"}\n      또는 null(리허설 전이거나 빠진 메시지가 없음 → 화면 기본 인사)\nLLM을 부르지 않아 ENGINE_TOKEN 꺼짐(403) 규칙은 두지 않는다(다른 발표 건 GET과 같음, 엔진 토큰 확인은 미들웨어가 함)",
+    "operationId": "coach_opener_api_projects__pid__coach_opener_get",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     },
+     {
+      "name": "sid",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "404": {
+      "description": "없는 발표 건, 또는 sid가 이 발표 건의 회차가 아님"
      },
      "422": {
       "description": "Validation Error",
@@ -882,6 +1165,17 @@
           "title": "전남 AI 오픈 플랫폼 제안",
           "time_limit_min": 4.5,
           "terms": "AI 오픈 플랫폼, MLOps",
+          "presenter_name": "김민준",
+          "presenter_role": "PM",
+          "pm_name": "김민준",
+          "qa_time_limit_min": 5,
+          "company_names": [
+           "큐랩",
+           "QLab"
+          ],
+          "competitor_names": [
+           "경쟁사 A"
+          ],
           "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"
          }
         ]
@@ -984,6 +1278,17 @@
           "title": "전남 AI 오픈 플랫폼 제안",
           "time_limit_min": 4.5,
           "terms": "AI 오픈 플랫폼, MLOps",
+          "presenter_name": "김민준",
+          "presenter_role": "PM",
+          "pm_name": "김민준",
+          "qa_time_limit_min": 5,
+          "company_names": [
+           "큐랩",
+           "QLab"
+          ],
+          "competitor_names": [
+           "경쟁사 A"
+          ],
           "script_text": "[슬라이드 1]\n안녕하십니까 …\n\n[슬라이드 2]\n먼저 …"
          }
         ],
@@ -1040,6 +1345,52 @@
         "schema": {}
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/projects/{pid}/qa_materials": {
+   "get": {
+    "tags": [
+     "발표 건"
+    ],
+    "summary": "발표 전 문서끼리 질문 재료(꼬리 질문 먼저 시작용)",
+    "description": "RFP·제안서·슬라이드만으로 만든 질문 재료를 바로 돌려준다 (구현기록 184, 꼬리 질문 담당 요청 12/1).\n\n왜: 리포트의 qa_materials는 영상 받아 적기가 끝나야(4~5분 영상에 약 100초) 나온다. 사용자가 리포트를 안 보고 바로 꼬리 질문으로\n    가면 그때까지 재료가 없다. 요건 경계·RFP와 다른 제안·산술·위험한 곳은 발표 말이 필요 없어 자료를 올린 직후 만들 수 있다.\n매번 계산한다(저장 안 함, LLM 없음, 1초 이내 — 디새 RFP 6만 자 0.3초) → 자료를 고치면 다음 호출에 바로 반영.\nspeech_ref·said_at·qa_cards[].speech는 null(아직 발표 전). 발화 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트에만 있다.\n리포트가 오면 같은 key의 행이 리포트에도 있으므로 key로 합치면 된다(id·rank는 리포트에서 다시 매겨짐).",
+    "operationId": "project_qa_materials_api_projects__pid__qa_materials_get",
+    "parameters": [
+     {
+      "name": "pid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Pid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocQaMaterials"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "발표 건 없음"
      },
      "422": {
       "description": "Validation Error",
@@ -1126,7 +1477,7 @@
      "발표 건"
     ],
     "summary": "꼭 전달할 메시지 자동 추출(근거 없으면 버림)",
-    "description": "슬라이드·스크립트에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없으면 버린다.",
+    "description": "슬라이드·스크립트·제안서에서 꼭 전달할 메시지 3~5개를 자동으로 뽑는다. 근거 구절이 없거나 자료에 없는 숫자·기한이 있으면 버린다.\n\n제안서·RFP(11/30, 자료 올리기 화면 요청): 제안서(proposal_text)는 슬라이드처럼 근거로 쓰고(그 메시지는 slide null, doc \"제안서\"),\n  RFP(rfp_text)는 평가 항목 참고로만 넣는다(RFP 문장 인용 후보는 버려짐). 발표 자료·스크립트가 없어도 제안서가 있으면 뽑는다.\n  RFP만 있으면 400 — 우리 주장(제안서·발표 자료)이 없어 메시지가 될 근거가 없다\n\n출력: {messages, dropped, model, warn, saved, quality}. warn = 경고 문장 목록(화면에 그대로 보여도 되는 말, 없으면 []) — 구현기록 127\n  예: \"발표 자료가 길어 2묶음으로 나눠서 뽑았습니다 …\", \"대본에 [슬라이드 N] 표시가 없어 대본을 장 없이 넣었습니다 …\"\n  quality = 후보마다 품질 경고(msgquality, 점수 밖 \"확인해 보세요\", 구현기록 156)\n?save: 기본 false = 후보만 돌려주고 발표 건 메시지는 그대로 둔다. 저장은 사용자가 고른 것만 PUT /api/projects/{pid}로\n  (백엔드 key-messages, 엔진 개발 화면은 '저장' 버튼). 예전엔 누를 때마다 저장된 메시지(사용자가 고친 것 포함)를 후보로 덮어썼고,\n  백엔드가 2분에 끊어도 엔진은 끝까지 돌아 저장했다(#107 리뷰). ?save=true면 예전처럼 저장. saved 칸에 저장했는지\n?runs=N(1~5, 기본 1): N번 시드를 바꿔 뽑아 2번 이상 나온 메시지만(messages.extract_multi, 구현기록 158). 메시지마다 count·confidence.\n  LLM 호출이 N배라 오래 걸린다 — 백엔드 2분 제한을 넘을 수 있어 화면에서 고를 때만\n503: 엔진이 리허설 분석(또는 다른 LLM·받아 적기 작업) 중이면 기다리지 않고 바로 돌려준다(구현기록 159). 예전엔 분석 lock을\n     기다려 몇 분 걸렸고 백엔드 2분 제한에 끊겼다. Retry-After 30초. 발표 건 메시지는 바뀌지 않는다\n413: 나눠도 모델 입력 한도에 못 넣음(llm.InputTooLong). 예전엔 잡지 않아 500이었다 — Ollama 8,192토큰에서 15~20분 발표 (구현기록 127)\n     같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다",
     "operationId": "auto_messages_api_projects__pid__messages_auto_post",
     "parameters": [
      {
@@ -1136,6 +1487,26 @@
       "schema": {
        "type": "string",
        "title": "Pid"
+      }
+     },
+     {
+      "name": "save",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Save"
+      }
+     },
+     {
+      "name": "runs",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 1,
+       "title": "Runs"
       }
      }
     ],
@@ -1202,7 +1573,7 @@
   "/api/extract": {
    "post": {
     "summary": "Extract Text",
-    "description": "RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.\n\n출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.\nPDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)\nDOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —\n예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.",
+    "description": "RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.\n\n출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.\nPDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)\nDOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25).\nHWP·HWPX(구현기록 189, 12/1): 공공 RFP는 대부분 한글 파일이라 엔진에서 읽는다(analysis/hwp.py). docx와 같은 모양(문단 한 줄,\n  표는 행마다 \" | \"). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.\nDOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.",
     "operationId": "extract_text_api_extract_post",
     "requestBody": {
      "content": {
@@ -1785,6 +2156,53 @@
     ],
     "title": "Body_upload_slides_api_projects__pid__slides_post"
    },
+   "DocQaMaterials": {
+    "properties": {
+     "stage": {
+      "type": "string",
+      "title": "Stage",
+      "description": "항상 documents(발표 전). 리포트의 qa_materials와 구분하려고",
+      "default": "documents"
+     },
+     "qa_materials": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Qa Materials",
+      "description": "리포트 qa_materials와 같은 행 모양. type은 요건 경계·RFP와 다른 제안·산술·위험한 곳만, speech_ref·said_at은 null. key가 리포트와 같은 규칙이라 리포트가 오면 key로 합침",
+      "default": []
+     },
+     "qa_materials_info": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qa Materials Info",
+      "description": "리포트와 같은 모양 + stage. 재료가 없으면 null"
+     },
+     "qa_cards": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Qa Cards",
+      "description": "RFP 숫자 조건 30초 카드(리포트와 같음), speech는 null",
+      "default": []
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "title": "DocQaMaterials",
+    "description": "GET /api/projects/{pid}/qa_materials — 발표 전 문서끼리 질문 재료 (구현기록 184)."
+   },
    "FailedReport": {
     "properties": {
      "schemaVersion": {
@@ -1886,13 +2304,13 @@
       "title": "Text",
       "description": "보여 줄 문장",
       "examples": [
-       "말이 빨라요 (약 369음절/분, 평소 277)"
+       "이 구간 말 속도 약 369음절/분 · 이번 발표 평균 277"
       ]
      },
      "code": {
       "type": "string",
       "title": "Code",
-      "description": "종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE",
+      "description": "종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE, SLIDE_STARE(슬라이드 쪽을 오래 보며 말함), SLIDE_REF(슬라이드를 가리키고 청중으로 돌아옴, 잘한 점)",
       "examples": [
        "FAST_SPEECH"
       ]
@@ -2189,6 +2607,84 @@
        }
       ],
       "title": "Domain"
+     },
+     "presenter_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Presenter Name",
+      "description": "발표자 이름 (RC1 PM 발표 대조)"
+     },
+     "presenter_role": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Presenter Role",
+      "description": "발표자 역할, 예: PM·사업책임자·기술 총괄 (RC1)"
+     },
+     "pm_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pm Name",
+      "description": "제안서에 적은 PM(사업책임자) 이름 (RC1)"
+     },
+     "company_names": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Company Names",
+      "description": "회사 식별 낱말: 회사명·약칭·제품명·대표자명. 쉼표 글로 보내도 목록으로 저장 (RC3)",
+      "default": []
+     },
+     "competitor_names": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Competitor Names",
+      "description": "경쟁사 이름. 쉼표 글로 보내도 목록으로 저장 (RC4)",
+      "default": []
+     },
+     "qa_time_limit_min": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qa Time Limit Min",
+      "description": "질의응답 시간(분). 발표 제한 time_limit_min과 나눠 넣음 (RC2)"
+     },
+     "score_items": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score Items",
+      "description": "사람이 넣는 배점표. 한 줄에 '평가 항목 | 서류 배점 | 발표 배점', 큰 항목은 '부모 > 항목', '계 | 80' 줄은 합계 검사용. RFP 표를 엔진이 확실히 못 읽을 때 이 배점으로 커버리지를 가중"
      }
     },
     "additionalProperties": true,
@@ -2394,7 +2890,23 @@
        }
       ],
       "title": "Slides",
-      "description": "슬라이드별 {n, visit(영상 구간 순번), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}"
+      "description": "슬라이드별 {n, visit(영상 구간 순번), slide_id(재방문을 묶은 화면 번호), page(자료에서 식별한 장 번호, 불확실하면 null), title, start, end, dur, messages, improve, spoken, skipped, source, word_count(어절), syllable_count, speech_sec, spm(음절/분)}"
+     },
+     "slide_totals": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slide Totals",
+      "description": "영상의 고유 화면별 합계 {slide_id, page, visits, dur, word_count, syllable_count, speech_sec, spm}. spm은 총 발화 시간 기준."
      },
      "timing": {
       "anyOf": [
@@ -2409,7 +2921,7 @@
        }
       ],
       "title": "Timing",
-      "description": "단계별 소요 시간(초). slide_video는 OCR 시간 초과와 실패도 포함"
+      "description": "엔진 analyze 단계별 소요 시간(초, 소수 한 자리): stt 받아 적기(소리 읽기 포함), audio 말 지표, motion 몸 지표, script 대본 판정, judge AI 판정(메시지·구성·용어, LLM을 쓸 때만), llm AI 코칭(LLM을 쓸 때만), slide_video 화면 전환 감지(OCR 시간 초과와 실패도 포함), habits 말버릇, total 엔진 analyze 전체(위 단계 + 점수·리포트 조립·청중 인상, 영상 받기·작업 대기·브라우저 감지는 빠짐)"
      },
      "goals": {
       "anyOf": [
@@ -2442,6 +2954,134 @@
       ],
       "title": "Goal Results",
       "description": "지난 회차 목표 판정 {goal, status, now}"
+     },
+     "rule_checks": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rule Checks",
+      "description": "규정 점검 {in_score: false, flagged, skipped, checks[]{id RC1~RC6, label, status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. 발표 건이 없으면 null (형식 1.8)"
+     },
+     "questions": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Questions",
+      "description": "리포트 예상 질문 {perspective, stance, q, direction, basis(LLM이 쓴 글)} + 형식 1.8: material_id(가장 가까운 질문 재료 id 또는 null), evidence_refs(그 재료의 원문 확인된 근거), basis_status 질문 재료 근거/근거 확인 안 됨",
+      "default": []
+     },
+     "prosody": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prosody",
+      "description": "비교용 운율·유창성(점수 밖, v0.9 점수와 무관) {pitch_range_st(화자 맞춤 범위로 옥타브 오류를 거른 높낮이 10–90 백분위 폭, 반음), pitch_range_raw_st(거르기 전), pitch_octave_suspect_ratio, pauses{threshold_sec 0.25, count, within(절 안쪽), between(. ? ! , 뒤 경계), per_min, within_per_min, median_sec, long_count(2초 이상), count_100ms}, articulation{rate, unit 음절/초, syllables, span_sec, excluded_pause_sec, phonation_sec, pause_min_sec}, loudness_variation{sd_db, range_db, steps, step_sec 0.1}}. 말이 없으면 각 값 null"
+     },
+     "qa_materials": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Qa Materials",
+      "description": "질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)",
+      "default": []
+     },
+     "qa_materials_info": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Qa Materials Info",
+      "description": "{count, by_type, dropped_no_evidence, weights, carried, resolved[], resolve_rate, top5_stability} (형식 1.8)"
+     },
+     "qa_cards": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Qa Cards",
+      "description": "RFP 숫자 조건마다 30초 카드 {id, value, rfp_quote, proposal, margin, speech, answer_30s} (I7, 형식 1.8)",
+      "default": []
+     },
+     "evaluator_view": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Evaluator View",
+      "description": "평가항목 순서 두 줄 {requirement, memo{quote, t}, ask[], lines[]} — 등급·점수 없음 (QA1, 형식 1.8)",
+      "default": []
+     },
+     "backup_slides": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Backup Slides",
+      "description": "예비 장표 추천 {after_slide, title, count, materials[], evidence[]} (QA5, 형식 1.8)",
+      "default": []
+     },
+     "coverage": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Coverage",
+      "description": "배점 커버리지 {score_table{items[], sum_doc, trust, weights}, rows[]{id, req_id, eval_name, points_doc, points_pres, cells{proposal, slides, script, speech}{status 충족/부분/누락, quote, t, prob, method}}, items[], weighted, alerts[], time, messages, boundaries[], arithmetic[]}. 발표 건이 없으면 null (형식 1.8)"
+     },
+     "registry": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Registry",
+      "description": "4축 사실 레지스트리 {facts[](RFP·제안서·슬라이드·발화), messages[]{id, evidence_status confirmed/asserted/missing, numbers}}. 발표 건이 없으면 null (형식 1.8)"
+     },
+     "message_quality": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message Quality",
+      "description": "메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)"
      }
     },
     "additionalProperties": true,

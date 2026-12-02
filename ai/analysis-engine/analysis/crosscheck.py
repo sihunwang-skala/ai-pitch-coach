@@ -379,6 +379,55 @@ def _num_window(text, a, b):
     return text[max(0, a - NUM_WIN):b + NUM_WIN]
 
 
+# ── 발화 ↔ 문서 짝짓기 보강 (구현기록 185, 12/1 디지털새싹 시험) ───────────────────────────────────
+# ① 합계 숫자: "…체계로 총 5,000명을 교육합니다"는 문장 낱말이 제안서 "총 목표 인원은 6,000명"과 하나도 안 겹쳐(본부·권역·체계 ↔ 목표·인원)
+#    후보에 못 들고, '교육' 하나 겹친 "새싹B 기본·특화 3,750명을 교육한다"와 짝지어졌다. "총·전체·합계"가 붙은 숫자는 같은 단위의
+#    "총 …" 숫자끼리 먼저 맞댄다(문서에 그런 숫자가 없으면 예전 규칙 그대로). '모두'는 "모두 3곳"처럼 합계가 아닐 때가 많아 뺐다 [설계값]
+TOTAL_WORD = re.compile(r"(?:^|\s)(?:총|전체|합계|통틀어)(?:\s|$)")
+TOTAL_LEFT = 14  # 숫자 앞 몇 글자 안(같은 괄호·쉼표 마디, 다른 숫자 앞에서 끊음)에 합계 낱말이 있나 [설계값: "총 목표 인원은 " 길이]
+# ② 제안서와 다른데 RFP와는 같은 값: 예전엔 후보 문서 어디에든 같은 값이 있으면 '맞음'이라, 제안서 "강사료는 시간당 12만원"인데
+#    발표에서 RFP 상한과 같은 "10만원"이라고 하면 놓쳤다. 제안서 쪽 짝이 숫자 앞뒤 낱말 STRONG_WIN개 이상 겹치면(같은 항목이 확실)
+#    RFP와 같아도 제안서와 다르다고 낸다. 2개 [설계값]: 1개로는 '교육'·'운영' 같은 흔한 낱말 하나로 엉뚱한 짝이 확정될 수 있어서
+STRONG_WIN = 2
+
+
+def _is_total(text, a):
+    """text[a]에서 시작하는 숫자 앞에 합계 낱말(총·전체·합계·통틀어)이 있나. 빈칸을 줄인 뒤 앞 TOTAL_LEFT글자를 보되
+    여는 괄호·쉼표·다른 숫자에서 끊는다 — "6,000명(방과후 4,000명"의 4,000은 '총' 마디가 아니다."""
+    left = re.sub(r"\s+", " ", text[:a])[-TOTAL_LEFT:]
+    left = re.split(r"[(（,，|]|\d", left)[-1]
+    return bool(TOTAL_WORD.search(" " + left + " "))
+
+
+# 건·통은 같은 단위지만 "들어온 300건"과 "줄어든 300건"은 다른 양이다.
+# 숫자에 붙은 표현만 본다. 다른 숫자·표의 옆 칸·다음 절의 동사를 가져오지 않는다.
+COUNT_PREDICATE = re.compile(
+    r"^\s*(?:가량|정도)?\s*(?:만큼|씩|이|가|을|를|의)?\s*"
+    r"(?:(?:전화|통화|문의|요청|신고|민원|주문)(?:이|가|을|를)?\s*)?"
+    r"(?:(?P<decrease>감소|절감|줄어|줄었|줄였|줄여|줄이|줄인|줄일|줄입)"
+    r"|(?P<increase>증가|늘어|늘었|늘렸|늘려|늘리|늘린|늘릴|늘립)"
+    r"|(?P<volume>유입|접수|들어(?:오|온|옵|왔|와|옴|올)))"
+)
+COUNT_LABEL = re.compile(
+    r"(?:(?P<decrease>감소량|감소\s*건수|절감량)|(?P<increase>증가량|증가\s*건수)"
+    r"|(?P<volume>(?:유입|접수)(?:량|\s*건수)))"
+    r"(?:은|는|이|가|:)?\s*(?:(?:하루|평균|총|약)\s*)*$"
+)
+COUNT_ENDPOINT = re.compile(r"^\s*(?:에서|까지|으로|로)(?:\s|$)")
+
+
+def _count_role(text, a, b):
+    """명시한 건수의 성격. '80건으로 감소'의 80은 감소량이 아니라 도달한 건수다."""
+    right = text[b:]
+    predicate = COUNT_PREDICATE.match(right)
+    if predicate:
+        return predicate.lastgroup
+    label = COUNT_LABEL.search(text[:a].rstrip())
+    if label:
+        return label.lastgroup  # "감소량은 80건으로 추산"은 여전히 감소량
+    return "volume" if COUNT_ENDPOINT.match(right) else None
+
+
 def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     """발표에서 말한 숫자를 우리 문서·RFP의 같은 항목 숫자와 맞댄다. LLM을 쓰지 않아 빠르고 매번 같다.
 
@@ -395,7 +444,8 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
       checks: 보류한 이유 문장 목록, prob: 그 숫자 단어의 확신값 중 가장 낮은 값(모르면 null)
     같은 항목 찾기 규칙 (구현기록 5·7):
     - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
-    - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
+    - 건수의 유입·증가·감소가 양쪽에 명시되면 같은 성격의 수치끼리 비교한다. 한쪽이 불명확하면 기존 낱말 비교를 사용한다.
+    - 제안서 후보에 같은 값이 있으면 맞은 것으로 친다. RFP에만 있으면 아래의 제안서 근거 강도도 본다.
     - 다르면 문서마다 후보 문장들의 같은 단위 숫자 중 숫자 앞뒤 낱말이 가장 많이 겹치고(_num_window), 같으면 값이 가까운 것과
       비교해 낸다(구현기록 170 — 예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다).
       겹치는 후보가 없으면 판정하지 않는다
@@ -406,7 +456,9 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     if not docs:
         return None
     for d in docs:
-        d["nums"], d["stems"] = numbers_in(d["text"]), stems(d["text"])
+        d["nums"] = _scan(d["text"])
+        d["count_roles"] = {a: _count_role(d["text"], a, b) for _, unit, _, a, b in d["nums"] if unit == "건"}
+        d["stems"] = stems(d["text"])
     # ── 2) 말한 숫자마다 같은 항목 후보를 찾고, 같은 값이 있는지 본다
     found, ok = [], 0
     for s in sentences:
@@ -419,35 +471,53 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
             v, unit, frag, approx, relative = x["v"], x["unit"], x["frag"], x["approx"], x["relative"]
             if relative:
                 continue  # "다음 두 달" — 일정표 누적 월과 비교할 수 없음 (구현기록 114)
-            cands = [(len(st & d["stems"]), d) for d in docs if any(u == unit for _, u, _ in d["nums"])]
-            cands = [(o, d) for o, d in cands if o >= 1]
+            count_role = _count_role(s["text"], x["a"], x["b"]) if unit == "건" else None
             # 같은 값으로 치는 폭: 어림으로 말했으면("약 60%") 문서 값의 ±5%, 아니면 정확히 같아야 함
             tol = (lambda dv: abs(dv) * APPROX_TOL) if approx else (lambda dv: 1e-6)
-            # 낱말이 하나라도 겹치는 문서 문장 중 같은 값이 있으면 맞는 것으로 친다 (제안서·RFP 어느 쪽이든)
-            if not cands or any(abs(dv - v) <= tol(dv) for _, d in cands for dv, du, _ in d["nums"] if du == unit):
-                ok += bool(cands)
+            win = stems(_num_window(s["text"], x["a"], x["b"]))
+            total = _is_total(s["text"], x["a"])
+            # ── 3) 문서마다 짝 하나씩 고른다(같은 값이 없을 때 비교할 숫자)
+            #     짝 고르기 (구현기록 170): 숫자 바로 앞뒤 낱말 겹침(NUM_WIN) → 값이 가까운 순 → 문장 겹침 순.
+            #     예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다. 11/30 데모 미리 점검에서 "반복 문의의 절반만 … 하루 삼백 통"이
+            #     낱말 3개 겹친 "하루 평균 1,200건 … 약 744건 반복 문의" 문장의 744건과 짝지어졌다 — 정답 370통은 표 한 줄
+            #     "하루 전화 상담 건수 | 1,200건 | 약 830건 (하루 370통 감소)"에 있어 문장 겹침이 1개뿐. 숫자 앞뒤만 보면 744건 주변
+            #     ("그중 62%(약 744건)가 답이 정해진")은 말한 숫자 주변("맡아도 하루 삼백 통의 통화가")과 안 겹치고 370통 주변("하루")은 겹친다.
+            #     숫자 앞뒤가 같은 만큼 겹치면 예전처럼 값이 가까운 것을 고른다.
+            #     기간 단위인데 상식 밖으로 큰 문서 숫자(DOC_DURATION_MAX 초과, 예 "1조 개월")는 숫자 읽기 잡음이라 짝 후보에서 뺀다 —
+            #     11/30 회귀에서 숫자 앞뒤 기준으로 바꾸자 실제 자료 세션 하나의 "3개월"이 이런 값과 짝지어졌다(예전 짝은 6개월)
+            #     합계 숫자(①, 구현기록 185)면 후보 = 문서 전체에서 같은 단위의 "총 …" 숫자(문장 낱말 겹침과 상관없이). 없으면 예전 후보
+            by_context = {"제안서": {}, "RFP": {}}
+            for d in docs:
+                src = d["source"]
+                overlap = len(st & d["stems"])
+                for dv, du, df, da, db in d["nums"]:
+                    if du != unit:
+                        continue
+                    doc_role = d["count_roles"].get(da)
+                    if count_role and doc_role and count_role != doc_role:
+                        continue
+                    same_total = total and _is_total(d["text"], da)
+                    if not same_total and (not overlap or (du in DURATION_RANK and dv > DOC_DURATION_MAX)):
+                        continue
+                    # 같은 항목임이 명시된 후보를 먼저, 다음으로 합계끼리의 짝을 우선한다.
+                    context = (bool(count_role and doc_role), same_total)
+                    near_overlap = len(win & stems(_num_window(d["text"], da, db)))
+                    option = (near_overlap, -abs(dv - v), 0 if same_total else overlap, d, (dv, du, df))
+                    by_context[src].setdefault(context, []).append(option)
+            picks = {src: groups[max(groups)] if groups else [] for src, groups in by_context.items()}
+            same = {src: any(abs(z[4][0] - v) <= tol(z[4][0]) for z in o) for src, o in picks.items()}
+            if not picks["제안서"] and not picks["RFP"]:
+                continue  # 같은 항목 후보가 없음 → 판정 안 함 (예전과 같음)
+            # 제안서 쪽에 같은 값이 있으면 맞음. RFP 쪽에만 같은 값이 있으면, 제안서 짝이 같은 항목으로 확실할 때(②)만 틀림으로 낸다
+            strong = max(picks["제안서"], key=lambda z: z[:3]) if picks["제안서"] else None
+            rfp_same_only = same["RFP"] and not same["제안서"]
+            if same["제안서"] or (rfp_same_only and not (strong and strong[0] >= STRONG_WIN)):
+                ok += 1
                 continue
-            # ── 3) 같은 값이 없으면 문서마다 가장 많이 겹친 문장과 비교해 남긴다.
-            #     그 문장에 같은 단위 숫자가 여럿이면 말한 값과 가장 가까운 숫자와 비교한다
-            #     (예전엔 첫 숫자만 봐서 "1단계 3개월, 2단계 6개월"에 "2단계 5개월"을 3개월과 비교함, 구현기록 45).
-            #     가장 많이 겹친 문장이 여럿이면 그중 가장 가까운 숫자가 있는 문장을 고른다
             for src in ("제안서", "RFP"):
-                sc = [(o, d) for o, d in cands if d["source"] == src]
-                if not sc:
-                    continue
-                best_o = max(o for o, _ in sc)
-                # 짝 고르기 (구현기록 170): 숫자 바로 앞뒤 낱말 겹침(NUM_WIN) → 값이 가까운 순 → 문장 겹침 순.
-                # 예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다. 11/30 데모 미리 점검에서 "반복 문의의 절반만 … 하루 삼백 통"이
-                # 낱말 3개 겹친 "하루 평균 1,200건 … 약 744건 반복 문의" 문장의 744건과 짝지어졌다 — 정답 370통은 표 한 줄
-                # "하루 전화 상담 건수 | 1,200건 | 약 830건 (하루 370통 감소)"에 있어 문장 겹침이 1개뿐. 숫자 앞뒤만 보면 744건 주변
-                # ("그중 62%(약 744건)가 답이 정해진")은 말한 숫자 주변("맡아도 하루 삼백 통의 통화가")과 안 겹치고 370통 주변("하루")은 겹친다.
-                # 숫자 앞뒤가 같은 만큼 겹치면 예전처럼 값이 가까운 것 — 낱말 1개 이상 겹친 문장만 후보(위 cands)라 엉뚱한 문장은 이미 빠짐
-                win = stems(_num_window(s["text"], x["a"], x["b"]))
-                # 기간 단위인데 상식 밖으로 큰 문서 숫자(DOC_DURATION_MAX 초과, 예 "1조 개월")는 숫자 읽기 잡음이라 짝 후보에서 뺀다 —
-                # 11/30 회귀에서 숫자 앞뒤 기준으로 바꾸자 실제 자료 세션 하나의 "3개월"이 이런 값과 짝지어졌다(예전 짝은 6개월)
-                opts = [(len(win & stems(_num_window(d["text"], da, db))), -abs(dv - v), o, d, (dv, du, df))
-                        for o, d in sc for dv, du, df, da, db in _scan(d["text"])
-                        if du == unit and not (du in DURATION_RANK and dv > DOC_DURATION_MAX)]
+                if rfp_same_only and src == "RFP":
+                    continue  # RFP와는 같은 값 — RFP 쪽 차이는 없음
+                opts = picks[src]
                 if not opts:
                     continue
                 pick = max(opts, key=lambda z: z[:3])
@@ -461,7 +531,10 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
                               "source": src, "doc": d["text"], "doc_value": near[0], "doc_frag": near[2],
                               "kind": status, "overlap": best_o,
                               "status": status, "base_kind": base, "checks": [c for c in (odd, sound, corr) if c],
-                              "prob": None if prob is None else round(prob, 3)})
+                              "prob": None if prob is None else round(prob, 3),
+                              # ② RFP 값과는 같은데 제안서와 다름(구현기록 185) — 화면·질문에서 "RFP 기준엔 맞지만 제안서와 다름"을 보이려고
+                              "same_as_rfp": bool(rfp_same_only and src == "제안서"),
+                              "_win": pick[0]})
     # 같은 문장·같은 숫자를 제안서와 RFP 둘 다에서 잡으면 제안서 쪽만 남긴다
     seen, uniq = set(), []
     for f in sorted(found, key=lambda f: (f["t"], f["source"] != "제안서")):
@@ -469,6 +542,22 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
         if k not in seen:
             seen.add(k)
             uniq.append(f)
+    # ③ 한 문장에서 말한 숫자 여러 개가 같은 문서 숫자 하나와 짝지어지면, 숫자 앞뒤 낱말이 가장 많이 겹친 것만 남긴다(구현기록 185).
+    #    "기존 강사풀 100명과 1만 2천여 명 교육 실적이"에서 100명(강사풀 ↔ 강사풀)과 1만 2천여 명(교육 실적) 둘 다 제안서 "강사풀 120명"과
+    #    짝지어져, 다른 항목인 교육 실적까지 "틀림"이 됐다. 같은 문서 숫자는 문장 안에서 한 항목의 값일 것이므로 더 가까운 쪽 하나만
+    #    고쳐 말한 짝("200통, 아니 300통")은 원래 같은 항목을 두 번 말한 것이라 이 규칙에서 뺀다 — 넣었더니 철회한 200통이 남고
+    #    최종 값 300통이 지워졌다(test_judge_status corrected_final, 구현기록 167). 철회한 값과 그 바로 뒤 값은 둘 다 그대로 둔다
+    corrected_t = {f["t"] for f in uniq if f["kind"] == ST_CORRECTED}
+    best = {}
+    for f in uniq:
+        if f["t"] in corrected_t:
+            continue
+        k = (f["t"], f["source"], f["doc"], f["doc_frag"])
+        if k not in best or f["_win"] > best[k]["_win"]:
+            best[k] = f
+    uniq = [f for f in uniq if f["t"] in corrected_t or best[(f["t"], f["source"], f["doc"], f["doc_frag"])] is f]
+    for f in uniq:
+        f.pop("_win", None)
     return {"mismatches": uniq, "matched": ok, "docs": len(docs)}
 
 
@@ -586,7 +675,9 @@ def _term_status(r):
     받아 적기가 틀렸을 수도 있어 "판정 불가 — 사람 확인", 나머지는 "안 씀"."""
     if r["used"]:
         return TERM_USED
-    if r["variants"] and all(v["status"] == ST_UNSURE for v in r["variants"]):
+    if re.search(r"[a-z]", phonetic.comparison_key(r["term"])):
+        return ST_UNSURE
+    if r["variants"] and all(v.get("status") == ST_UNSURE for v in r["variants"]):
         return ST_UNSURE
     return TERM_NOT_USED
 

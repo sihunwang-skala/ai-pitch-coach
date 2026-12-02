@@ -1,0 +1,178 @@
+/* 마이크 확인 창 (피그마 'dialog.mic-check' · 'dialog.mic-denied') — 칩·버튼은 shared.module.css */
+.dialog {
+  width: min(var(--size-dialog-md), calc(100% - var(--space-7))); /* 창보다 넓어지지 않게 */
+  max-height: calc(100% - var(--space-7));
+  overflow-y: auto;
+  padding: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+/* 오른쪽 위 닫기 */
+.close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  width: var(--space-7);
+  height: var(--space-7);
+  color: var(--color-text-sub);
+}
+
+.title {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.text {
+  font-size: var(--font-lead);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+/* 마이크 줄 — 아래에 얇은 선 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.rowSub {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 버튼은 오른쪽 아래 */
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2);
+}
+
+/* 마이크를 쓸 수 있을 때는 아래 고르기·막대까지 한 묶음 — 선은 묶음 아래에만 */
+.row.joined {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 마이크 고르기 + 소리 크기 막대 — 마이크 줄 바로 아래 */
+.micControls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* 마이크 고르기 (회차 고르기 select.round와 같은 모양, 창 너비를 다 씀) */
+.selectWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-3) calc(var(--space-3-5) + var(--size-select-icon) + var(--space-2))
+    var(--space-3) var(--space-4-5);
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.select:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.selectIcon {
+  position: absolute;
+  right: var(--space-3-5);
+  width: var(--size-select-icon);
+  height: var(--size-select-icon);
+  color: var(--color-text);
+  pointer-events: none; /* 화살표를 눌러도 select가 열리게 */
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 마이크 소리 크기 막대 (리허설 장치 확인 화면과 같은 모양) */
+.level {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.levelText {
+  flex-shrink: 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.meter {
+  flex: 1;
+  height: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--space-1);
+  background: var(--color-border);
+}
+
+.meterFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--space-1);
+  background: var(--color-success);
+  transition: width 0.1s linear;
+}
+
+/* 줄 오른쪽의 작은 버튼 (스피커 확인) — 공용 버튼(shared.outline)보다 작게 */
+.row .small {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-3-5);
+  font-size: var(--font-base);
+}

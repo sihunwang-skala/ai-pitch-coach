@@ -8,10 +8,13 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import queue
 import re
 import shutil
+import tempfile
+import media_archive as archive
 import threading
 import time
 import traceback
@@ -31,6 +34,7 @@ from analysis import clock
 from analysis.clock import KST, kst
 from analysis import compare as C
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
+from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -91,6 +95,11 @@ app = FastAPI(lifespan=lifespan, title="발표 코칭 분석 엔진 API", versio
                           "칸 설명: docs/report_json_형식_1.0.md, 인계 문서 부록 B·C")
 jobs: dict[str, dict] = {}
 lock = threading.Lock()  # Whisper·LLM을 동시에 두 개 돌리지 않는다
+
+
+@app.exception_handler(archive.ArchiveUnavailable)
+async def archive_unavailable(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "영상 저장소 연결 실패. 잠시 뒤 다시 시도해 주세요."})
 
 
 def _safe_url(url):
@@ -252,10 +261,15 @@ def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
     live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
-    if url:  # 임시 디스크에 받는다(PVC 아님)
-        MEDIA_TMP.mkdir(parents=True, exist_ok=True)
-        media = MEDIA_TMP / f"{sid}{media.suffix}"
+    archived_name = archive.archived(DATA / sid)
+    temporary_media = None
     try:
+        if archived_name:
+            url = archive.download_url(DATA / sid, archived_name)
+        if url:
+            MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+            media = MEDIA_TMP / f"{sid}{media.suffix}"
+            temporary_media = media
         if url:  # 분석 lock 밖에서 받는다. 받는 동안 다른 요청(실시간 자막 등)이 막히지 않게
             job.update(step="영상 받는 중", stage="TRANSCRIBING")  # 영상 받기도 화면에서는 "받아쓰기" 단계 (구현기록 87)
             _download(url, media)
@@ -282,8 +296,9 @@ def _run(sid, media, timeline, title, url=None):
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
         (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
     finally:
-        if url:  # 성공·실패와 관계없이 임시 파일을 지운다. 원본은 S3(백엔드)에 있다
-            media.unlink(missing_ok=True)
+        if temporary_media:
+            temporary_media.unlink(missing_ok=True)
+        if url and not archived_name:
             _delete_media(DATA / sid, "원본은 S3에 있음(엔진은 분석 동안만 임시 디스크에 둠)", research=False)
 
 
@@ -313,7 +328,7 @@ def _new_sid():
 #     복사가 끝나기 전 둘째 요청이 받은 id는 잠깐(복사하는 동안) GET /api/jobs에서 404일 수 있다. 첫 요청이 그 뒤 실패하면
 #     둘째가 받은 id는 끝내 404 — 첫 요청이 실패 응답을 받은 백엔드가 같은 키로 다시 보내면 새로 접수된다(드묾, 리뷰 3).
 IDEM_FILE = "idempotency_key.txt"
-IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-5-1" 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
+IDEM_MAX = 200  # 키 길이 상한[설계값]. 백엔드 키는 "attempt-{회차}-video-{영상}-{번호}"(예 "attempt-5-video-15-1") 꼴로 짧다. 넘으면 자르지 않고 400(잘라서 다른 키가 같아지지 않게)
 idem_lock = threading.Lock()
 idem_ids: dict | None = None  # 키 → 세션 id. None = 아직 안 읽음(엔진 켠 뒤 처음 쓸 때 DATA에서 다시 만듦)
 idem_pending: set = set()  # id는 정했지만 접수(폴더 만들기·영상 복사)가 아직 안 끝난 세션. 이 사이 같은 키도 같은 id로
@@ -364,16 +379,21 @@ def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, ti
     sid = sid or _new_sid()
     d = DATA / sid
     d.mkdir()
-    if not idem_key:
-        return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
-    # 키 있는 접수: 영상 복사보다 먼저 키를 남기고(위 설명 "저장"), 접수가 중간에 실패하면 폴더째 지운다.
-    # 안 지우면 키 파일이 든 반쪽 폴더가 남아, 같은 키로 다시 접수한 정상 회차보다 먼저 만든 것이라 엔진을 다시 켰을 때
-    # 그 실패 폴더 id를 돌려준다 (#PR 독립 리뷰 1, 구현기록 174)
     try:
-        _write_text(d / IDEM_FILE, idem_key)
+        # 구현기록 174: 접수 키를 먼저 남기고 실패한 세션은 제거해 같은 키로 재시도할 수 있게 한다.
+        if idem_key:
+            _write_text(d / IDEM_FILE, idem_key)
         return _queue_files(d, sid, media_src, upload, timeline, title, url, research)
     except Exception:
-        shutil.rmtree(d, ignore_errors=True)
+        try:
+            name = archive.archived(d)
+            if name:
+                archive.request("DELETE", d, name)
+        except OSError:
+            logging.warning("접수 실패 후 보관 객체 정리 확인 필요: %s", sid)
+        finally:
+            shutil.rmtree(d)
+
         raise
 
 
@@ -389,8 +409,20 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     elif upload is not None:
         ext = Path(upload.filename or "media.webm").suffix or ".webm"
         media = d / f"media{ext}"
-        with media.open("wb") as f:
-            shutil.copyfileobj(upload.file, f)
+        if archive.TOKEN:
+            ext = ext.lower()
+            if ext not in MEDIA_EXTS:
+                raise HTTPException(400, "지원하지 않는 미디어 확장자")
+            media = d / f"media{ext}"
+            archive.save(d, media.name, upload.file)
+            try:
+                (d / archive.MARKER).write_text(media.name)
+            except OSError:
+                archive.request("DELETE", d, media.name)
+                raise
+        else:
+            with media.open("wb") as f:
+                shutil.copyfileobj(upload.file, f)
     else:
         media = d / f"media{media_src.suffix}"
         shutil.copy(media_src, media)
@@ -398,8 +430,10 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if research is not None:  # 연구 모드 원자료. 영상과 같은 보관 기간에 같이 지운다(_delete_media)
         with (d / RESEARCH_FILE).open("wb") as f:
             shutil.copyfileobj(research.file, f)
-    # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게). 세션은 메모리에서 지운다
-    live = live_sessions.pop(str((timeline.get("live_caption") or {}).get("live_id") or ""), None)
+    # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게).
+    # 세션은 메모리에 남겨 둔다(예전엔 여기서 지웠음): 꼬리 질문(Q&A)이 영상 업로드·분석 접수 뒤에도 최종 전사를
+    # GET /api/live/sessions/{id}/transcript?final=1로 받을 수 있게 (구현기록 186). 2시간 안 쓰이면 live_session()이 지운다
+    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
     if live and live["covered"]:
         (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
     created = clock.now()
@@ -449,7 +483,10 @@ def _resume_unfinished():
             title = meta.get("title") or title
             created = _session_created(d, meta)
             media = next(d.glob("media.*"), None)
-            if not media or not media.is_file() or media.stat().st_size == 0:
+            name = archive.archived(d)
+            if name:
+                media = d / name
+            elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
             saved = json.loads((d / "timeline.json").read_text())
             if not isinstance(saved, dict):
@@ -544,7 +581,7 @@ def purge_old_media():
                 continue
             if not ((d / "report.json").is_file() or (d / "error.json").is_file()):
                 continue
-            if not (next(d.glob("media.*"), None) or (d / RESEARCH_FILE).is_file()):
+            if not (next(d.glob("media.*"), None) or archive.archived(d) or (d / RESEARCH_FILE).is_file()):
                 continue
             try:
                 meta = _meta(d)
@@ -562,6 +599,10 @@ RESEARCH_FILE = "research.json.gz"  # 연구 모드 원자료(몸 3D·손가락 
 
 def _delete_media(d, why, research=True):
     """영상(과 연구 모드 원자료)을 지운다. research=False는 S3 영상 임시 파일만 지울 때(원자료는 보관 기간까지 남김)."""
+    name = archive.archived(d)
+    if name:
+        archive.request("DELETE", d, name)
+        (d / archive.MARKER).unlink(missing_ok=True)
     for m in d.glob("media.*"):
         m.unlink(missing_ok=True)
     if research:
@@ -867,7 +908,74 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
         sess["words"] = A.splice_words(sess["words"], words, offset, end, prev_end)
         sess["covered"].append([round(offset, 2), round(end, 2)])
         sess["t"] = time.time()
+        sess["last_ms"] = round((time.time() - t0) * 1000)  # 마지막 조각 받아 적기에 걸린 시간 — 녹화 끝~최종 전사 시간 어림용 (구현기록 186)
     return {"words": words, "ms": round((time.time() - t0) * 1000)}
+
+
+# ── 녹화 중 받아 적은 글 꺼내기 (구현기록 186, 꼬리 질문 연동 12/1) ──────────────────────────────
+# 왜: 꼬리 질문(qa-lab)은 발표 중에 질문을 만들어서, 녹화 중 15~30초마다 새로 확정된 글(/api/talk/chunk)과 녹화가 끝나자마자
+#     최종 전사(/api/talk/end)가 필요하다. 엔진은 조각마다 그 조각 단어만 돌려주고, 겹친 2.5초를 정리해 쌓은 세션 글은 꺼낼 길이 없었다.
+# 확정: 다음 조각이 앞 조각 끝 LIVE_OVERLAP초를 겹쳐 받아 그 안 단어는 바뀔 수 있다(A.splice_words가 뒤 조각 단어로 바꿈).
+#      그래서 받은 끝 − 2.5초보다 먼저 끝난 문장만, 그리고 마지막 문장은 다음 말이 이어질 수 있어 빼고 "확정"으로 낸다.
+#      final이면(녹화 끝, 마지막 조각까지 받은 뒤) 남은 문장을 모두 낸다.
+# 이어 받기: 응답의 next_since(낸 마지막 문장 끝 초)를 다음 호출의 since로 넘기면 새로 확정된 문장만 온다(문장이 since를 걸치지 않게
+#      확정 경계를 문장 끝에 둠). 단어 시각은 녹화 시작 기준 초.
+LIVE_OVERLAP = 2.5   # 조각 겹침(초) — 프론트 SpeechChunks overlap과 같은 값 (구현기록 56)
+LIVE_GAP_MIN = 0.5   # 받지 못한 구간으로 볼 최소 길이(초) [설계값: 조각 경계 반올림(0.01초)·짧은 끊김은 빼려고]
+LIVE_QUIET = 8.0     # 받아 적었는데 단어가 하나도 없는 구간이 이보다 길면 알려 줌(초) [설계값: 발표 중 8초 넘는 침묵은 드묾 —
+                     # 말이 있었는데 받아 적기가 건너뛴 것일 수 있음(11/16 영상 1에서 10초 건너뜀, 구현기록 56). 침묵인지는 엔진이 모름]
+
+
+def _merge_spans(spans):
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + 1e-6:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+@app.get("/api/live/sessions/{live_id}/transcript", tags=["분석"], summary="녹화 중 받아 적은 글 꺼내기(확정된 문장, 최종 전사)",
+         responses={404: {"description": "없는 세션(2시간 안 쓰여 지워졌거나 엔진을 다시 켬)"}})
+def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
+    """세션에 쌓인 단어(겹침 정리됨)를 문장으로 묶어 돌려준다.
+
+    since: 이 초 이후에 시작한 문장만(앞 응답의 next_since). final: 녹화가 끝나 마지막 조각까지 받았으면 true → 남은 문장 모두.
+    응답: {live_id, final, text(새 문장들을 이은 글), sentences[{start, end, text}], next_since, received_until(받은 음성의 끝 초),
+           confirmed_until(확정 경계 초), chunks(받은 조각 수), missing[[시작, 끝]](조각이 오지 않은 구간 — 화면 SpeechChunks는 말소리 구간만 보내므로 긴 침묵이거나
+           전송 실패. 둘은 엔진이 구분 못 함 → 전송 실패 수는 보내는 쪽이 셈, 승민 #154 리뷰 12/1),
+           quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}
+    final에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교."""
+    sess = live_sessions.get(live_id)
+    if sess is None:
+        raise HTTPException(404, "없는 실시간 세션")
+    words = list(sess["words"])
+    covered = _merge_spans([tuple(x) for x in sess["covered"]])
+    received = covered[-1][1] if covered else 0.0
+    confirmed = received if final else max(0.0, received - LIVE_OVERLAP)
+    sents = [{"start": g[0]["start"], "end": g[-1]["end"], "text": " ".join(w["word"] for w in g).strip()}
+             for g in A.sentences(words)]
+    if not final and sents:
+        sents = sents[:-1]  # 마지막 문장은 다음 조각에서 이어질 수 있음
+    new = [x for x in sents if x["start"] >= since - 1e-6 and (final or x["end"] <= confirmed)]
+    missing = [[round(a, 2), round(b, 2)] for (_, a), (b, _) in zip(covered, covered[1:]) if b - a >= LIVE_GAP_MIN]
+    if covered and covered[0][0] >= LIVE_GAP_MIN:
+        missing.insert(0, [0.0, round(covered[0][0], 2)])
+    quiet = []  # 받은 구간 안에서만 본다(받지 못한 구간은 missing에 이미 있음)
+    for a, b in covered:
+        last = a
+        for w in [w for w in words if a <= w["start"] < b] + [{"start": b, "end": b}]:
+            if w["start"] - last >= LIVE_QUIET:
+                quiet.append([round(last, 2), round(w["start"], 2)])
+            last = max(last, w["end"])
+    return {"live_id": live_id, "final": final, "text": " ".join(x["text"] for x in new),
+            "sentences": [{**x, "start": round(x["start"], 2), "end": round(x["end"], 2)} for x in new],
+            # 내림(0.01초): 올림하면 앞 문장 끝(예 5.006→5.01)과 다음 문장 시작(5.006) 사이가 since에 걸려 다음 문장이 영영 안 나감
+            # (12/1 #157 연동 점검에서 찾음, 구현기록 187). 다음 호출은 start >= since로 고르니 내림은 빠뜨리지 않음
+            "next_since": math.floor(new[-1]["end"] * 100 + 1e-6) / 100 if new else since,
+            "received_until": round(received, 2), "confirmed_until": round(confirmed, 2), "chunks": len(sess["covered"]),
+            "missing": missing, "quiet": quiet, "last_chunk_ms": sess.get("last_ms")}
 
 
 def _report(sid):
@@ -896,24 +1004,133 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
     유료 LLM을 부를 수 있다(#125 리뷰). 토큰이 있으면 위 엔진 토큰 확인(401)을 지난 요청만 여기 온다"""
     if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다
         raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
-    q = (body.get("question") if isinstance(body, dict) else None) or ""
-    q = q.strip() if isinstance(q, str) else ""
-    if not q:
-        raise HTTPException(400, "질문을 적어 주세요")
-    if len(q) > coach_chat.MAX_QUESTION:
-        raise HTTPException(400, f"질문은 {coach_chat.MAX_QUESTION}자 이하로 적어 주세요")
+    q = _question(body)
     p = DATA / sid / "report.json"
     if not p.exists():
         if (DATA / sid / "error.json").exists():
             raise HTTPException(409, "분석이 실패한 회차라 답할 리포트가 없습니다")
         raise HTTPException(404)
     try:
-        return coach_chat.ask(json.loads(p.read_text()), q)
+        # 읽기도 try 안(#리뷰 4): 깨진 report.json·발표 건 파일이면 예전처럼 503(처리 안 된 500이 아니게)
+        report = json.loads(p.read_text())
+        if not isinstance(report, dict):
+            raise ValueError("리포트 형식 오류")
+        # 발표 건 자료(메시지·장별 스크립트·RFP·제안서)와 같은 발표 건의 이 회차까지 리포트(메시지 연속 빠짐)를 같이 넣는다(결정기록 42).
+        # 발표 건이 없거나 지워졌으면 예전처럼 리포트만으로 답한다
+        pid = report.get("project_id")
+        project = load_project(pid)
+        try:  # 회차 기록을 못 세도 답은 한다(리포트 한 회차만으로)
+            history = _project_reports(pid, until=report.get("created"), sid=sid) if project and report.get("created") else None
+        except (TypeError, ValueError, OverflowError) as exc:
+            logging.warning("코치 회차 기록 건너뜀: %s (%s)", sid, type(exc).__name__)
+            history = None
+        return coach_chat.ask(report, q, project=project, history=history)
     except llm.InputTooLong as e:
         raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
     except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
         traceback.print_exc()
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+
+
+def _question(body):
+    """코치 질문 칸 확인(두 엔드포인트 공통): 글이 아니거나 비었으면 400, MAX_QUESTION자 넘으면 400."""
+    q = (body.get("question") if isinstance(body, dict) else None) or ""
+    q = q.strip() if isinstance(q, str) else ""
+    if not q:
+        raise HTTPException(400, "질문을 적어 주세요")
+    if len(q) > coach_chat.MAX_QUESTION:
+        raise HTTPException(400, f"질문은 {coach_chat.MAX_QUESTION}자 이하로 적어 주세요")
+    return q
+
+
+def _project_reports(pid, until=None, sid=None):
+    """같은 발표 건의 리포트 목록(오래된 → 최근). until(리포트 created)이 있으면 그 시각 전 회차 + sid 회차 자신.
+
+    같은 초에 만들어진 다른 회차는 넣지 않는다(#리뷰 5: kst()가 초 단위로 잘라 뒤 회차가 "같은 시각"으로 들어올 수 있음).
+
+    메시지 연속 빠짐(coach_chat.message_streaks)에 쓴다. 읽지 못하는 리포트는 건너뛴다(previous와 같은 방식)
+    """
+    if not pid:
+        return []
+    rows = []
+    cutoff = datetime.fromisoformat(kst(until)) if until else None
+    for d in DATA.iterdir():
+        p = d / "report.json"
+        if not p.exists():
+            continue
+        try:
+            r = json.loads(p.read_text())
+            if not isinstance(r, dict) or r.get("project_id") != pid:
+                continue
+            at = datetime.fromisoformat(kst(r["created"]))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError) as exc:
+            logging.warning("발표 건 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
+            continue
+        if cutoff is None or at < cutoff or (sid is not None and r.get("id") == sid):
+            rows.append((at, r))
+    return [r for _, r in sorted(rows, key=lambda x: x[0])]
+
+
+@app.post("/api/projects/{pid}/ask", tags=["발표 건"], summary="AI 코치에게 묻기(리허설 전, 발표 건 자료 근거, 저장 안 함)",
+          responses={400: {"description": "질문이 비었거나 너무 김"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 발표 건"},
+                     413: {"description": "입력이 모델 한도를 넘음"}, 503: {"description": "AI(LLM)가 지금 답하지 못함 — 잠시 뒤 다시"}})
+def ask_coach_project(pid: str, body: dict = Body(..., examples=[{"question": "3장에서 무엇을 더 말하면 좋을까요?"}])):
+    """리허설 전에 발표 건 자료만으로 질문 하나에 답한다(coach_chat.ask_project, 결정기록 42 — 12/1 인서·승민 요청).
+
+    백엔드 흐름(승민 12/1): POST /api/proposals/{id}/coach → attemptId가 있으면 /api/reports/{sid}/ask, 없으면 ensureProject로
+    자료·고친 스크립트를 맞춘 뒤 이 주소. 스크립트(script_text)는 "[슬라이드 N]" 머리 줄로 장을 나눈 글이어야 장·after를 맞출 수 있다.
+    요청: {"question": "1~500자"}
+    응답: /api/reports/{sid}/ask와 같은 칸. refs[]는 자료 인용({quote, t: null, slide, source}), transcript_trimmed는 false,
+          suggestion {slide, sentence, after} 또는 null (예상 초는 백엔드가 셈), message_streaks(같은 발표 건 지난 회차), materials_trimmed
+    엔진 토큰·사용량 한도·lock은 /api/reports/{sid}/ask와 같다(ENGINE_TOKEN이 없으면 403)"""
+    if not ENGINE_TOKEN:  # 질문 확인·LLM 호출 전에 막는다(리포트 코치와 같은 이유, #125 리뷰)
+        raise HTTPException(403, "AI 코치 대화창은 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    q = _question(body)
+    try:
+        project = load_project(pid)
+    except (ValueError, OSError) as e:  # 깨진 발표 건 파일 → 503(#리뷰 4)
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    try:
+        return coach_chat.ask_project(project, q, history=_project_reports(pid))
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"발표 건 요약과 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 리포트 코치와 같음: 다시 물으면 됨, 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
+
+
+@app.get("/api/projects/{pid}/coach_opener", tags=["발표 건"], summary="AI 코치 첫 말(창을 열 때, LLM 없음 — 코치 한도 안 씀)",
+         responses={404: {"description": "없는 발표 건, 또는 sid가 이 발표 건의 회차가 아님"}})
+def coach_opener(pid: str, sid: str | None = None):
+    """창을 열 때 코치가 먼저 거는 한 줄(coach_chat.opener, 인서 12/1). 같은 발표 건 회차들의 메시지 연속 빠짐으로 코드가 만든다.
+
+    sid가 있으면(리포트 화면에서 열 때) 그 회차까지만 센다. 없으면 모든 회차.
+    응답: {"text": "2회차까지 '…' 메시지를 한 번도 말하지 않았어요", "message_id", "message_text", "missed_in_a_row", "judged"}
+          또는 null(리허설 전이거나 빠진 메시지가 없음 → 화면 기본 인사)
+    LLM을 부르지 않아 ENGINE_TOKEN 꺼짐(403) 규칙은 두지 않는다(다른 발표 건 GET과 같음, 엔진 토큰 확인은 미들웨어가 함)"""
+    project = load_project(pid)
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    until = None
+    if sid is not None:
+        # 회차 id 모양만(점 없음 — ".."로 data 밖 파일을 읽지 않게)
+        p = DATA / sid / "report.json" if re.fullmatch(r"[\w-]+", sid) else None
+        try:
+            report = json.loads(p.read_text()) if p and p.exists() else None
+        except (ValueError, OSError):  # 깨진 리포트 → 첫 말 없이(화면 기본 인사). 첫 말은 없어도 되는 기능이라 오류로 안 막음
+            return None
+        if not isinstance(report, dict) or report.get("project_id") != pid:
+            raise HTTPException(404)
+        until = report.get("created")
+    try:
+        history = _project_reports(pid, until=until, sid=sid)
+    except (TypeError, ValueError, OverflowError):  # 회차 시각을 못 읽으면 첫 말 없이(화면 기본 인사)
+        return None
+    return coach_chat.opener(coach_chat.message_streaks(history, project.get("messages") or []))
 
 
 @app.get("/api/reports/{sid}/srt")
@@ -932,8 +1149,12 @@ def upload_srt(sid: str, body: dict = Body(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     d = DATA / sid
+    name = archive.archived(d)
+    source = d / name if name else next(d.glob("media.*"), None)
+    if source is None:
+        raise HTTPException(404, "원본 영상 없음")
     (d / "srt_words.json").write_text(json.dumps(words, ensure_ascii=False))
-    _start(sid, next(d.glob("media.*")), json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
+    _start(sid, source, json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
     return {"ok": True}
 
 
@@ -964,8 +1185,12 @@ def update_script(sid: str, body: dict = Body(...)):
 
 
 @app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
-def media(sid: str):
-    m = next((DATA / sid).glob("media.*"), None)
+async def media(sid: str, request: Request):
+    d = _sid_dir(sid)
+    name = archive.archived(d)
+    if name:
+        return await archive.playback(d, name, request.headers.get("range"))
+    m = next(d.glob("media.*"), None)
     if not m:
         raise HTTPException(404, "영상이 지워졌거나 없음")
     return FileResponse(m)
@@ -990,6 +1215,8 @@ def delete_session(sid: str):
     d = _sid_dir(sid)
     if jobs.get(sid, {}).get("status") == "running":
         raise HTTPException(409, "분석 중에는 지울 수 없음")
+    if archive.archived(d):
+        _delete_media(d, "회차 삭제")
     shutil.rmtree(d)
     jobs.pop(sid, None)
     return {"ok": True}
@@ -1105,6 +1332,21 @@ def get_project(pid: str):
     if not pr:
         raise HTTPException(404)
     return pr
+
+
+@app.get("/api/projects/{pid}/qa_materials", tags=["발표 건"], summary="발표 전 문서끼리 질문 재료(꼬리 질문 먼저 시작용)",
+         responses={200: {"model": D.DocQaMaterials}, 404: {"description": "발표 건 없음"}})
+def project_qa_materials(pid: str):
+    """RFP·제안서·슬라이드만으로 만든 질문 재료를 바로 돌려준다 (구현기록 184, 꼬리 질문 담당 요청 12/1).
+
+    왜: 리포트의 qa_materials는 영상 받아 적기가 끝나야(4~5분 영상에 약 100초) 나온다. 사용자가 리포트를 안 보고 바로 꼬리 질문으로
+        가면 그때까지 재료가 없다. 요건 경계·RFP와 다른 제안·산술·위험한 곳은 발표 말이 필요 없어 자료를 올린 직후 만들 수 있다.
+    매번 계산한다(저장 안 함, LLM 없음, 1초 이내 — 디새 RFP 6만 자 0.3초) → 자료를 고치면 다음 호출에 바로 반영.
+    speech_ref·said_at·qa_cards[].speech는 null(아직 발표 전). 발화 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트에만 있다.
+    리포트가 오면 같은 key의 행이 리포트에도 있으므로 key로 합치면 된다(id·rank는 리포트에서 다시 매겨짐).
+    """
+    pr = get_project(pid)
+    return QM.build_documents(pr)
 
 
 @app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
@@ -1282,19 +1524,31 @@ def pdf_text(reader):
 
 @app.post("/api/extract")
 async def extract_text(file: UploadFile = File(...)):
-    """RFP·제안서 파일(PDF, DOCX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
+    """RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
     PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
-    DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25). HWP·DOC는 못 읽어 400으로 막는다 —
-    예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서, hwp를 올리면 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
+    DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25).
+    HWP·HWPX(구현기록 189, 12/1): 공공 RFP는 대부분 한글 파일이라 엔진에서 읽는다(analysis/hwp.py). docx와 같은 모양(문단 한 줄,
+      표는 행마다 " | "). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.
+    DOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
     data = await file.read()
     name = (file.filename or "").lower()
     if len(data) > 80 * 1024 * 1024:
         raise HTTPException(400, "80MB 넘는 파일은 받지 않음")
-    if name.endswith((".hwp", ".hwpx", ".doc")):
-        raise HTTPException(400, "한글(hwp)·예전 워드(doc) 파일은 읽지 못함. PDF나 docx로 저장해서 올려 주세요")
+    if name.endswith(".doc"):
+        raise HTTPException(400, "예전 워드(doc) 파일은 읽지 못함. PDF나 docx로 저장해서 올려 주세요")
+    if name.endswith((".hwp", ".hwpx")):
+        # 한글 파일(구현기록 189). 확장자와 속이 달라도(hwpx를 .hwp로 저장 등) 앞 바이트로 형식을 고른다 — zip이면 hwpx
+        from analysis import hwp as H
+        try:
+            text = H.hwpx_text(data) if data[:2] == b"PK" else H.hwp_text(data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if len(text) < 20:
+            raise HTTPException(400, "한글 파일에서 글자를 거의 찾지 못함 (본문이 그림이거나 비어 있음)")
+        return {"text": text, "pages": None, "chars": len(text)}
     if name.endswith(".docx"):
         try:
             text = M.docx_text(data)
@@ -1340,6 +1594,9 @@ def llm_info():
 
 
 # ── 질의응답 연습 ────────────────────────────────────────────
+qa_save_lock = threading.Lock()
+
+
 def _qa_path(qid):
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", qid):
         raise HTTPException(404)
@@ -1413,11 +1670,21 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
         raise HTTPException(400, "녹음이 너무 짧거나 김")
     n = len(s["turns"])
     media = QA / qid / f"answer_{n:02d}.webm"
-    media.write_bytes(body)
     from starlette.concurrency import run_in_threadpool
 
+    if archive.TOKEN:
+        media = p.parent / f"answer_{uuid.uuid4().hex}.webm"
+
     def work():
-        wav = A.load_audio(media)
+        if archive.TOKEN:
+            MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=MEDIA_TMP, suffix=".webm") as tmp:
+                tmp.write(body)
+                tmp.flush()
+                wav = A.load_audio(Path(tmp.name))
+        else:
+            media.write_bytes(body)
+            wav = A.load_audio(media)
         words = A.transcribe(wav)
         history = [{"q": t["q"], "answer": t["eval"]["answer"]} for t in s["turns"] if t["qi"] == qi]
         warn = []
@@ -1427,9 +1694,24 @@ async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str 
     words, ev, warn, dur = await run_in_threadpool(work)
     turn = {"n": n, "qi": qi, "depth": depth, "q": asked, "persona": question["persona_name"],
             "media": media.name, "duration": round(dur, 1), "words": words, "eval": ev, "warnings": warn}
-    s = json.loads(p.read_text())  # 그동안 바뀌었을 수 있으니 다시 읽는다
-    s["turns"].append(turn)
-    p.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    if archive.TOKEN:
+        import io
+        await run_in_threadpool(archive.save, p.parent, media.name, io.BytesIO(body))
+    def save_turn():
+        with qa_save_lock:
+            s = json.loads(p.read_text())
+            turn["n"] = len(s["turns"])
+            s["turns"].append(turn)
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+            tmp.replace(p)
+
+    try:
+        await run_in_threadpool(save_turn)
+    except Exception:
+        if archive.TOKEN:
+            await run_in_threadpool(archive.request, "DELETE", p.parent, media.name)
+        raise
     return turn
 
 
@@ -1444,7 +1726,12 @@ def qa_finish(qid: str):
 
 
 @app.get("/api/qa/{qid}/media/{name}")
-def qa_media(qid: str, name: str):
+async def qa_media(qid: str, name: str, request: Request):
+    p = _qa_path(qid)
+    if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
+        if not any(t.get("media") == name for t in json.loads(p.read_text())["turns"]):
+            raise HTTPException(404)
+        return await archive.playback(p.parent, name, request.headers.get("range"))
     if not re.fullmatch(r"answer_\d{2}\.webm", name):
         raise HTTPException(404)
     f = _qa_path(qid).parent / name
@@ -1465,7 +1752,13 @@ def qa_written(qid: str):
 
 @app.delete("/api/qa/{qid}")
 def qa_delete(qid: str):
-    shutil.rmtree(_qa_path(qid).parent)
+    with qa_save_lock:
+        p = _qa_path(qid)
+        for turn in json.loads(p.read_text())["turns"]:
+            name = turn.get("media", "")
+            if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
+                archive.request("DELETE", p.parent, name)
+        shutil.rmtree(p.parent)
     return {"ok": True}
 
 

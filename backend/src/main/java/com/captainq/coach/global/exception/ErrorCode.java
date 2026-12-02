@@ -14,21 +14,42 @@ public enum ErrorCode {
     DOCUMENT_BROKEN(HttpStatus.BAD_REQUEST, "파일을 열지 못했어요. 망가졌거나 암호가 걸린 파일이 아닌지 확인해 주세요"),
     DOCUMENT_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했어요"),
     DOCUMENT_READ_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 읽지 못했어요"),
+    // 업로드 완료를 불렀는데 저장소(S3)에 파일이 없음 — 브라우저의 PUT이 실패했거나 아직 안 끝남. 다시 올리면 됨
+    DOCUMENT_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "파일이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     DOCUMENT_TEXT_UNREADABLE(HttpStatus.UNPROCESSABLE_ENTITY, "파일에서 글자를 읽지 못했어요. 스캔한 PDF나 깨진 파일이 아닌지 확인해 주세요"),
     // 엔진에 발표 자료·스크립트가 없음: 안 올렸거나, 올린 파일을 엔진이 읽지 못함(망가진 파일·글꼴이 깨진 PDF)
-    KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT,
-            "메시지를 뽑을 발표 자료가 없어요. 발표 자료를 올렸다면 파일을 열 수 있는지 확인하고 다시 올려 주세요"),
-    DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 application.yaml의 multipart 제한과 같이 바꾸기
+    KEY_MESSAGE_NEEDS_SLIDES(HttpStatus.CONFLICT, // 이름은 그대로 두고(화면이 이 코드로 나눔) 문구만 넓힘: 제안서만 있어도 뽑음 (엔진 #131)
+            "메시지를 뽑을 자료가 없어요. 발표 자료·스크립트·제안서 중 하나를 먼저 올려 주세요 (RFP만으로는 뽑을 수 없어요)"),
+    KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
+            "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
+    SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
+    // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
+    SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
+    DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 DocumentStorage.MAX_SIZE_BYTES · application.yaml의 multipart 제한과 같이 바꾸기
+    // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 맞지 않아요"),
+    EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
+    FORBIDDEN_ORIGIN(HttpStatus.FORBIDDEN, "허용되지 않은 곳에서 온 요청이에요"), // CSRF 막기 (OriginCheckFilter)
+    SIGNUP_DISABLED(HttpStatus.FORBIDDEN, "지금은 새로 가입할 수 없어요"), // 운영에서 가입을 꺼 둠 (auth.signup-enabled)
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "회차를 찾을 수 없어요"),
     REPORT_NOT_READY(HttpStatus.CONFLICT, "아직 분석 중이에요. 잠시 후 다시 확인해 주세요"),
     ATTEMPT_ANALYSIS_FAILED(HttpStatus.CONFLICT, "분석에 실패한 회차예요. 영상을 다시 올려 주세요"),
     ATTEMPT_INVALID_STATUS(HttpStatus.CONFLICT, "지금 상태에서는 할 수 없는 작업이에요"),
+    // 분석 시작의 접수 확정이 늦음: 잡아 둔 시간(5분)이 지났거나 다른 요청이 넘겨받음/먼저 시작함 (#139 지원 님).
+    // 영상은 이미 올라가 있어서 회차를 지우지 말고 같은 회차·영상으로 분석 시작만 다시 → 같은 멱등 키라 엔진은 처음 작업을 돌려줌
+    // 다른 409(ATTEMPT_INVALID_STATUS)와 화면에서 구분하려고 따로 둠
+    ANALYSIS_START_RETRY(HttpStatus.CONFLICT, "분석 시작이 늦어졌어요. 같은 영상으로 다시 시작해 주세요"),
     ATTEMPT_ALREADY_IMPORTED(HttpStatus.CONFLICT, "이미 가져온 리포트예요"),
     ATTEMPT_IMPORT_CONFLICT(HttpStatus.CONFLICT, "다른 가져오기와 겹쳤어요. 다시 시도해 주세요"),
     ATTEMPT_CREATE_CONFLICT(HttpStatus.CONFLICT, "다른 요청과 겹쳤어요. 다시 시도해 주세요"),
     ANALYSIS_QUEUE_FULL(HttpStatus.TOO_MANY_REQUESTS, "지금 분석이 밀려 있어요. 잠시 뒤에 다시 시도해 주세요"),
+    // 하루 한도 (팀 전체, 한국 시간 자정에 다시 채워짐). "잠시 뒤 다시"와 화면에서 구분하려고 코드를 나눔
+    ANALYSIS_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 영상 분석 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
+    KEY_MESSAGE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 메시지 자동 추출 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
+    COACH_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI 코치 질문 횟수를 다 썼어요. 내일 다시 물어봐 주세요"),
     REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
     ENGINE_PROJECT_NOT_LINKED(HttpStatus.CONFLICT, "이 제안은 아직 엔진 발표 건에 연결되지 않았어요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
@@ -40,6 +61,17 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요"),
     ENGINE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "분석 엔진에 연결할 수 없어요"),
     ENGINE_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "분석 엔진이 다른 분석을 하고 있어요. 잠시 뒤 다시 시도해 주세요"),
+    // 엔진 AI가 2분 안에 답을 못 줌. 엔진은 끝까지 만들고 있어서 하루 한도에서 돌려주지 않음 (#139 인서 님 2)
+    ENGINE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI가 답을 만드는 데 오래 걸려 기다리지 못했어요. 잠시 뒤 다시 시도해 주세요"),
+    // 실시간 받아쓰기 (Q&A 연동)
+    LIVE_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "실시간 받아쓰기를 찾을 수 없어요"),
+    LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),
+    // 질의응답 음성 접속권 (Q&A 서버)
+    QA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요"),
+    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "분석이 끝난 회차가 있어야 질의응답을 시작할 수 있어요"),
+    QA_NEEDS_PROPOSAL(HttpStatus.CONFLICT, "질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요"),
+    QA_TALK_GONE(HttpStatus.CONFLICT, "질의응답 서버가 다시 켜져 이 연습을 잊었어요. 질의응답 연습을 한 번 더 시작하면 다음 연습 질문을 고를 수 있어요"),
+    LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),

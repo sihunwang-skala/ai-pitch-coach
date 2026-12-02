@@ -7,6 +7,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.PresignedUpload;
 import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.proposal.ProposalAccess;
 import com.captainq.coach.video.dto.VideoCompleteResponse;
 import com.captainq.coach.video.dto.VideoUploadRequest;
 import com.captainq.coach.video.dto.VideoUploadResponse;
@@ -31,7 +32,15 @@ class VideoServiceTest {
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
-    private final VideoService service = new VideoService(videoRepository, attemptRepository, objectStorage);
+    private final ProposalAccess proposalAccess = allowAll();
+    private final VideoService service = new VideoService(videoRepository, attemptRepository, objectStorage, proposalAccess);
+
+    // 주인 확인은 ProposalOwnershipIntegrationTest에서. 여기서는 모두 내 제안으로 봄
+    private static ProposalAccess allowAll() {
+        ProposalAccess access = mock(ProposalAccess.class);
+        when(access.canAccess(any())).thenReturn(true);
+        return access;
+    }
 
     private final Attempt attempt = Attempt.uploaded(mock(Proposal.class), 1);
 

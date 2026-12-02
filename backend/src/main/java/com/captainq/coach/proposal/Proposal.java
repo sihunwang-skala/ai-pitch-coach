@@ -9,14 +9,21 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.Table;
 import lombok.AccessLevel;
+import org.hibernate.annotations.DynamicUpdate;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 
+// DynamicUpdate: 바뀐 칸만 UPDATE (touch()가 updatedAt만 쓰게). 엔진에 보낸 버전·발표 건 번호는 다른 요청이 쿼리로 바꾸는 칸이라
+// 엔티티 전체를 쓰면 그 사이 바뀐 값을 예전 값으로 덮을 수 있음 (#149 인서 님)
+@DynamicUpdate
 @Entity
+@Table(indexes = @Index(name = "idx_proposal_owner", columnList = "owner_id"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Proposal extends BaseTimeEntity {
@@ -55,6 +62,11 @@ public class Proposal extends BaseTimeEntity {
     private Integer engineRfpVersion;
     private Integer engineProposalDocVersion;
 
+    // 주인 (users.id). 목록·조회는 내 것만 (ProposalAccess). 회차·문서·리포트·질의응답은 제안을 따라감.
+    // null = 로그인 전에 만든 제안 → 서버가 켜질 때 계정 user1에게 줌 (DemoAccountSeeder)
+    @Column(name = "owner_id")
+    private Long ownerId;
+
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,
                      LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes){
@@ -66,6 +78,10 @@ public class Proposal extends BaseTimeEntity {
         this.qaMinutes = qaMinutes;
         this.currentStep = 1;
         this.status = ProposalStatus.IN_PROGRESS;
+    }
+
+    public void assignOwner(Long ownerId) {
+        this.ownerId = ownerId;
     }
 
     @Override

@@ -115,6 +115,28 @@ class EngineClientTest {
         return JSON.readValue(((MockClientHttpRequest) request).getBodyAsString(), Map.class);
     }
 
+    // ── 스크립트 ──
+
+    @Test
+    void 스크립트는_script_text_칸만_보냄() { // 다른 칸(발표 자료 글 등)은 그대로 두게
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.PUT))
+                .andExpect(request -> assertThat(bodyOf(request))
+                        .isEqualTo(Map.of("script_text", "[슬라이드 1]\n안녕하십니까.")))
+                .andRespond(withSuccess());
+
+        engineClient.updateProjectScript("p1", "[슬라이드 1]\n안녕하십니까.");
+        server.verify();
+    }
+
+    @Test
+    void 스크립트_넣기_엔진_500이면_ENGINE_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/projects/p1")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> engineClient.updateProjectScript("p1", "[슬라이드 1]\n안녕하십니까."))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
     // ── 꼭 전달할 메시지 ──
 
     @Test
@@ -132,8 +154,8 @@ class EngineClientTest {
     }
 
     @Test
-    void 메시지_자동_추출은_후보를_돌려주고_빈_글은_뺌() {
-        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andExpect(method(HttpMethod.POST))
+    void 메시지_자동_추출은_저장하지_말라고_보내고_후보를_돌려주며_빈_글은_뺌() { // save=false: 엔진 기본값과 상관없이
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("""
                         {"messages": [
                           {"text": " 6개월 안에 전환 ", "why": "일정 슬라이드의 핵심", "slide": 3, "quote": "…", "source": "자동 추출"},
@@ -148,7 +170,7 @@ class EngineClientTest {
 
     @Test
     void 메시지_자동_추출_엔진_400이면_발표_자료부터_올리라는_KEY_MESSAGE_NEEDS_SLIDES() { // 발표 자료·스크립트가 없음
-        server.expect(requestTo("http://engine/api/projects/p1/messages/auto"))
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"detail\": \"발표 자료나 스크립트를 먼저 넣으세요\"}"));
 
@@ -158,10 +180,32 @@ class EngineClientTest {
     }
 
     @Test
-    void 메시지_자동_추출_시간_초과면_잠시_뒤_다시_하라는_ENGINE_BUSY() { // 엔진이 분석을 끝낼 때까지 기다리다 2분이 지남
-        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andRespond(request -> {
+    void 메시지_자동_추출_자료가_너무_길면_줄이라는_KEY_MESSAGE_SOURCE_TOO_LONG() { // 엔진 413 (#126) — 다시 보내도 같음
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.CONTENT_TOO_LARGE).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"모델 입력 한도\"}"));
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.KEY_MESSAGE_SOURCE_TOO_LONG);
+    }
+
+    @Test
+    void 메시지_자동_추출_시간_초과면_503과_나눠_ENGINE_TIMEOUT() { // 엔진은 계속 뽑고 있음 → 하루 한도에서 돌려주지 않으려고 (#139)
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
             throw new HttpTimeoutException("request timed out");
         });
+
+        assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+    }
+
+    @Test
+    void 메시지_자동_추출_엔진이_분석_중이라_503이면_ENGINE_BUSY() { // 엔진 #129: 분석 중이면 기다리지 않고 바로 503
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "30")
+                        .contentType(MediaType.APPLICATION_JSON).body("{\"detail\": \"엔진이 리허설 분석 중\"}"));
 
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
@@ -170,7 +214,7 @@ class EngineClientTest {
 
     @Test
     void 메시지_자동_추출_연결_시간_초과면_바쁨이_아니라_ENGINE_UNAVAILABLE() { // 엔진에 아예 못 닿음 (HttpTimeoutException의 하위 타입)
-        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andRespond(request -> {
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(request -> {
             throw new HttpConnectTimeoutException("connect timed out");
         });
 
@@ -181,7 +225,7 @@ class EngineClientTest {
 
     @Test
     void 메시지_자동_추출_엔진_500이면_ENGINE_UNAVAILABLE() { // AI 오류
-        server.expect(requestTo("http://engine/api/projects/p1/messages/auto")).andRespond(withServerError());
+        server.expect(requestTo("http://engine/api/projects/p1/messages/auto?save=false")).andRespond(withServerError());
 
         assertThatThrownBy(() -> engineClient.suggestMessages("p1"))
                 .isInstanceOf(BusinessException.class)
@@ -219,6 +263,17 @@ class EngineClientTest {
     }
 
     @Test
+    void AI_코치_시간_초과면_ENGINE_TIMEOUT() { // 엔진은 답을 끝까지 만들고 있음 → 하루 한도에서 돌려주지 않게 (#139)
+        server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+    }
+
+    @Test
     void AI_코치_엔진_토큰이_꺼져_403이거나_LLM_실패_503이면_COACH_UNAVAILABLE() {
         server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.FORBIDDEN));
         server.expect(requestTo("http://engine/api/reports/r1/ask")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
@@ -238,5 +293,147 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.askCoach("r1", "질문"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+    }
+
+    @Test
+    void 리허설_전_코치는_발표_건_주소로_묻고_자료_근거와_추천_문장을_받음() { // 엔진 #189
+        server.expect(requestTo("http://engine/api/projects/p1/ask")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("{\"question\": \"3장에 뭘 더 말할까요?\"}"))
+                .andRespond(withSuccess("""
+                        {"answerable": true, "answer": "보안 인증을 말해 보세요",
+                         "refs": [{"quote": "ISMS-P 인증 보유", "source": "RFP", "page": 12, "t": null, "slide": null}],
+                         "dropped_refs": 0, "unverified_numbers": [], "unverified_quotes": [],
+                         "suggestion": {"slide": 3, "sentence": "저희는 ISMS-P 인증을 보유하고 있습니다.", "after": "보안을 중시합니다."},
+                         "message_streaks": [], "materials_trimmed": false, "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var answer = engineClient.askProjectCoach("p1", "3장에 뭘 더 말할까요?");
+
+        assertThat(answer.refs()).extracting("quote", "source", "page", "t", "slide")
+                .containsExactly(tuple("ISMS-P 인증 보유", "RFP", 12, null, null));
+        assertThat(answer.suggestion()).extracting("slide", "sentence", "after")
+                .containsExactly(3, "저희는 ISMS-P 인증을 보유하고 있습니다.", "보안을 중시합니다.");
+    }
+
+    @Test
+    void 리허설_전_코치가_404면_리포트_문구가_아니라_COACH_UNAVAILABLE() { // 발표 건 없음·엔진 #189 배포 전 (#192 인서 님 1)
+        server.expect(requestTo("http://engine/api/projects/p1/ask")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.askProjectCoach("p1", "질문"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.COACH_UNAVAILABLE);
+    }
+
+    @Test
+    void 코치_첫_말은_리포트_회차가_있으면_sid로_그_회차까지_셈() {
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener?sid=r2")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"text": "2회차까지 '보안 인증' 메시지를 한 번도 말하지 않았어요", "message_id": "M1",
+                         "message_text": "보안 인증", "missed_in_a_row": 2, "judged": 2}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.fetchCoachOpener("p1", "r2")).get()
+                .extracting("text", "messageText", "missedInARow")
+                .containsExactly("2회차까지 '보안 인증' 메시지를 한 번도 말하지 않았어요", "보안 인증", 2);
+    }
+
+    @Test
+    void 코치_첫_말이_null이거나_엔진_오류면_빈_Optional() { // 첫 말은 없어도 되는 기능 → 화면 기본 인사
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener"))
+                .andRespond(withSuccess("null", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener?sid=r9"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+        server.expect(requestTo("http://engine/api/projects/p1/coach_opener")).andRespond(withServerError());
+
+        assertThat(engineClient.fetchCoachOpener("p1", null)).isEmpty();
+        assertThat(engineClient.fetchCoachOpener("p1", "r9")).isEmpty();
+        assertThat(engineClient.fetchCoachOpener("p1", null)).isEmpty();
+    }
+
+    // ── 실시간 받아쓰기 (Q&A 연동) ──
+
+    @Test
+    void 받아쓰기_세션을_열면_live_id를_돌려줌() {
+        server.expect(requestTo("http://engine/api/live/sessions")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"live_id\": \"abc123def456\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.openLiveSession()).isEqualTo("abc123def456");
+    }
+
+    @Test
+    void 음성_조각을_offset_live_id와_함께_보내고_걸린_시간을_받음() {
+        server.expect(requestTo("http://engine/api/live/transcribe?offset=17.500&live_id=abc"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
+                .andRespond(withSuccess("{\"words\": [{\"start\": 18.1, \"end\": 18.6, \"word\": \"안녕\", \"prob\": 0.9}],"
+                        + " \"ms\": 812}", MediaType.APPLICATION_JSON));
+
+        var transcript = engineClient.transcribeLive("abc", 17.5, new byte[6400]);
+
+        assertThat(transcript.words()).hasSize(1);
+        assertThat(transcript.ms()).isEqualTo(812L);
+    }
+
+    @Test
+    void 받아_적은_글을_since_final과_함께_꺼냄() {
+        server.expect(requestTo("http://engine/api/live/sessions/abc/transcript?since=12.40&final=false"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"live_id\": \"abc\", \"final\": false, \"text\": \"오늘 시작합니다.\","
+                        + " \"sentences\": [], \"next_since\": 25.1, \"received_until\": 30.0, \"confirmed_until\": 27.5,"
+                        + " \"chunks\": 2, \"missing\": [[0.0, 0.8]], \"quiet\": [], \"last_chunk_ms\": 900}",
+                        MediaType.APPLICATION_JSON));
+
+        var text = engineClient.fetchLiveTranscript("abc", 12.4, false);
+
+        assertThat(text.text()).isEqualTo("오늘 시작합니다.");
+        assertThat(text.nextSince()).isEqualTo(25.1);
+        assertThat(text.receivedUntil()).isEqualTo(30.0);
+        assertThat(text.missing()).containsExactly(List.of(0.0, 0.8));
+        assertThat(text.lastChunkMs()).isEqualTo(900L);
+    }
+
+    @Test
+    void 엔진에_받아쓰기_세션이_없으면_LIVE_SESSION_NOT_FOUND() { // 2시간 안 쓰여 지워졌거나 엔진을 다시 켬
+        server.expect(requestTo("http://engine/api/live/sessions/abc/transcript?since=0.00&final=true"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> engineClient.fetchLiveTranscript("abc", 0, true))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_NOT_FOUND);
+    }
+
+    @Test
+    void 문서_질문_재료는_qa_materials_칸만_꺼냄() {
+        server.expect(requestTo("http://engine/api/projects/p1/qa_materials")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"stage\": \"document\", \"qa_materials\": [{\"key\": \"rfp-1\"}],"
+                        + " \"qa_materials_info\": null, \"qa_cards\": []}", MediaType.APPLICATION_JSON));
+
+        var materials = engineClient.fetchDocumentQaMaterials("p1");
+
+        assertThat(materials.isArray()).isTrue();
+        assertThat(materials.get(0).path("key").asString()).isEqualTo("rfp-1");
+    }
+
+    @Test
+    void 음성_조각_모양이_틀려_엔진_400이면_LIVE_AUDIO_INVALID() {
+        server.expect(requestTo("http://engine/api/live/transcribe?offset=0.000&live_id=abc"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"0.2~34초 PCM16 음성만 받음\"}"));
+
+        assertThatThrownBy(() -> engineClient.transcribeLive("abc", 0, new byte[6400]))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_AUDIO_INVALID);
+    }
+
+    @Test
+    void 엔진_발표_건의_RFP_제안서_글을_꺼냄() { // Q&A 시작(/api/talk/start)에 넘김
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"id\": \"p1\", \"title\": \"신사업\", \"rfp_text\": \"평가항목 | 배점\","
+                        + " \"proposal_text\": null, \"messages\": []}", MediaType.APPLICATION_JSON));
+
+        var texts = engineClient.fetchProjectTexts("p1");
+
+        assertThat(texts.rfpText()).isEqualTo("평가항목 | 배점");
+        assertThat(texts.proposalText()).isNull();
     }
 }

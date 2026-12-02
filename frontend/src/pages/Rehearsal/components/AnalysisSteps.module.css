@@ -128,6 +128,18 @@
   color: var(--color-text-sub);
 }
 
+/* 멈춘 단계 (분석 실패 창): 빨간 동그라미 + 흰 아이콘, 이름도 빨강 */
+.failed .circle {
+  border-color: transparent;
+  background: var(--color-danger);
+  color: var(--color-on-primary);
+}
+
+.failed .label {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
+}
+
 .queued {
   font-size: var(--font-base);
   text-align: center;

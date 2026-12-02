@@ -7,6 +7,7 @@ import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.live.LiveQaRelay;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
@@ -57,9 +58,10 @@ class AttemptAnalysisServiceTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
+    private final LiveQaRelay liveQaRelay = mock(LiveQaRelay.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker);
+            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -93,6 +95,7 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(DONE_REPORT));
+        verify(liveQaRelay).sendQaMaterials(3L, DONE_REPORT); // 저장한 뒤 질문 재료를 Q&A로 (실시간 받아쓰기한 회차만 실제로 보냄)
     }
 
     @Test
@@ -102,10 +105,11 @@ class AttemptAnalysisServiceTest {
         Video video = Video.requested(attempt, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
         video.assignTimelineKey("videos/3/12/timeline.json");
+        org.springframework.test.util.ReflectionTestUtils.setField(video, "id", 12L);
         when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
         when(objectStorage.get("videos/3/12/timeline.json")).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
         when(objectStorage.createDownloadUrl("videos/3/12/original.mp4")).thenReturn("https://s3/new-url");
-        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L), eq("attempt-3-2"))).thenReturn("r2");
+        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L), eq("attempt-3-video-12-2"))).thenReturn("r2");
 
         service.refreshStatus(7L, 3L);
 
@@ -275,11 +279,12 @@ class AttemptAnalysisServiceTest {
         service.startAnalysis(7L, 5L, 12L, timeline);
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("attempt-5-1"));
+        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("attempt-5-video-12-1"));
         assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10");
         ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
         assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 다시 요청할 때도 같은 발표 건
+        verify(liveQaRelay).linkAttempt(eq(7L), any(), eq(5L)); // 실시간 받아쓰기 세션이 있으면 이 회차와 이어 둠
     }
 
     @Test
@@ -385,7 +390,7 @@ class AttemptAnalysisServiceTest {
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
         verify(engineClient, org.mockito.Mockito.times(2))
                 .requestAnalysis(anyString(), anyString(), anyString(), eq(5L), keys.capture());
-        assertThat(keys.getAllValues()).containsExactly("attempt-5-1", "attempt-5-1"); // 같은 접수 = 같은 키
+        assertThat(keys.getAllValues()).containsExactly("attempt-5-video-12-1", "attempt-5-video-12-1"); // 같은 접수 = 같은 키
         verify(attemptService).saveAnalysisStarted(eq(5L), eq("t2"), eq(12L), anyString(), eq("r1"));
     }
 
@@ -397,11 +402,11 @@ class AttemptAnalysisServiceTest {
         when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("A"));
         when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r1");
         when(attemptService.saveAnalysisStarted(eq(5L), eq("A"), anyLong(), anyString(), anyString()))
-                .thenThrow(new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS));
+                .thenThrow(new BusinessException(ErrorCode.ANALYSIS_START_RETRY));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.startAnalysis(7L, 5L, 12L, timeline()))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ATTEMPT_INVALID_STATUS);
+                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_START_RETRY);
         verify(attemptService).releaseAnalysisClaim(5L, "A"); // A 표시로만 → 넘겨받은 B의 선점은 그대로 (AttemptServiceTest)
     }
 }

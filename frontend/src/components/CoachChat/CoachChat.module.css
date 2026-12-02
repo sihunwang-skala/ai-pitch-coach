@@ -1,4 +1,4 @@
-/* AI 코치 대화창 (리포트 오른쪽 아래). 화면에 붙어 있어서 리포트를 스크롤해도 그 자리 */
+/* AI 코치 대화창 (화면 오른쪽 아래). 화면에 붙어 있어서 스크롤해도 그 자리 */
 
 /* 닫혀 있을 때: 동그란 버튼 */
 .fab {
@@ -16,6 +16,11 @@
   font-weight: var(--font-weight-bold);
   box-shadow: 0 8px 24px var(--color-shadow);
   cursor: pointer;
+}
+
+/* 창을 닫은 뒤 버튼이 다시 나타날 때: 작게 흐리게 → 원래대로 */
+.fabReturn {
+  animation: coach-fab-in 0.18s ease-out;
 }
 
 .fab:focus-visible,
@@ -44,6 +49,83 @@
   background: var(--color-surface);
   box-shadow: 0 8px 24px var(--color-shadow);
   overflow: hidden;
+  transform-origin: bottom right; /* 버튼이 있던 오른쪽 아래에서 커지고 그쪽으로 줄어듦 */
+  animation: coach-open 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 닫는 중: 줄어들며 흐려짐. 끝나면(animationend) 창이 빠지고 버튼이 나타남 */
+.panel.closing {
+  animation: coach-close 0.18s ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes coach-open {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-3)) scale(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes coach-close {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(var(--space-3)) scale(0.92);
+  }
+}
+
+@keyframes coach-fab-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 움직임 줄이기 설정: 크기는 그대로 두고 흐려지기만 (닫힘 신호가 오도록 움직임은 남김) */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes coach-open {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes coach-close {
+    from {
+      opacity: 1;
+    }
+
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes coach-fab-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
 }
 
 .head {
@@ -230,6 +312,10 @@
   outline-offset: 0;
 }
 
+.input:disabled {
+  cursor: not-allowed;
+}
+
 .input {
   flex: 1;
   min-width: 0;
@@ -261,10 +347,122 @@
   cursor: default;
 }
 
-/* 리포트 PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
+/* ── 늘 열려 있는 카드 (발표 스크립트 화면 오른쪽 칸, 피그마 aside.card.coach) ──
+   놓일 자리(높이)는 부르는 화면이 정함: position: relative인 칸을 꽉 채움 → 대화가 길어져도 카드가 커지지 않고 안에서 스크롤 */
+.docked {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  padding: var(--space-4-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  overflow: hidden;
+}
+
+.docked .head {
+  padding-left: var(--space-3);
+}
+
+.docked .log {
+  gap: var(--space-3-5);
+}
+
+.docked .turn {
+  gap: var(--space-3-5);
+}
+
+/* 코치의 말: 동그란 ✦ + 글 (말풍선 없음) */
+.coachLine {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+
+.avatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-coach-avatar);
+  height: var(--size-coach-avatar);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+}
+
+.docked .answer {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  line-height: var(--line-height-coach);
+}
+
+.docked .answerText {
+  line-height: var(--line-height-coach);
+}
+
+/* 실패 문구는 빨간 칸 그대로 */
+.docked .failed {
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-danger-bg);
+}
+
+/* 내 질문: 옅은 회색 말풍선 */
+.docked .question {
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+  color: var(--color-text);
+  line-height: var(--line-height-coach);
+}
+
+/* 칩: 대화와 입력칸 사이, 모서리 10 */
+.docked .suggestions {
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+}
+
+.docked .suggestion {
+  border-radius: var(--radius-md);
+}
+
+.suggestion:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.docked .inputBox {
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+}
+
+/* 동그란 보내기 버튼 (화살표) */
+.docked .send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-coach-send);
+  height: var(--size-coach-send);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+
+/* 피그마: 비어 있을 때도 진한 버튼 그대로 */
+.docked .send:disabled {
+  opacity: 1;
+}
+
+/* 인쇄·PDF로 저장할 때는 빼기 (종이에서 물을 수 없음) */
 @media print {
   .fab,
-  .panel {
+  .panel,
+  .docked {
     display: none;
   }
 }

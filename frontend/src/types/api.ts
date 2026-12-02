@@ -34,10 +34,55 @@ export interface CompareMetric {
   deltaLevel: BadgeLevel | null; // 변화가 좋은지 나쁜지. 판단하지 않으면 null
 }
 
+// ── 회차 비교 v4 (피그마 '리포트 · 회차 비교') — 백엔드가 아직 주지 않는 칸 (합의용 초안) ──
+// 회차마다 숫자만 오고, 고른 두 회차의 차이·목표 판정은 화면이 계산함 (pages/Compare/compareRules.ts)
+// 어느 두 회차를 비교할지 화면에서 고르기 때문 (첫 회차와 / 직전 회차와 / 직접 고르기)
+
+// 항목 점수 한 줄 (전달력 · 시선·안정감 · 구성)
+export interface CompareItemScore {
+  key: string; // 엔진 항목 이름, 예 'delivery'
+  label: string;
+  score100: number | null; // 100점. 측정 못 했으면 null
+}
+
+// 그 회차에 묶인 질의응답 연습의 숫자 (비율은 화면이 계산)
+export interface CompareQa {
+  questionCount: number; // 받은 질문(= 전체 답변) 수
+  followupReceived: number; // 받은 꼬리질문 수
+  followupHandled: number; // 받아낸 꼬리질문 수 (판정이 '맞음'인 꼬리질문)
+  unanswered: number; // 답 못한 답변 수
+}
+
+export interface CompareRound {
+  attemptId: number;
+  attemptNo: number; // 1부터 시작
+  date: string; // 연습한 시각, 예 '2026-11-12T14:07:00'
+  total100: number | null; // 발표 점수 100점 (발표 리포트의 ReportScore.total100과 같은 값)
+  items: CompareItemScore[]; // 회차마다 같은 순서
+  durationSec: number | null; // 발표 시간(초)
+  fillerCount: number | null; // 군말 횟수
+  fillerInRange: boolean | null; // 군말이 기준 안인지. 모르면 null
+  fillerWords: { word: string; count: number }[]; // 자주 나온 군말, 많이 나온 것부터
+  gazeRatio: number | null; // 화면(청중)을 본 비율 0~1
+  keywords: { text: string; delivered: boolean }[] | null; // 핵심 키워드마다 전달했는지. 키워드 없이 분석했으면 null
+  qa: CompareQa | null; // 그 회차에 묶인 질의응답 연습이 없으면 null
+}
+
+// 목표 값 — 화면에 숫자를 박아 두지 않게 서버가 줌
+export interface CompareTargets {
+  presentationMinutes: number | null; // 제한 시간(분). 안 정했으면 null
+  gazeRatio: number; // 시선 유지 목표 (예 0.6 = 60% 이상)
+  followupHandledRatio: number; // 꼬리질문 받아낸 비율 목표 (예 0.7 이상)
+  unansweredRatio: number; // 답 못한 비율 목표 (예 0.1 이하)
+}
+
 export interface CompareView {
   attempts: CompareAttempt[]; // 회차 번호 오름차순. 회차가 없으면 빈 배열
   metrics: CompareMetric[];
   coachingPoints: string[]; // 다음 회차 코칭 포인트. 없으면 빈 배열
+  // 아래 둘은 백엔드가 주기 시작하면 '?'를 뺌. 없으면 화면은 예전 모양(표 · 막대)을 보여 줌
+  rounds?: CompareRound[]; // 회차 번호 오름차순, attempts와 같은 회차
+  targets?: CompareTargets;
 }
 
 // 내 제안 목록 — 카드 하나 (GET /api/proposals)
@@ -61,6 +106,15 @@ export interface DocumentResponse {
   version: number; // 같은 종류를 다시 올릴 때마다 1씩 증가
   pageCount: number | null; // 쪽 장 수, 추출 전이면 null
   extractStatus: ExtractStatus;
+}
+
+// 문서 업로드 주소 (POST /api/proposals/{proposalId}/documents/uploads) — 영상 올리기와 같은 방식
+// 이 주소로 파일을 본문에 그대로 PUT(headers를 하나도 빼지 않고) → uploadKey로 업로드 완료(POST …/documents/complete)
+export interface DocumentUploadResponse {
+  uploadKey: string;
+  uploadUrl: string; // S3 presigned PUT 주소 (로컬은 백엔드의 가짜 저장소 주소)
+  headers: Record<string, string>;
+  expiresAt: string; // 한국 시간, 예 '2026-12-01T22:15:00'
 }
 
 // ───────────── 회차 · 영상 · 분석 (승민) ─────────────
@@ -267,7 +321,7 @@ export interface ReportMessages {
 export interface ReportNumberMismatch {
   sentence: string | null; // 숫자를 말한 문장
   said: string | null; // 말한 숫자 조각 (예 '6개월')
-  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름)
+  kind: string | null; // '틀림'(우리 문서와 다름) / '질문 나올 수 있음'(RFP와 다름) / 보류(형식 1.7: '확인해 보세요' 등, numberKindChip)
   source: string | null; // '제안서' / 'RFP' / '발표 자료·스크립트'
   docFragment: string | null; // 문서 쪽 숫자 (예 '7개월')
   docSentence: string | null; // 문서 쪽 문장
@@ -428,6 +482,8 @@ export interface ScriptSlide {
   slideNo: number; // 1부터 시작
   title: string | null; // 장표 제목. 읽지 못했으면 null
   sourceText: string | null; // 장표에서 읽은 글자(초안의 근거). 없으면 null
+  // 장표 그림 주소 (1시간쯤 뒤 만료 → 못 불러오면 스크립트를 다시 받음). 아직 안 만들었거나 만들지 못했으면 null → 제목을 보여 줌
+  imageUrl: string | null;
   text: string; // 스크립트 본문. 아직 안 썼으면 빈 글자
   aiDraft: boolean; // AI가 쓴 초안 그대로면 true, 사용자가 고쳤으면 false
   estimatedSec: number; // 이 장을 말하는 데 걸리는 예상 시간
@@ -437,6 +493,9 @@ export interface ScriptSlide {
 
 export interface ScriptView {
   slides: ScriptSlide[]; // 장 번호 오름차순. 발표 자료를 올리기 전이면 빈 배열
+  // 지금 올려 둔 발표 자료가 어느 파일인지 ("문서 번호-v버전"). 자료가 없으면 null
+  // 자료가 바뀐 것을 알아채는 데만 씀 → 장표 그림을 새로 기다림 (queries/script.ts)
+  slidesKey: string | null;
   keywords: ScriptKeyword[];
   estimatedTotalSec: number;
   limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null
@@ -540,24 +599,48 @@ export interface MyQuestionsUpdateRequest {
   questions: { text: string }[]; // id는 보내지 않음
 }
 
-// ── AI 코치 (POST /api/proposals/{proposalId}/attempts/{attemptId}/coach) — 리포트 근거로 질문 하나에 답 하나, 저장 안 함 ──
+// ── AI 코치 (POST /api/proposals/{proposalId}/coach) — 질문 하나에 답 하나, 저장 안 함 ──
+// attemptId가 있으면 그 회차 리포트 + 올린 자료를 근거로, 없으면(리허설 전) 올린 자료만 근거로 답함 (백엔드 #192 · 엔진 #189)
 export interface CoachQuestionRequest {
   question: string; // 1~500자
+  attemptId?: number; // 근거로 삼을 회차. 리허설 전이면 넣지 않음
 }
 
+// 근거가 어디서 나왔나: 발표 전사문 · 스크립트 · 장표 · RFP · 제안서 · 핵심 메시지
+export type CoachRefSource = 'TRANSCRIPT' | 'SCRIPT' | 'SLIDES' | 'RFP' | 'PROPOSAL' | 'MESSAGE';
+
 export interface CoachRef {
-  quote: string; // 발표자가 실제로 한 말 (전사문에 그대로 있는 것만)
-  startSec: number | null; // 그 말을 한 시각(초). 누르면 영상이 그 시각부터 재생
+  quote: string; // 근거 글 (발표자가 한 말 또는 자료의 글)
+  source: CoachRefSource;
+  page: number | null; // TRANSCRIPT · SCRIPT · SLIDES는 장 번호, RFP · PROPOSAL은 쪽. 모르면 null
+  startSec: number | null; // 그 말을 한 시각(초) — TRANSCRIPT만. 누르면 영상이 그 시각부터 재생
   slide: number | null; // 그때 장 번호. 모르면 null
   slideInAnswer: boolean | null; // 답이 말한 장과 같은가. false면 다른 장에서 한 말
 }
 
+// 스크립트에 넣을 추천 문장 — [스크립트에 넣기]로 그 장에 바로 넣음
+export interface CoachSuggestion {
+  slideNo: number; // 넣을 장 (지금 스크립트에 있는 장만 옴)
+  text: string; // 넣을 문장
+  after: string | null; // 그 장의 이 문장 바로 뒤에 넣음 (지금 스크립트에 그대로 있는 글). null이면 장 끝
+  seconds: number; // 말하는 예상 시간(초) — 스크립트 화면 예상 시간과 같은 식 (공백 뺀 글자 ÷ 5, 올림)
+}
+
 export interface CoachAnswer {
-  answerable: boolean; // false면 리포트로 답할 수 없는 질문 (answer가 그 안내)
+  answerable: boolean; // false면 근거로 답할 수 없는 질문 (answer가 그 안내)
   answer: string;
   refs: CoachRef[];
-  unverifiedNumbers: string[]; // 리포트·전사문·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
-  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 전사문·리포트에 없는 말
+  unverifiedNumbers: string[]; // 근거·질문에 없는 숫자 — AI가 지어냈을 수 있어 '확인 필요'로 보여 줌
+  unverifiedQuotes: string[]; // 답에 따옴표로 썼는데 근거에 없는 말
+  suggestion: CoachSuggestion | null; // 추천 문장이 없는 답이면 null
+}
+
+// 창을 열 때 코치가 먼저 거는 한 줄 (GET /api/proposals/{proposalId}/coach/opener?attemptId=)
+// 회차들의 메시지 연속 빠짐으로 코드가 만듦 (LLM 없음 → 하루 한도 안 씀). 할 말이 없으면 204 → null
+export interface CoachOpener {
+  text: string; // 예 "2회차까지 '…' 메시지를 한 번도 말하지 않았어요"
+  messageText: string; // 빠뜨린 메시지 글 — 이 글로 "넣을 문장 추천해 줘" 질문을 만듦
+  missedInARow: number; // 몇 회차 연속 빠뜨렸나
 }
 
 // ── 핵심 키워드 (꼭 전달할 메시지) — 자료 올리기 화면의 '2. 핵심 키워드 정리' ──
@@ -580,4 +663,153 @@ export type KeyMessageItem = Omit<KeyMessage, 'id'>;
 
 export interface KeyMessagesUpdateRequest {
   messages: KeyMessageItem[]; // 보낸 순서가 화면 순서. 빈 목록이면 모두 지움
+}
+
+// POST /api/proposals/{proposalId}/key-messages/auto → KeyMessageSuggestion[]
+// 엔진 AI가 자료에서 뽑은 후보 (저장 안 됨 — 화면이 목록에 넣고 PUT으로 저장). 오래 걸릴 수 있음 (최대 2분)
+export interface KeyMessageSuggestion {
+  text: string;
+  why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
+  slide: number | null; // 근거가 있는 장. 모르면 null
+}
+
+// ── 로그인·회원가입 (/api/auth) ─────────────────────────────
+// 간편 로그인 서비스. 주소에는 소문자(google)로 들어감. 카카오·네이버는 12/2에 뺌
+export type SocialProvider = 'google';
+// 계정을 만든 방법 (이메일 가입 + 구글 간편 로그인)
+export type AuthProvider = 'EMAIL' | 'GOOGLE';
+
+// 로그인한 사용자 — GET /api/auth/me, POST /api/auth/login·signup 응답
+export interface AuthUser {
+  userId: number;
+  name: string;
+  email: string;
+  provider: AuthProvider;
+}
+
+// POST /api/auth/signup
+export interface SignupRequest {
+  name: string;
+  email: string;
+  password: string;
+  agreedToTerms: boolean;
+}
+
+// POST /api/auth/login
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+// ── 질의응답 리포트 (GET /api/proposals/{proposalId}/qa/report) — 백엔드 #193 · Q&A 서버 #188 ──
+// 마지막으로 분석이 끝난 회차의 발표에서 마지막 연습 하나. 채점 중이면 GRADING → 1~2초 뒤 다시 받음
+// READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음
+export type QaReportStatus = 'READY' | 'GRADING' | 'FAILED' | 'NONE';
+
+export interface QaReportResponse {
+  status: QaReportStatus;
+  report: QaReport | null; // READY일 때만
+}
+
+// 답 판정 — 채점 전이거나 평가에 실패한 답은 null
+export type QaVerdict = '맞음' | '부분 맞음' | '틀림' | '모름';
+
+export interface QaReport {
+  practice: number; // 몇 번째 연습 (녹화를 새로 해도 이어짐)
+  // 아래 ?가 붙은 칸은 Q&A #196 · 백엔드 be-qa-report-fields부터 옴. 그 전 서버나 예전에 저장한 리포트는 없거나 null
+  practicedAt?: string | null; // 이 연습이 끝난 시각 (ISO-8601, UTC)
+  practiceDates?: Record<string, string> | null; // 연습 번호 → 끝난 시각 (Q&A 서버가 지금 들고 있는 연습만)
+  summary: QaReportSummary;
+  evaluators: QaEvaluatorCard[]; // 위원별 카드
+  sets: QaQuestionSet[]; // 질문과 꼬리질문 묶음 (위원이 처음 물은 질문 하나 + 그 꼬리질문·끼어들기)
+  unanswered: QaUnanswered[]; // 답하지 못한 질문
+  comingBack: QaComingBack; // 다음 연습에 다시 나오는 질문
+}
+
+export interface QaReportSummary {
+  verdicts: Partial<Record<QaVerdict, number>>; // 판정별 답 수
+  avgSeconds: number | null; // 평균 답변 시간(초)
+  answers: number | null; // 답한 수
+  first: number | null; // 처음 질문 수
+  followups: number | null; // 꼬리질문 수
+  interjections: number | null; // 끼어들기 수
+  graded: number | null; // 채점한 답 수
+}
+
+// 위원별 판정: 잘 받아냄 · 흔들림 · 막힘 · 평가하지 못함
+export interface QaEvaluatorCard {
+  key: string; // business · tech · security · price · people · external
+  name: string; // 예 "기술 평가위원"
+  verdict: string;
+  looksAt?: string | null; // 위원이 보는 것 (예 "구조, 개발, 데이터, AI …")
+  questions: number | null;
+  followups: number | null;
+  interjections: number | null;
+  good: string[];
+  improve: string[];
+}
+
+// 묶음 상태: 충분 · 보통 · 약함 · 답변 없음 · 평가하지 못함
+export interface QaQuestionSet {
+  n: number;
+  evaluator: string; // 위원 key (evaluators의 key와 같음)
+  status: string;
+  followups: number | null;
+  interjections: number | null;
+  talkSeconds?: number | null; // 대화 시간: 질문을 읽기 시작해서 마지막 답변이 끝날 때까지(초)
+  items: QaAnswerItem[];
+}
+
+export type QaItemKind = 'question' | 'followup' | 'interjection';
+
+export interface QaAnswerItem {
+  n: number;
+  ref?: string | null; // 묶음 안 번호: 질문 "3", 꼬리질문·끼어들기 "3-1"
+  kind: QaItemKind;
+  label: string | null; // 예 "질문" · "꼬리질문"
+  question: string;
+  answer: string | null; // 발표자가 답한 말 (받아쓰기)
+  verdict: QaVerdict | null;
+  tags: string[]; // 예 "근거 없음"
+  seconds: number | null; // 답하는 데 걸린 시간
+  good: string | null;
+  improve: string | null;
+  betterAnswer: string | null; // 자료에서 만든 예시 답. 빈 글이면 못 만듦
+  needsCheck: boolean | null;
+  evidence: { source: string; quote: string }[]; // 예시 답의 근거 (제안서 · RFP …)
+  lens: string | null; // 위원이 본 관점 (예 "성능·안정성")
+  mine: boolean | null; // 내가 추가한 질문
+  review: boolean | null; // 지난 연습에서 다시 나온 질문
+  interruptKind: string | null;
+}
+
+// 답 못함(모름) · 답변 없음 · 받아쓰기 실패 · 시간이 없어 묻지 못함
+export interface QaUnanswered {
+  question: string;
+  kind: QaItemKind;
+  reason: string;
+  ref?: string | null; // items의 ref와 같은 번호. 시간이 없어 묻지 못한 질문은 null
+  evaluator?: string | null; // 위원 key
+}
+
+// next: 다음 연습에 나옴 · later: 맞혀서 몇 회차 뒤 한 번 더 · done: 두 번 맞혀 끝 (화면은 next만 보여도 됨)
+export interface QaComingBack {
+  next: QaComingQuestion[];
+  later: QaComingQuestion[];
+  done: QaComingQuestion[];
+}
+
+export interface QaComingQuestion {
+  question: string;
+  reason: string | null; // 예 "틀렸거나 부족했던 질문" · "내가 추가한 질문"
+  fromPractice: number | null; // 몇 번째 연습부터 나오나
+  correct: number | null; // 맞힌 횟수
+  need: number | null; // 끝나려면 맞혀야 하는 횟수
+}
+
+// POST /api/proposals/{proposalId}/qa/report/next-round → QaComingBack
+// 리포트의 + 버튼: 다음 연습에 질문 넣기·빼기 (각 20개, 질문 500자까지). '내 질문'(매 연습 묻는 것)과 다름 — 다음 한 번만
+export interface QaNextRoundRequest {
+  add: string[];
+  remove: string[];
 }

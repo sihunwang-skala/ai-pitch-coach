@@ -57,9 +57,9 @@ class Finding(BaseModel):
     type: Literal["improve", "good", "hold"] = Field(description="고칠 점 / 잘한 점 / 판단 보류")
     start: float = Field(description="영상 시작부터 초")
     end: float
-    text: str = Field(description="보여 줄 문장", examples=["말이 빨라요 (약 369음절/분, 평소 277)"])
+    text: str = Field(description="보여 줄 문장", examples=["이 구간 말 속도 약 369음절/분 · 이번 발표 평균 277"])
     code: str = Field(description="종류: FAST_SPEECH, SLOW_SPEECH, QUIET_VOICE, TRAILING_DROP, FILLER, MID_PAUSE, "
-                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE", examples=["FAST_SPEECH"])
+                                  "GAZE_AWAY, FACE_TOUCH, BODY_SWAY, LONG_SILENCE, FACE_NOT_VISIBLE, GOOD_GESTURE, SLIDE_STARE(슬라이드 쪽을 오래 보며 말함), SLIDE_REF(슬라이드를 가리키고 청중으로 돌아옴, 잘한 점)", examples=["FAST_SPEECH"])
     value: Optional[float] = Field(None, description="그 구간에서 잰 값 (속도·초·dB·횟수)")
     baseline: Optional[float] = Field(None, description="비교 기준 (본인 평소 속도 등)")
     slide: Optional[int] = Field(None, description="구간이 시작한 장 번호. 영상 OCR에서 자료의 장을 식별할 수 없으면 null")
@@ -100,6 +100,7 @@ class Report(Open):
                                                   "status 확인해 보세요/걸린 곳 없음/확인 안 함, message, items[]{where slide/speech, slide, t, quote, why, flag}}}. "
                                                   "발표 건이 없으면 null (형식 1.8)")
     questions: list[dict[str, Any]] = Field(default=[], description="리포트 예상 질문 {perspective, stance, q, direction, basis(LLM이 쓴 글)} + 형식 1.8: material_id(가장 가까운 질문 재료 id 또는 null), evidence_refs(그 재료의 원문 확인된 근거), basis_status 질문 재료 근거/근거 확인 안 됨")
+    prosody: Optional[dict[str, Any]] = Field(None, description="비교용 운율·유창성(점수 밖, v0.9 점수와 무관) {pitch_range_st(화자 맞춤 범위로 옥타브 오류를 거른 높낮이 10–90 백분위 폭, 반음), pitch_range_raw_st(거르기 전), pitch_octave_suspect_ratio, pauses{threshold_sec 0.25, count, within(절 안쪽), between(. ? ! , 뒤 경계), per_min, within_per_min, median_sec, long_count(2초 이상), count_100ms}, articulation{rate, unit 음절/초, syllables, span_sec, excluded_pause_sec, phonation_sec, pause_min_sec}, loudness_variation{sd_db, range_db, steps, step_sec 0.1}}. 말이 없으면 각 값 null")
     qa_materials: list[dict[str, Any]] = Field(default=[], description="질문 재료 한 행씩 {id, rank, type, question(씨앗), question_type, requirement_refs[], "
                                               "evidence_refs[](원문 일치 확인된 것만), speech_ref, said_at, status 새로 나옴/이월, answer_status, practice, "
                                               "priority{score, weight, points, points_factor}, carried_from, persona, attitude, estimated} (형식 1.8)")
@@ -111,6 +112,14 @@ class Report(Open):
     registry: Optional[dict[str, Any]] = Field(None, description="4축 사실 레지스트리 {facts[](RFP·제안서·슬라이드·발화), messages[]{id, evidence_status confirmed/asserted/missing, numbers}}. 발표 건이 없으면 null (형식 1.8)")
     message_quality: Optional[dict[str, Any]] = Field(None, description="메시지 품질 경고 {messages[]{id, text, warnings[]{code, text}}} — 점수 밖 '확인해 보세요'. 발표 건이 없으면 null (형식 1.8)")
 
+
+class DocQaMaterials(Open):
+    """GET /api/projects/{pid}/qa_materials — 발표 전 문서끼리 질문 재료 (구현기록 184)."""
+    stage: str = Field("documents", description="항상 documents(발표 전). 리포트의 qa_materials와 구분하려고")
+    qa_materials: list[dict[str, Any]] = Field(default=[], description="리포트 qa_materials와 같은 행 모양. type은 요건 경계·RFP와 다른 제안·산술·위험한 곳만, "
+                                              "speech_ref·said_at은 null. key가 리포트와 같은 규칙이라 리포트가 오면 key로 합침")
+    qa_materials_info: Optional[dict[str, Any]] = Field(None, description="리포트와 같은 모양 + stage. 재료가 없으면 null")
+    qa_cards: list[dict[str, Any]] = Field(default=[], description="RFP 숫자 조건 30초 카드(리포트와 같음), speech는 null")
 
 class FailedReport(BaseModel):
     schemaVersion: str = "1.1"

@@ -26,6 +26,9 @@
   .meter .bar { height: 6px; border-radius: 4px; background: var(--line); position: relative; margin-top: 6px; overflow: hidden; }
   .meter .bar .ok { position: absolute; top: 0; bottom: 0; background: var(--band); border-left: 1px solid var(--good); border-right: 1px solid var(--good); }
   .meter .bar .dot { position: absolute; top: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); transform: translateX(-4px); }
+  #lidarPanel dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 8px 0; }
+  #lidarPanel dd { margin: 0; text-align: right; word-break: keep-all; overflow-wrap: anywhere; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #lidarCue { position: sticky; top: 0; z-index: 3; padding: 12px; background: #173c35; color: white; text-align: center; font-size: clamp(22px, 4vw, 46px); }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
   .log { max-height: 180px; overflow: auto; font-size: 13px; }
   .log div { padding: 3px 0; border-bottom: 1px dashed var(--line); }
@@ -66,6 +69,7 @@
     <label><input type="checkbox" id="optHands" checked> 손 모양 인식 (손바닥 펼침·검지 들기)</label>
     <label><input type="checkbox" id="optCaps" checked> 실시간 자막 (로컬 Whisper)</label>
     <label><input type="checkbox" id="optSmile"> 미소 연습 알림</label>
+    <label id="lidarOption"><input type="checkbox" id="optLidar" autocomplete="off"> LiDAR 자세 보기</label>
   </div>
   <div class="card" style="margin:12px 0;padding:12px 14px">
     <div class="row"><label class="small"><b>발표 건</b> <select id="project"><option value="">없음 (일반 발표)</option></select></label>
@@ -98,6 +102,7 @@
     </div>
   </details>
 
+  <div id="lidarCue" role="status" hidden></div>
   <div class="stage">
     <div>
       <div class="screen mirror" id="screen">
@@ -128,6 +133,29 @@
       <div class="meter"><div class="k"><span>시선</span><span id="gazeT"></span></div><div class="v" id="gaze">–</div></div>
       <div class="meter"><div class="k"><span>목소리 크기</span><span id="dbT">평소 음량 재는 중</span></div><div class="v" id="db">–</div></div>
       <div class="meter"><div class="k"><span>손</span><span id="handT"></span></div><div class="v" id="hand">–</div></div>
+      <section id="lidarPanel" class="meter" aria-label="LiDAR 자세" hidden>
+        <b>LiDAR 자세</b>
+        <dl>
+          <dt>어깨 회전</dt><dd id="lidarShoulder">—</dd>
+          <dt>골반 회전</dt><dd id="lidarHip">—</dd>
+          <dt>상체 비틀림</dt><dd id="lidarTwist">—</dd>
+          <dt>골반 중심 앞뒤 이동</dt><dd id="lidarAdvance">—</dd>
+          <dt>상체 숙임</dt><dd id="lidarLean">—</dd>
+          <dt>왼팔</dt><dd id="lidarLeftArm">—</dd>
+          <dt>오른팔</dt><dd id="lidarRightArm">—</dd>
+        </dl>
+        <p id="lidarState" class="muted small" role="status"></p>
+        <label class="small"><input id="optLidarExport" type="checkbox" autocomplete="off"> 녹화 종료 시 LiDAR 실험 파일 다운로드</label><br>
+        <label class="small">웹캠과 비교
+          <select id="optLidarGuide" autocomplete="off">
+            <option value="">끄기</option>
+            <option value="self">3자세 · 내 속도로</option>
+            <option value="timed">6자세 · 자동 안내</option>
+          </select>
+        </label><br>
+        <a href="http://127.0.0.1:8734/" target="_blank" rel="noopener noreferrer" class="small">맥 측정 화면 · 정면 기준 잡기</a>
+        <button type="button" id="lidarRetry" hidden>다시 연결</button>
+      </section>
       <div class="meter"><div class="k"><span>군말 (최근 30초, 자막 기준)</span><span></span></div><div class="v" id="fill">–</div></div>
       <div class="meter"><div class="k"><span>경과</span><span id="fps"></span></div><div class="v" id="elapsed">0:00</div></div>
       <div class="meter" id="leftBox" hidden><div class="k"><span>남은 시간</span><span id="limitT"></span></div><div class="v" id="left">–</div></div>
@@ -136,5 +164,6 @@
   </div>
 </main>
 <script type="module" src="js/rehearse.js?v=0.5.1"></script>
+<script type="module" src="js/rehearse-lidar.js"></script>
 </body>
 </html>

@@ -39,7 +39,7 @@ public class DocumentPageCounter {
         } catch (IOException | RuntimeException e) { // POI는 망가진 zip·XML을 RuntimeException으로도 던짐
             throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
         }
-        return null; // 확장자 검사(DocumentService.validateFile)를 지나온 파일이라 여기까지 오지 않음
+        return null; // .hwp·.hwpx — 쪽 수를 셀 수 없어서 null ("올림"만 보임). 글은 엔진이 뽑음
     }
 
     private Integer countPdfPages(byte[] content) throws IOException {

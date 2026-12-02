@@ -1,5 +1,11 @@
 // src/queries/attempts.ts — 리허설 영상 올리기 + 분석 시작, 분석 상태 확인 훅
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import {
   cancelAttempt,
   createAttempt,
@@ -7,7 +13,7 @@ import {
   getAttemptStatus,
   startAnalysis,
 } from '@/api/attempts';
-import { ApiError } from '@/api/client';
+import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import { queryClient } from '@/lib/queryClient';
@@ -18,42 +24,183 @@ export interface SubmitRehearsalInput {
   video: Blob; // 녹화한 영상 또는 고른 파일
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
-  timeline: Blob; // 브라우저 감지 결과 JSON (없으면 lib/media의 createEmptyTimeline())
+  timeline: Blob; // 브라우저 감지 결과 JSON (lib/media의 createTimeline())
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
 
+// 분석 시작만 다시 할 때 필요한 것 — 영상은 이미 서버로 보내서 다시 올리지 않음
+export interface AnalysisRestart {
+  attemptId: number;
+  videoId: number;
+  timeline: Blob;
+  // true면 분석 시작 전에 업로드 완료 확인부터 다시 (분석 시작이 409 VIDEO_NOT_UPLOADED였을 때)
+  checkUpload: boolean;
+}
+
+// 영상을 다 올린 뒤 분석 시작이 실패했는데, 같은 회차·영상으로 다시 해 보면 되는 경우 (#139·#151 지원 님)
+// 화면은 이 오류면 회차를 지우지 않고 '분석 다시 시작' 버튼을 보여 줌
+// 문장은 서버가 준 그대로, 응답을 못 받았으면(연결 끊김) 공통 문구 (코드 없는 5xx는 client.ts가 이미 공통 문구로 만듦)
+export class AnalysisStartError extends Error {
+  restart: AnalysisRestart;
+
+  constructor(cause: unknown, restart: AnalysisRestart) {
+    super(cause instanceof ApiError ? cause.message : FALLBACK_MESSAGE);
+    this.name = 'AnalysisStartError';
+    this.restart = restart;
+  }
+}
+
+// 서버가 요청을 처리했는지 알 수 없는 실패 — 이때 회차를 지우면 연결이 잠깐 돌아온 사이 DELETE만 성공해 올린 영상을 잃음
+// - 응답을 못 받음: fetch가 연결 끊김으로 reject (ApiError가 아님) (#151 지원 님 P1)
+// - 우리 오류 본문이 없는 5xx: Ingress·프록시가 직접 준 502·503·504 HTML 등 → client.ts가 code null로 만듦 (#151 지원 님 P1)
+function isUnknownOutcome(error: unknown): boolean {
+  return !(error instanceof ApiError) || (error.code === null && error.status >= 500);
+}
+
+// 잠깐 안 닿은 것 — 같은 단계를 다시 하면 될 수 있음. 서버는 실패하면 잡아 둔 것을 풀어 둠
+// 엔진이 받았는데 답만 사라졌어도 같은 회차·영상이면 같은 멱등 키라 같은 작업을 돌려줌
+const TRANSIENT_CODES = new Set([
+  'ENGINE_UNAVAILABLE', // 502
+  'ENGINE_BUSY', // 503
+  'ENGINE_TIMEOUT', // 504
+  'STORAGE_UNAVAILABLE', // 502
+  'INTERNAL_ERROR', // 500, 서버가 예상 못 한 오류 — 어디까지 처리했는지 모름
+]);
+
+function isTransient(error: unknown): boolean {
+  if (isUnknownOutcome(error)) return true;
+  return error instanceof ApiError && error.code !== null && TRANSIENT_CODES.has(error.code);
+}
+
+// 분석 시작 실패를 다시 해 볼 수 있는지 — 409 같은 status가 아니라 오류 코드로 봄 (#151 승민 님: 다른 409까지 잡히지 않게)
+// - 위의 잠깐 안 닿은 실패 → 시작만 다시
+// - 409 ANALYSIS_START_RETRY: 접수 확정이 늦음(잡아 둔 5분이 지남, 다른 요청이 넘겨받음) → 시작만 다시 (#153)
+// - 429 ANALYSIS_QUEUE_FULL: 분석이 밀려 있음 → 시작만 다시
+// - 409 VIDEO_NOT_UPLOADED: 서버가 업로드 완료를 아직 확인 못 함 → 업로드 완료 확인부터 다시 (#151 지원 님)
+// 그 밖(하루 한도 ANALYSIS_DAILY_LIMIT, ATTEMPT_INVALID_STATUS, 코드 없는 4xx 등)은 다시 해도 안 돼서 'none'
+// → 예전처럼 회차를 지움
+type RestartKind = 'start' | 'checkUpload' | 'none';
+
+function getRestartKind(error: unknown): RestartKind {
+  if (isTransient(error)) return 'start';
+  if (!(error instanceof ApiError)) return 'none';
+  switch (error.code) {
+    case 'ANALYSIS_START_RETRY':
+    case 'ANALYSIS_QUEUE_FULL':
+      return 'start';
+    case 'VIDEO_NOT_UPLOADED':
+      return 'checkUpload';
+    default:
+      return 'none';
+  }
+}
+
+// 다시 시작할 때 화면이 꺼낼 정보. 다시 시작할 수 없는 오류면 null
+export function getAnalysisRestart(error: unknown): AnalysisRestart | null {
+  return error instanceof AnalysisStartError ? error.restart : null;
+}
+
+// 업로드 완료 확인. 잠깐 안 닿은 실패(isTransient)면 회차를 두고 다음에 완료 확인부터 다시
+// 그 밖(영상이 저장소에 없음 VIDEO_UPLOAD_INCOMPLETE, 영상이 없음 VIDEO_NOT_FOUND 등)은 그 오류를 그대로 던짐
+// → 회차를 지우고 다시 올리게. 다시 해도 안 될 실패에 버튼만 계속 남지 않게
+// 두 번 불러도 같은 결과라 다시 불러도 됨 (서버가 저장소에 직접 물어봄)
+async function completeOrKeep(restart: AnalysisRestart): Promise<void> {
+  try {
+    await completeVideoUpload(restart.videoId);
+  } catch (error) {
+    if (!isTransient(error)) throw error;
+    throw new AnalysisStartError(error, { ...restart, checkUpload: true });
+  }
+}
+
+// 분석 시작. 다시 해 볼 실패는 AnalysisStartError로 바꿔 던짐
+// checkUpload면 업로드 완료 확인부터 다시 부름 (분석 시작이 VIDEO_NOT_UPLOADED였거나 완료 확인이 실패했을 때)
+// 다시 시작했는데 다른 요청이 이미 시작했거나 잡고 있으면 서버가 200으로 지금 상태(ANALYZING·UPLOADING)를 줌 → 분석 중 창
+// 같은 회차·영상으로 다시 시작해도 서버가 같은 멱등 키로 엔진을 불러서 같은 작업을 다시 맡기지 않음
+async function startOrKeep(
+  proposalId: number,
+  restart: AnalysisRestart,
+): Promise<AttemptStatusResponse> {
+  if (restart.checkUpload) await completeOrKeep(restart);
+  try {
+    return await startAnalysis(proposalId, restart.attemptId, restart.videoId, restart.timeline);
+  } catch (error) {
+    const kind = getRestartKind(error);
+    if (kind === 'none') throw error;
+    throw new AnalysisStartError(error, { ...restart, checkUpload: kind === 'checkUpload' });
+  }
+}
+
 // 영상 하나를 올리고 분석을 시작함. 순서: 회차 만들기 → 업로드 주소 받기 → S3에 올리기 → 업로드 완료 → 분석 시작
-// 끝나면 회차 비교(회차 목록)와 내 제안 목록을 다시 받음
+// 분석 시작만 다시 하면 되는 실패면 회차를 남기고, 그 밖에 중간에 실패하면 만든 회차를 지움 (영상 없는 빈 회차가 남지 않게)
+export async function submitRehearsal(
+  proposalId: number,
+  input: SubmitRehearsalInput,
+): Promise<AttemptStatusResponse> {
+  // 1) 회차 만들기
+  const attempt = await createAttempt(proposalId, input.source);
+  try {
+    // 2) 업로드 주소 받기
+    const upload = await requestVideoUpload({
+      attemptId: attempt.attemptId,
+      fileName: input.fileName,
+      contentType: input.contentType ?? input.video.type,
+      sizeBytes: input.video.size,
+    });
+    await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
+    // 여기부터는 영상이 저장소에 있을 수 있음 → 완료 확인·분석 시작이 실패해도 되도록 회차를 남김
+    const restart = {
+      attemptId: attempt.attemptId,
+      videoId: upload.videoId,
+      timeline: input.timeline,
+      checkUpload: false,
+    };
+    await completeOrKeep(restart); // 4) 다 올렸다고 서버에 알리기
+    // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
+    return await startOrKeep(proposalId, restart);
+  } catch (error) {
+    if (error instanceof AnalysisStartError) throw error; // 영상이 서버에 있음 → 회차를 남김
+    // 지우기까지 실패해도 원래 오류를 보여 주려고 .catch로 삼킴 (분석이 이미 시작됐으면 409로 안 지워짐)
+    await cancelAttempt(proposalId, attempt.attemptId).catch(() => undefined);
+    throw error;
+  }
+}
+
+// '분석 다시 시작' — 남겨 둔 회차·영상으로 분석 시작만 다시 부름 (회차 만들기·영상 올리기는 다시 안 함)
+// 또 다시 해 볼 실패면 회차를 그대로 두고, 그 밖의 실패(하루 한도, 영상이 저장소에 없음 등)면 회차를 지움
+export async function restartAnalysis(
+  proposalId: number,
+  restart: AnalysisRestart,
+): Promise<AttemptStatusResponse> {
+  try {
+    return await startOrKeep(proposalId, restart);
+  } catch (error) {
+    if (error instanceof AnalysisStartError) throw error;
+    await cancelAttempt(proposalId, restart.attemptId).catch(() => undefined);
+    throw error;
+  }
+}
+
+// 끝나면(성공·실패 모두) 회차 비교·회차 목록·내 제안 목록을 다시 받음
+function refreshAttemptLists(queryClient: QueryClient, proposalId: number) {
+  queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }); // 리포트의 회차 고르기
+  queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
+}
+
 export function useSubmitRehearsalMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: SubmitRehearsalInput): Promise<AttemptStatusResponse> => {
-      // 1) 회차 만들기
-      const attempt = await createAttempt(proposalId, input.source);
-      try {
-        // 2) 업로드 주소 받기
-        const upload = await requestVideoUpload({
-          attemptId: attempt.attemptId,
-          fileName: input.fileName,
-          contentType: input.contentType ?? input.video.type,
-          sizeBytes: input.video.size,
-        });
-        await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
-        await completeVideoUpload(upload.videoId); // 4) 다 올렸다고 서버에 알리기
-        // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
-        return await startAnalysis(proposalId, attempt.attemptId, upload.videoId, input.timeline);
-      } catch (error) {
-        // 중간에 실패하면 만든 회차를 지움 — 안 지우면 영상 없는 빈 회차가 남음
-        // 지우기까지 실패해도 원래 오류를 보여 주려고 .catch로 삼킴 (분석이 이미 시작됐으면 409로 안 지워짐)
-        await cancelAttempt(proposalId, attempt.attemptId).catch(() => undefined);
-        throw error;
-      }
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }); // 리포트의 회차 고르기
-      queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
-    },
+    mutationFn: (input: SubmitRehearsalInput) => submitRehearsal(proposalId, input),
+    onSettled: () => refreshAttemptLists(queryClient, proposalId),
+  });
+}
+
+export function useRestartAnalysisMutation(proposalId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (restart: AnalysisRestart) => restartAnalysis(proposalId, restart),
+    onSettled: () => refreshAttemptLists(queryClient, proposalId),
   });
 }
 

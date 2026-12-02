@@ -14,9 +14,31 @@
   --color-on-primary-muted: #8fb3b6; /* 헤더 잠긴 탭 글자·테두리 */
   --color-on-primary-dim: rgba(255, 255, 255, 0.6); /* 헤더 잠긴 메뉴 글자·자물쇠 */
   --color-on-primary-overlay: rgba(255, 255, 255, 0.16); /* 헤더 안 아이콘·칩 배경 */
+  --color-on-primary-line: rgba(255, 255, 255, 0.9); /* 제안 홈 단계 줄 — 지나온 선 */
+  --color-on-primary-line-dim: rgba(255, 255, 255, 0.35); /* 제안 홈 단계 줄 — 남은 선 */
+  --color-on-primary-step: rgba(255, 255, 255, 0.3); /* 제안 홈 단계 줄 — 아직 안 한 단계 번호 */
+  --color-on-primary-tab: rgba(255, 255, 255, 0.72); /* 짙은 배경 위 고르지 않은 탭 글자 */
+  --color-on-primary-glass: rgba(255, 255, 255, 0.12); /* 짙은 배경 위 반투명 버튼 바탕 */
+  --color-on-primary-glass-border: rgba(255, 255, 255, 0.4); /* 짙은 배경 위 반투명 버튼 테두리 */
+  --color-on-primary-glass-strong: rgba(
+    255,
+    255,
+    255,
+    0.18
+  ); /* 짙은 배경 위 진한 반투명 칩 (랜딩 머리 칩) */
+  --color-glass-card: rgba(
+    255,
+    255,
+    255,
+    0.4
+  ); /* 배경이 비치는 유리 카드 (내 제안 '새 제안 만들기') */
+  --color-glass-card-border: rgba(255, 255, 255, 0.7);
   --color-primary-soft: #e9f1f1; /* 청록 칩·요약 박스·선택된 메뉴 배경 */
   --color-primary-softer: #f5f8f8; /* 업로드 칸 배경 */
   --color-primary-border: #b9d3d4; /* 업로드 칸 점선 */
+  --color-practiced: rgba(39, 96, 108, 0.16); /* 제안 홈 달력 — 연습한 날 */
+  --color-video-top: #1c404a; /* 영상 썸네일 그라데이션 시작 (끝은 --color-text) */
+  --color-video-chip: rgba(15, 18, 23, 0.75); /* 영상 위 시간 칩 */
 
   /* 색 — 상태 (배지는 level로만 결정) */
   --color-success-bg: #ecf9f0;
@@ -145,6 +167,9 @@
   --size-coach-panel: 380px; /* AI 코치 대화창 너비 (피그마 aside.ai-coach[open], 그림자 빼고) */
   --radius-coach-panel: 20px; /* AI 코치 대화창 모서리 */
   --font-coach-title: 17px; /* AI 코치 대화창 제목 */
+  --size-coach-avatar: 28px; /* 스크립트 화면 코치 카드: 코치 말 앞 동그란 ✦ */
+  --size-coach-send: 32px; /* 스크립트 화면 코치 카드: 동그란 보내기 버튼 */
+  --line-height-coach: 22px; /* 스크립트 화면 코치 카드: 대화 글 줄 높이 */
   --size-step-circle: 44px; /* 분석 단계 줄의 동그라미 */
 
   /* 발표 리포트 */
@@ -152,10 +177,39 @@
   --font-card-title: 17px; /* v4 카드 제목 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
+  --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
+  --size-export-doc: 1100px; /* 내보낼 문서(PDF·PNG) 너비 */
+
+  /* 랜딩 페이지 (피그마 v3-C, 1440 기준) */
+  --size-landing-hero: 860px; /* 처음 화면 배경 높이 */
+  --color-landing-hero: #3d7c86; /* 처음 화면 배경 그라데이션 가운데 */
+  --size-landing-q: 748px; /* 배경 유리 Q (흐리게) */
+  --space-landing-x: 120px; /* 본문 좌우 여백 */
+  --space-landing-section: 96px; /* 칸 위아래 여백 */
+  --space-landing-gap: 44px; /* 칸 제목과 카드 사이 */
+  --font-landing-hero: 54px; /* 처음 화면 큰 제목 */
+  --font-landing-lead: 19px; /* 처음 화면 설명 */
+  --font-landing-title: 36px; /* 칸 제목 */
+  --font-landing-card: 22px; /* 단계·기능 카드 제목 */
+  --size-landing-demo: 1040px; /* 흐름 데모 너비 */
+  --size-landing-stage: 300px; /* 흐름 데모 장면 높이 */
+  --radius-landing-preview: 28px; /* 흐름 데모 · 시작하기 띠 모서리 */
+  --size-pricing-card: 380px; /* 요금 카드 너비 */
+  --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
 
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
   --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */
+  --size-qa-orb: 176px; /* 질의응답 연습 가운데 동그라미 */
+  /* 질의응답 연습: 평가위원마다의 색 (동그라미와 켜진 이름표). 흰 글자가 읽히는 짙기로 */
+  --color-qa-business: #27606c; /* 사업·관리 — 청록 */
+  --color-qa-tech: #2f5fb3; /* 기술 — 파랑 */
+  --color-qa-security: #5b4bb5; /* 보안·법규 — 보라 */
+  --color-qa-price: #a8651c; /* 가격·구매 — 호박색 */
+  --color-qa-people: #2f8558; /* 인력·지원 — 초록 */
+  --color-qa-external: #a8456b; /* 외부 자문 — 자주 */
+  --size-qa-action: 56px; /* 질의응답 연습 큰 동그란 버튼 (연습 시작하기 · 답변 끝내기) */
+  --size-qa-exit: 40px; /* 질의응답 연습 작은 동그란 버튼 (연습 끝내기) */
   --size-wave: 44px; /* 소리 막대 높이 */
   --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
   --size-back-button: 36px; /* 제목 왼쪽 뒤로가기 동그란 버튼 */
@@ -203,7 +257,89 @@
   --size-keyword-list: 224px; /* 핵심 키워드 목록 높이 (넘으면 스크롤) */
   --size-source-chip: 68px; /* 키워드 줄 왼쪽 칩 너비 */
   --size-remove-button: 28px; /* 키워드 줄 ✕ 버튼 */
-  --hero-meta-pad: 9px 14px; /* 제목 오른쪽 진행 칩 안쪽 */
+  --dash-upload-slot: 10 6; /* 자료 올리기 빈 칸 점선 (선 · 틈) */
   --color-scroll-track: #e2e8ec; /* 목록 스크롤 막대 바탕 */
   --color-scroll-thumb: #99a8ad; /* 목록 스크롤 막대 */
+
+  /* 질의응답 리포트 (피그마 v5 '리포트 · 질의응답 리포트') — 판정 색은 칩 배경 + 글자 한 쌍 */
+  --color-qa-good: #15803d; /* 맞음 · 충분 · 잘 받아냄 · 잘한 점 */
+  --color-qa-good-bg: #dcfce7;
+  --color-qa-warn: #b45309; /* 부분 맞음 · 약함 · 흔들림 · 아쉬운 점 · 꼬리질문 1 */
+  --color-qa-warn-bg: #fef3c7;
+  --color-qa-bad: #b91c1c; /* 틀림 · 답변 없음 · 막힘 · 끼어든 질문 · 꼬리질문 2부터 */
+  --color-qa-bad-bg: #fee2e2;
+  --color-qa-neutral-bg: #eef2f3; /* 보통 · 평가하지 못함 · 맞힘 n/m */
+  --color-qa-avatar-bg: #e2e8f0; /* 대화 속 위원 한 글자 동그라미 */
+  --color-qa-miss-bg: #fef6f6; /* 답하지 못한 질문 칸 */
+  --color-qa-miss-border: #f7cccc;
+  --color-qa-scroll: #c4cfd4; /* 목록 · 대화 스크롤 막대 */
+  --color-qa-selected-border: rgba(39, 96, 108, 0.5); /* 고른 질문 줄 테두리 */
+  --color-qa-feedback-border: rgba(39, 96, 108, 0.35); /* 판정 아래 피드백 상자 테두리 */
+  --radius-qa-inner: 18px; /* 위원 카드 · 대화 칸 */
+  --radius-qa-bubble-tail: 4px; /* 말풍선 꼬리 쪽 모서리 */
+  --size-qa-list: 500px; /* 왼쪽 질문 목록 너비 */
+  --size-qa-pane: 582px; /* 질문 목록 · 대화 칸의 가장 큰 높이 — 질문 6개쯤(92×6 + 간격 6×5), 넘으면 스크롤. 채점 중 회색 자리는 이 높이로 고정 */
+  --size-qa-badge: 36px; /* 위원 카드 두 글자 동그라미 */
+  --size-qa-number: 28px; /* 질문 번호 칸 · + 버튼 */
+  --size-qa-mini: 22px; /* 대화 속 위원 한 글자 동그라미 */
+  --size-qa-check: 18px; /* 답하지 못한 질문 체크 칸 */
+  --size-qa-dot: 7px; /* 꼬리질문 판정 점 */
+  --size-qa-chip-dot: 6px; /* 칩 안 점 */
+  --font-qa-stat: 28px; /* 이번 질의응답 전체의 큰 숫자 */
+  --font-qa-card-title: 17px; /* 평가위원별로 보면 · 질문과 꼬리질문 제목 */
+  --font-qa-thread: 16px; /* 대화 칸 제목 */
+  --space-qa-thread-x: 22px; /* 대화 칸 좌우 여백 */
+  --size-qa-empty-icon: 64px; /* 끝난 연습 없음 동그라미 */
+
+  /* 발표 스크립트 */
+  --size-script-slides: 248px; /* 왼쪽 장표 카드 너비 */
+  --size-script-side: 340px; /* 오른쪽 키워드 반영 · AI 코치 카드 너비 */
+  --size-script-coach: 430px; /* 오른쪽 AI 코치 카드의 가장 작은 높이 (가운데 카드가 더 길면 남는 만큼 늘어남) */
+  --size-slide-preview: 540px; /* 가운데 큰 장표 너비 (16:9) */
+  --size-script-text: 190px; /* 스크립트 입력 칸 최소 높이 */
+  --size-keyword-check: 168px; /* 키워드 반영 목록 높이 (넘으면 스크롤) */
+  --font-script: 17px; /* 스크립트 글자 */
+  --line-script: 30px; /* 스크립트 줄 높이 */
+  --color-stage-bg: #eaeff0; /* 큰 장표 뒤 회색 칸 */
+  --tool-pad: 5px 12px; /* 'AI로 고치기' 작은 버튼 안쪽 */
+
+  /* 회차 비교 (피그마 v4 '리포트 · 회차 비교') */
+  --color-compare-segment: #f0f3f4; /* 빠른 비교 버튼 묶음 바탕 */
+  --color-compare-grid: #e8edef; /* 꺾은선 눈금 선 */
+  --color-compare-range: rgba(39, 96, 108, 0.06); /* 꺾은선에서 비교하는 두 회차 사이 */
+  --color-compare-dot: #9fbcc2; /* 비교에 들지 않은 회차의 점 */
+  --color-compare-from: #c9d3d6; /* 앞 회차 막대 (회색) */
+  --color-compare-track: #e3e9eb; /* 시선 도넛 바탕 */
+  --color-compare-done-bg: #e6f0f1; /* '달성' · '변화 없음' 칩 */
+  --color-compare-good-soft: #f0fbf3; /* '가장 좋아진 항목' 칸 */
+  --color-compare-missed: #fef2f2; /* 빠뜨린 키워드 줄 */
+  --color-compare-alert: #dc2626; /* 제한 시간 선 · 넘은 회차 점 · ✕ */
+  --color-compare-within: #d9efe3; /* 발표 시간 막대 — 제한 시간 안 */
+  --color-compare-over: #fde4e4; /* 발표 시간 막대 — 제한 초과 */
+  --color-compare-band: rgba(22, 163, 74, 0.08); /* 질의응답 막대 — 목표를 채운 구간 */
+  --color-compare-target: #16a34a; /* 질의응답 막대 — 목표 점선 */
+  --font-compare-from: 34px; /* 발표 점수 — 앞 회차 */
+  --font-single-value: 30px; /* 회차 1개 화면의 큰 값 */
+  --size-compare-score: 380px; /* 발표 점수 칸 너비 */
+  --size-compare-chart: 230px; /* 발표 점수 칸 · 꺾은선 높이 */
+  --size-compare-chart-pad: 40px; /* 꺾은선 양 끝 여백 (첫 점 · 마지막 점 자리) */
+  --size-compare-axis: 30px; /* 꺾은선 왼쪽 눈금 글자 자리 */
+  --size-compare-range: 206px; /* 두 회차 사이 옅은 칸 높이 */
+  --size-compare-round-row: 216px; /* 꺾은선 아래 회차 이름 줄 위치 */
+  --size-compare-chip-dot: 10px; /* 회차 고르기 칩의 점 */
+  --size-compare-dot: 12px; /* 꺾은선 — 비교에 들지 않은 회차 점 */
+  --size-compare-dot-on: 16px; /* 꺾은선 · 발표 시간 — 비교하는 회차 점 */
+  --size-compare-ring: 3px; /* 빈 동그라미 테두리 */
+  --size-compare-time-title: 170px; /* 발표 시간 줄 왼쪽 제목 칸 */
+  --size-compare-time-bar: 740px; /* 발표 시간 막대 너비 */
+  --size-compare-time-height: 84px; /* 발표 시간 막대 칸 높이 (위 글자 + 막대 + 아래 글자) */
+  --size-compare-word: 74px; /* 군말 줄 왼쪽 말 칸 */
+  --size-compare-word-bar: 150px; /* 군말 막대의 가장 긴 길이 */
+  --size-compare-donut: 104px; /* 시선 도넛 */
+  --size-compare-mark: 40px; /* 키워드 ✓ · ✕ 칸 */
+  --size-compare-keywords: 128px; /* 키워드 목록 높이 (넘으면 스크롤) */
+  --size-compare-bars: 200px; /* 질의응답 막대 칸 높이 */
+  --size-compare-bar: 68px; /* 질의응답 막대 너비 */
+  --size-compare-bar-full: 136px; /* 질의응답 막대 100% 높이 */
+  --size-compare-bar-base: 162px; /* 질의응답 막대 칸 위에서 바닥 선까지 */
 }

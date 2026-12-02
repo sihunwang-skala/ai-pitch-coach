@@ -1,0 +1,91 @@
+// 제안 홈 규칙: 연습 횟수 말, 달력(연습한 날·오늘·발표일), 연속 연습 날 수
+import { describe, expect, it } from 'vitest';
+import type { AttemptSummary } from '@/types/api';
+import { countWord, homeCalendar, recentAttempts } from './homeRules';
+
+function attempt(
+  attemptNo: number,
+  rehearsedAt: string,
+  status: AttemptSummary['status'] = 'DONE',
+) {
+  return {
+    attemptId: attemptNo,
+    attemptNo,
+    status,
+    failReason: null,
+    videoSource: 'RECORDING',
+    rehearsedAt,
+    durationSec: 600,
+    totalScore: null,
+    rubricVersion: null,
+    totalItems: [],
+  } satisfies AttemptSummary;
+}
+
+const TODAY = new Date(2026, 10, 16); // 2026-11-16 (월)
+
+function cell(calendar: ReturnType<typeof homeCalendar>, day: number) {
+  return calendar.weeks.flat().find((item) => item.day === day);
+}
+
+describe('countWord', () => {
+  it('열 번까지는 우리말, 그 위는 숫자', () => {
+    expect(countWord(1)).toBe('한 번');
+    expect(countWord(2)).toBe('두 번');
+    expect(countWord(10)).toBe('열 번');
+    expect(countWord(11)).toBe('11번');
+  });
+});
+
+describe('homeCalendar', () => {
+  it('오늘이 있는 달을 일요일부터 7칸씩, 연습한 날·오늘·발표일을 표시', () => {
+    const calendar = homeCalendar(
+      '2026-11-28',
+      12,
+      [attempt(1, '2026-11-14T10:00:00'), attempt(2, '2026-11-15T21:00:00')],
+      TODAY,
+    );
+    expect(calendar.title).toBe('발표까지 12일');
+    expect(calendar.monthLabel).toBe('2026년 11월');
+    expect(calendar.weeks[0][0].day).toBe(1); // 2026-11-01은 일요일
+    expect(calendar.weeks.every((week) => week.length === 7)).toBe(true);
+    expect(cell(calendar, 14)?.practiced).toBe(true);
+    expect(cell(calendar, 16)?.today).toBe(true);
+    expect(cell(calendar, 28)?.presentation).toBe(true);
+  });
+
+  it('오늘 아직 안 했으면 어제부터 이어서 센 날 수', () => {
+    const calendar = homeCalendar(
+      null,
+      null,
+      [attempt(1, '2026-11-14T10:00:00'), attempt(2, '2026-11-15T21:00:00')],
+      TODAY,
+    );
+    expect(calendar.streak).toBe(2);
+    expect(calendar.title).toBe('발표 달력');
+  });
+
+  it('하루라도 비면 거기서 끊기고, 분석이 안 끝난 회차는 연습한 날로 안 셈', () => {
+    const calendar = homeCalendar(
+      '2026-11-16',
+      0,
+      [
+        attempt(1, '2026-11-13T10:00:00'),
+        attempt(2, '2026-11-15T10:00:00'),
+        attempt(3, '2026-11-16T09:00:00', 'ANALYZING'),
+      ],
+      TODAY,
+    );
+    expect(calendar.streak).toBe(1);
+    expect(cell(calendar, 16)?.practiced).toBe(false);
+    expect(calendar.title).toBe('오늘 발표해요');
+  });
+});
+
+describe('recentAttempts', () => {
+  it('끝난 회차 중 최근 3개를 회차 순으로', () => {
+    const list = [4, 1, 3, 2, 5].map((no) => attempt(no, '2026-11-10T10:00:00'));
+    list.push(attempt(6, '2026-11-11T10:00:00', 'FAILED'));
+    expect(recentAttempts(list).map((item) => item.attemptNo)).toEqual([3, 4, 5]);
+  });
+});

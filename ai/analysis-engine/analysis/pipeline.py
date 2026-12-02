@@ -26,12 +26,12 @@ from pathlib import Path
 
 from . import audio as A
 from . import clock
-from . import crosscheck, goals, habits, impressions, llm, motion, qa, restarts, rules, scoring
+from . import crosscheck, goals, habits, impressions, llm, motion, pause_context, qa, restarts, rules, scoring
 from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
 from . import script as S
 from . import messages as deck_messages
-from . import slide_video
+from . import slide_video, stt_double_check
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -382,13 +382,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None
+    dropped_segments = A.DropLog()
     A.stt_used_reset()
     if words is None and live and live.get("covered"):
         log("실시간 받아 적기 이어 쓰기 (빠진 구간만 다시)")
-        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
+        words, live_gaps = A.fill_live_gaps(wav, live.get("words") or [], log=log, dropped_segments=dropped_segments)  # covered는 "녹화 중 받아 적기를 썼다"는 표시로만
     if words is None:
         log(f"전사 중 (Whisper {A.STT_MODEL})")
-        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None)  # 용어 힌트는 기본 꺼짐 (구현기록 36)
+        words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None,
+                             dropped_segments=dropped_segments)
     timer.stop("stt")
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
@@ -436,6 +438,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
              for s in A.sentences(words)]
     rs = restarts.detect(sents)
     exclude = timeline.get("exclude_restarts", True)
+    pause_context.annotate(aev, sents)  # 긴 쉼마다 끝난 뒤·처음부터 다시·전환·그냥 쉼 (구현기록 180)
+    # 슬라이드 쪽 보기마다 그동안 말한 비율(구현기록 181): "보며 말했어요"는 실제로 말했을 때만 (단어 시각으로)
+    for lk in ((mev.get("slide") or {}).get("looks") or []):
+        span = max(lk["end"] - lk["start"], 1e-6)
+        said = sum(max(0.0, min(w["end"], lk["end"]) - max(w["start"], lk["start"])) for w in words)
+        lk["speech_ratio"] = round(min(said / span, 1.0), 2)
+        lk["speech_sec"] = round(min(said, span), 1)  # 돌린 시간 중 실제로 말한 초 — 문구는 이것을 따로 쓴다(구현기록 183)
 
     # ── ⑦ AI 판정: 꼭 전달할 메시지를 말했나(3번 물어 다수결, 인용은 코드가 확인), 구성 체크, 용어 점검
     # 여기부터 끝(점수·코칭·리포트 조립)까지 REPORTING. LLM을 안 써도(use_llm False) 같은 단계로 본다
@@ -536,7 +545,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "expert_notes": [e["text"] for e in experts], "warnings": warnings,
         "series": {**aser, **mser}, "events": {**aev, **mev, "gesture_types": gesture_events},
         "script": script, "face": face_summary(frames),
-        "transcript": sents, "words": words,
+        # 이번 분석에서 Whisper 필터가 실제로 보고한 제외 구간. SRT 입력에서는 새 기록이 없다.
+        "transcript": sents, "words": words, "dropped_segments": dropped_segments.result(),
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
         "time": time_info(project, dur, messages),
@@ -593,6 +603,14 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     except Exception as exc:
         # 선택 지표의 실패는 격리하고 이미 완성된 기본 리포트를 보존한다.
         report["warnings"].append(f"톤앤매너 비교 지표를 계산하지 못했습니다 ({type(exc).__name__}).")
+    if not (srt or reuse_words) and stt_double_check.enabled():
+        timer.start("stt_double_check")
+        try:
+            report["words"] = stt_double_check.annotate(wav, words, term_list, project, warnings)
+        except Exception as exc:
+            warnings.append(f"숫자·용어 재전사 확인을 완료하지 못했습니다 ({type(exc).__name__}).")
+        finally:
+            timer.stop("stt_double_check")
     report["timing"] = timer.result()
     return report
 

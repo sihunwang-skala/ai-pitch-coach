@@ -25,6 +25,7 @@ import re
 
 from . import crosscheck as C, llm, qa
 from .messages import parse_slides_text
+from .rules import SUBJECT_NOUN
 
 # ── 재료 종류와 순서 가중 ────────────────────────────────────
 T_NUM = "숫자 차이"              # 말한 숫자가 제안서(우리 문서)와 다름 — check_numbers "틀림"
@@ -296,14 +297,47 @@ STATE_AFTER = re.compile(r"\s*(?:을|를|이|가)?\s*(?:넘|웃돌|초과하고|
 STATE_BEFORE = re.compile(r"(?:현재|지금|기존|현행|현황|그동안|지난해|작년)")
 
 
+# ── RFP 조건 ↔ 제안서 숫자 짝짓기 보강 (구현기록 183, 12/1 디지털새싹 시험에서 나온 짝 틀림 3종) ──
+# ① 한도 낱말은 주제가 아니다: "이상"·"이내"는 거의 모든 조건 문장에 있어, 주제가 다른 "운영 희망권역 60% 이상"과
+#    "실습·프로젝트 비중을 60% 이상"이 '운영'+'이상' 2개 겹침으로 짝지어졌다. 짝짓기 겹침에서만 뺀다(C.stems 자체는 그대로 —
+#    숫자 대조·메시지 겹침에도 쓰여 영향이 넓다)
+BOUND_STEMS = {"이상", "이내", "이하", "미만", "초과", "최대", "최소", "까지", "한도"}
+# ② "시간당·1인당·회당" 같은 단가 낱말은 같은 항목이라는 강한 증거인데, C.stems가 앞 2글자('시간')를 단위 낱말로 보고 버린다.
+#    그래서 RFP "강사료 … 시간당 10만원 이내" ↔ 제안서 "강사료는 시간당 12만원"이 '강사' 1개 겹침으로 LINK_MIN(2) 미달, 짝을 못 찾았다.
+#    '…당' 낱말 하나를 통째로 주제 낱말로 더한다. '해당·정당·담당'이 걸리지 않게 앞말을 목록으로 한정 [설계값]
+RATE_WORD = re.compile(r"(?:시간|1인|인|회|건|명|월|일|개)당")
+# ③ 숫자 바로 앞 말로 같은 칸인지 가린다: RFP "4,200명 이상(방과후 3,800명 포함)" ↔ 제안서 "6,000명(방과후 4,000명 포함)"에서
+#    문장 창(±20글자) 겹침이 같아 "RFP 값과 가까운 숫자" 규칙으로 4,200 ↔ 4,000(방과후)이 짝지어졌다. 숫자 앞 NEAR글자(같은 괄호·쉼표
+#    마디 안)의 낱말이 겹치는 쪽을 먼저 고른다: 4,200 앞 "목표 인원" ↔ 6,000 앞 "목표 인원은", 3,800 앞 "방과후" ↔ 4,000 앞 "방과후".
+#    12글자 [설계값]: "총 목표 인원은 " 같은 항목 이름 한두 낱말이 들어가는 길이
+NEAR = 12
+
+
+def _pair_stems(text):
+    """짝짓기용 주제 낱말: C.stems에서 한도 낱말을 빼고 단가 낱말(시간당 등)을 더한 집합."""
+    return (_stems(text) - BOUND_STEMS) | set(RATE_WORD.findall(text))
+
+
+def _near_left(text, a):
+    """text[a]에서 시작하는 숫자 바로 앞 NEAR글자의 짝짓기 낱말. 여는 괄호·쉼표에서 끊는다(그 앞은 다른 칸)."""
+    # 빈칸을 먼저 줄이고 자른다: PDF 표에서 뽑은 RFP 줄은 "목표 인원" 뒤에 빈칸이 40칸 넘게 있어 앞에서 자르면 빈칸만 남았다
+    left = re.sub(r"\s+", " ", text[:a])[-NEAR:]
+    left = re.split(r"[(（,，|]", left)[-1]
+    return _pair_stems(left)
+
+
 def match_proposal(cond, proposal_text):
     """RFP 조건과 같은 항목의 제안서 문장·값: {quote, frag, value, overlap} 또는 None.
     같은 항목: 단위가 같고, 그 숫자 앞뒤 NUM_WINDOW(20)글자와 RFP 조건 문장의 낱말 겹침이 LINK_MIN 이상
     (숫자 대조의 1개보다 엄격 — 여기 결과가 '요건 경계' 질문이 되므로).
     왜 문장 전체가 아니라 숫자 앞뒤만 보나: 제안서 요약은 한 줄에 일정 여러 개를 몰아 쓴다("1~2개월 자주 묻는 질문 300개와 …,
     3~4개월 … 시범 운영"). 문장 전체로 겹침을 재면 RFP "시범 운영 2개월 이상"이 같은 줄의 "1~2개월(질문 정리)"과 짝지어졌다(11/30 확인).
-    여러 개면 가장 많이 겹친 숫자, 같으면 RFP 값과 가장 가까운 숫자."""
+    여러 개면 숫자 바로 앞 말이 RFP 숫자 바로 앞 말과 더 겹치는 숫자(③), 같으면 가장 많이 겹친 숫자, 그것도 같으면 RFP 값과 가장 가까운 숫자.
+    겹침은 _pair_stems로 잰다(①② — 한도 낱말 빼고 단가 낱말 더함, 구현기록 183)."""
     best = None
+    rfp_topic = _pair_stems(cond["text"])
+    i = cond["text"].find(cond["frag"])
+    rfp_near = _near_left(cond["text"], i) if i >= 0 else set()
     for d in C.doc_sentences(proposal_text, "제안서"):
         text = d["text"]
         for v, u, frag, a, b in C._scan(text):
@@ -324,10 +358,10 @@ def match_proposal(cond, proposal_text):
                 window = (cells[0] + " " + cells[k]) if k else cells[0]
             else:
                 window = text[max(0, a - NUM_WINDOW):b + NUM_WINDOW]
-            o = _overlap(cond["text"], window)
+            o = len(rfp_topic & _pair_stems(window))
             if o < LINK_MIN:
                 continue
-            cand = (o, -abs(v - cond["value"]))
+            cand = (len(rfp_near & _near_left(text, a)), o, -abs(v - cond["value"]))
             if best is None or cand > best[0]:
                 best = (cand, {"quote": text.strip(" -·\t"), "frag": frag.strip(), "value": v, "overlap": o})
     return best[1] if best else None
@@ -482,6 +516,8 @@ def _from_numbers(cross, sents, texts, reqs):
     for x in (cross or {}).get("mismatches", []):
         if x.get("kind") not in C.SURE_STATUSES:
             continue
+        prefix = "num" if x["source"] == "제안서" else "alt"
+        key = f"{prefix}|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}"
         sp = {"said": True, "t": x["t"], "quote": x["sentence"][:120]}
         said_ev = speech_ref(x["sentence"], sents, t=x["t"])
         link = link_requirements(x["doc"] + " " + x["sentence"], reqs)
@@ -489,13 +525,19 @@ def _from_numbers(cross, sents, texts, reqs):
             src = "발표 자료" if ours == "발표 자료·스크립트" else "제안서"
             name = "발표 자료" if src == "발표 자료" else "제안서"
             q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 어느 쪽이 맞습니까?")
-            rows.append(_row(T_NUM, f"num|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
+            if x.get("same_as_rfp"):
+                # 발표 값이 RFP 기준과는 같고 제안서와만 다름(crosscheck ②, 구현기록 185) — 평가위원은 "RFP에 맞춘 건지, 제안서가 맞는지"를 묻는다
+                q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 RFP 기준과 같은 '{x['said']}'{_ida(x['said'])} 하셨습니다. "
+                     "어느 쪽이 확정된 값입니까?")
+            rows.append(_row(T_NUM, key, q,
                              [doc_ref(src, x["doc"], texts), said_ev], sp, link, "needs_evidence", "adversarial",
-                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"]}))
+                             _quote_order=(x.get("overlap", 0), -x["t"]) if said_ev else None,
+                             detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"],
+                                     "same_as_rfp": bool(x.get("same_as_rfp"))}))
         else:
             rs = reason_near(x["t"], sents)
             q = (f"RFP는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 다르게 제안한 근거는 무엇입니까?")
-            rows.append(_row(T_ALT, f"alt|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
+            rows.append(_row(T_ALT, key, q,
                              [doc_ref("RFP", x["doc"], texts), said_ev], sp, link,
                              "supported" if rs["said"] else "needs_reasoning", "neutral" if rs["said"] else "adversarial",
                              weight=REASONED_WEIGHT if rs["said"] else None, reason=rs,
@@ -556,21 +598,76 @@ def _from_messages(messages, project, texts, reqs, msgs_in):
     return rows
 
 
+CLAUSE_MAX = 40  # 질문에 넣는 마디 최대 글자 [설계값: 질문 카드 한 줄 — 디새 "수료생 전원에게 태블릿을 무상으로 지급합니다" 23자]
+
+
+def _promise_excerpt(clause, frag):
+    """약속이 포함된 연속 인용. 긴 마디는 약속 앞뒤 어절 경계에서 자른다."""
+    if len(clause) <= CLAUSE_MAX:
+        return clause
+    pos = clause.find(frag)
+    if pos < 0 or len(frag) >= CLAUSE_MAX:
+        return frag
+    start = max(0, min(pos - (CLAUSE_MAX - len(frag)) // 2, len(clause) - CLAUSE_MAX))
+    end = start + CLAUSE_MAX
+    if start and not clause[start - 1].isspace():
+        space = clause.find(" ", start, pos)
+        if space >= 0:
+            start = space + 1
+    if end < len(clause) and not clause[end].isspace():
+        space = clause.rfind(" ", pos + len(frag), end)
+        if space >= 0:
+            end = space
+    return clause[start:end].strip()
+
+
 def _from_rules(rule_checks, sents, texts, reqs):
     """규정 점검 RC5(제안서에서 찾지 못한 약속) → 제안서에 없는 약속 재료. 문서 근거는 "비교"(가장 가까운 제안서 문장)."""
     rows = []
+    clause_rows = {}
     rc5 = next((c for c in (rule_checks or {}).get("checks", []) if c["id"] == "RC5"), None)
     for it in (rc5 or {}).get("items", []):
         if not it.get("flag"):
             continue
-        sp = {"said": True, "t": it["t"], "quote": it["quote"][:120]}
-        ev = [speech_ref(it["quote"], sents, t=it["t"])]
+        # 낱말만 있는 약속('무상')은 무엇이 무상인지 안 보여 질문은 그 마디("수료생 전원에게 태블릿을 무상으로 지급합니다")로 묻는다.
+        # key는 마디 글로 만들지 않는다 — 받아 적은 글이 회차마다 조금씩 달라 이월(carry_over)이 끊긴다(12/1 사용자 지적).
+        # 대신 낱말 + 가장 가까운 제안서 문장(문서라 회차마다 같음)으로: 한 발표에 '무상'이 다른 대상에 붙어 가까운 문장이 다르면
+        # key가 갈린다. 가까운 문장이 없으면 예전 key "promise|낱말"을 기본으로 쓴다.
+        # 숫자 약속은 조각("무상 유지보수 3년")이 이미 대상을 가려 예전 key 그대로 (구현기록 188)
+        what, key = it["frag"], f"promise|{llm.norm(it['frag'])}"
+        quote = topic = it["quote"]
+        word_only = it.get("word_only")
+        if word_only is None:  # 앞 버전에서 저장한 RC5에는 이 칸이 없다.
+            word_only = it.get("kind") == "낱말" and not C.numbers_in(it["frag"])
+        if word_only and it.get("clause"):
+            topic = it["clause"]
+            what = _promise_excerpt(topic, it["frag"])
+            quote = topic if len(topic) <= 120 else what
+            if it.get("closest"):
+                key += f"|{llm.norm(it['closest'])[:40]}"
+        sp = {"said": True, "t": it["t"], "quote": quote[:120]}
+        # 짧은 마디도 원래 전사 문장을 먼저 확인한 뒤 그 안의 실제 인용을 사용한다.
+        verified = speech_ref(it["quote"], sents, t=it["t"])
+        ev = [{**verified, "quote": sp["quote"]}] if verified and quote in it["quote"] else []
         if it.get("closest"):
             ev.append(doc_ref("제안서", it["closest"], texts, role="비교", how="가장 가까운 제안서 문장"))
-        q = f"말씀하신 '{it['frag']}'{_eun(it['frag'])} 제안서 어디에 있습니까?"
-        rows.append(_row(T_PROMISE, f"promise|{llm.norm(it['frag'])}", q, ev, sp, link_requirements(it["quote"], reqs),
+        q = f"말씀하신 '{what}'{_eun(what)} 제안서 어디에 있습니까?"
+        rows.append(_row(T_PROMISE, key, q, ev, sp, link_requirements(topic, reqs),
                          "needs_evidence", "adversarial", detail={"frag": it["frag"], "kind": it.get("kind"),
                                                                   "in_rfp": it.get("in_rfp")}))
+        if word_only and it.get("clause"):
+            before, _, after = topic.partition(it["frag"])
+            subjects = SUBJECT_NOUN.findall(before)
+            subject = subjects[-1] if subjects else next((m[1] for m in SUBJECT_NOUN.finditer(after)), None)
+            if subject:
+                clause_rows.setdefault(key, {}).setdefault(subject, []).append(rows[-1])
+    # 비교 근거까지 같은 두 약속은 명시된 대상(태블릿·상담)으로 구분한다.
+    # 보통의 단일 약속이나 같은 대상을 반복한 경우는 기존 이월 키를 사용한다.
+    for by_subject in clause_rows.values():
+        if len(by_subject) > 1:
+            for subject, group in by_subject.items():
+                for row in group:
+                    row["key"] += f"|{subject}"
     return rows
 
 
@@ -595,10 +692,17 @@ def _from_terms(terms, sents, texts, reqs):
 def _from_documents(project, sents, texts, reqs, cards):
     """문서끼리의 차이(발화와 무관): 요건 경계(여유 0)·제안서 값이 RFP 조건 밖(A')·산술 오류. speech_ref는 그 주제를 말했나."""
     rows = []
+    # 같은 제안서 값이 비슷한 RFP 조건 여러 개와 짝지어지면 질문이 겹친다(디지털새싹: "3개 이하"·"최대 3개까지" ↔ 컨소시엄 3개,
+    # 간접비 5% 이내가 RFP 두 곳). 제안서 문장·값·판정이 같으면 첫 카드만 질문으로 낸다 — 카드(qa_cards)는 그대로 둠 (구현기록 183)
+    seen = set()
     for c in cards:
         prop = c.get("proposal")
         if not prop or c["margin"] not in ("여유 0", "미달"):
             continue
+        dup = (llm.norm(prop["quote"]), llm.norm(prop["frag"]), c["margin"])
+        if dup in seen:
+            continue
+        seen.add(dup)
         cond = f"{c['frag']} {c['bound']}" if c["bound"] else c["frag"]
         ev = [doc_ref("RFP", c["rfp_quote"], texts), doc_ref("제안서", prop["quote"], texts)]
         sp = c["speech"]
@@ -908,7 +1012,13 @@ def build(project, report, prev_report=None, msgs_in=None):
             + _from_risks(project, texts, reqs))
     # 같은 key는 하나만(앞의 것 = 더 구체적인 출처가 먼저 오게 위 순서를 둠)
     seen, uniq = set(), []
+    number_quotes = {}
     for r in rows:
+        # 같은 제안서 수치를 여러 번 말했으면 검증된 인용 중 문맥 겹침이 큰 발화를 고른다.
+        # key 중복 제거와 점수·순위 계산에는 기존 행을 그대로 쓴다.
+        order = r.pop("_quote_order", None)
+        if order is not None and (r["key"] not in number_quotes or order > number_quotes[r["key"]][0]):
+            number_quotes[r["key"]] = (order, r)
         if r["key"] in seen:
             continue
         seen.add(r["key"])
@@ -933,6 +1043,11 @@ def build(project, report, prev_report=None, msgs_in=None):
         r["id"] = f"QM-{i + 1:03d}"
         r["rank"] = i + 1
         r.pop("_weight", None)
+        # 다른 재료와 합쳐진 장면은 각 근거가 같은 시각을 가리켜야 한다.
+        if r["key"] in number_quotes and not r.get("merged"):
+            quote = number_quotes[r["key"]][1]
+            for field in ("question", "detail", "speech_ref", "said_at", "evidence_refs"):
+                r[field] = quote[field]
     # 행 안의 칸 순서를 형식 설명(모듈 맨 위) 순서로 맞춘다 — 사람이 report.json을 열어 읽기 쉽게
     order = ("id", "rank", "type", "question", "question_type", "requirement_refs", "evidence_refs", "speech_ref", "said_at",
              "status", "answer_status", "practice", "priority", "carried_from", "persona", "persona_name", "attitude",
@@ -951,6 +1066,30 @@ def build(project, report, prev_report=None, msgs_in=None):
         out["questions"] = link_questions(report["questions"], kept)
     return out
 
+
+
+# 문서끼리 재료만 미리 (구현기록 184, 12/1 꼬리 질문 담당 요청): 리포트는 영상 받아 적기(4~5분 영상에 약 60초)가 끝나야 나오는데,
+# 사용자가 리포트를 안 보고 바로 꼬리 질문으로 갈 수 있다. 요건 경계·RFP와 다른 제안(문서)·산술·위험한 곳은 발표 말이 필요 없으므로
+# 자료(RFP·제안서·슬라이드)를 올린 직후에 만들 수 있다. 같은 build를 빈 리포트로 불러 계산 규칙을 한 곳에 둔다.
+# key는 리포트의 qa_materials와 같은 규칙이라, 리포트가 오면 key로 같은 재료를 이어 붙일 수 있다(id·rank는 그때 다시 매겨짐)
+DOC_STAGE = "documents"
+
+
+def build_documents(project):
+    """발표 전(영상 없이) 문서끼리 질문 재료: {stage, qa_materials, qa_materials_info, qa_cards}.
+
+    발표를 아직 안 했으므로 speech_ref·said_at은 null(빈 전사로 만들면 '말하지 않음'으로 나와 틀린 정보가 된다).
+    qa_cards의 speech도 같은 이유로 null. 발표 건이 없거나 문서가 없으면 빈 목록."""
+    out = build(project, {}, msgs_in=[])
+    rows = out.get("qa_materials") or []
+    for r in rows:
+        r["speech_ref"], r["said_at"] = None, None
+    for c in out.get("qa_cards") or []:
+        c["speech"] = None
+    info = dict(out.get("qa_materials_info") or {})
+    if info:
+        info["stage"] = DOC_STAGE
+    return {"stage": DOC_STAGE, "qa_materials": rows, "qa_materials_info": info or None, "qa_cards": out.get("qa_cards") or []}
 
 QUESTION_LINK_MIN = 3  # 리포트 예상 질문 ↔ 질문 재료를 같은 질문으로 볼 낱말 겹침 수 [설계값 — 질문 글이 재료보다 길어 LINK_MIN 2보다 높게]
 

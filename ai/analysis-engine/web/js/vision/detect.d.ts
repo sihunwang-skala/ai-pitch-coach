@@ -33,6 +33,12 @@ export interface VisionFrame {
   hk?: string[];
   hObs?: boolean;
   hs?: Record<string, number>;
+  /** 맥락 판정용: 엉덩이 중심 높이(화면 y, 엉덩이 둘 다 보일 때만) */
+  hy?: number;
+  /** 몸 방향(°, 3D 어깨 앞뒤 차이). 카메라 정면 0 */
+  tw?: number;
+  /** 손마다 [손목 x, 손목 y, 쥔 정도, 코에 가장 가까운 손끝 x, y]. 손 모델을 돌린 장면에만 */
+  hd?: [number, number, number, number, number][];
   /** 화면에 점을 그릴 때만 쓰는 값. 서버로 보내지 않는다 */
   _landmarks?: unknown;
   /** 연구 모드 원자료. 서버로 보내지 않는다 */

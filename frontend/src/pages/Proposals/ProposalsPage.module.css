@@ -4,13 +4,13 @@
   padding: var(--space-2-5) var(--space-4);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--color-on-primary-overlay);
+  background: var(--color-surface); /* 피그마 v3: 흰 칸 */
   font-size: var(--font-md);
-  color: var(--color-on-primary);
+  color: var(--color-text);
 }
 
 .search::placeholder {
-  color: var(--color-on-primary-sub);
+  color: var(--color-text-muted);
 }
 
 .create {
@@ -95,9 +95,12 @@
   gap: var(--space-2-5);
   min-height: 334px;
   padding: var(--space-5);
-  border: var(--border-width) dashed var(--color-primary-border);
+  /* 피그마 v3: 배경이 비치는 유리 카드 */
+  border: var(--border-width) solid var(--color-glass-card-border);
   border-radius: var(--radius-card);
-  background: var(--color-primary-softer);
+  background: var(--color-glass-card);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px var(--color-shadow);
   text-align: center;
 }
 
@@ -108,7 +111,7 @@
   width: 52px;
   height: 52px;
   border-radius: var(--radius-pill);
-  background: var(--color-primary-soft);
+  background: var(--color-surface);
   font-size: var(--font-2xl);
   line-height: 1;
   color: var(--color-primary);

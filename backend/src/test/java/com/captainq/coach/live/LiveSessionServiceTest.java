@@ -1,0 +1,137 @@
+package com.captainq.coach.live;
+
+import com.captainq.coach.BackendApplication;
+import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.AttemptRepository;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.proposal.Proposal;
+import com.captainq.coach.proposal.ProposalRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.time.LocalDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 실시간 받아쓰기 세션 저장을 임시 PostgreSQL에서 확인: 넘긴 위치·조각 수, 끝 처리, 회차 잇기, 제안 지우기.
+ * 엔진은 부르지 않음(LiveSessionService만). Docker가 없으면 건너뜀
+ */
+@Testcontainers(disabledWithoutDocker = true)
+class LiveSessionServiceTest {
+
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
+
+    private static ConfigurableApplicationContext app;
+    private static LiveSessionService service;
+
+    @BeforeAll
+    static void startBackend() {
+        app = new SpringApplicationBuilder(BackendApplication.class)
+                .web(WebApplicationType.NONE)
+                .run("--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                        "--spring.datasource.username=" + POSTGRES.getUsername(),
+                        "--spring.datasource.password=" + POSTGRES.getPassword(),
+                        "--spring.jpa.show-sql=false",
+                        "--analysis.poll-interval-ms=3600000"); // 시험 중에 서버 주기 확인(엔진 호출)이 돌지 않게
+        service = app.getBean(LiveSessionService.class);
+    }
+
+    @AfterAll
+    static void stopBackend() {
+        app.close();
+    }
+
+    @Test
+    void 넘긴_위치는_앞으로만_가고_끝은_한_번만() {
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-1");
+        service.markQaStarted(proposalId, "live-1");
+
+        service.recordChunk(proposalId, "live-1", 20.0);
+        service.markSent(proposalId, "live-1", 12.4);
+        service.recordChunk(proposalId, "live-1", 40.0);
+        service.markSent(proposalId, "live-1", 10.0); // 늦게 끝난 요청 → 뒤로 안 감
+        LiveSessionService.LiveState state = service.checkOpen(proposalId, "live-1");
+
+        assertThat(state.qaStarted()).isTrue();
+        assertThat(state.nextSince()).isEqualTo(12.4);
+
+        LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
+        assertThat(service.currentState(proposalId, "live-1").nextSince()).isEqualTo(12.4); // 끝난 뒤에도 읽힘 (늦은 보내기용)
+        LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");
+
+        assertThat(first.alreadyEnded()).isFalse();
+        assertThat(first.chunkCount()).isEqualTo(2);
+        assertThat(first.recordedSec()).isEqualTo(40.0);
+        assertThat(second.alreadyEnded()).isTrue();
+        assertThatThrownBy(() -> service.checkOpen(proposalId, "live-1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_ENDED);
+    }
+
+    @Test
+    void 다른_제안의_세션은_없는_것처럼() {
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-2");
+
+        assertThatThrownBy(() -> service.checkOpen(saveProposal(), "live-2"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_NOT_FOUND);
+    }
+
+    @Test
+    void 분석_시작_때_이어_둔_회차로_세션을_찾음() {
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-3");
+
+        service.linkAttempt(proposalId, "live-3", 99L);
+        service.linkAttempt(saveProposal(), "live-3", 100L); // 다른 제안이 같은 번호를 넣어도 무시
+
+        assertThat(service.findLiveIdForAttempt(99L)).contains("live-3");
+        assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
+    }
+
+    @Test
+    void 제안을_지우면_세션도_같이_지워짐() { // ON DELETE CASCADE
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-4");
+
+        app.getBean(ProposalRepository.class).deleteById(proposalId);
+
+        assertThat(app.getBean(LiveSessionRepository.class).findByEngineLiveId("live-4")).isEmpty();
+    }
+
+    @Test
+    void 질의응답_발표는_마지막으로_분석이_끝난_회차_녹화면_liveId_올린_영상이면_attempt_번호() {
+        Long proposalId = saveProposal();
+        Proposal proposal = app.getBean(ProposalRepository.class).findById(proposalId).orElseThrow();
+        AttemptRepository attempts = app.getBean(AttemptRepository.class);
+        Long recorded = attempts.save(Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 1}")).getId();
+        service.open(proposalId, "live-5");
+        service.linkAttempt(proposalId, "live-5", recorded);
+
+        assertThat(service.findLatestDoneTalk(proposalId)).get()
+                .extracting(LiveSessionService.QaTalkSource::talkId).isEqualTo("live-5");
+
+        Long uploaded = attempts.save(Attempt.imported(proposal, 2, "engine-2", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 2}")).getId();
+        LiveSessionService.QaTalkSource latest = service.findLatestDoneTalk(proposalId).orElseThrow();
+        assertThat(latest.talkId()).isEqualTo("attempt-" + uploaded); // 실시간 받아쓰기 없이 올린 영상
+        assertThat(latest.reportJson()).isEqualTo("{\"n\": 2}");
+        assertThat(service.findLatestDoneTalk(saveProposal())).isEmpty(); // 끝난 회차가 없음
+    }
+
+    private static Long saveProposal() {
+        return app.getBean(ProposalRepository.class).save(Proposal.builder().title("받아쓰기 시험").build()).getId();
+    }
+}

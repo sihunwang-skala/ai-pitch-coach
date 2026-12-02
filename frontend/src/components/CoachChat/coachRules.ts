@@ -1,0 +1,54 @@
+// components/CoachChat/coachRules.ts — AI 코치 창의 계산만 (화면 없이 테스트)
+import type { CoachRef } from '@/types/api';
+
+// 추천 문장을 그 장 글에 넣은 결과
+// - after가 지금 글에 있으면 그 문장 바로 뒤 (같은 문장이 여러 번이면 처음 것)
+// - after가 null이거나 그 사이 글을 고쳐서 없으면 장 끝 (백엔드 #192와 같은 규칙)
+// 넣는 문장 앞에는 띄어쓰기 한 칸. 빈 장이면 문장만
+export function insertSentence(slideText: string, sentence: string, after: string | null): string {
+  const text = sentence.trim();
+  const index = after === null || after === '' ? -1 : slideText.indexOf(after);
+  if (after === null || index === -1) {
+    const body = slideText.trimEnd();
+    return body === '' ? text : `${body} ${text}`;
+  }
+  const cut = index + after.length;
+  return `${slideText.slice(0, cut)} ${text}${slideText.slice(cut)}`;
+}
+
+// 답의 근거로 삼을 회차: 마지막으로 분석이 끝난 회차. 없으면(리허설 전) null → 올린 자료만으로 답함
+export function findLatestDone<T extends { attemptNo: number; status: string }>(
+  attempts: T[],
+): T | null {
+  return attempts
+    .filter((attempt) => attempt.status === 'DONE')
+    .reduce<T | null>(
+      (latest, attempt) =>
+        latest === null || attempt.attemptNo > latest.attemptNo ? attempt : latest,
+      null,
+    );
+}
+
+// 첫 말 아래 칩의 질문 — 묻기는 대화를 기억하지 않아서 메시지 글을 질문에 넣음
+export function openerQuestion(messageText: string): string {
+  return `'${messageText}' 넣을 문장 추천해 줘`;
+}
+
+// 근거 한 줄의 출처 표시. 전사문은 시각·장으로 따로 보여 줘서 null
+export function refSourceLabel(ref: CoachRef): string | null {
+  const { source, page } = ref;
+  switch (source) {
+    case 'TRANSCRIPT':
+      return null;
+    case 'SCRIPT':
+      return page === null ? '스크립트' : `스크립트 ${page}장`;
+    case 'SLIDES':
+      return page === null ? '발표 자료' : `발표 자료 ${page}장`;
+    case 'RFP':
+      return page === null ? 'RFP' : `RFP ${page}쪽`;
+    case 'PROPOSAL':
+      return page === null ? '제안서' : `제안서 ${page}쪽`;
+    case 'MESSAGE':
+      return '핵심 메시지';
+  }
+}

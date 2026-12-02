@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -53,7 +54,9 @@ public class LocalObjectStorage implements ObjectStorage {
     public Optional<Long> findSize(String key) {
         Path file = resolve(key);
         try {
-            return Files.exists(file) ? Optional.of(Files.size(file)) : Optional.empty();
+            return Optional.of(Files.size(file));
+        } catch (NoSuchFileException e) {
+            return Optional.empty();
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
@@ -67,6 +70,27 @@ public class LocalObjectStorage implements ObjectStorage {
             Files.write(file, content);
         } catch (IOException e) {
             log.error("로컬 저장 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public boolean putIfAbsent(String key, byte[] content, String contentType) {
+        Path target = resolve(key);
+        try {
+            Files.createDirectories(target.getParent());
+            Path temp = Files.createTempFile(target.getParent(), ".upload-", ".tmp");
+            try {
+                Files.write(temp, content);
+                // Publish the complete bytes atomically without replacing an existing file.
+                Files.createLink(target, temp);
+                return true;
+            } catch (FileAlreadyExistsException e) {
+                return false;
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException e) {
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
     }

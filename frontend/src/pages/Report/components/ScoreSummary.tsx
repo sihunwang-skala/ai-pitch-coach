@@ -105,7 +105,8 @@ function yTicks(history: ReportScorePoint[]): number[] {
 type ScoredPoint = ReportScorePoint & { total100: number; left: number };
 
 function ScoreTrendCard({ history, trend }: { history: ReportScorePoint[]; trend: ScoreTrend }) {
-  const gradientId = useId(); // 그라데이션 이름이 화면에서 겹치지 않게
+  // 그라데이션 이름이 화면에서 겹치지 않게. useId의 특수 문자(«:»)는 그림으로 내보낼 때 url(#…)을 깨뜨려서 뺌
+  const gradientId = `score-area-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const ticks = yTicks(history);
   const min = ticks[0];
   // 점수 → 위에서부터의 px, 회차 순서 → 왼쪽에서부터의 %
@@ -155,7 +156,12 @@ function ScoreTrendCard({ history, trend }: { history: ReportScorePoint[]; trend
               </linearGradient>
             </defs>
             {area !== '' && <polygon points={area} fill={`url(#${gradientId})`} />}
-            <polyline className={styles.line} points={line} vectorEffect="non-scaling-stroke" />
+            <polyline
+              className={styles.line}
+              fill="none"
+              points={line}
+              vectorEffect="non-scaling-stroke"
+            />
           </svg>
           <ol className={styles.points}>
             {history.map((point, index) => {

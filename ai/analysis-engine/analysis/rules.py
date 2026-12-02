@@ -319,29 +319,87 @@ def _split_doc(text):
     return [x.strip(" -·\t") for x in re.split(r"(?<=[.!?。])\s+|\n+", text or "") if x.strip(" -·\t")]
 
 
+# 마디 자르기 (구현기록 188): 세미콜론과 "~이고/~이며/~하고/~하며/~되고/~되며/~으며" 뒤(쉼표가 붙어도) 빈칸에서 자른다.
+# 쉼표만으로는 자르지 않는다 (#163 자기 리뷰, 12/2): 쉼표는 한 약속 안에서도 찍힌다. 제안서 "유지보수는 설치 후, 무상으로 제공한다"를
+# 쉼표에서 자르면 '무상' 마디가 "무상으로 제공한다"만 남아 발표 "유지보수를 무상으로 해 드립니다"와 다른 낱말이 안 겹쳐 RC5 오탐이 났다.
+# 받아쓰기(STT)가 붙이는 쉼표도 위치가 들쭉날쭉해 말 쪽도 같은 규칙. 쉼표로만 나뉜 두 약속은 develop처럼 문장 단위로 본다(나빠지지 않음)
+# 낱말 약속(무상 등)은 문장 전체가 아니라 그 약속이 든 마디끼리 맞춰 본다 — 12/1 디지털새싹 가상 세트에서 발표 "참가비는 전액 무상이고
+# 수료생 전원에게 태블릿을 무상으로 지급합니다"의 두 번째 '무상'(태블릿)이 제안서 "참가비는 전액 무상이며, 노트북·태블릿은 대여 키트로
+# 제공"의 '무상'(참가비)과 같은 약속으로 넘어가 심은 RC5를 놓쳤다. 연결 어미 목록은 디새·한빛 발표 말투에서 나온 것만 [설계값]
+CLAUSE_CUT = re.compile(r"[;；]\s*|(?<=이고|이며|하고|하며|되고|되며|으며)[,，]?\s+")
+# "점검을 실시하며, 비용은 무상"에서 비용은 바로 앞의 점검을 받는다.
+# "교육 비용은 무상"처럼 새 대상이 나오면 별도 마디로 둔다.
+COST_CONTINUATION = re.compile(r"(?:(?:그|해당)\s+)?(?:비용|요금)(?:은|는|이|가)(?=\s)")
+SUBJECT_NOUN = re.compile(r"(?<![가-힣A-Za-z0-9])([가-힣A-Za-z0-9]{2,}?)(?:은|는|이|가|을|를|도)(?=\s|[.,;]|$)")
+
+
+def _clause_spans(text):
+    start = 0
+    for cut in CLAUSE_CUT.finditer(text):
+        if COST_CONTINUATION.match(text, cut.end()):
+            continue
+        yield start, cut.end()
+        start = cut.end()
+    yield start, len(text)
+
+
+def _clause_at(text, a, b):
+    """text[a:b](약속 조각)가 든 마디. 조각이 마디 경계를 넘으면 걸친 마디를 모두 이어 준다."""
+    return "".join(text[lo:hi] for lo, hi in _clause_spans(text) if lo < b and a < hi)
+
+
+def _same_clause(sentence, promise, doc_sentence):
+    """낱말 약속이 문서 문장 안 '같은 약속 낱말이 든 마디'와 다른 낱말도 1개 이상 겹치나.
+
+    말한 마디에서 약속 낱말 말고 남는 낱말이 없으면("무상입니다") 가릴 근거가 없어 문장 단위 판정(True)을 그대로 둔다."""
+    if "a" not in promise:
+        return True
+    ctx = C.stems(_clause_at(sentence, promise["a"], promise["b"])) - C.stems(promise["word"])
+    if not ctx:
+        return True
+    word = llm.norm(promise["word"])
+    ctx = ctx - {"제공", "진행", "실시"} or ctx
+    for lo, hi in _clause_spans(doc_sentence):
+        clause = doc_sentence[lo:hi]
+        if word in llm.norm(clause) and ctx & C.stems(clause):
+            return True
+    return False
+
+
 def find_in_doc(sentence, promise, doc_sents):
     """약속 하나가 문서(제안서) 문장에 있나. 출력: (있는 문장 또는 None, 가장 가까운 문장 또는 None, 겹친 낱말 수).
 
     같은 약속으로 보는 문서 문장 (설계 5절 "숫자·낱말이 겹치는 제안서 문장"):
       ① 말한 문장과 낱말(crosscheck.stems, 앞 2글자)이 1개 이상 겹치고
       ② 약속에 숫자가 있으면 그 숫자(값·단위)가 모두 그 문서 문장에 있고, 숫자가 없으면 약속 낱말(무상 등)이 그 문장에 있음
+         + 그 낱말이 든 마디끼리 다른 낱말이 1개 이상 겹침(_same_clause, 구현기록 188 — 한 문장에 '무상'이 두 대상에 붙을 때)
     예: 말 "무상 유지보수 2년" ↔ 제안서 "무상 유지보수 1년" → ①은 맞지만 ②(2년)가 없어 "찾지 못함", 가장 가까운 문장으로 보여 줌
     낱말 1개 기준은 숫자 대조(check_numbers)와 같은 값(근거 기록 없음, 구현기록 5·7)
     """
-    st = C.stems(sentence)
+    spoken = sentence
+    if promise.get("kind") == "낱말" and not promise["nums"] and "a" in promise:
+        spoken = _clause_at(sentence, promise["a"], promise["b"])
+    st = C.stems(spoken)
+    # 낱말 하나만 겹쳐도 '태블릿은'처럼 명시된 대상이 문서 한 곳에서 정확히 확인되면 비교 근거로 쓴다.
+    subjects = {n for n in SUBJECT_NOUN.findall(spoken) if len(n) >= 3} if not promise["nums"] else set()
     word = llm.norm(promise["word"])
-    best, best_o, near, near_o = None, 0, None, 0
+    best, best_o, near = None, 0, None
+    near_rank, tied = (0, 0), False
     for d in doc_sents:
         o = len(st & C.stems(d))
-        if o > near_o:
-            near, near_o = d, o
         if o < 1:
             continue
+        doc_words = {C.JOSA.sub("", w) for w in re.findall(r"[가-힣A-Za-z0-9]+", d)} if subjects else set()
+        rank = (len(subjects & doc_words), o)
+        if rank > near_rank:
+            near, near_rank, tied = d, rank, False
+        elif rank == near_rank and d != near:
+            tied = True
         if promise["nums"]:
             have = C.numbers_in(d)
             ok = all(any(abs(hv - v) < 1e-6 and hu == u for hv, hu, _ in have) for v, u in promise["nums"])
         else:
-            ok = bool(word) and word in llm.norm(d)
+            ok = bool(word) and word in llm.norm(d) and _same_clause(sentence, promise, d)
         if ok and o > best_o:
             best, best_o = d, o
     if best is None and promise.get("kind") == "24시간":
@@ -352,8 +410,9 @@ def find_in_doc(sentence, promise, doc_sents):
             if any(abs(hv - 24) < 1e-6 and hu == "시간" for hv, hu, _ in C.numbers_in(d)):
                 best, best_o = d, len(st & C.stems(d))
                 break
-    # 가장 가까운 문장은 겹침 CLOSEST_MIN(2)개 이상일 때만 보인다 — 1개만 겹친 문장("교육")은 엉뚱한 문장을 보여 줘서(11/30 확인)
-    if near_o < CLOSEST_MIN:
+    # 낱말 겹침 2개 미만일 때는 마디의 대상 명사가 한 문장에만 정확히 맞아야 비교 근거를 붙인다.
+    subject_hits, near_o = near_rank
+    if near_o < CLOSEST_MIN and (not subject_hits or tied):
         near = None
     return best, near, (best_o if best else near_o)
 
@@ -379,13 +438,16 @@ def check_promises(project, sents):
             found, near, _ = find_in_doc(s["text"], pr, docs)
             if found:
                 continue
-            key = (llm.norm(pr["frag"]), s["start"])
+            clause = _clause_at(s["text"], pr["a"], pr["b"]).strip(" ,;，；.")
+            word_only = pr["kind"] == "낱말" and not pr["nums"]
+            key = (llm.norm(pr["frag"]), s["start"], clause if word_only else "")
             if key in seen:
                 continue
             seen.add(key)
             in_rfp = find_in_doc(s["text"], pr, rfp)[0] is not None if rfp else False
+            # clause: 약속이 든 마디(구현기록 188). 낱말 약속은 조각이 '무상' 한 낱말이라 질문 재료가 무엇이 무상인지 보이려고 쓴다
             items.append({"where": "speech", "t": s["start"], "quote": s["text"], "frag": pr["frag"], "kind": pr["kind"],
-                          "flag": True, "closest": near, "in_rfp": in_rfp,
+                          "clause": clause, "word_only": word_only, "flag": True, "closest": near, "in_rfp": in_rfp,
                           "why": f"제안서에서 찾지 못한 약속 '{pr['frag']}'" + (" (RFP에는 있음)" if in_rfp else "")})
     st = _status(items)
     msg = (f"제안서에서 찾지 못한 약속 {len(items)}곳" if st == ST_FLAG else "말한 약속 표현을 모두 제안서 문장에서 찾음")
@@ -401,7 +463,11 @@ def check_terms_group(terms):
     if not terms or not terms.get("terms"):
         return _check("RC6", "공식 용어", ST_SKIP, "공식 용어가 없거나 용어 점검(AI 판정)을 하지 않아 점검하지 않음")
     items = []
+    pending = []
     for r in terms["terms"]:
+        if r.get("status") == C.ST_UNSURE and not r.get("variants"):
+            pending.append(r["term"])
+            continue
         for v in r.get("variants") or []:
             unsure = v.get("status") == C.ST_UNSURE
             items.append({"where": "speech", "t": v.get("t"), "quote": v.get("quote", ""), "term": r["term"], "name": v["name"],
@@ -410,7 +476,12 @@ def check_terms_group(terms):
         if not r.get("used") and not r.get("variants"):
             items.append({"where": None, "term": r["term"], "flag": True, "why": f"공식 용어 '{r['term']}'를 발표에서 쓰지 않음"})
     st = _status(items)
-    return _check("RC6", "공식 용어", st, f"{len(items)}곳" if st == ST_FLAG else "공식 용어를 그대로 씀", items,
+    detail = f"{len(items)}곳" if st == ST_FLAG else "공식 용어를 그대로 씀"
+    if pending:
+        detail = (f"{len(items)}곳 · " if items else "") + "판정 보류: " + ", ".join(pending)
+        if not items:
+            st = ST_SKIP
+    return _check("RC6", "공식 용어", st, detail, items,
                   limits="영어 용어를 소리대로 받아 적으면 다른 이름으로 잡힐 수 있음")
 
 

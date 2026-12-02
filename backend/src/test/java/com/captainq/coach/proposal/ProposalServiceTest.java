@@ -11,6 +11,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
@@ -39,12 +40,14 @@ class ProposalServiceTest {
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final QaQuestionRepository qaQuestionRepository = mock(QaQuestionRepository.class);
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
+    private final ScriptSlideRepository scriptSlideRepository = mock(ScriptSlideRepository.class);
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, documentStorage, objectStorage,
-            engineClient);
+            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
+            objectStorage,
+            engineClient, mock(ProposalAccess.class));
 
     @Test
     void 제안을_지우면_딸린_영상_회차_문서_질문_메시지를_먼저_지운다() {
@@ -54,12 +57,13 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         InOrder order = inOrder(videoRepository, attemptRepository, documentRepository, qaQuestionRepository,
-                keyMessageRepository, proposalRepository);
+                keyMessageRepository, scriptSlideRepository, proposalRepository);
         order.verify(videoRepository).deleteAll(List.of());
         order.verify(attemptRepository).deleteAllByProposalId(7L);
         order.verify(documentRepository).deleteAllByProposalId(7L);
         order.verify(qaQuestionRepository).deleteAllByProposalId(7L);
         order.verify(keyMessageRepository).deleteAllByProposalId(7L); // 빠지면 메시지가 있는 제안은 FK에 걸려 못 지움
+        order.verify(scriptSlideRepository).deleteAllByProposalId(7L); // 스크립트도 같은 이유
         order.verify(proposalRepository).delete(proposal);
     }
 
@@ -102,7 +106,12 @@ class ProposalServiceTest {
         when(videoRepository.findAllByAttemptProposalId(7L)).thenReturn(List.of(analyzed, notAnalyzed));
         Document document = mock(Document.class);
         when(document.getStorageKey()).thenReturn("proposals/7/RFP/v1.pdf");
-        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(document));
+        Document slides = mock(Document.class); // 장표 그림 2장을 만들어 둔 발표 자료 (문서 5번 v3)
+        when(slides.getStorageKey()).thenReturn("proposals/7/SLIDES/v3.pptx");
+        when(slides.getId()).thenReturn(5L);
+        when(slides.getVersion()).thenReturn(3);
+        when(slides.getPreviewPages()).thenReturn(2);
+        when(documentRepository.findAllByProposalId(7L)).thenReturn(List.of(document, slides));
 
         service.deleteProposal(7L);
 
@@ -110,7 +119,9 @@ class ProposalServiceTest {
         verify(objectStorage).delete("videos/3/12/original.mp4");
         verify(objectStorage).delete("videos/3/12/timeline.json");
         verify(objectStorage).delete("videos/3/13/original.webm");
-        verify(objectStorage, times(3)).delete(anyString()); // 없는 timeline 키(null)로는 지우기를 부르지 않음
+        verify(objectStorage).delete("slides/7/5-v3/1.jpg");
+        verify(objectStorage).delete("slides/7/5-v3/2.jpg");
+        verify(objectStorage, times(5)).delete(anyString()); // 없는 timeline 키(null), 그림이 없는 문서로는 지우기를 부르지 않음
         verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
     }
 

@@ -1,0 +1,178 @@
+/* 요금 — 피그마 v3-C '요금' (짙은 배경 위 가운데 제목 + 카드 둘) */
+.page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0; /* 본문 칸(main)이 스크롤되게 — 줄어들면 넘친 아래쪽이 잘림 */
+  align-items: center;
+  gap: var(--space-7);
+  min-height: 100%;
+  padding: var(--space-8) var(--space-5) var(--space-landing-section);
+  overflow: clip;
+  background: var(--color-surface);
+}
+
+.bg {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--size-pricing-bg);
+  background: linear-gradient(
+    180deg,
+    var(--color-header) 0%,
+    var(--color-landing-hero) 70%,
+    var(--color-sand-soft) 92%,
+    var(--color-surface) 100%
+  );
+  pointer-events: none;
+}
+
+.glassQ {
+  position: absolute;
+  top: calc(-1 * var(--space-8) * 3);
+  right: calc(-1 * var(--space-8) * 5);
+  width: var(--size-landing-q);
+  opacity: 0.3;
+  pointer-events: none;
+  user-select: none;
+}
+
+.head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-on-primary);
+  text-align: center;
+}
+
+.title {
+  font-size: var(--font-landing-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.sub {
+  font-size: var(--font-lead);
+  color: var(--color-on-primary-sub);
+}
+
+.plans {
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: var(--space-4-5);
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(var(--size-pricing-card), 100%);
+  padding: var(--space-6);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px var(--color-shadow);
+}
+
+.planName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--chip-pad-y) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.badge::before {
+  content: '';
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.price {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.note {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.features {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1;
+  margin: var(--space-3) 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-md);
+}
+
+.features li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+/* 줄 앞 점: 무료는 초록, PRO는 진한 청록 */
+.features li::before {
+  content: '';
+  flex-shrink: 0;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.free li::before {
+  background: var(--color-success);
+}
+
+.outline,
+.primary {
+  padding: var(--space-3);
+  border-radius: var(--radius-icon);
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.outline {
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.outline:disabled {
+  cursor: default;
+}
+
+.primary {
+  border: var(--border-width) solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+}
+
+.primary:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}

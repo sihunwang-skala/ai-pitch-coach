@@ -7,6 +7,7 @@ import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.live.LiveQaRelay;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
@@ -44,6 +45,7 @@ public class AttemptAnalysisService {
     private final JsonMapper jsonMapper;
     private final AnalysisProperties analysisProperties;
     private final EngineProjectLinker engineProjectLinker;
+    private final LiveQaRelay liveQaRelay; // 실시간 받아쓰기 → Q&A: 회차 잇기·질문 재료 보내기 (실패해도 분석은 계속)
 
     // 분석 시작: 확인 → DB에서 선점 → timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
@@ -68,7 +70,7 @@ public class AttemptAnalysisService {
         String engineReportId;
         String timelineKey = "videos/" + attemptId + "/" + videoId + "/timeline.json";
         // 엔진이 접수하고 응답만 사라져도, 다시 시작하면 같은 키라 엔진이 같은 작업을 돌려줌 (작업이 둘 생기지 않게)
-        String requestKey = attempt.nextAnalysisRequestKey();
+        String requestKey = attempt.nextAnalysisRequestKey(videoId);
         try {
             engineReportId = requestEngine(proposalId, attempt, video, timelineObject, timelineKey, requestKey);
         } catch (RuntimeException e) {
@@ -88,6 +90,8 @@ public class AttemptAnalysisService {
     // 엔진에 분석 요청: 엔진 발표 건 연결 → timeline 저장 → 영상 받기 주소 발급 → 요청. 엔진 리포트 id를 돌려줌
     private String requestEngine(Long proposalId, Attempt attempt, Video video, ObjectNode timelineObject,
                                  String timelineKey, String requestKey) {
+        // 녹화 중 실시간 받아쓰기를 했으면(timeline.live_caption.live_id) 그 세션을 이 회차와 이어 둠 → 끝나면 질문 재료를 같은 발표로
+        liveQaRelay.linkAttempt(proposalId, timelineObject, attempt.getId());
         // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
         // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
         timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
@@ -159,7 +163,9 @@ public class AttemptAnalysisService {
         if (!header.isDone()) { // 작업은 done인데 리포트가 실패 표시면 실패로 처리
             return handleFailure(attempt, header);
         }
-        return attemptService.saveAnalysisDone(attempt.getId(), header, reportJson);
+        AttemptStatusResponse done = attemptService.saveAnalysisDone(attempt.getId(), header, reportJson);
+        liveQaRelay.sendQaMaterials(attempt.getId(), reportJson); // 저장이 끝난 뒤(트랜잭션 밖), 실패해도 결과에 영향 없음
+        return done;
     }
 
     // 실패: 영상 주소 만료면 한 번 다시 요청, 아니면 FAILED
@@ -186,7 +192,7 @@ public class AttemptAnalysisService {
         // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
-                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey());
+                engineTitle(attempt.getProposal().getId(), attempt), attempt.getId(), attempt.nextAnalysisRequestKey(video.getId()));
         log.info("영상 주소 만료로 분석 다시 요청: attemptId={}", attempt.getId());
         return attemptService.saveReanalysis(attempt.getId(), attempt.getEngineReportId(), engineReportId);
     }

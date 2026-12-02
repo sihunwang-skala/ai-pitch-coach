@@ -5,6 +5,7 @@ import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.attempt.AttemptStatus;
 import com.captainq.coach.attempt.VideoSource;
 import com.captainq.coach.document.Document;
+import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.engine.EngineClient;
@@ -18,6 +19,7 @@ import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
 import com.captainq.coach.qa.QaQuestionRepository;
+import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import lombok.RequiredArgsConstructor;
@@ -38,21 +40,26 @@ public class ProposalService {
     private final VideoRepository videoRepository;
     private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
     private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
+    private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
     private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
     private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
+    private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
-    // 제안 목록 (최근 작업순)
+    // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
     public List<ProposalSummaryResponse> getProposals(){
-        return proposalRepository.findAllByOrderByUpdatedAtDesc()
-                .stream().map(ProposalSummaryResponse::from)
-                .toList();
+        List<Proposal> proposals = proposalAccess.currentUserId()
+                .map(proposalRepository::findAllByOwnerIdOrderByUpdatedAtDesc)
+                .orElseGet(() -> proposalAccess.anonymousAllowed() ? proposalRepository.findAllByOrderByUpdatedAtDesc() : List.of());
+        return proposals.stream().map(ProposalSummaryResponse::from).toList();
     }
 
-    // 새 제안 생성 후 id 반환
+    // 새 제안 생성 후 id 반환. 주인 = 로그인한 사용자 (로그인 강제 전 로그인 없이 만들면 주인 없음 → 다음에 켤 때 user1에게)
     @Transactional
     public Long createProposal(ProposalCreateRequest request){
-        Proposal savedProposal = proposalRepository.save(request.toEntity());
+        Proposal proposal = request.toEntity();
+        proposalAccess.currentUserId().ifPresent(proposal::assignOwner);
+        Proposal savedProposal = proposalRepository.save(proposal);
         return savedProposal.getId();
     }
 
@@ -98,6 +105,11 @@ public class ProposalService {
             }
         }
         List<String> documentKeys = documents.stream().map(Document::getStorageKey).toList();
+        // 발표 자료의 장표 그림 (ObjectStorage의 slides/…). 그림이 없는 문서는 빈 리스트
+        List<String> slidePreviewKeys = documents.stream()
+                .flatMap(document -> new SlidePreview(id, document.getId(), document.getVersion(),
+                        document.getPreviewPages()).keys().stream())
+                .toList();
         // 우리 앱에서 분석을 요청한 회차의 엔진 리포트(영상·전사·채점)만 같이 지움. 업로드 중이던 회차는 null
         // 가져온 회차(ENGINE)는 엔진 화면에서 만든 원본이라 남김 — 엔진에서 계속 볼 수 있고, 다른 제안으로 다시 가져올 수 있게
         List<String> engineReportIds = attempts.stream()
@@ -114,12 +126,14 @@ public class ProposalService {
         documentRepository.deleteAllByProposalId(id);
         qaQuestionRepository.deleteAllByProposalId(id);
         keyMessageRepository.deleteAllByProposalId(id);
+        scriptSlideRepository.deleteAllByProposalId(id);
         proposalRepository.delete(proposal);
 
         // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
         AfterCommit.run(() -> {
             videoKeys.forEach(objectStorage::delete);
             documentKeys.forEach(documentStorage::delete);
+            slidePreviewKeys.forEach(objectStorage::delete);
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
             if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
                 engineClient.deleteProject(engineProjectId);

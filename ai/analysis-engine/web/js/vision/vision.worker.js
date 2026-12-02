@@ -158,6 +158,13 @@ function detect(bitmap, t, hint, research = false) {
       lwVis: Math.round(vis(15) * 100) / 100, rwVis: Math.round(vis(16) * 100) / 100,
       g: c.kind, gObs: c.observable, gQ: Math.round(c.quality * 100) / 100,
     });
+    // 맥락 판정용 두 칸(구현기록 180, 연구 모드가 아니어도 늘 보냄 — 장면당 숫자 2개):
+    //   hy = 엉덩이 중심 높이(화면 y, 엉덩이 둘 다 보일 때만) — 가리키는 손이 엉덩이보다 위인가
+    //   tw = 몸 방향(°) = 3D 어깨(엉덩이 기준 미터)의 앞뒤 차이 atan2(왼어깨 z − 오른어깨 z, 왼어깨 x − 오른어깨 x).
+    //        카메라를 보면 0, 슬라이드 쪽으로 돌면 커짐. 얼굴을 못 찾을 만큼 돌아서도 몸 점은 이어져 '슬라이드 쪽 보기'를 안다
+    if (vis(23) > 0.3 && vis(24) > 0.3) f.hy = Math.round(((pl[23].y + pl[24].y) / 2) * 1e4) / 1e4;
+    const wl = pr.worldLandmarks?.[pi];
+    if (wl?.[11] && wl?.[12]) f.tw = Math.round((Math.atan2(wl[11].z - wl[12].z, wl[11].x - wl[12].x) * 1800) / Math.PI) / 10;
     lm.pose = pl.map((q) => [q.x, q.y, q.visibility ?? 0]);
     if (raw) { raw.pose = pts(pl, true, true); raw.pose_world = pts(pr.worldLandmarks?.[pi]); }
   } else if (pose) Object.assign(f, { g: null, gObs: false, gQ: 0 });
@@ -216,6 +223,18 @@ function detect(bitmap, t, hint, research = false) {
     }));
     const hi = interpretHands(hands);
     Object.assign(f, { hk: hi.kinds, hObs: hi.observable, hs: Object.fromEntries(Object.entries(hi.scores).map(([k, v]) => [k, r3(v)])) });
+    // 손 요약 hd(구현기록 180): 발표자 손마다 [손목 x, 손목 y, 쥔 정도, 코에 가장 가까운 손끝 x, y].
+    //   쥔 정도 = 손끝(8·12·16·20)-손목 평균 거리 ÷ 손바닥 길이(손목-중지 뿌리 9) — 작을수록 주먹(마이크를 쥔 손).
+    //   얼굴 만지기는 손목이 아니라 손끝이 얼굴에 닿았는지로, 마이크는 쥔 손이 입 아래에 머무는지로 본다(motion.face_touch_events).
+    //   손 모델을 돌린 장면에만 생긴다(손을 못 찾으면 []) — 칸이 없으면 엔진은 예전 손목 규칙을 쓴다
+    const nz = f.nose || hint?.nose;
+    f.hd = (h.landmarks || []).map((l) => {
+      const dd = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const tips = [8, 12, 16, 20].map((i) => l[i]);
+      const fist = tips.reduce((acc, q) => acc + dd(l[0], q), 0) / 4 / (dd(l[0], l[9]) || 0.01);
+      const tip = nz ? tips.reduce((b, q) => (Math.hypot(q.x - nz[0], q.y - nz[1]) < Math.hypot(b.x - nz[0], b.y - nz[1]) ? q : b)) : l[8];
+      return [r4(l[0].x), r4(l[0].y), Math.round(fist * 100) / 100, r4(tip.x), r4(tip.y)];
+    });
     lm.hands = hands.map((x) => x.landmarks.map((q) => [q.x, q.y]));
     if (raw) {
       const side = h.handedness || h.handednesses || [];

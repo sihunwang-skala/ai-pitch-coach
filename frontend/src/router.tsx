@@ -6,20 +6,24 @@ import { ProposalLayout } from '@/layouts/ProposalLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
+import { AuthCallbackPage } from '@/pages/AuthCallback/AuthCallbackPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
-import { PlaceholderPage } from '@/pages/Placeholder/PlaceholderPage';
+import { PricingPage } from '@/pages/Pricing/PricingPage';
 import { ProposalHomePage } from '@/pages/ProposalHome/ProposalHomePage';
 import { ProposalsPage } from '@/pages/Proposals/ProposalsPage';
 import { QaPage } from '@/pages/Qa/QaPage';
 import { QaStartPage } from '@/pages/Qa/QaStartPage';
+import { QaReportPage } from '@/pages/Report/QaReportPage';
 import { ReportPage } from '@/pages/Report/ReportPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
 import { RehearsalUploadPage } from '@/pages/Rehearsal/RehearsalUploadPage';
+import { ScriptPage } from '@/pages/Script/ScriptPage';
+import { SignupPage } from '@/pages/Signup/SignupPage';
 
 export const router = createBrowserRouter([
   // 로그인 전 화면 — 헤더에 로고와 로그인 링크만
@@ -28,8 +32,9 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: <RootPage /> }, // 승민 (랜딩)
       { path: '/login', element: <LoginPage /> }, // 인서
-      { path: '/signup', element: <PlaceholderPage name="회원가입" /> }, // 인서 (화면만)
-      { path: '/pricing', element: <PlaceholderPage name="요금" /> }, // 승민 (화면만)
+      { path: '/signup', element: <SignupPage /> }, // 인서 — 이메일 가입 + 간편 가입(구글). VITE_SIGNUP_ENABLED가 꺼져 있으면 로그인으로
+      { path: '/auth/callback', element: <AuthCallbackPage /> }, // 인서 — 간편 로그인에서 돌아오는 곳
+      { path: '/pricing', element: <PricingPage /> }, // 승민 (화면만, 결제 없음)
     ],
   },
   // 여기부터는 로그인해야 볼 수 있음
@@ -51,7 +56,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
           { path: 'documents', element: <DocumentsPage /> }, // 인서 — 자료 올리기
-          { path: 'script', element: <PlaceholderPage name="발표 스크립트" /> }, // 인서
+          { path: 'script', element: <ScriptPage /> }, // 인서 — 발표 스크립트
           { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
           { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)
           { path: 'rehearsal/upload', element: <RehearsalUploadPage /> }, // 인서 — 영상 올리기
@@ -65,7 +70,7 @@ export const router = createBrowserRouter([
                 path: 'attempts/:attemptId/report',
                 element: <ReportPage />, // 승민
               },
-              { path: 'qa-report', element: <PlaceholderPage name="질의응답 리포트" /> }, // 승민
+              { path: 'qa-report', element: <QaReportPage /> }, // 승민 (질의응답 리포트, 백엔드 #193)
               { path: 'compare', element: <ComparePage /> }, // 인서
             ],
           },

@@ -45,6 +45,10 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     long countAnalysesInFlight(@Param("analyzing") AttemptStatus analyzing, @Param("uploading") AttemptStatus uploading,
                                @Param("since") LocalDateTime since);
 
+    // 지금 선점 중인 회차 수 (선점이 since보다 최근인 것만) — 아직 접수 전이라 하루 한도를 셀 때 더함
+    @Query("select count(a) from Attempt a where a.status = :uploading and a.analysisClaimedAt > :since")
+    long countFreshClaims(@Param("uploading") AttemptStatus uploading, @Param("since") LocalDateTime since);
+
     // 줄을 잠그고 읽음 (select ... for update) — 화면 확인과 서버 주기 확인이 동시에 저장하려 해도 한쪽씩 차례로
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Attempt a where a.id = :id")

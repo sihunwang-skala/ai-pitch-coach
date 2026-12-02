@@ -1,7 +1,7 @@
 # 발표 분석 엔진 (ai/analysis-engine)
 
-발표 **영상 + 발표 자료(pptx·pdf) + 스크립트**를 분석해 리포트(`report.json`, 형식 1.3)를 만드는 서버와 시험 화면.
-점수는 규칙 코드(`rubric.json`, 기준표 0.8)가 내고, LLM은 판정을 돕고 코칭 문장을 쓴다.
+발표 **영상 + 발표 자료(pptx·pdf) + 스크립트**를 분석해 리포트(`report.json`, 형식 1.8)를 만드는 서버와 시험 화면.
+점수는 규칙 코드(`rubric.json`, 기준표 0.9)가 내고, LLM은 판정을 돕고 코칭 문장을 쓴다.
 
 ## 실행 환경 (2026-11-09에 이 구성으로 시험함)
 
@@ -53,6 +53,13 @@ cd ai/analysis-engine
 - 화면: http://localhost:8000 (리허설 이력 → 발표 건 → 리허설 하기 → 리포트)
 - API 문서(Swagger): http://localhost:8000/docs
 - 분석 흐름: `POST /api/analyze` → `GET /api/jobs/{id}`가 `done` → `GET /api/reports/{id}`
+  - 같은 접수 두 번 막기: 폼 칸 `idempotency_key`(백엔드 키 `attempt-{회차}-video-{영상}-{번호}`, 200자 이하). 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 돌려준다(엔진을 다시 켜도 기억)
+  - 실패 리포트의 `error.code`: `VideoTooLong`·`VideoLengthUnknown`(영상 길이 상한 `MAX_VIDEO_MIN`), `MediaUrlExpired`(영상 주소 만료)
+- AI 코치: `POST /api/reports/{sid}/ask` `{"question": "…"}` → 리포트 근거로 답 하나(저장 안 함). `ENGINE_TOKEN`이 없으면 403
+- 녹화 중 받아 적기: `POST /api/live/sessions` → `POST /api/live/transcribe`(15~30초 조각, 앞 조각과 2.5초 겹침) → 분석 때 `timeline.live_caption.live_id`
+  - 받아 적은 글 꺼내기: `GET /api/live/sessions/{live_id}/transcript?since=&final=` → 겹침을 정리한 확정 문장 `sentences[{start, end, text}]`와 이어 붙인 `text`. 다음 호출은 응답의 `next_since`를 `since`로 넘긴다. 녹화가 끝나 마지막 조각까지 보냈으면 `final=true`로 남은 문장을 모두 받는다. `missing`(조각이 오지 않은 구간)·`quiet`(받았는데 단어가 없는 구간)·`received_until`로 빠진 곳을 본다. 세션은 분석 접수 뒤에도 남고 2시간 안 쓰이면 지워진다(404)
+- 발표 전 질문 재료: `GET /api/projects/{pid}/qa_materials` → RFP·제안서·슬라이드만으로 만든 꼬리 질문 재료(요건 경계·RFP와 다른 제안·산술·위험한 곳). 매번 계산하고 저장하지 않으며 LLM을 쓰지 않는다. 발표 말이 필요한 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트 `qa_materials`에만 있고, 리포트가 오면 같은 `key`끼리 합친다
+- 모든 API 칸 설명은 Swagger(`/docs`)와 `docs/openapi.json`, 리포트 칸은 `docs/report_json_형식_1.0.md`
 - 카메라·마이크는 localhost 또는 HTTPS에서만 된다. 같은 와이파이의 다른 컴퓨터에서 쓰려면 8000번 서버를 끄고 `.venv/bin/python tools/serve_lan.py`(자체 인증서 HTTPS + 접속 암호)
 - 실행하면 `data/`(영상·리포트·발표 건)가 생긴다. 개인정보가 있어 Git에서 뺐다(`.gitignore`)
 
@@ -82,12 +89,15 @@ cd ai/analysis-engine
 | `STT_COMPUTE` | cuda면 `float16`, cpu면 `int8` | 받아 적기 계산 정밀도 |
 | `STT_GPU_URL` | 없음 | 있으면 받아 적기를 GPU 서버(`whisper_server.py`)로 보냄. 실패·바쁨이면 이 컴퓨터 CPU로 |
 | `STT_TERMS` | 꺼짐 | `1`이면 발표 건 용어를 받아 적기 힌트로 넣음(효과가 없어 기본은 끔) |
+| `STT_DOUBLE_CHECK` | 꺼짐 | `1`이면 최초 분석에서 숫자·공식 용어 앞뒤 최대 3초까지 같은 모델(온도 0, 빔 1, 힌트 없음)로 재전사한다. 목표 시각에서 신뢰할 만한 같은 종류의 다른 값·단위나 용어가 하나 검출되면 원본 `words[].double_check`에 “확인해 보세요”를 추가한다. SRT·재채점·빈 응답·반복·낮은 확신·불명확한 결과에는 새 표시를 만들지 않는다. 운영에서는 재전사 응답 헤더(`X-STT-Second-Pass: 1`)를 지원하는 Whisper GPU 서버를 먼저 배포하고 검증한 뒤 켠다. 구형 GPU 서버는 CPU 대체 경로를 사용한다. 표시는 현재 엔진 리포트 JSON에서 확인할 수 있다. |
 | `RETENTION_DAYS` | `30` | 영상 보관 일수. 지나면 영상만 지우고 점수·전사문은 남김. `0`이면 안 지움 |
 | `MEDIA_BUCKET`, `MEDIA_PREFIX` | `skala-gj-finalproj-g3-1`, `videos/` | `video_url`(S3 presigned GET)로 받을 때 허용하는 버킷·경로 |
 | `MEDIA_URL_HOSTS` | 없음 | 로컬 시험용. 여기 적은 호스트와 정확히 같으면 버킷 검사 생략 |
 | `MEDIA_URL_ALLOW_HTTP` | 꺼짐 | 로컬 시험용. `1`이면 `video_url`에 http도 허용(배포는 https만) |
 | `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `2048`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB)·임시 디스크 |
 | `MAX_VIDEO_MIN` | `20` | 영상 길이 상한(분). 넘으면 받아 적기 전에 실패(`error.code` = `VideoTooLong`), `0`이면 끔 |
+| `ENGINE_TOKEN` | 없음(꺼짐) | 있으면 `/api/`·`/docs-files/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). 켜면 엔진 개발 화면(`/web`)은 API를 못 부름 |
+| `COVERAGE_LLM`, `COVERAGE_LLM_ROWS` | `on`, `40` | 배점 커버리지에서 요구사항 줄을 LLM으로 확인할지와 최대 줄 수. `off`면 낱말 비율로만 판정 |
 | `MORPH_TIMEOUT` | `60` | 말버릇 형태소 분석 제한 시간(초). 넘거나 실패하면 띄어쓰기 낱말로 대신 |
 | `LAN_PASSWORD`, `LAN_HOSTS` | 없음 | `tools/serve_lan.py`가 자동으로 넣음(직접 쓸 일 없음) |
 
@@ -97,7 +107,7 @@ cd ai/analysis-engine
 |---|---|
 | `server.py`, `api_docs.py` | FastAPI 서버(API·작업 줄), Swagger 설명 |
 | `analysis/` | 분석 엔진: `pipeline.py`(전체 순서), `audio.py`(받아 적기·말 지표), `motion.py`(몸 지표), `scoring.py`(점수·구간 지적), `llm.py`(LLM 판정·코칭) 등 |
-| `rubric.json` | 기준표(지표별 만점 기준·비중, 버전 0.8) |
+| `rubric.json` | 기준표(지표별 만점 기준·비중, 버전 0.9) |
 | `web/` | 시험 화면(HTML·JS). 브라우저 감지는 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
 | `tools/` | 다시 분석·비교·시험 도구, `fetch_mediapipe.sh`, `serve_lan.py` |
 | `samples/` | 예시 데이터(합성 음성 대본, 옛 형식 리포트) |
@@ -106,8 +116,8 @@ cd ai/analysis-engine
 ### docs/
 | 파일 | 내용 |
 |---|---|
-| `report_json_형식_1.0.md` | report.json 칸 설명(지금 형식 1.3) |
-| `기준값_근거표.md` | 기준표 0.8의 기준값마다 근거 등급(`tools/basis_table.py`가 만듦) |
+| `report_json_형식_1.0.md` | report.json 칸 설명(지금 형식 1.8) |
+| `기준값_근거표.md` | 기준표 0.9의 기준값마다 근거 등급(`tools/basis_table.py`가 만듦) |
 | `openapi.json` | API 정의(Postman으로 불러오기 가능, Swagger와 같음) |
 | `모델비교.md`, `상용모델_조사.md`, `stt_compare.json` | 받아 적기 모델 비교. "모델 비교" 화면(`web/models.html`)이 `/docs-files/`로 읽는다 |
 

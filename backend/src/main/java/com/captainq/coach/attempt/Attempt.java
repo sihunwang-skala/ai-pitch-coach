@@ -192,12 +192,14 @@ public class Attempt extends BaseTimeEntity {
     }
 
     /**
-     * 엔진 분석 접수의 멱등 키 = "attempt-{회차 id}-{접수 번호}" (#133 지원 님 P1).
+     * 엔진 분석 접수의 멱등 키 = "attempt-{회차 id}-video-{영상 id}-{접수 번호}" (#133 지원 님 P1).
      * 같은 접수를 다시 보내면(엔진은 접수했는데 응답만 사라짐 → 사용자가 다시 시작) 같은 키라 엔진이 기존 작업 id를 돌려줌.
      * 영상 주소 만료로 새로 접수할 때는 접수 번호가 하나 늘어 새 키 → 새 작업 (analysisRequestCount: 처음 0 → 접수 뒤 1 → 다시 접수 뒤 2)
+     * 영상 id도 넣는 이유: 올리는 중인 회차에는 영상을 또 올릴 수 있어서, 응답이 사라진 뒤 다른 영상으로 다시 시작하면
+     * 회차·번호만으로는 같은 키가 돼 엔진이 예전 영상의 작업을 돌려줌 (#133 인서 님)
      */
-    public String nextAnalysisRequestKey() {
-        return "attempt-" + id + "-" + (analysisRequestCount + 1);
+    public String nextAnalysisRequestKey(Long videoId) {
+        return "attempt-" + id + "-video-" + videoId + "-" + (analysisRequestCount + 1);
     }
 
     // 영상을 올리는 중인지 (제안 홈 "분석 중" 표시). 올리다 탭을 닫으면 지워 줄 곳이 없어 UPLOADING이 그대로 남음
