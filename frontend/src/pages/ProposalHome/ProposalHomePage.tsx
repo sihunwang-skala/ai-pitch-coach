@@ -10,8 +10,8 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useProposalHomeQuery, useProposalsQuery } from '@/queries/proposals';
-import type { AttemptSummary, HomeTodo } from '@/types/api';
-import { countDaysUntil, formatDday, formatMonthDay } from '@/utils/date';
+import type { AttemptSummary } from '@/types/api';
+import { countDaysUntil, formatMonthDay } from '@/utils/date';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
 import {
@@ -21,11 +21,15 @@ import {
   homeGuides,
   homeSteps,
   homeSummary,
+  homeTitle,
+  homeTodoItems,
+  isPresentationOver,
   recentAttempts,
   stepLineReached,
-  todoPath,
+  type CalendarDay,
   type HomeCalendar,
   type HomeStep,
+  type HomeTodoItem,
 } from './homeRules';
 import styles from './ProposalHomePage.module.css';
 
@@ -55,15 +59,15 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
 
   const date = proposal.presentationDate;
   const daysLeft = date === null ? null : countDaysUntil(date);
-  const title = daysLeft === null ? '제안 발표 준비' : `제안 발표 ${formatDday(daysLeft)}`;
+  const isOver = isPresentationOver(daysLeft); // 발표일이 지남 → 결과를 돌아보는 홈
   const steps = homeSteps(home, proposalId);
   const recent = recentAttempts(attempts);
 
   return (
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
-      title={title}
-      subtitle={homeSummary(home)}
+      title={homeTitle(daysLeft)}
+      subtitle={homeSummary(home, isOver)}
       below={<Stepper steps={steps} />}
     >
       {recent.length === 0 ? (
@@ -75,7 +79,14 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
       <TipBanner />
 
       <div className={styles.row}>
-        <TodoCard proposalId={proposalId} todos={home.todos} />
+        <TodoCard
+          todos={homeTodoItems(home, proposalId, isOver)}
+          emptyText={
+            isOver
+              ? '발표가 끝났어요. 남은 할 일이 없어요.'
+              : '지금은 할 일이 없어요. 분석이 끝나면 다음 할 일을 알려 드려요.'
+          }
+        />
         <CalendarCard calendar={homeCalendar(date, daysLeft, attempts)} />
       </div>
     </PageHero>
@@ -236,7 +247,7 @@ function TipBanner() {
   );
 }
 
-function TodoCard({ proposalId, todos }: { proposalId: number; todos: HomeTodo[] }) {
+function TodoCard({ todos, emptyText }: { todos: HomeTodoItem[]; emptyText: string }) {
   const navigate = useNavigate();
   return (
     <section className={styles.card}>
@@ -244,11 +255,7 @@ function TodoCard({ proposalId, todos }: { proposalId: number; todos: HomeTodo[]
         <h2 className={styles.cardTitle}>이어서 할 일</h2>
         <span className={styles.cardMeta}>{todos.length}개</span>
       </header>
-      {todos.length === 0 && (
-        <p className={styles.todoText}>
-          지금은 할 일이 없어요. 분석이 끝나면 다음 할 일을 알려 드려요.
-        </p>
-      )}
+      {todos.length === 0 && <p className={styles.todoText}>{emptyText}</p>}
       <ol className={styles.todoList}>
         {todos.map((todo, index) => (
           <li
@@ -263,7 +270,7 @@ function TodoCard({ proposalId, todos }: { proposalId: number; todos: HomeTodo[]
             <span className={styles.todoAction}>
               <Button
                 variant={index === 0 ? 'primary' : 'outline'}
-                onClick={() => navigate(todoPath(todo.target, proposalId))}
+                onClick={() => navigate(todo.path)}
               >
                 {todo.action}
               </Button>
@@ -275,7 +282,8 @@ function TodoCard({ proposalId, todos }: { proposalId: number; todos: HomeTodo[]
   );
 }
 
-// 발표까지 달력 — 오늘이 있는 달. 연습한 날은 옅은 동그라미, 오늘은 테두리, 발표일은 진한 동그라미
+// 발표까지 달력 — 오늘이 있는 달(발표가 끝났으면 발표한 달). 연습한 날은 옅은 동그라미, 오늘은 테두리, 발표일은 진한 동그라미
+// 오늘 연습했으면 아래 글을 '오늘 연습'으로 — 옅은 동그라미가 오늘 테두리와 겹쳐 잘 안 보여서
 function CalendarCard({ calendar }: { calendar: HomeCalendar }) {
   return (
     <section className={`${styles.card} ${styles.calendarCard}`}>
@@ -315,9 +323,7 @@ function CalendarCard({ calendar }: { calendar: HomeCalendar }) {
                       >
                         {cell.day}
                       </span>
-                      <span className={styles.dateNote}>
-                        {cell.presentation ? '발표' : cell.today ? '오늘' : ''}
-                      </span>
+                      <span className={styles.dateNote}>{dateNote(cell)}</span>
                     </>
                   )}
                 </td>
@@ -328,4 +334,11 @@ function CalendarCard({ calendar }: { calendar: HomeCalendar }) {
       </table>
     </section>
   );
+}
+
+// 날짜 아래 작은 글: 발표일 · 오늘(연습했으면 '오늘 연습')
+function dateNote(cell: CalendarDay): string {
+  if (cell.presentation) return '발표';
+  if (cell.today) return cell.practiced ? '오늘 연습' : '오늘';
+  return '';
 }

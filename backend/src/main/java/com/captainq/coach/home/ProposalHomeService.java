@@ -12,6 +12,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.home.dto.ProposalHomeView;
 import com.captainq.coach.home.dto.ProposalHomeView.HomeAttempt;
+import com.captainq.coach.live.QaReportRepository;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class ProposalHomeService {
     private final AttemptRepository attemptRepository;
     private final DocumentRepository documentRepository;
     private final ReportDigestReader reportDigestReader;
+    private final QaReportRepository qaReportRepository; // 질의응답 연습을 했는지 (저장된 리포트)
 
     public ProposalHomeView getHome(Long proposalId) {
         Proposal proposal = proposalRepository.findById(proposalId)
@@ -57,10 +59,13 @@ public class ProposalHomeService {
         // 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded가 알려 줌). 0을 "모름"으로 쓰지 않음 (#115 리뷰 2)
         Integer slidePageCount = slides.map(Document::getPageCount).orElse(null);
 
+        // 질의응답 리포트는 리포트 탭을 열거나 다음 연습을 시작할 때 저장됨 → 연습만 하고 둘 다 안 했으면 아직 false
+        boolean qaPracticed = qaReportRepository.existsByProposalId(proposalId);
+
         return new ProposalHomeView(
-                proposal.getPresentationMinutes(), slidePageCount, slides.isPresent(), analyzing,
+                proposal.getPresentationMinutes(), slidePageCount, slides.isPresent(), analyzing, qaPracticed,
                 digests.stream().map(ProposalHomeService::toHomeAttempt).toList(),
-                HomeTodoPlanner.plan(slides.isPresent(), analyzing, latest, proposal.getPresentationMinutes()));
+                HomeTodoPlanner.plan(slides.isPresent(), analyzing, latest, proposal.getPresentationMinutes(), qaPracticed));
     }
 
     private static HomeAttempt toHomeAttempt(ReportDigest digest) {

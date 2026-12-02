@@ -122,7 +122,9 @@
   color: var(--color-primary);
 }
 
-.done + .step::before {
+/* .passed: 건너뛴 선택 단계(발표 스크립트) — 동그라미는 그대로, 뒤로 이어지는 선만 진하게 */
+.done + .step::before,
+.passed + .step::before {
   background: var(--color-primary);
 }
 

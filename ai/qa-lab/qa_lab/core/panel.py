@@ -76,7 +76,11 @@ async def agent_questions(lq, key: str, n: int = PER_AGENT) -> int:
 
 async def all_agents(lq):
     """Side by side. One that fails loses only its own questions."""
-    await asyncio.gather(*[agent_questions(lq, e.key) for e in ALL], return_exceptions=True)
+    jobs = [agent_questions(lq, e.key) for e in ALL]
+    if getattr(lq, "external", False):                                # outside research (papers): its own step, beside the agents
+        from .external import run_external
+        jobs.append(run_external(lq))
+    await asyncio.gather(*jobs, return_exceptions=True)
     await supervise(lq)
 
 SUPERVISE_SYS = """당신은 평가위원회의 진행자다. [질문]마다 가장 잘 맞는 담당 위원을 한 명 정한다. 질문의 낱말이 아니라 무엇을 확인하려는지로 정한다.
