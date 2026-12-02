@@ -18,6 +18,12 @@
   실험 절차가 한쪽(오른쪽)으로만 돌기라 이 단순화로 충분하다. 엔진은 슬라이드 쪽(sgn) 돌림만 센다
 - 겹침 = 두 구간이 MATCH_SLACK초 안으로라도 겹치면 같은 돌림으로 본다(조회 간격 0.5초·전송 지연을 흡수)
 - LiDAR 값이 빈 시간(측정 대기·연결 끊김)은 "판단 불가"로 따로 센다 — 엔진만 잡은 돌림이 그 시간에 있으면 잘못 잡음으로 치지 않는다
+- 웹캠 값이 빈 시간(상반신·양쪽 어깨·몸 방향 tw가 없는 장면)도 따로 센다 (#197 지원 님 리뷰 1). 그 시간의 LiDAR 돌림은
+  엔진이 볼 수 없었으니 놓침이 아니라 "웹캠 판단 불가"로 빼고, 겹침 비율의 분모에서도 뺀다. 상반신 장면이 20장 미만이면
+  엔진이 몸 돌림 판정 자체를 하지 않으므로(motion.analyze_motion의 len(pose) >= 20) 전 구간 웹캠 값 없음 → "측정 불가"
+- LiDAR 기준값은 웹캠 기준값과 따로 고정할 수 있다(--lidar-deg, 기본 20°, #197 지원 님 리뷰 2). 웹캠 15·20·25°를 같은 LiDAR
+  돌림(같은 동작)에 대해 비교하려는 것 — 기준을 같이 바꾸면 표의 행마다 평가하는 동작이 달라진다
+- 검증하는 것은 엔진의 "어깨로 본 몸 돌림"(slide_events의 turns)이다. 얼굴 방향까지 보는 looks(슬라이드를 봄)는 이 표 밖
 """
 
 import argparse
@@ -36,6 +42,9 @@ MIN_SEC = 1.0        # 몸 돌림으로 볼 최소 길이(초) = 엔진 slide_ev
 MATCH_SLACK = 0.5    # 겹침 여유(초). LiDAR 조회 간격(약 0.5초)만큼. 설계값
 GAP_SEC = 1.5        # LiDAR 조회 사이가 이만큼 비면 그 사이는 값 없음으로 본다(조회 0.5초의 3배). 설계값
 GRID = 0.1           # 시간 표를 셀 칸(초) = 엔진 감지 간격
+WEB_GAP = 0.5        # 웹캠 유효 장면 사이가 이만큼 비면 그 사이는 웹캠 값 없음(엔진 감지 0.1초의 5배). 설계값
+MIN_POSE = 20        # 엔진이 상반신 판정을 하는 최소 장면 수 = motion.analyze_motion의 len(pose) >= 20
+LIDAR_DEG = 20.0     # LiDAR 기준값 기본(고정). 엔진 지금 slide_turn_deg와 같은 값
 
 
 def lidar_series(experiment):
@@ -95,10 +104,37 @@ def lidar_missing(series, end):
     return out
 
 
+def _pose_frames(timeline):
+    """엔진 motion.analyze_motion이 상반신 판정에 쓰는 장면과 같은 것(pose·ls·rs가 있는 것)."""
+    return [f for f in timeline.get("frames") or [] if f.get("pose") and f.get("ls") and f.get("rs")]
+
+
+def webcam_missing(timeline, end):
+    """웹캠 값이 없는 시간 구간: 몸 방향 tw까지 있는 유효 장면 사이가 WEB_GAP 넘게 빈 곳, 첫 장면 전·마지막 장면 뒤.
+    상반신 장면이 MIN_POSE 미만이면 엔진이 판정을 안 하므로 전 구간."""
+    pose = _pose_frames(timeline)
+    if len(pose) < MIN_POSE:
+        return [(0.0, end)]
+    ts = sorted(f["t"] for f in pose if finite(f.get("t")) and f.get("tw") is not None)
+    if not ts:
+        return [(0.0, end)]
+    out, prev = [], 0.0
+    for t in ts:
+        if t - prev > WEB_GAP:
+            out.append((prev, t))
+        prev = t
+    if end - prev > WEB_GAP:
+        out.append((prev, end))
+    return out
+
+
 def engine_turns(timeline, deg, rules):
     """엔진 판정 그대로: motion.analyze_motion이 slide_events에 넘기는 것과 같은 장면(pose·ls·rs가 있는 것)으로
-    slide_turn_deg만 deg로 바꿔 부른다. 돌려주는 값: (turns 구간, 엔진 기준 tw 중앙값, 고른 쪽)"""
-    frames = [f for f in timeline.get("frames") or [] if f.get("pose") and f.get("ls") and f.get("rs")]
+    slide_turn_deg만 deg로 바꿔 부른다. 상반신 장면이 MIN_POSE 미만이면 엔진처럼 부르지 않는다.
+    돌려주는 값: (turns 구간, 엔진 기준 tw 중앙값, 고른 쪽)"""
+    frames = _pose_frames(timeline)
+    if len(frames) < MIN_POSE:
+        return [], None, None
     r = {**rules, "slide_turn_deg": deg}
     sl = motion.slide_events(frames, r)
     if not sl:
@@ -118,29 +154,39 @@ def _covered(seg, spans):
     return cut >= 0.5 * span
 
 
-def compare(timeline, experiment, deg, rules):
-    """기준값 deg 하나의 결과 딕셔너리."""
+def compare(timeline, experiment, deg, rules, lidar_deg=None):
+    """웹캠(엔진) 기준값 deg 하나의 결과 딕셔너리. lidar_deg가 없으면 LiDAR도 deg로 자른다(예전 동작)."""
     series = lidar_series(experiment)
     end = (experiment.get("duration_ms") or 0) / 1000 or (series[-1][0] if series else 0.0)
-    lid = lidar_runs(series, deg)
+    lid = lidar_runs(series, deg if lidar_deg is None else lidar_deg)
     miss = lidar_missing(series, end)
+    wmiss = webcam_missing(timeline, end)
     eng, base, side = engine_turns(timeline, deg, rules)
+    # 겹침 = LiDAR 돌림 중 엔진 돌림과 일부라도(MATCH_SLACK 여유) 겹친 것. 겹친 길이까지는 안 본다 → 시간 표가 그 차이를 보여 줌
     caught = [x for x in lid if any(_overlap(x, e) for e in eng)]
+    # 엔진이 못 잡았는데 그 시간 절반 이상 웹캠 값이 없었으면 놓침이 아니라 웹캠 판단 불가 → 분모에서 뺀다
+    web_unknown = [x for x in lid if x not in caught and _covered(x, wmiss)]
+    missed = [x for x in lid if x not in caught and x not in web_unknown]
     unknown = [e for e in eng if not any(_overlap(e, x) for x in lid) and _covered(e, miss)]
     wrong = [e for e in eng if not any(_overlap(e, x) for x in lid) and not _covered(e, miss)]
     # 시간 표: GRID초 칸마다 엔진 돌림·LiDAR 돌림·LiDAR 값 없음
     def inside(t, spans):
         return any(s["start"] <= t < s["end"] for s in spans)
-    cells = {"both": 0, "engine_only": 0, "lidar_only": 0, "neither": 0, "lidar_missing": 0}
+    cells = {"both": 0, "engine_only": 0, "lidar_only": 0, "neither": 0, "lidar_missing": 0, "webcam_missing": 0}
     n = int(end / GRID)
     for i in range(n):
         t = (i + 0.5) * GRID
         if any(a <= t < b for a, b in miss):
             cells["lidar_missing"] += 1
             continue
+        if any(a <= t < b for a, b in wmiss):  # 웹캠이 못 본 시간은 둘 다·LiDAR만 어디에도 넣지 않는다
+            cells["webcam_missing"] += 1
+            continue
         e, l = inside(t, eng), inside(t, lid)
         cells["both" if e and l else "engine_only" if e else "lidar_only" if l else "neither"] += 1
-    return {"deg": deg, "lidar_turns": lid, "engine_turns": eng, "caught": caught, "wrong": wrong, "unknown": unknown,
+    judged = len(lid) - len(web_unknown)  # 겹침 비율의 분모. 0이면 측정 불가
+    return {"deg": deg, "lidar_deg": deg if lidar_deg is None else lidar_deg, "lidar_turns": lid, "engine_turns": eng,
+            "caught": caught, "missed": missed, "web_unknown": web_unknown, "judged": judged, "wrong": wrong, "unknown": unknown,
             "engine_base_tw": base, "engine_side": side, "seconds": {k: round(v * GRID, 1) for k, v in cells.items()},
             "lidar_samples": len(series), "lidar_valid": sum(1 for _, y in series if y is not None)}
 
@@ -149,26 +195,32 @@ def _fmt(spans):
     return ", ".join(f"{s['start']:.1f}–{s['end']:.1f}" for s in spans) or "—"
 
 
-def report(timeline, experiment, degrees, rules):
-    """Markdown 줄 목록."""
-    rows = [compare(timeline, experiment, d, rules) for d in degrees]
+def report(timeline, experiment, degrees, rules, lidar_deg=LIDAR_DEG):
+    """Markdown 줄 목록. lidar_deg=None이면 LiDAR도 행마다 그 기준값으로 자른다."""
+    rows = [compare(timeline, experiment, d, rules, lidar_deg) for d in degrees]
     first = rows[0]
-    lines = [f"LiDAR 조회 {first['lidar_samples']}회 중 값 있음 {first['lidar_valid']}회 · "
+    fixed = f"LiDAR 기준 {lidar_deg:g}° 고정" if lidar_deg is not None else "LiDAR 기준 = 행의 기준값"
+    lines = [f"검증 대상: 엔진의 어깨로 본 몸 돌림(slide_events turns) · {fixed}",
+             f"LiDAR 조회 {first['lidar_samples']}회 중 값 있음 {first['lidar_valid']}회 · "
              f"엔진 몸 방향 기준(tw 중앙값) {first['engine_base_tw']}° · 엔진이 고른 슬라이드 쪽 {first['engine_side'] or '—'}",
-             "", "| 기준값 | LiDAR 돌림 | 엔진 돌림 | 엔진이 잡음 | 잘못 잡음 | 판단 불가 | 시간(초): 둘 다 · 엔진만 · LiDAR만 · 값 없음 |",
-             "|---:|---:|---:|---:|---:|---:|---|"]
+             "", "| 웹캠 기준값 | LiDAR 돌림 | 엔진 돌림 | 일부라도 겹친 LiDAR 구간 | 웹캠 판단 불가 | 잘못 잡음 | LiDAR 판단 불가 | "
+             "시간(초): 둘 다 · 엔진만 · LiDAR만 · 웹캠 값 없음 · LiDAR 값 없음 |",
+             "|---:|---:|---:|---:|---:|---:|---:|---|"]
     for r in rows:
-        n = len(r["lidar_turns"])
-        rate = f"{len(r['caught'])}/{n} ({100 * len(r['caught']) / n:.0f}%)" if n else "—"
+        n, j = len(r["lidar_turns"]), r["judged"]
+        # 분모 = LiDAR 돌림 중 웹캠이 볼 수 있었던 것. 0이면 측정 불가(전 구간 웹캠 결측 등)
+        rate = f"{len(r['caught'])}/{j} ({100 * len(r['caught']) / j:.0f}%)" if j else ("측정 불가" if n else "—")
         s = r["seconds"]
-        lines.append(f"| {r['deg']:g}° | {n} | {len(r['engine_turns'])} | {rate} | {len(r['wrong'])} | {len(r['unknown'])} | "
-                     f"{s['both']} · {s['engine_only']} · {s['lidar_only']} · {s['lidar_missing']} |")
+        lines.append(f"| {r['deg']:g}° | {n} | {len(r['engine_turns'])} | {rate} | {len(r['web_unknown'])} | {len(r['wrong'])} | "
+                     f"{len(r['unknown'])} | {s['both']} · {s['engine_only']} · {s['lidar_only']} · {s['webcam_missing']} · "
+                     f"{s['lidar_missing']} |")
     lines += ["", "구간(초)"]
     for r in rows:
         lines.append(f"- {r['deg']:g}° LiDAR: {_fmt(r['lidar_turns'])} / 엔진: {_fmt(r['engine_turns'])} / "
-                     f"잘못 잡음: {_fmt(r['wrong'])}")
+                     f"잘못 잡음: {_fmt(r['wrong'])} / 웹캠 판단 불가: {_fmt(r['web_unknown'])}")
     lines += ["", "LiDAR 돌림은 방향을 보지 않고(|어깨 회전|), 엔진은 고른 슬라이드 쪽 돌림만 셉니다. "
-              "잘못 잡음은 LiDAR 값이 있는 시간에서만 셉니다."]
+              "'일부라도 겹친'은 겹친 길이를 보지 않습니다 — 얼마나 겹쳤는지는 시간 표의 둘 다·LiDAR만을 보세요. "
+              "잘못 잡음은 LiDAR 값이 있는 시간에서만, 겹침 비율은 웹캠이 볼 수 있었던 LiDAR 돌림에서만 셉니다."]
     return lines
 
 
@@ -183,10 +235,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("experiment", type=Path, help="lidar-experiment-*.json")
     parser.add_argument("timeline", type=Path, help="엔진 세션 폴더 또는 그 안의 timeline.json")
-    parser.add_argument("--deg", type=float, nargs="+", default=[15, 20, 25], help="비교할 기준값(°), 기본 15 20 25")
+    parser.add_argument("--deg", type=float, nargs="+", default=[15, 20, 25], help="비교할 웹캠(엔진) 기준값(°), 기본 15 20 25")
+    parser.add_argument("--lidar-deg", type=float, default=LIDAR_DEG,
+                        help=f"LiDAR 기준값(°) 고정, 기본 {LIDAR_DEG:g}. 0 이하면 행마다 웹캠 기준값과 같게")
     a = parser.parse_args()
     try:
         rules = json.loads((ENGINE / "rubric.json").read_text(encoding="utf-8"))["motion_rules"]
-        print("\n".join(report(_load_timeline(a.timeline), json.loads(a.experiment.read_text(encoding="utf-8")), a.deg, rules)))
+        lidar_deg = a.lidar_deg if a.lidar_deg > 0 else None
+        print("\n".join(report(_load_timeline(a.timeline), json.loads(a.experiment.read_text(encoding="utf-8")), a.deg, rules,
+                                lidar_deg)))
     except (OSError, ValueError, KeyError) as e:
         parser.exit(2, f"{e}\n")

@@ -77,8 +77,39 @@ class CompareEngineTurns(unittest.TestCase):
 
     def test_report_table(self):
         text = "\n".join(report(TIMELINE, EXPERIMENT, [15, 20, 25], RULES))
-        self.assertIn("| 20° | 2 | 3 | 1/2 (50%) | 1 | 1 |", text)
+        # 열: 웹캠 기준값 | LiDAR 돌림 | 엔진 돌림 | 겹친 LiDAR 구간 | 웹캠 판단 불가 | 잘못 잡음 | LiDAR 판단 불가
+        self.assertIn("| 20° | 2 | 3 | 1/2 (50%) | 0 | 1 | 1 |", text)
         self.assertIn("엔진 몸 방향 기준(tw 중앙값) 0.0°", text)
+        self.assertIn("LiDAR 기준 20° 고정", text)
+
+    def test_lidar_degree_fixed_across_rows(self):
+        # #197 지원 님 리뷰 2: 웹캠 기준값을 바꿔도 LiDAR 돌림(같은 동작)은 그대로여야 행끼리 비교가 됨
+        fixed = [compare(TIMELINE, EXPERIMENT, d, RULES, 20) for d in (15, 20, 25)]
+        self.assertEqual([len(r["lidar_turns"]) for r in fixed], [2, 2, 2])
+        moving = [compare(TIMELINE, EXPERIMENT, d, RULES) for d in (15, 20, 25)]
+        self.assertEqual([len(r["lidar_turns"]) for r in moving], [3, 2, 2])  # 예전 동작: 15°에서 18° 돌림까지 들어와 행마다 동작이 달라짐
+
+    def test_webcam_all_missing_is_unmeasurable(self):
+        # #197 지원 님 리뷰 1: 웹캠이 아무것도 못 봤으면 'LiDAR만'이 아니라 측정 불가
+        r = compare({"frames": []}, EXPERIMENT, 20, RULES, 20)
+        self.assertEqual((len(r["web_unknown"]), r["judged"], r["engine_turns"]), (2, 0, []))
+        self.assertEqual(r["seconds"]["lidar_only"], 0)
+        text = "\n".join(report({"frames": []}, EXPERIMENT, [20], RULES))
+        self.assertIn("| 20° | 2 | 0 | 측정 불가 | 2 |", text)
+
+    def test_too_few_pose_frames_like_engine(self):
+        # 상반신 장면 20장 미만이면 엔진이 몸 돌림 판정을 안 함 → 전 구간 웹캠 값 없음
+        few = {"frames": TIMELINE["frames"][:19]}
+        r = compare(few, EXPERIMENT, 20, RULES, 20)
+        self.assertEqual((r["engine_turns"], r["judged"]), ([], 0))
+
+    def test_webcam_gap_removes_turn_from_denominator(self):
+        # 20~22초 LiDAR 돌림 동안 웹캠에 몸 방향이 없으면 놓침이 아니라 웹캠 판단 불가 → 1/1
+        frames = [dict(f, tw=None) if 19.5 <= f["t"] < 22.5 else f for f in TIMELINE["frames"]]
+        r = compare({"frames": frames}, EXPERIMENT, 20, RULES, 20)
+        self.assertEqual([round(x["start"]) for x in r["web_unknown"]], [20])
+        self.assertEqual((len(r["caught"]), r["judged"], r["missed"]), (1, 1, []))
+        self.assertGreater(r["seconds"]["webcam_missing"], 2.5)
 
     def test_rejects_other_format(self):
         with self.assertRaises(ValueError):
