@@ -2,7 +2,8 @@
 export type BadgeLevel = 'GOOD' | 'WARN' | 'BAD';
 export type AttemptStatus = 'UPLOADING' | 'ANALYZING' | 'DONE' | 'FAILED';
 export type ProposalStatus = 'IN_PROGRESS' | 'COMPLETED';
-export type ProposalStep = 1 | 2 | 3 | 4 | 5 | 6;
+// 준비 단계 (피그마 v4): 1 자료 올리기 · 2 발표 스크립트(선택) · 3 발표 리허설 · 4 질의응답 연습
+export type ProposalStep = 1 | 2 | 3 | 4;
 export type DocumentType = 'RFP' | 'PROPOSAL_DOC' | 'SLIDES';
 export type ExtractStatus = 'PENDING' | 'DONE' | 'FAILED';
 
@@ -91,9 +92,10 @@ export interface ProposalSummary {
   title: string;
   clientName: string | null;
   presentationDate: string | null; // 날짜만, 예 '2026-11-28'
-  currentStep: ProposalStep; // 1~6
-  status: ProposalStatus;
-  latestScore: number | null; // 회차가 없으면 null
+  // 지금 단계 — 서버가 제안 홈과 같은 규칙으로 계산 (자료 없으면 1, 리허설 전이면 3, 리허설을 했으면 4. 스크립트는 선택이라 2가 되지 않음)
+  currentStep: ProposalStep;
+  status: ProposalStatus; // 발표일이 지나면 COMPLETED ('지난 발표'). 발표 당일까지는 IN_PROGRESS
+  latestScore: number | null; // 가장 최근 끝난 회차의 발표 점수(100점). 리허설 전이면 null
   supplementCount: number | null; // 제안서 점검(4단계) 전까지 null
   lastWorkedAt: string; // 날짜+시간, 예 '2026-11-05T14:20:00'
 }
@@ -399,6 +401,7 @@ export interface ProposalHomeView {
   slidePageCount: number | null; // 발표 자료 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
   slidesUploaded: boolean;
   analyzing: boolean; // 분석 중인 회차가 있는지
+  qaPracticed: boolean; // 질의응답 연습을 한 번이라도 했는지 (저장된 질의응답 리포트가 있음) — ④ 완료
   attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
   todos: HomeTodo[]; // 이어서 할 일, 최대 3개 (서버가 고름)
 }
