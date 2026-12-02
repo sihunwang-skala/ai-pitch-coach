@@ -47,7 +47,7 @@ class ProposalServiceTest {
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
             documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
             objectStorage,
-            engineClient);
+            engineClient, mock(ProposalAccess.class));
 
     @Test
     void 제안을_지우면_딸린_영상_회차_문서_질문_메시지를_먼저_지운다() {
