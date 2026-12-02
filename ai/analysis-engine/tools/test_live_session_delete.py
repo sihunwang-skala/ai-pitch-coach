@@ -1,0 +1,38 @@
+"""실시간 받아 적기 세션 지우기·오래된 세션 청소 시험 (보안 점검표 3번, 인서 님 #256 — 구현기록 209). LLM·받아 적기 안 씀.
+
+무엇을
+  1. DELETE /api/live/sessions/{id} → 200 {deleted: true}, 그 뒤 transcript는 404
+  2. 없는 세션 지우기도 200 {deleted: false}(백엔드가 여러 번 불러도 됨)
+  3. 오래된 세션 청소가 새 세션을 열 때만이 아니라 transcript 요청 때도 돈다(2시간 넘은 세션 → 404)
+판정: assert 모두 통과 / 실행: .venv/bin/python tools/test_live_session_delete.py (엔진 폴더에서)
+"""
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fastapi.testclient import TestClient  # noqa: E402
+import server  # noqa: E402
+
+
+def main():
+    c = TestClient(server.app)
+    lid = c.post("/api/live/sessions").json()["live_id"]
+    server.live_sessions[lid]["words"] = [{"word": "안녕하십니까", "start": 0.0, "end": 1.0}]
+    server.live_sessions[lid]["covered"] = [[0.0, 1.0]]
+    assert c.get(f"/api/live/sessions/{lid}/transcript", params={"final": True}).status_code == 200
+    r = c.delete(f"/api/live/sessions/{lid}")
+    assert r.status_code == 200 and r.json() == {"live_id": lid, "deleted": True}, r.json()
+    assert c.get(f"/api/live/sessions/{lid}/transcript").status_code == 404
+    r = c.delete("/api/live/sessions/없는세션")
+    assert r.status_code == 200 and r.json()["deleted"] is False
+
+    old = c.post("/api/live/sessions").json()["live_id"]
+    server.live_sessions[old]["t"] = time.time() - server.LIVE_TTL_SEC - 1
+    assert c.get(f"/api/live/sessions/{old}/transcript").status_code == 404, "transcript 요청 때도 오래된 세션을 지워야 함"
+    assert old not in server.live_sessions
+    print("실시간 세션 지우기·청소 시험 통과 3/3")
+
+
+if __name__ == "__main__":
+    main()
