@@ -6,6 +6,7 @@ import asyncio
 from .live_questions import grounded_in, norm
 from .prepared_answers import SOURCES, _figures
 from .evaluators import ALL as EVALUATORS
+from .interjection import _kw
 from .panel import brief
 
 SYS = """당신은 제안 발표 질의응답의 평가위원이다. [질문]에 대한 [답변]을 아래 자료만 근거로 평가한다.
@@ -48,7 +49,7 @@ def checked(raw: dict, question: str, answer: str, docs: dict) -> dict:
     texts = {k: norm(v) for k, v in docs.items() if v}; evidence = []
     for q in (raw.get("quotes") if isinstance(raw.get("quotes"), list) else [])[:3]:
         where = next((s for s in SOURCES if s in texts and grounded_in(str(q), texts[s])), "")
-        if where: evidence.append({"source": where, "quote": str(q).strip()[:240]})
+        if where and _kw(str(q)) & _kw(question): evidence.append({"source": where, "quote": str(q).strip()[:240]})      # a quote about something else is not shown as the question's basis
     verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "부분 맞음"
     line = lambda k: " ".join(str(raw.get(k, "")).split())[:120]
     better = " ".join(str(raw.get("better_answer", "")).split())[:400]

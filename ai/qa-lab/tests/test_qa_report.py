@@ -31,6 +31,12 @@ def test_questions_followups_and_interruptions_form_sets():
     assert [x["ref"] for s in got["sets"] for x in s["items"]] == ["1", "2", "2-1", "2-2", "3", "3-1"]
     assert got["sets"][1]["items"][2]["tags"] == [] and got["sets"][1]["items"][2]["verdict"] == "모름"
 
+def test_a_quote_about_something_else_is_not_shown_as_the_basis():
+    docs = {"제안서": "개인정보는 AES-256으로 암호화해 저장한다. 기존 도서관 시스템과는 표준 인터페이스로 연계한다.", "발표": "", "RFP": ""}
+    raw = {"verdict": "틀림", "quotes": ["개인정보는 AES-256으로 암호화해 저장한다", "기존 도서관 시스템과는 표준 인터페이스로 연계한다"]}
+    got = R.checked(raw, "기존 도서관 시스템과 어떤 인터페이스로 연계하시겠습니까?", "개인정보는 암호화합니다", docs)
+    assert [e["quote"] for e in got["evidence"]] == ["기존 도서관 시스템과는 표준 인터페이스로 연계한다"]
+
 def test_example_answer_needs_the_companys_own_words():
     docs = {"제안서": "구축 기간은 8개월이며 단계별로 검수한다.", "발표": "", "RFP": "구축 기간은 6개월 이내여야 한다."}
     base = {"verdict": "틀림", "better_answer": "구축 기간은 8개월입니다."}
