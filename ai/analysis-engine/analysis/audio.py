@@ -892,7 +892,13 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
             m[k] = None
 
     # ── 8) 억양 변화: 목소리 높이를 반음으로 바꾼 표준편차 (반음이라 남녀 목소리 높이 차이가 없어진다)
-    v = f0[~np.isnan(f0)]
+    # 발표 구간(speech_window)의 목소리만, 옥타브 오류(절반·두 배로 튄 값)는 빼고(구현기록 221). 예전엔 녹음 전체에 거르기 없이 써서
+    # 프레임 5%만 두 배로 잘못 잡혀도 2.0 → 3.3반음(2.99점 → 5.0점). 거르기는 prosody의 pitch_range_st와 같은 octave_filtered
+    sw0 = speech_window(words, dur) if words else {"start": None}
+    v = f0[int(sw0["start"] * 50):int(sw0["end"] * 50)] if sw0["start"] is not None else f0
+    v = v[np.isfinite(v) & (v > 0)]
+    kept = octave_filtered(v)
+    v = kept if len(kept) > 50 else v
     if len(v) > 50:
         st = 12 * np.log2(v / np.median(v))
         m["pitch_std_st"] = float(np.std(st))

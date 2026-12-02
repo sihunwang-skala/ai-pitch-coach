@@ -70,5 +70,82 @@ check("④ 전체 영상 120초", A.stt_timeout(600 * A.SR), A.FILE_STT_TIMEOUT)
 check("④ 12초 이하 4초", (A.stt_timeout(10 * A.SR), A.stt_timeout(10 * A.SR, live=True)), (4.0, 4.0))
 check("④ 기본값", (A.LIVE_STT_TIMEOUT, A.FILE_STT_TIMEOUT), (15.0, 120.0))
 
+# ⑤~⑩ 몸·억양 지표 점검(12/3 독립 검토 뒤 재현, 구현기록 221)
+import math  # noqa: E402
+import numpy as np  # noqa: E402
+
+
+def waving(n, vis_every=10, vis_n=2):
+    """왼손목이 vis_n/vis_every만 보이고, 보일 때마다 크게 흔듦."""
+    out = []
+    for i in range(n):
+        t, vis = i / 10, (i % vis_every) < vis_n
+        f = frame(t, hands=False)
+        f.update(lwVis=0.9 if vis else 0.05, lw=[0.38 + 0.15 * math.sin(t * 6), 0.45])
+        out.append(f)
+    return out
+
+
+m, _, _, _ = motion.analyze_motion(waving(600, 10, 1), RUB, 60.0)  # 손목 보인 비율 0.05 < 0.15
+check("⑤ 손 거의 안 보임: 손짓 크기도 측정 불가", (m["gesture_ratio"], m["gesture_size"]), (None, None))
+m, _, _, _ = motion.analyze_motion(waving(600, 10, 4), RUB, 60.0)  # 40% 보이고 보일 때마다 손짓
+check("⑥ 손짓 비율 분모 = 손목이 보인 프레임(보일 때 거의 늘 손짓)", m["gesture_ratio"] is not None and m["gesture_ratio"] > 0.6, True)
+
+# ⑦ 얼굴 만지기 분모 = 손목이 보인 시간: 600초 중 상반신은 앞 60초, 그 안에서 3번 만짐
+fs = []
+for i in range(600):
+    t = i / 10
+    f = frame(t)
+    if any(a <= t < a + 1.5 for a in (10, 30, 50)):
+        f.update(lw=[0.5, 0.32])  # 손목이 코 바로 옆
+    fs.append(f)
+m, _, ev, _ = motion.analyze_motion(fs, RUB, 600.0)
+check("⑦ 만진 횟수 3", len(ev["face_touches"]), 3)
+check("⑦ 분당 = 3 ÷ 관찰 1분(예전 600초로 나눠 0.3)", round(m["face_touch_per_min"], 1), 3.0)
+
+# ⑧ 70%를 아래(−20°)로 본 사람: 아래가 청중 방향으로 잡히지 않음
+fs = [frame(i / 10) for i in range(600)]
+for i, f in enumerate(fs):
+    if i % 10 < 7:
+        f["pitch"] = -20.0
+m, _, ev, _ = motion.analyze_motion(fs, RUB, 60.0)
+check("⑧ 아래쪽 보정 거부 → 시선 0.3", (round(m["gaze_front_ratio"], 2), ev["gaze_baseline"]), (0.3, None))
+
+# ⑨ 감지 간격이 0.2초여도 흔들림 구간·값이 0.1초와 같게
+def swaying(step):
+    out = []
+    for i in range(int(60 / step)):
+        t = round(i * step, 2)
+        f = frame(t)
+        dx = 0.05 * math.sin(2 * math.pi * t / 3)
+        f.update(ls=[0.4 + dx, 0.5], rs=[0.6 + dx, 0.5])
+        out.append(f)
+    return out
+
+
+a, _, ea, _ = motion.analyze_motion(swaying(0.1), RUB, 60.0)
+b, _, eb, _ = motion.analyze_motion(swaying(0.2), RUB, 60.0)
+check("⑨ 흔들림 구간 수 같음(0.1초·0.2초)", (len(ea.get("sways", [])), len(eb.get("sways", []))), (len(ea.get("sways", [])),) * 2)
+check("⑨ 흔들림 구간이 잡힘", len(eb.get("sways", [])) >= 1, True)
+check("⑨ 흔들림 값 10% 안", abs(a["posture_sway"] - b["posture_sway"]) <= 0.1 * a["posture_sway"], True)
+
+# ⑩ 억양: 프레임 5%가 두 배(옥타브 오류)로 잡혀도 반음 표준편차가 크게 안 뜀
+rng = np.random.default_rng(0)
+f0 = 200 * 2 ** (rng.normal(0, 2.0, 3000) / 12)
+bad = f0.copy()
+bad[rng.choice(3000, 150, replace=False)] *= 2
+real_pt = A.pitch_track
+try:
+    words = [{"start": 0.5 + i * 0.5, "end": 0.9 + i * 0.5, "word": "말", "prob": 0.9} for i in range(110)]
+    tone = np.zeros(A.SR * 60, dtype=np.float32)
+    A.pitch_track = lambda audio, _f=f0: _f
+    clean = A.analyze_audio(tone, words, RUB)[0]["pitch_std_st"]
+    A.pitch_track = lambda audio, _f=bad: _f
+    noisy = A.analyze_audio(tone, words, RUB)[0]["pitch_std_st"]
+finally:
+    A.pitch_track = real_pt
+raw_std = float(np.std(12 * np.log2(bad / np.median(bad))))  # 거르기 전(예전 계산) 약 3.3반음
+check("⑩ 옥타브 오류 5%: 거르기 전 3.3 → 2.5 아래(정상 2.0)", (round(clean, 1), noisy < 2.5, raw_std > 3.0), (2.0, True, True))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
