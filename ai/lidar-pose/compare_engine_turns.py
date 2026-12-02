@@ -147,10 +147,23 @@ def _overlap(a, b, slack=MATCH_SLACK):
     return a["start"] - slack < b["end"] and b["start"] - slack < a["end"]
 
 
+def _merge(spans):
+    """겹치거나 맞닿은 (시작, 끝) 구간을 합친다. lidar_missing은 None 조회 ±0.25초와 조회 사이 빈 곳이 서로 겹칠 수 있다."""
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
 def _covered(seg, spans):
-    """seg 시간의 절반 이상이 spans(값 없음)에 덮였나 → 판단 불가."""
+    """seg 시간의 절반 이상이 spans(값 없음)에 덮였나 → 판단 불가.
+    겹치는 결측 구간을 먼저 합친다 (#197 지원 님 재현: 2.6초 돌림 중 실제 결측 1.25초(48%)가 두 번 더해져 1.50초(58%)로
+    50%를 넘어 판단 불가로 잘못 갈림)."""
     span = max(seg["end"] - seg["start"], 1e-6)
-    cut = sum(max(0.0, min(seg["end"], b) - max(seg["start"], a)) for a, b in spans)
+    cut = sum(max(0.0, min(seg["end"], b) - max(seg["start"], a)) for a, b in _merge(spans))
     return cut >= 0.5 * span
 
 
@@ -195,12 +208,25 @@ def _fmt(spans):
     return ", ".join(f"{s['start']:.1f}–{s['end']:.1f}" for s in spans) or "—"
 
 
+def check_same_recording(timeline, experiment):
+    """두 파일이 같은 녹화인지 (#197 지원 님 재현: recording_id가 다른 두 파일도 경고 없이 비교됨).
+    양쪽에 녹화 ID가 있고 다르면 ValueError로 멈춘다. 한쪽이라도 없으면(구형 파일) 안내 줄을 돌려준다 — compare_trial.align과 같은 규칙.
+    엔진 timeline에는 녹화 ID가 없고, 세션 폴더의 연구 모드 원자료(research.json.gz)에 있다 → _load_timeline이 붙여 준다."""
+    a, b = experiment.get("recording_id"), timeline.get("recording_id")
+    if a and b and a != b:
+        raise ValueError(f"두 파일의 녹화 ID가 다릅니다(LiDAR {a} / 엔진 {b}). 같은 회차의 파일을 고르세요.")
+    if not (a and b):
+        return ["녹화 ID가 한쪽 또는 양쪽에 없는 구형 파일입니다. 녹화 시각·길이로 같은 회차인지 확인하세요."]
+    return []
+
+
 def report(timeline, experiment, degrees, rules, lidar_deg=LIDAR_DEG):
-    """Markdown 줄 목록. lidar_deg=None이면 LiDAR도 행마다 그 기준값으로 자른다."""
+    """Markdown 줄 목록. lidar_deg=None이면 LiDAR도 행마다 그 기준값으로 자른다. 다른 녹화끼리면 ValueError."""
+    warn = check_same_recording(timeline, experiment)
     rows = [compare(timeline, experiment, d, rules, lidar_deg) for d in degrees]
     first = rows[0]
     fixed = f"LiDAR 기준 {lidar_deg:g}° 고정" if lidar_deg is not None else "LiDAR 기준 = 행의 기준값"
-    lines = [f"검증 대상: 엔진의 어깨로 본 몸 돌림(slide_events turns) · {fixed}",
+    lines = warn + [f"검증 대상: 엔진의 어깨로 본 몸 돌림(slide_events turns) · {fixed}",
              f"LiDAR 조회 {first['lidar_samples']}회 중 값 있음 {first['lidar_valid']}회 · "
              f"엔진 몸 방향 기준(tw 중앙값) {first['engine_base_tw']}° · 엔진이 고른 슬라이드 쪽 {first['engine_side'] or '—'}",
              "", "| 웹캠 기준값 | LiDAR 돌림 | 엔진 돌림 | 일부라도 겹친 LiDAR 구간 | 웹캠 판단 불가 | 잘못 잡음 | LiDAR 판단 불가 | "
@@ -225,10 +251,17 @@ def report(timeline, experiment, degrees, rules, lidar_deg=LIDAR_DEG):
 
 
 def _load_timeline(path):
+    """timeline.json을 읽는다. 세션 폴더를 주면 연구 모드 원자료(research.json.gz)의 녹화 ID를 붙여 같은 녹화인지 확인하게 한다."""
     p = Path(path)
+    folder = p if p.is_dir() else p.parent
     if p.is_dir():
         p = p / "timeline.json"
-    return json.loads(p.read_text(encoding="utf-8"))
+    timeline = json.loads(p.read_text(encoding="utf-8"))
+    raw = folder / "research.json.gz"
+    if not timeline.get("recording_id") and raw.is_file():
+        import gzip
+        timeline["recording_id"] = json.loads(gzip.decompress(raw.read_bytes())).get("recording_id")
+    return timeline
 
 
 if __name__ == "__main__":

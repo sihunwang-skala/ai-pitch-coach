@@ -9,7 +9,7 @@
 import json
 import unittest
 
-from compare_engine_turns import ENGINE, compare, lidar_runs, lidar_series, report
+from compare_engine_turns import ENGINE, _covered, compare, lidar_runs, lidar_series, report
 
 RULES = json.loads((ENGINE / "rubric.json").read_text(encoding="utf-8"))["motion_rules"]
 
@@ -110,6 +110,20 @@ class CompareEngineTurns(unittest.TestCase):
         self.assertEqual([round(x["start"]) for x in r["web_unknown"]], [20])
         self.assertEqual((len(r["caught"]), r["judged"], r["missed"]), (1, 1, []))
         self.assertGreater(r["seconds"]["webcam_missing"], 2.5)
+
+    def test_missing_spans_merged_before_coverage(self):
+        # #197 지원 님 재현: 겹치는 결측을 두 번 더하면 48%가 58%로 50%를 넘어 판단 불가로 잘못 갈림
+        seg = {"start": 0.0, "end": 2.6}
+        self.assertFalse(_covered(seg, [(0.0, 1.0), (0.75, 1.25)]))   # 실제 결측 1.25초(48%)
+        self.assertTrue(_covered(seg, [(0.0, 1.0), (1.0, 1.4)]))      # 1.4초(54%)
+
+    def test_different_recordings_stop(self):
+        exp = dict(EXPERIMENT, recording_id="a")
+        with self.assertRaises(ValueError):
+            report(dict(TIMELINE, recording_id="b"), exp, [20], RULES)
+        same = "\n".join(report(dict(TIMELINE, recording_id="a"), exp, [20], RULES))
+        self.assertNotIn("구형 파일", same)
+        self.assertIn("구형 파일", "\n".join(report(TIMELINE, exp, [20], RULES)))   # 한쪽 ID 없음 → 안내
 
     def test_rejects_other_format(self):
         with self.assertRaises(ValueError):
