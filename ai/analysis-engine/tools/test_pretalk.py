@@ -134,5 +134,15 @@ try:
 finally:
     P.A.transcribe = real_t
 
+# ⑧ 12/2 이어받음(구현기록 208): 멈춤·어두움·다시 해 보기 같은 녹화 점검 말 / 반대로 장치 없는 문장·조건 설명은 발표
+MORE = ["녹화 버튼을 눌렀는데 화면이 멈춰 있습니다", "카메라 화면이 어둡게 나옵니다", "다시 연결해 보겠습니다",
+        "소리가 작게 들어가는 것 같습니다", "잠시만 기다려 주세요"]
+check("⑧ 녹화 점검 말은 점검", [pretalk.is_setup(x) for x in MORE], [True] * len(MORE))
+KEEP = ["시스템이 멈춰 있는 시간을 하루 10분 이내로 줄입니다", "카메라 화면은 어둡게 나와도 자동으로 보정합니다",
+        "장애가 나면 다시 연결해 보는 대신 예비 서버로 넘깁니다", "확인 절차를 세 단계로 나눕니다"]
+check("⑧ 장치 없는 문장·조건 설명은 발표", [pretalk.is_setup(x) for x in KEEP], [False] * len(KEEP))
+seq = [{"start": i * 4.0, "end": i * 4.0 + 3.5, "text": t} for i, t in enumerate(POLITE[:4] + MORE[:3] + ["안녕하십니까 제안을 시작하겠습니다"])]
+check("⑧ 점검 7문장 뒤 인사부터 발표", (pretalk.split(seq)[0], len(pretalk.split(seq)[1])), (28.0, 7))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
