@@ -400,6 +400,18 @@ def _write_text(p, text):
         f.write(text)
 
 
+def _save_live_words(d, timeline):
+    """녹화 중 받아 적은 단어를 회차 폴더 live_words.json으로 옮긴다(서버를 다시 켜도 다시 분석할 수 있게). 옮겼으면 True.
+    만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다 — 접수 전에 청소부터(지원 님 #269 재리뷰:
+    2시간 1초 지난 세션을 접수하면 전사가 다시 저장됐음, 구현기록 212)"""
+    _sweep_live()
+    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
+    if not (live and live["covered"]):
+        return False
+    (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    return True
+
+
 def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
         media = d / f"media{_check_media_url(url)}"
@@ -430,9 +442,9 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게).
     # 세션은 메모리에 남겨 둔다(예전엔 여기서 지웠음): 꼬리 질문(Q&A)이 영상 업로드·분석 접수 뒤에도 최종 전사를
     # GET /api/live/sessions/{id}/transcript?final=1로 받을 수 있게 (구현기록 186). 2시간 안 쓰이면 live_session()이 지운다
-    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
-    if live and live["covered"]:
-        (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    # 만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다(지원 님 #269 재리뷰 — 2시간 1초 지난 세션을
+    #   접수하면 전사가 live_words.json에 다시 저장됐음, 구현기록 212). 접수 전에 청소부터
+    _save_live_words(d, timeline)
     created = clock.now()
     meta = {"title": title, "created": created, "project_id": timeline.get("project_id"), "consent": timeline.get("consent")}
     if url:
@@ -774,6 +786,15 @@ def _times(r):
 # 녹화 중 실시간 받아 적기 세션 (2단계 A, 결정기록 23): live_id → {"words", "covered", "t"}. 메모리에만 두고,
 # 분석 접수(_queue) 때 세션 폴더의 live_words.json으로 옮긴다. 2시간 넘게 안 쓰인 세션은 지운다
 live_sessions: dict[str, dict] = {}
+LIVE_TTL_SEC = 7200  # 안 쓰인 세션을 지우는 시간(초) [설계값: 녹화 15분 + 업로드·분석·질의응답 최종 전사까지 넉넉히]
+
+
+def _sweep_live(now=None):
+    """오래 안 쓰인 실시간 세션을 메모리에서 지운다. 예전엔 새 세션을 열 때만 돌아서, 새 녹화가 없으면 엔진을 다시 켤 때까지
+    전사가 메모리에 남았다(보안 점검표 3번 "삭제 뒤에도 전사가 남을 수 있음", 승민 님 12/2 → 구현기록 209). 세션 요청마다 돈다"""
+    now = now or time.time()
+    for k in [k for k, v in live_sessions.items() if now - v["t"] > LIVE_TTL_SEC]:
+        live_sessions.pop(k, None)
 
 
 @app.post("/api/live/sessions", tags=["분석"], summary="실시간 받아 적기 세션 열기",
@@ -781,8 +802,7 @@ live_sessions: dict[str, dict] = {}
                       "분석을 올릴 때 timeline.live_caption.live_id로 넘기면 최종 분석이 그 단어를 다시 쓴다")
 def live_session():
     now = time.time()
-    for k in [k for k, v in live_sessions.items() if now - v["t"] > 7200]:
-        live_sessions.pop(k, None)
+    _sweep_live(now)
     lid = uuid.uuid4().hex[:12]
     live_sessions[lid] = {"words": [], "covered": [], "t": now}
     return {"live_id": lid}
@@ -796,6 +816,7 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
     if len(body) < 6400 or len(body) > 34 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
         raise HTTPException(400, "0.2~34초 PCM16 음성만 받음")  # 조각 30초 + 앞 조각과 겹친 2.5초 (구현기록 56)
     audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
+    _sweep_live()
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
     words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
@@ -834,6 +855,17 @@ def _merge_spans(spans):
     return out
 
 
+@app.delete("/api/live/sessions/{live_id}", tags=["분석"], summary="실시간 받아 적기 세션 지우기(메모리의 녹화 중 전사)",
+            responses={200: {"description": "{live_id, deleted} — 없던 세션이어도 200(deleted false), 여러 번 불러도 됨"}})
+def delete_live_session(live_id: str):
+    """제안·회차를 지울 때 백엔드가 부른다(보안 점검표 3번, 승민 님 질문·#256 제안 삭제 정리 — 구현기록 209).
+
+    녹화 중 받아 적은 전사는 메모리 세션에만 있고, 분석 접수 때 회차 폴더 live_words.json으로 복사된다. 회차(리포트)를 지우면
+    폴더째 지워지지만 메모리 세션은 남았다(질의응답이 업로드 뒤에도 최종 전사를 받아 가도록 일부러 남김, 구현기록 186).
+    이 주소가 그 메모리 세션을 바로 지운다. 음성은 원래 저장하지 않는다."""
+    return {"live_id": live_id, "deleted": live_sessions.pop(live_id, None) is not None}
+
+
 @app.get("/api/live/sessions/{live_id}/transcript", tags=["분석"], summary="녹화 중 받아 적은 글 꺼내기(확정된 문장, 최종 전사)",
          responses={404: {"description": "없는 세션(2시간 안 쓰여 지워졌거나 엔진을 다시 켬)"}})
 def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
@@ -845,6 +877,7 @@ def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
            전송 실패. 둘은 엔진이 구분 못 함 → 전송 실패 수는 보내는 쪽이 셈, 승민 #154 리뷰 12/1),
            quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}
     final에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교."""
+    _sweep_live()
     sess = live_sessions.get(live_id)
     if sess is None:
         raise HTTPException(404, "없는 실시간 세션")
