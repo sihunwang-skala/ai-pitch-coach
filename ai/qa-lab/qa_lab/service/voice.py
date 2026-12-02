@@ -26,6 +26,8 @@ PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
+SILENCE_S = 5.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
+SILENCE_NOTE = "말씀이 없으셔서 끼어들겠습니다. 어려우시면 아는 부분만 먼저 말씀해 주세요."
 NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
@@ -82,6 +84,7 @@ def build_engine(talk, llm=None) -> QAEngine:
     eng.all_reqs = [Requirement(f"G{i+1}", s[:300], 2) for i, s in enumerate(split_passage(text, 1500))]; eng._dfc = {}
     eng.reqs = [Requirement(f"P{i+1}", s[:300], 2) for i, s in enumerate(split_passage(text))]; eng.cov = Coverage(eng.reqs)
     eng.analyzer = AnswerAnalyzer(eng.fast, eng.reqs); eng.policy = make_policy("rule", eng.fast, eng.all_reqs); eng.gen_sys = PASSAGE_GEN_SYS
+    if hasattr(eng.policy, "max_secs"): eng.policy.max_secs = None          # no cut-in for a long answer: a long answer is not a problem by itself
     if getattr(eng.policy, "guard", None) is not None: eng.policy.guard.load(text)
     eng.keep_going = True; eng._bank = {"qs": [], "done": True, "exhausted": True, "llm": None}; eng._bank_i = 0
     eng.live = talk.lq
@@ -105,7 +108,7 @@ class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
-        self.state = "ready"; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
+        self.state = "ready"; self.silent_s = 0.0; self.silence_n = 0; self.carry = ""; self.carry_s = 0.0; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
         self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self._reset_audio()
 
     def _bg(self, coro):
@@ -177,7 +180,7 @@ class VoiceSession:
 
     def _meta(self) -> dict:
         """What the report needs to know about the question being answered."""
-        secs = round(len(self.buf) / 2 / IN_RATE, 1)
+        secs = round(len(self.buf) / 2 / IN_RATE + self.carry_s, 1)
         row = getattr(self.e.cur, "live", None) or {}
         return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs,
                 "asked_at": getattr(self, "asked_at", None), "ended_at": time.monotonic()}
@@ -214,6 +217,7 @@ class VoiceSession:
                 canned = self.e.canned_followup("")
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
+                self._prepare_voice(SILENCE_NOTE)
                 for text in likely[:3]: self._prepare_voice(text)                                    # same evaluator as the one asking
                 nxt = self._next_interrupter()
                 for text in self.e.next_interjections(): self._prepare_voice(text, nxt)              # an interruption cannot be waited for: voiced in the voice of who would cut in
@@ -245,6 +249,7 @@ class VoiceSession:
 
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False):
         """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
+        if not (interjection or repeat): self.silence_n = 0; self.carry = ""; self.carry_s = 0.0
         self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
         if forced: self.evaluator = forced
         elif self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
@@ -280,19 +285,41 @@ class VoiceSession:
     # ---------- listening ----------
     def _reset_audio(self):
         self.buf = bytearray(); self.cut = 0; self.scanned = 0; self.quiet = 0.0; self.voiced = False; self.pieces: list[asyncio.Task] = []
-        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0
+        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0
 
     async def audio(self, data: bytes):
         if self.state != "listening" or len(self.buf) > MAX_ANSWER_S * IN_RATE * 2: return
         self.buf += data
         while self.scanned + FRAME <= len(self.buf):
             loud = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])) >= VOICED_RMS; self.scanned += FRAME
-            if loud: self.voiced = True; self.quiet = 0.0
-            else: self.quiet += 0.02
+            if loud: self.voiced = True; self.quiet = 0.0; self.silent_s = 0.0
+            else: self.quiet += 0.02; self.silent_s += 0.02
+            if self.silent_s >= SILENCE_S and not self.warm_on:
+                self.silent_s = 0.0; self._bg(self._silence_cut()); break          # once per stretch of silence
             length = (self.scanned - self.cut) / 2 / IN_RATE
             if self.voiced and ((self.quiet >= PAUSE_S and length >= 1.5) or length >= FORCE_S): self._cut_piece()
         if len(self.buf) - self.partial_at >= PARTIAL_S * IN_RATE * 2 and (self.partial_task is None or self.partial_task.done()):
             self.partial_at = len(self.buf); self.partial_task = self._bg(self._partial())
+
+    async def _silence_cut(self):
+        """5 s of silence while answering. First time: say so and let the person go on (what was said so far is kept). Second time for the
+        same question: the answer is over (the normal end of an answer, which also says why nothing was heard)."""
+        if self.state != "listening": return
+        t0 = self.answer_t0
+        if self.silence_n >= 1:
+            self.state = "deciding"; await self._finish(time.monotonic()); return
+        self.silence_n += 1
+        pieces, tail = list(self.pieces), bytes(self.buf[self.cut:])
+        try:
+            done = " ".join(x for x in await asyncio.gather(*pieces, return_exceptions=True) if isinstance(x, str) and x)
+            extra = await self._hear(tail) if len(tail) > IN_RATE and rms(tail) >= VOICED_RMS / 2 else ""
+        except Exception: done, extra = "", ""
+        if self.state != "listening" or t0 != self.answer_t0: return
+        said = heal_spacing(f"{done} {extra}".strip(), self.vocab)
+        self.carry = f"{self.carry} {said}".strip(); self.carry_s += round(len(self.buf) / 2 / IN_RATE, 1)
+        self.state = "asking"; await self._event({"type": "AGENT_INTERJECTED", "kind": "silence", "reason": "정적 5초"})
+        await self._event({"type": "AGENT_THINKING"})
+        await self.ask(SILENCE_NOTE, interjection=True)
 
     def _cut_piece(self):
         end = self.scanned
@@ -348,6 +375,7 @@ class VoiceSession:
         await self._event({"type": "AGENT_THINKING"})
         failed = [x for x in await asyncio.gather(*self.pieces, return_exceptions=True) if isinstance(x, BaseException)]
         text = await self._words(); heard_at = time.monotonic()
+        if self.carry: text = f"{self.carry} {text}".strip(); self.carry = ""              # what was said before the silence note belongs to this answer
         if self.warm_on: return await self._finish_warm(text, failed, pressed)
         current = self.e.cur.text; meta_now = self._meta()
         if self.state != "deciding": return                            # the practice ended meanwhile: keep_unfinished records the answer

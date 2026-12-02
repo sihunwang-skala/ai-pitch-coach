@@ -306,3 +306,36 @@ def test_a_practice_answer_that_is_not_heard_gets_the_reason_and_the_same_questi
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True); s.until_done()
         s.answer(SILENT); again = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
         assert again["warmup"] is True and again["repeat"] is True and again["text"] == "마이크 소리가 들어오지 않았어요. 다시 여쭙겠습니다. " + MIC_TEST
+
+def test_five_seconds_of_silence_cuts_in_once_and_what_was_said_before_is_kept(voice):
+    from qa_lab.service.voice import SILENCE_NOTE
+    c, stt, tts = voice; stt.text = "예비 서버로 전환해서 복구합니다."
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED")
+        s.send("START_ANSWER"); ws.send_bytes(LOUD); ws.send_bytes(LOUD)
+        for _ in range(6): ws.send_bytes(SILENT)                                           # 6 s of nothing after 2 s of speech
+        got = s.until(lambda e: e["type"] == "QUESTION_STARTED")
+        cut = next(e for e in got if e["type"] == "QUESTION_STARTED")
+        assert any(e["type"] == "AGENT_INTERJECTED" and e["kind"] == "silence" for e in got)
+        assert cut["interjection"] is True and cut["text"] == SILENCE_NOTE and cut["followup"] is False
+        s.until_done(); s.send("START_ANSWER"); ws.send_bytes(LOUD); ws.send_bytes(LOUD); s.send("FINISH_ANSWER")     # goes on, then presses the button
+        s.until(lambda e: e["type"] == "ANSWER_COMPLETED"); s.until_done(); s.send("END_SESSION")
+    turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
+    assert turns[0]["question"] == first["text"] and turns[0]["answer"].count("복구합니다") >= 2           # both parts are one answer to the same question
+
+def test_a_second_five_seconds_of_silence_ends_the_answer(voice):
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER")
+        for _ in range(6): ws.send_bytes(SILENT)
+        s.until_done(); s.send("START_ANSWER")                                              # the note was said; silence goes on
+        for _ in range(6): ws.send_bytes(SILENT)
+        again = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
+        assert again["repeat"] is True and "마이크 소리가 들어오지 않았어요" in again["text"]      # nothing was heard at all: said why, asked again
+
+def test_a_long_answer_is_not_cut_in_on_for_its_length():
+    from qa_lab.core.interjection import RulePolicy
+    p = RulePolicy([]); p.max_secs = None
+    assert p.triggers("우선 구조를 설명드리고 이어서 일정을 말씀드리겠습니다", "설명해 주세요", 200.0, []).interject is False          # 200 s: no cut-in for length
+    q = RulePolicy([]); assert q.triggers("우선 구조를 설명드리고 이어서 일정을 말씀드리겠습니다", "설명해 주세요", 200.0, []).kind == "overlong"    # the old default is still there for other callers
