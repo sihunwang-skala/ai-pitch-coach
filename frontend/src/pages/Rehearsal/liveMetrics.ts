@@ -26,7 +26,6 @@ export const EMPTY_LIVE_METRICS: LiveMetric[] = ROWS.map((row) => ({
 export interface LiveMetricsInput {
   audio: LiveAudioSnapshot | null; // 소리를 못 잡으면 null
   gazeShare: number | null; // 최근 장면 중 청중을 본 비율 0~1
-  recordedSec: number; // 녹화한 시간
 }
 
 const SPEED_GOOD: [number, number] = [260, 350]; // rubric speech_rate 이상 범위 (리포트 5점과 같게)
@@ -85,10 +84,11 @@ function readVolume(db: number | null, baselineDb: number | null): Reading {
   return { value: null, ratio, tone: 'good', status: '그대로예요' };
 }
 
-function readFillers(fillers: number | null, recordedSec: number): Reading {
+// 분당 횟수는 받아 적은 끝 초로 나눔 (지금 녹화 시간으로 나누면 아직 안 받아 적은 15~30초까지 들어가 낮게 나옴)
+function readFillers(fillers: number | null, transcribedSec: number | null): Reading {
   if (fillers === null) return WAITING;
   // 녹화 첫 1분은 1분으로 보고 나눔 (처음 몇 초에 한 번 나왔다고 분당 값이 크게 튀지 않게)
-  const perMin = fillers / Math.max(1, recordedSec / 60);
+  const perMin = fillers / Math.max(1, (transcribedSec ?? 0) / 60);
   const ratio = perMin / FILLER_FULL_PER_MIN;
   if (perMin > FILLER_GOOD_PER_MIN) return reading(fillers, ratio, 'warn', '조금 많아요');
   return reading(fillers, ratio, 'good', fillers === 0 ? '없어요' : '좋아요');
@@ -101,16 +101,12 @@ function readSilences(count: number, hasSpoken: boolean): Reading {
   return reading(count, ratio, 'good', count === 0 ? '없어요' : '괜찮아요');
 }
 
-export function buildLiveMetrics({
-  audio,
-  gazeShare,
-  recordedSec,
-}: LiveMetricsInput): LiveMetric[] {
+export function buildLiveMetrics({ audio, gazeShare }: LiveMetricsInput): LiveMetric[] {
   const readings: Record<MetricKey, Reading> = {
     speed: readSpeed(audio?.spm ?? null),
     gaze: readGaze(gazeShare),
     volume: readVolume(audio?.db ?? null, audio?.baselineDb ?? null),
-    filler: readFillers(audio?.fillers ?? null, recordedSec),
+    filler: readFillers(audio?.fillers ?? null, audio?.transcribedSec ?? null),
     silence: audio === null ? WAITING : readSilences(audio.longSilences, audio.hasSpoken),
   };
   return ROWS.map((row) => ({ ...row, ...readings[row.key] }));

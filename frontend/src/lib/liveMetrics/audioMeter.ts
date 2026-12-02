@@ -9,13 +9,17 @@ const MIN_RECENT_FRAMES = 80; // 최근 말한 장면이 이만큼(1.6초) 안 �
 const BASELINE_FRAMES = 400; // 처음 말한 8초(20ms × 400)의 중앙값 = 이 사람의 평소 크기 (엔진: 0.2초 × 40)
 // 말을 시작한 뒤 이만큼 넘게 쉬면 긴 침묵 한 번. 리포트의 '문장 사이 긴 침묵'과 같은 값 (rubric.json segments.long_silence_sec)
 export const LONG_SILENCE_SEC = 3.5;
+// '말함'은 말소리 장면이 0.25초 넘게 이어질 때만 (의자 소리·기침 같은 짧은 소리 뒤 쉼을 긴 침묵으로 세지 않게, 은주 님 #261)
+// 음절 사이 0.15초까지 끊긴 것은 이어진 것으로 봄 [설계값]
+const MIN_SPEECH_SEC = 0.25;
+const SPEECH_GAP_SEC = 0.15;
 
 export interface AudioMetrics {
   spm: number | null; // 말 빠르기 어림(음절/분). 최근 6초에 말한 시간이 2초 안 되면 null
   db: number | null; // 최근 말소리 크기(dBFS, 0이 가장 큼). 최근에 말을 안 했으면 null
   baselineDb: number | null; // 처음 말한 8초의 평소 크기. 아직 모자라면 null
   longSilences: number; // 긴 침묵 횟수
-  hasSpoken: boolean; // 녹화 중 말소리가 한 번이라도 있었나
+  hasSpoken: boolean; // 녹화 중 말(0.25초 넘게 이어진 말소리)이 한 번이라도 있었나
 }
 
 export class LiveAudioMeter {
@@ -29,7 +33,9 @@ export class LiveAudioMeter {
   private voicedDb: [number, number][] = []; // 최근 말한 장면 [초, dB]
   private calib: number[] = [];
   private baselineDb: number | null = null;
-  private lastVoiced: number | null = null;
+  private lastSpeech: number | null = null; // 마지막으로 '말함'이었던 초
+  private runStart: number | null = null; // 지금 이어지는 말소리가 시작한 초
+  private lastVoicedFrame: number | null = null;
   private silenceCounted = false; // 지금 이어지는 침묵을 이미 셌나
   private longSilences = 0;
 
@@ -60,17 +66,24 @@ export class LiveAudioMeter {
     this.counter.push(rmsDb(band), end * 1000);
     if (this.counter.isVoiced()) {
       const db = rmsDb(raw);
-      this.lastVoiced = end;
-      this.silenceCounted = false;
+      const start = end - FRAME_MS / 1000;
+      if (this.lastVoicedFrame === null || start - this.lastVoicedFrame > SPEECH_GAP_SEC) {
+        this.runStart = start;
+      }
+      this.lastVoicedFrame = end;
+      if (this.runStart !== null && end - this.runStart >= MIN_SPEECH_SEC) {
+        this.lastSpeech = end;
+        this.silenceCounted = false;
+      }
       this.voicedDb.push([end, db]);
       if (this.baselineDb === null) {
         this.calib.push(db);
         if (this.calib.length >= BASELINE_FRAMES) this.baselineDb = median(this.calib);
       }
     } else if (
-      this.lastVoiced !== null &&
+      this.lastSpeech !== null &&
       !this.silenceCounted &&
-      end - this.lastVoiced > LONG_SILENCE_SEC
+      end - this.lastSpeech > LONG_SILENCE_SEC
     ) {
       this.longSilences += 1;
       this.silenceCounted = true;
@@ -91,7 +104,7 @@ export class LiveAudioMeter {
       db: db === null ? null : Math.round(db),
       baselineDb: this.baselineDb === null ? null : Math.round(this.baselineDb),
       longSilences: this.longSilences,
-      hasSpoken: this.lastVoiced !== null,
+      hasSpoken: this.lastSpeech !== null,
     };
   }
 }

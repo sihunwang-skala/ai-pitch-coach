@@ -58,7 +58,6 @@ function Live({ proposalId }: { proposalId: number }) {
   const liveMetrics = useLiveMetrics(recorder.state, {
     audio: liveCaption.snapshot,
     frames: liveVision.frames,
-    recordedSec: recorder.elapsedSec,
   });
   const submit = useSubmitRehearsalMutation(proposalId);
   const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시

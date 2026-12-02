@@ -16,6 +16,7 @@ import { SpeechChunks } from './speechChunks';
 // 실시간 지표 카드에 쓰는 소리 쪽 값
 export interface LiveAudioSnapshot extends AudioMetrics {
   fillers: number | null; // 채움말 횟수. 받아 적은 조각이 아직 없으면 null
+  transcribedSec: number | null; // 받아 적은 마지막 조각이 끝난 초 — 채움말/분의 분모 (녹화 시간보다 15~30초 늦음)
 }
 
 export class LiveCapture {
@@ -64,6 +65,7 @@ export class LiveCapture {
     return {
       ...this.meter.snapshot(),
       fillers: this.wordsEnd === null ? null : countFillers(this.words),
+      transcribedSec: this.wordsEnd,
     };
   }
 

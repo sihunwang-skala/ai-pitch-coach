@@ -89,6 +89,12 @@ describe('LiveAudioMeter', () => {
     expect(meter.snapshot().longSilences).toBe(2);
   });
 
+  it('짧은 소리(0.1초, 의자 소리 같은 것) 뒤에 길게 쉬어도 긴 침묵으로 세지 않음', () => {
+    const meter = new LiveAudioMeter(RATE);
+    feed(meter, [silence(3), speech(0.1, 5), silence(5)]);
+    expect(meter.snapshot()).toMatchObject({ longSilences: 0, hasSpoken: false });
+  });
+
   it('처음 말한 8초로 평소 크기를 잡음 — 그 전에는 null', () => {
     const meter = new LiveAudioMeter(RATE);
     feed(meter, [silence(3), speech(3, 5)]);
