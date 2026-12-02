@@ -49,13 +49,3 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
-
-.kakao {
-  background: var(--color-kakao);
-  color: var(--color-kakao-text);
-}
-
-.naver {
-  background: var(--color-naver);
-  color: var(--color-naver-text);
-}

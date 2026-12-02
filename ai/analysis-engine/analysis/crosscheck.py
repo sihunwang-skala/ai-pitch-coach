@@ -399,6 +399,35 @@ def _is_total(text, a):
     return bool(TOTAL_WORD.search(" " + left + " "))
 
 
+# 건·통은 같은 단위지만 "들어온 300건"과 "줄어든 300건"은 다른 양이다.
+# 숫자에 붙은 표현만 본다. 다른 숫자·표의 옆 칸·다음 절의 동사를 가져오지 않는다.
+COUNT_PREDICATE = re.compile(
+    r"^\s*(?:가량|정도)?\s*(?:만큼|씩|이|가|을|를|의)?\s*"
+    r"(?:(?:전화|통화|문의|요청|신고|민원|주문)(?:이|가|을|를)?\s*)?"
+    r"(?:(?P<decrease>감소|절감|줄어|줄었|줄였|줄여|줄이|줄인|줄일|줄입)"
+    r"|(?P<increase>증가|늘어|늘었|늘렸|늘려|늘리|늘린|늘릴|늘립)"
+    r"|(?P<volume>유입|접수|들어(?:오|온|옵|왔|와|옴|올)))"
+)
+COUNT_LABEL = re.compile(
+    r"(?:(?P<decrease>감소량|감소\s*건수|절감량)|(?P<increase>증가량|증가\s*건수)"
+    r"|(?P<volume>(?:유입|접수)(?:량|\s*건수)))"
+    r"(?:은|는|이|가|:)?\s*(?:(?:하루|평균|총|약)\s*)*$"
+)
+COUNT_ENDPOINT = re.compile(r"^\s*(?:에서|까지|으로|로)(?:\s|$)")
+
+
+def _count_role(text, a, b):
+    """명시한 건수의 성격. '80건으로 감소'의 80은 감소량이 아니라 도달한 건수다."""
+    right = text[b:]
+    predicate = COUNT_PREDICATE.match(right)
+    if predicate:
+        return predicate.lastgroup
+    label = COUNT_LABEL.search(text[:a].rstrip())
+    if label:
+        return label.lastgroup  # "감소량은 80건으로 추산"은 여전히 감소량
+    return "volume" if COUNT_ENDPOINT.match(right) else None
+
+
 def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     """발표에서 말한 숫자를 우리 문서·RFP의 같은 항목 숫자와 맞댄다. LLM을 쓰지 않아 빠르고 매번 같다.
 
@@ -415,7 +444,8 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
       checks: 보류한 이유 문장 목록, prob: 그 숫자 단어의 확신값 중 가장 낮은 값(모르면 null)
     같은 항목 찾기 규칙 (구현기록 5·7):
     - 단위가 같고, 낱말(앞 2글자)이 1개 이상 겹치는 문서 문장을 같은 항목 후보로 본다. 이 1개 기준은 근거 기록 없음
-    - 후보 중 어디에든(우리 문서든 RFP든) 같은 값이 있으면 맞은 것으로 친다
+    - 건수의 유입·증가·감소가 양쪽에 명시되면 같은 성격의 수치끼리 비교한다. 한쪽이 불명확하면 기존 낱말 비교를 사용한다.
+    - 제안서 후보에 같은 값이 있으면 맞은 것으로 친다. RFP에만 있으면 아래의 제안서 근거 강도도 본다.
     - 다르면 문서마다 후보 문장들의 같은 단위 숫자 중 숫자 앞뒤 낱말이 가장 많이 겹치고(_num_window), 같으면 값이 가까운 것과
       비교해 낸다(구현기록 170 — 예전엔 문장 전체 겹침이 가장 큰 문장 안에서만 골랐다).
       겹치는 후보가 없으면 판정하지 않는다
@@ -426,7 +456,9 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
     if not docs:
         return None
     for d in docs:
-        d["nums"], d["stems"] = numbers_in(d["text"]), stems(d["text"])
+        d["nums"] = _scan(d["text"])
+        d["count_roles"] = {a: _count_role(d["text"], a, b) for _, unit, _, a, b in d["nums"] if unit == "건"}
+        d["stems"] = stems(d["text"])
     # ── 2) 말한 숫자마다 같은 항목 후보를 찾고, 같은 값이 있는지 본다
     found, ok = [], 0
     for s in sentences:
@@ -439,8 +471,7 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
             v, unit, frag, approx, relative = x["v"], x["unit"], x["frag"], x["approx"], x["relative"]
             if relative:
                 continue  # "다음 두 달" — 일정표 누적 월과 비교할 수 없음 (구현기록 114)
-            cands = [(len(st & d["stems"]), d) for d in docs if any(u == unit for _, u, _ in d["nums"])]
-            cands = [(o, d) for o, d in cands if o >= 1]
+            count_role = _count_role(s["text"], x["a"], x["b"]) if unit == "건" else None
             # 같은 값으로 치는 폭: 어림으로 말했으면("약 60%") 문서 값의 ±5%, 아니면 정확히 같아야 함
             tol = (lambda dv: abs(dv) * APPROX_TOL) if approx else (lambda dv: 1e-6)
             win = stems(_num_window(s["text"], x["a"], x["b"]))
@@ -451,21 +482,29 @@ def check_numbers(sentences, proposal_text="", rfp_text="", words=None):
             #     낱말 3개 겹친 "하루 평균 1,200건 … 약 744건 반복 문의" 문장의 744건과 짝지어졌다 — 정답 370통은 표 한 줄
             #     "하루 전화 상담 건수 | 1,200건 | 약 830건 (하루 370통 감소)"에 있어 문장 겹침이 1개뿐. 숫자 앞뒤만 보면 744건 주변
             #     ("그중 62%(약 744건)가 답이 정해진")은 말한 숫자 주변("맡아도 하루 삼백 통의 통화가")과 안 겹치고 370통 주변("하루")은 겹친다.
-            #     숫자 앞뒤가 같은 만큼 겹치면 예전처럼 값이 가까운 것 — 낱말 1개 이상 겹친 문장만 후보(위 cands)라 엉뚱한 문장은 이미 빠짐
+            #     숫자 앞뒤가 같은 만큼 겹치면 예전처럼 값이 가까운 것을 고른다.
             #     기간 단위인데 상식 밖으로 큰 문서 숫자(DOC_DURATION_MAX 초과, 예 "1조 개월")는 숫자 읽기 잡음이라 짝 후보에서 뺀다 —
             #     11/30 회귀에서 숫자 앞뒤 기준으로 바꾸자 실제 자료 세션 하나의 "3개월"이 이런 값과 짝지어졌다(예전 짝은 6개월)
             #     합계 숫자(①, 구현기록 185)면 후보 = 문서 전체에서 같은 단위의 "총 …" 숫자(문장 낱말 겹침과 상관없이). 없으면 예전 후보
-            def opts_of(src):
-                if total:
-                    tot = [(len(win & stems(_num_window(d["text"], da, db))), -abs(dv - v), 0, d, (dv, du, df))
-                           for d in docs if d["source"] == src for dv, du, df, da, db in _scan(d["text"])
-                           if du == unit and _is_total(d["text"], da)]
-                    if tot:
-                        return tot
-                return [(len(win & stems(_num_window(d["text"], da, db))), -abs(dv - v), o, d, (dv, du, df))
-                        for o, d in cands if d["source"] == src for dv, du, df, da, db in _scan(d["text"])
-                        if du == unit and not (du in DURATION_RANK and dv > DOC_DURATION_MAX)]
-            picks = {src: opts_of(src) for src in ("제안서", "RFP")}
+            by_context = {"제안서": {}, "RFP": {}}
+            for d in docs:
+                src = d["source"]
+                overlap = len(st & d["stems"])
+                for dv, du, df, da, db in d["nums"]:
+                    if du != unit:
+                        continue
+                    doc_role = d["count_roles"].get(da)
+                    if count_role and doc_role and count_role != doc_role:
+                        continue
+                    same_total = total and _is_total(d["text"], da)
+                    if not same_total and (not overlap or (du in DURATION_RANK and dv > DOC_DURATION_MAX)):
+                        continue
+                    # 같은 항목임이 명시된 후보를 먼저, 다음으로 합계끼리의 짝을 우선한다.
+                    context = (bool(count_role and doc_role), same_total)
+                    near_overlap = len(win & stems(_num_window(d["text"], da, db)))
+                    option = (near_overlap, -abs(dv - v), 0 if same_total else overlap, d, (dv, du, df))
+                    by_context[src].setdefault(context, []).append(option)
+            picks = {src: groups[max(groups)] if groups else [] for src, groups in by_context.items()}
             same = {src: any(abs(z[4][0] - v) <= tol(z[4][0]) for z in o) for src, o in picks.items()}
             if not picks["제안서"] and not picks["RFP"]:
                 continue  # 같은 항목 후보가 없음 → 판정 안 함 (예전과 같음)

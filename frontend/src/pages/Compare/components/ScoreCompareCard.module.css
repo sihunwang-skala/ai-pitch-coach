@@ -1,0 +1,370 @@
+/* 회차 비교 맨 위 카드 (피그마 v4 card.score) */
+
+/* ── 비교할 회차 고르기 줄 ── */
+.picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.vs {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+/* 회차 칩: ○ 1회차 11.12 ⌄ */
+.round {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--control-pad-y) var(--space-3-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-softer);
+  line-height: normal;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.round:focus-within {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 앞 회차 = 빈 동그라미, 뒤 회차 = 채운 동그라미 */
+.roundDot {
+  width: var(--size-compare-chip-dot);
+  height: var(--size-compare-chip-dot);
+  border: var(--focus-width) solid var(--color-text-muted);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+.roundDotFilled {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.roundNo {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.roundDate {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.roundCaret {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+/* 칩 전체를 덮는 투명한 select — 누르면 브라우저 기본 목록이 열림 */
+.roundSelect {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  font: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* 빠른 비교: 첫 회차와 | 직전 회차와 */
+.segments {
+  display: flex;
+  gap: var(--space-0-5);
+  margin-left: auto;
+  padding: var(--chip-pad-y);
+  border-radius: var(--radius-md);
+  background: var(--color-compare-segment);
+}
+
+.segment {
+  padding: var(--button-sm-pad-y) var(--space-3-5);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: normal;
+  color: var(--color-text-sub);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segmentOn {
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px var(--color-shadow);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.segment:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+}
+
+/* ── 아래: 점수 칸 + 꺾은선 ── */
+.body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-7);
+}
+
+.score {
+  display: flex;
+  flex: 0 0 var(--size-compare-score);
+  flex-direction: column;
+  gap: var(--space-3-5);
+  min-height: var(--size-compare-chart);
+  padding: var(--space-4-5) var(--pane-pad-y);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+  line-height: normal;
+}
+
+.scoreTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 69 → 78 +9점 */
+.totals {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3-5);
+}
+
+.total {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.totalRound {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.totalRoundTo {
+  color: var(--color-primary);
+}
+
+.totalFrom {
+  font-size: var(--font-compare-from);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+.totalTo {
+  font-size: var(--font-timer);
+  font-weight: var(--font-weight-bold);
+}
+
+.arrow {
+  font-size: var(--font-stat);
+  color: var(--color-text-muted);
+}
+
+/* 항목 점수 줄: 전달력 66 → 74 +8 */
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+}
+
+.itemLabel {
+  margin-right: auto;
+  font-weight: var(--font-weight-medium);
+}
+
+.itemFrom {
+  color: var(--color-text-muted);
+  white-space: pre;
+}
+
+.itemTo {
+  font-weight: var(--font-weight-bold);
+}
+
+.itemDelta {
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.good {
+  color: var(--color-qa-good);
+}
+
+.bad {
+  color: var(--color-qa-bad);
+}
+
+.same {
+  color: var(--color-text-sub);
+}
+
+/* ── 꺾은선 ── */
+/* 가로 자리: 양 끝 40px을 빼고 --x(0~1)만큼. 점·글자·선·옅은 칸이 모두 같은 식을 씀 */
+.chart {
+  --pad: var(--size-compare-chart-pad);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: var(--size-compare-chart);
+  line-height: normal;
+}
+
+.grid {
+  position: absolute;
+  right: 0;
+  left: var(--size-compare-axis);
+  height: var(--border-width);
+  background: var(--color-compare-grid);
+}
+
+.gridLabel {
+  position: absolute;
+  top: calc(var(--space-2) * -1);
+  right: 100%;
+  width: var(--size-compare-axis);
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+/* 비교하는 두 회차 사이 옅은 칸 (점 양옆으로 20px씩 더) */
+.range {
+  position: absolute;
+  top: 0;
+  left: calc(var(--pad) + (100% - var(--pad) * 2) * var(--x) - var(--space-4-5));
+  width: calc((100% - var(--pad) * 2) * var(--span) + var(--space-4-5) * 2);
+  height: var(--size-compare-range);
+  border-radius: var(--radius-icon);
+  background: var(--color-compare-range);
+}
+
+.lineSvg {
+  position: absolute;
+  top: 0;
+  left: var(--pad);
+  width: calc(100% - var(--pad) * 2);
+  height: 100%;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 3;
+}
+
+.points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dot,
+.value,
+.roundLabel {
+  position: absolute;
+  left: calc(var(--pad) + (100% - var(--pad) * 2) * var(--x));
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+/* 비교에 들지 않은 회차: 작은 점 · 옅은 글자 */
+.dot {
+  width: var(--size-compare-dot);
+  height: var(--size-compare-dot);
+  border: var(--focus-width) solid var(--color-surface);
+  border-radius: var(--radius-pill);
+  background: var(--color-compare-dot);
+}
+
+.value {
+  margin-top: calc(var(--space-4-5) * -1);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+.roundLabel {
+  top: var(--size-compare-round-row);
+  transform: translateX(-50%);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+/* 앞 회차: 빈 동그라미 · 검은 글자 */
+.from .dot {
+  width: var(--size-compare-dot-on);
+  height: var(--size-compare-dot-on);
+  border: var(--size-compare-ring) solid var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+/* 뒤 회차: 채운 동그라미 */
+.to .dot {
+  width: var(--size-compare-dot-on);
+  height: var(--size-compare-dot-on);
+  background: var(--color-primary);
+}
+
+.from .value,
+.to .value {
+  color: var(--color-text);
+}
+
+.from .roundLabel {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+}
+
+.to .roundLabel {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+@media (max-width: 1100px) {
+  .body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .score {
+    flex-basis: auto;
+  }
+
+  .chart {
+    flex: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .picker {
+    flex-wrap: wrap;
+  }
+
+  .segments {
+    margin-left: 0;
+  }
+}

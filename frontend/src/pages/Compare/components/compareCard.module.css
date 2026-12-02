@@ -1,0 +1,94 @@
+/* 회차 비교 v4 카드들이 같이 쓰는 모양 (피그마 v4 '리포트 · 회차 비교') — 흰 카드 · 제목 줄 · 회색 칸 · 칩 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+/* 제목 줄: 왼쪽 제목, 오른쪽 칩 */
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.title {
+  margin-right: auto;
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 카드 안 옅은 회색 칸 */
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--pane-gap) var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.tileHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tileTitle {
+  margin-right: auto;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+/* 칸 여러 개를 같은 너비로 나란히 */
+.row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-4);
+}
+
+.row > * {
+  flex: 1 1 0;
+}
+
+/* 변화 · 판정 칩 */
+.chip {
+  flex-shrink: 0;
+  padding: var(--chip-pad-y) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.chipSmall {
+  font-size: var(--font-xs);
+}
+
+.good {
+  background: var(--color-qa-good-bg);
+  color: var(--color-qa-good);
+}
+
+.bad {
+  background: var(--color-qa-bad-bg);
+  color: var(--color-qa-bad);
+}
+
+/* 변화 없음 · 달성 */
+.same,
+.done {
+  background: var(--color-compare-done-bg);
+  color: var(--color-primary);
+}
+
+@media (max-width: 1100px) {
+  .row {
+    flex-direction: column;
+  }
+}

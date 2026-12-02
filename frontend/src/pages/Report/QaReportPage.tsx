@@ -38,7 +38,8 @@ function QaReport({ proposalId }: { proposalId: number }) {
   }
   if (data === undefined) return <Loading />;
   if (data.status === 'READY' && data.report !== null) {
-    return <QaReportView proposalId={proposalId} report={data.report} />;
+    // 연습이 바뀌면(다른 탭에서 연습을 끝내고 다시 받음) 지난 연습에서 고른 질문을 버림 (key)
+    return <QaReportView key={data.report.practice} proposalId={proposalId} report={data.report} />;
   }
   if (data.status === 'GRADING') return <QaReportLoading proposalId={proposalId} />;
   if (data.status === 'FAILED') return <Failed proposalId={proposalId} />;
