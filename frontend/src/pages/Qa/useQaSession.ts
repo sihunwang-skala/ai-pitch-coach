@@ -25,8 +25,6 @@ export function useQaSession(options: QaTransportOptions) {
   const [sessionSec, setSessionSec] = useState(0); // 연습을 시작한 뒤(3초를 다 센 뒤) 지난 시간(초)
   // 음성 서버가 첫 신호를 보냈는지. 연결하는 동안(접속권 받기 등 몇 초)에는 연습 시간을 세지 않으려고 둠
   const [isConnected, setIsConnected] = useState(false);
-  // 이번 연습에서 답변한 시간을 모두 더한 값(초) — 끝냈을 때 창의 '평균 답변 시간'에 씀
-  const [totalAnswerSec, setTotalAnswerSec] = useState(0);
 
   // 화면을 떠나면 연결을 끊음
   useEffect(() => {
@@ -34,17 +32,14 @@ export function useQaSession(options: QaTransportOptions) {
   }, []);
 
   const isAnswering = state.phase === 'answering';
-  const isWarmup = state.warmup;
   useEffect(() => {
     if (!isAnswering) return;
     // 답하는 동안 1초마다 답변 시간을 올림 (0으로 되돌리는 건 begin에서 질문이 끝날 때)
-    // 연습 질문의 답은 답변 수에 넣지 않으므로 평균 답변 시간에도 넣지 않음
     const timer = setInterval(() => {
       setAnswerSec((value) => value + 1);
-      if (!isWarmup) setTotalAnswerSec((value) => value + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [isAnswering, isWarmup]);
+  }, [isAnswering]);
 
   // 첫 연습인지 리포트 상태로 확인함: 들어왔을 때(시작 전)와 연습을 끝냈을 때 (끝낸 뒤 '다시 연습하기'는 첫 연습이 아니게 될 수 있음)
   const { proposalId } = options;
@@ -105,7 +100,6 @@ export function useQaSession(options: QaTransportOptions) {
   // 다 센 뒤 진짜 시작: 첫 질문을 달라고 알림 (연결이 아직이면 통로가 들고 있다가 연결되면 보냄)
   const begin = useCallback(() => {
     setSessionSec(0);
-    setTotalAnswerSec(0);
     dispatch({ type: 'LOCAL_START', warmup: startedWarmupRef.current });
     transportRef.current?.send('START');
   }, []);
@@ -122,5 +116,5 @@ export function useQaSession(options: QaTransportOptions) {
     dispatch({ type: 'LOCAL_END' });
   }, []);
 
-  return { state, answerSec, sessionSec, totalAnswerSec, start, begin, finishAnswer, end };
+  return { state, answerSec, sessionSec, start, begin, finishAnswer, end };
 }
