@@ -229,3 +229,17 @@ def test_a_question_with_a_missing_verb_is_made_whole_or_not_asked_and_a_failed_
     live = {q["id"]: q for q in lq.pool.live()}
     assert live[ids[0]["id"]]["question"] == "찾은 근거를 상담사에게 제공하는 이유는 무엇입니까?"
     assert live[ids[1]["id"]]["question"] == "기사 30명은 어떤 기준으로 정하셨습니까?" and ids[2]["id"] not in live      # whole kept, cut-off one not asked
+
+def test_for_work_nobody_waits_on_the_model_orders_bm25_candidates_and_any_failure_gives_the_plain_view():
+    rfp = "\n".join(f"항목 {i} 요구사항: {'보안' if i % 7 == 0 else '일정'} 관련 내용 문장입니다 " * 3 for i in range(120))
+    view = LQ.RfpView(rfp); assert view.ix is not None
+    async def good(system, user):
+        assert system.startswith("[질문]에 답하거나")
+        return {"order": [2, 1]}
+    out = asyncio.run(LQ.pick_view(view, good, "보안 요구사항은 무엇입니까"))
+    assert out.count("[RFP ") == 2
+    async def broken(system, user): raise RuntimeError("down")
+    assert asyncio.run(LQ.pick_view(view, broken, "보안 요구사항은 무엇입니까")) == view("보안 요구사항은 무엇입니까")
+    async def junk(system, user): return {"order": ["x", 99]}
+    assert asyncio.run(LQ.pick_view(view, junk, "보안 요구사항은 무엇입니까")) == view("보안 요구사항은 무엇입니까")
+    short = LQ.RfpView("짧은 RFP"); assert asyncio.run(LQ.pick_view(short, good, "무엇")) == "짧은 RFP"
