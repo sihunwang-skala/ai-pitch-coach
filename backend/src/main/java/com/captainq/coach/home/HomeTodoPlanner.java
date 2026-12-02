@@ -22,9 +22,10 @@ final class HomeTodoPlanner {
      * @param analyzing           분석 중인 회차가 있는지
      * @param latest              가장 최근 끝난 회차. 끝난 회차가 없으면 null
      * @param presentationMinutes 제한 시간(분). 안 정했으면 null
+     * @param qaPracticed         질의응답 연습을 한 번이라도 했는지. 했으면 '질의응답 연습'을 권하지 않음 (홈 ④가 완료로 보임)
      */
     static List<HomeTodo> plan(boolean slidesUploaded, boolean analyzing, ReportDigest latest,
-                               Integer presentationMinutes) {
+                               Integer presentationMinutes, boolean qaPracticed) {
         List<HomeTodo> todos = new ArrayList<>();
         if (!slidesUploaded) {
             todos.add(new HomeTodo("발표 자료 올리기", "슬라이드를 올리면 장별 시간과 빠뜨린 메시지를 볼 수 있어요.",
@@ -49,7 +50,9 @@ final class HomeTodoPlanner {
                             "리허설 시작", HomeTodoTarget.REHEARSAL));
                 }
             }
-            todos.add(new HomeTodo("질의응답 연습", "발표 내용으로 예상 질문에 답해 봐요.", "연습 시작", HomeTodoTarget.QA));
+            if (!qaPracticed) {
+                todos.add(new HomeTodo("질의응답 연습", "발표 내용으로 예상 질문에 답해 봐요.", "연습 시작", HomeTodoTarget.QA));
+            }
         }
         // 위가 먼저라 앞에서부터 MAX_TODOS개만. copyOf: 잘라 낸 목록(subList)은 원래 목록에 기대고 있어서 따로 떼어 냄
         return List.copyOf(todos.subList(0, Math.min(MAX_TODOS, todos.size())));

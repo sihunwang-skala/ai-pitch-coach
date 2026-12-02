@@ -27,7 +27,7 @@ export function PastProposalRow({ proposal }: PastProposalRowProps) {
         <p className={styles.meta}>{metaText}</p>
       </div>
       {proposal.latestScore !== null && (
-        <Badge level={null} text={`발표 점수 ${proposal.latestScore} / 5`} />
+        <Badge level={null} text={`발표 점수 ${proposal.latestScore}점`} />
       )}
       <Button variant="outline" onClick={() => navigate(paths.compare(proposal.id))}>
         결과 보기
