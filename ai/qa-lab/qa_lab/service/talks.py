@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER
-from ..core.live_questions import LiveQuestions, CloudAsk, parse_materials, from_materials_text, READY_N
+from ..core.live_questions import LiveQuestions, CloudAsk, pick_view, parse_materials, from_materials_text, READY_N
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
@@ -54,7 +54,9 @@ class Talk:
             if before is not None: await asyncio.wait([before])                   # the record is updated in the order practised
             turns = [{**t, "source": "user"} if t.get("question") in self.mine else t for t in turns]
             items = REPORT.items_of(turns)
-            await REPORT.grade_all(self.lq.gen, items, lambda q: (self.lq.view(q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp))
+            async def docs(q):                                            # the RFP passages for this very question (long RFP: the model orders BM25's candidates)
+                return (await pick_view(self.lq.view, self.lq._checker(), q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp)
+            await REPORT.grade_all(self.lq.gen, items, docs)
             built = REPORT.build(items)
             results = []; tracked = set(self.ledger.items)
             for i in items:
@@ -94,7 +96,7 @@ class Talk:
 
     async def _my_answer(self, q: str):
         got = None
-        try: got = await find_answer(self.lq.gen, q, self.lq.view(q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp)
+        try: got = await find_answer(self.lq.gen, q, await pick_view(self.lq.view, self.lq._checker(), q) if self.lq.rfp else "", self.lq.proposal, self.lq.talk, self.lq.rfp)
         except Exception as ex: self.lq.errors.append(f"내 질문 답: {type(ex).__name__}")
         finally: self.mine[q] = {"status": "ready", **got} if got else {"status": "failed"}
 
