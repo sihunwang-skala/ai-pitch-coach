@@ -58,12 +58,11 @@ export function getSessionRaw(): string | null {
   }
 }
 
+// 다른 탭에서 로그인·로그아웃한 것도 알려 줌 (맨 아래 handleOtherTabChange가 캐시를 정리한 뒤 부름)
 export function subscribeSession(listener: () => void): () => void {
   listeners.add(listener);
-  window.addEventListener('storage', listener); // 다른 탭에서 로그인·로그아웃했을 때
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', listener);
   };
 }
 
@@ -139,7 +138,17 @@ export async function verifySession(): Promise<void> {
   const raw = getSessionRaw();
   if (parseSession(raw) === null) return;
   try {
-    await getMe();
+    const user = await getMe();
+    // 기다리는 사이에 로그인이 바뀌었으면(다시 로그인·로그아웃) 늦게 온 답으로 덮지 않음
+    if (getSessionRaw() !== raw) return;
+    const stored = parseSession(raw);
+    if (stored === null) return;
+    if (stored.user.userId !== user.userId) {
+      // 쿠키의 주인이 저장해 둔 사용자와 다름 → 이전 사용자의 조회 결과를 버리고 서버 사용자로 맞춤
+      saveServerSession(user);
+    } else if (JSON.stringify(stored.user) !== JSON.stringify(user)) {
+      save({ kind: 'server', user }); // 같은 사람이면 이름·이메일만 최신으로
+    }
   } catch (error) {
     // 기다리는 사이에 다시 로그인했으면 새 로그인은 지우지 않음
     if (error instanceof ApiError && error.status === 401 && getSessionRaw() === raw) {
@@ -157,3 +166,18 @@ setUnauthorizedHandler({
     if (getSessionRaw() === captured) clearSession();
   },
 });
+
+// 다른 탭에서 로그인 상태가 바뀌면(storage 이벤트) 이 탭도 따라감
+// 사용자가 바뀌었거나 로그아웃했으면 진행 중인 조회를 취소하고 캐시를 비운 뒤 화면에 알림
+// (key가 null이면 저장소를 통째로 비운 것)
+export function handleOtherTabChange(event: Pick<StorageEvent, 'key' | 'oldValue' | 'newValue'>) {
+  if (event.key !== null && event.key !== STORAGE_KEY) return;
+  const before = parseSession(event.oldValue)?.user.userId ?? null;
+  const after = parseSession(event.key === null ? null : event.newValue)?.user.userId ?? null;
+  if (before !== after || after === null) resetUserData();
+  notify();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', handleOtherTabChange);
+}
