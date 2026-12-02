@@ -5,11 +5,12 @@
 import { useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { CoachChat } from '@/components/CoachChat/CoachChat';
+import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { SetCoachTargetContext, type CoachTarget } from './coachTarget';
 
 // 버튼을 그리지 않는 화면
-// - 발표 스크립트: 피그마에 버튼이 없음 (오른쪽 칸과 겹침)
+// - 발표 스크립트: 오른쪽 칸에 늘 열려 있는 코치 카드가 따로 있음 (피그마, pages/Script/ScriptPage)
 // - 실시간 발표 · 질의응답 연습: 녹화·음성 연습 도중이라 숨김 (#182 승민 님 1, 피그마에는 버튼이 있음)
 const HIDDEN_SUFFIXES = ['/script', '/rehearsal/live', '/qa/practice'];
 
@@ -29,13 +30,7 @@ export function ProposalCoach({
   const isHidden =
     HIDDEN_SUFFIXES.some((suffix) => pathname.endsWith(suffix)) || (isPending && target === null);
 
-  const latestDone = (attempts ?? [])
-    .filter((attempt) => attempt.status === 'DONE')
-    .reduce<{ attemptId: number; attemptNo: number } | null>(
-      (latest, attempt) =>
-        latest === null || attempt.attemptNo > latest.attemptNo ? attempt : latest,
-      null,
-    );
+  const latestDone = findLatestDone(attempts ?? []);
   const basis = target ?? latestDone;
 
   return (
