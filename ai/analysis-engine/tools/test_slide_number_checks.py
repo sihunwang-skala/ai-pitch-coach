@@ -40,9 +40,9 @@ def utterance(text, start):
     return {"text": text, "start": start, "end": words[-1]["end"]}, words
 
 
-def compare(text=SAID, start=169.0, marks=MARKS, project=PROJECT):
+def compare(text=SAID, start=169.0, marks=MARKS, project=PROJECT, reread=None):
     sentence, words = utterance(text, start)
-    return slide_check.check(project, [sentence], words, marks, 210, video_source=True)
+    return slide_check.check(project, [sentence], words, marks, 210, video_source=True, reread=reread)
 
 
 class SlideNumberChecksTest(unittest.TestCase):
@@ -107,6 +107,41 @@ class SlideNumberChecksTest(unittest.TestCase):
     def test_revisit_cannot_borrow_reading_from_a_previous_visit(self):
         marks = [*MARKS[:2], {**MARKS[2], "screen_ocr": None}]
         self.assertEqual(compare(start=199, marks=marks), {"compared": 0, "findings": []})
+
+    def test_unreadable_number_uses_second_frame_within_same_slide(self):
+        read = screen_at(161, "반복 문의의 절반")
+        marks = [{**MARKS[0], "screen_ocr": read}, *MARKS[1:]]
+
+        def reread(times):
+            self.assertEqual(times, [171.0, 176.5])
+            return {171.0: screen_at(171)}
+
+        row, = compare(marks=marks, reread=reread)["findings"]
+        self.assertEqual((row["t"], row["screen_ref"]["t"]), (170.2, 171))
+
+    def test_reread_cannot_override_a_conflicting_screen_number(self):
+        wrong = screen_at(161, SCREEN_TEXT.replace("370통", "300통"))
+        marks = [{**MARKS[0], "screen_ocr": wrong}, *MARKS[1:]]
+        self.assertEqual(compare(marks=marks, reread=lambda _: self.fail("재확인하면 안 됨")),
+                         {"compared": 0, "findings": []})
+
+        marks = [{**MARKS[0], "screen_ocr": screen_at(161, "반복 문의")}, *MARKS[1:]]
+        wrong["t"] = 176.5
+        self.assertEqual(compare(marks=marks, reread=lambda _: {171.0: screen_at(171), 176.5: wrong}),
+                         {"compared": 0, "findings": []})
+
+    def test_reread_budget_is_shared_across_the_video(self):
+        marks = [{"n": i + 1, "page": 6, "t": t, "screen_ocr": screen_at(t, "반복 문의")}
+                 for i, t in enumerate(range(0, 100, 10))]
+        snippets = [utterance(SAID, t + 1) for t in range(0, 100, 10)]
+
+        def reread(times):
+            self.assertEqual(len(times), slide_check.MAX_RECHECK_FRAMES)
+            return {t: screen_at(t) for t in times}
+
+        ret = slide_check.check(PROJECT, [s for s, _ in snippets], [w for _, raw in snippets for w in raw],
+                                marks, 100, video_source=True, reread=reread)
+        self.assertEqual((ret["compared"], len(ret["findings"])), (4, 4))
 
     def test_manual_marks_cannot_supply_own_ocr_as_video_evidence(self):
         sentence, words = utterance(SAID, 169)

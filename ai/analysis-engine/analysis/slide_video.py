@@ -349,6 +349,21 @@ def detect(media, duration, deck=(), *, retain_ocr=False):
         return match_pages(json.loads(output.read_text()), deck)
 
 
+def reread_number_frames(media, duration, times):
+    """[J1] 재확인할 구간 시각만 전달한다. OCR 작업이 실패해도 기존 프레임 근거는 남는다."""
+    script = Path(__file__).resolve()
+    python = script.parents[1] / ".venv-ocr" / "bin" / "python"
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "readings.json"
+        try:
+            run_worker([str(python), str(script), str(media), str(duration), str(output),
+                        "--read-times", *map(str, times)], timeout=20)
+            readings = json.loads(output.read_text())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
+    return {reading["t"]: reading for reading in readings}
+
+
 def run_worker(args, timeout):
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
         args, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True,
@@ -514,6 +529,11 @@ def detect_frames(media, duration, match_deck=False, *, retain_ocr=False):
 
 if __name__ == "__main__":
     media_path, seconds, result_path = sys.argv[1:4]
-    marks = detect_frames(Path(media_path), float(seconds), "--match-pages" in sys.argv[4:],
-                          retain_ocr="--retain-ocr" in sys.argv[4:])
-    Path(result_path).write_text(json.dumps(marks))
+    media, duration = Path(media_path), float(seconds)
+    flags = sys.argv[4:]
+    if flags and flags[0] == "--read-times":
+        bounds = sample_layout(media, duration)
+        readings = [{"t": t, "lines": ocr(media, t, bounds, with_lines=True)[1]} for t in map(float, flags[1:])]
+    else:
+        readings = detect_frames(media, duration, "--match-pages" in flags, retain_ocr="--retain-ocr" in flags)
+    Path(result_path).write_text(json.dumps(readings))

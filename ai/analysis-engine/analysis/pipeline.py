@@ -562,7 +562,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         report["slide_number_checks"] = None
         try:
             report["slide_number_checks"] = slide_check.check(
-                project, sents, words, slide_timeline.get("slides"), dur, video_source=bool(video_marks))
+                project, sents, words, slide_timeline.get("slides"), dur, video_source=bool(video_marks),
+                reread=lambda times: slide_video.reread_number_frames(media, dur, times))
         except Exception as exc:  # 선택 지표의 실패는 기본 리포트에 영향을 주지 않는다.
             warnings.append(f"슬라이드 숫자 대조를 완료하지 못했습니다 ({type(exc).__name__}).")
     # 배점 커버리지(report.coverage)·4축 레지스트리(report.registry) — 차별점 ③, 구현기록 139
