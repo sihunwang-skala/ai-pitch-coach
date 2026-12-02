@@ -2,7 +2,7 @@
 // 제목 옆에 발표 시간 칩: 제한 시간을 넘기면 빨강 (인서 님 #102 리뷰 1번)
 // 아래에 장별 시간 · 말 빠르기 (SlideSpeed)
 // 문제 구간(목록·영상 아래 표시)을 누르면 영상이 그 시각부터 재생됨
-import { useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type {
@@ -86,6 +86,10 @@ export function VideoReview({
   showPlayer,
 }: VideoReviewProps) {
   const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
+  // 영상을 재생했거나 위치를 옮긴 뒤에만 목록에서 '지금 구간'을 강조함.
+  // 처음엔 0초라 0초에 시작하는 구간이 눌린 것처럼 보였음 (수정사항 #7)
+  const [hasMoved, setHasMoved] = useState(false);
+  const listRef = useRef<HTMLOListElement>(null);
   const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
   const [failures, setFailures] = useState(0); // 연달아 실패한 횟수 (재생이 되면 0으로)
   const resumeRef = useRef<Resume | null>(null); // 다시 받은 뒤 돌아갈 곳
@@ -106,11 +110,30 @@ export function VideoReview({
     return totalSec > 0 ? Math.min(100, Math.max(0, (sec / totalSec) * 100)) : 0;
   }
 
-  // 지금 재생 위치가 이 구간 안인지
+  // 지금 재생 위치가 이 구간 안인지 (재생·이동 전에는 어느 구간도 아님)
   function isPlaying(problem: ReportAlert): boolean {
     const { startSec, endSec } = problem;
-    return startSec !== null && endSec !== null && currentSec >= startSec && currentSec < endSec;
+    return (
+      hasMoved &&
+      startSec !== null &&
+      endSec !== null &&
+      currentSec >= startSec &&
+      currentSec < endSec
+    );
   }
+
+  // 재생하다 지금 구간이 바뀌면, 문제 구간 목록(자체 스크롤) 안에서 그 줄이 보이게 — 화면 전체는 움직이지 않음
+  const playingIndex = problems.findIndex(isPlaying);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list === null || playingIndex < 0) return;
+    const item = list.children[playingIndex];
+    if (!(item instanceof HTMLElement)) return;
+    const top = item.offsetTop - list.offsetTop;
+    if (top < list.scrollTop || top + item.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTo({ top, behavior: 'smooth' });
+    }
+  }, [playingIndex]);
 
   return (
     <section className={styles.card}>
@@ -155,6 +178,8 @@ export function VideoReview({
                 preload="metadata"
                 aria-label={`${header.attemptNo}회차 발표 영상`}
                 onTimeUpdate={(event) => setCurrentSec(event.currentTarget.currentTime)}
+                onPlay={() => setHasMoved(true)}
+                onSeeked={() => setHasMoved(true)}
                 // 리포트를 오래 띄워 두면 주소가 만료돼 이동·재생이 실패함 → 새 주소를 받고 보던 위치로 돌아감
                 onError={(event) => {
                   if (failures >= MAX_RELOADS) {
@@ -228,7 +253,14 @@ export function VideoReview({
           {problems.length === 0 ? (
             <p className={styles.empty}>짚을 구간이 없어요.</p>
           ) : (
-            <ol className={styles.problemList}>
+            // 영상 옆에서는 목록이 영상 높이를 넘으면 목록 안에서 스크롤 (구간이 수십 곳이어도 화면이 길어지지 않게, 수정사항 #26).
+            // 내보내기(영상 없음)에서는 다 펼침
+            <ol
+              ref={listRef}
+              className={`${styles.problemList} ${showPlayer ? styles.problemListScroll : ''}`}
+              tabIndex={showPlayer ? 0 : undefined}
+              aria-label={`문제 구간 ${problems.length}곳`}
+            >
               {problems.map((problem, index) => {
                 const { startSec } = problem;
                 const chip = chipOf(problem);
