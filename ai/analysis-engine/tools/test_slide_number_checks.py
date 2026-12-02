@@ -21,9 +21,16 @@ SLIDES = """[슬라이드 5]
 PROPOSAL = "하루 전화 상담 건수 | 1,200건 | 약 830건 (하루 370통 감소)"
 PROJECT = {"slides_text": SLIDES, "proposal_text": PROPOSAL}
 SAID = "반복 문의의 절반만 AI가 맡아도 하루 삼백 통의 통화가 줄어듭니다."
-MARKS = [{"n": 2, "page": 6, "t": 160, "source": "video", "end": 182},
+SCREEN_TEXT = "반복 문의 744통의 절반, 하루 370통 감소"
+
+
+def screen_at(t, text=SCREEN_TEXT, confidence=0.98):
+    return {"t": t, "lines": [{"text": text, "confidence": confidence}]}
+
+
+MARKS = [{"n": 2, "page": 6, "t": 160, "source": "video", "end": 182, "screen_ocr": screen_at(161)},
          {"n": 3, "page": None, "t": 182, "source": "video"},
-         {"n": 4, "page": 6, "t": 196, "source": "video"}]
+         {"n": 4, "page": 6, "t": 196, "source": "video", "screen_ocr": screen_at(197)}]
 
 
 def utterance(text, start):
@@ -35,7 +42,7 @@ def utterance(text, start):
 
 def compare(text=SAID, start=169.0, marks=MARKS, project=PROJECT):
     sentence, words = utterance(text, start)
-    return slide_check.check(project, [sentence], words, marks, 210)
+    return slide_check.check(project, [sentence], words, marks, 210, video_source=True)
 
 
 class SlideNumberChecksTest(unittest.TestCase):
@@ -44,10 +51,13 @@ class SlideNumberChecksTest(unittest.TestCase):
         self.assertEqual(result["compared"], 1)
         row, = result["findings"]
         self.assertEqual((row["slide"], row["t"]), (6, 170.2))
-        self.assertEqual([row[k]["value"] for k in ("speech", "slide_ref", "proposal_ref")], [300, 370, 370])
+        self.assertEqual([row[k]["value"] for k in ("speech", "screen_ref", "slide_ref", "proposal_ref")], [300, 370, 370, 370])
         self.assertEqual(row["speech"]["frag"], "삼백 통")
         self.assertEqual(row["proposal_ref"]["line"], 1)
         self.assertIn("하루 370통 감소", row["slide_ref"]["quote"])
+        self.assertEqual(row["screen_ref"]["quote"], SCREEN_TEXT)
+        self.assertEqual(row["screen_ref"]["t"], 161)
+        self.assertEqual(row["screen_ref"]["confidence"], 0.98)
 
     def test_equal_values_are_compared_without_a_finding(self):
         self.assertEqual(compare(SAID.replace("삼백 통", "370통")), {"compared": 1, "findings": []})
@@ -62,8 +72,7 @@ class SlideNumberChecksTest(unittest.TestCase):
                 self.assertEqual(compare(start=start), {"compared": 0, "findings": []})
         self.assertIsNone(compare(marks=[]))
         self.assertIsNone(compare(marks=[{"n": 6, "t": 160, "estimated": True}]))
-        marks = [{"n": 6, "t": 155, "source": "video", "page": 6, "end": 166},
-                 {"n": 6, "t": 185}]
+        marks = [{**MARKS[0], "t": 155, "end": 166}, MARKS[-1]]
         self.assertEqual(compare(marks=marks), {"compared": 0, "findings": []})
 
     def test_inflow_is_not_compared_with_reduction(self):
@@ -84,12 +93,31 @@ class SlideNumberChecksTest(unittest.TestCase):
             "반복 문의의 절반, 하루 370통 감소\n반복 문의의 절반, 하루 400통 감소")}
         self.assertEqual(compare(project=project), {"compared": 0, "findings": []})
 
+    def test_screen_disagrees_with_uploaded_deck_while_speech_matches_the_screen(self):
+        different_screen = screen_at(161, SCREEN_TEXT.replace("370통", "300통"))
+        marks = [{**MARKS[0], "screen_ocr": different_screen}, *MARKS[1:]]
+        self.assertEqual(compare(marks=marks), {"compared": 0, "findings": []})
+
+    def test_low_confidence_or_missing_screen_evidence_is_held(self):
+        for screen in (screen_at(161, confidence=0.55), screen_at(161, "370통"), None, screen_at(159)):
+            with self.subTest(screen=screen):
+                marks = [{**MARKS[0], "screen_ocr": screen}, *MARKS[1:]]
+                self.assertEqual(compare(marks=marks), {"compared": 0, "findings": []})
+
+    def test_revisit_cannot_borrow_reading_from_a_previous_visit(self):
+        marks = [*MARKS[:2], {**MARKS[2], "screen_ocr": None}]
+        self.assertEqual(compare(start=199, marks=marks), {"compared": 0, "findings": []})
+
+    def test_manual_marks_cannot_supply_own_ocr_as_video_evidence(self):
+        sentence, words = utterance(SAID, 169)
+        self.assertIsNone(slide_check.check(PROJECT, [sentence], words, MARKS, 210))
+
     def test_corrected_value_and_low_confidence_word_are_held(self):
         correction = "반복 문의의 절반만 맡아도 하루 삼백 통, 아니 370통의 통화가 줄어듭니다."
         self.assertEqual(compare(correction)["findings"], [])
         sentence, words = utterance(SAID, 168.8)
         next(w for w in words if w["word"] == "삼백")["prob"] = 0.4
-        result = slide_check.check(PROJECT, [sentence], words, MARKS, 210)
+        result = slide_check.check(PROJECT, [sentence], words, MARKS, 210, video_source=True)
         self.assertEqual(result, {"compared": 0, "findings": []})
 
     def test_pipeline_opt_in_preserves_the_default_report(self):
@@ -103,8 +131,17 @@ class SlideNumberChecksTest(unittest.TestCase):
                 before = pipeline.analyze(wav, timeline, "J1", use_llm=False, words=words, reuse_words=True, project=PROJECT)
             with patch.dict("os.environ", {"SLIDE_NUMBER_CHECK": "1"}):
                 after = pipeline.analyze(wav, timeline, "J1", use_llm=False, words=words, reuse_words=True, project=PROJECT)
+                with patch.object(slide_check, "check", side_effect=IndexError):
+                    failed_check = pipeline.analyze(wav, timeline, "J1", use_llm=False, words=words,
+                                                    reuse_words=True, project=PROJECT)
+        self.assertEqual(failed_check["status"], "DONE")
+        self.assertIsNone(failed_check["slide_number_checks"])
+        self.assertTrue(any("슬라이드 숫자 대조" in warning and "IndexError" in warning
+                            for warning in failed_check["warnings"]))
         self.assertNotIn("slide_number_checks", before)
-        self.assertEqual(after["slide_number_checks"]["findings"][0]["slide"], 6)
+        row, = after["slide_number_checks"]["findings"]
+        self.assertEqual(row["slide"], 6)
+        self.assertIsNone(row["screen_ref"])  # 실제 장 넘김 이벤트를 사용한 경로
         for field in ("total", "items", "crosscheck", "qa_materials"):
             self.assertEqual(before[field], after[field])
         self.assertEqual(after["crosscheck"], check_numbers(after["transcript"], PROPOSAL, words=words))

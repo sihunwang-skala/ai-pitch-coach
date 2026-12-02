@@ -170,7 +170,7 @@ def korean_ocr():
     )
 
 
-def ocr(media, t, bounds=None):
+def ocr(media, t, bounds=None, *, with_lines=False):
     filters = []
     if bounds is not None:
         y, x = bounds
@@ -188,7 +188,12 @@ def ocr(media, t, bounds=None):
     if image is None:
         raise ValueError("슬라이드 후보 프레임을 읽지 못했습니다")
     result = next(iter(korean_ocr().predict(image)))
-    return re.sub(r"[^가-힣a-z0-9]", "", "".join(result["rec_texts"]).lower())
+    texts = result["rec_texts"]
+    compact = re.sub(r"[^가-힣a-z0-9]", "", "".join(texts).lower())
+    if not with_lines:
+        return compact
+    lines = [{"text": text, "confidence": float(score)} for text, score in zip(texts, result["rec_scores"])]
+    return compact, lines
 
 
 def same_text_or_build(before, after, modest_monitor_change=False):
@@ -329,7 +334,7 @@ def group_visits(marks, readings, texts):
                 marks[i]["page"] = key[1]
 
 
-def detect(media, duration, deck=()):
+def detect(media, duration, deck=(), *, retain_ocr=False):
     script = Path(__file__).resolve()
     python = script.parents[1] / ".venv-ocr" / "bin" / "python"
     timeout = max(60, min(600, 45 + duration))
@@ -338,6 +343,8 @@ def detect(media, duration, deck=()):
         args = [str(python), str(script), str(media), str(duration), str(output)]
         if deck:
             args.append("--match-pages")
+            if retain_ocr:
+                args.append("--retain-ocr")
         run_worker(args, timeout)
         return match_pages(json.loads(output.read_text()), deck)
 
@@ -362,8 +369,16 @@ def run_worker(args, timeout):
             raise ValueError(details[-1] if details else f"PaddleOCR 종료 코드 {process.returncode}")
 
 
-def detect_frames(media, duration, match_deck=False):
+def detect_frames(media, duration, match_deck=False, *, retain_ocr=False):
     bounds = sample_layout(media, duration)
+
+    # [J1] 기존 전환 판정에 쓰는 OCR을 재사용한다. 원문 줄과 인식값은 장별 숫자 대조에만 전달한다.
+    def read(t):
+        if not retain_ocr:
+            return {"ocr_text": ocr(media, t, bounds)}
+        text, lines = ocr(media, t, bounds, with_lines=True)
+        return {"ocr_text": text, "screen_ocr": {"t": t, "lines": lines}}
+
     compare = monitor_difference if bounds else difference
     threshold = 2.9 if bounds else MIN_CHANGE
     marks = []
@@ -426,11 +441,12 @@ def detect_frames(media, duration, match_deck=False):
                         pending = None
                     elif pending is not None and compare(pending[1], frame) < max(threshold * 0.65, changed * 0.15):
                         if reference_text is None:
-                            reference_text = ocr(media, reference_t, bounds)
-                            marks[-1]["ocr_text"] = reference_text
+                            marks[-1].update(read(reference_t))
+                            reference_text = marks[-1]["ocr_text"]
                             if not bounds or len(text_pairs(reference_text)) <= 12:
                                 marks[-1]["chart_thumbnail"] = reference_thumbnail
-                        text = ocr(media, i / 10, bounds)
+                        reading = read(i / 10)
+                        text = reading["ocr_text"]
                         # 큰 화면 교체는 같은 제목을 쓰는 도표 장 사이에서도 발생한다.
                         thumbnail = chart_thumbnail(raw_slide)
                         bar_change = not bounds and bar_changed(unpack_thumbnail(reference_thumbnail), unpack_thumbnail(thumbnail))
@@ -453,7 +469,7 @@ def detect_frames(media, duration, match_deck=False):
                             else:
                                 if browsing and change_start is not None and change_start < onset:
                                     marks[-1]["end"] = change_start
-                                marks.append({"n": len(marks) + 1, "t": onset, "ocr_text": text, "layout": layout_signature(raw_slide)})
+                                marks.append({"n": len(marks) + 1, "t": onset, **reading, "layout": layout_signature(raw_slide)})
                                 if not bounds or len(text_pairs(text)) <= 12:
                                     marks[-1]["chart_thumbnail"] = thumbnail
                                 before_transition = reference
@@ -492,10 +508,12 @@ def detect_frames(media, duration, match_deck=False):
         if end is not None and end > marks[-1]["t"]:
             marks[-1]["end"] = end
     if match_deck and len(marks) == 1 and "ocr_text" not in marks[0]:
-        marks[0]["ocr_text"] = ocr(media, reference_t, bounds)
+        marks[0].update(read(reference_t))
     return marks
 
 
 if __name__ == "__main__":
     media_path, seconds, result_path = sys.argv[1:4]
-    Path(result_path).write_text(json.dumps(detect_frames(Path(media_path), float(seconds), "--match-pages" in sys.argv[4:])))
+    marks = detect_frames(Path(media_path), float(seconds), "--match-pages" in sys.argv[4:],
+                          retain_ocr="--retain-ocr" in sys.argv[4:])
+    Path(result_path).write_text(json.dumps(marks))
