@@ -158,7 +158,7 @@ export function LandingPage() {
               ‘보안 인증(ISMS-P)’ 키워드를 말하지 않았어요
             </strong>
             <p className={styles.cardText}>
-              11장을 28초 만에 넘겼어요. 스크립트 예상 시간은 45초였어요.
+              11장을 28초 만에 넘겼어요. 이 장에서 말이 가장 빨랐어요.
             </p>
             <div className={styles.insightActions}>
               <span className={styles.fakePrimary}>스크립트 11장 열기</span>

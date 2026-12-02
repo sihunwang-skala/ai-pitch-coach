@@ -157,7 +157,10 @@ export function homeGuides(proposalId: number): HomeGuide[] {
       path: paths.documents(proposalId),
     },
     {
-      lines: ['장표마다 스크립트 초안을 써 드려요.', '내 말투로 고치면 리허설 때 기준이 돼요.'],
+      lines: [
+        'PPT 발표자 노트를 장표마다 초안으로 가져와요.',
+        '내 말투로 고치면 리허설 때 기준이 돼요.',
+      ],
       action: '스크립트 보기',
       path: paths.script(proposalId),
     },
