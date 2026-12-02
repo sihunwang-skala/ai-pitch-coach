@@ -6,7 +6,6 @@ import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
 export type QaPhase =
   | 'idle' // 시작 전
   | 'counting' // 연습 시작하기를 누른 뒤 3초를 세는 중
-  | 'guiding' // 첫 질문 전에 AI가 목소리로 연습 방법을 안내하는 중 (남은 시간은 줄지 않음)
   | 'thinking' // AI가 질문을 준비하는 중
   | 'asking' // AI가 질문을 읽는 중 (마이크 꺼짐)
   | 'answering' // 내가 답하는 중 (녹음 중) — 질문이 끝나면 버튼 없이 바로 시작됨
@@ -17,6 +16,9 @@ export type QuestionKind = 'normal' | 'followup' | 'interjection';
 
 export interface QaState {
   phase: QaPhase;
+  // 본 질문 전의 연습 질문(마이크 확인 + 일반 질문 2개) 단계인지 = 안내(guiding) 단계. 첫 연습에만 있음 (#201)
+  // 이 동안에도 질문 → 답변은 똑같이 오가지만, 남은 연습 시간이 줄지 않고 질문 수·답변 수·평가위원에 넣지 않음
+  warmup: boolean;
   questionNo: number; // 지금이 몇 번째 일반 질문인지 (꼬리질문·끼어들기·다시 듣기는 세지 않음)
   kind: QuestionKind | null; // 지금 질문의 종류. 아직 질문이 없으면 null
   followupDepth: number; // 꼬리질문이 몇 번째인지 (꼬리질문이 아니면 0)
@@ -29,6 +31,7 @@ export interface QaState {
 
 export const INITIAL_QA_STATE: QaState = {
   phase: 'idle',
+  warmup: false,
   questionNo: 0,
   kind: null,
   followupDepth: 0,
@@ -42,7 +45,7 @@ export const INITIAL_QA_STATE: QaState = {
 // 화면에서 버튼을 눌러 생기는 일 (서버 신호와 구분하려고 LOCAL_을 붙임)
 export type QaLocalAction =
   | { type: 'LOCAL_COUNTDOWN' } // 연습 시작하기를 누름 → 3초 세기
-  | { type: 'LOCAL_START' } // 다 세고 연습이 시작됨
+  | { type: 'LOCAL_START'; warmup: boolean } // 다 세고 연습이 시작됨. warmup = START에 연습 질문을 달라고 보냈는지
   | { type: 'LOCAL_FINISH_ANSWER' } // 답변 끝내기
   | { type: 'LOCAL_END' }; // 연습 끝내기
 
@@ -64,7 +67,8 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
     case 'LOCAL_COUNTDOWN':
       return { ...INITIAL_QA_STATE, phase: 'counting' };
     case 'LOCAL_START':
-      return { ...state, phase: 'thinking' };
+      // 연습 질문을 달라고 했으면 첫 연습 질문이 오기 전부터 안내 단계로 봄 (그동안 남은 시간이 줄지 않게)
+      return { ...state, phase: 'thinking', warmup: action.warmup };
     case 'LOCAL_FINISH_ANSWER':
       return { ...state, phase: 'thinking' }; // 다음 질문을 기다림
     case 'LOCAL_END':
@@ -75,11 +79,14 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
       return { ...state, phase: 'thinking' };
 
     case 'QUESTION_STARTED': {
+      // 연습 질문: 질문 종류·번호·평가위원은 그대로 둠 (아직 본 질문을 받지 않은 것으로 봄)
+      if (action.warmup) return { ...state, phase: 'asking', warmup: true };
       // 질문 번호는 일반 질문일 때만 늘림 (꼬리질문·끼어들기·다시 듣기는 같은 질문의 연장)
       const kind = getQuestionKind(action);
       return {
         ...state,
         phase: 'asking',
+        warmup: false, // 본 질문이 오면 안내 단계가 끝남 (서버가 연습 질문을 안 보낸 경우도 여기서 끝남)
         kind,
         followupDepth: action.fu_depth,
         followupMax: action.fu_max,
@@ -89,35 +96,47 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
     }
 
     case 'AGENT_SPEAKING':
-      // 아직 질문을 하나도 안 받았는데 AI가 말하기 시작함 = 첫 질문 전의 목소리 안내 (피그마 '③-2 첫 질문 전 · 목소리 안내')
-      if (action.state === 'started' && state.kind === null) return { ...state, phase: 'guiding' };
-      if (action.state === 'done') {
-        // 안내가 끝나면 답할 차례가 아니라 첫 질문을 기다림
-        if (state.phase === 'guiding') return { ...state, phase: 'thinking' };
-        // 질문을 다 읽으면 버튼 없이 바로 답할 차례 (실제 질의응답처럼 곧바로 답해야 함)
-        return { ...state, phase: 'answering' };
-      }
+      // 질문을 다 읽으면 버튼 없이 바로 답할 차례 (실제 질의응답처럼 곧바로 답해야 함). 연습 질문도 같음
+      // 음성 서버는 말하기 전에 늘 QUESTION_STARTED를 먼저 보냄 — 질문 없이 말하는 안내는 없음 (#202 리뷰)
+      if (action.state === 'done') return { ...state, phase: 'answering' };
       return state;
 
     case 'USER_SPEAKING':
       return state; // 받아쓴 글은 연습 중에 보여 주지 않음 (피그마: 글자는 리포트에서)
 
     case 'ANSWER_COMPLETED':
-      // 늦게 온 평가는 같은 답변이 한 번 더 온 것이라 세지 않음
-      if (action.late === true) return state;
+      // 늦게 온 평가는 같은 답변이 한 번 더 온 것이라 세지 않음. 연습 질문의 답도 채점하지 않아서 세지 않음
+      if (action.late === true || state.warmup) return state;
       return { ...state, answeredCount: state.answeredCount + 1 };
 
     case 'AGENT_INTERJECTED':
       // 녹음을 멈춘 것으로 봄. 바로 뒤에 끼어든 뒤의 질문이 QUESTION_STARTED로 옴
-      return { ...state, phase: 'thinking', interjectionCount: state.interjectionCount + 1 };
+      return {
+        ...state,
+        phase: 'thinking',
+        interjectionCount: state.warmup ? state.interjectionCount : state.interjectionCount + 1,
+      };
 
     case 'ERROR':
       return { ...state, phase: 'ended', error: action.message };
   }
 }
 
+// 이번 연습에 연습 질문을 받을지 — 첫 연습(끝낸 연습이 없어 질의응답 리포트 상태가 NONE)일 때만 (#202 리뷰, 시훈 님 제안)
+// reportStatus: GET /api/proposals/{proposalId}/qa/report의 status (READY · GRADING · FAILED · NONE)
+export function shouldWarmUp(reportStatus: string): boolean {
+  return reportStatus === 'NONE';
+}
+
+// 본 질문이 오가는 중인지 (질문 준비 · 질문 · 답변). 이때만 남은 연습 시간이 줄고 평가위원 색을 보여 줌
+// 연습 질문(안내 단계)은 넣지 않음 — 연습 질문을 하는 동안에는 남은 시간이 줄지 않게
+export function isPracticeRunning(state: QaState): boolean {
+  if (state.warmup) return false;
+  return state.phase === 'thinking' || state.phase === 'asking' || state.phase === 'answering';
+}
+
 // 연습이 어떻게 끝났는지 — 끝난 뒤 카드의 제목·문구·버튼을 정함
-//  finished: 오류 없이 끝냄 / notStarted: 첫 질문을 받기 전에 오류(접속권·마이크·연결) / interrupted: 질문을 받은 뒤 오류
+//  finished: 오류 없이 끝냄 / notStarted: 첫 본 질문을 받기 전에 오류(접속권·마이크·연결, 연습 질문 중 마이크가 계속 안 들림) / interrupted: 본 질문을 받은 뒤 오류
 export type QaEnding = 'finished' | 'notStarted' | 'interrupted';
 
 export function getEnding(state: QaState): QaEnding {

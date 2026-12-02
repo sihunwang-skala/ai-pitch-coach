@@ -40,7 +40,8 @@ const TEXT: Record<MicStatus, { title: string; description: string; chip: string
 function getMicText(status: MicStatus, label: string | null): string {
   if (status === 'checking') return '권한을 기다리고 있어요';
   if (status === 'blocked') return '사용이 막혀 있어요';
-  return label === null ? '소리가 잘 들려요' : `${label} · 소리가 잘 들려요`;
+  // 권한만 확인하고 소리는 재지 않음(useMicCheck) — 들리는지가 아니라 쓸 수 있는지만 말함 (#202 리뷰)
+  return label === null ? '마이크를 쓸 수 있어요' : `${label} · 마이크를 쓸 수 있어요`;
 }
 
 export function QaMicDialog({ proposalId, status, label, onRetry, onClose }: QaMicDialogProps) {

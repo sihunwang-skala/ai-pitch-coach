@@ -2,7 +2,8 @@
 // 평가위원 6명은 동그라미 아래 이름표로, 남은 시간은 카드 머리 오른쪽에 작은 시계와 함께 (피그마 12/2). 위쪽 평가위원 줄은 없앰
 // 가운데에는 동그라미(QaOrb) — AI가 질문하는 동안 뾰족한 모양이 움직임. 큰 시계와 소리 막대는 없앰 (12/2)
 // 버튼은 셋, 모두 동그란 그림 버튼: 연습 시작하기(▶) → (누르면 사라지고 3초를 셈) → 답변 끝내기(■) · 오른쪽 끝에 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
-// 들어오면 마이크 확인 창(QaMicDialog)이 먼저 뜸. 첫 질문 전에 AI가 목소리로 안내하면 그동안은 '안내 중'으로 보여 주고 남은 시간은 줄지 않음
+// 들어오면 마이크 확인 창(QaMicDialog)이 먼저 뜸. 첫 연습이면 본 질문 전에 연습 질문(마이크 확인 + 일반 질문 2개)이 오고,
+// 그동안은 '연습' 표시를 하고 남은 시간은 줄지 않으며 질문 수·평가위원에 넣지 않음 (#201, #202 리뷰)
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
@@ -24,7 +25,13 @@ import { QaOrb, type QaOrbMode } from './components/QaOrb';
 import styles from './QaPage.module.css';
 import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin, getShortName } from './qaConfig';
 import { isQaLocked } from './qaLock';
-import { getEnding, getRemainingSec, type QaEnding, type QaPhase } from './qaSession';
+import {
+  getEnding,
+  getRemainingSec,
+  isPracticeRunning,
+  type QaEnding,
+  type QaPhase,
+} from './qaSession';
 import { useMicCheck } from './useMicCheck';
 import { useQaSession } from './useQaSession';
 
@@ -36,10 +43,12 @@ const ENDED_TITLE: Record<QaEnding, string> = {
 };
 
 // 카드 제목 — 지금 무엇을 하는 중인지. asker = 지금 묻는 평가위원 이름 (모르면 'AI 평가위원')
-function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding): string {
+// warmup = 본 질문 전의 연습 질문 중
+function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding, warmup: boolean): string {
   if (phase === 'idle') return '준비되면 연습 시작하기를 눌러 주세요';
   if (phase === 'counting') return '곧 질의응답을 시작해요';
-  if (phase === 'guiding') return '연습 방법을 안내하고 있어요';
+  if (warmup && phase === 'asking') return '연습 질문을 듣는 중';
+  if (warmup && phase === 'answering') return '연습 질문에 답하는 중';
   if (phase === 'thinking') return '다음 질문을 준비하는 중';
   if (phase === 'asking') return `${asker}의 질문을 듣는 중`;
   if (phase === 'answering') return `${asker}의 질문에 답하는 중`;
@@ -49,21 +58,19 @@ function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding): string {
 // 가운데 동그라미가 보여 줄 모습
 function getOrbMode(phase: QaPhase): QaOrbMode {
   if (phase === 'counting') return 'counting';
-  if (phase === 'asking' || phase === 'guiding') return 'speaking'; // AI가 말하는 중 (질문 · 첫 질문 전 안내)
+  if (phase === 'asking') return 'speaking'; // AI가 말하는 중
   if (phase === 'answering') return 'listening'; // 내가 답하는 중
   return 'idle';
 }
 
 // 제목 아래 안내 문구
-function getHint(phase: QaPhase): string {
+function getHint(phase: QaPhase, warmup: boolean): string {
   if (phase === 'idle')
     return `연습 시작하기를 누르면 ${COUNTDOWN_SEC}초를 센 뒤 첫 질문이 나와요.`;
   if (phase === 'counting') {
     return `마이크 앞에서 준비해 주세요. ${COUNTDOWN_SEC}초 뒤에 첫 질문이 나와요.`;
   }
-  if (phase === 'guiding') {
-    return '답을 다 말하면 답변 끝내기를 눌러 주세요. 안내가 끝나면 첫 질문이 나와요.';
-  }
+  if (warmup) return '연습이에요. 채점하지 않아요.';
   return '질문은 음성으로만 들려줘요. 글자는 연습이 끝난 뒤 리포트에서 볼 수 있어요.';
 }
 
@@ -175,14 +182,16 @@ function Qa({ proposalId }: { proposalId: number }) {
   // 마이크를 확인하는 동안(시작 전)에는 연습 화면 자리를 회색으로 — 그 위에 마이크 확인 창이 떠 있음
   const isPreparing = phase === 'idle' && IS_QA_AVAILABLE && mic.status === 'checking';
   const ending = getEnding(state);
-  const isRunning = phase === 'thinking' || phase === 'asking' || phase === 'answering';
-  // 연습 시작하기를 누른 뒤부터 끝내기 전까지 (3초 세기 · 목소리 안내 포함) — 이때 답변 끝내기와 연습 끝내기가 보임
-  const isStarted = phase === 'counting' || phase === 'guiding' || isRunning;
+  // 본 질문이 오가는 중 (연습 질문 중에는 아님) — 남은 시간이 줄고 평가위원 색·진행 상황을 보여 줌
+  const isRunning = isPracticeRunning(state);
+  // 연습 시작하기를 누른 뒤부터 끝내기 전까지 (3초 세기 · 연습 질문 포함) — 이때 답변 끝내기와 연습 끝내기가 보임
+  const isStarted = phase !== 'idle' && phase !== 'ended';
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
   const countdown = useCountdown(COUNTDOWN_SEC, phase === 'counting', begin);
 
   const asker = EVALUATORS.find((item) => item.key === state.evaluator)?.name ?? 'AI 평가위원';
-  const isSpeaking = phase === 'asking' || phase === 'answering'; // 질문이 오가는 중 (묻는 위원을 진하게)
+  // 본 질문이 오가는 중 (묻는 위원을 진하게). 연습 질문은 평가위원이 묻는 게 아니라 켜지 않음
+  const isSpeaking = !state.warmup && (phase === 'asking' || phase === 'answering');
   const remainingSec = getRemainingSec(practiceMin * 60, sessionSec);
   // 연습 시간이 다 됐는지. sessionSec는 다시 시작할 때만 0이 되므로, 끝난 뒤에도 '시간이 다 돼서 끝났는지' 알 수 있음
   const isTimeUp = remainingSec === 0;
@@ -234,8 +243,10 @@ function Qa({ proposalId }: { proposalId: number }) {
             {/* 카드 머리 — 왼쪽: 제목과 안내 한 줄 / 오른쪽: 녹음 중 칩과 남은 연습 시간 */}
             <div className={styles.cardHead}>
               <div className={styles.headText}>
-                <h2 className={styles.cardTitle}>{getCardTitle(phase, asker, ending)}</h2>
-                {phase !== 'ended' && <p className={styles.hint}>{getHint(phase)}</p>}
+                <h2 className={styles.cardTitle}>
+                  {getCardTitle(phase, asker, ending, state.warmup)}
+                </h2>
+                {phase !== 'ended' && <p className={styles.hint}>{getHint(phase, state.warmup)}</p>}
               </div>
               {phase === 'answering' && (
                 <span className={`${shared.chip} ${shared.bad} ${styles.recChip}`}>녹음 중</span>

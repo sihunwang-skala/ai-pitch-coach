@@ -2,7 +2,7 @@
 // 예전의 큰 시계와 소리 막대 자리. AI가 질문을 읽는 동안에는 동그라미의 가장자리 여기저기가 소리 크기 막대처럼 길쭉하고 둥글게 쿵쿵 튀어나옴
 // 색은 바깥에서 정한 --tone을 따름 (QaPage가 지금 묻는 평가위원의 색을 넣음, 없으면 기본 청록). 색이 바뀔 때는 서서히 넘어감
 // 지금은 꾸밈 — 진짜 소리 크기에 맞추지는 않음. 나중에 소리 크기를 받으면 AMPLITUDE 자리에 넣으면 됨
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import styles from './QaOrb.module.css';
 
 // 동그라미가 보여 줄 모습
@@ -109,6 +109,8 @@ interface QaOrbProps {
 
 export function QaOrb({ mode, countdown }: QaOrbProps) {
   const pathRef = useRef<SVGPathElement>(null);
+  // 그라데이션 id — 화면에 동그라미가 여럿 있어도 겹치지 않게 그릴 때마다 다른 id (#202 리뷰)
+  const gradientId = useId();
 
   // 가장자리를 화면이 그려질 때마다(1초에 약 60번) 조금씩 바꿈
   // 상태(useState)로 하면 그때마다 화면 전체를 다시 그리므로, 선(path)의 d만 직접 바꿈
@@ -144,7 +146,7 @@ export function QaOrb({ mode, countdown }: QaOrbProps) {
       <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className={styles.art} aria-hidden="true">
         <defs>
           {/* 동그라미 색: 왼쪽 위 청록 → 오른쪽 아래 짙은 청록 */}
-          <linearGradient id="qa-orb-core" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" className={styles.coreFrom} />
             <stop offset="1" className={styles.coreTo} />
           </linearGradient>
@@ -152,7 +154,7 @@ export function QaOrb({ mode, countdown }: QaOrbProps) {
         {/* 옅은 테두리 — 동그라미 바깥 */}
         <circle cx={CENTER} cy={CENTER} r="96" className={styles.ring} />
         {/* 동그라미 — 말할 때 가장자리가 울룩불룩해짐 */}
-        <path ref={pathRef} d={CIRCLE_PATH} fill="url(#qa-orb-core)" />
+        <path ref={pathRef} d={CIRCLE_PATH} fill={`url(#${gradientId})`} />
       </svg>
       {/* 3초 세는 숫자 — 바뀔 때마다 읽어 줌 */}
       {mode === 'counting' && (

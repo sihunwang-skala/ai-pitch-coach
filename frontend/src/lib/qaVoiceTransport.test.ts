@@ -49,6 +49,7 @@ interface SetupOptions {
   myQuestions?: string[];
   ticket?: () => Promise<string>;
   connectTimeoutMs?: number;
+  warmup?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -98,7 +99,7 @@ function setup(options: SetupOptions = {}) {
     closeAudio: () => log.push('audio close'),
     connectTimeoutMs: options.connectTimeoutMs,
   };
-  const transport = createVoiceTransport(deps);
+  const transport = createVoiceTransport(deps, { warmup: options.warmup });
   const events: QaServerEvent[] = [];
   transport.onEvent((event) => events.push(event));
   return {
@@ -158,6 +159,24 @@ describe('연결 순서', () => {
     none.socket.open();
     none.transport.send('START');
     expect(none.socket.commands().at(-1)).toEqual({ cmd: 'START' });
+  });
+
+  it('첫 연습이면 START에 warmup: true를 붙이고, 아니면 붙이지 않음', async () => {
+    const first = setup({ warmup: true, myQuestions: ['PM 경험은요'] });
+    first.transport.send('START');
+    await first.connected();
+    first.socket.open();
+    expect(first.socket.commands().at(-1)).toEqual({
+      cmd: 'START',
+      my_questions: ['PM 경험은요'],
+      warmup: true,
+    });
+
+    const later = setup({ warmup: false });
+    await later.connected();
+    later.socket.open();
+    later.transport.send('START');
+    expect(later.socket.commands().at(-1)).toEqual({ cmd: 'START' });
   });
 });
 
