@@ -35,6 +35,7 @@ from analysis.clock import KST, kst
 from analysis import compare as C
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
+from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
 from analysis.scoring import CONTEXTS
@@ -1347,6 +1348,26 @@ def project_qa_materials(pid: str):
     """
     pr = get_project(pid)
     return QM.build_documents(pr)
+
+
+@app.post("/api/projects/{pid}/coverage", tags=["발표 건"], summary="리허설 전 배점 지도(영상 없이 자료만, LLM 없음, 저장 안 함)",
+          responses={200: {"model": D.CoverageMap}, 400: {"description": "RFP(또는 배점표)가 없음"},
+                     404: {"description": "발표 건 없음"}})
+def project_coverage(pid: str):
+    """그 발표 건 자료(RFP·제안서·슬라이드·스크립트)만으로 평가 항목별 배점 지도를 돌려준다 (구현기록 196, 개선계획 9-2).
+
+    왜: 배점 지도는 리허설 전(자료 올리기 화면)과 리허설 후(리포트 coverage.map) 두 곳에 같은 표로 나온다. 리포트 쪽은 영상
+        분석이 끝나야 나오므로, 자료만 올린 단계에서 "배점 큰 항목이 슬라이드·스크립트에 빠졌나"를 바로 보려면 영상 없는 API가 필요하다.
+    방법: coverage.build_map — 칸 판정은 코드(낱말 겹침, LLM 안 씀), 예상 시간 = 항목에 이어진 스크립트 글자(공백 뺌) ÷ 5 올림(결정기록 42).
+    매번 계산한다(저장 안 함, 1초 안 목표) → 자료를 고치면 다음 호출에 바로 반영. 리포트의 coverage.map과 같은 모양이고
+    cells.speech·spoken_sec·evidence_points만 null(아직 발화 없음). 엔진 토큰 확인은 미들웨어가 한다(다른 발표 건 API와 같음).
+    POST인 이유: 개선계획 9-2 명세와 프론트 호출 약속(계산을 시키는 요청). 발표 건은 바꾸지 않는다.
+    """
+    pr = get_project(pid)
+    out = coverage.build_map(pr)
+    if out is None:  # RFP도 사람이 넣은 배점표도 없음 → 평가 항목이 없어 지도를 못 만든다
+        raise HTTPException(400, "RFP(또는 배점표)를 먼저 넣으세요")
+    return out
 
 
 @app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
