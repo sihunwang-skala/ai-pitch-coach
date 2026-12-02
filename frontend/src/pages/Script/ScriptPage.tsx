@@ -4,7 +4,7 @@
 // ※ 피그마의 '빠진 키워드 넣을 위치 추천'은 API 모양이 아직 없어서 꺼 둠
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { Loading, PageHero } from '@/components';
+import { PageHero } from '@/components';
 import { CoachChat } from '@/components/CoachChat/CoachChat';
 import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -21,6 +21,7 @@ import type { ScriptRewriteMode } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { EditorCard } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
+import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
 import { PendingSaves } from './pendingSaves';
@@ -71,7 +72,18 @@ function Script({ proposalId }: { proposalId: number }) {
   }
 
   // 훅을 모두 부른 뒤에 돌려줌 (받는 중 · 못 받음)
-  if (isPending) return <Loading />;
+  // 받는 동안: 도는 표시 대신 머리(제목)와 카드 자리를 회색으로 — 받고 나면 같은 자리에 카드가 들어옴
+  if (isPending) {
+    return (
+      <PageHero
+        eyebrow={<ProposalSwitch proposalId={proposalId} />}
+        title="발표 스크립트"
+        subtitle="PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요."
+      >
+        <ScriptLoading />
+      </PageHero>
+    );
+  }
   if (error) return <p className={shared.error}>{error.message}</p>;
 
   const { slides, keywords } = script;
