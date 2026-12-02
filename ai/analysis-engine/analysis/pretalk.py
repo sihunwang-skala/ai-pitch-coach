@@ -31,6 +31,11 @@ STATE = re.compile(r"안\s*들리|들리지\s*않|끊겼|끊어졌|끊겨|꺼져
                    r"멈춰\s*있|멈췄|안\s*(나와|나오|나옵|잡혀|잡히|잡힙)|어둡게\s*(나|보)|작게\s*(들|나)|눌렀는데")
 # 장치 낱말이 없어도 녹화 맨 앞의 "다시 해 보기"는 점검이다("다시 연결해 보겠습니다", "잠시만 기다려 주세요", "테스트 중입니다")
 RETRY = re.compile(r"다시\s*(연결|켜|시작|시도|눌러)\S*\s*(보|볼)|다시\s*해\s*(보|볼)|잠시만\s*기다려|테스트\s*(중|해\s*보)|확인해\s*보겠습니다$")
+# 지금 이 녹화의 장치라는 단서 (지원 님 #236 재리뷰 4, 구현기록 210): "기존 CCTV 카메라는 노후화로 야간 화면이 어둡게 나옵니다"처럼
+#   고객 문제·제안 근거인 첫 문장이 장치+상태 규칙에 걸려 잘렸다. 격식체 문장은 이 단서가 있고 설명 말(DESCRIBE)이 없을 때만 점검으로 본다
+RECORDING_CUE = re.compile(r"지금|방금|녹화|권한|목록|브라우저|연결|이어폰|헤드셋|스피커|웹캠|화면\s*공유|음량|볼륨|인식|허용|"
+                           r"(마이크|카메라)\s*(가|를|이|소리|화면)?\s*(안|다시|계속|좀)|제\s*(마이크|카메라|소리|화면)|소리가")
+DESCRIBE = re.compile(r"기존|현행|노후|설치|도입|교실|현장|야간|CCTV|시스템|장비|운영|고객|시민|민원|사업|서버|보관|수집")
 # 조건·가정("꺼져 있어도", "끊기면", "안 들릴 경우")은 제안 설명 — 지금 상태가 아니다
 CONDITION = re.compile(r"(어도|아도|와도|더라도|으면|(?<!화)면\s|경우|때에?도|대비|자동으로|복구|보정)")
 # 물음: 장치 낱말이 있는 물음("마이크 괜찮아요?")은 점검
@@ -51,8 +56,8 @@ def is_setup(text):
         return False
     if FILLER_ONLY.match(t):
         return True
-    if DEVICE.search(t) and STATE.search(t) and not CONDITION.search(t):
-        return True  # 지금 장치 상태를 말함 — 격식체여도 점검(#236 리뷰 3차 P1)
+    if DEVICE.search(t) and STATE.search(t) and not CONDITION.search(t) and RECORDING_CUE.search(t) and not DESCRIBE.search(t):
+        return True  # 지금 이 녹화의 장치 상태를 말함 — 격식체여도 점검(#236 리뷰 3차 P1, 단서 요구는 재리뷰 4)
     if RETRY.search(t) and not CONDITION.search(t):
         return True  # 녹화 맨 앞의 다시 해 보기(split은 맨 앞에서 이어질 때만 빼므로 발표 중간 말은 그대로)
     if FORMAL.search(t):

@@ -135,7 +135,7 @@ finally:
     P.A.transcribe = real_t
 
 # ⑧ 12/2 이어받음(구현기록 208): 멈춤·어두움·다시 해 보기 같은 녹화 점검 말 / 반대로 장치 없는 문장·조건 설명은 발표
-MORE = ["녹화 버튼을 눌렀는데 화면이 멈춰 있습니다", "카메라 화면이 어둡게 나옵니다", "다시 연결해 보겠습니다",
+MORE = ["녹화 버튼을 눌렀는데 화면이 멈춰 있습니다", "지금 카메라 화면이 어둡게 나옵니다", "다시 연결해 보겠습니다",
         "소리가 작게 들어가는 것 같습니다", "잠시만 기다려 주세요"]
 check("⑧ 녹화 점검 말은 점검", [pretalk.is_setup(x) for x in MORE], [True] * len(MORE))
 KEEP = ["시스템이 멈춰 있는 시간을 하루 10분 이내로 줄입니다", "카메라 화면은 어둡게 나와도 자동으로 보정합니다",
@@ -143,6 +143,13 @@ KEEP = ["시스템이 멈춰 있는 시간을 하루 10분 이내로 줄입니�
 check("⑧ 장치 없는 문장·조건 설명은 발표", [pretalk.is_setup(x) for x in KEEP], [False] * len(KEEP))
 seq = [{"start": i * 4.0, "end": i * 4.0 + 3.5, "text": t} for i, t in enumerate(POLITE[:4] + MORE[:3] + ["안녕하십니까 제안을 시작하겠습니다"])]
 check("⑧ 점검 7문장 뒤 인사부터 발표", (pretalk.split(seq)[0], len(pretalk.split(seq)[1])), (28.0, 7))
+
+# ⑨ 지원 님 재리뷰 4(구현기록 210): 고객 문제·제안 근거인 첫 문장은 장치+상태 낱말이 있어도 발표(녹화 장치 단서가 없거나 설명 말이 있음)
+CASE = [{"start": 0.0, "end": 4.5, "text": "기존 CCTV 카메라는 노후화로 야간 화면이 어둡게 나옵니다."},
+        {"start": 5.0, "end": 9.0, "text": "이 문제를 해결하기 위해 저조도에 강한 장비를 도입합니다."}]
+check("⑨ 제안 근거 첫 문장은 그대로(두 문장 모두 발표)", pretalk.split(CASE), (None, []))
+check("⑨ 단서 없는 장치 상태 평서문은 발표", [pretalk.is_setup(x) for x in ("카메라 화면이 어둡게 나옵니다", "교실 마이크가 꺼져 있습니다")], [False, False])
+check("⑨ 녹화 단서가 있으면 점검", [pretalk.is_setup(x) for x in ("지금 카메라 화면이 어둡게 나옵니다", "제 마이크가 꺼져 있습니다")], [True, True])
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
