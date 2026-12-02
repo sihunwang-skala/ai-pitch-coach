@@ -15,14 +15,14 @@ class CookieAuthorizationRequestRepositoryTest {
 
     private static AuthProperties props(String secret) {
         AuthProperties.Client off = new AuthProperties.Client("", "");
-        return new AuthProperties("http://localhost:5173", secret, Duration.ofDays(7),
+        return new AuthProperties("http://localhost:5173", secret, Duration.ofDays(7), true, true, "",
                 new AuthProperties.Cookie("captainq_auth", true),
                 new AuthProperties.OAuth2("http://localhost:5173", off, off, off));
     }
 
     private static final AuthProperties PROPS = props("test-secret-test-secret-test-secret-123456");
     private final CookieAuthorizationRequestRepository repository =
-            new CookieAuthorizationRequestRepository(new AuthTokenService(PROPS), PROPS);
+            new CookieAuthorizationRequestRepository(new AuthTokenService(PROPS, false), PROPS);
 
     private static OAuth2AuthorizationRequest request() {
         return OAuth2AuthorizationRequest.authorizationCode()
@@ -51,7 +51,7 @@ class CookieAuthorizationRequestRepositoryTest {
         assertThat(repository.decode(tampered)).isNull();
         assertThat(repository.decode("garbage")).isNull();
         AuthProperties other = props("other-secret-other-secret-other-secret-1234");
-        String foreign = new CookieAuthorizationRequestRepository(new AuthTokenService(other), other).encode(request());
+        String foreign = new CookieAuthorizationRequestRepository(new AuthTokenService(other, false), other).encode(request());
         assertThat(repository.decode(foreign)).isNull();
     }
 }

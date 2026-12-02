@@ -28,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 로그인 전체 흐름을 임시 PostgreSQL에서 확인 (V4 users 표·계정 5개, 쿠키, /api/** 막기, 간편 로그인 연결).
+ * 로그인 전체 흐름을 임시 PostgreSQL에서 확인 (V4 users 표, 개발용 계정 5개, 쿠키, /api/** 막기, 간편 로그인 연결).
+ * 운영의 최종 모습(auth.required=true, 가입 켬)으로 켬. 스위치를 끈 모습은 AuthSwitchesIntegrationTest
  * 구글만 가짜 클라이언트 ID로 켜고 카카오·네이버는 꺼 둠. Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -36,6 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.show-sql=false",
         "analysis.poll-interval-ms=3600000", // 시험 중에 서버 주기 확인(엔진 호출)이 돌지 않게
         "auth.jwt-secret=integration-test-secret-integration-test-secret",
+        "auth.required=true",
+        "auth.signup-enabled=true",
         "auth.front-url=http://front.test",
         "auth.oauth2.redirect-base=http://front.test",
         "auth.oauth2.google.client-id=google-test-client",
@@ -218,27 +221,48 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void 같은_이메일은_확인된_경우만_기존_계정에_연결() throws Exception {
+    void 이메일로_가입한_계정에는_간편_로그인을_연결하지_않음() throws Exception {
+        // 이메일 가입은 주소 확인이 없어서, 남이 먼저 가입해 둔 계정일 수 있음 (#204 리뷰)
         String email = uniqueEmail();
         mvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
                 .content(signupBody("이메일 가입", email, "abcd1234"))).andExpect(status().isCreated());
-        long emailUserId = userRepository.findByEmail(email).orElseThrow().getId();
-
-        User google = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email.toUpperCase(), true, "구글"));
-        assertThat(google.getId()).isEqualTo(emailUserId);
-        assertThat(google.getName()).isEqualTo("이메일 가입"); // 이름은 처음 가입한 그대로
 
         assertThatThrownBy(() -> authService.loginWithSocial(
-                new SocialProfile(AuthProvider.KAKAO, "k-" + email, email, false, "카카오")))
+                new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email.toUpperCase(), true, "구글")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
         assertThatThrownBy(() -> authService.loginWithSocial(
-                new SocialProfile(AuthProvider.NAVER, "n-" + email, null, true, "네이버")))
+                new SocialProfile(AuthProvider.NAVER, "n-" + email, null, false, "네이버")))
                 .isInstanceOf(AuthService.SocialLoginException.class);
 
-        // 이메일 로그인도 여전히 됨
+        // 이메일 로그인은 그대로 됨
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + email + "\",\"password\":\"abcd1234\"}"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void 양쪽_다_확인된_간편_로그인끼리만_같은_계정으로_연결() {
+        String email = uniqueEmail();
+        User google = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글"));
+        assertThat(google.isEmailVerified()).isTrue();
+
+        User kakao = authService.loginWithSocial(new SocialProfile(AuthProvider.KAKAO, "k-" + email, email, true, "카카오"));
+        assertThat(kakao.getId()).isEqualTo(google.getId());
+        assertThat(kakao.getName()).isEqualTo("구글"); // 이름은 처음 가입한 그대로
+
+        // 네이버는 확인 여부를 안 줘서 연결하지 않음
+        assertThatThrownBy(() -> authService.loginWithSocial(
+                new SocialProfile(AuthProvider.NAVER, "n-" + email, email, false, "네이버")))
+                .isInstanceOf(AuthService.SocialLoginException.class);
+    }
+
+    @Test
+    void 확인_안_된_간편_계정에는_확인된_간편_로그인도_연결하지_않음() {
+        String email = uniqueEmail();
+        authService.loginWithSocial(new SocialProfile(AuthProvider.NAVER, "n-" + email, email, false, "네이버"));
+        assertThatThrownBy(() -> authService.loginWithSocial(
+                new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글")))
+                .isInstanceOf(AuthService.SocialLoginException.class);
     }
 
     @Test

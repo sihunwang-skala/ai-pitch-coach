@@ -10,7 +10,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -29,6 +31,8 @@ import java.nio.charset.StandardCharsets;
 /**
  * 로그인 규칙 (12/2 인서 님)
  * - /api/auth/signup·login·logout·oauth2/**, /api/health는 누구나. 나머지 /api/**는 로그인 필요 → 401 {code:UNAUTHORIZED}
+ *   단 auth.required=false(AUTH_REQUIRED, 기본)면 /api/auth/me만 막고 나머지는 지금처럼 열어 둠.
+ *   프론트가 계정 5개도 서버 로그인으로 바꿔 배포되고 재로그인까지 확인된 뒤 켬 (#204 리뷰: 단계적 전환)
  * - /api 밖(Swagger, /internal/engine-archive 등 엔진이 부르는 주소)은 지금처럼 열어 둠 (엔진 보관함은 자체 토큰으로 막음)
  * - 세션을 안 만듦: 로그인은 JWT 쿠키(AuthTokenService), 간편 로그인 중간 상태도 쿠키(CookieAuthorizationRequestRepository)
  * - CSRF는 끔: 쿠키가 SameSite=Lax라 다른 사이트의 POST·PUT·DELETE에는 로그인 쿠키가 안 실림
@@ -54,7 +58,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login", "/api/auth/logout").permitAll()
                         .requestMatchers("/api/auth/oauth2/**").permitAll()
                         .requestMatchers("/api/health").permitAll()
-                        .requestMatchers("/api/**").authenticated()
+                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/**").access((authentication, context) -> new AuthorizationDecision(
+                                !properties.required() || isLoggedIn(authentication.get())))
                         .anyRequest().permitAll())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(unauthorized())
@@ -94,6 +100,10 @@ public class SecurityConfig {
                 }
             }
         };
+    }
+
+    private static boolean isLoggedIn(Authentication authentication) {
+        return authentication != null && authentication.getPrincipal() instanceof AuthPrincipal;
     }
 
     private static AuthenticationEntryPoint unauthorized() {

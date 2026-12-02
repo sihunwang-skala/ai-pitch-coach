@@ -1,6 +1,8 @@
 package com.captainq.coach.auth;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -44,8 +46,13 @@ public class AuthTokenService {
     private final JwtEncoder encoder;
     private final JwtDecoder decoder;
 
-    public AuthTokenService(AuthProperties properties) {
+    @Autowired
+    public AuthTokenService(AuthProperties properties, @Value("${storage.s3.enabled:false}") boolean deployed) {
         this.properties = properties;
+        if (deployed && (properties.jwtSecret() == null || properties.jwtSecret().isBlank())) {
+            // 배포(S3 사용)에서 비밀 값이 빠지면 재시작마다 모두 로그아웃되고 서버끼리 쿠키를 못 읽음 → 켜지 않음 (#204 리뷰)
+            throw new IllegalStateException("배포(storage.s3.enabled=true)에서는 AUTH_JWT_SECRET이 꼭 있어야 해요");
+        }
         this.key = new SecretKeySpec(secretBytes(properties.jwtSecret()), "HmacSHA256");
         this.encoder = NimbusJwtEncoder.withSecretKey(key).build();
         this.decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();

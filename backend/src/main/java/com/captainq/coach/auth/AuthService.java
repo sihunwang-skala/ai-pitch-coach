@@ -21,12 +21,16 @@ public class AuthService {
     private final UserRepository userRepository;
     private final UserSocialAccountRepository socialAccountRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthProperties properties;
 
     // 없는 이메일로 로그인해도 비밀번호 검사 시간을 똑같이 써서, 응답 시간으로 가입 여부를 알 수 없게 함
     private String dummyHash;
 
     @Transactional
     public User signup(SignupRequest request) {
+        if (!properties.signupEnabled()) {
+            throw new BusinessException(ErrorCode.SIGNUP_DISABLED);
+        }
         String email = normalizeEmail(request.email());
         if (userRepository.findByEmail(email).isPresent()) {
             throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
@@ -60,8 +64,9 @@ public class AuthService {
 
     /**
      * 간편 로그인. 이미 연결된 서비스 계정이면 그 사용자, 처음이면
-     * - 같은 이메일 계정이 있고 서비스가 이메일을 확인했으면 그 계정에 연결 (12/2 인서 님: 같은 이메일 = 같은 계정)
-     * - 없으면 새로 만듦 (= 간편 회원가입)
+     * - 같은 이메일 계정이 있으면, 그 계정과 이번 서비스 둘 다 이메일을 확인했을 때만 연결 (#204 리뷰).
+     *   이메일로 가입한 계정(확인 절차 없음)과 같으면 연결하지 않고 실패 → 처음 가입한 방법으로 로그인
+     * - 없으면 새로 만듦 (= 간편 회원가입). 가입이 꺼져 있으면(auth.signup-enabled=false) 실패
      */
     @Transactional
     public User loginWithSocial(SocialProfile profile) {
@@ -78,10 +83,14 @@ public class AuthService {
         }
         String email = normalizeEmail(profile.email());
         Optional<User> sameEmail = userRepository.findByEmail(email);
-        if (sameEmail.isPresent() && !profile.emailVerified()) {
-            throw new SocialLoginException("확인되지 않은 이메일이라 기존 계정에 연결하지 않아요");
+        if (sameEmail.isPresent() && !(sameEmail.get().isEmailVerified() && profile.emailVerified())) {
+            throw new SocialLoginException("같은 이메일 계정이 있지만 양쪽 다 확인된 이메일이 아니라 연결하지 않아요");
         }
-        User user = sameEmail.orElseGet(() -> userRepository.save(User.social(email, displayName(profile.name(), email))));
+        if (sameEmail.isEmpty() && !properties.signupEnabled()) {
+            throw new SocialLoginException("새 가입이 꺼져 있어요");
+        }
+        User user = sameEmail.orElseGet(() -> userRepository.save(
+                User.social(email, displayName(profile.name(), email), profile.emailVerified())));
         socialAccountRepository.saveAndFlush(new UserSocialAccount(user, profile.provider(), profile.providerId()));
         return user;
     }

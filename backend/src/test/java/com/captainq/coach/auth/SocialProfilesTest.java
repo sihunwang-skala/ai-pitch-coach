@@ -39,10 +39,10 @@ class SocialProfilesTest {
     }
 
     @Test
-    void naver() {
+    void naver_이메일은_확인_안_된_것으로() {
         SocialProfile p = SocialProfiles.from("naver", Map.of(
                 "resultcode", "00",
                 "response", Map.of("id", "abc", "email", "n@naver.com", "name", "네이버 이름")));
-        assertThat(p).isEqualTo(new SocialProfile(AuthProvider.NAVER, "abc", "n@naver.com", true, "네이버 이름"));
+        assertThat(p).isEqualTo(new SocialProfile(AuthProvider.NAVER, "abc", "n@naver.com", false, "네이버 이름"));
     }
 }

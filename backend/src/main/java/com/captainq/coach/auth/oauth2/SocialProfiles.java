@@ -8,7 +8,8 @@ import java.util.Map;
  * 서비스마다 다른 사용자 정보 모양을 SocialProfile로 바꿈
  * - 구글(OIDC): sub, email, email_verified, name
  * - 카카오(/v2/user/me): id, kakao_account{email, is_email_valid, is_email_verified, profile{nickname}}
- * - 네이버(/v1/nid/me): response{id, email, name, nickname}. 네이버는 확인 여부를 따로 안 줌 → 네이버가 인증한 연락처 이메일이라 확인된 것으로 봄
+ * - 네이버(/v1/nid/me): response{id, email, name, nickname}. 네이버는 확인 여부를 주지 않고 사용자가 바꿀 수 있는 연락처 이메일이라
+ *   확인 안 된 것으로 봄 → 같은 이메일 계정에 연결하지 않음 (#204 리뷰)
  */
 public final class SocialProfiles {
 
@@ -46,7 +47,7 @@ public final class SocialProfiles {
         if (name == null) {
             name = string(r.get("nickname"));
         }
-        return new SocialProfile(AuthProvider.NAVER, string(r.get("id")), string(r.get("email")), true, name);
+        return new SocialProfile(AuthProvider.NAVER, string(r.get("id")), string(r.get("email")), false, name);
     }
 
     @SuppressWarnings("unchecked")
