@@ -182,6 +182,11 @@ function NumbersCard({
                 {mismatch.docSentence !== null && (
                   <span className={styles.docSentence}>“{mismatch.docSentence}”</span>
                 )}
+                {mismatch.screenEvidence && (
+                  <span className={styles.docSentence}>
+                    영상 속 {mismatch.screenEvidence.slide}장 · “{mismatch.screenEvidence.quote}”
+                  </span>
+                )}
                 <span className={styles.boxFoot}>
                   <span className={styles.boxText}>
                     문서: {mismatch.source ?? '–'} · {mismatch.docFragment ?? '–'}
