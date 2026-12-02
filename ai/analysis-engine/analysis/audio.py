@@ -775,7 +775,7 @@ def fluency_prosody(words, db, voiced, start=None, end=None):
     return out
 
 
-def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
+def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, start=0.0):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
     입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
@@ -804,6 +804,15 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
     dur = len(audio) / SR
     db, voiced = levels if levels is not None else voiced_mask(audio)
     f0 = pitch_track(audio)
+    # start = 발표 시작 시각(녹화 앞 점검 대화를 뺀 뒤, pretalk.split). 그 앞 소리는 군말·멈춤·억양·창 속도·분당 횟수에서 뺀다.
+    # 왜: 전사에서만 점검 문장을 빼고 소리 계산은 녹화 전체를 봐서, 준비 구간 군말 10건이 전달력 5.0 → 3.0·총점 100 → 75를 만들었다
+    #     (#236 재리뷰 7 P2, 지원 님 합성 시험, 구현기록 215). 방법: 그 앞 목소리 표시·높이를 지우고(사본) 사건은 원래 시각 그대로 둔다
+    t0 = max(0.0, float(start or 0.0))
+    if t0 > 0:
+        voiced = voiced.copy()
+        voiced[:int(t0 * 100)] = False  # voiced는 10ms 단위
+        f0 = f0.copy()
+        f0[:int(t0 * 50)] = np.nan  # f0는 20ms 단위
     seg = rules["segments"]
 
     def mean_db(a, b):
@@ -822,7 +831,7 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         # ── 2) 10초 창별 속도 → 빠른 구간 비율 (창 안에서 3초 이상 말했을 때만)
         win = seg["window_sec"]
         windows = []
-        for a in np.arange(0, dur, win):
+        for a in np.arange(t0, dur, win):  # 발표 시작부터 10초 창 (start=0이면 예전과 같음)
             st_w, ws = speaking_time(words, a, a + win, voiced=voiced)
             if st_w >= 3:
                 s = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
@@ -837,8 +846,9 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
             tokens = Counter(re.sub(r"[^가-힣 ]", " ", re.sub(r"\[[^\]]*\]", " ", script)).split())
         fl = [w for w in words if is_filler(w["word"]) or filler_marker(w["word"], tokens)]
         said = [{"t": w["start"], "end": w["end"], "word": w["word"], "source": "words"} for w in fl]
-        events["fillers"] = sorted(said + filler_sounds(audio, voiced, said), key=lambda f: f["t"])
-        minutes = dur / 60
+        events["fillers"] = sorted((f for f in said + filler_sounds(audio, voiced, said) if f["t"] >= t0 - 1e-6),
+                                   key=lambda f: f["t"])
+        minutes = max(dur - t0, 1) / 60  # 분당 횟수는 발표 길이로(점검 대화 시간 뺌, 최소 1초)
         m["filler_per_min"] = len(events["fillers"]) / minutes
         # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)
         m["filler_count"] = len(events["fillers"])

@@ -49,6 +49,8 @@ CONDITION = re.compile(r"(어도|아도|와도|더라도|으면|(?<!화)면\s|�
 QUESTION = re.compile(r"\?\s*$|(나요|까요|죠|지요|냐|니|래)\s*[.?]?\s*$")
 # 발표가 시작됐다는 말: 이 말이 있으면 점검 낱말이 있어도 발표 문장으로 본다
 START = re.compile(r"안녕하(십니까|세요)|말씀드리|제안(드|을|하)|발표(를|\s*시작하겠)|소개하겠|시작하겠습니다")
+# 조건 뒤에 "말해 줘·알려 주세요"가 붙으면 듣는 사람에게 상태를 알려 달라는 점검("소리 안 들리면 말해 줘", 회차 13) — 조건이어도 뺀다
+REPORT_BACK = re.compile(r"(말해|알려|얘기해|말씀해)\s*(줘|주세요|주시|줄래|주실)")
 FILLER_ONLY = re.compile(r"^(네|예|음|어|아|자|그|저기|잠시만)[\s.,?!]*$")
 MIN_SPEECH_SEC = 30.0  # 총점을 낼 최소 발표 말소리(초) [설계값: 30초 = 질문 하나 답할 정도. 실제 발표는 3~15분, 회차 13은 점검 뺀 뒤 수 초]
 HOLD_MESSAGE = "평가할 발표 발화가 부족해요"
@@ -70,6 +72,10 @@ def is_setup(text):
     if FORMAL.search(t):
         return False  # 그 밖의 격식체 평서문은 발표(장치·점검 낱말이 있어도)
     # 장치 이름만으로는 빼지 않는다 — 점검 말투(CHECK)이거나, 장치를 묻는 물음일 때만(#236 리뷰 2차 P1)
+    # 조건·가정 문장("마이크가 안 들리면 발언권을 다음 참가자에게 넘겨요")은 제안 설명이라 남긴다 — 점검 말투(CHECK "안 들리")가
+    # 있어도 지금 상태가 아니다(#236 재리뷰 7 P1, 구현기록 215). "마이크 안 들리나요?"처럼 조건이 없는 점검 물음은 그대로 뺀다
+    if CONDITION.search(t) and not REPORT_BACK.search(t):
+        return False
     return bool(CHECK.search(t) or (DEVICE.search(t) and QUESTION.search(t)))
 
 

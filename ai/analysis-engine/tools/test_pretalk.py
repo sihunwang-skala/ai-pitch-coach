@@ -166,5 +166,39 @@ for q in ("상담 봇은 ‘잠시만 기다려 주세요’라고 안내합니�
                                                         {"start": 5.0, "end": 9.0, "text": "그 사이 근거 문서를 찾아 상담사에게 넘깁니다."}]), (None, []))
 check("⑪ 단독 기다림 말은 점검", [pretalk.is_setup(x) for x in ("잠시만 기다려 주세요.", "네, 잠시만 기다려 주세요")], [True, True])
 
+# ⑫ 지원 님 재리뷰 7 P1(구현기록 215): 조건 설명으로 시작한 정상 발표는 첫 문장을 빼지 않음 / 조건 없는 점검 물음·"말해 줘"는 계속 뺌
+COND = "마이크가 안 들리면 발언권을 다음 참가자에게 넘겨요."
+check("⑫ 조건 설명 첫 문장은 발표", pretalk.is_setup(COND), False)
+check("⑫ 조건 첫 문장 split 그대로", pretalk.split([{"start": 0.0, "end": 4.0, "text": COND},
+                                                {"start": 5.0, "end": 9.0, "text": "발언 순서는 화면 오른쪽에 표시됩니다."}]), (None, []))
+check("⑫ 실제 점검 물음은 계속 뺌", [pretalk.is_setup(x) for x in ("마이크 안 들리나요?", "소리 안 들리면 말해 줘", "제 마이크 안 들리세요?")],
+      [True, True, True])
+
+# ⑬ 지원 님 재리뷰 7 P2(구현기록 215): 발표 시작(20초) 앞 준비 구간의 소리 군말만 0건 ↔ 10건으로 바꿔도 점수·지적이 같음
+PRE = [(0.5, "마이크 됐나요?"), (6.0, "카메라 켜진 거 맞죠?")] + [(t + 20.0, x) for t, x in TALK]
+real_fs = P.A.filler_sounds
+try:
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "pre.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=95", str(wav)], check=True)
+        ws = [dict(x, prob=0.9) for x in words_of(PRE)]  # 명료도도 재지게(전달력 점수가 나오게)
+        P.A.transcribe = lambda *a, **k: [dict(x) for x in ws]
+        out = {}
+        for n in (0, 10):
+            fake = [{"t": 1.0 + i * 1.5, "end": 1.4 + i * 1.5, "word": "(음·어 소리)", "source": "sound"} for i in range(n)]
+            P.A.filler_sounds = lambda *a, _f=fake, **k: [dict(x) for x in _f]
+            rep = P.analyze(wav, {}, "시험", use_llm=False, log=lambda s: None)
+            out[n] = rep
+        a, b = out[0], out[10]
+        check("⑬ 발표 시작 20초", a["pre_talk"]["end"], 20.0)
+        check("⑬ 분당 군말 같음", (a["metrics"]["filler_per_min"]["value"], b["metrics"]["filler_per_min"]["value"]),
+              (a["metrics"]["filler_per_min"]["value"],) * 2)
+        check("⑬ 전달력·총점 같음", (b["items"]["delivery"]["score"], b["total_100"]), (a["items"]["delivery"]["score"], a["total_100"]))
+        check("⑬ 구간 지적 같음", [(f["code"], f["start"]) for f in b["findings"]], [(f["code"], f["start"]) for f in a["findings"]])
+        check("⑬ 군말 사건은 발표 구간만(영상 시각 그대로)", all(f["t"] >= 20.0 for f in b["events"]["fillers"]), True)
+finally:
+    P.A.transcribe = real_transcribe
+    P.A.filler_sounds = real_fs
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

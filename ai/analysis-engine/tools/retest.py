@@ -84,7 +84,8 @@ def one_run(report, project, log):
     rs = (report.get("restarts") or {}).get("list", [])
     exclude = (report.get("restarts") or {}).get("excluded", True)
     findings_raw = report.get("findings_raw", report["findings"])
-    metrics, findings, _ = pipeline.apply_restarts(raw, report["events"], findings_raw, rs, dur, exclude)
+    metrics, findings, _ = pipeline.apply_restarts(raw, report["events"], findings_raw, rs,
+                                                 dur - ((report.get("pre_talk") or {}).get("end") or 0.0), exclude)  # 구현기록 215
     items = scoring.score_items(metrics, rubric)
     pipeline.attach_structure(items, structure)
     rule = {k: it["rule_score"] for k, it in items.items()}

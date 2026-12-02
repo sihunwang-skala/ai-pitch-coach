@@ -29,7 +29,8 @@ def main():
         tl["script"] = Path(sys.argv[2]).read_text()
         (d / "timeline.json").write_text(json.dumps(tl))
     rubric = rubric_for(r.get("context", []), None)
-    mm, mser, mev, mwarn = motion.analyze_motion(tl.get("frames", []), rubric, r["duration"])
+    mm, mser, mev, mwarn = motion.analyze_motion(tl.get("frames", []), rubric, r["duration"],
+                                               start=(r.get("pre_talk") or {}).get("end") or 0.0)  # 구현기록 215
     r["events"].update(mev)
     cache = ROOT / "data" / "tune_cache" / f"{sid}.npz"
     media = next(d.glob("media.*"), None)

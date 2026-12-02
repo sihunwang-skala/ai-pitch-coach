@@ -399,6 +399,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         [{"start": s[0]["start"], "end": s[-1]["end"], "text": " ".join(w["word"] for w in s)} for s in A.sentences(words)])
     if pre_sents:
         words = pretalk.drop_before(words, pre_start)
+    # 발표 시작 시각: 소리·몸 지표와 분당 횟수도 이 뒤만 센다(영상 시각은 원래 좌표 그대로) — #236 재리뷰 7 P2, 구현기록 215
+    talk0 = pre_start if pre_sents else 0.0
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     stage("MEASURING")
@@ -408,7 +410,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     timer.start("audio")
     levels = A.voiced_mask(wav)
     prosody = {"pitch_range_st": None}
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody)
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody,
+                                         start=talk0)
     timer.stop("audio")
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
@@ -416,14 +419,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     raw_frames = timeline.get("frames") or []
     frames = [f for f in raw_frames if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
               and (f.get("people") is None or isinstance(f["people"], (int, float)))]
-    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur)
+    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur, start=talk0)
     if len(raw_frames) != len(frames):
         warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
     timer.stop("motion")
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
     timer.start("script")
-    script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words, frames, dur)
+    script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words,
+                                                  [f for f in frames if f["t"] >= talk0 - 1e-6], dur)
     timer.stop("script")
     metrics_raw = {**am, **mm, **sm}
     # 점수를 읽을 때 주의할 점 (리포트 맨 위 경고)
@@ -443,7 +447,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         warnings.append(f"녹화 앞 점검 대화 {len(pre_sents)}문장({pre_start:.0f}초까지)은 발표가 아니라 채점에서 뺐습니다")
     if score_hold:
         warnings.append(f"{pretalk.HOLD_MESSAGE} — 발표 말소리 {speech_sec:.0f}초(총점은 {pretalk.MIN_SPEECH_SEC:.0f}초 이상일 때 냄), 종합 점수는 측정 보류")
-    if speech_sec < 0.3 * dur:
+    if speech_sec < 0.3 * talk_dur:
         warnings.append(f"말소리가 {speech_sec:.0f}초뿐이라 음성 지표 신뢰도가 낮음 (마이크 확인)")
 
     # 문장 단위로 묶기(AI 판정·숫자 대조·회차 비교가 문장을 본다), '잠깐, 다시' 구간 찾기
@@ -482,7 +486,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
 
     # ── ⑧ 점수·구간 지적: 10초마다 규칙에 걸리는 곳 → '다시' 구간 빼기 → 지표 점수 → 항목 점수
     findings_raw = scoring.find_segments(aev, mev, dur, rubric)
-    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, dur, exclude)
+    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, talk_dur, exclude)  # 분당 횟수는 발표 길이로
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
 
@@ -772,7 +776,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     rs = (report.get("restarts") or {}).get("list", restarts.detect(report["transcript"]))
     exclude = timeline.get("exclude_restarts", True)
     findings_raw = report.get("findings_raw", report["findings"])
-    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs, report["duration"], exclude)
+    talk_dur = report["duration"] - ((report.get("pre_talk") or {}).get("end") or 0.0)  # 발표 길이(점검 대화 뺌, 구현기록 215)
+    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs, talk_dur, exclude)
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
     same_context = context == report.get("context", [])
