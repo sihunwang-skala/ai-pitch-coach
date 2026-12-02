@@ -73,8 +73,8 @@ export function homeSteps(home: ProposalHomeView, proposalId: number): HomeStep[
     },
     {
       label: '질의응답 연습',
-      note: rehearsalDone ? '연습할 수 있어요' : null,
-      state: state(3, false), // 질의응답 결과는 아직 홈에 안 옴 → 완료로 표시하지 않음
+      note: home.qaPracticed ? '연습했어요' : rehearsalDone ? '연습할 수 있어요' : null,
+      state: state(3, home.qaPracticed), // 질의응답 리포트가 있으면 완료
       path: paths.qa(proposalId),
     },
   ];

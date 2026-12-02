@@ -5,11 +5,13 @@ import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentStorage;
+import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.qa.QaQuestionRepository;
 import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
@@ -17,11 +19,15 @@ import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -48,6 +54,38 @@ class ProposalServiceTest {
             documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
             objectStorage,
             engineClient, mock(ProposalAccess.class));
+
+    @Test
+    void 내_제안_목록은_단계_점수를_계산하고_발표일이_지난_제안만_지난_발표() {
+        ProposalAccess access = mock(ProposalAccess.class);
+        when(access.currentUserId()).thenReturn(Optional.of(3L));
+        ProposalService listing = new ProposalService(proposalRepository, attemptRepository, documentRepository,
+                videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
+                objectStorage, engineClient, access);
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        Proposal rehearsed = mock(Proposal.class); // 자료 올림 + 리허설 끝, 발표는 오늘 → 아직 진행 중
+        when(rehearsed.getId()).thenReturn(1L);
+        when(rehearsed.getStatus()).thenReturn(ProposalStatus.IN_PROGRESS);
+        when(rehearsed.getPresentationDate()).thenReturn(today);
+        Proposal past = mock(Proposal.class); // 아무것도 안 함, 발표는 어제 → 지난 발표
+        when(past.getId()).thenReturn(2L);
+        when(past.getStatus()).thenReturn(ProposalStatus.IN_PROGRESS);
+        when(past.getPresentationDate()).thenReturn(today.minusDays(1));
+        when(proposalRepository.findAllByOwnerIdOrderByUpdatedAtDesc(3L)).thenReturn(List.of(rehearsed, past));
+        when(documentRepository.findByProposalIdAndType(1L, DocumentType.SLIDES)).thenReturn(Optional.of(mock(Document.class)));
+        when(documentRepository.findByProposalIdAndType(2L, DocumentType.SLIDES)).thenReturn(Optional.empty());
+        Attempt done = Attempt.imported(Proposal.builder().title("t").build(), 1, "e-1", "0.9", 4.0, 300.0,
+                LocalDateTime.now(), "{}");
+        Attempt uploading = Attempt.uploaded(Proposal.builder().title("t").build(), 2); // 분석 전 회차는 점수에 안 씀
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(1L)).thenReturn(List.of(done, uploading));
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(2L)).thenReturn(List.of());
+
+        List<ProposalSummaryResponse> list = listing.getProposals();
+
+        assertThat(list).extracting("currentStep", "latestScore", "status").containsExactly(
+                tuple(4, 75, ProposalStatus.IN_PROGRESS),
+                tuple(1, null, ProposalStatus.COMPLETED));
+    }
 
     @Test
     void 제안을_지우면_딸린_영상_회차_문서_질문_메시지를_먼저_지운다() {

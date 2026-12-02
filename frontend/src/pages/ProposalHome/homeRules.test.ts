@@ -1,7 +1,7 @@
 // 제안 홈 규칙: 연습 횟수 말, 달력(연습한 날·오늘·발표일), 연속 연습 날 수
 import { describe, expect, it } from 'vitest';
-import type { AttemptSummary } from '@/types/api';
-import { countWord, homeCalendar, recentAttempts } from './homeRules';
+import type { AttemptSummary, ProposalHomeView } from '@/types/api';
+import { countWord, homeCalendar, homeSteps, recentAttempts } from './homeRules';
 
 function attempt(
   attemptNo: number,
@@ -87,5 +87,38 @@ describe('recentAttempts', () => {
     const list = [4, 1, 3, 2, 5].map((no) => attempt(no, '2026-11-10T10:00:00'));
     list.push(attempt(6, '2026-11-11T10:00:00', 'FAILED'));
     expect(recentAttempts(list).map((item) => item.attemptNo)).toEqual([3, 4, 5]);
+  });
+});
+
+describe('homeSteps', () => {
+  const done = {
+    attemptId: 1,
+    attemptNo: 1,
+    durationSec: 600,
+    messagesDelivered: 3,
+    messagesTotal: 4,
+    fillerCount: 2,
+    fillerInRange: true,
+  };
+  const home = (patch: Partial<ProposalHomeView>): ProposalHomeView => ({
+    presentationMinutes: 15,
+    slidePageCount: 6,
+    slidesUploaded: true,
+    analyzing: false,
+    qaPracticed: false,
+    attempts: [done],
+    todos: [],
+    ...patch,
+  });
+
+  it('리허설을 했으면 ④가 지금 단계, 질의응답 연습을 했으면 ④도 완료', () => {
+    expect(homeSteps(home({}), 1).map((step) => step.state)).toEqual([
+      'done',
+      'todo',
+      'done',
+      'current',
+    ]);
+    const practiced = homeSteps(home({ qaPracticed: true }), 1);
+    expect(practiced[3]).toMatchObject({ state: 'done', note: '연습했어요' });
   });
 });

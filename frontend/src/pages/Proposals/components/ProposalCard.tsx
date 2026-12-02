@@ -18,12 +18,6 @@ import styles from './ProposalCard.module.css';
 // v4의 준비 단계 4개 (상단 메뉴 순서와 같음)
 const FLOW_STEPS = ['자료 올리기', '발표 스크립트', '발표 리허설', '질의응답 연습'];
 
-// TODO: 서버의 currentStep은 아직 예전 6단계(개요~질의응답 준비) 기준이라 4단계로 눌러서 보여 줌.
-// 백엔드가 v4 단계(1~4)로 바꾸면 이 함수는 지우고 값을 그대로 씀
-function toFlowStep(currentStep: number): number {
-  return Math.min(currentStep, FLOW_STEPS.length);
-}
-
 interface ProposalCardProps {
   proposal: ProposalSummary;
   isNearest?: boolean; // 발표일이 가장 가까운 제안이면 D-day를 진한 색으로 (피그마 v3)
@@ -31,7 +25,8 @@ interface ProposalCardProps {
 
 export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps) {
   const navigate = useNavigate();
-  const flowStep = toFlowStep(proposal.currentStep);
+  // 서버가 제안 홈과 같은 규칙으로 정한 지금 단계 (스크립트는 선택이라 2단계에 머물지 않음)
+  const flowStep = proposal.currentStep;
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null); // 열려 있는 창
 
   return (
@@ -83,7 +78,7 @@ export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps)
 
       <div className={styles.chips}>
         {proposal.latestScore !== null ? (
-          <Badge level={null} text={`발표 점수 ${proposal.latestScore} / 5`} />
+          <Badge level={null} text={`발표 점수 ${proposal.latestScore}점`} />
         ) : (
           <Badge level={null} text="리허설 전" />
         )}
