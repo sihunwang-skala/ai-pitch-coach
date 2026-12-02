@@ -1,7 +1,15 @@
 // 제안 홈 규칙: 연습 횟수 말, 달력(연습한 날·오늘·발표일), 연속 연습 날 수
 import { describe, expect, it } from 'vitest';
 import type { AttemptSummary, ProposalHomeView } from '@/types/api';
-import { countWord, homeCalendar, homeSteps, recentAttempts } from './homeRules';
+import {
+  countWord,
+  homeCalendar,
+  homeSteps,
+  homeSummary,
+  homeTitle,
+  homeTodoItems,
+  recentAttempts,
+} from './homeRules';
 
 function attempt(
   attemptNo: number,
@@ -82,6 +90,27 @@ describe('homeCalendar', () => {
   });
 });
 
+describe('지난 발표', () => {
+  it('발표일이 지나면 달력은 발표한 달을 그림 (발표 당일까지는 오늘이 있는 달)', () => {
+    const past = homeCalendar('2026-10-30', -17, [attempt(1, '2026-10-28T10:00:00')], TODAY);
+    expect(past.title).toBe('발표가 끝났어요');
+    expect(past.monthLabel).toBe('2026년 10월');
+    expect(cell(past, 30)?.presentation).toBe(true);
+    expect(cell(past, 28)?.practiced).toBe(true);
+    expect(past.weeks.flat().some((item) => item.today)).toBe(false);
+
+    const sameDay = homeCalendar('2026-11-16', 0, [], TODAY);
+    expect(sameDay.monthLabel).toBe('2026년 11월');
+  });
+
+  it('히어로 제목: 지난 날을 세지 않고 발표가 끝났다고', () => {
+    expect(homeTitle(null)).toBe('제안 발표 준비');
+    expect(homeTitle(0)).toBe('제안 발표 D-day');
+    expect(homeTitle(5)).toBe('제안 발표 D-5');
+    expect(homeTitle(-6)).toBe('발표가 끝났어요');
+  });
+});
+
 describe('recentAttempts', () => {
   it('끝난 회차 중 최근 3개를 회차 순으로', () => {
     const list = [4, 1, 3, 2, 5].map((no) => attempt(no, '2026-11-10T10:00:00'));
@@ -120,5 +149,22 @@ describe('homeSteps', () => {
     ]);
     const practiced = homeSteps(home({ qaPracticed: true }), 1);
     expect(practiced[3]).toMatchObject({ state: 'done', note: '연습했어요' });
+  });
+
+  it('발표가 끝나면 한 줄 요약과 할 일이 결과 돌아보기로 바뀜', () => {
+    const todos = [
+      { target: 'REHEARSAL' as const, title: '리허설', text: '한 번 더', action: '리허설 하기' },
+    ];
+    const one = home({ todos });
+    expect(homeSummary(one, true)).toBe('한 번 연습했어요. 리포트에서 연습 결과를 돌아봐요.');
+    expect(homeTodoItems(one, 7, true)).toEqual([
+      expect.objectContaining({ action: '리포트 보기', path: '/proposals/7/attempts/1/report' }),
+    ]);
+    const two = home({ attempts: [done, { ...done, attemptId: 2, attemptNo: 2 }], todos });
+    expect(homeTodoItems(two, 7, true)[0].path).toBe('/proposals/7/compare');
+    expect(homeTodoItems(home({ attempts: [], todos }), 7, true)).toEqual([]);
+    expect(homeTodoItems(one, 7, false)).toEqual([
+      expect.objectContaining({ title: '리허설', action: '리허설 하기' }),
+    ]);
   });
 });
