@@ -36,6 +36,8 @@ import threading
 import time
 from functools import lru_cache
 
+from . import abstain  # [E2] T2 확신 등급 (abstain.py)
+
 import httpx
 
 PROVIDER = os.environ.get("LLM_PROVIDER", "ollama")
@@ -1160,7 +1162,11 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
                 answers[x["id"]].append((i % votes, x))
     # ── 2) 메시지마다 판단을 코드로 확인(인용 있나, 낱말 겹침) → 다수결
     res = []
+    llm_yes, answered = {}, {}  # [E2] 메시지마다 LLM이 "전달"이라 답한 표 수(코드 확인 전) — 확신 등급이 "코드가 뒤집음"을 보려고 (abstain.py)
     for m in messages:
+        llm_yes[m["id"]] = len({v for v, x in answers[m["id"]] if x.get("pass")})
+        # [E2 #228 리뷰] 이 메시지 ID를 실제로 돌려준 표 수 — 답을 빠뜨린 표는 vs에서 "미전달"로 채워지므로 확신 계산에서 따로 센다
+        answered[m["id"]] = len({v for v, _ in answers[m["id"]]})
         # partial_vote[v]: 그 판단이 "인용은 맞는데 메시지 숫자만 빠짐"이었나 ('부분' 칸, 핵심메시지 S10 ①, 구현기록 157)
         per_vote, partial_vote, best, part = {}, {}, None, None
         for v, x in answers[m["id"]]:
@@ -1207,6 +1213,12 @@ def judge_messages(sentences, messages, title, warn=None, votes=None, _retry=Fal
             warn.append(f"메시지 판정: 인용이 전사문에 없는 답이 {bad}/{len(res)}개라 다시 물음")
         again = judge_messages(sentences, messages, title, warn, votes, _retry=True)
         again["retried"] = f"첫 답에서 {bad}/{len(res)}개가 전사문에 없는 인용이라 다시 물음"
-        return again
-    return {"checks": res, "delivered": sum(r["pass"] for r in res), "total": len(res), "model": LLM_MODEL,
+        return abstain.apply_messages(again, again.pop("_llm_yes", {}), retried=True, answered=again.pop("_answered", {}))  # [E2]
+    out = {"checks": res, "delivered": sum(r["pass"] for r in res), "total": len(res), "model": LLM_MODEL,
             "partial": sum(r["level"] == "부분" for r in res)}  # '부분' 메시지 수 (구현기록 157)
+    # [E2] T2 확신 등급: 칸마다 confidence 더하기(기존 칸 그대로), ABSTAIN=1이면 하 칸 abstain 표시 (abstain.py)
+    # 다시 묻는 안쪽 호출(_retry)은 바깥이 retried=True로 붙이도록 LLM 표 수만 넘긴다
+    if _retry:
+        out["_llm_yes"], out["_answered"] = llm_yes, answered
+        return out
+    return abstain.apply_messages(out, llm_yes, answered=answered)
