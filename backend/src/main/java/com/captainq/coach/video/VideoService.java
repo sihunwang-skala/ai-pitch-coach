@@ -7,6 +7,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.PresignedUpload;
+import com.captainq.coach.proposal.ProposalAccess;
 import com.captainq.coach.video.dto.VideoCompleteResponse;
 import com.captainq.coach.video.dto.VideoUploadRequest;
 import com.captainq.coach.video.dto.VideoUploadResponse;
@@ -40,11 +41,13 @@ public class VideoService {
     private final VideoRepository videoRepository;
     private final AttemptRepository attemptRepository;
     private final ObjectStorage objectStorage;
+    private final ProposalAccess proposalAccess; // 영상 주소는 제안 주소 밖이라 여기서 내 제안의 영상인지 확인
 
     // 업로드 주소 발급. 영상 줄을 PENDING으로 만들고, 그 id로 객체 키를 정해 주소를 서명한다
     @Transactional
     public VideoUploadResponse requestUpload(VideoUploadRequest request) {
         Attempt attempt = attemptRepository.findById(request.attemptId())
+                .filter(found -> proposalAccess.canAccess(found.getProposal().getId())) // 남의 제안 회차는 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
         if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 분석 중·끝난 회차에는 더 올리지 않음
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
@@ -106,6 +109,7 @@ public class VideoService {
 
     private Video getVideoEntity(Long videoId) {
         return videoRepository.findById(videoId)
+                .filter(found -> proposalAccess.canAccess(found.getAttempt().getProposal().getId())) // 남의 제안 영상은 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
     }
 }

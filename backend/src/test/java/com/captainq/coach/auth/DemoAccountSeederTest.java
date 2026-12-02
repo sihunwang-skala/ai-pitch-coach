@@ -1,5 +1,6 @@
 package com.captainq.coach.auth;
 
+import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -27,7 +28,7 @@ class DemoAccountSeederTest {
     @Test
     void 운영에서_비밀번호가_없으면_안_만듦() {
         UserRepository users = mock(UserRepository.class);
-        new DemoAccountSeeder(users, mock(PasswordEncoder.class), props(""), true).run(null);
+        new DemoAccountSeeder(users, mock(ProposalRepository.class), mock(PasswordEncoder.class), props(""), true).run(null);
         verify(users, never()).saveAndFlush(any());
     }
 
@@ -37,7 +38,7 @@ class DemoAccountSeederTest {
         PasswordEncoder encoder = mock(PasswordEncoder.class);
         when(users.findByEmail(anyString())).thenReturn(Optional.empty());
         when(encoder.encode(anyString())).thenReturn("hash");
-        new DemoAccountSeeder(users, encoder, props("prod-Secret-9"), true).run(null);
+        new DemoAccountSeeder(users, mock(ProposalRepository.class), encoder, props("prod-Secret-9"), true).run(null);
         verify(encoder, times(5)).encode("prod-Secret-9");
         verify(encoder, never()).encode("captainq1!");
         verify(users, times(5)).saveAndFlush(any());
@@ -50,7 +51,7 @@ class DemoAccountSeederTest {
         when(users.findByEmail(anyString())).thenReturn(Optional.empty());
         when(users.findByEmail("user1@captainq.dev")).thenReturn(Optional.of(User.withPassword("user1@captainq.dev", "사용자1", "h")));
         when(encoder.encode(anyString())).thenReturn("hash");
-        new DemoAccountSeeder(users, encoder, props(""), false).run(null);
+        new DemoAccountSeeder(users, mock(ProposalRepository.class), encoder, props(""), false).run(null);
         verify(encoder, never()).encode("captainq1!");
         verify(encoder).encode("captainq2!");
         verify(users, times(4)).saveAndFlush(any());

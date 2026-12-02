@@ -20,14 +20,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 기본 설정(auth.required=false, auth.signup-enabled=false) — 프론트가 서버 로그인으로 바뀌기 전 단계적 전환과
- * 제안에 주인이 생기기 전 운영 모습. 기존 API는 열려 있고, 새 계정은 안 만들어짐 (#204 리뷰). Docker가 없으면 건너뜀
+ * 스위치를 끈 모습(auth.required=false 기본, auth.signup-enabled=false) — 프론트가 서버 로그인으로 바뀌기 전 단계적 전환과
+ * 가입을 막아야 할 때. 기존 API는 열려 있고, 새 계정은 안 만들어짐 (#204 리뷰). Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "spring.jpa.show-sql=false",
         "analysis.poll-interval-ms=3600000",
         "auth.jwt-secret=integration-test-secret-integration-test-secret",
+        "auth.signup-enabled=false",
 })
 @AutoConfigureMockMvc
 class AuthSwitchesIntegrationTest {

@@ -72,7 +72,7 @@ auth: # 로그인 (12/2). 값은 환경 변수(배포는 k8s Secret)로만. 배�
   jwt-secret: ${AUTH_JWT_SECRET:}   # 로그인 쿠키 서명 비밀 값 32바이트 이상 (openssl rand -base64 48). 비면 켤 때마다 새로 만듦 → 배포는 꼭 넣기
   session-ttl: 7d                   # 로그인 유지 시간
   required: ${AUTH_REQUIRED:false}  # true면 /api/**에 로그인 필요. 프론트가 계정 5개도 서버 로그인으로 바뀌어 배포·재로그인 확인된 뒤 켬 (단계적 전환)
-  signup-enabled: ${AUTH_SIGNUP_ENABLED:false}   # 새 계정 만들기(이메일 가입·간편 로그인 첫 로그인). 제안에 주인(owner_id)이 생기기 전 운영은 끔. 로컬에서 가입 화면 볼 때 true
+  signup-enabled: ${AUTH_SIGNUP_ENABLED:true}    # 새 계정 만들기(이메일 가입·간편 로그인 첫 로그인). 제안은 주인만 보므로 기본으로 엶. 막아야 할 때 false
   demo-password: ${AUTH_DEMO_PASSWORD:}   # 운영의 계정 5개 비밀번호 (k8s Secret). 비면 운영에서는 안 만듦. 로컬·시험은 개발용 captainqN!
   cookie:
     name: captainq_auth

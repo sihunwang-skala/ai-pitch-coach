@@ -6,12 +6,23 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface ProposalRepository extends JpaRepository<Proposal, Long> {
-    List<Proposal> findAllByOrderByUpdatedAtDesc(); //수정 최신순 전체 제안 조회
+    List<Proposal> findAllByOrderByUpdatedAtDesc(); //수정 최신순 전체 제안 조회 (로그인 강제 전, 로그인 안 한 요청만)
+
+    List<Proposal> findAllByOwnerIdOrderByUpdatedAtDesc(Long ownerId); // 내 제안만 수정 최신순
+
+    boolean existsByIdAndOwnerId(Long id, Long ownerId);
+
+    // 주인 없는 제안(로그인 전에 만든 것)을 한 계정에게 줌 (DemoAccountSeeder). 바뀐 줄 수
+    @Transactional // 서버 켤 때 트랜잭션 없이 부름
+    @Modifying(clearAutomatically = true)
+    @Query("update Proposal p set p.ownerId = :ownerId where p.ownerId is null")
+    int assignOwnerToUnowned(@Param("ownerId") Long ownerId);
 
     // 줄을 잠그고 읽음 (select ... for update) — 질의응답 질문 목록을 통째로 바꾸는 요청이 동시에 와도 한쪽씩 차례로 (QaQuestionService)
     @Lock(LockModeType.PESSIMISTIC_WRITE)
