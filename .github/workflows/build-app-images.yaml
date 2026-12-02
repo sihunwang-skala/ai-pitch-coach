@@ -54,7 +54,9 @@ jobs:
           file: ./${{ matrix.service }}/Dockerfile
           platforms: linux/amd64
           # 질의응답 음성 연습 켜기: 접속권 API(#157)와 /qa/ws/voice 경로(g3-1-manifests#23)가 준비돼 화면 빌드에만 넣음
-          build-args: ${{ matrix.service == 'frontend' && 'VITE_QA_VOICE=true' || '' }}
+          build-args: |
+            ${{ matrix.service == 'frontend' && 'VITE_QA_VOICE=true' || '' }}
+            ${{ matrix.service == 'frontend' && 'VITE_SIGNUP_ENABLED=false' || '' }}
           push: true
           tags: ghcr.io/skala4finalg3-1/${{ matrix.service }}:${{ github.sha }}
           cache-from: type=gha,scope=g3-1-${{ matrix.service }}
