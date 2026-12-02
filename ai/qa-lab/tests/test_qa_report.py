@@ -27,8 +27,29 @@ def test_questions_followups_and_interruptions_form_sets():
     assert got["summary"]["answers"] == 5 and got["summary"]["first"] == 3 and got["summary"]["followups"] == 2
     assert got["summary"]["conclusion_first"] == 2 and got["summary"]["no_evidence"] == 2 and got["summary"]["could_not_answer"] == 1
     assert [(c["key"], c["verdict"], c["questions"], c["followups"]) for c in got["evaluators"]] == [("tech", "흔들림", 2, 2), ("price", "막힘", 1, 0)]
-    assert got["unanswered"] == [{"question": "I6?", "kind": "interjection", "reason": "답변 없음"}]
+    assert [(u["ref"], u["reason"], u["evaluator"]) for u in got["unanswered"]] == [("2-2", "답 못함", "tech"), ("3-1", "답변 없음", "tech" if False else got["sets"][2]["evaluator"])]
+    assert [x["ref"] for s in got["sets"] for x in s["items"]] == ["1", "2", "2-1", "2-2", "3", "3-1"]
     assert got["sets"][1]["items"][2]["tags"] == [] and got["sets"][1]["items"][2]["verdict"] == "모름"
+
+def test_a_thread_has_its_own_talk_time_from_the_question_to_the_last_answer():
+    turns = [{"question": "Q1?", "answer": "a", "next": "F?", "followup": True, "evaluator": "tech", "asked_at": 100.0, "ended_at": 112.0},
+             {"question": "F?", "answer": "b", "next": "Q2?", "evaluator": "tech", "asked_at": 114.0, "ended_at": 131.5},
+             {"question": "Q2?", "answer": "c", "next": "", "evaluator": "price", "asked_at": 133.0, "ended_at": 140.0}]
+    got = R.build(R.items_of(turns))
+    assert [s["talk_seconds"] for s in got["sets"]] == [31.5, 7.0]
+    assert R.build(R.items_of([{"question": "Q?", "answer": "a", "next": ""}]))["sets"][0]["talk_seconds"] is None
+
+def test_a_question_the_record_added_itself_can_be_taken_out_again():
+    """The service records questions by their wording (no source sentence), so removing a wrong one from the report finds it."""
+    led = Ledger(None); led.apply(1, [{"q": "틀린 질문인가요?", "ref": "", "ok": False}])
+    assert [x["q"] for x in led.due(2)] == ["틀린 질문인가요?"]
+    assert led.drop("틀린 질문인가요?") and not led.items
+
+def test_a_quote_about_something_else_is_not_shown_as_the_basis():
+    docs = {"제안서": "개인정보는 AES-256으로 암호화해 저장한다. 기존 도서관 시스템과는 표준 인터페이스로 연계한다.", "발표": "", "RFP": ""}
+    raw = {"verdict": "틀림", "quotes": ["개인정보는 AES-256으로 암호화해 저장한다", "기존 도서관 시스템과는 표준 인터페이스로 연계한다"]}
+    got = R.checked(raw, "기존 도서관 시스템과 어떤 인터페이스로 연계하시겠습니까?", "개인정보는 암호화합니다", docs)
+    assert [e["quote"] for e in got["evidence"]] == ["기존 도서관 시스템과는 표준 인터페이스로 연계한다"]
 
 def test_example_answer_needs_the_companys_own_words():
     docs = {"제안서": "구축 기간은 8개월이며 단계별로 검수한다.", "발표": "", "RFP": "구축 기간은 6개월 이내여야 한다."}

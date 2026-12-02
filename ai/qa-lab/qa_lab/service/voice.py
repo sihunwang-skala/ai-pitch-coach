@@ -14,7 +14,7 @@ from ..core.interjection import make_policy
 from ..core.contracts_util import synthetic_assessment
 from ..core.live_questions import question_meta
 from ..core import ledger as LD
-from ..core.evaluators import evaluator_of, voice_of, BY_KEY
+from ..core.evaluators import ALL, evaluator_of, voice_of, BY_KEY
 from ..core.panel import brief, owner_of
 from ..core.user_questions import add_converted, quick_convert, ref_for, MAX_USER_Q
 from .speech import IN_RATE, OUT_RATE
@@ -26,10 +26,11 @@ PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
+NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
 INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
-OPENING_FALLBACK = "제안의 핵심 내용과 그 근거를 말씀해 주시겠어요?"
+OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
 def rms(frame: bytes) -> float:
     a = array.array("h"); a.frombytes(frame[: len(frame) // 2 * 2])
     return math.sqrt(sum(x * x for x in a) / len(a)) if a else 0.0
@@ -80,6 +81,19 @@ def build_engine(talk, llm=None) -> QAEngine:
     eng.vocab = getattr(getattr(talk.lq, "pool", None), "vocab", None)          # follow-ups made while speaking pass the same mishearing filter
     return eng
 
+def loudness(pcm: bytes) -> float:
+    """How loud the loud parts were (95th of 100 frames): one click or a long silence does not decide it."""
+    got = sorted(rms(pcm[i:i + FRAME]) for i in range(0, len(pcm) - FRAME + 1, FRAME))
+    return got[int(0.95 * (len(got) - 1))] if got else 0.0
+
+def why_unheard(failed: bool, seconds: float, level: float) -> str:
+    """Said to the person before the question is asked again: what went wrong, as far as the recording shows it."""
+    if failed: return "받아쓰기에 문제가 생겼어요."
+    if seconds < 1.5: return "답변이 너무 짧게 녹음됐어요."
+    if level < NO_SOUND_RMS: return "마이크 소리가 들어오지 않았어요."
+    if level < VOICED_RMS: return "소리가 작게 들렸어요."
+    return "말씀을 알아듣지 못했어요."
+
 class VoiceSession:
     def __init__(self, talk, eng, stt, tts, send_event, send_audio):
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
@@ -125,7 +139,8 @@ class VoiceSession:
         """What the report needs to know about the question being answered."""
         secs = round(len(self.buf) / 2 / IN_RATE, 1)
         row = getattr(self.e.cur, "live", None) or {}
-        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs}
+        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "seconds": secs,
+                "asked_at": getattr(self, "asked_at", None), "ended_at": time.monotonic()}
 
     async def _drop_twins(self, q):
         """While the person answers a question made on the spot, the waiting ones that would get the same answer are set aside."""
@@ -159,10 +174,27 @@ class VoiceSession:
                 canned = self.e.canned_followup("")
                 if canned: likely.append(f"{self.e.lead_for(None)} {canned}".strip())
                 self.e.sync_bank(); waiting = self.e.queue.pending()
-                for text in likely[:3] + self.e.next_interjections(): self._prepare_voice(text)      # same evaluator; an interruption cannot be waited for
+                for text in likely[:3]: self._prepare_voice(text)                                    # same evaluator as the one asking
+                nxt = self._next_interrupter()
+                for text in self.e.next_interjections(): self._prepare_voice(text, nxt)              # an interruption cannot be waited for: voiced in the voice of who would cut in
                 if waiting: self._prepare_voice(waiting[0].text, self._owner(waiting[0].text, waiting[0]))          # a new question: its own evaluator
             except Exception: pass                                     # voicing ahead only saves time; it must never end the session
             await asyncio.sleep(0.5)
+
+    def _interrupter(self, kind: str, words: str) -> str:
+        """Who cuts in. A wrong figure or a broken requirement goes to the evaluator whose field it is. Any other interruption goes to
+        the evaluator who has interrupted least so far in this practice, never to the one who is asking at the moment."""
+        if kind.startswith("contradiction"):
+            who = evaluator_of(words)
+            if who != "business": return who
+        pick = self._next_interrupter()
+        counts = self.__dict__.setdefault("interrupts", {}); counts[pick] = counts.get(pick, 0) + 1
+        return pick
+
+    def _next_interrupter(self) -> str:
+        """The evaluator who would cut in next (same rule as _interrupter, nothing counted). Used to voice the ahead-of-time lines."""
+        counts = self.__dict__.get("interrupts", {}); busy = self.evaluator
+        return min((e.key for e in ALL if e.key != busy), key=lambda k: (counts.get(k, 0), [e.key for e in ALL].index(k)))
 
     def _owner(self, text: str, q=None) -> str:
         """Whose question this is: the agent that made it or was given it, else the words of the question."""
@@ -171,14 +203,16 @@ class VoiceSession:
         kept = getattr(q, "evaluator", "")
         return kept if kept in BY_KEY else evaluator_of(text)
 
-    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False):
-        self.state = "asking"
+    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = ""):
+        """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
+        self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
         if self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
             cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
         if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint
-        await self._event({"type": "QUESTION_STARTED", "text": text, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
+        shown = f"{note} {text}" if note else text
+        await self._event({"type": "QUESTION_STARTED", "text": shown, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
                            "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator})
-        self.speaking = self._bg(self._speak(text))
+        self.speaking = self._bg(self._speak(shown))
 
     async def _speak(self, text: str):
         key = (voice_of(self.evaluator), text); entry = self.cache.get(key)
@@ -257,9 +291,7 @@ class VoiceSession:
         asked = self.e.cur.text if self.e.cur else ""; meta_now = self._meta()
         self.e.accept_interjection(q, text, synthetic_assessment(d), act)
         self.turns.append({"question": asked, "answer": text, "interrupted": d.kind, "next": q, **meta_now}); self.open_answer = False
-        if d.kind.startswith("contradiction"):                       # a wrong figure or a broken requirement: the examiner who knows that field cuts in
-            expert = evaluator_of(f"{d.reason} {q}")
-            if expert != "business": self.evaluator = expert
+        self.evaluator = self._interrupter(d.kind, f"{d.reason} {q}")          # anyone may cut in; the one who knows the field does for a wrong figure
         await self._event({"type": "AGENT_INTERJECTED", "kind": d.kind, "reason": d.reason})
         await self._event({"type": "AGENT_THINKING"})
         await self.ask(q, interjection=True)
@@ -282,11 +314,12 @@ class VoiceSession:
             if self.unheard == 2:                                       # twice in a row: not the same question a third time
                 self.e.answers.append(""); moved = self.e._pop_fresh()
                 if moved is not None: self.e._asked(moved)
-            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": moved.text if moved else current, **meta_now})
+            level = loudness(bytes(self.buf)); why = why_unheard(bool(failed), meta_now["seconds"], level)
+            self.turns.append({"question": current, "answer": "", "stt_failed": bool(failed), "pressed": pressed, "next": moved.text if moved else current, "unheard": why, "level": round(level), **meta_now})
             if self.unheard >= UNHEARD_LIMIT:
-                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else "마이크 소리가 들리지 않아요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
-            if moved is not None: await self.ask(moved.text); return
-            await self.ask(current, repeat=True); return
+                await self._event({"type": "ERROR", "message": "받아쓰기가 계속 실패해요. 잠시 뒤 다시 시작해 주세요" if failed else f"{why} 세 번 연속 답변을 듣지 못했어요. 사용 중인 마이크를 확인한 뒤 다시 시작해 주세요"}); self.state = "closed"; return
+            if moved is not None: await self.ask(moved.text, note=f"{why} 우선 다음 질문으로 넘어갈게요."); return
+            await self.ask(current, repeat=True, note=f"{why} 다시 여쭙겠습니다."); return
         self.unheard = 0
         await self._event({"type": "ANSWER_COMPLETED", "text": text})
         a = self.e.fast_assess(text); v = self.e.quick_verdict(text, current)
@@ -302,7 +335,8 @@ class VoiceSession:
         self.turns.append({"question": current, "answer": text, "verdict": v.get("verdict"), "next": question, "followup": followup, "next_meta": meta,
                            "gap": getattr(self.e.cur, "gap", "") or None, "gap_quote": getattr(self.e.cur, "gap_quote", "") or None,
                            "stt_failed": bool(failed), "pressed": pressed, "stt_s": round(heard_at - pressed, 3), "decide_s": round(time.monotonic() - heard_at, 3), **meta_now})
-        await self.ask(question, followup=followup, repeat=repeat)
+        note = {"repeat": "네, 다시 말씀드릴게요.", "easier": "질문은 그대로 다시 말씀드릴게요."}.get(clarify, "")
+        await self.ask(question, followup=followup, repeat=repeat, note=note)
 
     def _cut_tail(self, tail: bytes):
         if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))
