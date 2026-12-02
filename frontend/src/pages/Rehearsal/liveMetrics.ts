@@ -6,11 +6,11 @@ import type { LiveAudioSnapshot } from '@/lib/liveCaption/liveCapture';
 import type { LiveMetric, MetricTone } from './components/LiveMetrics';
 
 const ROWS = [
-  { key: 'speed', label: '말 빠르기', unit: '음절/분', note: '권장 260–300' },
+  { key: 'speed', label: '말 빠르기', unit: '음절/분', note: '권장 260–350' },
   { key: 'gaze', label: '시선', unit: '% 정면', note: null },
-  { key: 'volume', label: '목소리 크기', unit: 'dB', note: null },
+  { key: 'volume', label: '목소리 크기', unit: null, note: '평소 대비' }, // 숫자(dBFS, 음수)는 낯설어서 칩·막대만
   { key: 'filler', label: '채움말', unit: '회', note: null },
-  { key: 'silence', label: '긴 침묵', unit: '회', note: '3초 넘게 멈춘 횟수' },
+  { key: 'silence', label: '긴 침묵', unit: '회', note: '3.5초 넘게 멈춘 횟수' },
 ] as const;
 
 type MetricKey = (typeof ROWS)[number]['key'];
@@ -29,12 +29,13 @@ export interface LiveMetricsInput {
   recordedSec: number; // 녹화한 시간
 }
 
-const SPEED_GOOD: [number, number] = [260, 300]; // 카드 안내 '권장 260–300'
+const SPEED_GOOD: [number, number] = [260, 350]; // rubric speech_rate 이상 범위 (리포트 5점과 같게)
 const SPEED_FULL = 450; // 막대가 꽉 차는 빠르기 (rubric 구간 지적 '빨라요' 450)
 const GAZE_GOOD = 0.85; // rubric 시선 5점 0.85
 const GAZE_LOW = 0.5; // rubric 시선 1점 0.5
 const VOLUME_DROP_DB = 8; // 평소보다 이만큼 작으면 '작아졌어요' (rubric 실시간 알림 louder 8dB)
-const VOLUME_RANGE: [number, number] = [-60, -10]; // 막대 0~1에 맞추는 dBFS 범위 [설계값]
+const VOLUME_RANGE: [number, number] = [-60, -10]; // 평소 크기를 잡기 전 막대 0~1에 맞추는 dBFS 범위 [설계값]
+const VOLUME_BAR_DB = 16; // 평소 크기를 잡은 뒤: 막대 가운데가 평소, 위아래 16dB에서 끝 [설계값]
 const FILLER_GOOD_PER_MIN = 2; // rubric 군말 5점 분당 2회
 const FILLER_FULL_PER_MIN = 12; // rubric 군말 1점 분당 12회
 const SILENCE_MANY = 3; // 이만큼부터 '조금 많아요' [설계값]
@@ -67,12 +68,21 @@ function readGaze(share: number | null): Reading {
   return reading(value, share, 'warn', '자주 벗어나요');
 }
 
+// 숫자는 안 보이고(value null) 평소 대비 칩과 막대만
 function readVolume(db: number | null, baselineDb: number | null): Reading {
   if (db === null) return WAITING;
-  const ratio = (db - VOLUME_RANGE[0]) / (VOLUME_RANGE[1] - VOLUME_RANGE[0]);
-  if (baselineDb === null) return reading(db, ratio, 'neutral', '재는 중');
-  if (db < baselineDb - VOLUME_DROP_DB) return reading(db, ratio, 'warn', '작아졌어요');
-  return reading(db, ratio, 'good', '좋아요');
+  if (baselineDb === null) {
+    const ratio = (db - VOLUME_RANGE[0]) / (VOLUME_RANGE[1] - VOLUME_RANGE[0]);
+    return { value: null, ratio: clamp01(ratio), tone: 'neutral', status: '재는 중' };
+  }
+  const ratio = clamp01(0.5 + (db - baselineDb) / (2 * VOLUME_BAR_DB));
+  if (db < baselineDb - VOLUME_DROP_DB) {
+    return { value: null, ratio, tone: 'warn', status: '작아졌어요' };
+  }
+  if (db > baselineDb + VOLUME_DROP_DB) {
+    return { value: null, ratio, tone: 'neutral', status: '커졌어요' };
+  }
+  return { value: null, ratio, tone: 'good', status: '그대로예요' };
 }
 
 function readFillers(fillers: number | null, recordedSec: number): Reading {

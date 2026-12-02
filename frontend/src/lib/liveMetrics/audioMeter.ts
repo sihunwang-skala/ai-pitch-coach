@@ -1,13 +1,14 @@
 // src/lib/liveMetrics/audioMeter.ts — 녹화 중 마이크 소리로 실시간 지표(말 빠르기·목소리 크기·긴 침묵)를 잼
 // 마이크 덩어리(약 43ms)를 받는 대로 20ms씩 잘라 봉우리 세기(SyllableCounter)에 넣음. 무거운 계산 없이 덩어리마다 한 번 훑음
 // 시각은 '녹화한 시간' 기준 초 (일시정지 동안의 소리는 LiveCapture가 넣지 않음)
-// 목소리 크기·긴 침묵 규칙은 엔진 화면 코드(ai/analysis-engine/web/js/live.js AlertEngine)와 같게 맞춤
+// 목소리 크기 규칙은 엔진 화면 코드(web/js/live.js AlertEngine)에서 옮겨 옴 — 그 파일은 12/2에 지워서 이 파일이 원본
 import { Bandpass, FRAME_MS, rmsDb, SyllableCounter } from './syllableCounter';
 
 const RECENT_DB_SEC = 4; // 목소리 크기 = 최근 4초 동안 말한 장면의 평균 (엔진 live.js voicedDb)
 const MIN_RECENT_FRAMES = 80; // 최근 말한 장면이 이만큼(1.6초) 안 되면 크기를 안 냄 (엔진: 0.2초 × 8)
 const BASELINE_FRAMES = 400; // 처음 말한 8초(20ms × 400)의 중앙값 = 이 사람의 평소 크기 (엔진: 0.2초 × 40)
-export const LONG_SILENCE_SEC = 3; // 말을 시작한 뒤 이만큼 넘게 쉬면 긴 침묵 한 번 (카드 안내 '3초 넘게 멈춘 횟수')
+// 말을 시작한 뒤 이만큼 넘게 쉬면 긴 침묵 한 번. 리포트의 '문장 사이 긴 침묵'과 같은 값 (rubric.json segments.long_silence_sec)
+export const LONG_SILENCE_SEC = 3.5;
 
 export interface AudioMetrics {
   spm: number | null; // 말 빠르기 어림(음절/분). 최근 6초에 말한 시간이 2초 안 되면 null

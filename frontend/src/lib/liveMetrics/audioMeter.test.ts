@@ -81,9 +81,9 @@ describe('LiveAudioMeter', () => {
     expect(db).toBeGreaterThan(-30);
   });
 
-  it('말을 시작한 뒤 3초 넘게 쉬면 한 번 셈 — 길게 쉬어도 한 번, 말을 다시 하고 또 쉬면 또 셈', () => {
+  it('말을 시작한 뒤 3.5초 넘게 쉬면 한 번 셈 — 3초는 안 셈, 길게 쉬어도 한 번, 말을 다시 하고 또 쉬면 또 셈', () => {
     const meter = new LiveAudioMeter(RATE);
-    feed(meter, [silence(3), speech(4, 5), silence(6), speech(3, 5), silence(2), speech(2, 5)]);
+    feed(meter, [silence(3), speech(4, 5), silence(6), speech(3, 5), silence(3), speech(2, 5)]);
     expect(meter.snapshot().longSilences).toBe(1);
     feed(meter, [silence(4)]);
     expect(meter.snapshot().longSilences).toBe(2);

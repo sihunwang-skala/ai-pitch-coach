@@ -1,5 +1,6 @@
 // src/lib/liveMetrics/gaze.ts — 녹화 중 감지한 장면(0.1초마다)으로 '시선 % 정면'을 셈
-// 판정은 엔진 화면 코드(ai/analysis-engine/web/js/live.js AlertEngine.front)와 리포트(analysis/motion.py gaze_front)와 같은 규칙
+// 판정은 리포트(엔진 analysis/motion.py gaze_front)와 같은 규칙. 엔진 화면 코드(web/js/live.js AlertEngine.front)에서 옮겨 옴
+// 엔진 화면 쪽 파일은 12/2에 지워서(#244·#248) 실시간 판정은 이 파일이 원본. 리포트 규칙이 바뀌면 같이 고침
 //  1) 청중 방향 = 지금까지 얼굴 방향의 중앙값. 카메라가 눈높이가 아니어도 청중을 보면 정면으로 셈 (구현기록 68)
 //     장면 50개 전이거나 중앙값이 30°를 넘으면(처음부터 대본만 봄 등) 카메라 정면 기준
 //  2) 고개 숙임 = 코-어깨 높이가 평소(중앙값)보다 어깨너비 0.15배 넘게 낮으면 정면이 아님

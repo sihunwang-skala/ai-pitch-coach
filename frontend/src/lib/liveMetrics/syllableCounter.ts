@@ -1,7 +1,7 @@
 // src/lib/liveMetrics/syllableCounter.ts — 받아쓰기 없이 소리 크기 봉우리로 말 빠르기(음절/분)를 어림함
-// 엔진 화면 코드(ai/analysis-engine/web/js/syllable.js SyllableCounter·bandpass·rmsDb)를 규칙 그대로 옮김 — 바꿀 땐 엔진 쪽과 같이
+// 엔진 화면 코드(web/js/syllable.js SyllableCounter·bandpass·rmsDb)에서 옮겨 옴. 엔진 쪽 파일은 12/2에 지워서(#244·#248) 이제 이 파일이 원본
 //  - 한국어 음절은 모음마다 소리가 솟아서, 1kHz 둘레만 남긴 소리의 봉우리 수가 음절 수와 비슷함
-//  - 예시 음성 2개로 맞춘 값: 봉우리 높이 3dB, 보정 ×1.43, 평균 오차 약 40음절/분 (엔진 tools/test_syllable.mjs)
+//  - 예시 음성 2개로 맞춘 값: 봉우리 높이 3dB, 보정 ×1.43, 평균 오차 약 40음절/분 (그때 잰 엔진 tools/test_syllable.mjs도 12/2에 지움)
 //  - 리포트의 말 빠르기는 받아 적은 글의 음절 수로 따로 셈. 이 값은 녹화 중 보여 주기용 어림값
 
 export const FRAME_MS = 20; // 소리를 이 길이로 잘라 크기를 잼

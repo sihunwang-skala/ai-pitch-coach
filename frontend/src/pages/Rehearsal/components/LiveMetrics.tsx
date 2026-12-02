@@ -8,7 +8,7 @@ export interface LiveMetric {
   key: string;
   label: string; // 예 '말 빠르기'
   value: number | null; // 아직 못 쟀으면 null
-  unit: string; // 예 '음절/분'
+  unit: string | null; // 예 '음절/분'. null이면 숫자 줄을 안 보이고 칩·막대만 (목소리 크기)
   ratio: number; // 막대가 찬 정도 0~1
   tone: MetricTone;
   status: string; // 칩 문구, 예 '조금 빨라요'
@@ -37,10 +37,12 @@ export function LiveMetrics({ metrics, isMeasuring }: LiveMetricsProps) {
               <span className={styles.label}>{metric.label}</span>
               <span className={`${shared.chip} ${shared[metric.tone]}`}>{metric.status}</span>
             </div>
-            <p className={styles.value}>
-              <strong>{metric.value ?? '–'}</strong>
-              <span className={styles.unit}>{metric.unit}</span>
-            </p>
+            {metric.unit !== null && (
+              <p className={styles.value}>
+                <strong>{metric.value ?? '–'}</strong>
+                <span className={styles.unit}>{metric.unit}</span>
+              </p>
+            )}
             <span className={styles.bar} aria-hidden="true">
               <span
                 className={`${styles.fill} ${metric.tone === 'warn' ? styles.fillWarn : ''}`}
@@ -52,7 +54,11 @@ export function LiveMetrics({ metrics, isMeasuring }: LiveMetricsProps) {
         ))}
       </ul>
 
-      <small className={styles.note}>지표는 2초마다 바뀌어요.</small>
+      <small className={styles.note}>
+        지표는 2초마다 바뀌어요.
+        <br />
+        녹화 중 어림값이라 리포트와 다를 수 있어요.
+      </small>
     </aside>
   );
 }

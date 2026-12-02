@@ -36,7 +36,9 @@ describe('buildLiveMetrics', () => {
     expect(m.speed).toMatchObject({ value: 280, tone: 'good', status: '알맞아요' });
     expect(m.speed?.ratio).toBeCloseTo(280 / 450);
     expect(m.gaze).toMatchObject({ value: 90, tone: 'good', ratio: 0.9 });
-    expect(m.volume).toMatchObject({ value: -25, tone: 'good', status: '좋아요' });
+    // 목소리 크기는 숫자(dBFS) 없이 평소 대비 칩과 막대만
+    expect(m.volume).toMatchObject({ value: null, unit: null, tone: 'good', status: '그대로예요' });
+    expect(m.volume?.ratio).toBeCloseTo(0.5 - 1 / 32);
     expect(m.filler).toMatchObject({ value: 0, tone: 'good', status: '없어요' });
     expect(m.silence).toMatchObject({ value: 0, tone: 'good', status: '없어요' });
   });
@@ -46,8 +48,21 @@ describe('buildLiveMetrics', () => {
     const m = byKey(buildLiveMetrics({ audio, gazeShare: 0.3, recordedSec: 60 }));
     expect(m.speed).toMatchObject({ tone: 'warn', status: '조금 빨라요' });
     expect(m.gaze).toMatchObject({ value: 30, tone: 'warn', status: '자주 벗어나요' });
-    expect(m.volume).toMatchObject({ tone: 'warn', status: '작아졌어요' });
+    expect(m.volume).toMatchObject({ value: null, tone: 'warn', status: '작아졌어요' });
     expect(m.silence).toMatchObject({ value: 3, tone: 'warn' });
+  });
+
+  it('말 빠르기 260–350은 알맞아요 (리포트 기준표와 같음), 목소리가 평소보다 8dB 넘게 크면 커졌어요', () => {
+    const at = (spm: number) =>
+      byKey(buildLiveMetrics({ audio: { ...AUDIO, spm }, gazeShare: null, recordedSec: 60 })).speed;
+    expect(at(340)).toMatchObject({ tone: 'good', status: '알맞아요' });
+    expect(at(351)).toMatchObject({ tone: 'warn', status: '조금 빨라요' });
+    expect(at(259)).toMatchObject({ tone: 'warn', status: '조금 느려요' });
+    const loud = byKey(
+      buildLiveMetrics({ audio: { ...AUDIO, db: -10 }, gazeShare: null, recordedSec: 60 }),
+    ).volume;
+    expect(loud).toMatchObject({ tone: 'neutral', status: '커졌어요' });
+    expect(loud?.ratio).toBeCloseTo(0.5 + 14 / 32);
   });
 
   it('채움말은 분당 2회 넘으면 warn — 첫 1분은 1분으로 보고 나눔', () => {
@@ -71,6 +86,6 @@ describe('buildLiveMetrics', () => {
     const m = byKey(
       buildLiveMetrics({ audio: { ...AUDIO, baselineDb: null }, gazeShare: null, recordedSec: 5 }),
     );
-    expect(m.volume).toMatchObject({ value: -25, tone: 'neutral', status: '재는 중' });
+    expect(m.volume).toMatchObject({ value: null, tone: 'neutral', status: '재는 중' });
   });
 });
