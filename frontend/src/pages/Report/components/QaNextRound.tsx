@@ -1,43 +1,44 @@
 // pages/Report/components/QaNextRound.tsx — 답하지 못한 질문 · 다음 연습에 다시 나오는 질문 (피그마 v5 qa-threads 아래 두 칸)
-// 답하지 못한 질문: 처음엔 모두 체크 → [다음 회차에 넣기 (n)]로 한꺼번에 넣음. 이미 다음 회차에 나오는 질문은 체크 칸 대신 '넣음'
-// 다음 연습에 다시 나오는 질문: Q&A 서버가 정한 것 (틀렸거나 부족했던 질문 · + 버튼으로 넣은 질문). 맞힌 횟수 / 끝나려면 맞힐 횟수
-import { useState } from 'react';
+// 답하지 못한 질문: 처음엔 모두 체크. 대화의 +로 고른 질문도 이 칸에 체크된 줄로 들어옴
+// [다음 회차에 넣기 (n)]를 눌러야 서버에 넣음. 넣은 질문은 체크를 못 품
+// 다음 연습에 다시 나오는 질문: 내가 넣은 질문이 있을 때만 보임 (서버가 고른 '틀렸거나 부족했던 질문'도 그때 같이)
 import type { QaReport } from '@/types/api';
-import { isComingNext, kindLabel } from '../qaReportRules';
+import { nextRows, questionsToAdd, showsComingBack, type QaPicks } from '../qaReportRules';
 import styles from './QaReport.module.css';
 
 interface QaNextRoundProps {
   report: QaReport;
+  picks: QaPicks;
+  hasAddedNow: boolean;
   isPending: boolean;
+  onToggle: (question: string) => void;
   onAdd: (questions: string[]) => void;
 }
 
-export function QaNextRound({ report, isPending, onAdd }: QaNextRoundProps) {
-  // 체크를 푼 질문 (처음엔 모두 체크)
-  const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set());
-  const notYet = report.unanswered.filter(
-    (item) => !isComingNext(report.comingBack, item.question),
-  );
-  const toAdd = notYet.filter((item) => !unchecked.has(item.question)).map((item) => item.question);
+export function QaNextRound({
+  report,
+  picks,
+  hasAddedNow,
+  isPending,
+  onToggle,
+  onAdd,
+}: QaNextRoundProps) {
+  const rows = nextRows(report, picks);
+  const toAdd = questionsToAdd(rows);
+  const isAllAdded = rows.every((row) => row.state === 'added');
   const next = report.comingBack.next;
-
-  function toggle(question: string) {
-    setUnchecked((prev) => {
-      const changed = new Set(prev);
-      if (changed.has(question)) changed.delete(question);
-      else changed.add(question);
-      return changed;
-    });
-  }
+  const missedCount = report.unanswered.length;
 
   return (
     <>
-      {report.unanswered.length > 0 && (
+      {rows.length > 0 && (
         <div className={styles.missed}>
           <div className={styles.panelHead}>
             <div className={styles.panelText}>
               <h3 className={styles.panelTitle}>
-                답하지 못한 질문 {report.unanswered.length}개 · 다음 회차에서 다시 연습해요
+                {missedCount > 0
+                  ? `답하지 못한 질문 ${missedCount}개 · 다음 회차에서 다시 연습해요`
+                  : `고른 질문 ${rows.length}개 · 다음 회차에서 다시 연습해요`}
               </h3>
               <p className={styles.panelSub}>
                 넣으면 다음 질의응답 연습에서 평가위원이 이 질문을 다시 물어봐요.
@@ -49,38 +50,34 @@ export function QaNextRound({ report, isPending, onAdd }: QaNextRoundProps) {
               disabled={isPending || toAdd.length === 0}
               onClick={() => onAdd(toAdd)}
             >
-              {notYet.length === 0 ? '모두 넣었어요' : `다음 회차에 넣기 (${toAdd.length})`}
+              {isAllAdded ? '모두 넣었어요' : `다음 회차에 넣기 (${toAdd.length})`}
             </button>
           </div>
           <ul className={styles.rows}>
-            {report.unanswered.map((item) => {
-              const isAdded = isComingNext(report.comingBack, item.question);
-              return (
-                <li key={item.question} className={styles.row}>
-                  <input
-                    type="checkbox"
-                    className={styles.check}
-                    checked={isAdded || !unchecked.has(item.question)}
-                    disabled={isAdded || isPending}
-                    aria-label={`${item.question} 다음 회차에 넣기`}
-                    onChange={() => toggle(item.question)}
-                  />
-                  <span className={styles.rowText}>
-                    <span className={styles.rowTitle}>{item.question}</span>
-                    <span className={styles.rowSub}>
-                      {kindLabel(item.kind)}
-                      {isAdded && ' · 다음 회차에 넣었어요'}
-                    </span>
-                  </span>
-                  <span className={`${styles.chip} ${styles.bad}`}>{item.reason}</span>
-                </li>
-              );
-            })}
+            {rows.map((row) => (
+              <li key={row.question} className={styles.row}>
+                <input
+                  type="checkbox"
+                  className={styles.check}
+                  checked={row.state !== 'none'}
+                  disabled={row.state === 'added' || isPending}
+                  aria-label={`${row.question} 다음 회차에 넣기`}
+                  onChange={() => onToggle(row.question)}
+                />
+                <span className={styles.rowText}>
+                  <span className={styles.rowTitle}>{row.question}</span>
+                  <span className={styles.rowSub}>{row.sub}</span>
+                </span>
+                {row.reason !== null && (
+                  <span className={`${styles.chip} ${styles.bad}`}>{row.reason}</span>
+                )}
+              </li>
+            ))}
           </ul>
         </div>
       )}
 
-      {next.length > 0 && (
+      {showsComingBack(report.comingBack, hasAddedNow) && (
         <div className={styles.comingBack}>
           <div className={styles.panelHead}>
             <h3 className={styles.panelTitle}>다음 연습에 다시 나오는 질문 {next.length}개</h3>
