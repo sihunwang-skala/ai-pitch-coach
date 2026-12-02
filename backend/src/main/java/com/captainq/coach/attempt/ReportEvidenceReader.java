@@ -31,6 +31,8 @@ final class ReportEvidenceReader {
     private static final String OUR_DOCUMENT = "제안서"; // 엔진 crosscheck가 우리 문서 쪽에 붙이는 이름
     // 엔진 글 "메시지의 숫자(90%, 7개월)를 말하지 않음 — 일부만 전달"에서 괄호 안 숫자
     private static final Pattern MISSED_NUMBER = Pattern.compile("^메시지의 숫자\\((.+)\\)를 말하지 않음");
+    // J1은 PDF 공백 자리에 남은 제어 문자를 이미 일반 공백으로 바꾼다.
+    private static final Pattern PDF_WORD_SPACING = Pattern.compile("[\\x00-\\x08\\x0b\\x0e-\\x1f]");
 
     private ReportEvidenceReader() {
     }
@@ -127,7 +129,7 @@ final class ReportEvidenceReader {
         String sentence = blankToNull(text(mismatch.path("sentence")));
         String said = blankToNull(text(mismatch.path("said")));
         String expected = blankToNull(text(mismatch.path("doc_frag")));
-        String document = blankToNull(text(mismatch.path("doc")));
+        String document = documentQuoteForMatch(mismatch.path("doc"));
         Double start = number(mismatch.path("t"));
         if (sentence == null || said == null || expected == null || document == null || start == null) {
             return null;
@@ -152,7 +154,8 @@ final class ReportEvidenceReader {
             String quote = blankToNull(text(screen.path("quote")));
             if (at == null || at < start || at >= end || slide < 1 || quote == null
                     || !sentence.equals(text(speech.path("quote"))) || !said.equals(text(speech.path("frag")))
-                    || !expected.equals(text(proposal.path("frag"))) || !document.equals(text(proposal.path("quote")))) {
+                    || !expected.equals(text(proposal.path("frag")))
+                    || !document.equals(documentQuoteForMatch(proposal.path("quote")))) {
                 continue;
             }
             if (match != null) {
@@ -161,6 +164,11 @@ final class ReportEvidenceReader {
             match = new ScreenMatch(at, new NumberScreenEvidence(slide, quote));
         }
         return match;
+    }
+
+    private static String documentQuoteForMatch(JsonNode value) {
+        String quote = text(value);
+        return quote == null ? null : blankToNull(PDF_WORD_SPACING.matcher(quote).replaceAll(" ").strip());
     }
 
     // habits = {openers[], endings{}, phrases[], repeats[], …} (형식 1.2). 없으면 null

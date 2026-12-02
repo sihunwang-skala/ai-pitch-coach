@@ -97,7 +97,7 @@ class ReportEvidenceReaderTest {
                   ],
                   "crosscheck": {"matched": 0, "mismatches": [
                     {"t": 0.95, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
-                     "kind": "틀림", "source": "제안서", "doc_frag": "370통", "doc": "전화 문의는 하루 370통 감소합니다."},
+                     "kind": "틀림", "source": "제안서", "doc_frag": "370통", "doc": "전화\\u0001문의는 하루 370통 감소합니다."},
                     {"t": 0.95, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
                      "kind": "질문 나올 수 있음", "source": "RFP", "doc_frag": "370통"},
                     {"t": 11.0, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
