@@ -386,6 +386,12 @@
   color: var(--color-danger);
 }
 
+/* 빠진 키워드 아래 [N장에 넣기] — 글 폭만큼만 */
+.insertButton {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+}
+
 .softButton {
   padding: var(--button-sm-pad-y) var(--space-3);
   border: 0;
