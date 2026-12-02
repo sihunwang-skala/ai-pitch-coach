@@ -13,16 +13,17 @@ afterEach(() => {
 });
 
 describe('회원가입 플래그', () => {
-  it('꺼져 있으면(기본) 회원가입을 닫고 무료로 시작은 로그인으로', async () => {
+  it('false면 회원가입을 닫고 무료로 시작은 로그인으로', async () => {
     const { paths, SIGNUP_ENABLED } = await loadPaths('false');
     expect(SIGNUP_ENABLED).toBe(false);
     expect(paths.start()).toBe('/login');
   });
 
-  it('값을 안 넣어도 닫힘', async () => {
+  it('값을 안 넣으면(기본) 열림', async () => {
     vi.stubEnv('VITE_SIGNUP_ENABLED', '');
-    const { SIGNUP_ENABLED } = await loadPaths(undefined);
-    expect(SIGNUP_ENABLED).toBe(false);
+    const { paths, SIGNUP_ENABLED } = await loadPaths(undefined);
+    expect(SIGNUP_ENABLED).toBe(true);
+    expect(paths.start()).toBe('/signup');
   });
 
   it('true면 회원가입을 열고 무료로 시작은 회원가입으로', async () => {

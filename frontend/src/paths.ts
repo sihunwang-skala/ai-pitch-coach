@@ -1,8 +1,8 @@
 // src/paths.ts — 화면 주소를 만드는 함수 모음 (화면·틀에서는 주소 문자열을 직접 쓰지 않고 이것만 사용)
 
-// 회원가입을 열었는지 - 빌드할 때 VITE_SIGNUP_ENABLED=true면 엶 (기본은 닫힘)
-// 닫혀 있으면 '무료로 시작'은 로그인으로 가고 회원가입 링크·화면은 숨김 (백엔드 가입 API가 준비된 뒤에 켬)
-export const SIGNUP_ENABLED = import.meta.env.VITE_SIGNUP_ENABLED === 'true';
+// 회원가입을 열었는지 - 기본은 엶. 빌드할 때 VITE_SIGNUP_ENABLED=false면 닫음 (백엔드 AUTH_SIGNUP_ENABLED와 같이)
+// 닫혀 있으면 '무료로 시작'은 로그인으로 가고 회원가입 링크·화면은 숨김
+export const SIGNUP_ENABLED = import.meta.env.VITE_SIGNUP_ENABLED !== 'false';
 
 export const paths = {
   // 로그인 전 화면
