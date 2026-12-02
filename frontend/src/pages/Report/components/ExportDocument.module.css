@@ -95,7 +95,14 @@
   align-items: start;
 }
 
-/* PDF로 인쇄할 때 — 앱(내보내기 창 포함)은 숨기고 이 문서만 종이에 */
+/* PDF로 인쇄할 때 — 앱(내보내기 창 포함)은 숨기고 이 문서만 종이에
+   화면용 크기(1100px 너비 · 화면 글자 크기) 그대로 종이 너비에 다시 맞추면 글자·카드가 크게 나와 쪽이 많아졌음 (수정사항 #8)
+   → 그림(PNG)과 같은 1100px 배치를 그대로 두고 A4 본문 너비에 맞게 통째로 줄임 */
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
 @media print {
   :global(body[data-exporting='pdf']) > :global(#root) {
     display: none;
@@ -103,7 +110,8 @@
 
   :global(body[data-exporting='pdf']) .offscreen {
     position: static;
-    width: auto;
+    width: var(--size-export-doc);
+    zoom: var(--export-print-zoom);
   }
 
   .doc {
