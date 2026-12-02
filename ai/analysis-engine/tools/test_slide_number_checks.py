@@ -59,6 +59,12 @@ class SlideNumberChecksTest(unittest.TestCase):
         self.assertEqual(row["screen_ref"]["t"], 161)
         self.assertEqual(row["screen_ref"]["confidence"], 0.98)
 
+    def test_pdf_word_separators_keep_the_numeric_context(self):
+        lines = SLIDES.splitlines()
+        pdf_text = "\n".join(row if row.startswith("[슬라이드") else row.replace(" ", "\x01") for row in lines)
+        project = {**PROJECT, "slides_text": pdf_text, "proposal_text": PROPOSAL.replace(" ", "\x01")}
+        self.assertEqual(compare(project=project), compare())
+
     def test_equal_values_are_compared_without_a_finding(self):
         self.assertEqual(compare(SAID.replace("삼백 통", "370통")), {"compared": 1, "findings": []})
 

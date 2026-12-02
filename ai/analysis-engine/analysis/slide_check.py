@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from math import isclose, isfinite
 
 from . import crosscheck as C
+from . import strategy
 from .messages import parse_slides_text
 
 # 항목을 가릴 수 없는 시간·증감 표현은 근거 낱말에서 뺀다.
@@ -44,7 +45,8 @@ def _claim(text, number, line=0):
 
 
 def _claims(text):
-    for line, row in enumerate(text.splitlines(), 1):
+    # PDF 글꼴에서 공백 자리에 남은 제어 문자를 복원한다. 이전에 등록한 자료에도 적용된다.
+    for line, row in enumerate(strategy._clean(text).splitlines(), 1):
         for quote in re.split(r"(?<=[.!?。])\s+", row.strip()):
             for number in C._said_numbers(quote):
                 if not number["relative"]:
