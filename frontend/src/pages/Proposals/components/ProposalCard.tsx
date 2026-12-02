@@ -77,11 +77,7 @@ export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps)
       </div>
 
       <div className={styles.chips}>
-        {proposal.latestScore !== null ? (
-          <Badge level={null} text={`발표 점수 ${proposal.latestScore}점`} />
-        ) : (
-          <Badge level={null} text="리허설 전" />
-        )}
+        <Badge level={null} text={scoreChip(proposal)} />
       </div>
 
       <footer className={styles.footer}>
@@ -105,4 +101,10 @@ export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps)
       )}
     </article>
   );
+}
+
+// 점수 칩: 끝난 회차가 있으면(④단계) 점수, 점수가 안 온 회차면 '리허설 완료', 아직 없으면 '리허설 전'
+function scoreChip(proposal: ProposalSummary): string {
+  if (proposal.latestScore !== null) return `발표 점수 ${proposal.latestScore}점`;
+  return proposal.currentStep === 4 ? '리허설 완료' : '리허설 전';
 }
