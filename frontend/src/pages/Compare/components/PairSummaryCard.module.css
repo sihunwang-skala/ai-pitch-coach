@@ -1,0 +1,82 @@
+/* 두 회차 요약 (피그마 v4 card.best-worst) */
+.columns {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.column {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-width: 0;
+  padding: var(--pane-gap) var(--space-4-5);
+  border-radius: var(--radius-xl);
+  line-height: normal;
+}
+
+.good {
+  background: var(--color-compare-good-soft);
+}
+
+.bad {
+  background: var(--color-qa-miss-bg);
+}
+
+.columnTitle {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.good .columnTitle {
+  color: var(--color-qa-good);
+}
+
+.bad .columnTitle {
+  color: var(--color-qa-bad);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 군말  31회 → 14회  −55% */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+}
+
+.label {
+  margin-right: auto;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.from {
+  font-size: var(--font-base);
+  color: var(--color-text-muted);
+  white-space: pre;
+}
+
+.to {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .columns {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

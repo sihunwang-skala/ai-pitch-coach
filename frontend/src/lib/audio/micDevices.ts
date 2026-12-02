@@ -118,15 +118,22 @@ export async function openMicProbe(
   let readLevel = () => 0;
   let disconnect = () => {};
   if (context !== null) {
-    const source = context.createMediaStreamSource(stream);
-    const analyser = context.createAnalyser();
-    source.connect(analyser); // 스피커로는 내보내지 않음 (내 소리가 다시 들리지 않게)
-    const samples = new Float32Array(analyser.fftSize);
-    readLevel = () => {
-      analyser.getFloatTimeDomainData(samples);
-      return toMicLevel(samples);
-    };
-    disconnect = () => source.disconnect();
+    try {
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      source.connect(analyser); // 스피커로는 내보내지 않음 (내 소리가 다시 들리지 않게)
+      const samples = new Float32Array(analyser.fftSize);
+      readLevel = () => {
+        analyser.getFloatTimeDomainData(samples);
+        return toMicLevel(samples);
+      };
+      disconnect = () => source.disconnect();
+    } catch (error) {
+      // 소리 재기를 준비하다 실패하면 이미 연 마이크와 context를 끄고 알림 (#208 지원 님)
+      stream.getTracks().forEach((item) => item.stop());
+      void context.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   let isClosed = false;

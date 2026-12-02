@@ -10,24 +10,34 @@ import {
   followupSummary,
   formatAnswerTime,
   hasFeedback,
-  isComingNext,
   itemHeading,
+  pickState,
   setDuration,
   setMarks,
   setStatusTone,
   VERDICT_ORDER,
   verdictTone,
+  type QaPickState,
+  type QaPicks,
 } from '../qaReportRules';
 import styles from './QaReport.module.css';
+
+// + 버튼 설명 (마우스를 올리면 · 화면 읽기)
+const PICK_LABEL: Record<QaPickState, string> = {
+  none: '다음 회차에 넣을 질문으로 고르기',
+  picked: '고른 질문에서 빼기',
+  added: '다음 회차에 넣었어요',
+};
 
 interface QaThreadsProps {
   report: QaReport;
   titleId: string;
-  isBusy: boolean; // 다음 회차에 넣거나 빼는 중 — 그동안 [+]는 모두 꺼 둠 (하나씩만 보냄)
+  picks: QaPicks; // 넣으려고 골라 둔 질문 (아직 서버에 안 넣음)
+  isBusy: boolean; // 다음 회차에 넣는 중 — 그동안 [+]는 모두 꺼 둠
   onToggleNext: (question: string) => void;
 }
 
-export function QaThreads({ report, titleId, isBusy, onToggleNext }: QaThreadsProps) {
+export function QaThreads({ report, titleId, picks, isBusy, onToggleNext }: QaThreadsProps) {
   const [selected, setSelected] = useState(0);
   const current = report.sets[selected] ?? report.sets[0];
 
@@ -70,7 +80,7 @@ export function QaThreads({ report, titleId, isBusy, onToggleNext }: QaThreadsPr
               key={current.n}
               set={current}
               evaluator={evaluatorName(report, current.evaluator)}
-              isComing={(question) => isComingNext(report.comingBack, question)}
+              pickOf={(question) => pickState(report, picks, question)}
               isBusy={isBusy}
               onToggleNext={onToggleNext}
             />
@@ -136,13 +146,13 @@ function VerdictDot({ verdict }: { verdict: QaVerdict | null }) {
 function Thread({
   set,
   evaluator,
-  isComing,
+  pickOf,
   isBusy,
   onToggleNext,
 }: {
   set: QaQuestionSet;
   evaluator: string;
-  isComing: (question: string) => boolean;
+  pickOf: (question: string) => QaPickState;
   isBusy: boolean;
   onToggleNext: (question: string) => void;
 }) {
@@ -186,7 +196,7 @@ function Thread({
           evaluator={evaluator}
           isOpen={open.has(item.n)}
           onToggleOpen={() => toggle(item.n)}
-          isComing={isComing(item.question)}
+          pick={pickOf(item.question)}
           isBusy={isBusy}
           onToggleNext={() => onToggleNext(item.question)}
         />
@@ -201,7 +211,7 @@ function Turn({
   evaluator,
   isOpen,
   onToggleOpen,
-  isComing,
+  pick,
   isBusy,
   onToggleNext,
 }: {
@@ -210,7 +220,7 @@ function Turn({
   evaluator: string;
   isOpen: boolean;
   onToggleOpen: () => void;
-  isComing: boolean;
+  pick: QaPickState; // added: 이미 넣어서 못 바꿈 · picked: 골라 둠 · none
   isBusy: boolean;
   onToggleNext: () => void;
 }) {
@@ -236,14 +246,14 @@ function Turn({
           <p className={styles.bubble}>{item.question}</p>
           <button
             type="button"
-            className={styles.add}
-            aria-pressed={isComing}
-            aria-label={isComing ? '다음 회차에서 빼기' : '다음 회차에 넣기'}
-            title={isComing ? '다음 회차에 나와요 (누르면 빼기)' : '다음 회차에 넣기'}
-            disabled={isBusy}
+            className={`${styles.add} ${pick === 'added' ? styles.addLocked : ''}`}
+            aria-pressed={pick !== 'none'}
+            aria-label={PICK_LABEL[pick]}
+            title={PICK_LABEL[pick]}
+            disabled={isBusy || pick === 'added'}
             onClick={onToggleNext}
           >
-            {isComing ? '✓' : '+'}
+            {pick === 'none' ? '+' : '✓'}
           </button>
         </div>
       </div>

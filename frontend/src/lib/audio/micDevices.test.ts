@@ -157,6 +157,19 @@ describe('openMicProbe (확인 창이 잡아 두는 마이크)', () => {
     await expect(openMicProbe({ getUserMedia }, undefined, context)).rejects.toThrow();
     expect(context.close).toHaveBeenCalledTimes(1);
   });
+
+  it('소리 재기를 준비하다 실패하면 연 마이크를 끄고 AudioContext도 닫는다', async () => {
+    const { stream, track } = fakeStream();
+    const context = {
+      createMediaStreamSource: vi.fn(() => {
+        throw new Error('연결 실패');
+      }),
+      close: vi.fn(async () => undefined),
+    } as unknown as AudioContext;
+    await expect(openMicProbe(fakeMedia(stream), undefined, context)).rejects.toThrow('연결 실패');
+    expect(track.stopped).toBe(true);
+    expect(context.close).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('toMicLevel', () => {

@@ -105,6 +105,12 @@ public class LiveSessionService {
         return liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attemptId).map(LiveSession::getEngineLiveId);
     }
 
+    // 그 회차의 Q&A 발표 번호(talk_id): 녹화 회차면 실시간 받아쓰기 세션 번호, 영상을 올린 회차면 "attempt-{회차 id}"
+    // 회차 비교도 이 번호로 그 회차에 묶인 질의응답 리포트를 찾음 (CompareService)
+    public String talkIdFor(Long attemptId) {
+        return findLiveIdForAttempt(attemptId).orElse("attempt-" + attemptId);
+    }
+
     /**
      * 질의응답 음성의 발표: 마지막으로 분석이 끝난 회차와 그 리포트. talk_id는 녹화 회차면 실시간 받아쓰기 세션 번호,
      * 영상을 올린 회차면 "attempt-{회차 id}" (Q&A talk_id 규칙: 영문·숫자·-·_ 64자 이내). 끝난 회차가 없으면 빈 값
@@ -114,10 +120,7 @@ public class LiveSessionService {
         for (int i = attempts.size() - 1; i >= 0; i--) {
             Attempt attempt = attempts.get(i);
             if (attempt.getStatus() == AttemptStatus.DONE && attempt.getReportJson() != null) {
-                String talkId = liveSessionRepository.findFirstByAttemptIdOrderByIdDesc(attempt.getId())
-                        .map(LiveSession::getEngineLiveId)
-                        .orElse("attempt-" + attempt.getId());
-                return Optional.of(new QaTalkSource(attempt.getId(), talkId, attempt.getReportJson()));
+                return Optional.of(new QaTalkSource(attempt.getId(), talkIdFor(attempt.getId()), attempt.getReportJson()));
             }
         }
         return Optional.empty();
