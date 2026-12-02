@@ -1,6 +1,7 @@
 """Restore the standard Korean character map when a PDF omits it."""
 
 import gzip
+import re
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -8,6 +9,33 @@ from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, Na
 
 # https://github.com/adobe-type-tools/mapping-resources-pdf
 KOREA1_CMAP = Path(__file__).with_name("cmaps") / "Adobe-Korea1-UCS2.gz"
+
+
+def clean_spacing(text):
+    """Some exporters encode a word separator as a control character."""
+    return re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f]", " ", text)
+
+
+def extract_page_text(page, *, visitor_text=None):
+    """Read one page, sharing whitespace recovery between slides and other documents."""
+    text = (page.extract_text(visitor_text=visitor_text) if visitor_text else page.extract_text()) or ""
+    text = clean_spacing(text)
+    body = re.sub(r"\s", "", text)
+    if body and text.count(" ") / len(body) < 0.05 and re.search(r"[가-힣]", text):
+        parts = []
+        last_y = None
+
+        def collect(fragment, cm, tm, font, size):
+            nonlocal last_y
+            y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 1)
+            if last_y is not None and abs(y - last_y) > 1:
+                parts.append("\n")
+            last_y = y
+            parts.append(clean_spacing(fragment))
+
+        page.extract_text(visitor_text=collect)
+        text = re.sub(r" *\n *", "\n", re.sub(r"[ \t]+", " ", "".join(parts)))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def _dictionary(reference):

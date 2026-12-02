@@ -1223,7 +1223,7 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     pptx에 발표자 노트가 있으면 "[슬라이드 N]" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면
     그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면
     (pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
-    출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}
+    출력: {slides, titles, pages_without_text(본문이 빈 장 번호), hidden(숨긴 장 수), notes_slides, script_from_notes, script_kept, script_cleared}
     400 이유(모두 사용자 파일 문제 — 같은 파일을 다시 보내도 같은 400, 발표 건은 바뀌지 않음): pptx·pdf가 아님,
     파일이 망가져 못 읽음(zip이 아닌 pptx, 잘린 pdf 등), PDF 글자가 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106).
     이 API가 채우는 칸은 slides_text·slide_titles·(pptx 노트가 있으면) script_text 셋뿐이다. 메시지(messages)는
@@ -1240,16 +1240,22 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
         # 망가진 파일은 예전엔 500 → 백엔드가 "엔진 연결 실패"로 보고 분석 때마다 다시 보냄. 사용자 파일 문제이니 400 (PR #100 리뷰, 구현기록 107)
         # zip이 아닌 pptx(BadZipFile), 슬라이드 XML이 빠진 pptx(KeyError), 잘린·암호 pdf(pypdf 오류) 등 읽기 중 나는 오류를 모두 400으로
         try:
-            slides = M.load_slides(tmp.name)
-            hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
+            if suffix == ".pptx":
+                slides, hidden = M.visible_pptx_slides(tmp.name)
+            else:
+                slides, hidden = M.load_slides(tmp.name), 0
         except Exception as e:
             raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
     # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
+    pages_without_text = [s["n"] for s in slides if not s["text"].strip()]
+    if len(pages_without_text) == len(slides) and not any(s.get("notes") for s in slides):
+        raise HTTPException(400, "발표 자료에서 본문이나 발표자 노트를 읽을 수 없습니다. 이미지로 된 장표는 글자가 포함된 PDF나 PPTX로 올려 주세요.")
     bad = M.hangul_garbled("\n".join(x["text"] for x in slides)) if suffix == ".pdf" else None
     if bad:
         raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. pptx로 올리거나 원본에서 PDF를 다시 만들어 주세요")
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
-    pr["slide_titles"] = "\n".join(M.slide_titles(slides))
+    titles = M.slide_titles(slides)
+    pr["slide_titles"] = "\n".join(titles)
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
     notes = M.notes_script(slides)
     had_script = bool((pr.get("script_text") or "").strip())
@@ -1262,7 +1268,7 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     elif cleared:
         pr["script_text"] = ""
     save_project(pr)
-    return {"slides": len(slides), "titles": pr["slide_titles"].splitlines(), "hidden": hidden,
+    return {"slides": len(slides), "titles": titles, "pages_without_text": pages_without_text, "hidden": hidden,
             "notes_slides": sum(1 for x in slides if x.get("notes")),
             "script_from_notes": bool(notes) and not kept, "script_kept": kept, "script_cleared": cleared}
 
@@ -1289,7 +1295,7 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
          같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다
     """
     pr = get_project(pid)
-    slides = M.parse_slides_text(pr.get("slides_text", ""))
+    slides = M.parse_slides_text(pr.get("slides_text", ""), pr.get("slide_titles"))
     proposal, rfp = (pr.get("proposal_text") or "").strip(), (pr.get("rfp_text") or "").strip()
     if not slides and not (pr.get("script_text") or "").strip() and not proposal:
         if rfp:
@@ -1315,7 +1321,7 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
     finally:
         lock.release()
     from analysis import msgquality  # 후보 품질 경고(점수 밖, 구현기록 156)
-    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""))
+    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""), pr.get("slide_titles"))
     r["saved"] = save
     if save:
         pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
@@ -1360,25 +1366,7 @@ def pdf_text(reader):
     """PDF 글자 뽑기. 띄어쓰기를 제어 문자(\\x01)로 넣은 PDF는 pypdf가 그 문자를 버려 띄어쓰기가 사라진다
     (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다."""
     pdf_fonts.restore_korean_cmaps(reader)
-    out = []
-    for page in reader.pages:
-        t = page.extract_text() or ""
-        body = re.sub(r"\s", "", t)
-        if body and t.count(" ") / len(body) < 0.05 and re.search(r"[가-힣]", t):
-            parts, last_y = [], None
-
-            def visit(text, cm, tm, fd, fs):
-                nonlocal last_y
-                y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 1)
-                if last_y is not None and abs(y - last_y) > 1:
-                    parts.append("\n")
-                last_y = y
-                parts.append(re.sub(r"[\x00-\x08\x0b-\x1f]", " ", text))
-            page.extract_text(visitor_text=visit)
-            t = re.sub(r"[ \t]+", " ", "".join(parts))
-            t = re.sub(r" *\n *", "\n", t)
-        out.append(re.sub(r"\n{3,}", "\n\n", t).strip())
-    return "\n\n".join(out).strip()
+    return "\n\n".join(pdf_fonts.extract_page_text(page) for page in reader.pages).strip()
 
 
 @app.post("/api/extract")

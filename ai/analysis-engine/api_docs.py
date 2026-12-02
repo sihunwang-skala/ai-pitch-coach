@@ -149,6 +149,7 @@ class FailedReport(BaseModel):
 class SlidesUploaded(BaseModel):
     slides: int = Field(description="읽은 슬라이드 수 (숨긴 것 뺌)")
     titles: list[str]
+    pages_without_text: list[int] = Field(description="본문 글자를 추출하지 못한 슬라이드 번호 (노트 제외)")
     hidden: int = Field(description="빼낸 숨긴 슬라이드 수")
     notes_slides: int = Field(description="발표자 노트가 있는 슬라이드 수")
     script_from_notes: bool = Field(description="노트로 스크립트를 채웠나")

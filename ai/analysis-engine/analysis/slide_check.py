@@ -1,8 +1,11 @@
 """[J1] 화면에 떠 있던 장의 숫자를 실제 발화 및 제안서와 대조한다."""
 import os
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
+from itertools import accumulate
 from math import isclose, isfinite
+from unicodedata import normalize
 
 from . import crosscheck as C
 from . import strategy
@@ -35,22 +38,33 @@ def enabled():
     return os.environ.get("SLIDE_NUMBER_CHECK") == "1"
 
 
-def _claim(text, number, line=0):
+def _claim(source, text, number, line=0):
     a, b, unit = number["a"], number["b"], number["unit"]
     topic = C.stems(C._num_window(text, a, b)) - GENERIC
-    return Claim(number["v"], unit, number["frag"], text, line,
+    frag = number["frag"]
+    if source != text:
+        # 숫자 규칙은 NFC 사본의 위치를 준다. 원문 인용 안에서 정확히 같은 조각을 가리키도록
+        # 양쪽을 공통 NFD 길이로 환산한다(한 어절 안에 조합형·완성형이 섞여도 됨).
+        offsets = list(accumulate((len(normalize("NFD", c)) for c in source), initial=0))
+        start = len(normalize("NFD", text[:a]))
+        end = start + len(normalize("NFD", text[a:b]))
+        frag = source[bisect_left(offsets, start):bisect_left(offsets, end)]
+    return Claim(number["v"], unit, frag, source, line,
                  C._count_role(text, a, b) if unit == "건" else None,
                  C._is_total(text, a), number["approx"],
                  {TOPIC_ALIASES.get(word, word) for word in topic})
+
+
+def _reference_claims(quote, line):
+    text = normalize("NFC", quote)
+    return [_claim(quote, text, n, line) for n in C._said_numbers(text) if not n["relative"]]
 
 
 def _claims(text):
     # PDF 글꼴에서 공백 자리에 남은 제어 문자를 복원한다. 이전에 등록한 자료에도 적용된다.
     for line, row in enumerate(strategy._clean(text).splitlines(), 1):
         for quote in re.split(r"(?<=[.!?。])\s+", row.strip()):
-            for number in C._said_numbers(quote):
-                if not number["relative"]:
-                    yield _claim(quote, number, line)
+            yield from _reference_claims(quote, line)
 
 
 def _pick_reference(speech, claims):
@@ -100,7 +114,7 @@ def _screen_reference(slide, screen):
     claims = []
     for i, line in enumerate(lines):
         if line["confidence"] >= MIN_OCR_CONFIDENCE:
-            claims.extend(_claim(line["text"], n, i) for n in C._said_numbers(line["text"]) if not n["relative"])
+            claims.extend(_reference_claims(line["text"], i))
     claim, tied = _pick_reference(slide, claims)
     if not claim or tied:
         return None, tied
@@ -128,11 +142,10 @@ def _resolve_rechecks(pending, reread):
             yield {**row, "screen_ref": ref}, mismatch
 
 
-def _timed_tokens(sentence, words):
-    text = sentence["text"]
+def _timed_tokens(text, sentence, words):
     tokens = C._sentence_words(sentence, words)
     parts = list(re.finditer(r"\S+", text))
-    if [m[0] for m in parts] != [word["word"].strip() for word in tokens]:
+    if [m[0] for m in parts] != [normalize("NFC", word["word"].strip()) for word in tokens]:
         return []
     return [(m.start(), m.end(), word) for m, word in zip(parts, tokens)]
 
@@ -150,7 +163,7 @@ def check(project, sentences, words, marks, duration, *, video_source=False, rer
 
     compared, findings, pending = 0, [], []
     for sentence in sentences:
-        text = sentence["text"]
+        text = normalize("NFC", sentence["text"])
         numbers = C._said_numbers(text)
         if not numbers:
             continue
@@ -162,9 +175,9 @@ def check(project, sentences, words, marks, duration, *, video_source=False, rer
         page, start, end, screen = window
         if not deck.get(page):
             continue
-        tokens = _timed_tokens(sentence, words)
+        tokens = _timed_tokens(text, sentence, words)
         for i, number in enumerate(numbers):
-            spoken = _claim(text, number)
+            spoken = _claim(sentence["text"], text, number)
             spoken_tokens = [w for a, b, w in tokens if a < number["b"] and b > number["a"]]
             if number["relative"] or not spoken_tokens or C._correction(text, numbers, i) or C._odd_unit(text, number):
                 continue

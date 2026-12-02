@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from unicodedata import normalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -46,6 +47,26 @@ def compare(text=SAID, start=169.0, marks=MARKS, project=PROJECT, reread=None):
 
 
 class SlideNumberChecksTest(unittest.TestCase):
+    def test_decomposed_korean_preserves_source_quotes_and_spoken_time(self):
+        def nfd(text):
+            return normalize("NFD", text)
+
+        project = {"slides_text": "\n".join(s if s.startswith("[") else nfd(s) for s in SLIDES.splitlines()),
+                   "proposal_text": nfd(PROPOSAL)}
+        marks = [{**MARKS[0], "screen_ocr": screen_at(161, nfd(SCREEN_TEXT))}]
+        # 문장과 Whisper 낱말의 유니코드 표기가 달라도 같은 낱말의 시각과 확신값을 쓴다.
+        sentence, words = utterance(SAID, 169)
+        spoken_source = SAID.replace("반복", nfd("반복")).replace("삼백", nfd("삼백"))
+        sentence["text"] = spoken_source
+        row, = slide_check.check(project, [sentence], words, marks, 210, video_source=True)["findings"]
+        self.assertEqual((row["slide"], row["t"], row["speech"]["value"], row["screen_ref"]["value"]),
+                         (6, 170.2, 300, 370))
+        self.assertEqual((row["speech"]["quote"], row["speech"]["frag"]), (spoken_source, nfd("삼백") + " 통"))
+        self.assertEqual(row["screen_ref"]["quote"], nfd(SCREEN_TEXT))
+        for role in ("screen_ref", "slide_ref", "proposal_ref"):
+            self.assertEqual(row[role]["frag"], nfd("370통"))
+            self.assertIn(row[role]["frag"], row[role]["quote"])
+
     def test_uses_page_and_numeric_word_time(self):
         result = compare()
         self.assertEqual(result["compared"], 1)

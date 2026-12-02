@@ -47,10 +47,20 @@ def make_pptx(slides):
     return buf.getvalue()
 
 
-def make_pdf():
+def make_pdf(*, blank=False):
     from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
     w = PdfWriter()
-    w.add_blank_page(width=200, height=200)
+    page = w.add_blank_page(width=200, height=200)
+    if not blank:
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                                 NameObject("/Subtype"): NameObject("/Type1"),
+                                 NameObject("/BaseFont"): NameObject("/Helvetica")})
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F"): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F 12 Tf 10 25 Td (Rehearsal) Tj ET")
+        page[NameObject("/Contents")] = w._add_object(stream)
     out = io.BytesIO()
     w.write(out)
     return out.getvalue()
@@ -89,7 +99,16 @@ def main():
     assert s == "[슬라이드 1]\n직접 적은 대본" and not j["script_cleared"], (j, s)
     j, s = up("slides.pptx", v1)  # 6
     assert s == "[슬라이드 1]\n직접 적은 대본" and j["script_kept"], (j, s)
-    print("통과: 6개")
+    # 글 없는 PDF는 이미 등록한 자료/대본을 비우기 전에 거절한다.
+    before = c.get(f"/api/projects/{pid}").json()
+    rejected = c.post(f"/api/projects/{pid}/slides?replace_script=true",
+                      files={"file": ("blank.pdf", make_pdf(blank=True), "application/pdf")})
+    assert rejected.status_code == 400 and c.get(f"/api/projects/{pid}").json() == before
+    j, _ = up("slides.pptx", make_pptx([("첫 장", None), ("", None)]))
+    assert j["pages_without_text"] == [2] and j["titles"] == ["첫 장", ""], j
+    j, s = up("slides.pptx", make_pptx([("", "이미지를 설명하는 노트")]), replace=True)
+    assert j["pages_without_text"] == [1] and "이미지를 설명하는 노트" in s
+    print("통과: 9개")
 
 
 if __name__ == "__main__":
