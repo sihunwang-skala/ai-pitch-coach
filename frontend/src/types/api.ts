@@ -35,10 +35,55 @@ export interface CompareMetric {
   deltaLevel: BadgeLevel | null; // 변화가 좋은지 나쁜지. 판단하지 않으면 null
 }
 
+// ── 회차 비교 v4 (피그마 '리포트 · 회차 비교') — 백엔드가 아직 주지 않는 칸 (합의용 초안) ──
+// 회차마다 숫자만 오고, 고른 두 회차의 차이·목표 판정은 화면이 계산함 (pages/Compare/compareRules.ts)
+// 어느 두 회차를 비교할지 화면에서 고르기 때문 (첫 회차와 / 직전 회차와 / 직접 고르기)
+
+// 항목 점수 한 줄 (전달력 · 시선·안정감 · 구성)
+export interface CompareItemScore {
+  key: string; // 엔진 항목 이름, 예 'delivery'
+  label: string;
+  score100: number | null; // 100점. 측정 못 했으면 null
+}
+
+// 그 회차에 묶인 질의응답 연습의 숫자 (비율은 화면이 계산)
+export interface CompareQa {
+  questionCount: number; // 받은 질문(= 전체 답변) 수
+  followupReceived: number; // 받은 꼬리질문 수
+  followupHandled: number; // 받아낸 꼬리질문 수 (판정이 '맞음'인 꼬리질문)
+  unanswered: number; // 답 못한 답변 수
+}
+
+export interface CompareRound {
+  attemptId: number;
+  attemptNo: number; // 1부터 시작
+  date: string; // 연습한 시각, 예 '2026-11-12T14:07:00'
+  total100: number | null; // 발표 점수 100점 (발표 리포트의 ReportScore.total100과 같은 값)
+  items: CompareItemScore[]; // 회차마다 같은 순서
+  durationSec: number | null; // 발표 시간(초)
+  fillerCount: number | null; // 군말 횟수
+  fillerInRange: boolean | null; // 군말이 기준 안인지. 모르면 null
+  fillerWords: { word: string; count: number }[]; // 자주 나온 군말, 많이 나온 것부터
+  gazeRatio: number | null; // 화면(청중)을 본 비율 0~1
+  keywords: { text: string; delivered: boolean }[] | null; // 핵심 키워드마다 전달했는지. 키워드 없이 분석했으면 null
+  qa: CompareQa | null; // 그 회차에 묶인 질의응답 연습이 없으면 null
+}
+
+// 목표 값 — 화면에 숫자를 박아 두지 않게 서버가 줌
+export interface CompareTargets {
+  presentationMinutes: number | null; // 제한 시간(분). 안 정했으면 null
+  gazeRatio: number; // 시선 유지 목표 (예 0.6 = 60% 이상)
+  followupHandledRatio: number; // 꼬리질문 받아낸 비율 목표 (예 0.7 이상)
+  unansweredRatio: number; // 답 못한 비율 목표 (예 0.1 이하)
+}
+
 export interface CompareView {
   attempts: CompareAttempt[]; // 회차 번호 오름차순. 회차가 없으면 빈 배열
   metrics: CompareMetric[];
   coachingPoints: string[]; // 다음 회차 코칭 포인트. 없으면 빈 배열
+  // 아래 둘은 백엔드가 주기 시작하면 '?'를 뺌. 없으면 화면은 예전 모양(표 · 막대)을 보여 줌
+  rounds?: CompareRound[]; // 회차 번호 오름차순, attempts와 같은 회차
+  targets?: CompareTargets;
 }
 
 // 내 제안 목록 — 카드 하나 (GET /api/proposals)

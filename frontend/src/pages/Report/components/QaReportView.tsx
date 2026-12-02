@@ -1,17 +1,20 @@
 // pages/Report/components/QaReportView.tsx — 질의응답 리포트 (다 만든 리포트, 피그마 v5 '리포트 · 질의응답 리포트')
 // 위에서부터: 평가위원별로 보면 → 이번 질의응답 전체 → 질문과 꼬리질문(왼쪽 목록 · 오른쪽 대화) → 답하지 못한 질문 → 다음 연습에 다시 나오는 질문
+import { useState } from 'react';
 import { Toast } from '@/components';
 import { useToast } from '@/hooks/useToast';
 import { useNextQaRoundMutation } from '@/queries/qaReport';
-import type { QaEvaluatorCard, QaNextRoundRequest, QaReport } from '@/types/api';
+import type { QaEvaluatorCard, QaReport } from '@/types/api';
 import {
   evaluatorBadge,
   evaluatorCountsText,
   evaluatorTone,
-  toggleNextRound,
+  NO_PICKS,
+  togglePick,
   totalQuestions,
   verdictCountTone,
   verdictCounts,
+  type QaPicks,
   type QaTone,
 } from '../qaReportRules';
 import { QaNextRound } from './QaNextRound';
@@ -24,24 +27,31 @@ interface QaReportViewProps {
 }
 
 export function QaReportView({ proposalId, report }: QaReportViewProps) {
-  // + 버튼 · '다음 회차에 넣기'가 같이 씀. 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
+  // 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
   const nextRound = useNextQaRoundMutation(proposalId);
   const { toast, showToast } = useToast();
-
-  // 실패 문구는 서버 것 그대로 (409 QA_TALK_GONE: 서버가 다시 켜져 이 연습을 잊음 — 피그마 토스트)
-  function changeNextRound(body: QaNextRoundRequest, done?: string) {
-    if (nextRound.isPending) return;
-    nextRound.mutate(body, {
-      onSuccess: () => {
-        if (done !== undefined) showToast(done);
-      },
-      onError: (error) => showToast(error.message),
-    });
-  }
+  // + 버튼 · 체크 칸은 고르기만 함. [다음 회차에 넣기]를 눌러야 서버에 넣고, 넣은 질문은 더는 못 뺌
+  const [picks, setPicks] = useState<QaPicks>(NO_PICKS);
+  const [hasAddedNow, setHasAddedNow] = useState(false); // 이 화면에서 넣었는지 — '다시 나오는 질문' 칸을 보여 줌
 
   function toggleQuestion(question: string) {
-    const body = toggleNextRound(report.comingBack, question);
-    changeNextRound(body, body.add.length > 0 ? '다음 연습에 넣었어요' : '다음 연습에서 뺐어요');
+    setPicks((current) => togglePick(report, current, question));
+  }
+
+  // 실패 문구는 서버 것 그대로 (409 QA_TALK_GONE: 서버가 다시 켜져 이 연습을 잊음 — 피그마 토스트)
+  function addToNextRound(questions: string[]) {
+    if (nextRound.isPending || questions.length === 0) return;
+    nextRound.mutate(
+      { add: questions, remove: [] },
+      {
+        onSuccess: () => {
+          setHasAddedNow(true);
+          setPicks((current) => ({ ...current, picked: [] })); // 넣은 줄은 '다시 나오는 질문'으로 감
+          showToast(`${questions.length}개를 다음 연습에 넣었어요`);
+        },
+        onError: (error) => showToast(error.message),
+      },
+    );
   }
 
   return (
@@ -80,18 +90,17 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
         <QaThreads
           report={report}
           titleId="qa-threads-title"
+          picks={picks}
           isBusy={nextRound.isPending}
           onToggleNext={toggleQuestion}
         />
         <QaNextRound
           report={report}
+          picks={picks}
+          hasAddedNow={hasAddedNow}
           isPending={nextRound.isPending}
-          onAdd={(questions) =>
-            changeNextRound(
-              { add: questions, remove: [] },
-              `${questions.length}개를 다음 연습에 넣었어요`,
-            )
-          }
+          onToggle={toggleQuestion}
+          onAdd={addToNextRound}
         />
       </section>
       {toast !== null && <Toast message={toast} />}

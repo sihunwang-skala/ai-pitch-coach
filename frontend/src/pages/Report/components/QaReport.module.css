@@ -304,12 +304,12 @@ button.chip:focus-visible {
   gap: var(--space-4-5);
 }
 
-/* 왼쪽 질문 목록 — 높이는 대화 칸과 같게 고정, 넘으면 스크롤 (피그마 '대화가 짧을 때'도 같은 높이) */
+/* 왼쪽 질문 목록 — 질문 수만큼만 차지하고, 6개를 넘으면 스크롤 (대화 칸과 같은 줄이라 둘 중 긴 쪽 높이에 맞춰짐) */
 .questionList {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  height: var(--size-qa-pane);
+  max-height: var(--size-qa-pane);
   margin: 0;
   padding: 0 var(--space-4) 0 0;
   overflow-y: auto;
@@ -407,12 +407,12 @@ button.chip:focus-visible {
   background: var(--tone);
 }
 
-/* 오른쪽 대화 — 넘으면 스크롤 */
+/* 오른쪽 대화 — 내용만큼만 차지하고, 가장 큰 높이를 넘으면 스크롤 */
 .thread {
   display: flex;
   flex-direction: column;
   gap: var(--space-3-5);
-  height: var(--size-qa-pane);
+  max-height: var(--size-qa-pane);
   padding: var(--space-4-5) var(--space-qa-thread-x);
   overflow-y: auto;
   border-radius: var(--radius-qa-inner);
@@ -515,7 +515,7 @@ button.chip:focus-visible {
   color: var(--color-text-sub);
 }
 
-/* 동그라미 + : 다음 회차에 넣기 (넣었으면 채워진 ✓) */
+/* 동그라미 + : 다음 회차에 넣을 질문 고르기 (골라 두면 테두리만 파란 ✓, 넣었으면 채워진 ✓) */
 .add {
   display: flex;
   flex-shrink: 0;
@@ -535,14 +535,21 @@ button.chip:focus-visible {
 
 .add[aria-pressed='true'] {
   border-color: var(--color-primary);
-  background: var(--color-primary);
   font-size: var(--font-sm);
-  color: var(--color-on-primary);
+  color: var(--color-primary);
 }
 
 .add:disabled {
   cursor: wait;
   opacity: 0.6;
+}
+
+/* 이미 넣은 질문 — 채워진 ✓, 흐리게 하지 않고 누를 수 없음 (골라 둔 ✓와 헷갈리지 않게, #219 리뷰 4) */
+.add.addLocked:disabled {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  cursor: default;
+  opacity: 1;
 }
 
 .add:focus-visible {

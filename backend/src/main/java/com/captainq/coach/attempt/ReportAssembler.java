@@ -34,9 +34,9 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class ReportAssembler {
 
-    // 항목 점수 표시 순서. jsonb는 키 순서를 보존하지 않고(키 길이 → 글자 순으로 다시 정렬) 저장해서
+    // 항목 점수 표시 순서 (회차 비교 CompareRoundReader도 같은 순서). jsonb는 키 순서를 보존하지 않고(키 길이 → 글자 순으로 다시 정렬) 저장해서
     // 엔진이 준 순서를 믿을 수 없음 → 카드처럼 여기서 고정. 목록에 없는 새 항목은 맨 뒤에
-    private static final List<String> ITEM_ORDER =
+    public static final List<String> ITEM_ORDER =
             List.of("speech_rate", "delivery", "confidence", "tone_manner", "structure");
 
     // 지표 점수가 이 값이면 기준 안 (엔진 scoring.part_score: 만점 기준을 채우면 5점). 미만이면 기준 밖
@@ -60,7 +60,7 @@ public class ReportAssembler {
      * 저장된 5점 점수로 계산해서, 100점 칸이 없는 옛 리포트(형식 1.4 이전)와 새 리포트가 같은 규칙이 됨.
      * +1e-9: 4.1 − 1이 컴퓨터에선 3.0999…라 77.5가 77.4999…로 계산돼 77로 내려감 → 아주 작은 값을 더해 78로 (엔진과 같은 처리)
      */
-    public static Integer toHundred(Double score) { // 내 제안 카드의 최근 점수(ProposalProgress)도 같은 식
+    public static Integer toHundred(Double score) { // 회차 비교·내 제안 카드의 최근 점수(ProposalProgress)도 같은 식
         return score == null ? null : (int) Math.round((score - 1) / 4 * 100 + 1e-9);
     }
 

@@ -1,4 +1,6 @@
-// pages/Compare/ComparePage.tsx — 회차 비교 화면: 회차별 지표·점수 추이·코칭 포인트 (2회차부터 비교)
+// pages/Compare/ComparePage.tsx — 회차 비교 화면
+// 서버가 회차별 숫자(rounds · targets)를 주면 피그마 v4 모양(두 회차 고르기 · 꺾은선 · 지표 카드),
+// 아직 안 주면 예전 모양(회차별 지표 표 · 점수 막대 · 코칭 포인트)을 보여 줌
 import { useNavigate, useParams } from 'react-router';
 import { Button, Card, Loading, Toast } from '@/components';
 import { useToast } from '@/hooks/useToast';
@@ -6,8 +8,10 @@ import { paths } from '@/paths';
 import { useCompareQuery } from '@/queries/compare';
 import { parseId } from '@/utils/params';
 import { CoachingPoints } from './components/CoachingPoints';
+import { CompareBoard } from './components/CompareBoard';
 import { MetricTable } from './components/MetricTable';
 import { ScoreChart } from './components/ScoreChart';
+import { SingleRoundView } from './components/SingleRoundView';
 import { COMPARE_NOTICE, getCompareState } from './compareState';
 import { formatAttemptNo, toMetricText } from './metricText';
 import styles from './ComparePage.module.css';
@@ -27,8 +31,23 @@ export function ComparePage() {
   if (isPending) return <Loading />;
   if (error) return <p className={styles.error}>{error.message}</p>;
 
-  const { attempts, metrics, coachingPoints } = compare;
+  const { attempts, metrics, coachingPoints, rounds, targets } = compare;
   const state = getCompareState(attempts);
+
+  // 피그마 v4 모양 — 서버가 회차별 숫자를 줄 때
+  if (rounds !== undefined && targets !== undefined && rounds.length > 0) {
+    if (rounds.length === 1) {
+      const only = rounds[0];
+      return (
+        <SingleRoundView
+          round={only}
+          targets={targets}
+          onOpenReport={() => navigate(paths.report(proposalId, only.attemptId))}
+        />
+      );
+    }
+    return <CompareBoard rounds={rounds} targets={targets} />;
+  }
 
   // 회차가 없거나 1개뿐이면 표 대신 안내만 보여 줌
   if (state !== 'READY') {

@@ -27,6 +27,7 @@ export interface MicCheck {
   level: number; // 소리 크기 0~1 (창이 열려 있을 때만)
   heard: boolean; // 지금 마이크로 소리가 한 번이라도 잡혔는지
   retry: () => void;
+  retryWithDefault: () => void; // 고른 마이크를 풀고 기본 마이크로 다시 확인 (고른 마이크가 안 열릴 때)
 }
 
 // enabled가 false면 아무것도 묻지 않음 — 질의응답을 쓸 수 없는 배포 화면에서 권한 창이 뜨지 않게
@@ -134,6 +135,16 @@ export function useMicCheck(enabled: boolean, live: boolean): MicCheck {
     setAttempt((value) => value + 1);
   }, []);
 
+  // 고른(기억해 둔) 마이크가 안 열려 막혔을 때: 기억을 지우고 기본 마이크로 다시 확인 (#208 지원 님)
+  // chosenId가 바뀌면 위 1) effect가 다시 돌지만, 이미 ''였을 때도 다시 확인하도록 attempt도 올림
+  const retryWithDefault = useCallback(() => {
+    saveChosenMic('');
+    setChosenId('');
+    setHeard(false);
+    setStatus('checking');
+    setAttempt((value) => value + 1);
+  }, []);
+
   return {
     status,
     label,
@@ -144,5 +155,6 @@ export function useMicCheck(enabled: boolean, live: boolean): MicCheck {
     level,
     heard,
     retry,
+    retryWithDefault,
   };
 }

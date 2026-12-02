@@ -4,6 +4,8 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareAttempt;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
+import com.captainq.coach.compare.dto.CompareView.CompareRound;
+import com.captainq.coach.compare.dto.CompareView.CompareTargets;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -15,6 +17,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -28,14 +31,29 @@ public class CompareAssembler {
 
     private static final String NO_VALUE = "-"; // 그 회차 리포트에 값이 없을 때 표에 넣는 글자
 
+    // v4 화면의 목표 값 (피그마 '리포트 · 회차 비교'의 값). 엔진 기준표에는 "만점" 기준만 있어서 화면 목표는 여기서 정함
+    // 바꾸면 화면 문구("목표 60% 이상" 등)도 같이 바뀜
+    static final double TARGET_GAZE_RATIO = 0.6;
+    static final double TARGET_FOLLOWUP_HANDLED_RATIO = 0.7;
+    static final double TARGET_UNANSWERED_RATIO = 0.1;
+
     private final JsonMapper jsonMapper; // Spring이 만들어 둔 JSON 변환기를 받아 씀 (설정을 한 곳에서 관리)
 
-    /**
-     * @param attempts 분석이 끝난(DONE) 회차만, 회차 번호 오름차순
-     */
+    // 질의응답·발표 시간 없이 (예전 화면 칸만 보는 시험용)
     public CompareView assemble(List<Attempt> attempts) {
+        return assemble(attempts, Map.of(), null);
+    }
+
+    /**
+     * @param attempts            분석이 끝난(DONE) 회차만, 회차 번호 오름차순
+     * @param qaReports           회차 id → 그 회차 발표로 한 질의응답의 마지막 리포트 원본 JSON (없는 회차는 빠짐)
+     * @param presentationMinutes 제안의 발표 시간(분). 안 정했으면 null
+     */
+    public CompareView assemble(List<Attempt> attempts, Map<Long, String> qaReports, Integer presentationMinutes) {
+        CompareTargets targets = new CompareTargets(presentationMinutes, TARGET_GAZE_RATIO,
+                TARGET_FOLLOWUP_HANDLED_RATIO, TARGET_UNANSWERED_RATIO);
         if (attempts.isEmpty()) {
-            return new CompareView(List.of(), List.of(), List.of());
+            return new CompareView(List.of(), List.of(), List.of(), List.of(), targets);
         }
         List<JsonNode> reports = attempts.stream().map(this::parseReport).toList();
 
@@ -59,7 +77,15 @@ public class CompareAssembler {
                 metric("OMISSION", "내용 누락", omissions, 0, "곳", "", decideLevel(omissions, false)),
                 metric("SCORE", "발표 점수", scores, 1, "", "", decideLevel(scores, true)));
 
-        return new CompareView(compareAttempts, metrics, coachingPoints(reports.getLast()));
+        List<CompareRound> rounds = new ArrayList<>();
+        for (int i = 0; i < attempts.size(); i++) {
+            Attempt attempt = attempts.get(i);
+            // 저장 전 회차는 id가 null (Map.of는 null 키를 찾으면 예외)
+            String qaJson = attempt.getId() == null ? null : qaReports.get(attempt.getId());
+            rounds.add(CompareRoundReader.read(attempt, rehearsedDate(attempt), reports.get(i),
+                    parseQaReport(attempt.getId(), qaJson)));
+        }
+        return new CompareView(compareAttempts, metrics, coachingPoints(reports.getLast()), rounds, targets);
     }
 
     // 회차 날짜 = 실제로 연습한 시각. createdAt은 우리 DB에 저장된 시각이라 엔진에서 가져온 회차는 연습한 날과 다름.
@@ -162,6 +188,19 @@ public class CompareAssembler {
         } catch (JacksonException e) {
             log.warn("리포트를 읽지 못함 attemptId={}", attempt.getId()); // 리포트 내용은 로그에 찍지 않음 (컨벤션 7절)
             return jsonMapper.createObjectNode();
+        }
+    }
+
+    // 저장해 둔 질의응답 리포트. 없거나 깨졌으면 null (그 회차는 질의응답 숫자 없이)
+    private JsonNode parseQaReport(Long attemptId, String json) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            return jsonMapper.readTree(json);
+        } catch (JacksonException e) {
+            log.warn("질의응답 리포트를 읽지 못함 attemptId={}", attemptId); // 질문·답 받아쓰기라 내용은 안 찍음
+            return null;
         }
     }
 
