@@ -34,8 +34,8 @@ import java.util.List;
 /**
  * 로그인 규칙 (12/2 인서 님)
  * - /api/auth/signup·login·logout·oauth2/**, /api/health는 누구나. 나머지 /api/**는 로그인 필요 → 401 {code:UNAUTHORIZED}
- *   단 auth.required=false(AUTH_REQUIRED, 기본)면 /api/auth/me만 막고 나머지는 지금처럼 열어 둠.
- *   프론트가 계정 5개도 서버 로그인으로 바꿔 배포되고 재로그인까지 확인된 뒤 켬 (#204 리뷰: 단계적 전환)
+ *   단 auth.required=false(AUTH_REQUIRED, 기본은 true)면 /api/auth/me만 막고 나머지는 예전처럼 열어 둠.
+ *   옛 프론트(계정 5개를 브라우저에서만 로그인)를 잠깐 살려야 할 때만 끔. 꺼져 있으면 새 가입도 닫힘 (AuthService.signupOpen)
  * - /api 밖(Swagger, /internal/engine-archive 등 엔진이 부르는 주소)은 지금처럼 열어 둠 (엔진 보관함은 자체 토큰으로 막음)
  * - 세션을 안 만듦: 로그인은 JWT 쿠키(AuthTokenService), 간편 로그인 중간 상태도 쿠키(CookieAuthorizationRequestRepository)
  * - CSRF: Spring CSRF 토큰 대신 Origin 검사(OriginCheckFilter). 운영 주소가 다른 팀과 상위 도메인을 나눠 써서
