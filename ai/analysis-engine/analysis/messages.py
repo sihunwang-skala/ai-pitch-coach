@@ -23,7 +23,7 @@ from collections import Counter
 import zipfile
 from pathlib import Path
 
-from . import crosscheck, llm
+from . import crosscheck, llm, pdf_fonts
 
 # LLM 답 형식: 메시지마다 text(주장 한 문장), slide(번호), quote(근거 구절 그대로 복사), why(고른 이유)
 SCHEMA = {"type": "object", "properties": {"messages": {"type": "array", "items": {"type": "object", "properties": {
@@ -256,7 +256,9 @@ def pdf_slides(path):
     입력: pdf 파일 경로 / 출력: [{n, text}]. pypdf로 쪽마다 글자를 꺼낸다. 스캔(이미지) PDF는 글자가 없다 (구현기록 14).
     """
     from pypdf import PdfReader
-    return [{"n": i, "text": (p.extract_text() or "").strip()} for i, p in enumerate(PdfReader(str(path)).pages, 1)]
+    reader = PdfReader(str(path))
+    pdf_fonts.restore_korean_cmaps(reader)
+    return [{"n": i, "text": (p.extract_text() or "").strip()} for i, p in enumerate(reader.pages, 1)]
 
 
 def load_slides(path):
