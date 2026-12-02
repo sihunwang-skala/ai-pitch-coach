@@ -61,7 +61,23 @@ def main():
     assert [x["term"] for x in strategy.auto_terms("1. 과 업 명 : 2026년 어업고용인력 실태조사 연구")] == ["어업고용인력 실태조사 연구"]
     # 7. 배점표 구역 끝 "소 계 100"(부문 소계 "소 계 20"과 가름)
     assert strategy._grand_subtotal("소 계 100") and not strategy._grand_subtotal("소 계 20")
-    print("자동 후보 시험 통과 7/7")
+    # 8. 지원 님 재리뷰(구현기록 206): 제안사 역할이 서로 다른 회사 둘이면 확정 안 함 + RC3 확인 안 함 / 같은 회사 반복은 하나로 /
+    #    한 줄 표에서 협력사가 앞 칸의 제안사 역할을 물려받지 않음
+    two_own = "제안사: 주식회사 큐랩\n주관사: 주식회사 나무솔"
+    got = rules.auto_targets({"proposal_text": two_own})
+    assert got["company_names"] is None and got["company_candidates"] == ["큐랩", "나무솔"], got
+    r = {c["id"]: c for c in rules.check_all({"proposal_text": two_own}, [{"start": 1.0, "end": 3.0, "text": "나무솔입니다"}], 200)["checks"]}
+    assert r["RC3"]["status"] == rules.ST_SKIP, r["RC3"]
+    assert rules.auto_targets({"proposal_text": "제안사: 주식회사 큐랩\n대표사: 주식회사 큐랩"})["company_names"]["value"] == ["큐랩"]
+    one_line = "제안사: 주식회사 큐랩 | 협력사: 주식회사 나무솔"
+    assert rules.auto_targets({"proposal_text": one_line})["company_names"]["value"] == ["큐랩"]
+    assert rules.auto_targets({"proposal_text": "협력사: 주식회사 나무솔 | 제안사: 주식회사 큐랩"})["company_names"]["value"] == ["큐랩"]
+    # 9. PM은 이름이라는 근거가 있을 때만: 직책 요건 문장은 이름 아님, 칸 끝·직함은 이름
+    assert rules.auto_targets({"proposal_text": "사업 책임자(PM) 자격 요건을 충족하는 자"})["pm_name"] is None
+    for t in ("사업 책임자(PM) 김하늘\n1. 사업 이해", "사업책임자(PM) | 홍길동 | 수석", "PM 김민준 책임", "사업 책임자: 이서연, 부책임자: 박지훈"):
+        got = rules.auto_targets({"proposal_text": t})["pm_name"]
+        assert got and got["value"] in ("김하늘", "홍길동", "김민준", "이서연"), (t, got)
+    print("자동 후보 시험 통과 9/9")
 
 
 if __name__ == "__main__":

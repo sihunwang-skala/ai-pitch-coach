@@ -494,6 +494,8 @@ def check_terms_group(terms):
 _PM_RE = re.compile(r"(?:사업\s*책임자|총괄\s*책임자|프로젝트\s*매니저)\s*(?:\(\s*PM\s*\))?\s*[:：|]?\s*(?P<n>[가-힣]{2,4})(?=[\s,|)(·]|$)"
                     r"|(?<![A-Za-z])PM\s*[:：|]?\s*(?P<m>[가-힣]{2,4})(?=[\s,|)(·]|$)")
 _NOT_NAME = {"직접", "발표", "선정", "지정", "변경", "이름", "성명", "경력", "역할", "투입", "포함", "책임", "담당", "필수", "이상", "본인"}
+# PM 이름 바로 뒤: 칸·줄 끝이거나 직함 (구현기록 206)
+_PM_AFTER = re.compile(r"\s*(?:$|[\n|,·)(/]|(?:PM|님|책임|수석|선임|이사|상무|전무|부장|차장|과장|팀장|대표|본부장|센터장|위원|박사)(?![가-힣]))", re.M)
 _OWN_ROLE = re.compile(r"제안\s*사|제안\s*업체|주관\s*(?:사|기관|업체)|대표\s*(?:사|수급)|당사|우리\s*회사")
 _OTHER_ROLE = re.compile(r"협력\s*(?:사|업체)|하도급|공동\s*수급|구성원|참여\s*(?:사|업체)|컨소시엄\s*구성|파트너")
 _CO_RE = re.compile(r"(?:주식회사|\(주\)|㈜)\s*(?P<a>[가-힣A-Za-z0-9]{2,15})|(?P<b>[가-힣A-Za-z0-9]{2,15})\s*(?:주식회사|\(주\)|㈜)")
@@ -506,26 +508,35 @@ def auto_targets(project):
     pm = None
     for m in _PM_RE.finditer(text):
         n = TITLE_TAIL.sub("", m.group("n") or m.group("m") or "")
-        if len(n) >= 2 and n not in _NOT_NAME:
+        # 이름이라는 긍정 근거가 있을 때만(지원 님 #231 재리뷰 2, 구현기록 206): 이름 뒤가 칸·줄 끝(줄바꿈 | , · ) ( 끝)이거나
+        #   직함("수석"·"책임"·"이사" …)이어야 한다. "사업 책임자(PM) 자격 요건을 충족하는 자"의 "자격"처럼 뒤에 말이 이어지면 이름이 아님
+        if len(n) >= 2 and n not in _NOT_NAME and _PM_AFTER.match(text, m.end()):
             pm = {"value": n, "quote": _clip(text, m.start(), m.end())}
             break
     # 회사: 모든 법인 이름을 모아 역할로 고른다 (지원 님 #231 리뷰 P2, 구현기록 203 — "협력사: 주식회사 나무솔" 다음 줄
     #   "제안사: 주식회사 큐랩"에서 첫 이름(나무솔)을 제안사로 확정해 RC3가 "걸린 곳 없음"이 됨).
     #   ① 같은 줄 이름 앞에 제안사·주관사·대표사 같은 역할 말 → 그 회사 ② 역할 말이 없으면 협력사·하도급 등으로 표시된 이름을 빼고
     #   남은 회사가 하나뿐일 때만 ③ 그래도 여럿이면 확정하지 않음(company_names None, candidates에 후보) → RC3 "확인 안 함 + 후보 안내"
-    found = []
+    found, prev_end = [], 0
     for m in _CO_RE.finditer(text):
         short = m.group("a") or m.group("b")
         short = C.JOSA.sub("", short) if len(short) > 2 else short  # "큐랩이"·"나무솔과" → 이름만
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        head = text[line_start:m.start()]
-        role = "own" if _OWN_ROLE.search(head) else "other" if _OTHER_ROLE.search(head) else None
+        # 역할 말은 이 이름과 같은 칸에서만 본다(지원 님 재리뷰 1): 줄 시작·칸 구분(| ; , 탭)·앞 회사 이름 뒤 중 가장 가까운 곳부터.
+        #   "제안사: 주식회사 큐랩 | 협력사: 주식회사 나무솔"에서 나무솔이 앞 칸의 "제안사"를 물려받지 않게. 칸에 둘 다 있으면 이름에 가까운 쪽
+        cell = max(text.rfind("\n", 0, m.start()), *(text.rfind(ch, 0, m.start()) for ch in "|;,\t"), prev_end - 1) + 1
+        head = text[cell:m.start()]
+        mo = [x.end() for x in _OWN_ROLE.finditer(head)]
+        mt = [x.end() for x in _OTHER_ROLE.finditer(head)]
+        role = None if not (mo or mt) else "own" if (mo and (not mt or mo[-1] > mt[-1])) else "other"
+        prev_end = m.end()
         found.append({"short": short, "full": re.sub(r"\s+", " ", m.group(0)).strip(), "quote": _clip(text, m.start(), m.end()),
                       "role": role})
     co, candidates = None, []
-    own = [f for f in found if f["role"] == "own"]
+    # 제안사 역할 회사가 서로 다르게 둘 이상이면(제안사 큐랩 · 주관사 나무솔) 확정하지 않는다(지원 님 재리뷰 1). 같은 회사 반복은 하나로
+    own = list(dict.fromkeys(f["short"] for f in found if f["role"] == "own"))
     rest = list(dict.fromkeys(f["short"] for f in found if f["role"] != "other"))
-    pick = own[0] if own else (next(f for f in found if f["short"] == rest[0]) if len(rest) == 1 else None)
+    name = own[0] if len(own) == 1 else (None if own else (rest[0] if len(rest) == 1 else None))
+    pick = next((f for f in found if f["short"] == name), None) if name else None
     if pick:
         # 짧은 이름만: "큐랩"이 "주식회사 큐랩" 안에서도 낱말 전체로 잡혀, 정식 이름까지 넣으면 같은 곳을 두 번 센다
         co = {"value": [pick["short"]], "full": pick["full"], "quote": pick["quote"]}
