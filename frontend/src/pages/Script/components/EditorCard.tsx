@@ -117,7 +117,10 @@ export function EditorCard({
           <h3 className={styles.scriptTitle}>발표 스크립트</h3>
           <span className={styles.scriptSub}>{slide.slideNo}장에서 말할 내용</span>
           <div className={styles.tools}>
-            <span className={styles.toolsLabel}>✦ AI로 고치기</span>
+            {/* 고치는 동안(보통 10초 안팎) 이름 자리에 받는 중이라고 보여 줌 */}
+            <span className={styles.toolsLabel} role="status">
+              {isRewriting ? '✦ AI가 고치는 중…' : '✦ AI로 고치기'}
+            </span>
             {REWRITE_TOOLS.map((tool) => (
               <button
                 key={tool.mode}
