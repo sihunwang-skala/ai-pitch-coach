@@ -225,6 +225,24 @@ class RfpView:
                     seen.add(c.id); picked.append(c); size += len(c.text)
         return "\n".join(f"[{c.id}] {c.text}" for c in sorted(picked, key=lambda c: int(c.id.split()[1])))
 
+PICK_N = 8            # BM25 candidates handed to the model
+PICK_SYS = """[질문]에 답하거나 평가하는 데 가장 직접 필요한 RFP 대목을 [후보]에서 고른다. 관련이 큰 순서로 최대 {n}개 번호를 고른다. 관련 없는 대목은 고르지 않는다.
+JSON만: {{"order":[3,1]}}"""
+
+async def pick_view(view: "RfpView", ask, about: str, keep: int = 4) -> str:
+    """The RFP passages for ONE question, for work that is never waited for (grading, a prepared answer): BM25 finds eight candidates, the model orders them
+    by what the question needs (real RFPs, 45 talk-like sentences: the right passage first 71% -> 82-89%). Short RFP, no model, or any failure: the plain view."""
+    if view.ix is None or ask is None: return view(about)
+    try:
+        cands = view.ix.top(about, PICK_N)
+        if len(cands) < 2: return view(about)
+        d = await ask(PICK_SYS.format(n=keep), f"[질문]\n{about}\n\n[후보]\n" + "\n\n".join(f"[{i + 1}] {c.text[:420]}" for i, c in enumerate(cands)))
+        order = [int(n) - 1 for n in (d.get("order") or []) if str(n).isdigit() and 1 <= int(n) <= len(cands)] if isinstance(d, dict) else []
+        chosen = [cands[i] for i in dict.fromkeys(order)][:keep]
+        if not chosen: return view(about)
+        return "\n".join(f"[{c.id}] {c.text}" for c in sorted(chosen, key=lambda c: int(c.id.split()[1])))
+    except Exception: return view(about)
+
 def big_numbers(text: str) -> set[str]:
     return {n for n in (x.replace(",", "") for x in re.findall(r"\d[\d,]*", text)) if len(n) >= 3}
 

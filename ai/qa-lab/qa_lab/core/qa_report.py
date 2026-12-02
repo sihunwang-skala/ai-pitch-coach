@@ -86,7 +86,9 @@ async def grade_all(ask, items: list[dict], docs_for, limit: int = 6):
     gate = asyncio.Semaphore(limit)
     async def one(item):
         if not item["answer"]: return
-        async with gate: item["grade"] = await grade(ask, item, *docs_for(item["question"]))
+        async with gate:
+            docs = docs_for(item["question"]); docs = await docs if asyncio.iscoroutine(docs) else docs
+            item["grade"] = await grade(ask, item, *docs)
     await asyncio.gather(*(one(i) for i in items))
 
 def tags(item: dict) -> list[str]:
