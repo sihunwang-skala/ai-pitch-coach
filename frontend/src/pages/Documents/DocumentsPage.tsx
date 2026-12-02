@@ -29,6 +29,10 @@ import { checkDocumentSize, findDocument } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
+// 위 제목 줄 부제 — 진짜 화면과 받는 중(회색 자리) 화면이 같이 씀
+const SUBTITLE =
+  '제안서와 발표 자료(PPT)를 올리면, PPT 발표자 노트로 발표 스크립트 초안을 만들어 드려요.';
+
 export function DocumentsPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return <NotFoundPage />;
@@ -127,7 +131,7 @@ function Documents({ proposalId }: { proposalId: number }) {
   const hero = {
     eyebrow: <ProposalSwitch proposalId={proposalId} />,
     title: '발표 자료를 올려 주세요',
-    subtitle: 'PPT를 올리면 장표를 읽어 발표 스크립트 초안을 써 드려요.',
+    subtitle: SUBTITLE,
   };
 
   // 훅을 모두 부른 뒤에 돌려줌 (받는 중: 카드 자리를 회색으로 · 못 받음)
