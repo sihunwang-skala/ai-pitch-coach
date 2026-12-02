@@ -12,6 +12,7 @@ import { ApiError } from '@/api/client';
 import { getMyQuestions } from '@/api/myQuestions';
 import { getQaTicket } from '@/api/qa';
 import { startMicCapture } from '@/lib/audio/micCapture';
+import { requestQaMic } from '@/lib/audio/micDevices';
 import { ByteChunker, Downsampler, floatToPcm16 } from '@/lib/audio/pcm';
 import { PcmPlayer } from '@/lib/audio/pcmPlayer';
 import { parseQaServerEvent } from '@/lib/qaEvents';
@@ -230,7 +231,8 @@ export function createVoiceTransport(
 
 // 브라우저에서 쓰는 진짜 부분. AudioContext는 버튼을 누를 때 만들어야 소리가 남 (자동 재생 막기)
 // 주소: 같은 도메인의 /qa/ws/voice (개발 서버는 vite.config.ts가 음성 서버로 넘김). VITE_QA_WS_URL로 바꿀 수 있음
-export function createBrowserVoiceDeps(proposalId: number): VoiceDeps {
+// micDeviceId: 마이크 확인 창에서 고른 마이크 (없으면 브라우저 기본 마이크)
+export function createBrowserVoiceDeps(proposalId: number, micDeviceId?: string): VoiceDeps {
   const context = new AudioContext();
   const resuming = context.resume().catch(() => undefined);
   return {
@@ -238,7 +240,7 @@ export function createBrowserVoiceDeps(proposalId: number): VoiceDeps {
       await resuming;
       return context.state === 'running';
     },
-    openMic: (onChunk) => openVoiceMic(context, onChunk),
+    openMic: (onChunk) => openVoiceMic(context, onChunk, micDeviceId),
     getMyQuestions: async () => (await getMyQuestions(proposalId)).map((item) => item.text),
     getTicket: async () => (await getQaTicket(proposalId)).ticket,
     openSocket: () => {
@@ -257,19 +259,13 @@ export function createBrowserVoiceDeps(proposalId: number): VoiceDeps {
 }
 
 // 마이크를 열고, 보내기가 켜져 있는 동안 16kHz PCM16을 100ms씩 onChunk로 넘김
-// 답변 녹음이라 잡음 제거·울림 제거를 켬 (발표 녹화와 다름)
+// 설정(잡음 제거·울림 제거)은 마이크 확인 창과 같음(micDevices). 고른 마이크가 빠졌으면 기본 마이크로 엶
 async function openVoiceMic(
   context: AudioContext,
   onChunk: (chunk: ArrayBuffer) => void,
+  deviceId: string | undefined,
 ): Promise<VoiceMic> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  });
+  const stream = await requestQaMic(navigator.mediaDevices, deviceId);
   let downsampler = new Downsampler(context.sampleRate);
   const chunker = new ByteChunker(MIC_CHUNK_BYTES);
   let sending = false;
