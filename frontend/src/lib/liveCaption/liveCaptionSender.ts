@@ -1,5 +1,5 @@
 // src/lib/liveCaption/liveCaptionSender.ts — 받아쓰기 조각을 하나씩 차례로 서버에 보냄
-// 엔진 화면 코드(ai/analysis-engine/web/js/rehearse.js LiveCaptions)와 같은 규칙
+// 실시간 자막용 오디오 조각 전송.
 //  - 한 번에 하나씩 보냄 (엔진이 조각을 차례로 이어 붙임)
 //  - 보낼 줄이 6개 넘게 밀리면 새 조각은 건너뜀(skipped) — 받아쓰기가 녹화를 못 따라갈 때 줄이 끝없이 길어지지 않게
 //  - 보내기가 실패해도 다음 조각은 계속 보냄(failed)

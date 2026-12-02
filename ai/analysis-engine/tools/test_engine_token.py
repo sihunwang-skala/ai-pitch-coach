@@ -1,7 +1,7 @@
 """백엔드↔엔진 공유 토큰(ENGINE_TOKEN, X-Engine-Token) 시험 — 고도화 25번.
 
-무엇: 토큰을 켰을 때 /api·/docs-files 요청이 헤더 없이·틀린 값으로는 401, 맞는 값이면 통과하는지.
-      k8s 확인 경로(GET /api/rubric)는 토큰 없이 통과, 화면 파일(/web)은 확인하지 않음, 토큰을 끄면 예전과 같음.
+무엇: 토큰을 켰을 때 /api 요청이 헤더 없이·틀린 값으로는 401, 맞는 값이면 통과하는지.
+      k8s 확인 경로(GET /api/rubric)는 토큰 없이 통과, 기존 화면 경로는 404, 토큰을 끄면 예전과 같음.
 실행: .venv/bin/python tools/test_engine_token.py
 """
 import sys
@@ -43,8 +43,8 @@ try:
         check("k8s 확인 GET /api/rubric은 토큰 없이", c.get("/api/rubric").status_code, 200)
         check("POST /api/rubric은 예외 아님", c.post("/api/rubric").status_code, 401)
         check("HEAD /api/rubric도 예외 아님(probe는 GET만)", c.head("/api/rubric").status_code, 401)
-        check("헤더 없이 /docs-files", c.get("/docs-files/x.md").status_code, 401)
-        check("화면 파일 /web은 확인 안 함", c.get("/web/index.html").status_code, 200)
+        check("기존 문서 경로 제거", c.get("/docs-files/x.md").status_code, 404)
+        check("기존 화면 경로 제거", c.get("/web/index.html").status_code, 404)
         check("401 본문", c.get("/api/reports").json(), {"detail": "엔진 토큰 필요"})
 
         server.ENGINE_TOKEN = None

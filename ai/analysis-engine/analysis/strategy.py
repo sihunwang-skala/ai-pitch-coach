@@ -134,6 +134,8 @@ class _RowRe:
 
 ROW_RE = _RowRe()
 INLINE_RE = re.compile(r"배점\s*(\d+(?:\.\d+)?)\s*점")
+# [E5] 칸 나눔 표의 구역 칸 "정성적 평가 (65) | 사업 이해도 | 10 | …" — 이름(숫자·괄호 없음, 20자 이내) (배점) | 나머지
+_PIPE_SEC_RE = re.compile(r"^\s*(?P<name>[^\d()|]{1,20}?)\s*\(\s*\d{1,3}(?:\.\d+)?\s*점?\s*\)\s*\|\s*(?P<rest>.+)$")
 # 표 앞 제목의 총점("5. 평가 기준 (기술 80점)"), 문서 전체의 기술 배점("기술평가 90점", "기술 80점+가격 20점")
 DECLARED_RE = re.compile(r"기술\s*(?:평가|능력\s*평가)?\s*(?:점수)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*점")
 NEAR_TOTAL_RE = re.compile(r"(\d+(?:\.\d+)?)\s*점\s*(?:만점)?\s*\)?\s*$|총\s*(\d+(?:\.\d+)?)\s*점|(\d+(?:\.\d+)?)\s*점\s*만점")
@@ -255,8 +257,71 @@ def _declared_near(lines, h, text):
     return (float(m.group(1)), m.group(0)) if m else (None, "")
 
 
-def score_table(text):
-    """RFP 글에서 평가 항목 배점표를 코드로 읽는다 (LLM 안 씀, 매번 같은 답).
+def score_table(text, llm_fallback=False, warn=None):
+    """RFP 글에서 평가 항목 배점표를 읽는다. 기본은 코드만(LLM 안 씀, 매번 같은 답).
+
+    차례 (구현기록 195): ① 줄 읽기(_line_table, 아래 설명) → trust False면 ② 구역 읽기·칸 위치 읽기(_extra_rules) →
+      그래도 못 믿고 llm_fallback=True면 ③ LLM 표 추출 + 코드 검증(_llm_table). 앞에서 믿을 수 있게 읽으면 뒤는 하지 않는다.
+    llm_fallback: 전략 만들기(build)만 True — 전략에 저장된 표를 추적 표·레지스트리가 다시 쓰므로 LLM은 RFP당 한 번.
+      메시지 추출의 참고 글(messages._rfp_reference)·rfp_basis는 지금처럼 코드만
+    warn: LLM 경로의 경고를 쌓을 리스트(call_llm에 넘김)
+    출력: 아래 _line_table과 같은 칸 + "reader"(줄|구역|칸 위치|LLM), "sections"(구역 읽기의 구역 [{name, points, sum, ok, kind,
+      parent, sub}], 없으면 []), 항목마다 "verified"(합계 검사를 통과한 표의 항목인가). source는 규칙이면 "표"·"줄 안 배점", LLM이면 "LLM"
+    """
+    res = _col_order(_line_table(text), text)
+    res.setdefault("trust", False)  # 줄 읽기가 항목을 하나도 못 찾으면 trust 칸이 없었다 → 늘 둔다(없음 = 믿지 않음과 같은 뜻)
+    res.setdefault("reader", "줄" if res.get("source") != "줄 안 배점" else "줄 안 배점")
+    res.setdefault("sections", [])
+    if res.get("trust"):
+        return res
+    clean = _clean(text)
+    lines = clean.replace("\f", "\n").split("\n")
+    from .search import pages_of
+    page_at = pages_of(clean)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln) + 1)
+    base = {"declared": res.get("declared"), "declared_quote": res.get("declared_quote", ""), "warnings": []}
+    alt, zones = _extra_rules(clean, lines, page_at, starts, base)
+    alt = _col_order(alt, text) if alt is not None else None
+    if alt is not None:
+        alt["warnings"].insert(0, f"배점표를 {alt['reader']} 읽기로 읽음(구역·총점 합계가 맞음)")
+        return alt
+    if llm_fallback:
+        got, why = _llm_table(lines, zones, page_at, starts, base, warn)
+        if got is not None:
+            return got
+        if why:
+            res["warnings"].append(f"LLM 표 읽기도 확인을 통과하지 못함({why}) — 배점 가중에 쓰지 않음")
+    return res
+
+
+def _col_order(res, text):
+    """두 열 표의 열 순서를 머리글로 맞춘다 (지원 님 #216 재리뷰 P1, 구현기록 204).
+
+    규칙 읽기(줄·구역·칸 위치)는 숫자 둘 중 앞을 서류, 뒤를 발표로 읽는다. "평가항목 | 발표 배점 | 서류 배점"처럼 발표가 앞인 표는
+    거꾸로 읽혀 발표 배점이 배점 지도·질문 순위에 잘못 들어갔다. 첫 항목 줄 앞 8줄 안에서 "서류"·"발표"가 같이 있는 머리글 줄을 찾아
+    발표가 앞이면 두 열을 바꾼다. 머리글을 못 찾으면 그대로 둔다(예전과 같음 — 실제 RFP 4건은 모두 서류 → 발표 순서 [실측])
+    """
+    if not res or res.get("columns") != 2 or not res.get("items"):
+        return res
+    lines = _clean(text).replace("\f", "\n").split("\n")
+    first = min((i.get("line") or 0) for i in res["items"]) - 1
+    for ln in reversed(lines[max(0, first - 8):max(0, first)]):
+        md, mp = DOC_COL.search(ln), PRES_COL.search(ln)
+        if md and mp:
+            if mp.start() < md.start():
+                for i in res["items"]:
+                    i["points_doc"], i["points_pres"] = i.get("points_pres"), i.get("points_doc")
+                for a, b in (("total_doc", "total_pres"), ("sum_doc", "sum_pres")):
+                    res[a], res[b] = res.get(b), res.get(a)
+                res.setdefault("warnings", []).append("머리글이 발표 → 서류 순서라 두 열을 바꿔 읽음")
+            break
+    return res
+
+
+def _line_table(text):
+    """줄 읽기: RFP 글에서 평가 항목 배점표를 코드로 읽는다 (LLM 안 씀, 매번 같은 답).
 
     출력: {"items": [{id E1…, name, parent, points_doc, points_pres, points, desc, quote, line, page, joined, kind}],
            "columns": 1|2, "total_doc", "total_pres", "declared", "declared_quote", "sum_doc", "sum_pres",
@@ -296,11 +361,25 @@ def score_table(text):
     declared, dq = _declared_near(lines, h, text)
     res["declared"], res["declared_quote"], res["source"] = declared, dq, "표"
     # ── 1) 줄 → 항목 후보 (이름·배점 글자·설명). 숫자 없는 줄은 앞 항목 설명에 잇거나(설명이 줄 바꿈됨) 다음 항목들의 부모 이름
-    parsed, pending_parent = [], None
+    parsed, pending_parent, doubt = [], None, False
     for k, (n, s, m) in enumerate(rows):
+        # [E5] 칸 나눔(|) 표의 구역 칸: "정성적 평가 (65) | 사업 이해도 | 10 | 설명" 첫 줄에 구역 이름·구역 배점이 붙고, 다음 줄은
+        #   " | 기술 방안 | 30 | …"처럼 첫 칸이 빔(칸 합치기 rowspan을 글로 뽑은 꼴). 예전에는 첫 줄의 구역 배점(65)을 항목 배점으로
+        #   읽고 항목 이름이 한 칸씩 밀렸다(데모 한빛시 RFP 12/2 확인, 구현기록 200). → 구역 이름은 다음 항목들의 부모(종류 정성·정량·가격을
+        #   여기서 앎), 줄은 구역 칸을 떼고 다시 읽는다. 빈 첫 칸은 떼기만. 구역 배점은 버린다(항목 합계 검사가 그대로 지킴)
+        mp = _PIPE_SEC_RE.match(s)
+        if mp:
+            pending_parent, s = mp.group("name").strip(), mp.group("rest")
+            m = ROW_RE.match(s)
+        elif s.lstrip().startswith("|") and pending_parent:
+            s = s.lstrip()[1:].strip()
+            m = ROW_RE.match(s)
         if not m:
             nxt = rows[k + 1][2] if k + 1 < len(rows) else None
             if nxt and len(s) <= 25 and not re.search(r"[.,·]", s) and not re.search(r"배점|평가\s*항목|구분", s):
+                # "과업 이해 ㆍ과업 목표…"처럼 줄 가운데 항목 표시가 있는 줄은 큰 항목 이름이 아니라 배점 없는 세부 항목 줄 →
+                # 다음 배점이 어느 이름 것인지 표만으로 모름(구현기록 195 — 합계가 맞아도 믿지 않게)
+                doubt = doubt or bool(_ITEM_BULLET.search(s[1:]))
                 pending_parent = s
             elif parsed:
                 parsed[-1]["desc"] = (parsed[-1]["desc"] + " " + s).strip()
@@ -419,11 +498,15 @@ def score_table(text):
         for nm, a, b in checks:
             if a is None or abs(a - b) >= 1e-6:
                 res["warnings"].append(f"{nm} 합계 {a:g}점 ≠ 표의 총점 {b:g}점 — 빠진 항목이나 잘못 읽은 숫자가 있을 수 있음")
+    if doubt and res["sum_ok"]:
+        res["sum_ok"] = False
+        res["warnings"].append("배점 줄 앞에 배점 없는 세부 항목 줄이 있어 어느 항목 배점인지 확실하지 않음")
     # 표의 총점과 문서 전체의 기술 배점("기술 80점+가격 20점")이 다르면 알림(계 줄이 있을 때만 — 없으면 같은 값을 본 것)
     glob = DECLARED_RE.search(text)
     if totals and glob and cols == 1 and res["total_doc"] is not None and float(glob.group(1)) != res["total_doc"]:
         res["warnings"].append(f"표의 계 {res['total_doc']:g}점과 문서의 '{glob.group(0)}'이 다름")
-    kind_of = lambda p: next((k for k in ("정량", "정성") if k in (p.get("parent") or "") + p["name"] + p["desc"]), None)
+    # 종류: 정량·정성에 "가격"(입찰가격 칸)을 더함 (구현기록 195)
+    kind_of = lambda p: next((k for k in ("정량", "정성", "가격") if k in (p.get("parent") or "") + p["name"] + p["desc"]), None)
     for i, p in enumerate(leaves, 1):
         d, pr = p.get("doc"), p.get("pres")
         pos = starts[p["line"] - 1] if 0 < p["line"] <= len(lines) else 0
@@ -444,10 +527,631 @@ def _trust(res, strict=True):
     """
     leaf = [i for i in res["items"] if i.get("leaf", True)]
     res["trust"] = (bool(res.get("sum_ok")) or not strict) and len(leaf) >= 2
+    # 구역 소계가 하나라도 틀렸으면 전체 합이 맞아도 믿지 않는다(틀린 두 곳이 서로 메워 합만 맞는 경우를 막음, 구현기록 195)
+    if res.get("sections") and not all(s["ok"] for s in res["sections"]):
+        res["trust"] = False
     if res["items"] and not res["trust"]:
         res["warnings"].append("배점표를 확실히 읽지 못함(합계가 총점과 맞지 않거나 총점을 못 찾음) — 배점 가중에 쓰지 않음. "
                                "발표 건에 배점표를 직접 넣으면 그것을 씀")
     return res
+
+
+# ── 배점표 읽기 보강: 구역(소계) 읽기 · 칸 위치 읽기 · LLM 표 추출 + 코드 검증 (구현기록 195) ─────────────────────────
+# 왜: 실제 공개 RFP 4건(U-LMS·전남 AI 플랫폼·수출입은행·디지털새싹)에서 위의 줄 읽기(score_table)로 쓸 수 있게 읽은 표가 0/4였다
+#   (06 docs/배점표읽기_실제RFP_1202.md). 실패 모양: ① 총점이 "1 00점"으로 끊겨 뽑힘 ② 큰 항목 이름이 세로 글자(한 줄에 한 글자)
+#   ③ 설명이 여러 줄이고 배점이 설명 끝 줄이나 따로 떨어진 줄에 ④ 배점이 이름 앞("5 경영 및 재무상태") ⑤ 배점이 큰 부문에만
+#   ⑥ 머리글 "배점 / 서류 발표"가 두 줄이고 배점 숫자가 설명 줄 사이에(칸을 빈칸으로 맞춘 글)
+# 방법: 줄 읽기가 trust False일 때만 아래 읽기를 차례로 해 보고, 합계 검사를 통과한 것만 쓴다(통과 못 하면 줄 읽기 결과 그대로).
+#   1. 구역 읽기(_section_table): 표 안의 "(95)"·"(20)" 같은 구역 배점과 "소 계 20"을 구역으로 잡고, 그 아래 항목 배점 합이 구역
+#      배점과 맞는지 구역마다 검사한다. 구역 이름의 "정량·정성·가격"으로 항목 종류(kind)를 붙인다
+#   2. 칸 위치 읽기(_layout_table): 빈칸으로 칸을 맞춘 글(pdftotext -layout 꼴)에서 맨 왼쪽 칸의 큰 항목 이름과 줄 끝 배점을 줄
+#      거리로 짝짓는다(서류·발표 두 열)
+#   3. LLM 표 추출(_llm_table, 전략 만들기에서만): 1·2도 못 믿으면 배점표 구역 글을 LLM에 주고 항목·배점 JSON을 받아 코드가
+#      원문·숫자·합계를 확인한다. 통과할 때만 trust True
+# 원칙: 잘못 믿는 표 0(fail-closed). 하나라도 어긋나면 믿지 않고 지금처럼 같은 무게 + 경고. 못 읽는 것이 틀리게 믿는 것보다 낫다
+_PAGE_RE = re.compile(r"^(?:-\s*)+\d{1,3}(?:\s*-)*$")  # 쪽 번호 줄 "- 76 -", "- -69" (앞 줄표 필수 — 숫자만 있는 "10"은 배점 줄)
+# 표가 끝난 뒤 이어지는 글의 머리(항목을 하나라도 읽은 뒤에만 멈춤): □ ○ ※ 【 < 주1) 로마 숫자 "3. 제목" [별표
+_STOP_RE = re.compile(r"^(?:[□○※【<〈]|주\s*\d\)|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|\d{1,2}\.\s*[가-힣]|\[\s*별표)")
+# 등급 구간 줄("5건 이상 5점", "4건 이상 ~ 5건 미만 4점", "50점 이상 3.0") — 배점이 아니라 정량 평가의 점수 매기는 기준
+_SCALE_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:건|억|만|명|개|년|점|%)\s*(?:이상|미만|초과|이하)|(?:이상|미만)\s*~")
+# 감점 줄("회사명 표기 -1점", "감점부분") — 평가 항목이 아니라 합계에 넣지 않는다
+_PENALTY_RE = re.compile(r"(?:^|\s|\))[-–]\s?\d+(?:\.\d+)?\s*점|감점")
+# 구역 머리 "(95)", "방법론(9)", "입찰가격(10)   입찰가격 평점…" — 괄호 앞 이름은 숫자 없는 20자 이내
+_SEC_RE = re.compile(r"^(?P<name>[^\d()]{0,20}?)\s*\(\s*(?P<n>\d{1,3}(?:\.\d+)?)\s*점?\s*\)\s*(?P<rest>.*)$")
+# 줄 끝 배점 "기술상태 기술인력 보유현황 3", "Ÿ 시스템 구축 능력의 충족도 25점", 두 열 "… 30 10"
+_TAIL_RE = re.compile(r"^(?P<pre>.*?[^\d\s.,~(\-–])\s*(?P<nums>\d{1,3}(?:\.\d+)?(?:\s+\d{1,3}(?:\.\d+)?)?)\s*(?P<jeom>점)?\s*$")
+# 이름 앞 배점 "5 경영 및 재무상태주1) ㆍ…", "5점 객관적서류"(배점 칸 뒤에 근거 칸)
+_LEAD_RE = re.compile(r"^(?P<n>\d{1,3}(?:\.\d+)?)\s*(?P<jeom>점)?\s+(?P<rest>[가-힣].*)$")
+_BARE_RE = re.compile(r"^\d{1,3}(?:\.\d+)?(?:\s+\d{1,3}(?:\.\d+)?)?\s*점?$")  # 숫자만 있는 줄 "10", "30 10"
+_TOTAL_RE = re.compile(r"^(?P<name>총\s*계|합\s*계|총\s*점|계)\s+(?P<rest>\d[\d\s.]*?)\s*점?\s*(?:\(.*)?$")
+_ITEM_BULLET = re.compile(r"[ŸㆍØü▪•]")  # 줄 가운데의 항목 표시(앞은 구분 칸, 뒤가 세부 평가항목). "·"는 이름 안에도 써서 뺌
+_HEAD_WORDS = re.compile(r"(?:평가|항목|내용|배점|서류|발표|구분|방법|근거|비고|요소|부문|세부|및|의|기관|점수|분야|별)+")
+# 이 읽기들이 믿으려면 아래 항목이 몇 개 이상이어야 하나 [설계값]: 3. 본문의 "기술능력평가 90점 + 입찰가격평가 10점" 같은
+#   두 덩어리도 합 100이 맞아 버린다 → 평가표라면 항목이 셋 이상이라는 것으로 거른다(실제 4건 모두 5개 이상 [실측])
+MIN_LEAVES_EXTRA = 3
+
+
+def _ds(s):
+    """빈칸을 모두 뺀 글(세로 글자·"구   분"처럼 띄어 뽑힌 머리글을 비교할 때)."""
+    return re.sub(r"\s+", "", s or "")
+
+
+def _join_total(rest):
+    """총점 칸 글자 → 숫자 목록. 끊겨 뽑힌 "1 00"은 100으로 붙인다(0으로 시작하는 두 자리 이상 조각은 배점일 수 없음 — "00"점 칸은
+    없다). U-LMS "총 계 1 00점"에서 확인 [실측] (구현기록 195)."""
+    out = []
+    for t in rest.split():
+        if out and re.fullmatch(r"0\d+", t):
+            out[-1] = out[-1] + t
+        else:
+            out.append(t)
+    try:
+        return [float(x) for x in out]
+    except ValueError:
+        return []
+
+
+def _kind_of(name):
+    """구역 이름 → 항목 종류. 표 안 "정량적 평가·정성적 평가·입찰가격" 같은 구역 머리를 따른다. 없으면 None."""
+    d = _ds(name)
+    for k in ("정량", "정성", "가격"):
+        if k in d:
+            return k
+    return None
+
+
+def _join_heads(parts):
+    """이름 칸 조각 → 이름. 한 글자 조각이 이어지면(세로 글자 "기/술/능/력") 붙이고, 나머지는 빈칸으로 잇는다.
+    "평  가"처럼 글자마다 띄어 뽑힌 조각도 붙인다."""
+    out, prev1 = "", False
+    for p in parts:
+        p = p.strip()
+        if re.fullmatch(r"(?:[가-힣]\s+)+[가-힣]", p):
+            p = _ds(p)
+        one = len(p) == 1
+        out += p if (one and prev1) or not out else " " + p
+        prev1 = one
+    return out.strip()
+
+
+def _is_label(s):
+    """이름 칸 조각처럼 보이는 짧은 줄인가: 빈칸 뺀 10자 이내 [설계값 — 실제 4건의 큰 항목 이름 조각은 2~7자, 설명 줄은 12자 이상],
+    숫자 없음, 항목 표시·문장부호로 시작하지 않음."""
+    d = _ds(s)
+    return (0 < len(d) <= 10 and not re.search(r"\d", d) and re.search(r"[가-힣]", d) is not None
+            and s.strip()[0] not in "-ㆍŸ•·▪■□○●▶◆◇*√※(" and not re.search(r"[,.]$", d))
+
+
+def _head_lines(lines):
+    """배점표 머리글 후보 줄 번호. 빈칸을 뺀 글로 본다("구   분 평    가    항    목 배점")·위아래 한 줄까지 같이 봄
+    (머리글이 "배점 / 평가항목 평가내용 / 서류 발표" 세 줄로 나뉜 표)."""
+    out = []
+    for i, ln in enumerate(lines):
+        d = _ds(ln)
+        if "배점" not in d or len(ln.strip()) > 100 or INLINE_RE.search(ln):
+            continue
+        win = _ds(" ".join(lines[max(0, i - 1):i + 3]))
+        if re.search(r"평가항목|평가부문|평가내용|구분|항목", win):
+            out.append(i)
+    return out
+
+
+def _body_start(lines, h):
+    """머리글 다음, 머리글 낱말만 있는 줄("평가항목 평가내용", "서류 발표")을 건너뛴 첫 줄 번호."""
+    j = h + 1
+    while j < len(lines) and j <= h + 3 and _ds(lines[j]) and _HEAD_WORDS.fullmatch(_ds(lines[j])):
+        j += 1
+    return j
+
+
+def _item(name, doc, pres, desc, quote, line, parent, kind, verified=None):
+    return {"name": name.strip(" :·-|\t"), "parent": parent, "leaf": True, "points_doc": doc, "points_pres": pres,
+            "desc": desc.strip(), "quote": quote.strip(), "line": line, "kind": kind, "joined": None, "verified": verified}
+
+
+def _section_table(lines, h, cols):
+    """구역 읽기: 배점표 머리글(h) 아래를 줄마다 보며 구역(괄호 배점)·항목·총점을 모은다.
+
+    출력: {"items", "sections": [{name, points, sum, ok, kind, parent, sub}], "total": [서류, 발표] 또는 [], "end": 멈춘 줄 번호}
+    줄 종류(위에서부터 먼저 맞는 것): 쪽 번호 → 표 끝 머리(항목을 읽은 뒤) → 총점 "총 계 1 00점" → 소계 "소 계 20" → 감점 →
+      등급 구간 → 세로 글자(한 글자 줄) → 구역 머리 "(95)" → 이름 앞 배점 "5 경영…" → 줄 끝 배점 → 숫자만 있는 줄 → 이름 칸 조각·설명
+    항목 이름: 줄 가운데 Ÿ 뒤 글 > 앞에 모아 둔 이름 칸 조각(heads) > 앞 설명의 첫 줄 > 그 줄의 배점 앞 글
+    구역: 새 구역이 들어올 때 열린 구역에 남은 배점이 새 구역 배점보다 크거나 같으면 그 안(하위 구역), 아니면 닫고 위로.
+      항목 배점은 열린 구역 모두에 더하고, 다 찬 구역은 닫는다. 끝에서 구역마다 합 = 구역 배점인지(ok) 본다
+    """
+    items, secs, stack = [], [], []
+    heads, descs, group = [], [], None
+    total, end = [], h
+    # sector: 큰 부문에만 배점이 있는 표("프로/젝트/관리/25" 뒤에 배점 없는 세부 항목 줄)에 들어섰나. 들어서면 배점 없는 세부 항목
+    #   줄은 설명으로 모으지 않고 버린다 — 모으면 다음 부문 배점 줄이 앞 부문의 세부 항목 이름을 달게 된다(가짜 부문 꼴 시험에서 확인)
+    # doubt: 이름을 확실히 못 붙인 배점이 있었나(있으면 합계가 맞아도 믿지 않음)
+    flags = {"sector": False, "doubt": False}
+
+    def reset():
+        heads.clear()
+        descs.clear()
+
+    def open_sec(name, n, ln):
+        while stack and stack[-1]["points"] - stack[-1]["sum"] < n - 1e-6:
+            stack.pop()  # 남은 배점이 모자라면 그 구역은 끝난 것(합이 안 맞으면 끝 검사에서 ok False)
+        par = stack[-1] if stack else None
+        sec = {"name": name, "points": n, "sum": 0.0, "kind": _kind_of(name) or (par["kind"] if par else None),
+               "parent": par["name"] if par else None, "line": ln, "sub": None}
+        secs.append(sec)
+        stack.append(sec)
+
+    def add(name, nums, desc, quote, ln, sector_leaf=False):
+        nonlocal group
+        vals = [float(x) for x in nums]
+        doc, pres = vals[0], (vals[1] if len(vals) > 1 else None)
+        if cols == 1 and pres is not None:
+            return  # 열이 하나인 표에서 숫자 둘 — 배점 줄이 아닐 수 있어 넣지 않음(합계가 모자라 믿지 않게 됨)
+        if sector_leaf:
+            par, kind = (stack[-1]["name"] if stack else None), (stack[-1]["kind"] if stack else None) or _kind_of(name)
+            group = None  # 새 부문이 시작됨 — 앞 부문 묶음 이름("일반 부문 정량 지표")을 잇지 않음
+        else:
+            if not stack and heads and not group:
+                group = _join_heads(heads)
+            par = stack[-1]["name"] if stack else group
+            kind = (stack[-1]["kind"] if stack else None) or _kind_of(group or "")
+        items.append(_item(name, doc, pres, desc, quote, ln, par, kind))
+        for s in stack:
+            s["sum"] += doc
+        while stack and stack[-1]["sum"] >= stack[-1]["points"] - 1e-6:
+            stack.pop()
+
+    def handle(s, ln):
+        nonlocal total, group
+        d = _ds(s)
+        mt = _TOTAL_RE.match(s)
+        if mt:
+            total = _join_total(mt.group("rest"))
+            reset()
+            return "stop" if items else None
+        if d.startswith("소계"):
+            m = re.match(r"소계(\d+(?:\.\d+)?)", d)
+            if m and stack:
+                stack[-1]["sub"] = float(m.group(1))
+            reset()
+            return None
+        if _PENALTY_RE.search(s):
+            reset()
+            return None
+        if _SCALE_RE.search(s):
+            return None
+        if re.fullmatch(r"[가-힣]", s) and not descs:
+            heads.append(s)
+            return None
+        ms = _SEC_RE.match(s)
+        if ms and (heads or ms.group("name").strip()):
+            name = _join_heads(heads + [ms.group("name")])
+            if len(heads) >= 3 and all(len(x.strip()) == 1 for x in heads):
+                # 세로 글자가 큰 칸 둘을 이어 붙인 것("기술능력평가" + "정량평가") → 구역 이름은 뒤의 "정량평가" 꼴만
+                m2 = re.search(r"(?:정량|정성)적?평가$|입찰가격$", _ds(name))
+                name = m2.group(0) if m2 else name
+            open_sec(name, float(ms.group("n")), ln)
+            group = None
+            reset()
+            rest = ms.group("rest").strip()
+            return handle(rest, ln) if rest else None
+        ml = _LEAD_RE.match(s)
+        if ml and (not descs or ml.group("jeom")):
+            rest = ml.group("rest")
+            if ml.group("jeom") and heads:
+                name, desc = _join_heads(heads), " ".join(descs + [rest])
+            else:
+                name, desc = re.split(r"\s*(?:주\s*\d\)|[ㆍ·•Ÿ])", rest)[0], rest
+            if len(re.findall(r"[가-힣]", name)) >= 2:
+                add(name, [ml.group("n")], desc, s, ln)
+            reset()
+            return None
+        mt2 = _TAIL_RE.match(s)
+        if mt2 and len(re.findall(r"[가-힣]", mt2.group("pre"))) >= 2:
+            pre = mt2.group("pre").strip(" |:")
+            mb = _ITEM_BULLET.search(pre)
+            if mb:
+                name, desc = pre[mb.end():].strip(), " ".join(heads + [pre[:mb.start()].strip()])
+            elif heads:
+                name, desc = _join_heads(heads), " ".join(descs + [pre])
+            elif descs:
+                name, desc = descs[0][:30], " ".join(descs + [pre])
+            else:
+                name, desc = (pre if len(_ds(pre)) <= 20 else pre[:20]), pre
+            add(name, mt2.group("nums").split(), desc, s, ln)
+            reset()
+            return None
+        if _BARE_RE.match(s):
+            nums = s.replace("점", "").split()
+            if descs:
+                if not heads and sum(1 for x in descs if _ITEM_BULLET.search(x[1:])) >= 2:
+                    # 앞 설명 줄이 "이름 ㆍ설명" 꼴로 둘 이상 = 배점 없는 세부 항목 여럿 → 이 배점이 어느 이름 것인지 모름
+                    flags["doubt"] = True
+                add(_join_heads(heads) if heads else descs[0][:30], nums, " ".join(descs), s, ln)
+            elif heads:
+                # 설명 없이 이름 칸 조각 바로 뒤의 숫자 = 큰 부문에만 배점이 있는 표("프로/젝트/관리/25") → 부문 자체를 항목으로
+                add(_join_heads(heads), nums, "", s, ln, sector_leaf=True)
+                flags["sector"] = True
+            reset()
+            return None
+        if not descs and _is_label(s):
+            heads.append(s)
+        elif not flags["sector"]:
+            descs.append(s)
+        return None
+
+    i = _body_start(lines, h)
+    limit = min(len(lines), h + 220)  # 표 하나가 220줄을 넘는 일은 드묾 [설계값 — 실제 4건 표는 50~90줄]
+    while i < limit:
+        s = lines[i].strip()
+        i += 1
+        if not s or _PAGE_RE.match(s):
+            continue
+        if items and _STOP_RE.match(s):
+            break
+        end = i
+        if handle(s, i) == "stop":
+            break
+    for s in secs:
+        s["ok"] = abs(s["sum"] - s["points"]) < 1e-6 and (s["sub"] is None or abs(s["sub"] - s["points"]) < 1e-6)
+    return {"items": items, "sections": secs, "total": total, "end": end, "doubt": flags["doubt"]}
+
+
+def _layout_table(lines, h, cols):
+    """칸 위치 읽기: 빈칸으로 칸을 맞춘 글에서 맨 왼쪽 칸(앞 빈칸 1칸 이하)의 짧은 이름 줄 묶음 = 큰 항목, 줄 끝에 빈칸 두 칸 이상
+    뒤 숫자 1~2개 = 배점. 배점 줄마다 줄 거리가 가장 가까운(3줄 이내 [설계값 — 디지털새싹 꼴은 0~2줄 [실측]]) 이름 묶음에 붙인다.
+    이름 묶음이 남거나 배점 줄이 남으면 읽지 못한 것으로 본다(빈 items)."""
+    blocks, pts, total, end = [], [], [], h
+    i = _body_start(lines, h)
+    limit = min(len(lines), h + 200)
+    while i < limit:
+        raw = lines[i].rstrip()
+        i += 1
+        s = raw.strip()
+        if not s or _PAGE_RE.match(s):
+            continue
+        end = i
+        cells = re.split(r"\s{2,}", s)
+        if _ds(cells[0]) in TOTAL_NAMES:
+            total = _join_total(" ".join(cells[1:]).replace("점", ""))
+            break
+        if (blocks or pts) and _STOP_RE.match(s) and len(raw) - len(raw.lstrip()) <= 1:
+            break
+        m = re.search(r"\s{2,}(\d{1,3}(?:\.\d+)?)(?:\s+(\d{1,3}(?:\.\d+)?))?\s*$", raw)
+        if m and (re.search(r"[가-힣]", raw[:m.start()]) or not raw[:m.start()].strip()):
+            pts.append((i, [g for g in m.groups() if g]))  # 설명 줄 끝의 배점, 또는 숫자만 있는 줄("            20   10")
+        lead = len(raw) - len(raw.lstrip(" "))
+        c0 = cells[0]
+        if (lead <= 1 and 2 <= len(_ds(c0)) <= 12 and not re.search(r"\d", c0) and re.search(r"[가-힣]{2}|[가-힣]", c0)
+                and c0[0] not in "-ㆍŸ•·▪■□○●▶◆◇*√※("):
+            if blocks and blocks[-1]["last"] == i - 1:
+                blocks[-1]["last"] = i
+                blocks[-1]["parts"].append(c0)
+            else:
+                blocks.append({"first": i, "last": i, "parts": [c0], "pts": None})
+    out = {"items": [], "sections": [], "total": total, "end": end}
+    for ln, nums in pts:
+        dist = lambda b: 0 if b["first"] <= ln <= b["last"] else min(abs(ln - b["first"]), abs(ln - b["last"]))
+        free = [b for b in blocks if b["pts"] is None and dist(b) <= 3]
+        if not free:
+            return out
+        b = min(free, key=dist)
+        b["pts"] = (ln, nums)
+    if any(b["pts"] is None for b in blocks):
+        return out
+    for b in blocks:
+        ln, nums = b["pts"]
+        if cols == 2 and len(nums) != 2:
+            return {**out, "items": []}
+        vals = [float(x) for x in nums]
+        out["items"].append(_item(_join_heads(b["parts"]), vals[0], vals[1] if len(vals) > 1 else None, "",
+                                  lines[ln - 1], ln, None, _kind_of(" ".join(b["parts"]))))
+    return out
+
+
+def _finish_extra(got, cols, lines, page_at, starts, base, reader):
+    """구역·칸 위치 읽기 결과 → score_table 모양 + 합계 검사. 합계가 총점과 맞고 구역 소계가 모두 맞을 때만 sum_ok True.
+    총점 줄이 없으면 맨 위 구역들의 배점 합을 총점으로 본다(모든 항목이 어느 구역 안에 있을 때만)."""
+    items = got["items"]
+    res = {**base, "items": [], "columns": cols, "sum_doc": None, "sum_pres": None, "sum_ok": None,
+           "warnings": list(base.get("warnings", [])), "sections": [], "reader": reader, "source": "표"}
+    sd = round(sum(i["points_doc"] or 0 for i in items), 2)
+    sp = round(sum(i["points_pres"] or 0 for i in items), 2) if cols == 2 else None
+    res["sum_doc"], res["sum_pres"] = sd, sp
+    tot = got["total"]
+    secs = got["sections"]
+    top = [s for s in secs if s["parent"] is None]
+    td = tot[0] if tot else None
+    tp = tot[1] if len(tot) > 1 else None
+    if td is None and top and all(any(_under(i, s, secs) for s in top) for i in items):
+        td = round(sum(s["points"] for s in top), 2)
+    res["total_doc"], res["total_pres"] = td, (tp if cols == 2 else None)
+    checks = [("배점" if cols == 1 else "서류 배점", sd, td)] + ([("발표 배점", sp, tp)] if cols == 2 else [])
+    ok = len(items) >= MIN_LEAVES_EXTRA and all(b is not None and abs(a - b) < 1e-6 for _, a, b in checks)
+    ok = ok and all(s["ok"] for s in secs) and not got.get("doubt")
+    if got.get("doubt"):
+        res["warnings"].append("배점 줄 앞에 배점 없는 세부 항목이 여럿이라 어느 항목 배점인지 확실하지 않음")
+    res["sum_ok"] = ok
+    for nm, a, b in checks:
+        if b is not None and abs(a - b) >= 1e-6:
+            res["warnings"].append(f"{nm} 합계 {a:g}점 ≠ 표의 총점 {b:g}점 — 빠진 항목이나 잘못 읽은 숫자가 있을 수 있음")
+    res["sections"] = [{k: s[k] for k in ("name", "points", "sum", "ok", "kind", "parent", "sub")} for s in secs]
+    for s in secs:
+        if not s["ok"]:
+            res["warnings"].append(f"구역 '{s['name']}' 배점 {s['points']:g}점 ≠ 그 아래 항목 합 {s['sum']:g}점")
+    for k, it in enumerate(items, 1):
+        pos = starts[it["line"] - 1] if 0 < it["line"] <= len(lines) else 0
+        it.update({"id": f"E{k}", "page": page_at(pos), "source": "표",
+                   "points": round((it["points_doc"] or 0) + (it["points_pres"] or 0), 2),
+                   "verified": ok, "points_pres": it["points_pres"] if cols == 2 else None})
+        res["items"].append(it)
+    return _trust(res)
+
+
+def _under(item, sec, secs):
+    """item이 sec 구역(또는 그 하위 구역) 안에 있나 — parent 이름을 따라 올라가며 본다."""
+    name, seen = item.get("parent"), 0
+    while name and seen < 10:
+        if name == sec["name"]:
+            return True
+        name = next((s["parent"] for s in secs if s["name"] == name), None)
+        seen += 1
+    return False
+
+
+def _extra_rules(text, lines, page_at, starts, base):
+    """줄 읽기가 못 믿을 때 해 보는 규칙 읽기(구역·칸 위치). 머리글 후보마다 둘 다 해 보고 trust True인 첫 결과, 없으면 None.
+    함께 돌려주는 zones는 LLM 표 추출이 쓸 배점표 구역 후보 [(머리글 줄, 끝 줄, 읽은 항목 수)]."""
+    zones = []
+    # 칸 맞춘 글: 구역 안 글 줄의 40% 이상이 앞에 빈칸 4칸 이상이거나 줄 가운데 빈칸 4칸 이상 [설계값 — 디지털새싹 txt는 90% 이상,
+    # PDF에서 뽑은 U-LMS·전남·수출입은행은 0% [실측]]
+    layout_like = lambda a, b: sum(1 for ln in lines[a:b] if re.search(r"^\s{4,}\S|\S\s{4,}\S", ln)) >= 0.4 * max(
+        1, sum(1 for ln in lines[a:b] if ln.strip()))
+    for h in _head_lines(lines):
+        win = " ".join(lines[max(0, h - 1):h + 3])
+        cols = 2 if (DOC_COL.search(win) and PRES_COL.search(win)) else 1
+        # 칸을 빈칸으로 맞춘 글이면 칸 위치 읽기만 한다: 구역 읽기는 줄 순서로 이름을 짝짓는데, 칸 맞춘 글은 한 줄에 여러 칸 글이
+        # 섞여 이름을 설명 첫 줄로 잘못 붙이고도 합계는 맞아 버린다(디지털새싹 꼴에서 확인 [실측] — 잘못 믿음을 막음)
+        readers = [("칸 위치", _layout_table)] if layout_like(h, h + 60) else [("구역", _section_table)]
+        for nm, fn in readers:
+            got = fn(lines, h, cols)
+            if got["items"]:
+                res = _finish_extra(got, cols, lines, page_at, starts, base, nm)
+                if res["trust"]:
+                    return res, zones
+            zones.append((h, got["end"], len(got["items"])))
+    return None, zones
+
+
+# ── LLM 표 추출 + 코드 검증 (구현기록 195) ─────────────────────────────────────────────
+# 왜 LLM: 표 모양이 기관마다 달라(세로 글자, 쪽을 넘는 표, 칸이 섞여 뽑힌 글) 규칙만으로는 다 못 읽는다. LLM은 표를 사람처럼
+#   읽지만 숫자를 틀리거나 지어낼 수 있다 → 메시지 추출과 같은 "LLM 후보 + 코드 확인" 모양: LLM 답을 코드가 원문·숫자·합계로
+#   하나라도 어긋나면 버린다(fail-closed). 실제 자료는 로컬 Ollama로만 시험한다(외부 LLM 금지)
+LLM_TABLE_SCHEMA = {"type": "object", "properties": {
+    "items": {"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string"}, "parent": {"type": "string"},
+        "kind": {"type": "string", "enum": ["정성", "정량", "가격", "없음"]},
+        "points_doc": {"type": "number"}, "points_pres": {"type": "number"}, "quote": {"type": "string"}},
+        "required": ["name", "parent", "kind", "points_doc", "points_pres", "quote"]}},
+    "total_doc": {"type": "number"}, "total_pres": {"type": "number"}},
+    "required": ["items", "total_doc", "total_pres"]}
+LLM_TABLE_SYSTEM = """너는 공공 사업 제안요청서(RFP)의 제안서 평가표를 읽는다. PDF에서 뽑은 글이라 칸이 섞이거나, 큰 항목 이름이 한 줄에 한 글자씩(세로 글자)
+나오거나, 배점이 설명 끝 줄·이름 앞·따로 떨어진 줄에 있을 수 있다.
+- items: 배점이 적힌 평가 항목을 표 순서대로. name은 원문에 있는 항목 이름 그대로(세로 글자는 붙여서). parent는 그 항목이 속한 큰 항목 이름(없으면 "").
+  배점 숫자는 표에 적힌 자리 그대로 쓴다. 큰 항목(부문)에만 배점이 있고 세부 항목 칸에는 숫자가 없으면 그 큰 항목만 item으로 넣고
+  세부 항목은 넣지 않는다. 큰 항목의 배점을 세부 항목에 옮겨 적지 마라.
+  예) "가나 부문 40 / 세부A ㆍ설명 / 세부B ㆍ설명" → items: [{name:"가나 부문", points_doc:40}] (세부A·세부B는 넣지 않음)
+  예) "다라 구역(20) / 세부C 12 / 세부D 8" → items: [{name:"세부C", parent:"다라 구역", points_doc:12}, {name:"세부D", parent:"다라 구역", points_doc:8}]
+  kind: 정량(정량적 평가 구역), 정성(정성적 평가 구역), 가격(입찰가격), 모르면 "없음".
+  points_doc: 배점(서류·발표 두 열이면 서류 열). points_pres: 발표 열 배점, 발표 열이 없으면 0.
+  quote: 그 항목 이름이나 배점이 적힌 원문 구절을 고치지 말고 그대로(5~40자).
+- 합계·소계·총계 줄, 감점 항목(예: -1점), 등급별 점수 기준(예: 5건 이상 5점)은 items에 넣지 않는다.
+- total_doc: 표의 합계·총계 숫자(서류 열), 없으면 0. total_pres: 발표 열 합계, 없으면 0.
+표에 없는 항목이나 숫자를 지어내지 마라."""
+# 출력 토큰 상한 [실측]: 1500이면 항목 21개 표(전남 꼴)에서 JSON이 중간에 끊겨(JSONDecodeError) 2500으로. 항목당 약 80토큰
+LLM_TABLE_OUT = 2500
+LLM_ZONE_MAX_LINES = 160   # 배점표 구역 최대 줄 수 [설계값 — 실제 4건 표는 50~90줄 [실측], 쪽을 넘는 표(수출입은행) 65줄]
+# 항목 이름 위치에서 배점 숫자를 찾는 줄 범위: 이름 줄부터 뒤로 LLM_NEAR_AFTER줄 안의 "첫 배점 꼴 숫자 줄", 없으면 앞 LLM_NEAR_BEFORE줄
+#   [설계값 — 여러 줄 설명 끝의 배점은 이름 뒤 최대 6줄(전남 꼴), 칸 맞춘 표의 배점은 이름 묶음 뒤 0~2줄(디지털새싹 꼴) [실측]]
+LLM_NEAR_BEFORE, LLM_NEAR_AFTER = 2, 8
+# 배점 꼴 숫자: 단위가 붙은 숫자("3개월", "100%", "10억", "3년간")·각주 번호("1)")·쉼표 숫자("9,999")는 배점이 아님
+_PTS_TOK = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d+)?)(?![\d,]|\s?(?:개월|년|%|명|시간|일|건|원|억|만|차|단계|호|조|월|등급|개|곳|쪽|분|초|배|회|\)))")
+
+
+def _llm_zone(lines, zones):
+    """LLM에 줄 배점표 구역: 머리글 후보 중 "끝 줄(합계 줄, 없으면 규칙 읽기가 멈춘 줄)까지의 숫자 줄"이 가장 많은 것.
+    합계 줄은 머리글 3줄 뒤부터 찾는다(전남 꼴처럼 "계 100"이 머리글 바로 아래 있으면 규칙 읽기가 멈춘 줄까지).
+    출력: (시작 줄, 끝 줄) 0부터, 또는 None"""
+    best = None
+    for h, rule_end, _n in zones:
+        tot = next((j for j in range(h + 4, min(len(lines), h + LLM_ZONE_MAX_LINES))
+                    if _TOTAL_RE.match(lines[j].strip()) or _ds(re.split(r"\s{2,}", lines[j].strip())[0]) in ("합계", "총계")
+                    and re.search(r"\d", lines[j])), None)
+        end = max(rule_end, (tot + 1) if tot is not None else 0)
+        end = min(end, h + LLM_ZONE_MAX_LINES)
+        start = max(0, h - 1)  # 머리글 위 제목 한 줄까지만 — 더 위의 본문("입찰가격평가 : 10점")은 보내지 않음
+        # 머리글 줄이 머리글 낱말로만 된 줄("평가부문 배점 평가항목 평가요소")인 후보를 먼저, 같으면 숫자 줄이 많은 것.
+        # 본문 문장("기술능력평가 배점한도를 10점 가산 조정")도 "배점"이 있어 후보가 되는데, 그 구역은 표 앞 설명 글이 많다
+        # (수출입은행 꼴 [실측]) — 표 앞의 "입찰가격 10점·기술능력 90점"을 LLM이 표로 읽지 않게
+        is_head = bool(_HEAD_WORDS.fullmatch(re.sub(r"[^가-힣]", "", lines[h])))
+        score = (is_head, sum(1 for ln in lines[start:end] if re.search(r"\d", ln)))
+        if end > h + 2 and (best is None or score > best[2]):
+            best = (start, end, score)
+    return (best[0], best[1]) if best else None
+
+
+def _llm_table(lines, zones, page_at, starts, base, warn=None):
+    """배점표 구역 글을 LLM에 주고 받은 표를 코드가 검증한다. 출력: (score_table 모양 결과 또는 None, 실패 이유 글).
+
+    검증 (하나라도 어긋나면 None — 지금처럼 가중 끔 + 경고):
+      ① 항목 이름이 구역 원문에 있음(빈칸·문장부호 무시, 세로 글자는 이어 붙인 글에서). 이름이 그대로 없으면 이름의 두 글자 이상
+         낱말이 모두 원문에 있고 quote가 원문에 있어야 함
+      ② 배점 숫자가 그 이름 위치 앞 LLM_NEAR_BEFORE줄 ~ 뒤 LLM_NEAR_AFTER줄 안에 숫자로 있음 ("1 00"처럼 끊긴 숫자도 붙여 봄)
+      ③ 총점이 원문에 있는 숫자이고 아래 항목(다른 항목의 parent가 아닌 것) 배점 합 = 총점 (발표 열이 있으면 열마다)
+      ④ parent로 가리킨 항목이 배점을 가지면 그 아래 항목 합 = 그 배점(소계 검사)
+      ⑤ 아래 항목 MIN_LEAVES_EXTRA개 이상, 같은 이름·같은 parent 항목이 두 번 나오지 않음
+    LLM이 꺼져 있거나 실패하면(연결 오류·시간 초과·JSON 오류) (None, 이유) — 오류를 올리지 않는다
+    """
+    zone = _llm_zone(lines, zones)
+    if zone is None:
+        return None, "배점표 구역을 찾지 못함"
+    a, b = zone
+    zl = lines[a:b]
+    # 칸 맞춤 빈칸이 긴 글은 토큰만 먹으므로 세 칸 이상 빈칸을 두 칸으로 줄여 보낸다(칸 구분은 남김)
+    body = "\n".join(re.sub(r" {3,}", "  ", ln.rstrip()) for ln in zl)
+    room = llm.budget(LLM_TABLE_OUT, LLM_TABLE_SYSTEM) - 50
+    while llm.est_tokens(body) > room and "\n" in body:
+        body = body.rsplit("\n", 1)[0]  # 길면 뒤를 잘라 맞춘다(잘리면 합계 검사가 실패해 믿지 않음)
+    try:
+        out = llm.call_llm(LLM_TABLE_SYSTEM, "평가표 구역:\n" + body, LLM_TABLE_SCHEMA, temperature=0, out_tokens=LLM_TABLE_OUT,
+                           warn=warn, seed=getattr(llm, "SEED", None))
+    except Exception as e:  # LLM이 꺼져 있거나 실패 → 규칙 결과 그대로 (구현기록 195)
+        return None, f"LLM 호출 실패: {type(e).__name__}"
+    raw = out.get("items") if isinstance(out, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return None, "LLM이 항목을 내지 않음"
+    # 원문 대조 준비: 줄마다 정규화 글과 누적 위치(세로 글자처럼 줄을 넘는 이름도 찾게 이어 붙인 글에서 찾고 줄 번호로 되돌림)
+    # 둘째 색인: 칸 맞춘 글의 맨 왼쪽 칸만 이어 붙인 글 — "추진  · 목표와…" / "계획"처럼 큰 항목 이름이 설명 칸과 섞여 끊긴 표에서
+    # 이름("추진계획")을 찾게 (디지털새싹 꼴 [실측])
+    def col0(ln):
+        return re.split(r"\s{2,}", ln.strip())[0] if ln.strip() and len(ln) - len(ln.lstrip(" ")) <= 1 else ""
+    indexes = []
+    for norms in ([llm.norm(ln) for ln in zl], [llm.norm(col0(ln)) for ln in zl]):
+        offs, acc = [], 0
+        for n in norms:
+            offs.append(acc)
+            acc += len(n)
+        indexes.append(("".join(norms), offs))
+    nums_at, pts_at = [], []
+    for ln in zl:
+        toks = re.findall(r"\d+(?:\.\d+)?", ln)
+        vals = {float(t) for t in toks}
+        for x, y in zip(toks, toks[1:]):
+            if re.fullmatch(r"0\d+", y):
+                vals.add(float(x + y))  # "1 00" → 100
+        nums_at.append(vals)
+        pts_at.append([float(t) for t in _PTS_TOK.findall(ln)])
+    import bisect
+
+    def anchors(key):
+        """key(정규화한 이름)가 나온 줄 번호들(구역 안 0부터). 두 색인 모두에서 찾는다"""
+        out_ = []
+        for text_, offs_ in indexes:
+            k = text_.find(key)
+            while k >= 0 and len(out_) < 20:
+                out_.append(bisect.bisect_right(offs_, k) - 1)
+                k = text_.find(key, k + 1)
+        return out_
+
+    def pts_line(vals, lns):
+        """기준 줄마다: 그 줄부터 뒤로 처음 나오는 배점 꼴 숫자 줄(없으면 바로 앞 줄들)에 vals가 모두 있으면 그 줄 번호. 없으면 None.
+        "가장 가까운 배점 줄"만 보므로 이웃 항목의 배점을 바꿔 적은 답(품질 30 ↔ 보안 20)은 걸린다"""
+        for L in lns:
+            fwd = next((j for j in range(L, min(len(zl), L + LLM_NEAR_AFTER + 1)) if pts_at[j]), None)
+            back = next((j for j in range(L - 1, max(-1, L - LLM_NEAR_BEFORE - 1), -1) if pts_at[j]), None)
+            for j in (fwd, back):
+                if j is not None and all(v in pts_at[j] for v in vals):
+                    return j
+        return None
+
+    def num_in_zone(v):  # 총점: 구역 어디든 숫자로 있으면 됨("1 00" 붙인 것 포함)
+        return any(v in s for s in nums_at)
+
+    items, why = [], None
+    for r in raw:
+        name = str(r.get("name") or "").strip()
+        nn = llm.norm(name)
+        q = llm.norm(str(r.get("quote") or ""))
+        try:
+            d = float(r.get("points_doc") or 0)
+            p = float(r.get("points_pres") or 0)
+        except (TypeError, ValueError):
+            return None, f"배점이 숫자가 아님: {name[:20]}"
+        if len(nn) < 2:
+            return None, "이름이 빈 항목"
+        # 배점 숫자를 찾을 기준 줄: 이름이 나온 곳 + (원문에 있는) quote가 나온 곳. 쪽을 넘는 표는 이름과 배점이 다른 쪽에 있어
+        # quote 자리("지표 30 …")가 기준이 된다(수출입은행 꼴 [실측])
+        qa = anchors(q) if len(q) >= 4 else []
+        lns = anchors(nn)
+        if not lns:
+            toks = [llm.norm(t) for t in re.split(r"\s+|[·및,]", name) if len(llm.norm(t)) >= 2]
+            if toks and all(anchors(t) for t in toks) and qa:
+                lns = [x for t in toks for x in anchors(t)]
+        lns = lns + qa if lns else []
+        if not lns:
+            return None, f"항목 이름이 원문에 없음: {name[:20]}"
+        if d <= 0 and p <= 0:
+            continue  # 배점 없는 줄(LLM이 덧붙인 설명 칸)은 합계에 영향이 없어 버리기만 한다
+        at = pts_line([v for v in (d, p) if v > 0], lns)
+        if at is None:
+            return None, f"배점 {d:g}{'/' + format(p, 'g') if p else ''}이 항목 '{name[:20]}' 가까운 배점 줄에 없음"
+        kind = r.get("kind") if r.get("kind") in ("정성", "정량", "가격") else None
+        items.append({"name": name, "parent": str(r.get("parent") or "").strip() or None, "kind": kind, "doc": d, "pres": p,
+                      "quote": str(r.get("quote") or "").strip(), "line": a + lns[0] + 1, "at": at})
+    keys = [(llm.norm(i["name"]), llm.norm(i["parent"] or "")) for i in items]
+    if len(set(keys)) != len(keys):
+        return None, "같은 항목이 두 번 나옴"
+    parents = {llm.norm(i["parent"]) for i in items if i["parent"]}
+    leaves = [i for i in items if llm.norm(i["name"]) not in parents]
+    for i in items:
+        if llm.norm(i["name"]) in parents:  # 배점이 있는 큰 항목: 아래 항목 합이 맞아야(소계 검사)
+            kids = [x for x in items if x["parent"] and llm.norm(x["parent"]) == llm.norm(i["name"])]
+            if abs(sum(x["doc"] for x in kids) - i["doc"]) >= 1e-6 or abs(sum(x["pres"] for x in kids) - i["pres"]) >= 1e-6:
+                return None, f"큰 항목 '{i['name'][:20]}' 배점 ≠ 아래 항목 합"
+    if len(leaves) < MIN_LEAVES_EXTRA:
+        return None, f"아래 항목이 {len(leaves)}개뿐"
+    # 한 배점 줄을 두 항목이 같이 쓰면 안 됨(줄의 배점 숫자 수 ÷ 열 수까지만) — 같은 숫자를 두 이름에 붙인 답을 거름
+    from collections import Counter
+    for j, c in Counter(i["at"] for i in leaves).items():
+        if c > max(1, len(pts_at[j]) // (2 if any(i["pres"] > 0 for i in leaves) else 1)):
+            return None, "한 배점 줄을 여러 항목이 같이 씀"
+    try:
+        td, tp = float(out.get("total_doc") or 0), float(out.get("total_pres") or 0)
+    except (TypeError, ValueError):
+        return None, "총점이 숫자가 아님"
+    cols = 2 if (tp > 0 or any(i["pres"] > 0 for i in leaves)) else 1
+    sd = round(sum(i["doc"] for i in leaves), 2)
+    sp = round(sum(i["pres"] for i in leaves), 2)
+    if td <= 0 or not num_in_zone(td):
+        return None, "총점이 원문에 없음"
+    if abs(sd - td) >= 1e-6:
+        return None, f"배점 합계 {sd:g} ≠ 총점 {td:g}"
+    if cols == 2 and (tp <= 0 or not num_in_zone(tp) or abs(sp - tp) >= 1e-6):
+        return None, f"발표 배점 합계 {sp:g} ≠ 총점 {tp:g}"
+    if cols == 2:
+        # 열 확인 (지원 님 #216 리뷰 P1, 구현기록 203): 값이 줄 어딘가에 있고 열 합계가 맞아도 서류·발표가 뒤바뀐 답
+        #   ("서비스 운영 20 40" ↔ LLM 40/20)이 통과했다. 발표 배점은 배점 지도·질문 순위에 들어가므로 원문 줄의 숫자 순서로 열을 확정한다.
+        #   그 줄 배점 숫자가 두 개면 [서류, 발표] 순서와 같아야 하고(같은 값 50/50은 순서 무관), 하나뿐이면 어느 열인지 모르므로 믿지 않는다
+        # 열 순서는 머리글에서 정한다(지원 님 재리뷰 P1, 구현기록 204): "평가항목 | 발표 배점 | 서류 배점"처럼 발표가 앞인 표가 있다.
+        #   첫 배점 줄 앞의 머리글 줄 중 "서류"·"발표"(DOC_COL·PRES_COL)가 같이 있는 줄에서 먼저 나온 쪽이 첫 열. 그런 줄이 없으면 순서를
+        #   모르므로 믿지 않는다(가중 끔) — 모르는 순서로 발표 배점을 쓰면 배점 지도·질문 순위가 틀린다
+        first_pts = next((k for k, x in enumerate(pts_at) if x), len(zl))
+        order = None
+        for ln in zl[:first_pts]:
+            md, mp_ = DOC_COL.search(ln), PRES_COL.search(ln)
+            if md and mp_:
+                order = "doc_first" if md.start() < mp_.start() else "pres_first"
+                break
+        if order is None:
+            return None, "머리글에서 서류·발표 열 순서를 찾지 못함"
+        for i in leaves:
+            got = pts_at[i["at"]]
+            if len(got) != 2:
+                return None, f"'{i['name'][:20]}' 배점 줄에서 서류·발표 열을 확정할 수 없음(숫자 {len(got)}개)"
+            want = (i["doc"], i["pres"]) if order == "doc_first" else (i["pres"], i["doc"])
+            if (got[0], got[1]) != want:
+                return None, f"'{i['name'][:20]}' 서류·발표 열이 원문 순서와 다름(원문 {got[0]:g}/{got[1]:g}, 답 {i['doc']:g}/{i['pres']:g})"
+    res = {**base, "items": [], "columns": cols, "total_doc": td, "total_pres": tp if cols == 2 else None,
+           "sum_doc": sd, "sum_pres": sp if cols == 2 else None, "sum_ok": True, "source": "LLM", "reader": "LLM",
+           "sections": [], "warnings": ["배점표를 규칙으로 읽지 못해 LLM이 읽고 코드가 원문·숫자·합계를 확인함 — 표를 한 번 확인해 주세요"]}
+    for k, i in enumerate(items, 1):
+        leaf = i in leaves
+        pos = starts[i["line"] - 1] if 0 < i["line"] <= len(lines) else 0
+        pres = i["pres"] if cols == 2 else None
+        res["items"].append({"id": f"E{k}", "name": i["name"], "parent": i["parent"], "leaf": leaf,
+                             "points_doc": i["doc"], "points_pres": pres, "points": round(i["doc"] + (pres or 0), 2),
+                             "desc": "", "quote": i["quote"], "line": i["line"], "page": page_at(pos), "joined": None,
+                             "kind": i["kind"], "source": "LLM", "verified": True})
+    return _trust(res), None
 
 
 def manual_score_table(text):
@@ -697,7 +1401,7 @@ def build(rfp, company="", competitor="", proposal="", warn=None):
     #   ① 평가 항목 배점표를 코드로 읽고 합계 검사(score_table) ② RFP의 요구사항 번호 줄(SFR-001 …) 중 LLM이 빠뜨린 것을 더함
     #   (번호 줄은 RFP 원문 그대로라 인용 확인이 필요 없음 — 그래도 verified는 in_text로 다시 확인) ③ 요구사항마다 속한 평가 항목과
     #   그 항목의 서류·발표 배점(points_doc·points_pres)을 붙임(map_items). LLM이 적은 points는 그대로 둔다(요구사항 자체 배점)
-    tab = score_table(rfp)
+    tab = score_table(rfp, llm_fallback=True, warn=warn)  # 규칙으로 못 믿으면 LLM이 읽고 코드가 확인 (구현기록 195)
     warn += [f"배점표: {w}" for w in tab["warnings"]]
     basis = rfp_basis(rfp, {"requirements": reqs, "score_table": tab})
     reqs = [r for r in basis["requirements"] if r.get("source") != "요구사항 번호 줄" or llm.in_text(r["quote"], rfp, 6)]

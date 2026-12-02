@@ -35,9 +35,7 @@ brew install ffmpeg
 brew install ollama   # 또는 https://ollama.com 에서 설치
 ollama serve &        # 이미 켜져 있으면 생략
 ollama pull qwen3:8b
-# 4. 브라우저 감지 모델(web/vendor/에 받음, 이후 인터넷 불필요)
-sh tools/fetch_mediapipe.sh
-# 5. 업로드 영상의 PPT 분석용 한국어 PaddleOCR (CPU)
+# 4. 업로드 영상의 PPT 분석용 한국어 PaddleOCR (CPU)
 uv venv --python 3.12 .venv-ocr
 uv pip install --python .venv-ocr/bin/python -r requirements-ocr.txt
 .venv-ocr/bin/python -c "from analysis.slide_video import korean_ocr; korean_ocr()"
@@ -50,7 +48,7 @@ cd ai/analysis-engine
 .venv/bin/uvicorn server:app --port 8000
 ```
 
-- 화면: http://localhost:8000 (리허설 이력 → 발표 건 → 리허설 하기 → 리포트)
+- 리허설 화면은 React 앱(`frontend/`)에서 제공한다.
 - API 문서(Swagger): http://localhost:8000/docs
 - 분석 흐름: `POST /api/analyze` → `GET /api/jobs/{id}`가 `done` → `GET /api/reports/{id}`
   - 같은 접수 두 번 막기: 폼 칸 `idempotency_key`(백엔드 키 `attempt-{회차}-video-{영상}-{번호}`, 200자 이하). 같은 키가 다시 오면 새 작업을 만들지 않고 처음 작업 id를 돌려준다(엔진을 다시 켜도 기억)
@@ -60,7 +58,6 @@ cd ai/analysis-engine
   - 받아 적은 글 꺼내기: `GET /api/live/sessions/{live_id}/transcript?since=&final=` → 겹침을 정리한 확정 문장 `sentences[{start, end, text}]`와 이어 붙인 `text`. 다음 호출은 응답의 `next_since`를 `since`로 넘긴다. 녹화가 끝나 마지막 조각까지 보냈으면 `final=true`로 남은 문장을 모두 받는다. `missing`(조각이 오지 않은 구간)·`quiet`(받았는데 단어가 없는 구간)·`received_until`로 빠진 곳을 본다. 세션은 분석 접수 뒤에도 남고 2시간 안 쓰이면 지워진다(404)
 - 발표 전 질문 재료: `GET /api/projects/{pid}/qa_materials` → RFP·제안서·슬라이드만으로 만든 꼬리 질문 재료(요건 경계·RFP와 다른 제안·산술·위험한 곳). 매번 계산하고 저장하지 않으며 LLM을 쓰지 않는다. 발표 말이 필요한 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트 `qa_materials`에만 있고, 리포트가 오면 같은 `key`끼리 합친다
 - 모든 API 칸 설명은 Swagger(`/docs`)와 `docs/openapi.json`, 리포트 칸은 `docs/report_json_형식_1.0.md`
-- 카메라·마이크는 localhost 또는 HTTPS에서만 된다. 같은 와이파이의 다른 컴퓨터에서 쓰려면 8000번 서버를 끄고 `.venv/bin/python tools/serve_lan.py`(자체 인증서 HTTPS + 접속 암호)
 - 실행하면 `data/`(영상·리포트·발표 건)가 생긴다. 개인정보가 있어 Git에서 뺐다(`.gitignore`)
 
 ## 환경 변수 (모두 선택, 없으면 기본값)
@@ -96,10 +93,9 @@ cd ai/analysis-engine
 | `MEDIA_URL_ALLOW_HTTP` | 꺼짐 | 로컬 시험용. `1`이면 `video_url`에 http도 허용(배포는 https만) |
 | `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `2048`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB)·임시 디스크 |
 | `MAX_VIDEO_MIN` | `20` | 영상 길이 상한(분). 넘으면 받아 적기 전에 실패(`error.code` = `VideoTooLong`), `0`이면 끔 |
-| `ENGINE_TOKEN` | 없음(꺼짐) | 있으면 `/api/`·`/docs-files/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). 켜면 엔진 개발 화면(`/web`)은 API를 못 부름 |
+| `ENGINE_TOKEN` | 없음(꺼짐) | 있으면 `/api/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). |
 | `COVERAGE_LLM`, `COVERAGE_LLM_ROWS` | `on`, `40` | 배점 커버리지에서 요구사항 줄을 LLM으로 확인할지와 최대 줄 수. `off`면 낱말 비율로만 판정 |
 | `MORPH_TIMEOUT` | `60` | 말버릇 형태소 분석 제한 시간(초). 넘거나 실패하면 띄어쓰기 낱말로 대신 |
-| `LAN_PASSWORD`, `LAN_HOSTS` | 없음 | `tools/serve_lan.py`가 자동으로 넣음(직접 쓸 일 없음) |
 
 ## 폴더
 
@@ -108,10 +104,10 @@ cd ai/analysis-engine
 | `server.py`, `api_docs.py` | FastAPI 서버(API·작업 줄), Swagger 설명 |
 | `analysis/` | 분석 엔진: `pipeline.py`(전체 순서), `audio.py`(받아 적기·말 지표), `motion.py`(몸 지표), `scoring.py`(점수·구간 지적), `llm.py`(LLM 판정·코칭) 등 |
 | `rubric.json` | 기준표(지표별 만점 기준·비중, 버전 0.9) |
-| `web/` | 시험 화면(HTML·JS). 브라우저 감지는 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
-| `tools/` | 다시 분석·비교·시험 도구, `fetch_mediapipe.sh`, `serve_lan.py` |
+| `web/` | 시험용 예시 자료(`web/samples/` 가상 한빛시 RFP·제안서·스크립트)와 React에 복사하는 감지 원본 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
+| `tools/` | 다시 분석·비교·시험 도구 |
 | `samples/` | 예시 데이터(합성 음성 대본, 옛 형식 리포트) |
-| `docs/` | 팀과의 데이터 약속과 모델 화면이 읽는 자료(아래) |
+| `docs/` | 팀과의 데이터 계약과 모델 비교 자료(아래) |
 
 ### docs/
 | 파일 | 내용 |
@@ -119,6 +115,6 @@ cd ai/analysis-engine
 | `report_json_형식_1.0.md` | report.json 칸 설명(지금 형식 1.8) |
 | `기준값_근거표.md` | 기준표 0.9의 기준값마다 근거 등급(`tools/basis_table.py`가 만듦) |
 | `openapi.json` | API 정의(Postman으로 불러오기 가능, Swagger와 같음) |
-| `모델비교.md`, `상용모델_조사.md`, `stt_compare.json` | 받아 적기 모델 비교. "모델 비교" 화면(`web/models.html`)이 `/docs-files/`로 읽는다 |
+| `모델비교.md`, `상용모델_조사.md`, `stt_compare.json` | 받아 적기 모델 비교 자료 |
 
 `docs/`가 없어도 서버는 뜬다(모델 비교 화면의 문서 링크·표만 비게 됨).

@@ -2,7 +2,7 @@
 
 읽는 것
 - data/sessions/<id>/report.json            AI 리포트 (점수, 측정값, 구간 지적)
-- data/sessions/<id>/ratings/<채점자>.json   채점 화면(web/rate.html)에서 제출한 점수·시점 메모
+- data/sessions/<id>/ratings/<채점자>.json   저장된 점수·시점 메모
 - --csv 파일 (선택)                          화면 대신 스프레드시트로 채점한 경우.
                                              열: session_id,rater,speech_rate,delivery,confidence,tone_manner,structure
 
@@ -144,7 +144,7 @@ def f2(v, pct=False):
 
 
 def compute(sessions, ratings, new_rubric=None, splits=None):
-    """검증 결과 화면(web/verify.html)용: main()과 같은 계산을 JSON으로 돌려준다.
+    """리포트 검증 API용: main()과 같은 계산을 JSON으로 돌려준다.
     splits: {세션 id: "보정" | "검증" | None}. 나누어 두면 묶음별 숫자도 낸다."""
     labels = {k: v["label"] for k, v in json.loads((ROOT / "rubric.json").read_text())["items"].items()}
     rated = {sid: rs for sid, rs in ratings.items() if sid in sessions and rs}
@@ -258,7 +258,7 @@ def main():
     raters = sorted({k for r in rated.values() for k in r})
     out(f"- 분석된 리허설 {len(sessions)}개 중 채점된 것 {len(rated)}개, 채점 {n_rat}건, 채점자 {len(raters)}명 ({', '.join(raters) or '없음'})")
     if not rated:
-        out("- 채점이 아직 없습니다. web/rate.html에서 채점하거나 --template로 양식을 만드세요.")
+        out("- 채점이 아직 없습니다. --template로 채점 양식을 만드세요.")
         Path(args.out).write_text("\n".join(L))
         return
     out("- 점수는 1~5. MAE는 평균 절대 오차(작을수록 좋음), 치우침은 AI−사람(+면 AI가 후함)")
