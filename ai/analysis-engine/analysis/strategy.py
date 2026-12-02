@@ -134,6 +134,8 @@ class _RowRe:
 
 ROW_RE = _RowRe()
 INLINE_RE = re.compile(r"배점\s*(\d+(?:\.\d+)?)\s*점")
+# [E5] 칸 나눔 표의 구역 칸 "정성적 평가 (65) | 사업 이해도 | 10 | …" — 이름(숫자·괄호 없음, 20자 이내) (배점) | 나머지
+_PIPE_SEC_RE = re.compile(r"^\s*(?P<name>[^\d()|]{1,20}?)\s*\(\s*\d{1,3}(?:\.\d+)?\s*점?\s*\)\s*\|\s*(?P<rest>.+)$")
 # 표 앞 제목의 총점("5. 평가 기준 (기술 80점)"), 문서 전체의 기술 배점("기술평가 90점", "기술 80점+가격 20점")
 DECLARED_RE = re.compile(r"기술\s*(?:평가|능력\s*평가)?\s*(?:점수)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*점")
 NEAR_TOTAL_RE = re.compile(r"(\d+(?:\.\d+)?)\s*점\s*(?:만점)?\s*\)?\s*$|총\s*(\d+(?:\.\d+)?)\s*점|(\d+(?:\.\d+)?)\s*점\s*만점")
@@ -336,6 +338,17 @@ def _line_table(text):
     # ── 1) 줄 → 항목 후보 (이름·배점 글자·설명). 숫자 없는 줄은 앞 항목 설명에 잇거나(설명이 줄 바꿈됨) 다음 항목들의 부모 이름
     parsed, pending_parent, doubt = [], None, False
     for k, (n, s, m) in enumerate(rows):
+        # [E5] 칸 나눔(|) 표의 구역 칸: "정성적 평가 (65) | 사업 이해도 | 10 | 설명" 첫 줄에 구역 이름·구역 배점이 붙고, 다음 줄은
+        #   " | 기술 방안 | 30 | …"처럼 첫 칸이 빔(칸 합치기 rowspan을 글로 뽑은 꼴). 예전에는 첫 줄의 구역 배점(65)을 항목 배점으로
+        #   읽고 항목 이름이 한 칸씩 밀렸다(데모 한빛시 RFP 12/2 확인, 구현기록 200). → 구역 이름은 다음 항목들의 부모(종류 정성·정량·가격을
+        #   여기서 앎), 줄은 구역 칸을 떼고 다시 읽는다. 빈 첫 칸은 떼기만. 구역 배점은 버린다(항목 합계 검사가 그대로 지킴)
+        mp = _PIPE_SEC_RE.match(s)
+        if mp:
+            pending_parent, s = mp.group("name").strip(), mp.group("rest")
+            m = ROW_RE.match(s)
+        elif s.lstrip().startswith("|") and pending_parent:
+            s = s.lstrip()[1:].strip()
+            m = ROW_RE.match(s)
         if not m:
             nxt = rows[k + 1][2] if k + 1 < len(rows) else None
             if nxt and len(s) <= 25 and not re.search(r"[.,·]", s) and not re.search(r"배점|평가\s*항목|구분", s):
