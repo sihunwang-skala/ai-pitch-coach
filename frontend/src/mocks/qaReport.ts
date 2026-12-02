@@ -1,5 +1,5 @@
 // src/mocks/qaReport.ts — 질의응답 리포트 가짜 데이터 (VITE_USE_MOCK=true일 때만)
-// 처음 두 번은 채점 중(GRADING) → 그다음부터 리포트 (화면이 다시 받는 흐름을 볼 수 있게)
+// 처음 두 번은 채점 중(GRADING) → 그다음부터 리포트 (화면이 다시 받는 흐름을 볼 수 있게). 제안 2·3은 아래 참고
 // 질문·답·근거는 모두 지어낸 예시 (실제 RFP·발표 내용 아님)
 import type {
   QaComingBack,
@@ -68,6 +68,26 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       interjections: 1,
       good: [],
       improve: ['유지보수 비용의 근거를 들지 못했어요'],
+    },
+    {
+      key: 'people',
+      name: '인력·지원 평가위원',
+      verdict: '흔들림',
+      questions: 1,
+      followups: 1,
+      interjections: 0,
+      good: ['투입 인력 구성을 역할별로 나눠 답했어요'],
+      improve: ['PM 교체 시 대책을 묻자 답이 길어졌어요'],
+    },
+    {
+      key: 'external',
+      name: '외부 자문 평가위원',
+      verdict: '평가하지 못함',
+      questions: 1,
+      followups: 0,
+      interjections: 0,
+      good: [],
+      improve: [],
     },
   ],
   sets: [
@@ -229,7 +249,10 @@ function comingBack(proposalId: number): QaComingBack {
   return { next: [...BASE_NEXT, ...mine], later: [], done: [] };
 }
 
+// 제안 2는 끝난 연습 없음(NONE), 제안 3은 만들지 못함(FAILED) — 화면마다 볼 수 있게
 export function mockGetQaReport(proposalId: number): Promise<QaReportResponse> {
+  if (proposalId === 2) return delay({ status: 'NONE', report: null });
+  if (proposalId === 3) return delay({ status: 'FAILED', report: null });
   const count = (calls.get(proposalId) ?? 0) + 1;
   calls.set(proposalId, count);
   if (count <= GRADING_CALLS) return delay({ status: 'GRADING', report: null });

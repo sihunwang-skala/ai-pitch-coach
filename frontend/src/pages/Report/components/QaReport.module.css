@@ -1,0 +1,768 @@
+/* 질의응답 리포트 (피그마 v5 '리포트 · 질의응답 리포트 (응답 모양에 맞춤)') */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* 흰 카드 (section.card) */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px var(--color-shadow);
+}
+
+/* 카드 제목 줄: 제목 + 가는 선 (+ 오른쪽 범례) */
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-left: var(--space-3);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.cardRule {
+  flex: 1;
+  height: var(--border-width);
+  background: var(--color-border);
+}
+
+.cardNote {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* ── 판정 색 (칩 · 글자) ── */
+.good {
+  --tone: var(--color-qa-good);
+  --tone-bg: var(--color-qa-good-bg);
+}
+
+.warn {
+  --tone: var(--color-qa-warn);
+  --tone-bg: var(--color-qa-warn-bg);
+}
+
+.bad {
+  --tone: var(--color-qa-bad);
+  --tone-bg: var(--color-qa-bad-bg);
+}
+
+.neutral {
+  --tone: var(--color-text-sub);
+  --tone-bg: var(--color-qa-neutral-bg);
+}
+
+/* 점 + 글자 칩 (충분 · 맞음 …) */
+.chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--tone-bg);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--tone);
+  white-space: nowrap;
+}
+
+.chipDot {
+  width: var(--size-qa-chip-dot);
+  height: var(--size-qa-chip-dot);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+/* 모름 · 태그 칩은 흰 바탕 (피그마) */
+.chipPlain {
+  background: var(--color-surface);
+}
+
+button.chip {
+  cursor: pointer;
+}
+
+button.chip:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 펼치기 화살표 (아래 ∨ / 펼치면 ∧) */
+.chevron {
+  width: var(--size-qa-chip-dot);
+  height: var(--size-qa-chip-dot);
+  margin-left: var(--space-0-5);
+  border-right: var(--border-width-strong) solid currentcolor;
+  border-bottom: var(--border-width-strong) solid currentcolor;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.chevronUp {
+  transform: translateY(1px) rotate(-135deg);
+}
+
+/* ── 평가위원별로 보면 ── */
+.evaluatorGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.evaluator {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--pane-gap);
+  border-radius: var(--radius-qa-inner);
+  background: var(--color-primary-softer);
+}
+
+.evaluatorHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.badge {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-badge);
+  height: var(--size-qa-badge);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.evaluatorName {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.evaluatorVerdict {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+.evaluatorCounts {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+/* 잘한 점 · 아쉬운 점 흰 상자 */
+.points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.pointGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.pointDivider {
+  height: var(--border-width);
+  background: var(--color-border);
+}
+
+.pointLabel {
+  align-self: flex-start;
+  padding: var(--space-0-5) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--tone-bg);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+.pointList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.point {
+  display: flex;
+  gap: var(--space-1-5);
+  font-size: var(--font-md);
+  line-height: 1.45;
+}
+
+.point::before {
+  content: '·';
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+/* ── 이번 질의응답 전체 ── */
+.totals {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.total {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.totalLabel {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.totalValue {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.totalNumber {
+  font-size: var(--font-qa-stat);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+/* ── 질문과 꼬리질문 ── */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.legendDot {
+  width: var(--size-qa-dot);
+  height: var(--size-qa-dot);
+  border-radius: var(--radius-pill);
+  background: var(--tone);
+}
+
+.threads {
+  display: grid;
+  grid-template-columns: var(--size-qa-list) minmax(0, 1fr);
+  gap: var(--space-4-5);
+}
+
+/* 왼쪽 질문 목록 — 넘으면 스크롤 */
+.questionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  max-height: var(--size-qa-pane);
+  margin: 0;
+  padding: 0 var(--space-4) 0 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-color: var(--color-qa-scroll) transparent;
+}
+
+.questionButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-3-5);
+  border: var(--border-width-strong) solid transparent;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.questionButton:hover {
+  background: var(--color-primary-softer);
+}
+
+.questionButton:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.questionButton[aria-current='true'] {
+  border-color: var(--color-qa-selected-border);
+  background: var(--color-primary-soft);
+}
+
+.questionNo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-number);
+  height: var(--size-qa-number);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-softer);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+.questionButton[aria-current='true'] .questionNo {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.questionText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.questionTitle {
+  overflow: hidden;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.questionMeta {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.followups {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-0-5);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.questionButton[aria-current='true'] .followups {
+  color: var(--color-primary);
+}
+
+.dot {
+  width: var(--size-qa-dot);
+  height: var(--size-qa-dot);
+  border-radius: var(--radius-pill);
+  background: var(--tone);
+}
+
+/* 오른쪽 대화 — 넘으면 스크롤 */
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  max-height: var(--size-qa-pane);
+  padding: var(--space-4-5) var(--space-qa-thread-x);
+  overflow-y: auto;
+  border-radius: var(--radius-qa-inner);
+  background: var(--color-primary-softer);
+  scrollbar-color: var(--color-qa-scroll) transparent;
+}
+
+.threadHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.threadTitle {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-qa-thread);
+  font-weight: var(--font-weight-bold);
+}
+
+.threadMeta {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+/* 질문(왼쪽) 한 줄: 위원 동그라미 + 머리글, 말풍선 + [+] */
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: flex-start;
+}
+
+.askHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+.mini {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-mini);
+  height: var(--size-qa-mini);
+  border-radius: var(--radius-pill);
+  background: var(--color-qa-avatar-bg);
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+.askRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.bubble {
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-qa-bubble-tail) var(--radius-lg) var(--radius-lg) var(--radius-lg);
+  background: var(--color-surface);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.45;
+}
+
+/* 답(오른쪽) */
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  align-items: flex-end;
+}
+
+.replyBubble {
+  border-radius: var(--radius-lg) var(--radius-qa-bubble-tail) var(--radius-lg) var(--radius-lg);
+  font-weight: var(--font-weight-regular);
+}
+
+.replyEmpty {
+  color: var(--color-text-sub);
+}
+
+.replyMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+/* 동그라미 + : 다음 회차에 넣기 (넣었으면 채워진 ✓) */
+.add {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-number);
+  height: var(--size-qa-number);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: var(--font-lead);
+  line-height: 1;
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.add[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  font-size: var(--font-sm);
+  color: var(--color-on-primary);
+}
+
+.add:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.add:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+/* 판정을 펼치면 보이는 상자: 잘한 점 · 아쉬운 점 · 이렇게 답해 보세요 */
+.feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5) var(--space-4);
+  border: var(--border-width) solid var(--color-qa-feedback-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.feedbackPart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.feedbackLabel {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.feedbackText {
+  margin: 0;
+  font-size: var(--font-md);
+  line-height: 1.45;
+}
+
+.evidence {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* ── 답하지 못한 질문 · 다음에 다시 나오는 질문 ── */
+.missed,
+.comingBack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--pane-gap) var(--space-4-5);
+  border-radius: var(--radius-xl);
+}
+
+.missed {
+  border: var(--border-width) solid var(--color-qa-miss-border);
+  background: var(--color-qa-miss-bg);
+}
+
+.comingBack {
+  background: var(--color-primary-softer);
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.panelText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.panelSub {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.addAll {
+  flex-shrink: 0;
+  padding: var(--space-2-5) var(--pane-gap);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  cursor: pointer;
+}
+
+.addAll:disabled {
+  background: var(--color-text-sub);
+  cursor: default;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.rowSub {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.check {
+  width: var(--size-qa-check);
+  height: var(--size-qa-check);
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+/* ── 끝난 연습 없음 (NONE) · 만들지 못함 (FAILED) ── */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px var(--color-shadow);
+  text-align: center;
+}
+
+.emptyIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-empty-icon);
+  height: var(--size-qa-empty-icon);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.emptyText {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+.dialog {
+  width: min(var(--size-export-dialog), calc(100% - var(--space-7)));
+  padding: var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 6px 20px var(--color-shadow);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.dialogTitle {
+  margin: 0 0 var(--space-2-5);
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.dialogText {
+  margin: 0 0 var(--space-5);
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 1100px) {
+  .evaluatorGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .threads {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

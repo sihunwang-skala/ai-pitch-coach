@@ -9,6 +9,7 @@ import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
 import { ExportDialog } from '@/pages/Report/components/ExportDialog';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useQaReportQuery } from '@/queries/qaReport';
 import type { AttemptSummary } from '@/types/api';
 import { parseId } from '@/utils/params';
 import styles from './RehearsalLayout.module.css';
@@ -38,6 +39,10 @@ export function RehearsalLayout() {
   // 회차 목록으로 탭을 정함 — 어느 탭에 있든 같은 목록을 봐서, 회차 비교에서도 발표 리포트로 돌아갈 수 있음
   const { data: attempts, isError: isAttemptsError } = useAttemptsQuery(proposalId ?? 0, {
     enabled: proposalId !== null,
+  });
+  // 질의응답 리포트 탭: 오른쪽에 'N번째 연습'을 보여 주려고 화면과 같은 캐시를 봄 (피그마 v5 select.round)
+  const { data: qaReport } = useQaReportQuery(proposalId ?? 0, {
+    enabled: isQaReport && proposalId !== null,
   });
 
   if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
@@ -123,24 +128,34 @@ export function RehearsalLayout() {
           {isReport && urlAttemptId !== null && (
             <AttemptSelect tone="dark" proposalId={proposalId} attemptId={urlAttemptId} />
           )}
-          <button
-            type="button"
-            className={styles.glassButton}
-            disabled={exportAttemptId === null}
-            title={
-              exportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
-            }
-            onClick={() => setIsExportOpen(true)}
-          >
-            내보내기
-          </button>
-          <button
-            type="button"
-            className={styles.practiceButton}
-            onClick={() => navigate(practice.path)}
-          >
-            {practice.label} →
-          </button>
+          {/* 질의응답 리포트 탭: 몇 번째 연습의 리포트인지 (서버가 마지막 연습만 줘서 고르지는 않음) */}
+          {isQaReport && qaReport?.report != null && (
+            <span className={styles.glassChip}>{qaReport.report.practice}번째 연습</span>
+          )}
+          {/* 내보내기는 발표 리포트를 내보냄 → 질의응답 리포트 탭에서는 숨김 (질의응답 리포트 내보내기는 아직 없음) */}
+          {!isQaReport && (
+            <button
+              type="button"
+              className={styles.glassButton}
+              disabled={exportAttemptId === null}
+              title={
+                exportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
+              }
+              onClick={() => setIsExportOpen(true)}
+            >
+              내보내기
+            </button>
+          )}
+          {/* 끝난 질의응답 연습이 없으면 본문의 [질의응답 연습하기]만 (피그마 NONE) */}
+          {!(isQaReport && qaReport?.status === 'NONE') && (
+            <button
+              type="button"
+              className={styles.practiceButton}
+              onClick={() => navigate(practice.path)}
+            >
+              {practice.label} →
+            </button>
+          )}
         </div>
       </div>
       {isWaitingAttempts ? <Loading /> : <Outlet />}

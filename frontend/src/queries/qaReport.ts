@@ -8,10 +8,15 @@ import type { QaComingBack, QaNextRoundRequest, QaReportResponse } from '@/types
 export const QA_GRADING_POLL_MS = 1500;
 
 // 마지막 연습의 리포트 (받기 전에는 data가 undefined). 탭을 열 때마다 새로 받음 (연습을 막 끝내고 왔을 수 있어서)
-export function useQaReportQuery(proposalId: number) {
+// enabled: 리포트 틀(RehearsalLayout)은 질의응답 리포트 탭일 때만 받음 (같은 캐시를 화면과 나눠 씀)
+export function useQaReportQuery(
+  proposalId: number,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: queryKeys.qaReport(proposalId),
     queryFn: () => getQaReport(proposalId),
+    enabled,
     refetchInterval: (query) =>
       query.state.data?.status === 'GRADING' ? QA_GRADING_POLL_MS : false,
   });

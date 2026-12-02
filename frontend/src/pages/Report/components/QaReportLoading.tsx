@@ -1,7 +1,8 @@
 // pages/Report/components/QaReportLoading.tsx — 질의응답 리포트 탭의 '리포트 만드는 중' (발표 리포트의 ReportLoading과 같은 모양)
 // 맨 위 카드: '리포트 만드는 중' + 그동안 할 일 버튼 / 그 아래: 질의응답 리포트 카드들이 들어갈 자리를 회색으로 (빛이 지나감)
-// 질의응답 결과(평가위원별 판정·답변 통계)를 받는 API가 아직 없어서 지금은 늘 이 화면. 단계 값도 없어서 단계 줄은 두지 않음
-// 회색 자리의 배치는 피그마 v4 '리포트 · 질의응답 리포트': 평가위원별로 보면 → 이번 질의응답 전체 → 질문과 꼬리질문 → 다시 연습할 질문
+// 마지막 연습의 답을 채점하는 동안(GRADING) 보여 줌. 채점이 끝나면 QaReportPage가 리포트로 바꿈
+// 회색 자리의 배치는 피그마 v5 '질의응답 리포트 · 채점 중 (GRADING)': 평가위원 카드 여섯 → 이번 질의응답 전체 → 질문과 꼬리질문 →
+// 답하지 못한 질문 → 다음 연습에 다시 나오는 질문
 import { useNavigate } from 'react-router';
 import { isQaLocked } from '@/pages/Qa/qaLock';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -10,8 +11,8 @@ import { useAttemptsQuery } from '@/queries/attempts';
 import skeleton from '@/styles/skeleton.module.css';
 import styles from './ReportLoading.module.css';
 
-const EVALUATOR_CARDS = 3; // 평가위원 카드 수 (피그마: 사업 · 기술 · 보안)
-const STAT_TILES = 5; // 결론부터 답함 · 근거 없음 · 답 못함 · 멈춤 · 군말
+const EVALUATOR_CARDS = 6; // 평가위원 카드 수 (피그마 v5: 사업 · 기술 · 보안 · 가격 · 인력 · 외부)
+const STAT_TILES = 5; // 맞음 · 부분 맞음 · 틀림 · 모름 · 평균 답변 시간
 const QUESTION_ROWS = 6; // 왼쪽 질문 목록에 그릴 줄 수
 // 오른쪽 대화: 질문(왼쪽 말풍선) → 답변(오른쪽 말풍선)을 번갈아
 const TALK_BUBBLES: { side: 'left' | 'right'; width: string }[] = [
@@ -36,10 +37,7 @@ export function QaReportLoading({ proposalId }: { proposalId: number }) {
           <h2 id="qa-report-loading-title" className={styles.title}>
             리포트 만드는 중
           </h2>
-          <p className={styles.sub}>
-            질의응답 연습은 지금도 할 수 있어요. 평가위원별 판정과 답변 기록은 곧 여기에서 볼 수
-            있게 할게요.
-          </p>
+          <p className={styles.sub}>마지막 연습의 답변을 채점하고 있어요.</p>
         </div>
 
         <div className={styles.actions}>
@@ -67,7 +65,7 @@ export function QaReportLoading({ proposalId }: { proposalId: number }) {
 }
 
 // 질의응답 리포트 카드 자리 — 글 없이 회색 막대만, 빛이 비스듬히 지나가며 일렁임. 화면을 읽어 주는 프로그램에는 숨김
-function QaReportSkeleton() {
+export function QaReportSkeleton() {
   return (
     <div className={styles.skeleton} aria-hidden="true">
       {/* 평가위원별로 보면: 제목 → 위원 카드 셋 (이름 줄 · 잘한 점과 아쉬운 점 상자 · 멈춤과 군말 줄) */}
@@ -150,6 +148,14 @@ function QaReportSkeleton() {
           <span className={`${skeleton.bone} ${styles.boneLine} ${styles.boneHalf}`} />
           <span className={`${skeleton.bone} ${styles.boneButton} ${styles.boneButtonEnd}`} />
         </div>
+        <span className={`${skeleton.bone} ${styles.boneRow}`} />
+        <span className={`${skeleton.bone} ${styles.boneRow}`} />
+      </div>
+
+      {/* 다음 연습에 다시 나오는 질문: 제목 줄 + 질문 세 줄 */}
+      <div className={styles.card}>
+        <span className={`${skeleton.bone} ${styles.boneLine} ${styles.boneHalf}`} />
+        <span className={`${skeleton.bone} ${styles.boneRow}`} />
         <span className={`${skeleton.bone} ${styles.boneRow}`} />
         <span className={`${skeleton.bone} ${styles.boneRow}`} />
       </div>

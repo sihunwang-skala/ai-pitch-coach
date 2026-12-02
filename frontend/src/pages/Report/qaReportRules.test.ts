@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { withComingBack } from '@/queries/qaReport';
-import type { QaComingBack, QaReport } from '@/types/api';
-import { evaluatorName, isComingNext, toggleNextRound, verdictCounts } from './qaReportRules';
+import type { QaAnswerItem, QaComingBack, QaQuestionSet, QaReport } from '@/types/api';
+import {
+  evaluatorBadge,
+  evaluatorCountsText,
+  evaluatorName,
+  evaluatorTone,
+  followupSummary,
+  formatAnswerTime,
+  hasFeedback,
+  isComingNext,
+  itemHeading,
+  setDuration,
+  setStatusTone,
+  toggleNextRound,
+  totalsText,
+  verdictCountTone,
+  verdictCounts,
+  verdictTone,
+} from './qaReportRules';
 
 const comingBack: QaComingBack = {
   next: [
@@ -88,5 +105,115 @@ describe('다음 연습 질문 (+ 버튼)', () => {
       report: null,
     });
     expect(withComingBack(undefined, changed)).toBeUndefined();
+  });
+});
+
+describe('화면 표시', () => {
+  const item = (
+    n: number,
+    kind: QaAnswerItem['kind'],
+    verdict: QaAnswerItem['verdict'],
+    seconds: number | null,
+    extra: Partial<QaAnswerItem> = {},
+  ): QaAnswerItem => ({
+    n,
+    kind,
+    label: null,
+    question: `질문 ${n}`,
+    answer: '답',
+    verdict,
+    tags: [],
+    seconds,
+    good: '',
+    improve: '',
+    betterAnswer: '',
+    needsCheck: false,
+    evidence: [],
+    lens: null,
+    mine: false,
+    review: false,
+    interruptKind: null,
+    ...extra,
+  });
+  const set: QaQuestionSet = {
+    n: 3,
+    evaluator: 'security',
+    status: '약함',
+    followups: 2,
+    interjections: 1,
+    items: [
+      item(1, 'question', '맞음', 38, { review: true }),
+      item(2, 'followup', '부분 맞음', 52, { improve: '근거를 들어 보세요' }),
+      item(3, 'interjection', '틀림', 21),
+      item(4, 'followup', '모름', 78),
+    ],
+  };
+
+  it('답한 시간은 분:초, 묶음의 대화 시간은 합', () => {
+    expect(formatAnswerTime(38)).toBe('0:38');
+    expect(formatAnswerTime(null)).toBeNull();
+    expect(setDuration(set)).toBe(189);
+    expect(formatAnswerTime(setDuration(set))).toBe('3:09');
+  });
+
+  it('목록 줄 아래에는 첫 질문을 뺀 꼬리질문·끼어들기 수와 판정 점', () => {
+    expect(followupSummary(set)?.text).toBe('꼬리질문 2건 · 끼어들기 1건');
+    expect(followupSummary(set)?.items.map((x) => x.verdict)).toEqual([
+      '부분 맞음',
+      '틀림',
+      '모름',
+    ]);
+    expect(followupSummary({ ...set, items: [set.items[0]] })).toBeNull();
+  });
+
+  it('대화 머리글: 첫 질문은 위원 · 질문, 꼬리질문은 깊이별 색, 끼어들기는 빨강', () => {
+    expect(itemHeading(set, set.items[0], '보안·법규 평가위원')).toEqual({
+      text: '보안·법규 평가위원 · 질문 · 다시 나온 질문',
+      tone: 'neutral',
+    });
+    expect(itemHeading(set, set.items[1], '보안·법규 평가위원')).toEqual({
+      text: '꼬리질문 1',
+      tone: 'warn',
+    });
+    expect(itemHeading(set, set.items[3], '보안·법규 평가위원')).toEqual({
+      text: '꼬리질문 2',
+      tone: 'bad',
+    });
+    expect(itemHeading(set, set.items[2], '기술 평가위원').tone).toBe('bad');
+  });
+
+  it('색: 판정 · 위원 판정 · 묶음 상태', () => {
+    expect([
+      verdictTone('맞음'),
+      verdictTone('부분 맞음'),
+      verdictTone('틀림'),
+      verdictTone('모름'),
+      verdictTone(null),
+    ]).toEqual(['good', 'warn', 'bad', 'neutral', 'neutral']);
+    expect(verdictCountTone('모름')).toBe('warn');
+    expect([
+      evaluatorTone('잘 받아냄'),
+      evaluatorTone('흔들림'),
+      evaluatorTone('막힘'),
+      evaluatorTone('평가하지 못함'),
+    ]).toEqual(['good', 'warn', 'bad', 'neutral']);
+    expect([
+      setStatusTone('충분'),
+      setStatusTone('보통'),
+      setStatusTone('약함'),
+      setStatusTone('답변 없음'),
+    ]).toEqual(['good', 'neutral', 'warn', 'bad']);
+  });
+
+  it('위원 두 글자 · 질문 수 글 · 전체 글', () => {
+    expect(evaluatorBadge('security', '보안·법규 평가위원')).toBe('보안');
+    expect(evaluatorBadge('legal', '법무 평가위원')).toBe('법무');
+    expect(evaluatorCountsText(report.evaluators[0])).toBe('질문 2개 · 꼬리질문 1건');
+    expect(totalsText(report.summary)).toBe('답변 3개 (첫 답변 2 · 꼬리질문 1 · 끼어들기 0)');
+  });
+
+  it('피드백은 잘한 점·아쉬운 점·예시 답 중 하나라도 있으면 펼칠 수 있음', () => {
+    expect(hasFeedback(set.items[1])).toBe(true);
+    expect(hasFeedback(set.items[0])).toBe(false);
   });
 });

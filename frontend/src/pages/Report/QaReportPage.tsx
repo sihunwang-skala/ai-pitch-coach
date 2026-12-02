@@ -1,12 +1,144 @@
-// pages/Report/QaReportPage.tsx — 질의응답 리포트 탭
-// 질의응답 결과를 받는 API가 아직 없어서 지금은 '리포트 만드는 중' 화면만 보여 줌 (API가 생기면 여기서 리포트로 바꿈)
+// pages/Report/QaReportPage.tsx — 질의응답 리포트 탭 (피그마 v5 '리포트 · 질의응답 리포트', 백엔드 #193)
+// 서버 상태마다 다른 화면:
+//  - READY: 리포트 (QaReportView)
+//  - GRADING: 마지막 연습을 채점 중 → '리포트 만드는 중' + 회색 자리. 1.5초마다 다시 받음 (queries/qaReport)
+//  - NONE: 끝난 연습이 아직 없음 → 안내 + [질의응답 연습하기]
+//  - FAILED: 마지막 연습 리포트를 만들지 못함 → 회색 자리 위에 창. 닫으면 안내 카드
 // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
-import { useParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { Loading } from '@/components';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import { paths } from '@/paths';
+import { useQaReportQuery } from '@/queries/qaReport';
 import { parseId } from '@/utils/params';
-import { QaReportLoading } from './components/QaReportLoading';
+import { QaReportLoading, QaReportSkeleton } from './components/QaReportLoading';
+import { QaReportView } from './components/QaReportView';
+import styles from './components/QaReport.module.css';
 
 export function QaReportPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return null;
-  return <QaReportLoading proposalId={proposalId} />;
+  return <QaReport proposalId={proposalId} />;
+}
+
+function QaReport({ proposalId }: { proposalId: number }) {
+  const { data, isError, refetch } = useQaReportQuery(proposalId);
+
+  if (isError) {
+    return (
+      <Empty
+        title="질의응답 리포트를 불러오지 못했어요"
+        text="잠시 뒤 다시 시도해 주세요."
+        action={{ label: '다시 불러오기', onClick: () => void refetch() }}
+      />
+    );
+  }
+  if (data === undefined) return <Loading />;
+  if (data.status === 'READY' && data.report !== null) {
+    return <QaReportView proposalId={proposalId} report={data.report} />;
+  }
+  if (data.status === 'GRADING') return <QaReportLoading proposalId={proposalId} />;
+  if (data.status === 'FAILED') return <Failed proposalId={proposalId} />;
+  return <None proposalId={proposalId} />;
+}
+
+// 끝난 연습이 아직 없음 (피그마 '질의응답 리포트 · 끝난 연습 없음 (NONE)')
+function None({ proposalId }: { proposalId: number }) {
+  const navigate = useNavigate();
+  return (
+    <Empty
+      title="아직 끝난 질의응답 연습이 없어요"
+      text="연습을 끝내면 리포트가 여기에 만들어져요."
+      action={{ label: '질의응답 연습하기', onClick: () => navigate(paths.qa(proposalId)) }}
+    />
+  );
+}
+
+// 마지막 연습 리포트를 만들지 못함 (피그마 '만들지 못함 (FAILED) · 모달'). 창을 닫으면 같은 안내를 카드로
+function Failed({ proposalId }: { proposalId: number }) {
+  const navigate = useNavigate();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [isClosed, setIsClosed] = useState(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog !== null && !dialog.open) dialog.showModal();
+  }, []);
+
+  const practiceAgain = () => navigate(paths.qa(proposalId));
+
+  if (isClosed) {
+    return (
+      <Empty
+        title="리포트를 만들지 못했어요"
+        text="질의응답 연습을 다시 하면 새 리포트가 만들어져요."
+        action={{ label: '질의응답 다시 연습하기', onClick: practiceAgain }}
+      />
+    );
+  }
+  return (
+    <>
+      <QaReportSkeleton />
+      <dialog
+        ref={dialogRef}
+        className={styles.dialog}
+        aria-labelledby="qa-failed-title"
+        onClose={() => setIsClosed(true)}
+      >
+        <h2 id="qa-failed-title" className={styles.dialogTitle}>
+          리포트를 만들지 못했어요
+        </h2>
+        <p className={styles.dialogText}>질의응답 연습을 다시 하면 새 리포트가 만들어져요.</p>
+        <div className={styles.dialogActions}>
+          <button
+            type="button"
+            className={shared.outline}
+            onClick={() => dialogRef.current?.close()}
+          >
+            닫기
+          </button>
+          <button type="button" className={shared.primary} onClick={practiceAgain}>
+            질의응답 다시 연습하기
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+// 가운데 동그라미 아이콘 + 제목 + 한 줄 + 버튼 (피그마 section.card.empty)
+function Empty({
+  title,
+  text,
+  action,
+}: {
+  title: string;
+  text: string;
+  action: { label: string; onClick: () => void };
+}) {
+  return (
+    <section className={styles.empty}>
+      <span className={styles.emptyIcon} aria-hidden="true">
+        {/* 말풍선 (질의응답) */}
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 21 12z" />
+        </svg>
+      </span>
+      <h2 className={styles.emptyTitle}>{title}</h2>
+      <p className={styles.emptyText}>{text}</p>
+      <button type="button" className={shared.primary} onClick={action.onClick}>
+        {action.label}
+      </button>
+    </section>
+  );
 }
