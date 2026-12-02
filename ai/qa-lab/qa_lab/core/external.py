@@ -54,6 +54,16 @@ async def search_papers(client, query: str) -> list[dict]:
     r.raise_for_status()
     return [p for p in (trusted(w) for w in r.json().get("results", [])) if p][:PAPERS]
 
+OPENERS = ("한 연구에서는", "관련 연구에 따르면", "관련 연구에서는")          # said aloud: no title, author or year (those stay in the report)
+RECENT = "최근 연구를 보면"                                           # for a paper of the last three years
+LEAD = re.compile(r"^(관련\s?연구(에서는|에 따르면|를 보면)|연구에서는|한 연구에서는|최근 연구(에서는|를 보면))")
+
+def spoken_opener(question: str, year, k: int, now_year: int | None = None) -> str:
+    """The sentence starts the way a person would say it, and not the same way every time. Only the opening words change."""
+    now_year = now_year or time.gmtime().tm_year
+    opener = RECENT if isinstance(year, int) and year >= now_year - 2 and k % 2 == 0 else OPENERS[k % len(OPENERS)]
+    return LEAD.sub(opener, question, count=1) if LEAD.match(question) else question
+
 def _figures(text: str) -> set[str]: return set(re.findall(r"\d+(?:\.\d+)?", (text or "").replace(",", "")))
 
 def checked_question(raw: dict, claim: str, papers: list[dict], proposal: str, query: str) -> tuple[dict | None, str]:
@@ -87,8 +97,9 @@ async def run_external(lq, client=None) -> int:
         listing = "\n\n".join(f"[논문 {i + 1}] {p['title']} ({p['year']}, {p['venue']})\n{p['abstract']}" for i, p in enumerate(papers))
         q, why = checked_question(await lq._safe(lq.gen, ASK_SYS, f"[제안서 주장]\n{claim}\n\n{listing}"), claim, papers, lq.proposal, query)
         if q is None: lq.log(f"외부 자료: 질문을 버림 ({why})"); return 0
-        before = set(lq.pool.q)
-        n = lq.pool.add({"questions": [{"kind": q["kind"], "criterion": "", "proposal_quote": q["proposal_quote"], "talk_quote": "", "question": q["question"]}]}, lq.at(), "외부 자료", owner="external")
+        before = set(lq.pool.q); lq.__dict__["external_n"] = lq.__dict__.get("external_n", 0) + 1
+        said = spoken_opener(q["question"], q["external"].get("year"), lq.external_n)
+        n = lq.pool.add({"questions": [{"kind": q["kind"], "criterion": "", "proposal_quote": q["proposal_quote"], "talk_quote": "", "question": said}]}, lq.at(), "외부 자료", owner="external")
         for i in set(lq.pool.q) - before:
             row = lq.pool.q[i]; row["evaluator"] = "external"; row["made_by"] = "external"; row["external"] = q["external"]
         return n
