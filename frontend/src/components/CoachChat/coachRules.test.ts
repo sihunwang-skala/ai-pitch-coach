@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import type { CoachRef } from '@/types/api';
+import { insertSentence, openerQuestion, refSourceLabel } from './coachRules';
+
+describe('insertSentence', () => {
+  const slide = '첫 문장입니다. 둘째 문장입니다.';
+
+  it('after가 있으면 그 문장 바로 뒤에 넣음', () => {
+    expect(insertSentence(slide, '새 문장입니다.', '첫 문장입니다.')).toBe(
+      '첫 문장입니다. 새 문장입니다. 둘째 문장입니다.',
+    );
+  });
+
+  it('after가 마지막 문장이면 끝에 붙음', () => {
+    expect(insertSentence(slide, '새 문장입니다.', '둘째 문장입니다.')).toBe(
+      '첫 문장입니다. 둘째 문장입니다. 새 문장입니다.',
+    );
+  });
+
+  it('after가 null이면 장 끝', () => {
+    expect(insertSentence(slide, '새 문장입니다.', null)).toBe(
+      '첫 문장입니다. 둘째 문장입니다. 새 문장입니다.',
+    );
+  });
+
+  it('그 사이 글을 고쳐 after가 없으면 장 끝', () => {
+    expect(insertSentence(slide, '새 문장입니다.', '지운 문장입니다.')).toBe(
+      '첫 문장입니다. 둘째 문장입니다. 새 문장입니다.',
+    );
+  });
+
+  it('같은 문장이 두 번이면 처음 것 뒤', () => {
+    expect(insertSentence('가. 나. 가.', '다.', '가.')).toBe('가. 다. 나. 가.');
+  });
+
+  it('끝의 줄바꿈·공백은 정리하고 붙임', () => {
+    expect(insertSentence('끝 문장입니다.\n\n', '새 문장.', null)).toBe('끝 문장입니다. 새 문장.');
+  });
+
+  it('빈 장이면 문장만', () => {
+    expect(insertSentence('', '  새 문장.  ', null)).toBe('새 문장.');
+  });
+
+  it('빈 after는 장 끝', () => {
+    expect(insertSentence(slide, '새 문장.', '')).toBe('첫 문장입니다. 둘째 문장입니다. 새 문장.');
+  });
+});
+
+describe('openerQuestion', () => {
+  it('메시지 글을 질문에 넣음', () => {
+    expect(openerQuestion('보안 인증(ISMS-P)')).toBe("'보안 인증(ISMS-P)' 넣을 문장 추천해 줘");
+  });
+});
+
+describe('refSourceLabel', () => {
+  const ref = (source: CoachRef['source'], page: number | null): CoachRef => ({
+    quote: '근거',
+    source,
+    page,
+    startSec: null,
+    slide: null,
+    slideInAnswer: null,
+  });
+
+  it('출처마다 장·쪽', () => {
+    expect(refSourceLabel(ref('TRANSCRIPT', 3))).toBeNull();
+    expect(refSourceLabel(ref('SCRIPT', 11))).toBe('스크립트 11장');
+    expect(refSourceLabel(ref('SLIDES', 4))).toBe('발표 자료 4장');
+    expect(refSourceLabel(ref('RFP', 12))).toBe('RFP 12쪽');
+    expect(refSourceLabel(ref('PROPOSAL', 3))).toBe('제안서 3쪽');
+    expect(refSourceLabel(ref('MESSAGE', null))).toBe('핵심 메시지');
+  });
+
+  it('쪽을 모르면 출처만', () => {
+    expect(refSourceLabel(ref('RFP', null))).toBe('RFP');
+    expect(refSourceLabel(ref('PROPOSAL', null))).toBe('제안서');
+  });
+});
