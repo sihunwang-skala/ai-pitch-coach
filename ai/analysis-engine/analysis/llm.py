@@ -983,6 +983,8 @@ ENUM_UNITS = ("곳", "개")
 # 3이면 "최소 목표 4,200명 대비"의 4,200명 → 최소·목표·대비, "8시간 기본연수 뒤 현장에" → 기본연수·현장… 처럼 그 숫자를 꾸미는
 # 낱말이 들어온다. 더 넓히면 메시지의 다른 숫자 쪽 낱말까지 섞여 다른 맥락의 같은 숫자를 받아 줄 위험이 커진다 (구현기록 197)
 NEAR_WORDS = 3
+# 먼 길의 대상 확인에서 "바로 앞 낱말"로 치지 않는 사과·정정 말 (구현기록 203)
+SAY_SORRY = re.compile(r"죄송|미안|정정|아니|다시|잘못")
 
 # 고쳐 말함 사이말(메시지 숫자 확인 전용): "5,000명, 아 죄송합니다 6,000명"처럼 사과·정정 말이 끼면 앞 값은 철회한 값이다.
 # crosscheck.CORRECTION_GAP(숫자 대조용)은 빈칸·쉼표·"아니"만 받아 이 꼴을 못 잡는다. 숫자 대조 규칙은 그대로 두고 여기서만 더한다.
@@ -1062,14 +1064,20 @@ def _missing_numbers(message, quote, sentences, t, found=None):
     found: dict를 넘기면 찾은 숫자마다 어느 길로 찾았는지 적는다(디버그용) —
         {원문 조각: {"how": "창 안"}} 또는 {원문 조각: {"how": "발표 전체", "t": 문장 시각, "shared": [공유 낱말]}}
     """
-    from .crosscheck import _scan, numbers_in
+    from .crosscheck import _said_numbers, _scan, numbers_in
     scanned = [(v, u, f, a, b) for v, u, f, a, b in _scan(message)
                if v != 1 and not (u == "%" and v == 100) and u not in ENUM_UNITS]
     if not scanned:
         return []
     i = next((k for k, s in enumerate(sentences) if s["start"] == t), None)
-    ctx = " ".join([quote] + ([s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else []))
+    pieces = [quote] + ([s["text"] for s in sentences[max(0, i - 3):i + 4]] if i is not None else [])
+    ctx = " ".join(pieces)
     have = numbers_in(ctx)
+    # 창 안에서도 고쳐 말해 철회한 앞 값은 뺀다(지원 님 #220 리뷰: "6000명, 아 죄송합니다 4200명으로 정정"의 6000을 인정하던 길).
+    #   철회된 값이 창 안 다른 곳에서 최종 값으로 또 나오면 그대로 둔다 (구현기록 203)
+    final = {(v, u) for p_ in pieces for v, u in _final_numbers(p_)}
+    dropped = {(x["v"], x["unit"]) for p_ in pieces for x in _said_numbers(p_)} - final
+    have = [h for h in have if not any(abs(h[0] - dv) < 1e-6 and h[1] == du for dv, du in dropped)]
     # 메시지 낱말(숫자 자리는 가림) — 숫자마다 앞뒤 NEAR_WORDS개를 그 숫자의 "주변 낱말"로 쓴다
     mwords = _content_words(message, [(a, b) for _, _, _, a, b in _scan(message)])
     # 발표 문장마다 (철회 뺀 숫자, 내용 낱말 집합)은 숫자가 창 밖일 때만 한 번 만든다
@@ -1086,10 +1094,25 @@ def _missing_numbers(message, quote, sentences, t, found=None):
             for s in sentences:
                 fin = _final_numbers(s["text"])
                 if fin:
-                    words = {w for _, w in _content_words(s["text"], [(x, y) for *_, x, y in _scan(s["text"])])}
-                    whole.append((s, fin, words))
-        hit = next(((s, sorted(near & words)) for s, fin, words in whole
-                    if near & words and any(abs(v - hv) < 1e-6 and u == hu for hv, hu in fin)), None)
+                    spans = [(x, y, vv, uu) for vv, uu, _, x, y in _scan(s["text"])]
+                    cw = _content_words(s["text"], [(x, y) for x, y, *_ in spans])
+                    whole.append((s, fin, {w for _, w in cw}, cw, spans))
+        mall = {w for _, w in mwords}
+
+        def same_target(cw, spans):
+            """[E1 #220 리뷰, 구현기록 203] 먼 문장에서 그 숫자 바로 앞 내용 낱말(숫자가 세는 대상·지표)이 메시지에 없는 말이면 다른 대상.
+            "내부 직원 교육 참가자는 6000명" ↔ 메시지 "취약계층 디지털 교육을 6000명에게": 공유 낱말 '교육'은 있지만 대상 '참가자'가 다름.
+            바로 앞이 사과·정정 말("아 죄송합니다 6,000명")이거나 앞 낱말이 없으면 막지 않는다(공유 낱말 조건은 그대로)"""
+            for x, y, vv, uu in spans:
+                if abs(vv - v) < 1e-6 and uu == u:
+                    prev = [w for k, w in cw if k < x]
+                    w = prev[-1] if prev else ""
+                    # 조사가 덜 떨어진 꼴("목표인" ↔ 메시지 "목표")도 같은 말로: 한쪽이 다른 쪽으로 시작하면(2글자 이상) 같음
+                    if not w or SAY_SORRY.search(w) or any(w.startswith(m) or m.startswith(w) for m in mall if len(m) >= 2):
+                        return True
+            return False
+        hit = next(((s, sorted(near & words)) for s, fin, words, cw, spans in whole
+                    if near & words and any(abs(v - hv) < 1e-6 and u == hu for hv, hu in fin) and same_target(cw, spans)), None)
         if hit:
             if found is not None:
                 found[frag] = {"how": "발표 전체", "t": hit[0]["start"], "shared": hit[1]}
