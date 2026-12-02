@@ -79,6 +79,8 @@
 | `habits` (1.2) | `{openers, endings, phrases, repeats, script_used, method, rules}` | 말버릇(대본에 없는데 반복된 말). **점수에 안 씀.** `openers[]` 문장 시작 말(`word, count, script_count, share, times`), `endings` 말끝 `{yo, nida, other, hedge: {count, script_count, flag, times}}`("~것 같습니다"), `phrases[]` 자주 쓴 말(`text`는 형태소를 띄어 쓴 것 — 화면엔 띄어쓰기를 빼고, `count, script_count, per_min, times`), `repeats[]` 같은 말 두 번(`word, t`). `times`는 초(최대 5개). `method` `"morph"`(형태소) / `"words"`(형태소 분석 실패 때 낱말). 구현기록 74 |
 | `impressions` (1.2) | `{windows, summary, rules, win}` | 30초 구간마다 행동으로 본 인상. **속마음 추정 아님, 점수에 안 씀.** `windows[]` = `{start, end, impressions: [{key, label, kind(caution/good), weak(근거 약함), cues: [{name, value, text}], basis(근거 연구)}]}`, `summary[]` = `{key, label, kind, count, share}`. key: unsure(자신 없어 보일 수 있어요)·flat(단조로워 보일 수 있어요)·tense(긴장해 보일 수 있어요, weak)·trust(믿음직해 보여요)·warm(따뜻해 보여요). flat은 상반신이 보인 구간만(동작 감지가 없으면 안 나옴, 구현기록 93). 구현기록 78 |
 
+| `slide_number_checks` [J1] | `{compared, findings[]}` | `SLIDE_NUMBER_CHECK=1`일 때 포함. 영상 입력은 해당 장 OCR과 등록 장표·제안서 수치가 일치할 때 발화와 대조. 차이는 `{slide, t, speech, screen_ref, slide_ref, proposal_ref}`에 기록. 근거마다 `value, unit, frag, quote`, 화면 OCR에 `t`(프레임 초)·`confidence`, 제안서에 `line`(1부터). 기록된 장 넘김 이벤트를 쓰면 `screen_ref=null`. 행의 `t`는 숫자를 처음 말한 초. 자료·장·시각이 없으면 `null`, `compared=0`은 비교 보류. 첫 OCR에서 항목과 숫자를 확인하지 못하면 같은 장 안에서 재확인(영상당 8프레임 상한). 확인한 수치가 서로 다르면 보류. |
+
 **실패한 분석** — 실패 리포트는 `report.json`이 아니라 `error.json`에 저장한다(목록·비교·도구가 report.json을 읽다 깨지지 않게).
 API에서는 똑같이 받는다.
 - `GET /api/reports/{id}` → `{"schemaVersion", "status": "FAILED", "error", "attemptId", "id", "title", "created", "project_id"}`
