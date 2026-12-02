@@ -531,6 +531,11 @@ public class EngineClient {
             if (e.getStatusCode().value() == 413) {
                 throw new BusinessException(ErrorCode.SCRIPT_REWRITE_TOO_LONG);
             }
+            if (e.getStatusCode().value() == 400) { // 엔진 detail은 확인 규칙 문장(글 내용 없음)이라 로그에 남김
+                log.warn("AI로 고치기를 엔진이 받지 않음(400): engineProjectId={} slideNo={} detail={}",
+                        engineProjectId, slideNo, e.getResponseBodyAsString());
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_REJECTED);
+            }
             log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} status={}", engineProjectId, slideNo, e.getStatusCode().value());
             throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
         } catch (ResourceAccessException e) {

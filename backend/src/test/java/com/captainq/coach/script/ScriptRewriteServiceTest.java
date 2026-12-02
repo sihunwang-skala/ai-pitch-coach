@@ -145,6 +145,19 @@ class ScriptRewriteServiceTest {
         assertThat(ScriptRewriteService.cutAtSentenceEnd("짧은 글", 5000)).isEqualTo("짧은 글");
     }
 
+    @Test
+    void 소수점은_문장_끝으로_안_봄() { // #267 승민 재리뷰: "3.5배"의 "."에서 자르지 않게
+        assertThat(ScriptRewriteService.cutAtSentenceEnd("늘었습니다. 3.5배로 커졌", 10)).isEqualTo("늘었습니다.");
+    }
+
+    @Test
+    void 저장된_글이_5000자를_넘으면_한도를_쓰기_전에_SCRIPT_REWRITE_TOO_LONG() { // 발표자 노트로 만든 처음 글은 안 잘림
+        when(scriptService.getSlideText(7L, 3)).thenReturn("가".repeat(ScriptSlide.MAX_TEXT_LENGTH + 1));
+
+        assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.SHORTER), ErrorCode.SCRIPT_REWRITE_TOO_LONG);
+        verify(dailyUsageLimiter, never()).use(any());
+    }
+
     private static final ScriptSlideResponse PREVIEW = new ScriptSlideResponse(3, "제목", null, null, "고친 글", true, 1, null, 0);
 
     private void givenEngineReturns(String mode, EngineScriptRewrite result) {

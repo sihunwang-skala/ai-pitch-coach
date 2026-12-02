@@ -487,6 +487,15 @@ class EngineClientTest {
         }
     }
 
+    @Test
+    void AI로_고치기_엔진_400이면_이유가_보이는_SCRIPT_REWRITE_REJECTED() {
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"text는 5000자 이하의 글이어야 합니다\"}"));
+
+        assertError(() -> engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE"), ErrorCode.SCRIPT_REWRITE_REJECTED);
+    }
+
     private static void assertError(ThrowableAssert.ThrowingCallable call, ErrorCode expected) {
         assertThatThrownBy(call)
                 .isInstanceOf(BusinessException.class)

@@ -38,6 +38,10 @@ public class ScriptRewriteService {
 
     public ScriptRewriteResponse rewrite(Long proposalId, int slideNo, ScriptRewriteMode mode) {
         String text = scriptService.getSlideText(proposalId, slideNo); // 없는 장이면 404 (한도를 쓰기 전에)
+        // 발표자 노트로 만든 처음 글(ScriptSlide.drafted)은 5000자를 안 잘라서 넘을 수 있음 → 엔진이 400을 주기 전에 이유를 보여 줌 (#267 은주 재리뷰)
+        if (text.length() > ScriptSlide.MAX_TEXT_LENGTH) {
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_TOO_LONG);
+        }
         // 빈 글은 '다시 쓰기'만 됨 (엔진이 장표 글로 새로 씀). 줄이거나 말투를 바꿀 글이 없으면 엔진도 400이라 미리 막음
         if (text.isBlank() && mode != ScriptRewriteMode.REWRITE) {
             throw new BusinessException(ErrorCode.SCRIPT_REWRITE_EMPTY);
@@ -76,6 +80,7 @@ public class ScriptRewriteService {
 
     /**
      * max자 안에서 마지막 문장 끝(. ! ? 。 줄바꿈) 뒤에서 자름 (#267 리뷰: 문장 중간에서 잘리면 모르고 저장할 수 있음).
+     * 마침표 바로 뒤가 숫자면("3.5배") 소수점이라 문장 끝으로 안 봄 (#267 승민 재리뷰)
      * 끝에서 CUT_LOOKBACK자 안에 문장 끝이 없으면 max자에서 그냥 자름
      */
     static String cutAtSentenceEnd(String text, int max) {
@@ -84,7 +89,8 @@ public class ScriptRewriteService {
         }
         for (int i = max - 1; i >= Math.max(0, max - CUT_LOOKBACK); i--) {
             char c = text.charAt(i);
-            if (c == '.' || c == '!' || c == '?' || c == '。' || c == '\n') {
+            boolean decimalPoint = c == '.' && i + 1 < text.length() && Character.isDigit(text.charAt(i + 1));
+            if ((c == '.' && !decimalPoint) || c == '!' || c == '?' || c == '。' || c == '\n') {
                 return text.substring(0, i + 1).strip();
             }
         }
