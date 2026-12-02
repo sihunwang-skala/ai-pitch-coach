@@ -114,5 +114,25 @@ check("⑥ 점검 말투는 뺌", pretalk.is_setup("카메라 켜진 거 맞죠"
 check("⑥ 점검 뒤 장치 발표 문장부터 발표", pretalk.split([{"start": 0, "end": 2, "text": "마이크 들리세요?"}] + DEV_TALK)[0], 0.5)
 check("⑥ 격식체 평서문은 점검 낱말이 있어도 발표", pretalk.is_setup("화면 공유는 관리자 승인 뒤에만 켜집니다"), False)
 
+# ⑦ #236 리뷰 3차 P1: 정중한(격식체) 점검 대화만 있는 41초 → 보류 / 장비 사양·조건 설명은 발표
+POLITE = ["지금 마이크 소리가 안 들립니다", "이어폰과 스피커 연결이 모두 끊겼습니다",
+          "카메라가 계속 꺼져 있고 왼쪽 목록에도 장치가 보이지 않습니다", "마이크 권한을 다시 허용했습니다",
+          "다시 마이크를 연결했는데 소리가 작습니다", "화면 공유가 안 보입니다", "스피커 연결이 안 됩니다", "카메라 인식이 안 됩니다"]
+check("⑦ 정중한 장치 상태 문장은 점검", [pretalk.is_setup(x) for x in POLITE[:3]], [True, True, True])
+check("⑦ 장비 사양은 발표", pretalk.is_setup("카메라는 교실마다 두 대씩 설치하고 영상은 내부 서버에만 보관합니다"), False)
+check("⑦ 조건 설명은 발표", pretalk.is_setup("카메라가 꺼져 있어도 녹화는 서버에서 계속됩니다"), False)
+real_t = P.A.transcribe
+try:
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "polite.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=41", str(wav)], check=True)
+        ws = words_of([(i * 5.0 + 0.5, x) for i, x in enumerate(POLITE)])
+        P.A.transcribe = lambda *a, _w=ws, **k: [dict(x) for x in _w]
+        rep = P.analyze(wav, {}, "시험", use_llm=False, log=lambda s: None)
+        check("⑦ 정중한 점검 8문장 41초 → 총점 보류", (rep["total_100"], (rep["score_hold"] or {}).get("reason")), (None, "short_speech"))
+        check("⑦ 8문장 모두 점검으로 뺌", len(rep["pre_talk"]["sentences"]), 8)
+finally:
+    P.A.transcribe = real_t
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
