@@ -257,6 +257,79 @@ def slide_numbers(project):
     return nums | {n for n in script_raw((project or {}).get("script_text", "")) if n > 0}
 
 
+# ── 수치 주장 확인: 무엇의 수치인지·값·단위를 함께 본다 (12/3 지원 님, 구현기록 217) ─────────────────────────
+# 왜: 예전엔 답 속 숫자가 자료 어디엔가 있으면 통과였다. 문서의 "지연 시간 30초" 때문에 근거 없는 "정확도 30%"가 통과했고
+#     스크립트 추천 문장에도 남았다(모의 LLM 응답 시험). 숫자만 같은 다른 수치를 근거로 삼은 것이다.
+# 방법: 숫자마다 바로 뒤 단위(없으면 None)와 바로 앞 낱말(대상, 조사 뗌)을 꺼낸다. 자료의 같은 값(0.1 차이까지) 중에서
+#       ① 단위가 같고(한쪽이 단위 없음이면 통과) ② 대상이 있으면 그 자료 숫자 앞 30자 안에 대상 낱말 앞 2글자가 있어야 근거로 인정
+# 한계: 한글 수("삼십 퍼센트")는 안 봄. 대상 낱말이 자료와 다르게 바뀌어 쓰이면(정확도 ↔ 정답률) 확인 필요로 뜬다 — 지어낸 수치를
+#       통과시키는 것보다 확인을 한 번 더 부르는 쪽을 고름
+_UNIT = (r"%|퍼센트|ms|초|분|시간|일|주|개월|년|건|명|만\s*원|억\s*원|천\s*원|원|억|만|개|곳|대|회|점|배|음절|장|쪽|GB|TB|MB|배수")
+_CLAIM = re.compile(r"(?:([가-힣A-Za-z][가-힣A-Za-z0-9·-]{1,})\s*(?:은|는|이|가|을|를|의|도|을|로|으로|에서)?\s*)?"
+                    r"(\d+(?:[.,]\d+)?)\s*(" + _UNIT + r")?")
+_UNIT_NORM = {"퍼센트": "%"}
+_SKIP_SUBJ = re.compile(r"^(약|총|평균|최대|최소|대략|모두|각각|그|이|저|매|하루|월|연|년|전체|단|및|또는|그리고|약간|에서|으로|부터|까지|에게|보다|에는|에도)$")
+
+
+def claims(text):
+    """글 → [{value, unit, subject, text}]. subject는 바로 앞 낱말(조사 뗌, 약·총 같은 꾸밈말은 버림), 없으면 None."""
+    out = []
+    for m in _CLAIM.finditer(text or ""):
+        raw = m.group(2).replace(",", "")
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        unit = m.group(3)
+        unit = _UNIT_NORM.get(unit, re.sub(r"\s+", "", unit)) if unit else None
+        subj = m.group(1)
+        if subj and _SKIP_SUBJ.match(subj):
+            subj = None
+        shown = m.group(2) + (m.group(3) or "")
+        out.append({"value": value, "unit": unit, "subject": subj, "text": (subj + " " + shown) if subj else shown,
+                    "pos": m.start(2)})
+    return out
+
+
+def _supported(claim, src_claims, src_text):
+    """자료의 수치 주장 중 값·단위·대상이 맞는 것이 있나."""
+    for c in src_claims:
+        if abs(c["value"] - claim["value"]) > 0.1:
+            continue
+        if claim["unit"] and c["unit"] and claim["unit"] != c["unit"]:
+            continue
+        if claim["unit"] and not c["unit"] and claim["unit"] in ("%",):
+            continue  # 퍼센트는 단위가 곧 뜻이라 단위 없는 같은 숫자로는 인정 안 함
+        if claim["subject"]:
+            window = src_text[max(0, c["pos"] - 30):c["pos"]]
+            if claim["subject"][:2] not in window:
+                continue
+        return True
+    return False
+
+
+def unsupported_claims(text, known_text, extra_values=()):
+    """text의 수치 주장 중 known_text에 값·단위·대상이 맞는 근거가 없는 것의 글 목록. extra_values = 단위 없이 인정할 값(전사 시각 등)."""
+    src = claims(known_text)
+    bad = []
+    for c in claims(text):
+        if c["unit"] is None and any(abs(c["value"] - v) <= 0.1 for v in extra_values):
+            continue
+        if not _supported(c, src, known_text):
+            bad.append(c["text"])
+    return list(dict.fromkeys(bad))
+
+
+def _hold_suggestion(sug, known_text, extra_values=()):
+    """추천 문장에 근거 없는 수치가 있으면 추천을 보류(None)하고 이유를 돌려준다. 발표자가 그대로 읽을 문장이라 남기지 않는다."""
+    if not sug:
+        return sug, None
+    bad = unsupported_claims(sug["sentence"], known_text, extra_values)
+    if bad:
+        return None, {"reason": "근거를 확인하지 못한 수치", "numbers": bad}
+    return sug, None
+
+
 def _fix_suggestion(raw, project):
     """LLM의 suggestion → {slide, sentence, after} 또는 None. 화면에 넣기 전에 코드가 확인한다(지어낸 장 방지).
 
@@ -460,12 +533,12 @@ def ask(report, question, warn=None, project=None, history=None):
     # 코칭의 llm._verified(6% 허용)는 쓰지 않는다: 리포트에 늘 있는 "100점"이 94~106을 모두 통과시켜 지어낸 99%를 못 잡았다(시험에서 확인).
     # 대화창의 숫자는 리포트에 이미 보이는 값을 옮기는 것이라 엄격하게 본다. "약 340"처럼 어림하면 알림이 뜨지만 답은 지우지 않는다.
     # 한계: 아라비아 숫자만 본다("삼백"처럼 한글로 쓴 수는 확인하지 않음)
-    known = set(llm._numbers(head + " " + question + " " + mat + " " + " ".join(s.get("text", "") for s in sents)))
+    known_text = head + "\n" + question + "\n" + mat + "\n" + " ".join(s.get("text", "") for s in sents)
     # 전사문 줄 앞의 시각 "(91초)"도 LLM이 본 숫자다 — 빼면 그 시각을 말한 답이 '확인 필요'로 잘못 뜬다(실제 모델로 확인)
-    known |= {float(round(s["start"])) for s in sents if isinstance(s.get("start"), (int, float))}
-    sug = _fix_suggestion(res.get("suggestion"), project)
-    # 추천 문장 속 숫자도 같은 기준으로 확인한다(발표자가 그대로 읽을 문장이라 지어낸 숫자가 더 위험) — 숫자가 틀려도 문장은 남기고 알림
-    bad = [n for n in llm._numbers(answer + " " + (sug["sentence"] if sug else "")) if not any(abs(n - k) <= 0.1 for k in known)]
+    times = {float(round(s["start"])) for s in sents if isinstance(s.get("start"), (int, float))}
+    # 수치는 값·단위·대상을 함께 확인한다(구현기록 217). 추천 문장에 근거 없는 수치가 있으면 추천을 보류(예전엔 문장은 남기고 알림만)
+    sug, held = _hold_suggestion(_fix_suggestion(res.get("suggestion"), project), known_text, times)
+    bad = unsupported_claims(answer, known_text, times)
     # 답 글 속 따옴표 인용("…")도 확인한다: refs에 안 넣고 글에만 따옴표로 쓴 말이 실제 발화가 아닐 수 있다
     # (실제 모델이 메시지 문장을 바꿔 써서 발표자가 그렇게 말했다고 쓴 적이 있다). 전사문이나 리포트 요약(메시지 문장 등)에 있으면 통과
     whole = " ".join(s.get("text", "") for s in sents)
@@ -474,7 +547,8 @@ def ask(report, question, warn=None, project=None, history=None):
            and not llm.in_text(q, mat)]
     return {"answerable": bool(res.get("answerable")), "answer": answer, "refs": refs, "dropped_refs": dropped,
             "unverified_numbers": bad, "unverified_quotes": unq, "transcript_trimmed": trimmed,
-            "suggestion": sug, "message_streaks": streaks, "materials_trimmed": mat_trimmed, "model": llm.LLM_MODEL}
+            "suggestion": sug, "suggestion_held": held, "message_streaks": streaks, "materials_trimmed": mat_trimmed,
+            "model": llm.LLM_MODEL}
 
 
 def project_summary(project, streaks):
@@ -563,14 +637,15 @@ def ask_project(project, question, warn=None, history=None):
         ref["slide_in_answer"] = None if len(said) != 1 or ref["slide"] is None else ref["slide"] in said
     dropped += max(0, len(res.get("refs") or []) - MAX_REFS)
     answer = (res.get("answer") or "").strip()
-    sug = _fix_suggestion(res.get("suggestion"), project)
-    known = set(llm._numbers(head + " " + question + " " + mat))
-    bad = [n for n in llm._numbers(answer + " " + (sug["sentence"] if sug else "")) if not any(abs(n - k) <= 0.1 for k in known)]
+    known_text = head + "\n" + question + "\n" + mat
+    sug, held = _hold_suggestion(_fix_suggestion(res.get("suggestion"), project), known_text)  # 구현기록 217
+    bad = unsupported_claims(answer, known_text)
     quoted = re.findall(r"[\"“”']([^\"“”']{8,})[\"“”']", answer)
     unq = [q for q in quoted if not llm.in_text(q, mat) and not llm.in_text(q, head)]
     return {"answerable": bool(res.get("answerable")), "answer": answer, "refs": refs, "dropped_refs": dropped,
             "unverified_numbers": bad, "unverified_quotes": unq, "transcript_trimmed": False,
-            "suggestion": sug, "message_streaks": streaks, "materials_trimmed": mat_trimmed, "model": llm.LLM_MODEL}
+            "suggestion": sug, "suggestion_held": held, "message_streaks": streaks, "materials_trimmed": mat_trimmed,
+            "model": llm.LLM_MODEL}
 
 
 OPENER_TEXT = 40  # 첫 말에 넣는 메시지 글자 수 상한(대화창 첫 줄 한 줄). 넘으면 자르고 "…". 설계값

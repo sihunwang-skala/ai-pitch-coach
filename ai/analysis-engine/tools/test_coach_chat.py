@@ -96,7 +96,7 @@ try:
     check("지어낸 인용 1개 버림", out["dropped_refs"], 1)
     check("인용의 장은 코드가 붙임(12초 → 1장)", out["refs"][0]["slide"], 1)
     check("전사문 줄에 장 표시", "[5장] 정답률이 충분하면" in seen["user"], True)
-    check("리포트·전사문에 없는 숫자(99) 알림", out["unverified_numbers"], [99.0])
+    check("리포트·전사문에 없는 숫자(99) 알림 — 대상·값·단위 글로(구현기록 217)", out["unverified_numbers"], ["정답률 99%"])
     check("짧은 전사문은 줄이지 않음", out["transcript_trimmed"], False)
     # 전사문 줄 시각("(40초)")을 말한 답은 '확인 필요'가 아님
     llm.call_llm = lambda *a, **k: {"answerable": True, "answer": "40초 문장에서 정답률 기준을 빼고 말했습니다.", "refs": []}
@@ -155,7 +155,7 @@ try:
         check("정상 200", r.status_code, 200)
         check("응답 칸", sorted(r.json()), sorted(["answerable", "answer", "refs", "dropped_refs", "unverified_numbers",
                                                    "unverified_quotes", "transcript_trimmed", "suggestion", "message_streaks",
-                                                   "materials_trimmed", "model"]))
+                                                   "materials_trimmed", "model", "suggestion_held"]))
         check("저장 안 함(세션 폴더 그대로)", sorted(p.name for p in (server.DATA / "ok").iterdir()), before)
         check("빈 질문 400", c.post("/api/reports/ok/ask", headers=H, json={"question": "  "}).status_code, 400)
         check("질문 아님(숫자) 400", c.post("/api/reports/ok/ask", headers=H, json={"question": 3}).status_code, 400)
@@ -385,6 +385,19 @@ longplain = {"id": "p2", "script_text": "가나다라마바사 " * 800, "message
 mat2, trimmed2, src2 = coach_chat.materials(longplain, "질문", 300)
 check("⑧ 예산이 작아도 장 구분 없는 스크립트 앞부분은 남음", bool(mat2) and any(s[0] == "SCRIPT" for s in src2), True)
 check("⑧ 그때 줄였다고 표시", trimmed2, True)
+
+# ⑨ 지원 님 12/3(구현기록 217): 숫자만 같은 다른 수치(지연 시간 30초)를 근거로 "정확도 30%"를 통과시키지 않음, 추천 문장은 보류
+DOC = "응답 지연 시간은 평균 30초 이내로 유지합니다. 목표 정답률 90% 이상, 하루 상담 370통 감소."
+check("⑨ 정확도 30%는 근거 없음", coach_chat.unsupported_claims("정확도 30%를 달성합니다", DOC), ["정확도 30%"])
+check("⑨ 지연 시간 30초는 근거 있음", coach_chat.unsupported_claims("지연 시간을 30초로 줄입니다", DOC), [])
+check("⑨ 단위가 다르면 근거 아님(30분)", coach_chat.unsupported_claims("평균 30분 안에 답합니다", DOC), ["30분"])
+check("⑨ 대상 없이 값·단위만 같으면 통과", coach_chat.unsupported_claims("90% 이상이면 확대합니다", DOC), [])
+check("⑨ 꾸밈말(약·하루)은 대상으로 안 봄", coach_chat.unsupported_claims("하루 370통이 줄어요", DOC), [])
+sug = {"slide": 5, "sentence": "정확도 30%를 보장하겠습니다.", "after": None}
+got, held = coach_chat._hold_suggestion(sug, DOC)
+check("⑨ 근거 없는 수치가 든 추천은 보류", (got, held), (None, {"reason": "근거를 확인하지 못한 수치", "numbers": ["정확도 30%"]}))
+check("⑨ 근거 있는 추천은 그대로", coach_chat._hold_suggestion({"slide": 5, "sentence": "정답률 90% 이상이면 확대합니다.", "after": None}, DOC),
+      ({"slide": 5, "sentence": "정답률 90% 이상이면 확대합니다.", "after": None}, None))
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
