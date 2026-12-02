@@ -38,7 +38,7 @@ def items_of(turns: list[dict]) -> list[dict]:
         else:
             kind = "interjection" if prev.get("interrupted") else "followup" if prev.get("followup") else "question"
             item = {"question": q, "kind": kind if out else "question", "answer": "", "evaluator": t.get("evaluator") or "business", "lens": t.get("lens"),
-                    "source": t.get("source") or "", "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False, "asked_at": None, "ended_at": None}
+                    "source": t.get("source") or "", "external": t.get("external"), "seconds": None, "interrupted": None, "interrupt_kind": prev.get("interrupted"), "unfinished": False, "stt_failed": False, "asked_at": None, "ended_at": None}
             out.append(item)
         if t.get("answer"):
             item["answer"] = t["answer"]; item["seconds"] = t.get("seconds"); item["interrupted"] = t.get("interrupted"); item["unfinished"] = bool(t.get("unfinished"))
@@ -106,12 +106,17 @@ def _first(items: list[dict], key: str, n: int = 2) -> list[str]:
         if x and x not in out: out.append(x)
     return out[:n]
 
+def _paper(x) -> dict | None:
+    """The outside paper behind an advisor's question, as the report shows it (title, year, venue, link, the sentence used)."""
+    if not isinstance(x, dict) or not x.get("doi"): return None
+    return {k: x.get(k) for k in ("title", "authors", "year", "venue", "doi", "cited_by", "paper_quote", "finding")}
+
 def build(turns_items: list[dict]) -> dict:
     """turns_items: items_of(...) after grade_all. -> {sets, evaluators, summary, unanswered}"""
     sets: list[dict] = []
     for item in turns_items:
         g = item.get("grade") or {}
-        view = {"lens": item.get("lens"), "kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "tags": tags(item), "seconds": item["seconds"],
+        view = {"lens": item.get("lens"), "external": _paper(item.get("external")), "kind": item["kind"], "label": KIND_NAME[item["kind"]], "question": item["question"], "answer": item["answer"], "tags": tags(item), "seconds": item["seconds"],
                 "interrupt_kind": item.get("interrupt_kind"), "mine": item["source"] == "user", "review": item["source"] == "review",
                 **{k: g.get(k) for k in ("verdict", "good", "improve", "better_answer", "needs_check", "evidence")}}
         if item["kind"] == "question" or not sets: sets.append({"n": len(sets) + 1, "evaluator": item["evaluator"], "items": [], "_raw": []})
