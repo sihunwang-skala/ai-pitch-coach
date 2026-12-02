@@ -104,7 +104,7 @@ cd ai/analysis-engine
 | `server.py`, `api_docs.py` | FastAPI 서버(API·작업 줄), Swagger 설명 |
 | `analysis/` | 분석 엔진: `pipeline.py`(전체 순서), `audio.py`(받아 적기·말 지표), `motion.py`(몸 지표), `scoring.py`(점수·구간 지적), `llm.py`(LLM 판정·코칭) 등 |
 | `rubric.json` | 기준표(지표별 만점 기준·비중, 버전 0.9) |
-| `web/` | 엔진 테스트용 샘플·JS와 React에 복사하는 감지 원본. 브라우저 감지는 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
+| `web/` | 시험용 예시 자료(`web/samples/` 가상 한빛시 RFP·제안서·스크립트)와 React에 복사하는 감지 원본 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
 | `tools/` | 다시 분석·비교·시험 도구 |
 | `samples/` | 예시 데이터(합성 음성 대본, 옛 형식 리포트) |
 | `docs/` | 팀과의 데이터 계약과 모델 비교 자료(아래) |
