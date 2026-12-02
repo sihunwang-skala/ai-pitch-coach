@@ -289,6 +289,8 @@ class AuthIntegrationTest {
         mvc.perform(post("/api/auth/logout").cookie(cookie).header("Origin", "https://g2-1.skala-gj.com"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN_ORIGIN"));
+        mvc.perform(post("/api/auth/logout").cookie(cookie).header("Origin", "https://front.test")) // 허용한 건 http — scheme이 다름
+                .andExpect(status().isForbidden());
         mvc.perform(post("/api/proposals").cookie(cookie).header("Origin", "https://evil.example")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\"}"))
                 .andExpect(status().isForbidden());

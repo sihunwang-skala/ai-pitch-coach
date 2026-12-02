@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -21,6 +22,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -158,5 +160,56 @@ class ProposalOwnershipIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("로그인 전 제안"));
         mvc.perform(get("/api/proposals/" + legacy).cookie(user2)).andExpect(status().isNotFound());
+    }
+
+    private long createAttempt(Cookie cookie, long proposalId) throws Exception {
+        MvcResult result = mvc.perform(post("/api/proposals/" + proposalId + "/attempts").cookie(cookie)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"videoSource\":\"UPLOAD\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.attemptId")).longValue();
+    }
+
+    // 승민 님 #204 리뷰: 지원 님 완료 기준(조회·수정·삭제·분석 시작·서명 URL 발급)을 두 계정으로
+    @Test
+    void 남의_제안에_문서_업로드_주소_분석_시작_질의응답_접속권은_404() throws Exception {
+        Cookie owner = login(1);
+        Cookie other = login(2);
+        long theirs = createProposal(owner, "A 제안");
+        long attemptId = createAttempt(owner, theirs);
+
+        mvc.perform(post("/api/proposals/" + theirs + "/documents/uploads").cookie(other)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"SLIDES\",\"fileName\":\"a.pdf\",\"sizeBytes\":1000}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PROPOSAL_NOT_FOUND"));
+        mvc.perform(multipart("/api/proposals/" + theirs + "/attempts/" + attemptId + "/analyze").cookie(other)
+                        .file(new MockMultipartFile("timeline", "timeline.json", "application/json", "{}".getBytes()))
+                        .param("videoId", "1"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PROPOSAL_NOT_FOUND"));
+        mvc.perform(post("/api/proposals/" + theirs + "/qa/ticket").cookie(other))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PROPOSAL_NOT_FOUND"));
+
+        // 주인은 문서 업로드 주소를 받음 (분석 시작·접속권은 영상·엔진·Q&A 서버가 있어야 해서 여기서는 막히는지만 봄)
+        mvc.perform(post("/api/proposals/" + theirs + "/documents/uploads").cookie(owner)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"SLIDES\",\"fileName\":\"a.pdf\",\"sizeBytes\":1000}"))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void 내_제안이어도_다른_제안의_회차를_그_주소로_부르면_404() throws Exception {
+        Cookie owner = login(3);
+        long first = createProposal(owner, "제안1");
+        long second = createProposal(owner, "제안2");
+        long secondAttempt = createAttempt(owner, second);
+
+        mvc.perform(get("/api/proposals/" + first + "/attempts/" + secondAttempt).cookie(owner))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ATTEMPT_NOT_FOUND"));
+        mvc.perform(get("/api/proposals/" + second + "/attempts/" + secondAttempt).cookie(owner))
+                .andExpect(status().isOk());
     }
 }

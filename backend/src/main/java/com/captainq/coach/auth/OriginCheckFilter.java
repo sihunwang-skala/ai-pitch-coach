@@ -23,7 +23,8 @@ import java.util.stream.Collectors;
  * 다른 팀 주소에서 보낸 POST에도 로그인 쿠키가 실림. 그래서 Origin을 정확히 비교함
  *
  * 규칙
- * - Origin이 있으면: 허용 목록(FRONT_URL + AUTH_ALLOWED_ORIGINS) 또는 요청을 받은 주소와 같은 host:port여야 함. "null"은 거부
+ * - Origin이 있으면: 허용 목록(FRONT_URL + AUTH_ALLOWED_ORIGINS, 로컬은 localhost 개발 주소도)과 scheme·host·포트까지 같아야 함.
+ *   같은 호스트라도 https만 허용했으면 http는 거부 (#204 리뷰). "null"은 거부
  * - Origin이 없고 Referer가 있으면: Referer의 출처로 같은 비교
  * - 둘 다 없으면 통과: 브라우저는 다른 출처로 POST할 때 늘 Origin을 붙이므로, 없는 건 curl·서버 같은 브라우저 밖 요청.
  *   이런 요청은 남의 브라우저 쿠키를 실어 보낼 수 없어서 CSRF가 아님
@@ -59,23 +60,18 @@ public class OriginCheckFilter extends OncePerRequestFilter {
                 return;
             }
         }
-        if (origin != null && !isAllowed(normalize(origin), request)) {
+        if (origin != null && !isAllowed(normalize(origin))) {
             reject(response);
             return;
         }
         chain.doFilter(request, response);
     }
 
-    private boolean isAllowed(String origin, HttpServletRequest request) {
+    private boolean isAllowed(String origin) {
         if (origin == null) { // "null"이나 망가진 값
             return false;
         }
-        if (allowedOrigins.contains(origin)) {
-            return true;
-        }
-        // 같은 주소에서 온 요청 (Swagger 화면, Vite 프록시로 다른 포트에 띄운 화면). 배포는 앞단에서 https를 풀어서 scheme은 안 봄
-        String host = request.getHeader(HttpHeaders.HOST);
-        return host != null && origin.substring(origin.indexOf("://") + 3).equals(host.toLowerCase(Locale.ROOT));
+        return allowedOrigins.contains(origin);
     }
 
     // "https://Example.com:443/path" → "https://example.com" (scheme://host[:port], 기본 포트는 뺌). 읽을 수 없으면 null

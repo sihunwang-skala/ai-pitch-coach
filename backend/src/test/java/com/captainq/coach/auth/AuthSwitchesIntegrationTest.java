@@ -20,15 +20,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 스위치를 끈 모습(auth.required=false 기본, auth.signup-enabled=false) — 프론트가 서버 로그인으로 바뀌기 전 단계적 전환과
- * 가입을 막아야 할 때. 기존 API는 열려 있고, 새 계정은 안 만들어짐 (#204 리뷰). Docker가 없으면 건너뜀
+ * 기본 설정(auth.required=false, auth.signup-enabled=true) — 프론트가 서버 로그인으로 바뀌기 전 단계적 전환.
+ * 기존 API는 열려 있고, 가입 스위치가 켜져 있어도 로그인 강제 전이라 새 계정은 안 만들어짐 (#204 리뷰). 조합별은 AuthSignupGateTest. Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "spring.jpa.show-sql=false",
         "analysis.poll-interval-ms=3600000",
         "auth.jwt-secret=integration-test-secret-integration-test-secret",
-        "auth.signup-enabled=false",
 })
 @AutoConfigureMockMvc
 class AuthSwitchesIntegrationTest {
@@ -57,7 +56,7 @@ class AuthSwitchesIntegrationTest {
     }
 
     @Test
-    void 가입이_꺼져_있으면_이메일_가입은_403() throws Exception {
+    void 로그인_강제_전에는_이메일_가입이_403() throws Exception {
         mvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"이름\",\"email\":\"new@example.com\",\"password\":\"abcd1234\",\"agreedToTerms\":true}"))
                 .andExpect(status().isForbidden())
@@ -66,7 +65,7 @@ class AuthSwitchesIntegrationTest {
     }
 
     @Test
-    void 가입이_꺼져_있으면_간편_로그인_첫_계정도_안_만듦() {
+    void 로그인_강제_전에는_간편_로그인_첫_계정도_안_만듦() {
         assertThatThrownBy(() -> authService.loginWithSocial(
                 new SocialProfile(AuthProvider.GOOGLE, "g-new", "brand-new@example.com", true, "구글")))
                 .isInstanceOf(AuthService.SocialLoginException.class);

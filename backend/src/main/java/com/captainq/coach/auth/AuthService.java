@@ -28,7 +28,7 @@ public class AuthService {
 
     @Transactional
     public User signup(SignupRequest request) {
-        if (!properties.signupEnabled()) {
+        if (!signupOpen()) {
             throw new BusinessException(ErrorCode.SIGNUP_DISABLED);
         }
         String email = normalizeEmail(request.email());
@@ -66,7 +66,7 @@ public class AuthService {
      * 간편 로그인. 이미 연결된 서비스 계정이면 그 사용자, 처음이면
      * - 같은 이메일 계정이 있으면, 그 계정과 이번 서비스 둘 다 이메일을 확인했을 때만 연결 (#204 리뷰).
      *   이메일로 가입한 계정(확인 절차 없음)과 같으면 연결하지 않고 실패 → 처음 가입한 방법으로 로그인
-     * - 없으면 새로 만듦 (= 간편 회원가입). 가입이 꺼져 있으면(auth.signup-enabled=false) 실패
+     * - 없으면 새로 만듦 (= 간편 회원가입). 가입이 닫혀 있으면(signupOpen) 실패
      */
     @Transactional
     public User loginWithSocial(SocialProfile profile) {
@@ -86,13 +86,22 @@ public class AuthService {
         if (sameEmail.isPresent() && !(sameEmail.get().isEmailVerified() && profile.emailVerified())) {
             throw new SocialLoginException("같은 이메일 계정이 있지만 양쪽 다 확인된 이메일이 아니라 연결하지 않아요");
         }
-        if (sameEmail.isEmpty() && !properties.signupEnabled()) {
+        if (sameEmail.isEmpty() && !signupOpen()) {
             throw new SocialLoginException("새 가입이 꺼져 있어요");
         }
         User user = sameEmail.orElseGet(() -> userRepository.save(
                 User.social(email, displayName(profile.name(), email), profile.emailVerified())));
         socialAccountRepository.saveAndFlush(new UserSocialAccount(user, profile.provider(), profile.providerId()));
         return user;
+    }
+
+    /**
+     * 새 계정을 만들 수 있는지 = 가입 스위치(auth.signup-enabled)가 켜져 있고 로그인 강제(auth.required)도 켜져 있을 때만.
+     * 로그인 강제 전에는 로그인 없이 보낸 요청이 모든 제안을 봐서(ProposalAccess), 그때 가입을 열면 새 사람이 남의 제안을 볼 수 있음 (#204 리뷰)
+     * 기존 계정 로그인은 언제나 됨
+     */
+    boolean signupOpen() {
+        return properties.signupEnabled() && properties.required();
     }
 
     static String normalizeEmail(String email) {

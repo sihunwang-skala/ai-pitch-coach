@@ -46,13 +46,19 @@ import java.util.List;
 public class SecurityConfig {
 
     static final String AUTHORIZATION_BASE = "/api/auth/oauth2/authorization";
+    private static final List<String> LOCAL_DEV_ORIGINS =
+            List.of("http://localhost:5173", "http://localhost:5174", "http://localhost:8080");
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
                                                    AuthProperties properties, ClientRegistrationRepository registrations,
-                                                   @Value("${auth.allowed-origins:}") List<String> extraOrigins) {
+                                                   @Value("${auth.allowed-origins:}") List<String> extraOrigins,
+                                                   @Value("${storage.s3.enabled:false}") boolean deployed) {
         List<String> allowedOrigins = new ArrayList<>(extraOrigins);
         allowedOrigins.add(properties.frontUrl());
+        if (!deployed) { // 로컬 개발: Vite 화면 두 개(5173·5174)와 Swagger(8080). 배포는 FRONT_URL·AUTH_ALLOWED_ORIGINS만
+            allowedOrigins.addAll(LOCAL_DEV_ORIGINS);
+        }
         SocialLoginHandlers handlers = new SocialLoginHandlers(authService, tokenService, properties);
         http
                 .csrf(csrf -> csrf.disable()) // 토큰 대신 OriginCheckFilter로 막음

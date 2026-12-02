@@ -9,7 +9,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// CSRF 막기 규칙 (OriginCheckFilter): 허용한 화면 주소·같은 주소만, Origin·Referer가 둘 다 없으면 브라우저 밖 요청이라 통과
+// CSRF 막기 규칙 (OriginCheckFilter): 허용한 화면 주소와 scheme·host·포트까지 같아야 함, Origin·Referer가 둘 다 없으면 브라우저 밖 요청이라 통과
 class OriginCheckFilterTest {
 
     private final OriginCheckFilter filter =
@@ -45,8 +45,17 @@ class OriginCheckFilterTest {
     }
 
     @Test
-    void 요청을_받은_주소와_같은_곳은_통과() throws Exception { // Swagger·Vite 프록시
-        assertThat(status("POST", "/api/proposals", "http://backend.internal:8080", null)).isEqualTo(200);
+    void 같은_호스트라도_scheme이나_포트가_다르면_403() throws Exception {
+        assertThat(status("POST", "/api/proposals", "https://g3-1.skala-gj.com", null)).isEqualTo(200);
+        assertThat(status("POST", "/api/proposals", "http://g3-1.skala-gj.com", null)).isEqualTo(403);
+        assertThat(status("POST", "/api/proposals", null, "http://g3-1.skala-gj.com/proposals")).isEqualTo(403);
+        assertThat(status("POST", "/api/proposals", "https://g3-1.skala-gj.com:8443", null)).isEqualTo(403);
+        assertThat(status("POST", "/api/proposals", "https://g2-1.skala-gj.com", null)).isEqualTo(403);
+    }
+
+    @Test
+    void 요청을_받은_주소와_같아도_허용_목록에_없으면_403() throws Exception { // Host만 같다고 통과시키지 않음
+        assertThat(status("POST", "/api/proposals", "http://backend.internal:8080", null)).isEqualTo(403);
     }
 
     @Test
