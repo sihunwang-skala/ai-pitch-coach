@@ -278,7 +278,7 @@
   --radius-qa-inner: 18px; /* 위원 카드 · 대화 칸 */
   --radius-qa-bubble-tail: 4px; /* 말풍선 꼬리 쪽 모서리 */
   --size-qa-list: 500px; /* 왼쪽 질문 목록 너비 */
-  --size-qa-pane: 337px; /* 질문 목록 · 대화 칸 높이 (넘으면 스크롤) */
+  --size-qa-pane: 582px; /* 질문 목록 · 대화 칸 높이 — 질문 6개(92×6 + 간격 6×5)가 보이는 높이, 넘으면 스크롤 */
   --size-qa-badge: 36px; /* 위원 카드 두 글자 동그라미 */
   --size-qa-number: 28px; /* 질문 번호 칸 · + 버튼 */
   --size-qa-mini: 22px; /* 대화 속 위원 한 글자 동그라미 */

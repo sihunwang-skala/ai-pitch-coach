@@ -177,7 +177,7 @@ function Qa({ proposalId }: { proposalId: number }) {
   const [isMicClosed, setIsMicClosed] = useState(false);
   const mic = useMicCheck(IS_QA_AVAILABLE, !isMicClosed); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   // 창에서 고른 마이크로 연습함
-  const { state, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } = useQaSession({
+  const { state, sessionSec, start, begin, finishAnswer, end } = useQaSession({
     proposalId,
     micDeviceId: mic.chosenId,
   });
@@ -426,7 +426,6 @@ function Qa({ proposalId }: { proposalId: number }) {
         <QaDoneDialog
           proposalId={proposalId}
           answeredCount={state.answeredCount}
-          totalAnswerSec={totalAnswerSec}
           isTimeUp={isTimeUp}
           onClose={() => setIsDoneClosed(true)}
         />
