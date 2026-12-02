@@ -180,6 +180,8 @@ public class AttemptAnalysisService {
      * 옛 엔진이라 칸이 비어 있으면 그 칸은 보지 않음 (리포트 id는 늘 봄)
      */
     private boolean belongsTo(Attempt attempt, EngineReportHeader header) {
+        // 제안을 다시 읽음: 이 클래스는 트랜잭션 밖이고(open-in-view도 꺼짐) attempt.getProposal()은 LAZY 프록시라
+        // getEngineProjectId()를 부르면 LazyInitializationException. 다시 읽으면 분석 중 바뀐 발표 건 번호도 최신으로 봄
         String expectedProject = proposalRepository.findById(attempt.getProposal().getId())
                 .map(proposal -> proposal.getEngineProjectId())
                 .orElse(null);
@@ -191,6 +193,12 @@ public class AttemptAnalysisService {
             log.warn("다른 회차·제안의 리포트라 저장하지 않음: attemptId={} report={} attempt={} project={}",
                     attempt.getId(), sameReport, sameAttempt, sameProject);
             return false;
+        }
+        boolean attemptUnchecked = header.attemptId() == null;
+        boolean projectUnchecked = header.engineProjectId() == null || expectedProject == null;
+        if (attemptUnchecked || projectUnchecked) { // 옛 엔진 리포트·발표 건을 못 읽은 리포트 → 리포트 id로만 저장. 나중에 추적할 수 있게 남김
+            log.info("리포트 일부 칸은 대조하지 않고 저장: attemptId={} attemptUnchecked={} projectUnchecked={}",
+                    attempt.getId(), attemptUnchecked, projectUnchecked);
         }
         return true;
     }
