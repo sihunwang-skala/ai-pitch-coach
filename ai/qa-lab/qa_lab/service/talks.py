@@ -285,4 +285,6 @@ class TalkStore:
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)
         if t is None: return _no(409, "unknown_talk", "없는 발표예요")
-        t.close(); return 200, {"ok": True, "talk_id": talk_id}
+        t.close()
+        if t.voice is not None: t.run(t.voice.close())              # a practice still running is stopped with it
+        return 200, {"ok": True, "talk_id": talk_id}
