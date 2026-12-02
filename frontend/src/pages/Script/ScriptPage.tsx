@@ -17,11 +17,17 @@ import {
   useSaveSlideScriptMutation,
   useScriptQuery,
 } from '@/queries/script';
-import { useAskCoachMutation, useInsertSuggestionMutation } from '@/queries/coach';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import {
+  insertSuggestionKey,
+  useAskCoachMutation,
+  useInsertSuggestionMutation,
+} from '@/queries/coach';
 import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
+import { getInsertBlockReason } from './insertGuard';
 import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
@@ -66,6 +72,11 @@ function Script({ proposalId }: { proposalId: number }) {
   // id: 같은 문장을 또 넣어도 다시 커서를 옮기게. 다른 장으로 가면 지움
   const [inserted, setInserted] = useState<InsertedText | null>(null);
   const [isInsertingKeyword, setIsInsertingKeyword] = useState(false); // 넣기 전 저장을 기다리는 중
+  // 넣기(코치 · 키워드)가 겹치지 않게 (#257 은주 님 2) — 가는 중인 넣기 수(화면을 다시 그릴 때)와,
+  // 코치 넣기가 저장을 기다리는 동안(handleBeforeCoachInsert)을 ref로. 막을 때는 queryClient에서 바로 셈
+  const queryClient = useQueryClient();
+  const runningInserts = useIsMutating({ mutationKey: insertSuggestionKey(proposalId) });
+  const coachPreparing = useRef(false);
   const [keywordError, setKeywordError] = useState<string | null>(null); // 넣기 전 저장이 실패했을 때 문구
 
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
@@ -99,10 +110,21 @@ function Script({ proposalId }: { proposalId: number }) {
 
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
   // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장과 앞 장들의 가는 중인 저장이 모두 끝나기를 기다림
+  // 다른 넣기(코치 · 키워드)가 가는 중이면 막음 — 둘 다 "최신 글 받기 → 저장"이라 늦게 끝난 쪽이 앞 문장을 덮음 (#257 은주 님 2)
+  // 키워드 넣기도 이 함수를 거침 (자기 자신은 isInsertingKeyword로 따로 막음)
   async function handleBeforeCoachInsert() {
-    if (isRewriting) throw new Error('AI가 스크립트를 고치는 중이에요. 끝난 뒤에 넣어 주세요.');
-    if (!(await pendingSaves.settle())) {
-      throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
+    const isInserting =
+      coachPreparing.current ||
+      queryClient.isMutating({ mutationKey: insertSuggestionKey(proposalId) }) > 0;
+    const blocked = getInsertBlockReason(isRewriting, isInserting);
+    if (blocked !== null) throw new Error(blocked);
+    coachPreparing.current = true;
+    try {
+      if (!(await pendingSaves.settle())) {
+        throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
+      }
+    } finally {
+      coachPreparing.current = false; // 바로 뒤에 넣기(mutation)가 시작돼서 그때부터는 runningInserts가 셈
     }
   }
 
@@ -143,10 +165,13 @@ function Script({ proposalId }: { proposalId: number }) {
     });
   }
 
+  // 넣는 중 (키워드 넣기 준비 · 코치나 키워드 넣기가 가는 중) — 'AI로 고치기'와 키워드 넣기 버튼을 끔 (#257 은주 님 1)
+  const isInsertBusy = isInsertingKeyword || runningInserts > 0;
+
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
   // 실패하면 null (문구는 아래 errorMessage가 보여 줌)
   async function handleRewrite(mode: ScriptRewriteMode, draft: string): Promise<string | null> {
-    if (current === undefined || isRewriting) return null;
+    if (current === undefined || isRewriting || isInsertBusy) return null; // 넣는 중에 고치면 넣은 문장이 덮임
     const slideNo = current.slideNo;
     setIsRewriting(true);
     try {
@@ -208,6 +233,7 @@ function Script({ proposalId }: { proposalId: number }) {
             isSaving={saveSlide.isPending}
             isSaveFailed={saveError !== null}
             isRewriting={isRewriting}
+            isInserting={isInsertBusy}
             errorMessage={saveError?.message ?? rewriteError?.message ?? null}
             hasNext={nextNo !== null}
             onSave={handleSave}
@@ -222,7 +248,7 @@ function Script({ proposalId }: { proposalId: number }) {
               slides={slides}
               currentNo={current.slideNo}
               advice={keywordAdvice}
-              isBusy={isInsertingKeyword || insertKeyword.isPending || isRewriting}
+              isBusy={isInsertBusy || isRewriting}
               errorMessage={keywordError ?? insertKeyword.error?.message ?? null}
               onAsk={handleAskKeyword}
               onInsert={(suggestion, polish) => void handleInsertKeyword(suggestion, polish)}

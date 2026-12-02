@@ -23,6 +23,7 @@ interface EditorCardProps {
   isSaving: boolean;
   isSaveFailed: boolean; // 이 장의 마지막 저장이 실패했는지
   isRewriting: boolean; // AI가 고치는 중이면 입력 칸과 버튼을 잠깐 막음
+  isInserting: boolean; // 키워드·코치 문장을 넣는 중이면 'AI로 고치기'를 끔 (넣기 전 글을 고쳐 넣은 문장을 덮지 않게, #257 은주 님 1)
   errorMessage: string | null; // 저장·AI로 고치기에 실패했을 때 서버가 준 문장
   hasNext: boolean; // 다음 장이 있는지 (마지막 장이면 false)
   onSave: (text: string) => void;
@@ -39,6 +40,7 @@ export function EditorCard({
   isSaving,
   isSaveFailed,
   isRewriting,
+  isInserting,
   errorMessage,
   hasNext,
   onSave,
@@ -150,7 +152,7 @@ export function EditorCard({
                 key={tool.mode}
                 type="button"
                 className={styles.tool}
-                disabled={isRewriting}
+                disabled={isRewriting || isInserting}
                 onClick={() => handleRewrite(tool.mode)}
               >
                 {tool.label}
@@ -160,7 +162,7 @@ export function EditorCard({
               <button
                 type="button"
                 className={styles.tool}
-                disabled={isRewriting}
+                disabled={isRewriting || isInserting}
                 onMouseDown={(event) => event.preventDefault()} // 입력 칸에서 나가지 않게 (나가면 고친 글이 먼저 저장됨)
                 onClick={handleUndo}
               >
