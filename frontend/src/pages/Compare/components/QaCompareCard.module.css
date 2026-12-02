@@ -1,0 +1,217 @@
+/* 질의응답 지표 비교 (피그마 v4 card.qa-compare) */
+
+/* 제목 줄 오른쪽: 질문 수 14 → 18개 · 비율로 비교 */
+.note {
+  display: flex;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-item);
+  background: var(--color-primary-softer);
+  font-size: var(--font-sm);
+  line-height: normal;
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.note strong {
+  color: var(--color-text);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4) var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+  line-height: normal;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-right: auto;
+  min-width: 0;
+}
+
+.formula {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-xs);
+  color: var(--color-text-sub);
+}
+
+/* 높을수록 좋음 · 낮을수록 좋음 */
+.direction {
+  padding: var(--chip-pad-y) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-qa-neutral-bg);
+  font-size: var(--font-2xs);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+/* ── 막대 칸 (높이 200: 위 26 여백 + 136 = 100% + 바닥 선 아래 38은 글자) ── */
+.bars {
+  --unit: calc(var(--size-compare-bar-full) / 100); /* 1% = 1.36px */
+  --base: var(--size-compare-bar-base); /* 위에서 바닥 선까지 162px */
+  position: relative;
+  height: var(--size-compare-bars);
+  border-bottom: 0;
+}
+
+/* 바닥 선 */
+.bars::before {
+  content: '';
+  position: absolute;
+  top: var(--base);
+  right: 0;
+  left: 0;
+  height: var(--border-width);
+  background: var(--color-border);
+}
+
+/* 목표를 채운 구간 — 높을수록 좋으면 목표 선 위, 낮을수록 좋으면 목표 선 아래 */
+.band {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background: var(--color-compare-band);
+}
+
+.higher .band {
+  top: calc(var(--base) - var(--unit) * 100);
+  height: calc(var(--unit) * (100 - var(--target)));
+}
+
+.lower .band {
+  top: calc(var(--base) - var(--unit) * var(--target));
+  height: calc(var(--unit) * var(--target));
+}
+
+.targetLine {
+  position: absolute;
+  top: calc(var(--base) - var(--unit) * var(--target));
+  right: 0;
+  left: 0;
+  height: var(--border-width-strong);
+  /* 점선: 5px 긋고 4px 띄움 (피그마 Line) */
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-compare-target) 0 5px,
+    transparent 5px 9px
+  );
+}
+
+/* 목표 글자: 높을수록 좋으면 선 아래, 낮을수록 좋으면 선 위 (막대 값과 겹치지 않게) */
+.targetText {
+  position: absolute;
+  right: 0;
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-qa-good);
+  white-space: nowrap;
+}
+
+.higher .targetText {
+  top: calc(var(--base) - var(--unit) * var(--target) + var(--space-1));
+}
+
+.lower .targetText {
+  top: calc(var(--base) - var(--unit) * var(--target) - var(--space-4));
+}
+
+/* 회차 하나: 값 · 막대 · 회차 · 분수. 가로 자리는 피그마 비율(392 중 75.76 · 193.36) */
+.column {
+  position: absolute;
+  top: 0;
+  left: 19.33%;
+  width: var(--size-compare-bar);
+  height: 100%;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.column.to {
+  left: 49.33%;
+}
+
+.bar {
+  position: absolute;
+  top: calc(var(--base) - var(--unit) * var(--value));
+  left: 0;
+  width: 100%;
+  height: calc(var(--unit) * var(--value));
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--color-compare-from);
+}
+
+.to .bar {
+  background: var(--color-primary);
+}
+
+/* 값은 막대 위에 */
+.value {
+  position: absolute;
+  top: calc(var(--base) - var(--unit) * var(--value) - var(--space-4-5));
+  right: 0;
+  left: 0;
+  z-index: 1;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+.to .value {
+  top: calc(var(--base) - var(--unit) * var(--value) - var(--pane-pad-y));
+  font-size: var(--font-title);
+  color: var(--color-text);
+}
+
+/* 뒤 회차 막대가 충분히 높으면 값을 막대 안에 흰 글자로 */
+.inside .value {
+  top: calc(var(--base) - var(--unit) * var(--value) + var(--chip-pad-y));
+  color: var(--color-on-primary);
+}
+
+.round,
+.fraction {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.round {
+  top: calc(var(--base) + var(--space-1-5));
+  font-size: var(--font-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.to .round {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.fraction {
+  top: calc(var(--base) + var(--space-4-5) + 1px);
+  font-size: var(--font-2xs);
+  color: var(--color-text-muted);
+}

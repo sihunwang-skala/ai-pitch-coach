@@ -1,0 +1,159 @@
+/* 회차 1개일 때의 회차 비교 (피그마 v4 card.notice · card.first-result) */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px var(--color-shadow);
+  line-height: normal;
+}
+
+/* 점 + 글자 칩 */
+.countChip,
+.warnChip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.countChip::before,
+.warnChip::before {
+  content: '';
+  width: var(--size-qa-chip-dot);
+  height: var(--size-qa-chip-dot);
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.countChip {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.warnChip {
+  background: var(--color-qa-bad-bg);
+  color: var(--color-qa-bad);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.text {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.button {
+  padding: 11px var(--space-4-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  line-height: normal;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.button:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-3);
+}
+
+.headTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.headDate {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.tiles {
+  display: flex;
+  align-self: stretch;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--pane-gap);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.tileLabel {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.tileValue {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.tileNumber {
+  font-size: var(--font-single-value);
+  font-weight: var(--font-weight-bold);
+}
+
+.accent {
+  color: var(--color-primary);
+}
+
+.tileUnit {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.foot {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+@media (max-width: 1100px) {
+  .tiles {
+    flex-wrap: wrap;
+  }
+
+  .tile {
+    flex-basis: 30%;
+  }
+}

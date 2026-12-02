@@ -1,0 +1,6 @@
+/* 회차 비교 v4 본문 — 카드를 세로로 */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}

@@ -11,9 +11,14 @@ import {
   hasFeedback,
   isComingNext,
   itemHeading,
+  nextRows,
+  NO_PICKS,
+  pickState,
+  questionsToAdd,
   setDuration,
   setStatusTone,
-  toggleNextRound,
+  showsComingBack,
+  togglePick,
   totalQuestions,
   verdictCountTone,
   verdictCounts,
@@ -86,15 +91,84 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     expect(isComingNext(comingBack, '보안 인증은요?')).toBe(false);
   });
 
-  it('안 나오는 질문은 넣고, 이미 나오는 질문은 뺌', () => {
-    expect(toggleNextRound(comingBack, '보안 인증은요?')).toEqual({
-      add: ['보안 인증은요?'],
-      remove: [],
-    });
-    expect(toggleNextRound(comingBack, '장애가 나면 몇 분 안에 복구하나요?')).toEqual({
-      add: [],
-      remove: ['장애가 나면 몇 분 안에 복구하나요?'],
-    });
+  // 답하지 못한 질문 둘 (하나는 서버가 이미 다시 내기로 함) + 대화에만 있는 질문
+  const picking: QaReport = {
+    ...report,
+    comingBack,
+    unanswered: [
+      { question: '장애가 나면 몇 분 안에 복구하나요?', kind: 'question', reason: '답 못함' },
+      { question: '교육은 몇 번 하나요?', kind: 'followup', reason: '시간이 없어 묻지 못함' },
+    ],
+  };
+
+  it('+를 누르면 고르기만 바뀌고, 다시 누르면 풀린다 (띄어쓰기가 달라도 같은 질문)', () => {
+    const picked = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    expect(pickState(picking, picked, '보안  인증은요?')).toBe('picked');
+    expect(
+      pickState(picking, togglePick(picking, picked, '보안  인증은요?'), '보안 인증은요?'),
+    ).toBe('none');
+  });
+
+  it('답하지 못한 질문은 처음부터 골라져 있고, 누르면 풀린다', () => {
+    expect(pickState(picking, NO_PICKS, '교육은 몇 번 하나요?')).toBe('picked');
+    const off = togglePick(picking, NO_PICKS, '교육은 몇 번 하나요?');
+    expect(pickState(picking, off, '교육은 몇 번 하나요?')).toBe('none');
+    expect(off.picked).toEqual([]);
+  });
+
+  it('이미 넣은 질문은 눌러도 그대로 (풀리지 않음)', () => {
+    const question = '장애가 나면 몇 분 안에 복구하나요?';
+    expect(pickState(picking, NO_PICKS, question)).toBe('added');
+    expect(togglePick(picking, NO_PICKS, question)).toBe(NO_PICKS);
+  });
+
+  it('칸의 줄: 답하지 못한 질문 뒤에 +로 고른 질문, 보낼 것은 골라 둔 것만', () => {
+    const picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    const rows = nextRows(picking, picks);
+    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
+      ['장애가 나면 몇 분 안에 복구하나요?', 'added', '질문 · 다음 회차에 넣었어요'],
+      ['교육은 몇 번 하나요?', 'picked', '꼬리질문'],
+      ['보안 인증은요?', 'picked', '고른 질문'],
+    ]);
+    expect(questionsToAdd(rows)).toEqual(['교육은 몇 번 하나요?', '보안 인증은요?']);
+    const off = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    expect(questionsToAdd(nextRows(picking, off))).toEqual(['보안 인증은요?']);
+  });
+
+  it('넣고 나면 +로 고른 줄은 칸에서 빠진다 (다시 나오는 질문으로 감)', () => {
+    const picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    const added: QaReport = {
+      ...picking,
+      comingBack: {
+        ...comingBack,
+        next: [
+          ...comingBack.next,
+          {
+            question: '보안 인증은요?',
+            reason: '내가 추가한 질문',
+            fromPractice: 3,
+            correct: 0,
+            need: 2,
+          },
+        ],
+      },
+    };
+    expect(nextRows(added, picks).map((row) => row.question)).toEqual([
+      '장애가 나면 몇 분 안에 복구하나요?',
+      '교육은 몇 번 하나요?',
+    ]);
+    expect(pickState(added, picks, '보안 인증은요?')).toBe('added');
+  });
+
+  it("'다시 나오는 질문' 칸은 내가 넣은 질문이 있을 때만 보인다", () => {
+    expect(showsComingBack(comingBack, false)).toBe(false); // 서버가 고른 질문뿐
+    expect(showsComingBack(comingBack, true)).toBe(true); // 방금 넣음
+    const mine: QaComingBack = {
+      ...comingBack,
+      next: [{ ...comingBack.next[0], reason: '내가 추가한 질문' }],
+    };
+    expect(showsComingBack(mine, false)).toBe(true); // 전에 넣어 둠 (새로 고친 뒤)
+    expect(showsComingBack({ next: [], later: [], done: [] }, true)).toBe(false);
   });
 
   it('받은 다음 질문 목록을 캐시의 리포트에 넣고, 리포트가 없으면 그대로', () => {

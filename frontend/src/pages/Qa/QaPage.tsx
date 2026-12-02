@@ -172,10 +172,15 @@ function QaGate({ proposalId }: { proposalId: number }) {
 
 function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
-  const { state, sessionSec, totalAnswerSec, start, begin, finishAnswer, end } = useQaSession({
+  // 들어왔을 때 뜨는 마이크 확인 창을 닫았는지. 창이 열려 있는 동안만 마이크를 잡아 두고 소리 크기를 잼
+  // (창은 연습을 시작하기 전에 닫히고 다시 열리지 않아서, 연습 녹음이 마이크를 잡을 때는 이미 꺼져 있음)
+  const [isMicClosed, setIsMicClosed] = useState(false);
+  const mic = useMicCheck(IS_QA_AVAILABLE, !isMicClosed); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
+  // 창에서 고른 마이크로 연습함
+  const { state, sessionSec, start, begin, finishAnswer, end } = useQaSession({
     proposalId,
+    micDeviceId: mic.chosenId,
   });
-  const mic = useMicCheck(IS_QA_AVAILABLE); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   const { data: proposal } = useProposalQuery(proposalId);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const { phase } = state;
@@ -220,8 +225,7 @@ function Qa({ proposalId }: { proposalId: number }) {
   const [isDoneClosed, setIsDoneClosed] = useState(false);
   const isDoneOpen = phase === 'ended' && state.error === null && !isDoneClosed;
 
-  // 들어왔을 때 뜨는 마이크 확인 창을 닫았는지. 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움
-  const [isMicClosed, setIsMicClosed] = useState(false);
+  // 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움
   const isMicOpen = IS_QA_AVAILABLE && phase === 'idle' && !isMicClosed;
 
   // '다시 연습하기'를 눌렀을 때
@@ -414,13 +418,7 @@ function Qa({ proposalId }: { proposalId: number }) {
 
       {/* 들어왔을 때: 마이크 확인 창 (권한이 막혔으면 다시 확인 버튼) */}
       {isMicOpen && (
-        <QaMicDialog
-          proposalId={proposalId}
-          status={mic.status}
-          label={mic.label}
-          onRetry={mic.retry}
-          onClose={() => setIsMicClosed(true)}
-        />
+        <QaMicDialog proposalId={proposalId} mic={mic} onClose={() => setIsMicClosed(true)} />
       )}
 
       {/* 연습을 끝냈을 때 창 */}
@@ -428,7 +426,6 @@ function Qa({ proposalId }: { proposalId: number }) {
         <QaDoneDialog
           proposalId={proposalId}
           answeredCount={state.answeredCount}
-          totalAnswerSec={totalAnswerSec}
           isTimeUp={isTimeUp}
           onClose={() => setIsDoneClosed(true)}
         />
