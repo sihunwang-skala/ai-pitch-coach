@@ -48,8 +48,22 @@ class TeamGpuSTT:
         r.raise_for_status()
         return clean("".join(str(w.get("word", "")) if str(w.get("word", "")).startswith(" ") else " " + str(w.get("word", "")) for w in r.json().get("words", [])))
 
+_NATIVE_ONES = {1: "한", 2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯", 7: "일곱", 8: "여덟", 9: "아홉"}
+_NATIVE_TENS = {1: "열", 2: "스물", 3: "서른", 4: "마흔", 5: "쉰", 6: "예순", 7: "일흔", 8: "여든", 9: "아흔"}
+_NATIVE_TEN_ALONE = {2: "스무"}
+_COUNTER = re.compile(r"(?<![\d.,])(\d{1,2})\s?(시간|명|개(?!월)|가지|곳|건|대|마리|권|장)")
+
+def _native(n: int) -> str | None:
+    """1~99 as the native Korean count word before a counter (4 -> 네, 12 -> 열두, 20 -> 스무). None when it is not a plain count."""
+    if not 1 <= n <= 99: return None
+    tens, ones = divmod(n, 10)
+    if ones == 0: return _NATIVE_TEN_ALONE.get(tens, _NATIVE_TENS[tens])
+    return (_NATIVE_TENS[tens] if tens else "") + _NATIVE_ONES[ones]
+
 def _spoken(text: str) -> str:
-    return text.replace("%p", "퍼센트포인트").replace("%", "퍼센트").replace("~", "에서 ")
+    """What the voice is given: counts before 시간·명·개… in native Korean words ("4시간" -> "네 시간", read in Sino-Korean they sound foreign)."""
+    t = _COUNTER.sub(lambda m: f"{_native(int(m.group(1))) or m.group(1)} {m.group(2)}", text)
+    return t.replace("%p", "퍼센트포인트").replace("%", "퍼센트").replace("~", "에서 ")
 
 async def stretch(pieces, speed: float):
     """PCM16 24 kHz in, the same format out, played `speed` times faster with the pitch kept; works while the audio is still arriving.
