@@ -28,15 +28,17 @@ IJ_TEMPLATES = {                    # fixed interjection / challenge sentences: 
     "off_topic": ["지금 말씀이 질문과 조금 다른 것 같아요. 질문에 맞춰 다시 말씀해 주시겠어요?", "질문과 거리가 있는 것 같아요. 질문에 대한 답부터 다시 말씀해 주시겠어요?"],
     "overlong": ["시간이 길어졌어요. 지금까지 내용의 핵심만 정리해 주시겠어요?", "요점부터 짧게 다시 말씀해 주시겠어요?"],
     "unsupported": ["방금 말씀하신 부분의 근거가 무엇인가요?", "그 주장을 뒷받침하는 내용이 지문에 있나요?"],
-    "contradiction_prior": ["앞서 하신 말씀과 지금 말씀이 다른 것 같아요. 어느 쪽이 맞나요?", "앞의 답변과 숫자가 달라진 것 같아요. 정확한 값이 무엇인가요?"],
-    "contradiction_rfp": ["방금 말씀하신 수치가 지문의 내용과 다른 것 같아요. 근거가 무엇인가요?", "방금 수치가 지문과 맞는지 다시 확인해 주시겠어요?"],
+    "contradiction_prior": ["앞서 하신 말씀과 지금 말씀이 다르게 들렸어요. 어느 쪽이 맞는지 말씀해 주시겠어요?", "앞의 답변과 숫자가 다르게 들렸어요. 숫자를 다시 말씀해 주시겠어요?"],
+    "contradiction_rfp": ["방금 말씀하신 숫자를 다시 한번 말씀해 주시겠어요?", "숫자가 자료와 다르게 들렸어요. 어떤 값이 맞는지 말씀해 주시겠어요?"],
+    "requirement": ["방금 말씀이 자료의 필수 조건과 다르게 들렸어요. 어떻게 하신다는 뜻인지 다시 말씀해 주시겠어요?", "말씀하신 방식이 필수 조건에 맞는지 다시 설명해 주시겠어요?"],
 }
 
 GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]에 답하는 중이다. 답변에서 빠진 근거나 모호한 대목 하나를 골라 꼬리질문을 만든다.
 예: 일정이 충분하다고만 하면 그 일정을 받쳐 줄 인력이나 작업량을 묻고, 수치만 말하면 계산이나 전제를 묻는다.
 규칙: 질문은 한국어 존댓말 한 문장, 한 가지만, 60자 안팎. 이미 한 질문이나 답변이 이미 설명한 것은 묻지 않는다. [관련 자료]에 없는 사실을 지어내지 않는다.
 답변은 받아쓰기라 숫자나 단어가 틀렸을 수 있으니 표기 오류는 문제 삼지 않는다. 물을 빈틈이 없으면 question을 빈 문자열로 둔다.
-JSON만: {"gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
+answered는 지금까지의 답변이 [질문]에 답했는지다. 충분=묻는 것에 직접 답하고 근거나 방법까지 말함, 일부=답했지만 근거나 방법이 모자람, 아님=묻는 것에 답하지 않음. 확실하지 않으면 일부.
+JSON만: {"answered":"충분|일부|아님","gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
 
 def spoken_condition(requirement: str, clauses: list | None = None, limit: int = 70) -> str:
     """A requirement as it can be read aloud: without table cells and row numbers, one sentence, short, and really from the documents.
@@ -245,6 +247,8 @@ class QAEngine:
         d = await asyncio.wait_for(llm.json(GAP_SYS + ("\n" + self.persona if getattr(self, "persona", "") else ""), f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
         d = d if isinstance(d, dict) else {}
         q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
+        level = str(d.get("answered", "")).strip()
+        if level in ("충분", "일부", "아님") and self.cur is cur: self.spec_judge = {"qid": cur.id, "text": partial, "level": level}
         flat = lambda t: re.sub(r"[^가-힣A-Za-z0-9]", "", t)
         if q and getattr(self, "vocab", None) is not None: q = self.vocab.clean_question(q, partial)
         if not q or not gap: self.spec_why = "답변에서 더 물을 빈틈을 찾지 못함"; return
@@ -302,6 +306,12 @@ class QAEngine:
         if not sp or self.cur is None or sp["qid"] != self.cur.id: return None
         ka, kp = _kw(answer), _kw(sp["text"])
         return sp["q"] if kp and len(kp & ka) / len(kp) >= 0.6 and not is_repeat(sp["q"], self.asked_texts, th=0.5) else None
+    def judged(self, question, answer: str) -> str:
+        """What the call made during the speech said about this answer; "" when it is about another question or an early part of it."""
+        j = getattr(self, "spec_judge", None)
+        if not j or question is None or j["qid"] != question.id: return ""
+        ka, kp = _kw(answer), _kw(j["text"])
+        return j["level"] if kp and len(kp & ka) / len(kp) >= 0.6 and len(j["text"]) >= 0.6 * len(answer) else ""
     def start_answer(self, q):
         # model answers / verdicts are made when the report is opened (writing them while the person answers heated the Mac). Only the follow-up candidates are prepared now.
         if q is None or not getattr(self, "keep_going", False): return
@@ -681,11 +691,11 @@ class QAEngine:
     def next_interjections(self) -> list[str]:
         return [s for s in (self.fixed_interjection(k) for k in IJ_TEMPLATES) if s]
 
-    async def make_interjection(self, kind: str, partial: str) -> str:
+    async def make_interjection(self, kind: str, partial: str, reason: str = "") -> str:
         """Interjection question, generated in full first so it can be checked: it must not repeat (or paraphrase) a question already asked.
         Returns "" when no acceptable question could be made -> the AI stays quiet instead of repeating itself."""
         if getattr(self, "fast_interject", True):                                # fixed sentence per kind: no LLM call, voice synthesised in advance
-            said = self.fixed_interjection(kind)
+            said = self.fixed_interjection("requirement" if reason.startswith("필수 요건") else kind)
             if said: self.bridges.used(self.bridges.peek("interject")); return said
         base = interject_prompt(kind, partial, self.cur.text if self.cur else "", self.asked_texts)
         for attempt in range(2):

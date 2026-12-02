@@ -18,6 +18,7 @@ function toQuestionStarted(data: Record<string, unknown>): QuestionStartedEvent 
     fu_max: typeof data.fu_max === 'number' ? data.fu_max : 3,
     interjection: data.interjection === true,
     repeat: data.repeat === true,
+    warmup: data.warmup === true,
     evaluator: typeof data.evaluator === 'string' ? data.evaluator : undefined,
   };
 }

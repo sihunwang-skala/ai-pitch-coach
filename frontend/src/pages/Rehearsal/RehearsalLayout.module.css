@@ -42,6 +42,18 @@
   cursor: pointer;
 }
 
+/* 질의응답 리포트 'N번째 연습' — 내보내기와 같은 반투명 칸, 누를 수 없는 표시 (피그마 v5 select.round) */
+.glassChip {
+  padding: 11px var(--space-4-5);
+  border: var(--border-width) solid var(--color-on-primary-glass-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary-glass);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+  white-space: nowrap;
+}
+
 /* 다시 연습하기 — 진한 초록 */
 .practiceButton {
   border-color: var(--color-accent);

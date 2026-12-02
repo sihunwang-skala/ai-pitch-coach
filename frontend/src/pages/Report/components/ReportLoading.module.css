@@ -392,9 +392,9 @@
   width: 170px;
 }
 
-/* ── 질의응답 리포트 자리 (QaReportLoading — 피그마 v4 '리포트 · 질의응답 리포트'의 배치) ── */
+/* ── 질의응답 리포트 자리 (QaReportLoading — 피그마 v5 수정본 '질의응답 리포트 · 채점 중 (GRADING)') ── */
 
-/* 평가위원 카드 셋 */
+/* 평가위원 카드 여섯 */
 .evaluatorRow {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -406,8 +406,8 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4);
-  border-radius: var(--radius-xl);
+  padding: var(--space-4-5);
+  border-radius: var(--radius-qa-inner);
   background: var(--color-primary-softer);
 }
 
@@ -417,11 +417,25 @@
   flex-direction: column;
   gap: var(--space-2-5);
   padding: var(--space-3-5);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
 
-/* 숫자 칸 다섯 */
+.bonePointChip {
+  width: 56px;
+  height: 20px;
+}
+
+.boneDivider {
+  height: var(--border-width);
+  background: var(--color-border);
+}
+
+/* 이번 질의응답 전체: 바탕 없는 '전체 질문' + 판정 칸 넷 */
+.statCard {
+  gap: var(--space-3);
+}
+
 .statRow {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -431,68 +445,227 @@
 .statTile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   min-width: 0;
   padding: var(--space-4);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--color-primary-softer);
 }
 
-/* 왼쪽 질문 목록 + 오른쪽 대화 */
+.statTilePlain {
+  background: transparent;
+}
+
+.statValue {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.boneStatLabel {
+  width: 40px;
+  height: 11px;
+}
+
+.boneNumber {
+  width: 33px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+}
+
+.boneUnit {
+  width: 12px;
+  height: 11px;
+}
+
+/* 질문과 꼬리질문 제목 줄 오른쪽 범례 */
+.legendBones {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.boneLegendItem {
+  width: 30px;
+  height: 10px;
+}
+
+/* 왼쪽 질문 목록 + 오른쪽 대화 (실제 화면과 같은 너비 · 높이) */
 .talkRow {
   display: grid;
-  grid-template-columns: minmax(0, 0.65fr) minmax(0, 1fr);
-  gap: var(--space-5);
+  grid-template-columns: var(--size-qa-list) minmax(0, 1fr);
+  gap: var(--space-4-5);
 }
 
 .questionList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  padding-top: var(--space-2);
+  gap: var(--space-1-5);
+  height: var(--size-qa-pane);
+  padding-right: var(--space-4);
+  overflow: hidden;
+}
+
+.questionList .problem {
+  padding: var(--space-3) var(--space-3-5);
+}
+
+.questionList .problemText {
+  gap: var(--space-1-5);
+}
+
+.boneNo {
+  flex-shrink: 0;
+  width: var(--size-qa-number);
+  height: var(--size-qa-number);
+  border-radius: var(--radius-sm);
+}
+
+.boneQuestion {
+  width: 62%;
+  height: 11px;
+}
+
+.boneMeta {
+  width: 30%;
+  height: 9px;
+}
+
+.followBones {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.followBones .boneMeta {
+  width: 25%;
+}
+
+.boneDot {
+  flex-shrink: 0;
+  width: var(--size-qa-dot);
+  height: var(--size-qa-dot);
+}
+
+/* 고른 질문 줄: 통째로 회색 */
+.boneSelected {
+  flex-shrink: 0;
+  height: 80px;
+  border-radius: var(--radius-lg);
 }
 
 .talk {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3-5);
   min-width: 0;
-  padding: var(--space-5);
-  border-radius: var(--radius-xl);
+  height: var(--size-qa-pane);
+  padding: var(--space-4-5) var(--space-qa-thread-x);
+  overflow: hidden;
+  border-radius: var(--radius-qa-inner);
   background: var(--color-primary-softer);
 }
 
-.boneAvatar {
+.boneThreadTitle {
+  width: 40%;
+  height: 12px;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.askBones {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.askBones .boneMeta {
+  width: 36%;
+}
+
+.replyBones {
+  justify-content: flex-end;
+}
+
+.boneMini {
   flex-shrink: 0;
-  width: var(--space-7);
-  height: var(--space-7);
-}
-
-.boneHintShort {
-  width: 48px;
-}
-
-.boneNumber {
-  width: 56px;
-  height: var(--space-6);
-  border-radius: var(--radius-item);
-}
-
-.boneNo {
-  flex-shrink: 0;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-item);
+  width: var(--size-qa-mini);
+  height: var(--size-qa-mini);
 }
 
 /* 말풍선: 질문은 왼쪽, 답변은 오른쪽 */
 .boneBubble {
-  height: var(--space-8);
-  border-radius: var(--radius-md);
+  height: 44px;
+  border-radius: var(--radius-lg);
 }
 
 .boneBubbleRight {
   align-self: flex-end;
+}
+
+.boneAdd {
+  flex-shrink: 0;
+  width: var(--size-qa-number);
+  height: var(--size-qa-number);
+}
+
+.boneVerdict {
+  width: 52px;
+  height: 22px;
+}
+
+/* 답하지 못한 질문(분홍) · 다시 나오는 질문(회색) 칸 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--pane-gap) var(--space-4-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-primary-softer);
+}
+
+.panelMissed {
+  border: var(--border-width) solid var(--color-qa-miss-border);
+  background: var(--color-qa-miss-bg);
+}
+
+.panelText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.panelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.boneCheck {
+  flex-shrink: 0;
+  width: var(--size-qa-check);
+  height: var(--size-qa-check);
+  border-radius: var(--radius-sm);
+}
+
+.boneAvatar {
+  flex-shrink: 0;
+  width: var(--size-qa-badge);
+  height: var(--size-qa-badge);
+}
+
+.boneHintShort {
+  width: 48px;
 }
 
 .boneHalf {
@@ -504,11 +677,6 @@
   margin-left: auto;
 }
 
-.boneRow {
-  height: var(--space-8);
-  border-radius: var(--radius-md);
-}
-
 @media (max-width: 1100px) {
   .videoRow,
   .scoreRow,
@@ -518,7 +686,7 @@
   }
 
   .statRow {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

@@ -49,6 +49,7 @@
 {"ok": true, "talk_id": "abc123def456", "duplicate": false, "next_seq": 0, "ended": false, "missing_pieces": 0,
  "stage": "발표 듣는 중", "done": false, "n": 17, "by_rank": {"1": 1, "2": 12, "3": 3, "4": 1}, "errors": []}
 ```
+`ready`는 **종료 뒤 물을 수 있는 질문이 3개 이상**이라는 뜻입니다(연습 시작 알림 기준). 조각 없이 전체 글로 종료하면 빠른 질문을 먼저 만들어, 두 샘플 1회 측정에서 약 3.5초에 `true`가 됐습니다. `GET /api/live_questions`에도 있습니다.
 `ok`는 **접수**했다는 뜻이며 처리 완료는 `done`입니다. 재료 응답에는 `received`, `ignored`가 있고 `duplicate`는 없습니다.
 
 | HTTP | `code` | 뜻 |

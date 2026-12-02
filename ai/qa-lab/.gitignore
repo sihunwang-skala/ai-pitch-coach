@@ -39,3 +39,6 @@ data/ledger/
 data/live_runs/
 # local record of OpenAI token use
 data/openai_usage*
+
+# persona experiments: traces contain the uploaded documents
+data/persona_runs/
