@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.ReportEvidence;
+import com.captainq.coach.attempt.dto.ReportEvidence.NumberScreenEvidence;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -83,6 +84,45 @@ class ReportEvidenceReaderTest {
         assertThat(evidence.numbers().mismatches()).extracting("said", "kind", "source", "docFragment", "startSec")
                 .containsExactly(tuple("120명", "질문 나올 수 있음", "RFP", "150명", 250.0),
                         tuple("6개월", "틀림", "제안서", "7개월", 418.2));
+        assertThat(evidence.numbers().mismatches()).allMatch(mismatch -> mismatch.screenEvidence() == null);
+    }
+
+    @Test
+    void 같은_발화와_제안서_근거에만_화면을_붙이고_숫자를_말한_시각으로_이동한다() {
+        ReportEvidence evidence = read("""
+                {
+                  "transcript": [
+                    {"start": 0.95, "end": 5.0, "text": "하루 300통 줄어듭니다."},
+                    {"start": 11.0, "end": 15.0, "text": "하루 300통 줄어듭니다."}
+                  ],
+                  "crosscheck": {"matched": 0, "mismatches": [
+                    {"t": 0.95, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
+                     "kind": "틀림", "source": "제안서", "doc_frag": "370통", "doc": "전화 문의는 하루 370통 감소합니다."},
+                    {"t": 0.95, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
+                     "kind": "질문 나올 수 있음", "source": "RFP", "doc_frag": "370통"},
+                    {"t": 11.0, "said": "300통", "sentence": "하루 300통 줄어듭니다.",
+                     "kind": "틀림", "source": "제안서", "doc_frag": "370통", "doc": "전화 문의는 하루 370통 감소합니다."}
+                  ]},
+                  "slide_number_checks": {"findings": [
+                    {"slide": 6, "t": 4.03,
+                     "speech": {"frag": "300통", "quote": "하루 300통 줄어듭니다."},
+                     "proposal_ref": {"frag": "370통", "quote": "전화 문의는 하루 370통 감소합니다."},
+                     "screen_ref": {"quote": "하루 370통 감소"}},
+                    {"slide": 6, "t": 4.03,
+                     "speech": {"frag": "300통", "quote": "하루 300통 줄어듭니다."},
+                     "proposal_ref": {"frag": "370통", "quote": "챗봇은 하루 370통 처리합니다."},
+                     "screen_ref": {"quote": "챗봇 하루 370통 처리"}},
+                    {"slide": 7, "t": 13.0,
+                     "speech": {"frag": "300통", "quote": "하루 300통 줄어듭니다."},
+                     "proposal_ref": {"frag": "370통", "quote": "전화 문의는 하루 370통 감소합니다."}, "screen_ref": null}
+                  ]}
+                }
+                """);
+
+        assertThat(evidence.numbers().mismatches()).extracting("source", "startSec", "screenEvidence")
+                .containsExactly(tuple("RFP", 0.95, null),
+                        tuple("제안서", 4.03, new NumberScreenEvidence(6, "하루 370통 감소")),
+                        tuple("제안서", 11.0, null));
     }
 
     @Test

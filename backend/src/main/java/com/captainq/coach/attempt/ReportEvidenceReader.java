@@ -6,6 +6,7 @@ import com.captainq.coach.attempt.dto.ReportEvidence.Habits;
 import com.captainq.coach.attempt.dto.ReportEvidence.MessageCheck;
 import com.captainq.coach.attempt.dto.ReportEvidence.Messages;
 import com.captainq.coach.attempt.dto.ReportEvidence.NumberMismatch;
+import com.captainq.coach.attempt.dto.ReportEvidence.NumberScreenEvidence;
 import com.captainq.coach.attempt.dto.ReportEvidence.Numbers;
 import com.captainq.coach.attempt.dto.ReportEvidence.Opener;
 import com.captainq.coach.attempt.dto.ReportEvidence.Phrase;
@@ -35,7 +36,8 @@ final class ReportEvidenceReader {
     }
 
     static ReportEvidence read(JsonNode report) {
-        return new ReportEvidence(messages(report.path("messages")), numbers(report.path("crosscheck")),
+        return new ReportEvidence(messages(report.path("messages")), numbers(report.path("crosscheck"),
+                report.path("transcript"), report.path("slide_number_checks").path("findings")),
                 habits(report.path("habits")));
     }
 
@@ -89,7 +91,7 @@ final class ReportEvidenceReader {
     }
 
     // crosscheck = {mismatches: [{t, said, sentence, source, doc, doc_frag, kind …}], matched, docs, ours?} 또는 null(문서 없음)
-    private static Numbers numbers(JsonNode crosscheck) {
+    private static Numbers numbers(JsonNode crosscheck, JsonNode transcript, JsonNode screenFindings) {
         if (!crosscheck.isObject()) {
             return null;
         }
@@ -102,13 +104,63 @@ final class ReportEvidenceReader {
             if (ours != null && OUR_DOCUMENT.equals(source)) {
                 source = ours;
             }
+            ScreenMatch screen = OUR_DOCUMENT.equals(source) && "틀림".equals(text(mismatch.path("kind")))
+                    ? screenMatch(mismatch, transcript, screenFindings) : null;
             mismatches.add(new NumberMismatch(text(mismatch.path("sentence")), text(mismatch.path("said")),
                     text(mismatch.path("kind")), source, text(mismatch.path("doc_frag")),
-                    text(mismatch.path("doc")), number(mismatch.path("t"))));
+                    text(mismatch.path("doc")), screen == null ? number(mismatch.path("t")) : screen.speechSec(),
+                    screen == null ? null : screen.evidence()));
         }
         mismatches.sort(Comparator.comparing(NumberMismatch::startSec,
                 Comparator.nullsLast(Comparator.naturalOrder())));
         return new Numbers(crosscheck.path("matched").asInt(0), mismatches);
+    }
+
+    private record ScreenMatch(Double speechSec, NumberScreenEvidence evidence) {}
+
+    // crosscheck.t는 문장 시작, slide_number_checks.t는 숫자를 발음한 시점이다.
+    // 같은 발화 구간과 제안서 원문을 가리킬 때만 화면 근거를 붙인다.
+    private static ScreenMatch screenMatch(JsonNode mismatch, JsonNode transcript, JsonNode findings) {
+        if (!findings.isArray() || findings.isEmpty()) {
+            return null;
+        }
+        String sentence = blankToNull(text(mismatch.path("sentence")));
+        String said = blankToNull(text(mismatch.path("said")));
+        String expected = blankToNull(text(mismatch.path("doc_frag")));
+        String document = blankToNull(text(mismatch.path("doc")));
+        Double start = number(mismatch.path("t"));
+        if (sentence == null || said == null || expected == null || document == null || start == null) {
+            return null;
+        }
+        Double end = null;
+        for (JsonNode row : transcript) {
+            if (start.equals(number(row.path("start"))) && sentence.equals(text(row.path("text")))) {
+                end = number(row.path("end"));
+                break;
+            }
+        }
+        if (end == null) {
+            return null;
+        }
+        ScreenMatch match = null;
+        for (JsonNode finding : findings) {
+            JsonNode speech = finding.path("speech");
+            JsonNode proposal = finding.path("proposal_ref");
+            JsonNode screen = finding.path("screen_ref");
+            Double at = number(finding.path("t"));
+            int slide = finding.path("slide").asInt(0);
+            String quote = blankToNull(text(screen.path("quote")));
+            if (at == null || at < start || at >= end || slide < 1 || quote == null
+                    || !sentence.equals(text(speech.path("quote"))) || !said.equals(text(speech.path("frag")))
+                    || !expected.equals(text(proposal.path("frag"))) || !document.equals(text(proposal.path("quote")))) {
+                continue;
+            }
+            if (match != null) {
+                return null; // 한 문장에 같은 값이 여러 번 나오면 짝을 확정할 수 없다.
+            }
+            match = new ScreenMatch(at, new NumberScreenEvidence(slide, quote));
+        }
+        return match;
     }
 
     // habits = {openers[], endings{}, phrases[], repeats[], …} (형식 1.2). 없으면 null
