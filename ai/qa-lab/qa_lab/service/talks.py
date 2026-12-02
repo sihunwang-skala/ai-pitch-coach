@@ -155,6 +155,7 @@ class TalkStore:
         lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm), self._caller(check), crit=crit, core_text=core,
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
         lq.panel = os.environ.get("QA_PANEL", "1") != "0"              # six evaluator agents; QA_PANEL=0 turns them off
+        lq.external = lq.panel and os.environ.get("QA_EXTERNAL", "1") != "0"      # papers for the external advisor's questions (prepared ahead); QA_EXTERNAL=0 turns it off
         talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper; talk.run(lq.prepare())
         if body.get("review_state") is not None:                      # the record of earlier practices, as this service returned it last time
             talk.ledger = Ledger(None, body["review_state"]); talk.practices = talk.ledger.practice
