@@ -9,6 +9,8 @@
   ⑥ 엔진 토큰: 서버에 ENGINE_TOKEN이 없으면 꺼짐(403), 요청 토큰이 없거나 다르면 401 — 모두 LLM 0번, 맞는 토큰만 200
   ⑦ 발표 건 자료·추천 문장(결정기록 42, 12/1): 스크립트 원문 장 나누기, after를 원문 문장으로 맞춤, 없는 장·이미 있는 문장은 null,
      메시지 연속 빠짐(글로 같은 메시지 찾기), 리포트 질문에 자료가 들어감, 리허설 전 질문(POST /api/projects/{pid}/ask)
+  ⑧ 12/2 인서 3·5번(구현기록 198): 장 표시 없는 스크립트도 코치 근거에 들어가는지, 메시지마다 스크립트에 있나(화면과 같은
+     공백 뺀 글자 기준)를 요약에 넣는지, 빠진 메시지 넣을 장 추천이 장 스크립트로 맞춰지는지
 방법: 실제 LLM 없이 — llm.call_llm을 정해진 답을 돌려주는 대역으로 바꾼다. 리포트는 시험용으로 만든다
 실행: .venv/bin/python tools/test_coach_chat.py
 """
@@ -343,6 +345,39 @@ try:
     server.DATA, server.PROJECTS, server.ENGINE_TOKEN = orig
 finally:
     llm.call_llm = real_call
+
+# ⑧ 장 표시 없는 스크립트·빠진 메시지 (구현기록 198)
+plain = {"id": "p1", "title": "예시", "script_text": "안녕하십니까. 저희는 여섯 달 안에 반복 문의를 바로 답하겠습니다.\n보안은 내부 서버에서 처리합니다.",
+         "messages": [{"id": "M1", "text": "반복 문의를 바로 답하겠습니다"}, {"id": "M2", "text": "상담사 검토 시간을 주십시오"}]}
+mat, _, src = coach_chat.materials(plain, "어디를 먼저 고칠까요?", 5000)
+check("⑧ 장 표시 없는 스크립트도 근거에 들어감", "보안은 내부 서버에서 처리합니다" in mat, True)
+check("⑧ 그 인용의 장 번호는 모름(None)", [s[1] for s in src if s[0] == "SCRIPT"], [None])
+check("⑧ 표시 없는 스크립트 인용도 확인됨", coach_chat._material_ref("보안은 내부 서버에서 처리합니다", coach_chat._quote_source("보안은 내부 서버에서 처리합니다", src))["source"], "SCRIPT")
+marked = {**plain, "script_text": "[슬라이드 1]\n안녕하십니까.\n\n[슬라이드 2]\n반복 문의를  바로\n답하겠습니다.\n\n[슬라이드 3]\n상담사 두 분이 매주 검토합니다."}
+rows = coach_chat.message_in_script(marked)
+check("⑧ 공백·줄바꿈 달라도 있음(화면 기준과 같음)", [(r["id"], r["slides"], r["in_script"]) for r in rows], [("M1", [2], True), ("M2", [], False)])
+head = coach_chat.project_summary(marked, [])
+check("⑧ 요약에 빠진 메시지 표시", '- M2 "상담사 검토 시간을 주십시오": 스크립트에 없음(빠진 메시지)' in head, True)
+check("⑧ 요약에 있는 장 표시", '- M1 "반복 문의를 바로 답하겠습니다": 2장에 있음' in head, True)
+check("⑧ 메시지·스크립트 없으면 줄 없음", coach_chat.message_in_script({"messages": [], "script_text": "x"}), [])
+seen = {}
+def fake_missing(system, user, schema, **k):
+    seen["system"], seen["user"] = system, user
+    return {"answerable": True, "answer": "M2가 빠졌어요. 3장에 넣으세요.", "refs": [],
+            "suggestion": {"slide": 3, "sentence": "상담사 검토 시간을 매주 두 시간씩 주십시오.", "after": "상담사 두 분이 매주 검토합니다"}}
+real = llm.call_llm
+llm.call_llm = fake_missing
+try:
+    a = coach_chat.ask_project(marked, "빠진 키워드를 어디에 넣으면 좋을까요?")
+finally:
+    llm.call_llm = real
+check("⑧ 시스템 규칙에 빠진 메시지 넣기 규칙", "스크립트에 없음" in seen["system"], True)
+check("⑧ 질문에 빠진 메시지 요약이 들어감", "스크립트에 없음(빠진 메시지)" in seen["user"], True)
+check("⑧ 추천 문장 장·after가 원문으로 맞춰짐", (a["suggestion"] or {}).get("slide"), 3)
+check("⑧ after 원문", (a["suggestion"] or {}).get("after"), "상담사 두 분이 매주 검토합니다.")
+slashed = {**marked, "script_text": "[슬라이드 1]\n[손 들기] 반복 문의를 / 바로 답하겠습니다.\n\n[슬라이드 3]\n상담사 두 분이 매주 검토합니다."}
+check("⑧ 낭독 표시(/·[동작])가 있어도 있음", [(r["id"], r["slides"]) for r in coach_chat.message_in_script(slashed)], [("M1", [1]), ("M2", [])])
+check("⑧ 다른 장에 이미 있는 문장은 추천 안 함", coach_chat._fix_suggestion({"slide": 3, "sentence": "반복 문의를 바로 답하겠습니다.", "after": ""}, slashed), None)
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
