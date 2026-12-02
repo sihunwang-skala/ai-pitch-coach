@@ -179,6 +179,12 @@ export function QaMicDialog({ proposalId, mic, onClose }: QaMicDialogProps) {
             >
               제안 홈으로
             </button>
+            {/* 고른 마이크가 안 열려서 막혔을 수 있음 → 기본 마이크로 바꿔 다시 확인 */}
+            {mic.chosenId !== '' && (
+              <button type="button" className={shared.outline} onClick={mic.retryWithDefault}>
+                기본 마이크로 다시 확인
+              </button>
+            )}
             <button type="button" className={shared.primary} onClick={mic.retry}>
               다시 확인
             </button>

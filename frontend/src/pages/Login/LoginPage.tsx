@@ -1,4 +1,4 @@
-// pages/Login/LoginPage.tsx — 로그인. 이메일·비밀번호(계정 5개 또는 이메일로 가입한 계정) + 간편 로그인(구글·카카오·네이버)
+// pages/Login/LoginPage.tsx — 로그인. 이메일·비밀번호(계정 5개 또는 이메일로 가입한 계정) + 간편 로그인(구글)
 // 성공하면 내 제안으로 감. 간편 로그인이 실패하면 서버가 /login?error=oauth로 돌려보냄
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';

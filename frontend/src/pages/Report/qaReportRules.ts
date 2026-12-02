@@ -4,7 +4,6 @@ import type {
   QaComingBack,
   QaEvaluatorCard,
   QaItemKind,
-  QaNextRoundRequest,
   QaQuestionSet,
   QaReport,
   QaReportSummary,
@@ -30,11 +29,93 @@ export function isComingNext(comingBack: QaComingBack, question: string): boolea
   return comingBack.next.some((item) => squash(item.question) === key);
 }
 
-// + 버튼을 누를 때 보낼 값: 다음에 안 나오면 넣고, 이미 나오면 뺌
-export function toggleNextRound(comingBack: QaComingBack, question: string): QaNextRoundRequest {
-  return isComingNext(comingBack, question)
-    ? { add: [], remove: [question] }
-    : { add: [question], remove: [] };
+// Q&A 서버가 '내가 넣은 질문'에 붙이는 이유 (qa_lab/service/talks.py). 틀려서 다시 나오는 질문은 다른 문구
+export const ADDED_REASON = '내가 추가한 질문';
+
+// + 버튼 · 체크 칸의 상태
+// added: [다음 회차에 넣기]로 이미 넣음 (또는 서버가 다시 내기로 함) — 더는 못 바꿈
+// picked: 넣으려고 골라 둠 (아직 안 넣음, 다시 누르면 풀림) / none: 안 고름
+export type QaPickState = 'added' | 'picked' | 'none';
+
+// 넣기 전에 화면이 들고 있는 고르기 상태
+export interface QaPicks {
+  picked: string[]; // 대화의 +로 고른 질문 (답하지 못한 질문 말고)
+  unchecked: string[]; // 답하지 못한 질문 중 체크를 푼 것 (처음엔 모두 체크)
+}
+
+export const NO_PICKS: QaPicks = { picked: [], unchecked: [] };
+
+function has(list: string[], question: string): boolean {
+  const key = squash(question);
+  return list.some((item) => squash(item) === key);
+}
+
+function toggled(list: string[], question: string): string[] {
+  const key = squash(question);
+  return has(list, question) ? list.filter((item) => squash(item) !== key) : [...list, question];
+}
+
+function isUnanswered(report: QaReport, question: string): boolean {
+  return has(
+    report.unanswered.map((item) => item.question),
+    question,
+  );
+}
+
+// 그 질문의 + 버튼 · 체크 칸 상태
+export function pickState(report: QaReport, picks: QaPicks, question: string): QaPickState {
+  if (isComingNext(report.comingBack, question)) return 'added';
+  const isPicked = isUnanswered(report, question)
+    ? !has(picks.unchecked, question)
+    : has(picks.picked, question);
+  return isPicked ? 'picked' : 'none';
+}
+
+// + 버튼이나 체크 칸을 눌렀을 때: 고르기만 바꿈 (서버에는 [다음 회차에 넣기]를 눌러야 감). 이미 넣은 질문은 그대로
+export function togglePick(report: QaReport, picks: QaPicks, question: string): QaPicks {
+  if (isComingNext(report.comingBack, question)) return picks;
+  return isUnanswered(report, question)
+    ? { ...picks, unchecked: toggled(picks.unchecked, question) }
+    : { ...picks, picked: toggled(picks.picked, question) };
+}
+
+// '답하지 못한 질문' 칸의 한 줄
+export interface QaNextRow {
+  question: string;
+  sub: string; // 질문 아래 작은 글
+  reason: string | null; // 오른쪽 칩 (답하지 못한 이유). +로 고른 줄은 없음
+  state: QaPickState;
+}
+
+// 그 칸의 줄: 답하지 못한 질문 모두 + 대화의 +로 고른 질문 (넣고 나면 고른 줄은 아래 '다시 나오는 질문'으로 감)
+export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
+  const missed = report.unanswered.map((item) => {
+    const state = pickState(report, picks, item.question);
+    return {
+      question: item.question,
+      sub:
+        state === 'added' ? `${kindLabel(item.kind)} · 다음 회차에 넣었어요` : kindLabel(item.kind),
+      reason: item.reason,
+      state,
+    };
+  });
+  const chosen = picks.picked
+    .filter((question) => pickState(report, picks, question) === 'picked')
+    .filter((question) => !isUnanswered(report, question))
+    .map((question) => ({ question, sub: '고른 질문', reason: null, state: 'picked' as const }));
+  return [...missed, ...chosen];
+}
+
+// [다음 회차에 넣기]를 누르면 보낼 질문
+export function questionsToAdd(rows: QaNextRow[]): string[] {
+  return rows.filter((row) => row.state === 'picked').map((row) => row.question);
+}
+
+// '다음 연습에 다시 나오는 질문' 칸을 보여 줄지: 내가 넣은 질문이 있을 때만 (그때는 서버가 고른 질문도 같이 보임)
+// hasAddedNow: 이 화면에서 방금 넣었는지 — 서버 문구가 달라져도 넣은 직후에는 보이게
+export function showsComingBack(comingBack: QaComingBack, hasAddedNow: boolean): boolean {
+  if (comingBack.next.length === 0) return false;
+  return hasAddedNow || comingBack.next.some((item) => item.reason === ADDED_REASON);
 }
 
 function squash(text: string): string {

@@ -22,7 +22,7 @@ class DemoAccountSeederTest {
         AuthProperties.Client off = new AuthProperties.Client("", "");
         return new AuthProperties("http://localhost:5173", "", Duration.ofDays(7), true, false, demoPassword,
                 new AuthProperties.Cookie("captainq_auth", true),
-                new AuthProperties.OAuth2("http://localhost:5173", off, off, off));
+                new AuthProperties.OAuth2("http://localhost:5173", off));
     }
 
     @Test

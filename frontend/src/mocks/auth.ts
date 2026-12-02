@@ -9,8 +9,6 @@ interface MockUser extends AuthUser {
 
 const SOCIAL_USERS: Record<SocialProvider, AuthUser> = {
   google: { userId: 101, name: '구글 사용자', email: 'google@captainq.dev', provider: 'GOOGLE' },
-  kakao: { userId: 102, name: '카카오 사용자', email: 'kakao@captainq.dev', provider: 'KAKAO' },
-  naver: { userId: 103, name: '네이버 사용자', email: 'naver@captainq.dev', provider: 'NAVER' },
 };
 
 const users: MockUser[] = [];
