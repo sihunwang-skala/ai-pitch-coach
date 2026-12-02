@@ -113,14 +113,16 @@ final class CompareRoundReader {
         return keywords;
     }
 
-    // Q&A 리포트: summary.answers, sets[].items[]{kind, verdict}, unanswered[]{reason}
+    // Q&A 리포트: sets[].items[]{kind, verdict}, unanswered[]{reason}
+    // 질문 수는 물은 질문 수(sets[].items 개수). summary.answers는 답이 있는 줄만 세서, 그걸로 나누면
+    // 답이 아예 없는 줄('답변 없음' · '받아쓰기 실패')이 분자에만 들어가 답 못한 비율이 커진다 (#222 리뷰)
     static CompareQa qa(JsonNode qaReport) {
-        int answers = 0;
+        int asked = 0;
         int followups = 0;
         int handled = 0;
         for (JsonNode set : qaReport.path("sets")) {
             for (JsonNode item : set.path("items")) {
-                answers++;
+                asked++;
                 if ("followup".equals(text(item.path("kind")))) {
                     followups++;
                     if ("맞음".equals(text(item.path("verdict")))) {
@@ -129,15 +131,13 @@ final class CompareRoundReader {
                 }
             }
         }
-        JsonNode summaryAnswers = qaReport.path("summary").path("answers");
-        int questionCount = summaryAnswers.isNumber() ? summaryAnswers.asInt() : answers;
         int unanswered = 0;
         for (JsonNode item : qaReport.path("unanswered")) {
             if (!NOT_ASKED.equals(text(item.path("reason")))) {
                 unanswered++;
             }
         }
-        return new CompareQa(questionCount, followups, handled, unanswered, null);
+        return new CompareQa(asked, followups, handled, unanswered);
     }
 
     private static Double number(JsonNode node) {

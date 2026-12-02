@@ -142,11 +142,10 @@ class CompareAssemblerTest {
 
         assertThat(view.rounds().get(0).qa()).isNull();
         CompareQa qa = view.rounds().get(1).qa();
-        assertThat(qa.questionCount()).isEqualTo(4); // summary.answers
+        assertThat(qa.questionCount()).isEqualTo(4); // 물은 질문 수 (summary.answers 3은 답이 있는 줄만 센 값이라 안 씀)
         assertThat(qa.followupReceived()).isEqualTo(2);
         assertThat(qa.followupHandled()).isEqualTo(1); // 꼬리질문 중 "맞음"만 (부분 맞음은 아님)
         assertThat(qa.unanswered()).isEqualTo(1); // 시간이 없어 묻지 못한 질문은 뺌
-        assertThat(qa.ungrounded()).isNull(); // Q&A가 근거 판정을 안 함
         // 빈 리포트면 칸은 null, 목록은 비어 있음
         CompareRound empty = view.rounds().get(0);
         assertThat(empty.total100()).isEqualTo(63);
@@ -194,16 +193,16 @@ class CompareAssemblerTest {
             }
             """;
 
-    // Q&A 리포트 (QA_REPORT_API.md 모양): 질문 1 + 꼬리질문 2(맞음 · 부분 맞음) + 끼어들기 1
+    // Q&A 리포트 (QA_REPORT_API.md 모양): 질문 1 + 꼬리질문 2(맞음 · 부분 맞음) + 끼어들기 1(답변 없음 — summary.answers에는 안 들어감)
     private static final String QA_REPORT = """
             {
               "practice": 2,
-              "summary": {"answers": 4, "followups": 2},
+              "summary": {"answers": 3, "followups": 2},
               "sets": [{"n": 1, "items": [
                 {"kind": "question", "verdict": "틀림"},
                 {"kind": "followup", "verdict": "맞음"},
                 {"kind": "followup", "verdict": "부분 맞음"},
-                {"kind": "interjection", "verdict": "모름"}
+                {"kind": "interjection", "verdict": null, "tags": ["답변 없음"]}
               ]}],
               "unanswered": [
                 {"question": "q1", "reason": "답 못함"},

@@ -64,11 +64,10 @@ public record CompareView(
 
     // 질의응답 숫자 (비율은 화면이 계산)
     public record CompareQa(
-            int questionCount,      // 답변 수 (처음 질문 + 꼬리질문 + 끼어들기)
+            int questionCount,      // 물은 질문 수 (처음 질문 + 꼬리질문 + 끼어들기. 답이 없던 질문도 셈)
             int followupReceived,   // 받은 꼬리질문 수
             int followupHandled,    // 받아낸 꼬리질문 수 = 꼬리질문 중 판정이 "맞음"
-            int unanswered,         // 답 못한 답변 수 (답 못함 · 답변 없음 · 받아쓰기 실패. 시간이 없어 묻지 못한 질문은 뺌)
-            Integer ungrounded      // 근거 없는 답변 수. Q&A 서버가 근거 판정을 하지 않아(#201) 지금은 늘 null
+            int unanswered          // 답 못한 답변 수 (답 못함 · 답변 없음 · 받아쓰기 실패. 시간이 없어 묻지 못한 질문은 뺌)
     ) {}
 
     // 목표 값 — 화면에 숫자를 박아 두지 않게 서버가 줌
@@ -76,7 +75,6 @@ public record CompareView(
             Integer presentationMinutes,    // 제안의 발표 시간(분). 안 정했으면 null
             double gazeRatio,               // 시선 유지 목표 (이상)
             double followupHandledRatio,    // 꼬리질문 받아낸 비율 목표 (이상)
-            double unansweredRatio,         // 답 못한 비율 목표 (이하)
-            double ungroundedRatio          // 근거 없는 답 비율 목표 (이하)
+            double unansweredRatio          // 답 못한 비율 목표 (이하)
     ) {}
 }

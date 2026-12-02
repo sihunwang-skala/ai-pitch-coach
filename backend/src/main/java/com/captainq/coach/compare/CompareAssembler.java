@@ -36,7 +36,6 @@ public class CompareAssembler {
     static final double TARGET_GAZE_RATIO = 0.6;
     static final double TARGET_FOLLOWUP_HANDLED_RATIO = 0.7;
     static final double TARGET_UNANSWERED_RATIO = 0.1;
-    static final double TARGET_UNGROUNDED_RATIO = 0.2;
 
     private final JsonMapper jsonMapper; // Spring이 만들어 둔 JSON 변환기를 받아 씀 (설정을 한 곳에서 관리)
 
@@ -52,7 +51,7 @@ public class CompareAssembler {
      */
     public CompareView assemble(List<Attempt> attempts, Map<Long, String> qaReports, Integer presentationMinutes) {
         CompareTargets targets = new CompareTargets(presentationMinutes, TARGET_GAZE_RATIO,
-                TARGET_FOLLOWUP_HANDLED_RATIO, TARGET_UNANSWERED_RATIO, TARGET_UNGROUNDED_RATIO);
+                TARGET_FOLLOWUP_HANDLED_RATIO, TARGET_UNANSWERED_RATIO);
         if (attempts.isEmpty()) {
             return new CompareView(List.of(), List.of(), List.of(), List.of(), targets);
         }
