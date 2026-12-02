@@ -128,7 +128,7 @@ function SceneScript() {
     <div className={styles.scene}>
       <SceneHead
         title="발표 스크립트 (선택)"
-        text="장표마다 발표 스크립트 초안을 써 드려요. 영상을 바로 올릴 거라면 건너뛰어도 돼요."
+        text="발표자 노트를 장표마다 스크립트 초안으로 가져와요. 영상을 바로 올릴 거라면 건너뛰어도 돼요."
       />
       <div className={styles.sceneRow}>
         <ul className={styles.thumbs}>
