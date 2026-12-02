@@ -1,6 +1,7 @@
 package com.captainq.coach.proposal;
 
 import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.global.storage.StorageDeleteException;
 import com.captainq.coach.live.LiveSession;
 import com.captainq.coach.live.LiveSessionRepository;
 import com.captainq.coach.live.QaReport;
@@ -16,6 +17,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.junit.jupiter.Container;
@@ -26,8 +28,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -74,8 +79,12 @@ class ProposalDeleteIntegrationTest {
     QaReportRepository qaReportRepository;
     @Autowired
     QaReviewStateRepository qaReviewStateRepository;
+    @MockitoSpyBean
+    ObjectStorage objectStorage; // 진짜 로컬 저장소 + 한 시험에서만 S3 실패 흉내
     @Autowired
-    ObjectStorage objectStorage;
+    ProposalCleanupTaskRepository cleanupTaskRepository;
+    @Autowired
+    ProposalCleanup proposalCleanup;
 
     @Test
     void 제안을_지우면_질의응답_줄과_제안_폴더의_파일이_모두_지워지고_다른_제안은_그대로() throws Exception {
@@ -106,6 +115,34 @@ class ProposalDeleteIntegrationTest {
         assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
         assertThat(objectStorage.findSize("proposals/" + other + "/RFP/v1.pdf")).contains(1L);
         assertThat(proposalRepository.findById(other)).isPresent();
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty(); // 다 지워서 정리 작업도 안 남음
+    }
+
+    @Test
+    void 커밋_뒤_폴더를_못_지우면_정리_작업이_남고_다시_하면_지워짐() throws Exception { // #256 지원 님 P2
+        Cookie user2 = login(2);
+        long id = createProposal(user2, "S3가 실패하는 제안");
+        objectStorage.put("slides/" + id + "/5-v1/1.jpg", new byte[]{3}, "image/jpeg");
+        doThrow(new StorageDeleteException("DeleteObjects:partial:AccessDenied"))
+                .when(objectStorage).deleteAll("slides/" + id + "/");
+
+        mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent()); // 요청은 성공
+
+        assertThat(proposalRepository.findById(id)).isEmpty();
+        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        assertThat(left).singleElement().satisfies(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getTarget()).isEqualTo("slides/" + id + "/");
+            assertThat(task.getAttempts()).isEqualTo(1);
+            assertThat(task.getLastError()).isEqualTo("DeleteObjects:partial:AccessDenied");
+        });
+        assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isPresent();
+
+        reset(objectStorage); // 저장소가 다시 됨
+        proposalCleanup.run(left.getFirst().getId());
+
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
+        assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
     }
 
     private Cookie login(int n) throws Exception {

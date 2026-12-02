@@ -118,19 +118,26 @@ public class LocalObjectStorage implements ObjectStorage {
         }
     }
 
+    @Override
+    public void deleteOrThrow(String key) {
+        try {
+            Files.deleteIfExists(resolve(key));
+        } catch (IOException e) {
+            throw new StorageDeleteException("LocalDelete:" + e.getClass().getSimpleName());
+        }
+    }
+
     // 폴더째 지움 (안의 파일 → 하위 폴더 → 그 폴더 순서). 없으면 할 일 없음
     @Override
     public void deleteAll(String prefix) {
         if (!ObjectStorage.isFolderPrefix(prefix)) {
-            log.warn("폴더 모양이 아닌 접두어라 지우지 않음: prefix={}", prefix);
-            return;
+            throw new StorageDeleteException("BAD_PREFIX");
         }
         Path folder;
         try {
             folder = resolve(prefix);
         } catch (BusinessException e) { // 저장 폴더 밖을 가리킴
-            log.warn("저장 폴더 밖을 가리키는 접두어라 지우지 않음");
-            return;
+            throw new StorageDeleteException("BAD_PREFIX");
         }
         if (folder.equals(baseDir) || !Files.isDirectory(folder)) {
             return;
@@ -140,7 +147,7 @@ public class LocalObjectStorage implements ObjectStorage {
                 Files.deleteIfExists(path);
             }
         } catch (IOException e) {
-            log.warn("로컬 폴더를 지우지 못함: prefix={}", prefix, e);
+            throw new StorageDeleteException("LocalDeleteAll:" + e.getClass().getSimpleName());
         }
     }
 

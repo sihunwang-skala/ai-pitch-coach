@@ -92,11 +92,11 @@ class LocalObjectStorageTest {
         LocalObjectStorage storage = storage();
         storage.put("proposals/7/RFP/v1.pdf", new byte[]{1}, "application/pdf");
 
-        storage.deleteAll("proposals/7"); // "/"로 안 끝남
-        storage.deleteAll("");
-        storage.deleteAll("/");
-        storage.deleteAll("proposals/../");
-        storage.deleteAll(null);
+        for (String prefix : new String[]{"proposals/7", "", "/", "proposals/../", null}) { // "/"로 안 끝남, 비었음, 밖으로
+            assertThatThrownBy(() -> storage.deleteAll(prefix))
+                    .isInstanceOf(StorageDeleteException.class)
+                    .hasMessage("BAD_PREFIX");
+        }
 
         assertThat(storage.findSize("proposals/7/RFP/v1.pdf")).contains(1L);
     }
