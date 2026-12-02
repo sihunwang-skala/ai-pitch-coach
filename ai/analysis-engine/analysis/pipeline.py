@@ -453,12 +453,17 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     msgs_in = project_messages(project)
     term_list = list(dict.fromkeys(((project or {}).get("strategy") or {}).get("terms", [])
                                    + [t for t in ((project or {}).get("terms") or "").split(",") if t.strip()]))
+    # [E3] 용어를 아무도 안 넣었으면(팀 앱은 terms·전략을 안 보냄) RFP에서 코드로 찾은 후보로 용어 점검(RC6). 리포트 terms.auto = 찾은 원문
+    auto_terms = [] if term_list else strategy.auto_terms((project or {}).get("rfp_text", ""))
+    term_list = term_list or [x["term"] for x in auto_terms]
     if use_llm:  # judge 칸은 LLM을 쓸 때만 생긴다
         timer.start("judge")  # 메시지·구성·용어 AI 판정(코칭은 llm)
         messages, structure, terms = judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log, words=words)
         timer.stop("judge")
     else:
         messages, structure, terms = None, None, None
+    if terms and auto_terms:  # [E3]
+        terms["auto"] = auto_terms
     if structure:
         metrics_raw["structure_rate"] = structure["rate"]
 

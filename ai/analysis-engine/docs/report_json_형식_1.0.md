@@ -25,6 +25,8 @@
 > | `emphasis[].cues`·`cue_count`·`observed`, `deictic[]` | #147 | 강조 단서별 True/False/None(`loud`·`pause_after`·`pitch`·`gesture`), `"1/4"`, 관측 문장. `deictic[]` = "보시는 것처럼" 같은 말마다 가리키기·슬라이드 보기 관측 |
 > | `findings` 새 code `SLIDE_STARE`·`SLIDE_REF`, `type` `"hold"` | #147 | 3절 표. 근거가 약하면(손끝이 닿은 걸 못 봄, 쉼이 전환·되말하기 후보 등) 고칠 점 대신 `type: "hold"`(확인) |
 > | `words[].double_check` | #148 | `STT_DOUBLE_CHECK=1`일 때만. 숫자·용어를 다시 들어 다른 값이 뚜렷하면 그 어절에 `"확인해 보세요"`. 없으면 일치 또는 보류 |
+> | `rule_checks.checks[].auto` | E3 | 발표 건에 `pm_name`·`company_names`가 비어 제안서에서 찾은 후보로 점검했으면 `{pm_name 또는 company_names: 값, quote: 찾은 원문}`, `message` 끝에 "(제안서에서 찾은 후보)". 사용자가 넣은 값이 있으면 없음. 화면은 "자동 후보" 표시용 |
+> | `terms.auto` | E3 | 용어를 아무도 안 넣었으면 RFP에서 찾은 공식 용어 후보 `[{term, quote}]`(사업명 핵심·「」 시스템 이름, 법령 이름 뺌, 최대 3개). 이 후보로 용어 점검(RC6)이 돎 |
 
 
 > **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.

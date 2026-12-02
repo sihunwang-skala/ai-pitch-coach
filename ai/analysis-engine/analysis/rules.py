@@ -485,16 +485,72 @@ def check_terms_group(terms):
                   limits="영어 용어를 소리대로 받아 적으면 다른 이름으로 잡힐 수 있음")
 
 
+# ── [E3] 규정 대상 자동 후보 (구현기록 201) ──────────────────
+# 왜: RC1(PM)·RC3(회사 식별)은 발표 건의 pm_name·company_names 칸이 있어야 돈다. 팀 앱에는 이 칸을 넣는 화면이 없어 늘 "확인 안 함"이었다
+#     (계획 9-1: 확인 칸은 있으면 좋음, 엔진 자동 후보는 반드시). → 제안서 글에서 코드로 후보를 찾는다(LLM 없음).
+# 방법: PM = "사업 책임자(PM)"·"PM" 바로 뒤의 사람 이름(한글 2~4자, 직함은 뗌) / 회사 = "주식회사 X"·"(주)X"·"㈜X"·"X 주식회사" → 짧은 이름 X.
+#   사용자가 넣은 값이 있으면 그것만 쓴다(자동 후보는 빈 칸만 채움). 점검 결과에 auto 칸(찾은 값·원문)을 남겨 화면이 "자동 후보"라고 보일 수 있게
+# 한계: 표 칸이 어긋나 뽑힌 글(이름이 다른 줄)은 못 찾음. 경쟁사(RC4)는 제안서에 없어 자동 후보 없음 — 비교+낮춤 표현은 지금처럼 이름 없이 봄
+_PM_RE = re.compile(r"(?:사업\s*책임자|총괄\s*책임자|프로젝트\s*매니저)\s*(?:\(\s*PM\s*\))?\s*[:：|]?\s*(?P<n>[가-힣]{2,4})(?=[\s,|)(·]|$)"
+                    r"|(?<![A-Za-z])PM\s*[:：|]?\s*(?P<m>[가-힣]{2,4})(?=[\s,|)(·]|$)")
+_NOT_NAME = {"직접", "발표", "선정", "지정", "변경", "이름", "성명", "경력", "역할", "투입", "포함", "책임", "담당", "필수", "이상", "본인"}
+_CO_RE = re.compile(r"(?:주식회사|\(주\)|㈜)\s*(?P<a>[가-힣A-Za-z0-9]{2,15})|(?P<b>[가-힣A-Za-z0-9]{2,15})\s*(?:주식회사|\(주\)|㈜)")
+
+
+def auto_targets(project):
+    """제안서(+회사 소개) 글 → {"pm_name": {value, quote}|None, "company_names": {value: [..], quote}|None}."""
+    p = project or {}
+    text = "\n".join(str(p.get(k) or "") for k in ("proposal_text", "company_text"))
+    pm = None
+    for m in _PM_RE.finditer(text):
+        n = TITLE_TAIL.sub("", m.group("n") or m.group("m") or "")
+        if len(n) >= 2 and n not in _NOT_NAME:
+            pm = {"value": n, "quote": _clip(text, m.start(), m.end())}
+            break
+    co = None
+    m = _CO_RE.search(text)
+    if m:
+        short = m.group("a") or m.group("b")
+        # 짧은 이름만: "큐랩"이 "주식회사 큐랩" 안에서도 낱말 전체로 잡혀, 정식 이름까지 넣으면 같은 곳을 두 번 센다
+        co = {"value": [short], "full": re.sub(r"\s+", " ", m.group(0)).strip(), "quote": _clip(text, m.start(), m.end())}
+    return {"pm_name": pm, "company_names": co}
+
+
+def _with_auto(project):
+    """빈 칸(pm_name·company_names)만 자동 후보로 채운 발표 건 사본 + 채운 것 목록."""
+    p = dict(project or {})
+    got = auto_targets(p)
+    used = {}
+    if not str(p.get("pm_name") or "").strip() and got["pm_name"]:
+        p["pm_name"] = got["pm_name"]["value"]
+        used["pm_name"] = got["pm_name"]
+    if not names_list(p.get("company_names")) and got["company_names"]:
+        p["company_names"] = got["company_names"]["value"]
+        used["company_names"] = got["company_names"]
+    return p, used
+
+
 # ── 묶기 ────────────────────────────────────────────────────
 def check_all(project, sents, duration, terms=None):
     """규정 점검 6가지를 묶어 report.rule_checks로. 발표 건이 없으면 None(숫자 대조 crosscheck와 같은 규칙).
 
     출력: {"in_score": False, "checks": [RC1~RC6], "flagged": 걸린 점검 수, "skipped": 확인 안 한 점검 수, "note"}
+    [E3] pm_name·company_names가 비면 제안서에서 찾은 후보로 점검하고, 그 점검에 auto {칸: 값, quote} 를 붙인다
     """
     if not project:
         return None
+    project, used = _with_auto(project)  # [E3] 빈 칸만 제안서에서 찾은 후보로
     checks = [check_pm(project), check_time(project, duration), check_company(project, sents),
               check_competitor(project, sents), check_promises(project, sents), check_terms_group(terms)]
+    # [E3] 자동 후보를 쓴 점검에 표시: auto = 찾은 값·원문, 문구 끝에 "(제안서에서 찾은 후보)"
+    for c in checks:
+        key = {"RC1": "pm_name", "RC3": "company_names"}.get(c["id"])
+        if key in used:
+            c["auto"] = {key: used[key]["value"], "quote": used[key]["quote"]}
+            if key == "pm_name" and not str(project.get("presenter_name") or project.get("presenter_role") or "").strip():
+                # 발표자 입력이 없으면 대조가 아니라 알림: "발표자 이름이 비어 대조하지 못함"보다 무엇을 볼지 말한다
+                c["message"] = f"제안서의 PM 후보 {used[key]['value']} — 발표자가 PM인지 확인해 보세요"
+            c["message"] += " (제안서에서 찾은 후보)"
     return {"in_score": False, "checks": checks,
             "flagged": sum(c["status"] == ST_FLAG for c in checks), "skipped": sum(c["status"] == ST_SKIP for c in checks),
             "note": "점수에 넣지 않음. 감점 여부는 공고·평가위원이 정함 — 엔진은 위치만 보임"}
