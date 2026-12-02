@@ -263,7 +263,7 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
 function comingBack(proposalId: number): QaComingBack {
   const mine = (added.get(proposalId) ?? []).map((question) => ({
     question,
-    reason: '추가한 질문',
+    reason: '내가 추가한 질문',
     fromPractice: REPORT.practice + 1,
     correct: 0,
     need: 2,

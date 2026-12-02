@@ -545,6 +545,12 @@ button.chip:focus-visible {
   opacity: 0.6;
 }
 
+/* 이미 넣은 질문 — 흐리게 하지 않고 ✓ 그대로, 누를 수 없음 */
+.add.addLocked:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
 .add:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
