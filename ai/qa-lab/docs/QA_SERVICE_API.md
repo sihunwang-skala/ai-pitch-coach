@@ -59,6 +59,7 @@
 | 409 | `unknown_talk` | **start를 안 불렀거나**, 서버가 재시작됨 → start부터 다시 |
 | 409 | `talk_exists` / `chunk_conflict` / `seq_conflict` / `ended` | 앞 요청과 모순 |
 | 409 | `out_of_order` | `seq` 방식에서 순서 어긋남 (`expected_seq`) |
+| 429 | `too_many_talks`, `too_many_tickets` | 동시 발표 40개 초과 · 한 발표의 안 쓴 접속권 5개 초과(120초 뒤 만료되니 잠시 뒤 다시) |
 | 422 · 400 · 413 | `bad_*`, `no_talk`, `too_long` | 요청 형식 |
 | 429 · 503 | `too_many_talks`(40개) · `no_model_key` | 서버 상태 |
 
