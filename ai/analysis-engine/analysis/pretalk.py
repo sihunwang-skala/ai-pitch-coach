@@ -30,8 +30,11 @@ STATE = re.compile(r"안\s*들리|들리지\s*않|끊겼|끊어졌|끊겨|꺼져
                    # 12/2 이어받음(구현기록 208): "녹화 버튼을 눌렀는데 화면이 멈춰 있습니다", "카메라 화면이 어둡게 나옵니다"
                    r"멈춰\s*있|멈췄|안\s*(나와|나오|나옵|잡혀|잡히|잡힙)|어둡게\s*(나|보)|작게\s*(들|나)|눌렀는데")
 # 장치 낱말이 없어도 녹화 맨 앞의 "다시 해 보기"는 점검이다("다시 연결해 보겠습니다", "잠시만 기다려 주세요", "테스트 중입니다")
-RETRY = re.compile(r"다시\s*(연결|켜|시작|시도|눌러)\S*\s*(보|볼)|다시\s*해\s*(보|볼)|잠시만\s*기다려|"
+RETRY = re.compile(r"다시\s*(연결|켜|시작|시도|눌러)\S*\s*(보|볼)|다시\s*해\s*(보|볼)|^\s*((네|예|자|아)[\s,.]*)?잠시만\s*기다려|"
                    r"(마이크|카메라|소리|음성|화면|스피커|녹화)\s*(테스트|확인)\s*(중|해\s*보|하겠)")
+# "잠시만 기다려"는 문장 맨 앞(앞에 네·예·자만)일 때만 — "상담 봇은 '잠시만 기다려 주세요'라고 안내합니다"는 발표 속 인용(지원 님 #236 재리뷰 6,
+# 구현기록 213). 따옴표·"~라고"처럼 남의 말을 옮기는 문장은 다시 해 보기 규칙으로 빼지 않는다(QUOTED)
+QUOTED = re.compile(r"[\"'“”‘’「」『』]|\S(이)?라고\s|\S하고\s*(안내|말|답|묻)")
 # "테스트해 보겠습니다"만으로는 점검이 아니다 — "먼저 시범 운영의 이중화 절차를 테스트해 보겠습니다"(시연 예고, 지원 님 #236 재리뷰 5,
 # 구현기록 212). 테스트·확인은 장치 낱말과 붙어 있을 때만, 설명 말(DESCRIBE)이 있으면 발표로 둔다
 # 지금 이 녹화의 장치라는 단서 (지원 님 #236 재리뷰 4, 구현기록 210): "기존 CCTV 카메라는 노후화로 야간 화면이 어둡게 나옵니다"처럼
@@ -62,7 +65,7 @@ def is_setup(text):
         return True
     if DEVICE.search(t) and STATE.search(t) and not CONDITION.search(t) and RECORDING_CUE.search(t) and not DESCRIBE.search(t):
         return True  # 지금 이 녹화의 장치 상태를 말함 — 격식체여도 점검(#236 리뷰 3차 P1, 단서 요구는 재리뷰 4)
-    if RETRY.search(t) and not CONDITION.search(t) and not DESCRIBE.search(t) and not DEMO.search(t):
+    if RETRY.search(t) and not CONDITION.search(t) and not DESCRIBE.search(t) and not DEMO.search(t) and not QUOTED.search(t):
         return True  # 녹화 맨 앞의 다시 해 보기(split은 맨 앞에서 이어질 때만 빼므로 발표 중간 말은 그대로)
     if FORMAL.search(t):
         return False  # 그 밖의 격식체 평서문은 발표(장치·점검 낱말이 있어도)

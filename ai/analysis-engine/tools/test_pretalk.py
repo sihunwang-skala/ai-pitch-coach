@@ -160,5 +160,11 @@ check("⑩ 시연·확인 문장은 발표", [pretalk.is_setup(x) for x in ("이
 check("⑩ 장치 점검 재시도는 점검", [pretalk.is_setup(x) for x in ("마이크 테스트 중입니다", "소리 확인해 보겠습니다", "다시 연결해 보겠습니다",
                                                          "잠시만 기다려 주세요")], [True, True, True, True])
 
+# ⑪ 지원 님 재리뷰 6(구현기록 213): 발표 속 인용 "잠시만 기다려 주세요"는 발표 / 단독 "잠시만 기다려 주세요."는 점검
+for q in ("상담 봇은 ‘잠시만 기다려 주세요’라고 안내합니다.", "상담 봇은 잠시만 기다려 주세요라고 안내합니다."):
+    check("⑪ 인용 첫 문장은 발표: " + q[:12], pretalk.split([{"start": 0.0, "end": 4.0, "text": q},
+                                                        {"start": 5.0, "end": 9.0, "text": "그 사이 근거 문서를 찾아 상담사에게 넘깁니다."}]), (None, []))
+check("⑪ 단독 기다림 말은 점검", [pretalk.is_setup(x) for x in ("잠시만 기다려 주세요.", "네, 잠시만 기다려 주세요")], [True, True])
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
