@@ -200,6 +200,16 @@
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
   --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */
+  --size-qa-orb: 176px; /* 질의응답 연습 가운데 동그라미 */
+  /* 질의응답 연습: 평가위원마다의 색 (동그라미와 켜진 이름표). 흰 글자가 읽히는 짙기로 */
+  --color-qa-business: #27606c; /* 사업·관리 — 청록 */
+  --color-qa-tech: #2f5fb3; /* 기술 — 파랑 */
+  --color-qa-security: #5b4bb5; /* 보안·법규 — 보라 */
+  --color-qa-price: #a8651c; /* 가격·구매 — 호박색 */
+  --color-qa-people: #2f8558; /* 인력·지원 — 초록 */
+  --color-qa-external: #a8456b; /* 외부 자문 — 자주 */
+  --size-qa-action: 56px; /* 질의응답 연습 큰 동그란 버튼 (연습 시작하기 · 답변 끝내기) */
+  --size-qa-exit: 40px; /* 질의응답 연습 작은 동그란 버튼 (연습 끝내기) */
   --size-wave: 44px; /* 소리 막대 높이 */
   --size-step-no: 36px; /* 진행 방법의 번호 동그라미 */
   --size-back-button: 36px; /* 제목 왼쪽 뒤로가기 동그란 버튼 */

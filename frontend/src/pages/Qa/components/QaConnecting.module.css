@@ -1,37 +1,16 @@
 /* 질의응답 연습 — 연결 중 (피그마 v4 '질의응답 연습 · 연결 중 (회색)'). 막대의 색과 움직임은 styles/skeleton.module.css */
 
-/* 평가위원 줄과 카드 사이 간격은 연습 화면(.page)과 같게 */
+/* 카드와 아래 줄 사이 간격은 연습 화면(.page)과 같게 */
 .wrap {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 
-/* 'AI 평가위원' 글 자리 */
-.label {
-  width: 63px;
-  height: 10px;
-}
-
-.chips {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* 위원 한 명 자리 */
-.chip {
-  width: 121px;
-  height: 30px;
-  border-radius: var(--radius-item);
-}
-
 /* 남은 시간 자리 */
 .time {
-  width: 130px;
-  height: 31px;
+  width: 104px;
+  height: 32px;
   border-radius: var(--radius-item);
 }
 
@@ -42,34 +21,22 @@
   height: 18px;
 }
 
-/* 가운데 큰 칸 (시간 · 소리 막대 · 안내 글) */
+/* 제목 아래 안내 한 줄 자리 */
+.hint {
+  width: 300px;
+  max-width: 100%;
+  height: 11px;
+}
+
+/* 가운데 큰 칸 (동그라미 · 평가위원 이름표) */
 .stage {
   height: 291px;
   border-radius: var(--radius-item);
 }
 
-/* 마이크 상태 두 줄 */
-.lines {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.line {
-  width: 274px;
-  max-width: 100%;
-  height: 11px;
-}
-
-.lineShort {
-  width: 170px;
-  max-width: 100%;
-  height: 11px;
-}
-
 /* 연습 시작하기 버튼 자리 */
 .button {
-  width: 121px;
-  height: 41px;
-  border-radius: var(--radius-item);
+  width: var(--size-qa-action);
+  height: var(--size-qa-action);
+  border-radius: var(--radius-pill);
 }

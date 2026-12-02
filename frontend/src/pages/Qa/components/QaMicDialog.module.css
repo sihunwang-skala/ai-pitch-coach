@@ -1,0 +1,79 @@
+/* 마이크 확인 창 (피그마 'dialog.mic-check' · 'dialog.mic-denied') — 칩·버튼은 shared.module.css */
+.dialog {
+  width: min(var(--size-dialog-md), calc(100% - var(--space-7))); /* 창보다 넓어지지 않게 */
+  max-height: calc(100% - var(--space-7));
+  overflow-y: auto;
+  padding: var(--space-8);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+/* 오른쪽 위 닫기 */
+.close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  width: var(--space-7);
+  height: var(--space-7);
+  color: var(--color-text-sub);
+}
+
+.title {
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.text {
+  font-size: var(--font-lead);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+/* 마이크 줄 — 아래에 얇은 선 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.rowTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.rowSub {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 버튼은 오른쪽 아래 */
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2);
+}

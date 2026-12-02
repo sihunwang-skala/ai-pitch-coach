@@ -126,6 +126,41 @@ async def verify_wrong_points(ask, view, proposal: str, talk: str, questions: li
             out.append({"id": q["id"], "answered": i in got, "confirmed": v.get("confirmed") is True, "why": str(v.get("why", ""))[:160], "soft_question": str(v.get("soft_question", ""))[:200]})
     return out
 
+# ---------- first questions at once, when the whole talk arrives together (uploaded recording, script) ----------
+QUICK_N = 3             # how many are made side by side
+QUICK_CHARS = 300       # each from about this many characters of the talk, whole sentences only
+QUICK_MIN = 150         # a shorter talk gets fewer pieces rather than thinner ones
+READY_N = 3             # this many askable questions after the talk: the practice can start
+SMALL_TALK = re.compile(r"안녕하|반갑습니다|감사합니다|발표를? ?(맡|시작)|목차|순서(로|입니다|대로)")
+QUICK_SYS = """당신은 제안 발표를 들은 평가위원이다. [발표 일부]에 있는 말에서 출발해 발표자에게 물을 질문 하나를 만든다.
+한국어 존댓말 한 문장, 한 가지만, 70자 안팎. [발표 일부]에 없는 사실을 지어내지 않고, 틀렸다고 단정하지 않는다.
+quote는 질문의 근거가 된 [발표 일부]의 말을 글자 그대로 옮긴다. 물을 내용이 없으면(인사·목차) question을 빈 글자로 둔다.
+JSON만: {"question":"","quote":""}"""
+
+def quick_passages(talk: str, n: int = QUICK_N, chars: int = QUICK_CHARS) -> list[str]:
+    """Up to n passages from different places in the talk (beginning, middle, end of the body). Greetings and the table of contents are left out."""
+    sents = msentences(talk)
+    if len("".join(sents)) < 0.7 * len(talk.strip()):                 # little or no punctuation: long runs are cut between words instead
+        words = talk.split(); sents = []; run = ""
+        for w in words:
+            run = f"{run} {w}".strip()
+            if len(run) >= 80: sents.append(run); run = ""
+        if run: sents.append(run)
+    body = [s for s in sents if not (len(s) < 80 and SMALL_TALK.search(s))]
+    total = sum(len(s) + 1 for s in body)
+    if total < 40: return []
+    k = max(1, min(n, total // QUICK_MIN)); parts: list[list[str]] = [[] for _ in range(k)]; pos = 0
+    for s in body:
+        parts[min(k - 1, int((pos + len(s) / 2) * k / total))].append(s); pos += len(s) + 1
+    out = []
+    for part in parts:
+        piece = ""
+        for s in part:
+            piece = f"{piece} {s}".strip()
+            if len(piece) >= chars: break
+        if piece: out.append(piece)
+    return out
+
 def proposal_items(text: str) -> list[str]:
     """The proposal's claims, ONE per sentence or table row: a wrapped prose line is joined to the next, table rows never are."""
     lines: list[str] = []
@@ -207,7 +242,7 @@ class Pool:
             r_only = bool(it.get("material_id")) and grounded_in(str(it.get("rfp_quote", "")), self.docs["RFP"])      # e.g. a scored item the proposal never mentions
             why = ("전사에 빠진 구간이 있어 판단할 수 없음" if self.talk_has_gaps and kind == "짧게넘어감" and stage != "발표 전" else "형식" if len(q) < 10 or not rank else "근거 인용이 원문에 없음" if not (p_ok or t_ok or r_only)
                    else "중복" if any(same_question(q, x["question"]) and not DUP.different_figures(q, x["question"]) or rank == 1 and x["rank"] == 1 and (same_wrong_point(q, x["question"]) or
-                                       kind == x["kind"] and p_ok and norm(pq) == norm(x["proposal_quote"]) and norm(tq if t_ok else "") == norm(x["talk_quote"])) for x in self.q.values())
+                                       kind == x["kind"] and p_ok and norm(pq) == norm(x["proposal_quote"]) and norm(tq if t_ok else "") == norm(x["talk_quote"])) for x in self.q.values() if not (rank == 1 and x.get("quick")))
                    else "같은 근거 반복" if rank > 1 and p_ok and sum(x["rank"] > 1 and norm(x["proposal_quote"]) == norm(pq) and (not owner or x.get("made_by") == owner) for x in self.q.values()) >= self.per_quote else "")
             if why: self.rejected.append({"why": why, "question": q, "proposal_quote": pq, "talk_quote": tq, "stage": stage}); continue
             c = str(it.get("criterion", "")).strip(); i = max(self.q, default=0) + 1
@@ -455,6 +490,21 @@ class LiveQuestions:
             self._changed({"stage": label or f"발언 {k}", "call_s": round(secs, 2), "added": n, "checked": len(waiting)})
         if n: self._dedupe_later()
 
+    async def quick(self, talk: str):
+        """A few questions from short pieces of the talk, side by side and NOT under the talk lock: each can be asked as soon as it
+        arrives. They are not checked against the documents, so they rank last and give way to the ranked ones."""
+        pieces = quick_passages(talk)
+        if not pieces: return
+        if not self.pool.docs["발표"]: self.pool.docs["발표"] = norm(talk)          # their quotes are checked against the talk
+        t = time.monotonic()
+        async def one(piece):
+            d = await self._safe(self.gen, QUICK_SYS, "[발표 일부]\n" + piece)
+            before = max(self.pool.q, default=0)
+            added = self.pool.add({"questions": [{"kind": "남은영역", "talk_quote": d.get("quote", ""), "question": d.get("question", "")}]}, self.at(), "빠른 질문")
+            if added: self.pool.q[before + 1]["quick"] = True
+            self._changed({"stage": "빠른 질문", "call_s": round(time.monotonic() - t, 2), "added": added})
+        await asyncio.gather(*[one(p) for p in pieces])
+
     async def add_materials(self, data=None):
         """The analysis engine's rows are candidates: each is read against the originals, rewritten as an examiner would ask it, and
         anything it would call wrong is checked once more before it is asked that way."""
@@ -661,6 +711,7 @@ def sync_queue(eng, lq) -> int:
     mine = [q for q in eng.queue.items if q.source == "live"]
     asked = [q for q in mine if q.status != "pending"]
     done_ids = {q.live["id"] for q in asked}; done_quotes = {norm(q.live["talk_quote"]) for q in asked if q.live["talk_quote"]}
+    checked_quotes = {norm(q.live["talk_quote"]) for q in asked if q.live["talk_quote"] and not q.live.get("quick")}
     eng.queue.items = [q for q in eng.queue.items if not (q.source == "live" and q.status == "pending")]
     old_ids = {q["id"] for q in lq.pool.live() if q["question"] in before} if hasattr(lq, "pool") else set()
     fresh = [x for x in items if x["question"] not in before and not old_ids & set(x.get("same_as", ()))]
@@ -670,7 +721,7 @@ def sync_queue(eng, lq) -> int:
         if calm: items = [calm] + [x for x in items if x is not calm]
     def askable_now(x):
         if x["id"] in skip or done_ids & set(x.get("same_as", ())): return False
-        return not (x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in done_quotes) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts)
+        return not (x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in (checked_quotes if x["rank"] == 1 else done_quotes)) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts)
     items_now = [x for x in items if askable_now(x)]
     if getattr(lq, "panel", False):                                       # the order across evaluators: rank first, fewest asked first among equal ranks
         from .panel import order_turns, owner_of
