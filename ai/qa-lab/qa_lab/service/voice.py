@@ -16,6 +16,7 @@ from ..core.live_questions import question_meta
 from ..core import ledger as LD
 from ..core.evaluators import ALL, evaluator_of, voice_of, BY_KEY
 from ..core.panel import brief, owner_of
+from ..core.reaction import Reactions, kind_for
 from ..core.user_questions import add_converted, quick_convert, ref_for, MAX_USER_Q
 from .speech import IN_RATE, OUT_RATE
 
@@ -110,7 +111,7 @@ class VoiceSession:
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.silent_s = 0.0; self.silence_n = 0; self.carry = ""; self.carry_s = 0.0; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
-        self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self._reset_audio()
+        self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self.reactions = Reactions(); self.reacted = False; self._reset_audio()
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -222,6 +223,7 @@ class VoiceSession:
                 for text in likely[:3]: self._prepare_voice(text)                                    # same evaluator as the one asking
                 nxt = self._next_interrupter()
                 for text in self.e.next_interjections(): self._prepare_voice(text, nxt)              # an interruption cannot be waited for: voiced in the voice of who would cut in
+                for text in self.reactions.upcoming(): self._prepare_voice(text)
                 if waiting: self._prepare_voice(waiting[0].text, self._owner(waiting[0].text, waiting[0]))          # a new question: its own evaluator
             except Exception: pass                                     # voicing ahead only saves time; it must never end the session
             await asyncio.sleep(0.5)
@@ -248,7 +250,12 @@ class VoiceSession:
         kept = getattr(q, "evaluator", "")
         return kept if kept in BY_KEY else evaluator_of(text)
 
-    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False):
+    def _ready_audio(self, text: str) -> list:
+        """The finished audio of a sentence made ahead of time, or nothing: a reaction is never waited for."""
+        got = self.cache.get((voice_of(self.evaluator), text))
+        return list(got[1]) if got and got[0].done() and not got[0].cancelled() and not got[0].exception() else []
+
+    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False, before: str = ""):
         """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
         if not (interjection or repeat): self.silence_n = 0; self.carry = ""; self.carry_s = 0.0
         self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
@@ -259,13 +266,17 @@ class VoiceSession:
         shown = f"{note} {text}" if note else text
         await self._event({"type": "QUESTION_STARTED", "text": shown, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
                            "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator, "warmup": warm})
-        self.speaking = self._bg(self._speak(shown))
+        self.speaking = self._bg(self._speak(shown, self._ready_audio(before) if before else []))
 
-    async def _speak(self, text: str):
+    async def _speak(self, text: str, head: list | None = None):
         key = (voice_of(self.evaluator), text); entry = self.cache.get(key)
         if entry and entry[0].done() and (entry[0].cancelled() or entry[0].exception() or not entry[1]): del self.cache[key]
         task, chunks, ready = self._prepare_voice(text)
         i = 0; first = None; sent = 0
+        if head:                                                       # the reaction starts at once; the question follows without a gap if it is ready
+            first = time.monotonic(); await self._event({"type": "AGENT_SPEAKING", "state": "started"})
+            if self.turns and "first_audio_s" not in self.turns[-1] and "pressed" in self.turns[-1]: self.turns[-1]["first_audio_s"] = round(first - self.turns[-1]["pressed"], 3)
+            for piece in head: await self._audio(piece); sent += len(piece)
         while True:
             if i >= len(chunks):
                 if task.done(): break
@@ -376,7 +387,7 @@ class VoiceSession:
         self.e.speculate_followup(text)
         d = await self.e.should_interject(text, time.monotonic() - t0)
         if not d.interject or self.state != "listening" or t0 != self.answer_t0: return
-        q = await self.e.make_interjection(d.kind, text)
+        q = await self.e.make_interjection(d.kind, text, d.reason)
         if not q or self.state != "listening" or t0 != self.answer_t0: return
         self.state = "asking"; act = INTERJECTION_ACTION.get(d.kind, Action.CLARIFY)
         asked = self.e.cur.text if self.e.cur else ""; meta_now = self._meta()
@@ -399,7 +410,7 @@ class VoiceSession:
         text = await self._words(); heard_at = time.monotonic()
         if self.carry: text = f"{self.carry} {text}".strip(); self.carry = ""              # what was said before the silence note belongs to this answer
         if self.warm_on: return await self._finish_warm(text, failed, pressed)
-        current = self.e.cur.text; meta_now = self._meta()
+        answered_q = self.e.cur; current = answered_q.text; meta_now = self._meta()
         if self.state != "deciding": return                            # the practice ended meanwhile: keep_unfinished records the answer
         if not text:                                                   # nothing heard (or speech-to-text failed)
             self.open_answer = False; self.unheard += 1
@@ -425,11 +436,16 @@ class VoiceSession:
         followup = not repeat and action in FOLLOW and getattr(self.e.cur, "source", "") not in ("live", "user")
         if not question: question = current; repeat = True
         meta = None if followup or repeat else question_meta(self.e.cur)
+        kind = kind_for(text, Action.REPEAT if repeat else action, self.e._dont_know(text), self.e.judged(answered_q, text), self.reacted)
+        said_first = self.reactions.peek(kind) if kind else ""
+        if said_first and not self._ready_audio(said_first): said_first = ""
+        self.reacted = bool(said_first)
+        if said_first: self.reactions.used(said_first)
         self.turns.append({"question": current, "answer": text, "verdict": v.get("verdict"), "next": question, "followup": followup, "next_meta": meta,
-                           "gap": getattr(self.e.cur, "gap", "") or None, "gap_quote": getattr(self.e.cur, "gap_quote", "") or None,
+                           "reaction": said_first or None, "gap": getattr(self.e.cur, "gap", "") or None, "gap_quote": getattr(self.e.cur, "gap_quote", "") or None,
                            "stt_failed": bool(failed), "pressed": pressed, "stt_s": round(heard_at - pressed, 3), "decide_s": round(time.monotonic() - heard_at, 3), **meta_now})
         note = {"repeat": "네, 다시 말씀드릴게요.", "easier": "질문은 그대로 다시 말씀드릴게요."}.get(clarify, "")
-        await self.ask(question, followup=followup, repeat=repeat, note=note)
+        await self.ask(question, followup=followup, repeat=repeat, note=note, before=said_first)
 
     def _cut_tail(self, tail: bytes):
         if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))

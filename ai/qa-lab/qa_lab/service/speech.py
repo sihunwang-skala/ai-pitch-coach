@@ -24,7 +24,7 @@ def wav_bytes(pcm: bytes, rate: int = IN_RATE) -> bytes:
 class OpenAISTT:
     def __init__(self, model: str | None = None):
         from openai import AsyncOpenAI
-        self.model = model or os.environ.get("QA_STT_MODEL") or "gpt-4o-mini-transcribe"; self.name = f"openai:{self.model}"
+        self.model = model or os.environ.get("QA_STT_MODEL") or "gpt-transcribe"; self.name = f"openai:{self.model}"
         self.c = AsyncOpenAI(timeout=15.0, max_retries=1)
     async def transcribe(self, pcm: bytes, hint: str = "") -> str:
         r = await self.c.audio.transcriptions.create(model=self.model, file=("a.wav", wav_bytes(pcm), "audio/wav"), language="ko", **({"prompt": hint} if hint else {}))

@@ -17,6 +17,8 @@ def _unit(s): return parse(s)[0]
 def _num(s): return parse(s)[1]
 def _kw(t): return {(w[:2] if len(w) >= 3 else w) for w in re.findall(r"[가-힣A-Za-z]{2,}", t)}   # stem-ish: Korean particles differ (로그는/로그를)
 
+_FINISHED = re.compile(r"(다|요|까|죠)[.?!]$")
+
 def numeric_conflict(text: str, reqs: list[Requirement]) -> str | None:
     """Rule: the answer gives a different value for the SAME item as a requirement (see core/number_conflict.py)."""
     c = find_conflict(text, [(r.id, r.text) for r in reqs])
@@ -135,7 +137,8 @@ class RequirementGuard:
     def feed(self, partial: str):
         """Start a check for finished sentences not checked yet (one call at a time)."""
         if self.found or (self.task and not self.task.done()): return
-        new = [s for s in re.split(r"(?<=[.?!])\s+", partial.strip()) if len(s) > 12 and s.rstrip().endswith((".", "?", "!")) and s not in self.seen]
+        # only sentences that END like a Korean sentence: speech-to-text puts a period on a cut-off piece ("... 보내." before "지 않습니다"), which says the opposite
+        new = [s for s in re.split(r"(?<=[.?!])\s+", partial.strip()) if len(s) > 12 and _FINISHED.search(s.rstrip()) and s not in self.seen]
         if not new: return
         musts = self.musts_for(" ".join(new))
         self.seen.update(new)
