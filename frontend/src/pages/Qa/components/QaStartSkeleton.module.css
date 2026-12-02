@@ -1,0 +1,83 @@
+/* 질의응답 연습 · 시작 전 — 준비하는 동안 회색 자리. 카드 틀은 QaStartPage.module.css, 막대의 색과 움직임은 styles/skeleton.module.css */
+
+/* 카드 제목 · 안내 한 줄 */
+.title {
+  width: 280px;
+  max-width: 100%;
+  height: 20px;
+}
+
+.titleShort {
+  width: 150px;
+  height: 20px;
+}
+
+.sub {
+  width: 460px;
+  max-width: 100%;
+  height: 13px;
+}
+
+/* 진행 방법 칸: 번호 동그라미 · 두 줄 */
+.stepNo {
+  flex-shrink: 0;
+  width: var(--size-step-no);
+  height: var(--size-step-no);
+}
+
+.stepTitle {
+  width: 150px;
+  max-width: 100%;
+  height: 16px;
+}
+
+.stepText {
+  width: 190px;
+  max-width: 100%;
+  height: 12px;
+  margin-top: var(--space-1);
+}
+
+/* 진행 방법 아래 한 줄 */
+.note {
+  width: 420px;
+  max-width: 100%;
+  height: 13px;
+}
+
+/* 질문을 적는 곳 */
+.addForm {
+  height: 76px;
+  border-radius: var(--radius-xl);
+}
+
+/* '추가한 질문 N개' */
+.listHead {
+  width: 84px;
+  height: 12px;
+}
+
+/* 질문 한 줄 */
+.question {
+  flex: 1;
+  min-width: 0;
+}
+
+.questionText {
+  max-width: 100%;
+  height: 14px;
+}
+
+/* 연필 · 휴지통 버튼 두 개 자리 */
+.icons {
+  flex-shrink: 0;
+  width: calc(var(--size-row-button) * 2 + var(--space-1));
+  height: 20px;
+}
+
+/* 연습하러 가기 */
+.go {
+  width: 168px;
+  height: 52px;
+  border-radius: var(--radius-icon);
+}
