@@ -47,13 +47,13 @@ def rows_for(counts):
 
 def test_order_follows_rank_and_nobody_is_forced_to_speak():
     rows = rows_for({"tech": 4, "price": 1, "people": 0})
-    got = P.take_turns(rows, seed=1)
+    got = P.order_turns(rows)
     assert [r["id"] for r in got] == [r["id"] for r in rows]                         # rank order kept, nothing invented
     assert all(r["evaluator"] != "people" for r in got)                              # no question, no turn
 
 def test_no_evaluator_takes_more_than_two_in_a_row_while_another_waits_at_the_same_rank():
     rows = rows_for({"business": 10, "tech": 2, "people": 1})
-    got = P.take_turns(rows)
+    got = P.order_turns(rows)
     for i in range(2, len(got)):
         if owner_of(got[i]) == owner_of(got[i - 1]) == owner_of(got[i - 2]):
             waiting = {owner_of(r) for r in got[i:] if r["rank"] == got[i]["rank"]} - {owner_of(got[i])}
@@ -61,10 +61,10 @@ def test_no_evaluator_takes_more_than_two_in_a_row_while_another_waits_at_the_sa
 
 def test_the_opener_stays_and_what_was_asked_counts():
     rows = rows_for({"tech": 3, "price": 3})
-    assert P.take_turns(rows, seed=1)[0] is rows[0]
-    got = P.take_turns(rows, {"tech": 2}, seed=1)                  # tech already opened two topics: price catches up first
+    assert P.order_turns(rows)[0] is rows[0]
+    got = P.order_turns(rows, {"tech": 2})                  # tech already opened two topics: price catches up first
     assert [r["evaluator"] for r in got[:2]] == ["price", "price"]
-    assert [r["evaluator"] for r in P.take_turns(rows_for({"tech": 4, "people": 1}), seed=2)].index("people") <= 2          # few questions: still early
+    assert [r["evaluator"] for r in P.order_turns(rows_for({"tech": 4, "people": 1}))].index("people") <= 2          # few questions: still early
 
 def test_a_second_follow_up_waits_while_an_evaluator_has_not_spoken():
     from qa_lab.contracts import Action, Question, Assessment

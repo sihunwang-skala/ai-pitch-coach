@@ -1,10 +1,10 @@
 """The panel: six evaluator agents and one supervisor.
 An agent is its own instructions and its own model calls: it makes questions from its viewpoint (all six side by side, in the
 background), writes the follow-ups while it is the one asking, and comments on the answers it received.
-The supervisor gives every shared question one owner (one call for a batch); in code, the evaluators take turns.
+The supervisor gives every shared question one owner (one call for a batch); in code, the asking order across evaluators is decided by rank (see order_turns), not handed out by turn.
 Wrong points are found once by the shared fact check and checked again; an agent never calls anything wrong by itself."""
 from __future__ import annotations
-import asyncio, random, re, time
+import asyncio, re, time
 from .evaluators import ALL, BY_KEY, DEFAULT, evaluator_of
 from .interjection import _kw
 
@@ -99,10 +99,12 @@ def owner_of(row: dict) -> str:
 
 STREAK = 2               # one evaluator may ask this many in a row, only while another one has a question of the same rank waiting
 
-def take_turns(rows: list[dict], asked: dict | None = None, seed: int = 0, streak: int = STREAK) -> list[dict]:
-    """The asking order. Nothing is handed out by turn: the order is the rank order (the most important question first), and an
-    evaluator with no question says nothing. Only one thing is kept in check: nobody asks `streak` questions in a row while another
-    evaluator waits with a question of the same rank. Ties between equal ranks go to whoever has asked least so far."""
+def order_turns(rows: list[dict], asked: dict | None = None, streak: int = STREAK) -> list[dict]:
+    """The asking order across evaluators. It is the rank order (the most important question first); an evaluator with no question
+    says nothing, and nothing is handed out by turn. Two small rules only: nobody asks `streak` questions in a row while another
+    evaluator waits with a question of the same rank, and among equal ranks the evaluator who has asked least so far goes first
+    (so inside one rank it works out close to taking turns, without forcing anyone to speak).
+    asked: how many new topics each evaluator has already opened in this practice."""
     left = list(rows); done = dict(asked or {}); out: list[dict] = []
     while left:
         top = left[0]["rank"]; same = [r for r in left if r["rank"] == top]

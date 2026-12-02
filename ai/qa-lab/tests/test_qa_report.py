@@ -39,6 +39,12 @@ def test_a_thread_has_its_own_talk_time_from_the_question_to_the_last_answer():
     assert [s["talk_seconds"] for s in got["sets"]] == [31.5, 7.0]
     assert R.build(R.items_of([{"question": "Q?", "answer": "a", "next": ""}]))["sets"][0]["talk_seconds"] is None
 
+def test_a_question_the_record_added_itself_can_be_taken_out_again():
+    """The service records questions by their wording (no source sentence), so removing a wrong one from the report finds it."""
+    led = Ledger(None); led.apply(1, [{"q": "틀린 질문인가요?", "ref": "", "ok": False}])
+    assert [x["q"] for x in led.due(2)] == ["틀린 질문인가요?"]
+    assert led.drop("틀린 질문인가요?") and not led.items
+
 def test_a_quote_about_something_else_is_not_shown_as_the_basis():
     docs = {"제안서": "개인정보는 AES-256으로 암호화해 저장한다. 기존 도서관 시스템과는 표준 인터페이스로 연계한다.", "발표": "", "RFP": ""}
     raw = {"verdict": "틀림", "quotes": ["개인정보는 AES-256으로 암호화해 저장한다", "기존 도서관 시스템과는 표준 인터페이스로 연계한다"]}

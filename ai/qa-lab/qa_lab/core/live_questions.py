@@ -357,8 +357,8 @@ class LiveQuestions:
         better = lambda q: (q["rank"], q["id"])
         rows = order([q for q in ready.values() if not any(i in ready and better(ready[i]) < better(q) for i in q.get("same_as", ()))], self.crit, seed)      # of two that mean the same, one
         if not getattr(self, "panel", False): return rows
-        from .panel import take_turns
-        return take_turns(rows, seed=seed)
+        from .panel import order_turns
+        return order_turns(rows)
 
     # ---------- the same question in other words ----------
     def mark_same(self, a: dict, b: dict) -> bool:
@@ -672,11 +672,11 @@ def sync_queue(eng, lq) -> int:
         if x["id"] in skip or done_ids & set(x.get("same_as", ())): return False
         return not (x["id"] in done_ids or (x["talk_quote"] and norm(x["talk_quote"]) in done_quotes) or any(same_question(x["question"], a.text) for a in asked) or x["question"] in eng.asked_texts)
     items_now = [x for x in items if askable_now(x)]
-    if getattr(lq, "panel", False):                                       # the evaluators take turns, counting who already opened a topic
-        from .panel import take_turns, owner_of
+    if getattr(lq, "panel", False):                                       # the order across evaluators: rank first, fewest asked first among equal ranks
+        from .panel import order_turns, owner_of
         opened: dict = {}
         for a in asked: opened[owner_of(a.live)] = opened.get(owner_of(a.live), 0) + 1
-        items_now = take_turns(items_now, opened, eng.__dict__["order_seed"])
+        items_now = order_turns(items_now, opened)
     n = 0
     for x in items_now:
         quote = x["proposal_quote"] or x["talk_quote"] or x.get("rfp_quote", "")
