@@ -77,7 +77,12 @@ def main():
     for t in ("사업 책임자(PM) 김하늘\n1. 사업 이해", "사업책임자(PM) | 홍길동 | 수석", "PM 김민준 책임", "사업 책임자: 이서연, 부책임자: 박지훈"):
         got = rules.auto_targets({"proposal_text": t})["pm_name"]
         assert got and got["value"] in ("김하늘", "홍길동", "김민준", "이서연"), (t, got)
-    print("자동 후보 시험 통과 9/9")
+    # 10. 지원 님 재리뷰 3(구현기록 207): 줄바꿈·표 칸 끝에 온 요건 제목은 이름 아님, 첫 후보가 걸러지면 뒤의 진짜 이름을 고름
+    assert rules.auto_targets({"proposal_text": "사업 책임자(PM) 자격\n요건을 충족하는 자"})["pm_name"] is None
+    assert rules.auto_targets({"proposal_text": "사업 책임자(PM) | 자격 | 제출 서류"})["pm_name"] is None
+    got = rules.auto_targets({"proposal_text": "사업 책임자(PM) 자격\n사업 책임자(PM) 김하늘"})["pm_name"]
+    assert got and got["value"] == "김하늘", got
+    print("자동 후보 시험 통과 10/10")
 
 
 if __name__ == "__main__":
