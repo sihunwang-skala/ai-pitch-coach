@@ -96,5 +96,61 @@ try:
 finally:
     P.A.transcribe = real
 
+# ⑤~⑩ 점수 계산 점검(12/3, 구현기록 218)
+import numpy as np  # noqa: E402
+from analysis import scoring as SC, audio as AU  # noqa: E402
+
+# ⑤ 사사오입: 파이썬 round는 (1.0, 1.3) → 1.1, (1.0, 1.5) → 1.2로 내렸다
+check("⑤ round1 x.x5는 올림", [SC.round1(x) for x in ((1.0 + 1.3) / 2, (1.0 + 1.5) / 2, (4.1 + 4.2) / 2, 4.45)], [1.2, 1.3, 4.2, 4.5])
+its = {"speech_rate": {"score": 1.0}, "delivery": {"score": 1.3}}
+check("⑤ 총점도 사사오입", SC.total(its, base), 1.2)
+
+# ⑥ 상황이 비중 합을 바꿔도(전달력 1.2) 같은 측정이면 총점에 들어가는 항목 수가 같다 — 0.5 기준은 비율로
+m = {"filler_per_min": 3.0, "quiet_ratio": 0.1, "spm": 300, "fast_ratio": 0.0}
+a, b = SC.score_items(m, base), SC.score_items(m, P.rubric_for(["request"], None))
+check("⑥ 기본·결정 요청 모두 전달력 측정 불가(잰 비중 절반 미만)", (a["delivery"]["rule_score"], b["delivery"]["rule_score"]), (None, None))
+check("⑥ coverage는 0~1 비율", all(0 <= it["coverage"] <= 1 for it in b.values()), True)
+check("⑥ 총점 항목 수 같음", (SC.total_items(a, base), SC.total_items(b, P.rubric_for(["request"], None))),
+      (["speech_rate"], ["speech_rate"]))
+
+
+def words_at(tokens, t0, step=0.5):
+    out, t = [], t0
+    for x in tokens:
+        out.append({"start": round(t, 2), "end": round(t + 0.4, 2), "word": x, "prob": 0.9})
+        t += step
+    return out
+
+
+SR = AU.SR
+tone = (0.3 * np.sin(2 * np.pi * 220 * np.arange(int(SR * 300)) / SR)).astype(np.float32)
+body = "오늘 반복 문의를 줄이는 방법을 차례로 말씀드리겠습니다.".split() * 20
+# ⑦ 대본에 없는 말버릇 낱말은 군말로만 — 말 속도 음절에 안 넣음("그러니까" 자리에 "음"이 있을 때와 속도가 같아야)
+w1 = words_at(body[:10] + ["그러니까"] + body[10:40], 100.0)
+w2 = words_at(body[:10] + ["음"] + body[10:40], 100.0)
+m1, _, e1, _ = AU.analyze_audio(tone, w1, base, script="오늘 발표")
+m2, _, e2, _ = AU.analyze_audio(tone, w2, base, script="오늘 발표")
+check("⑦ 말버릇 낱말은 속도에서 빠짐(음과 같은 속도)", round(m1["spm"], 1), round(m2["spm"], 1))
+check("⑦ 말버릇 낱말은 군말로 셈", (len(e1["fillers"]) >= 1, len(e2["fillers"]) >= 1), (True, True))
+
+# ⑧ 분당 군말 분모 = 첫 말 ~ 마지막 말(앞 1초·뒤 1.5초 여유), 녹화 300초 전체가 아님
+w3 = words_at(["음"] * 4 + body[:116], 100.0)  # 100초부터 60초 동안 말함
+m3, _, e3, _ = AU.analyze_audio(tone, w3, base)
+sw = e3["speech_window"]
+check("⑧ 말한 구간", (sw["start"], round(sw["end"], 1)), (99.0, round(w3[-1]["end"] + 1.5, 1)))
+check("⑧ 분당 군말 = 군말 ÷ 말한 구간(분)", round(m3["filler_per_min"], 2), round(len(e3["fillers"]) / ((sw["end"] - sw["start"]) / 60), 2))
+check("⑧ 녹화 전체로 나눈 값보다 큼", m3["filler_per_min"] > len(e3["fillers"]) / 5.0, True)
+
+# ⑨ 끝인사 뒤 쉼(pause_skip_contexts)은 구간 지적처럼 분당 멈춤에서도 뺌
+ev = {"hesitations": [{"start": 10, "end": 12, "context": "pause"}, {"start": 50, "end": 52, "context": "end"}]}
+check("⑨ 점수에 넣는 멈춤", [h["start"] for h in P.scored_hesitations(ev, base)], [10])
+check("⑨ 분모 함수: speech_window 있으면 그 길이, 없으면 녹화 길이",
+      (P.talk_seconds({"speech_window": {"start": 99.0, "end": 160.0}}, 300.0), P.talk_seconds({}, 300.0)), (61.0, 300.0))
+
+# ⑩ analyze·rescore가 같은 입력: 대본이 비면 발표 건 스크립트, 형식이 잘못된 프레임은 뺌
+check("⑩ 발표 건 스크립트로 채움", P.with_project_script({"script": " "}, {"script_text": "대본"})["script"], "대본")
+check("⑩ timeline 대본이 있으면 그대로", P.with_project_script({"script": "내 대본"}, {"script_text": "대본"})["script"], "내 대본")
+check("⑩ 형식이 잘못된 프레임 제외", len(P.valid_frames([{"t": 1.0}, {"t": "x"}, {"t": 2.0, "people": "많음"}, 3])), 1)
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

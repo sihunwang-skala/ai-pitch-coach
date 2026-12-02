@@ -30,6 +30,7 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 - 호출 시간 제한 180초 (구현기록 9)
 """
 import json
+import math
 import os
 import re
 import threading
@@ -664,7 +665,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             adj = 0
         it["llm_adjust"] = adj
         it["adjust_reason"] = reason if adj else ""
-        it["score"] = round(max(1.0, min(5.0, it["rule_score"] + adj)), 1)
+        it["score"] = max(1.0, min(5.0, math.floor((it["rule_score"] + adj) * 10 + 0.5 + 1e-9) / 10))  # scoring.round1과 같은 사사오입
         for field in ("comment", "tip"):
             ok, bad = _verified(x.get(field, ""), known)
             it[field] = x.get(field, "")

@@ -95,6 +95,19 @@ def rubric_for(context, project):
     return rubric
 
 
+def with_project_script(timeline, project):
+    """대본이 비어 있으면 발표 건의 스크립트를 쓴다 (결정기록 13). analyze·rescore가 같은 규칙을 쓰게 함수로 (구현기록 218)."""
+    if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
+        return {**timeline, "script": project["script_text"]}
+    return timeline
+
+
+def valid_frames(raw_frames):
+    """시각(t)이 숫자이고 인원(people)이 없거나 숫자인 프레임만. analyze·rescore가 같은 프레임을 보게 (구현기록 218)."""
+    return [f for f in raw_frames or [] if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
+            and (f.get("people") is None or isinstance(f["people"], (int, float)))]
+
+
 def score_version(rubric, live=False):
     """점수를 나란히 둘 수 있는 조건을 담은 버전 문자 (기준표 1.1, 구현기록 216).
 
@@ -323,15 +336,33 @@ def coach_materials(strategy, messages, cross):
     return m
 
 
-def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude):
-    """'잠깐, 다시' 구간을 점수에서 뺄지 정해 적용한다 (기본은 뺀다, 결정기록 8).
+def talk_seconds(events, duration):
+    """분당 횟수의 분모(초) = 첫 말 ~ 마지막 말 구간(audio events.speech_window). 없으면(옛 리포트) 녹화 길이 (구현기록 218)."""
+    sw = (events or {}).get("speech_window") or {}
+    if sw.get("start") is not None and sw.get("end") is not None:
+        return max(sw["end"] - sw["start"], 1.0)
+    return duration
+
+
+def scored_hesitations(events, rubric):
+    """점수에 넣는 문장 중간 멈춤 = 쉼 맥락이 pause_skip_contexts(끝인사 뒤 등)가 아닌 것 (구현기록 218).
+
+    왜: 구간 지적(find_segments)은 끝인사 뒤 쉼을 빼는데 hesitation_per_min은 그 쉼까지 세서, 화면에 안 보이는 멈춤으로 감점됐다
+    """
+    skip = set(rubric.get("segments", {}).get("pause_skip_contexts") or [])
+    return [h for h in (events or {}).get("hesitations", []) if h.get("context") not in skip]
+
+
+def apply_restarts(metrics_raw, events, findings_raw, rs, duration, exclude, rubric=None):
+    """'잠깐, 다시' 구간을 점수에서 뺄지 정해 적용한다 (기본은 안 뺀다, 기준표 1.1·구현기록 216).
 
     입력: metrics_raw 원래 지표, events 소리 사건(군말·멈춤), findings_raw 원래 구간 지적,
-          rs 다시 하기 구간 목록, duration 길이, exclude 뺄지
+          rs 다시 하기 구간 목록, duration 분당 횟수 분모(초, talk_seconds), exclude 뺄지, rubric 있으면 쉼 맥락으로 거른 멈춤만 셈
     출력: (지표, 구간 지적, {"fillers", "hesitations", "seconds"} 뺀 양). 안 빼면 원래 것을 복사해 그대로
     """
     if exclude and rs:
-        return restarts.exclude(metrics_raw, events, findings_raw, rs, duration)
+        ev = {**events, "hesitations": scored_hesitations(events, rubric)} if rubric else events
+        return restarts.exclude(metrics_raw, ev, findings_raw, rs, duration)
     return dict(metrics_raw), list(findings_raw), {"fillers": 0, "hesitations": 0, "seconds": 0}
 
 
@@ -395,8 +426,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # ── 준비: 이번 기준표(상황·메시지 반영), 대본이 없으면 발표 건 스크립트
     context = [c for c in scoring.CONTEXTS if c in (timeline.get("context") or [])]
     rubric = rubric_for(context, project)
-    if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
-        timeline = {**timeline, "script": project["script_text"]}  # 발표 건의 스크립트를 쓴다 (결정기록 13)
+    timeline = with_project_script(timeline, project)  # 발표 건의 스크립트를 쓴다 (결정기록 13)
     # ── ③ 받아 적기 (Whisper). 단어마다 시작·끝 시각이 붙는다
     timer.start("stt")  # 받아 적기 = 소리 읽기 + 전사(SRT·이전 전사 재사용이면 소리 읽기만)
     stage = stage or (lambda _s: None)  # 도구(remotion·reanalyze 등)는 stage를 안 넘긴다
@@ -431,8 +461,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     log("모션 지표 계산 중")
     timer.start("motion")
     raw_frames = timeline.get("frames") or []
-    frames = [f for f in raw_frames if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
-              and (f.get("people") is None or isinstance(f["people"], (int, float)))]
+    frames = valid_frames(raw_frames)
     mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur)
     if len(raw_frames) != len(frames):
         warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
@@ -465,6 +494,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 사람 채점(12/1)에서 더듬기·되풀이 3곳을 사람은 감점했다. 앱은 이 값을 안 보내므로 엔진 기본값이 곧 동작. 엔진 화면 스위치로 켤 수 있다
     exclude = timeline.get("exclude_restarts", False)
     pause_context.annotate(aev, sents)  # 긴 쉼마다 끝난 뒤·처음부터 다시·전환·그냥 쉼 (구현기록 180)
+    # 분당 멈춤은 구간 지적과 같은 멈춤만 센다(끝인사 뒤 쉼 등은 빼고, 분모는 말한 구간) — 구현기록 218
+    if metrics_raw.get("hesitation_per_min") is not None:
+        metrics_raw["hesitation_per_min"] = len(scored_hesitations(aev, rubric)) / (talk_seconds(aev, dur) / 60)
     # 슬라이드 쪽 보기마다 그동안 말한 비율(구현기록 181): "보며 말했어요"는 실제로 말했을 때만 (단어 시각으로)
     for lk in ((mev.get("slide") or {}).get("looks") or []):
         span = max(lk["end"] - lk["start"], 1e-6)
@@ -496,7 +528,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
 
     # ── ⑧ 점수·구간 지적: 10초마다 규칙에 걸리는 곳 → '다시' 구간 빼기 → 지표 점수 → 항목 점수
     findings_raw = scoring.find_segments(aev, mev, dur, rubric)
-    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, dur, exclude)
+    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, talk_seconds(aev, dur), exclude, rubric)
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
 
@@ -794,7 +826,11 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     rubric = rubric_for(context, project)
     # 녹화 중 받아 적기를 썼나(버전 조건 live). 1.1 이전 리포트는 models.stt 문구로 알아본다
     live_used = bool((report.get("score_conditions") or {}).get("live") or "녹화 중" in str((report.get("models") or {}).get("stt", "")))
-    script, events, sm = S.analyze_script(timeline.get("script", ""), report["words"], timeline.get("frames", []), report["duration"])
+    # analyze와 같은 입력으로(구현기록 218): 대본이 비면 발표 건 스크립트, 형식이 잘못된 프레임은 뺌.
+    # 예전엔 timeline 대본만 봐서 발표 건 스크립트로 분석한 회차를 다시 채점하면 대본 태그 지표(톤앤매너)가 측정 불가가 됐다
+    timeline = with_project_script(timeline, project)
+    script, events, sm = S.analyze_script(timeline.get("script", ""), report["words"], valid_frames(timeline.get("frames")),
+                                          report["duration"])
     raw = dict(report.get("metrics_raw") or {k: v["value"] for k, v in report["metrics"].items()})
     raw.update(sm)
     # ── 2) 구성 체크: 이미 물어본 LLM 체크는 그대로 쓰고 새로 생긴 것만 묻는다
@@ -813,17 +849,24 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 사람 채점(12/1)에서 더듬기·되풀이 3곳을 사람은 감점했다. 앱은 이 값을 안 보내므로 엔진 기본값이 곧 동작. 엔진 화면 스위치로 켤 수 있다
     exclude = timeline.get("exclude_restarts", False)
     findings_raw = report.get("findings_raw", report["findings"])
-    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs, report["duration"], exclude)
+    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs,
+                                                talk_seconds(report["events"], report["duration"]), exclude, rubric)
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
     same_context = context == report.get("context", [])
     for k, it in items.items():
         old = report["items"].get(k, {})
-        for f in ("llm_adjust", "adjust_reason", "comment", "tip", "comment_unverified", "tip_unverified"):
+        for f in ("llm_adjust", "adjust_reason", "adjust_dropped", "comment", "tip", "comment_unverified", "tip_unverified",
+                  "comment_offtopic", "tip_offtopic"):
             if f in old and not (k == "structure" and f in ("comment", "tip") and not same_context):
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
+        # AI ±1 조정은 그때의 규칙 점수를 보고 정한 것 — 규칙 점수가 바뀌었으면(상황·'다시' 처리 변경) 옮기지 않는다(구현기록 218).
+        # 예전엔 그대로 더해, 같은 측정인데 analyze와 rescore 점수가 달라질 수 있었다
+        if it.get("llm_adjust") and old.get("rule_score") != it["rule_score"]:
+            it["adjust_dropped"] = {"adjust": it["llm_adjust"], "reason": "규칙 점수가 바뀌어 지난 조정을 쓰지 않음"}
+            it["llm_adjust"], it["adjust_reason"] = 0, ""
         if it["rule_score"] is not None:
-            it["score"] = max(1.0, min(5.0, round(it["rule_score"] + it.get("llm_adjust", 0), 1)))
+            it["score"] = max(1.0, min(5.0, scoring.round1(it["rule_score"] + it.get("llm_adjust", 0))))
     total = scoring.total(items, rubric)
     report.update(items=items, script=script, total=total,
                   total_items=scoring.total_items(items, rubric), context=context,
