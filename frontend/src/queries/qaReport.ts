@@ -22,14 +22,14 @@ export function useQaReportQuery(
   });
 }
 
-// 저장해 둔 연습 목록 (리포트 탭의 연습 고르기). 마지막 연습이 바뀌면(새 연습을 끝냄) 다시 받음
+// 저장해 둔 연습 목록 (리포트 탭의 연습 고르기). 마지막 연습이 바뀌면(latestKey) 다시 받음
 export function useQaReportHistoryQuery(
   proposalId: number,
-  latestPractice: number | null,
+  latestKey: string | null,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   return useQuery({
-    queryKey: queryKeys.qaReportHistory(proposalId, latestPractice),
+    queryKey: queryKeys.qaReportHistory(proposalId, latestKey),
     queryFn: () => getQaReportHistory(proposalId),
     enabled,
   });

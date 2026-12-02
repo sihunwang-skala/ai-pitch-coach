@@ -11,12 +11,24 @@ interface QaPracticeSelectProps {
   proposalId: number;
   history: QaReportHistoryItem[]; // 최근 것부터, 1개 이상
   reportId: number | null; // 고른 지난 연습. null이면 마지막 연습
+  // 목록 맨 위가 지금 보는 마지막 연습인지 (마지막 연습이 다 만들어짐). 아니면(채점 중·실패) 맨 위도 지난 연습
+  isLatestSaved: boolean;
 }
 
-export function QaPracticeSelect({ proposalId, history, reportId }: QaPracticeSelectProps) {
+const NOT_PICKED = ''; // 마지막 연습이 채점 중·실패라 목록에 없을 때 고르기 칸의 값
+
+export function QaPracticeSelect({
+  proposalId,
+  history,
+  reportId,
+  isLatestSaved,
+}: QaPracticeSelectProps) {
   const navigate = useNavigate();
-  const latestId = history[0].reportId;
-  const value = reportId ?? latestId;
+  // 마지막 연습 = 주소에 번호 없이 (맨 위가 마지막 연습일 때만)
+  const latestId = isLatestSaved ? history[0].reportId : null;
+  const value = reportId ?? latestId ?? NOT_PICKED;
+  // 고른 번호가 목록(최근 30개)에 없으면 그 줄을 따로 넣음 — 맞는 줄이 없으면 첫 줄이 골라진 것처럼 보여서 (#263 인서 님 3)
+  const isPickedMissing = reportId !== null && !history.some((item) => item.reportId === reportId);
 
   return (
     <label className={`${styles.wrap} ${styles.dark}`}>
@@ -25,13 +37,19 @@ export function QaPracticeSelect({ proposalId, history, reportId }: QaPracticeSe
         className={styles.select}
         value={value}
         onChange={(event) => {
+          if (event.target.value === NOT_PICKED) {
+            navigate(paths.qaReport(proposalId));
+            return;
+          }
           const picked = Number(event.target.value);
           navigate(paths.qaReport(proposalId, picked === latestId ? undefined : picked));
         }}
       >
+        {latestId === null && <option value={NOT_PICKED}>마지막 연습</option>}
+        {isPickedMissing && <option value={reportId}>고른 지난 연습</option>}
         {history.map((item, index) => (
           <option key={item.reportId} value={item.reportId}>
-            {practiceOptionText(item, index === 0)}
+            {practiceOptionText(item, index === 0 && isLatestSaved)}
           </option>
         ))}
       </select>

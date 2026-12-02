@@ -56,15 +56,29 @@ export function RehearsalLayout() {
   const { data: qaReport } = useQaReportQuery(proposalId ?? 0, {
     enabled: isQaReport && proposalId !== null,
   });
-  // 질의응답 리포트 탭: 저장해 둔 연습 목록 → 날짜로 고르기. 마지막 연습이 저장된 뒤(READY) 받음
+  // 질의응답 리포트 탭: 저장해 둔 연습 목록 → 날짜로 고르기. 마지막 연습 상태와 상관없이 받음
+  // (마지막 연습이 채점 중·실패여도 지난 연습은 볼 수 있게, #263 인서 님 1)
   const [searchParams] = useSearchParams();
   const pickedQaReportId = parseId(searchParams.get('report') ?? undefined);
-  const latestQaPractice = qaReport?.report?.practice ?? null;
-  const { data: qaHistory } = useQaReportHistoryQuery(proposalId ?? 0, latestQaPractice, {
-    enabled: isQaReport && proposalId !== null && qaReport?.status === 'READY',
+  // 목록 맨 위가 지금 보는 마지막 연습인지 — 마지막 연습이 다 만들어졌으면(READY) 리포트 탭이 열면서 저장했음
+  const isLatestSaved = qaReport?.status === 'READY';
+  // 목록을 다시 받을 때: 마지막 연습의 상태·끝난 시각이 바뀌면 (연습 번호는 발표가 바뀌면 1부터 다시라 안 씀, #263 인서 님 2)
+  const latestQaKey =
+    qaReport === undefined ? null : `${qaReport.status}:${qaReport.report?.practicedAt ?? ''}`;
+  const { data: qaHistory } = useQaReportHistoryQuery(proposalId ?? 0, latestQaKey, {
+    enabled: isQaReport && proposalId !== null && qaReport !== undefined,
   });
 
   if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
+  // ?report=가 마지막 연습 번호면 마지막 연습 화면으로 ([+]를 쓸 수 있는 화면, #263 인서 님 3)
+  if (
+    isQaReport &&
+    isLatestSaved &&
+    pickedQaReportId !== null &&
+    qaHistory?.[0]?.reportId === pickedQaReportId
+  ) {
+    return <Navigate to={paths.qaReport(proposalId)} replace />;
+  }
 
   const doneAttempts = (attempts ?? []).filter((attempt) => attempt.status === 'DONE');
   // 발표 리포트를 열 수 있는 회차 = 끝났거나 분석 중인 회차 (분석 중이면 '리포트 만드는 중' 화면)
@@ -168,6 +182,7 @@ export function RehearsalLayout() {
               proposalId={proposalId}
               history={qaHistory}
               reportId={pickedQaReportId}
+              isLatestSaved={isLatestSaved}
             />
           )}
           {/* 내보내기는 발표 리포트를 내보냄 → 질의응답 리포트 탭에서는 숨김 (질의응답 리포트 내보내기는 아직 없음) */}
