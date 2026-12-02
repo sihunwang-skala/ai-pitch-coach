@@ -14,7 +14,7 @@ class AuthTokenServiceTest {
         AuthProperties.Client off = new AuthProperties.Client("", "");
         return new AuthProperties("http://localhost:5173", secret, ttl, true, true, "",
                 new AuthProperties.Cookie("captainq_auth", true),
-                new AuthProperties.OAuth2("http://localhost:5173", off, off, off));
+                new AuthProperties.OAuth2("http://localhost:5173", off));
     }
 
     private static final String SECRET = "test-secret-test-secret-test-secret-123456";
