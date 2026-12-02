@@ -1,5 +1,6 @@
 // 로그인·회원가입 개발용 가짜 데이터 — 백엔드 /api/auth 응답과 같은 모양 (새로 고치면 가입한 계정은 사라짐)
 import { ApiError } from '@/api/client';
+import { MOCK_ACCOUNTS } from '@/mocks/user';
 import type { AuthUser, LoginRequest, SignupRequest, SocialProvider } from '@/types/api';
 
 interface MockUser extends AuthUser {
@@ -14,6 +15,22 @@ const SOCIAL_USERS: Record<SocialProvider, AuthUser> = {
 
 const users: MockUser[] = [];
 let nextId = 200;
+
+// 계정 5개는 서버에도 있어서 가짜 데이터에도 처음부터 넣어 둠 (처음 부를 때 한 번)
+function getUsers(): MockUser[] {
+  if (users.length === 0) {
+    MOCK_ACCOUNTS.forEach((account, index) => {
+      users.push({
+        userId: index + 1,
+        name: account.name,
+        email: account.email,
+        provider: 'EMAIL',
+        password: account.password,
+      });
+    });
+  }
+  return users;
+}
 
 function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), 300));
@@ -37,7 +54,7 @@ export function mockGetMe(provider?: SocialProvider): Promise<AuthUser> {
 
 export function mockSignup(body: SignupRequest): Promise<AuthUser> {
   const email = body.email.trim();
-  if (users.some((user) => user.email === email)) {
+  if (getUsers().some((user) => user.email === email)) {
     return Promise.reject(new ApiError(409, 'EMAIL_ALREADY_EXISTS', '이미 가입한 이메일이에요'));
   }
   const user: MockUser = {
@@ -52,7 +69,7 @@ export function mockSignup(body: SignupRequest): Promise<AuthUser> {
 }
 
 export function mockLogin(body: LoginRequest): Promise<AuthUser> {
-  const user = users.find((item) => item.email === body.email.trim());
+  const user = getUsers().find((item) => item.email === body.email.trim());
   if (user === undefined || user.password !== body.password) {
     return Promise.reject(
       new ApiError(401, 'INVALID_CREDENTIALS', '이메일 또는 비밀번호가 맞지 않아요'),

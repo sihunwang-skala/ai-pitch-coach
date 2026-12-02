@@ -79,7 +79,7 @@ export function LandingPage() {
           <br />꼭 말해야 할 키워드를 빠뜨리지 않았는지 발표 영상에서 확인해 드려요.
         </p>
         <div className={styles.heroActions}>
-          <Link className={styles.primaryLight} to={paths.signup()}>
+          <Link className={styles.primaryLight} to={paths.start()}>
             무료로 시작하기
           </Link>
           <button type="button" className={styles.glassButton} onClick={showDemo}>
@@ -171,7 +171,7 @@ export function LandingPage() {
         <div className={styles.cta}>
           <h2 className={styles.ctaTitle}>다음 발표, 한 번 더 연습하고 들어가세요</h2>
           <p className={styles.ctaText}>첫 분석 2회는 무료예요.</p>
-          <Link className={styles.primaryLight} to={paths.signup()}>
+          <Link className={styles.primaryLight} to={paths.start()}>
             무료로 시작하기
           </Link>
         </div>

@@ -21,6 +21,9 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 # 질의응답 음성 연습. true가 아니면 화면이 '준비 중'을 보여 줌 (src/lib/qaTransport.ts)
 ARG VITE_QA_VOICE="false"
 ENV VITE_QA_VOICE=${VITE_QA_VOICE}
+# 회원가입. true가 아니면 '무료로 시작'이 로그인으로 가고 회원가입 링크를 숨김 (src/paths.ts)
+ARG VITE_SIGNUP_ENABLED="false"
+ENV VITE_SIGNUP_ENABLED=${VITE_SIGNUP_ENABLED}
 
 RUN pnpm build
 

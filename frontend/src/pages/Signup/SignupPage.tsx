@@ -7,7 +7,7 @@ import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { signup } from '@/api/auth';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { saveServerSession } from '@/lib/session';
-import { paths } from '@/paths';
+import { paths, SIGNUP_ENABLED } from '@/paths';
 import styles from '@/pages/Login/LoginPage.module.css';
 import { SocialButtons } from '@/pages/Login/SocialButtons';
 import { canSubmitSignup, type SignupForm } from './signupRules';
@@ -21,7 +21,8 @@ export function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 이미 로그인했으면 내 제안으로
+  // 회원가입을 닫아 둔 빌드면 로그인으로, 이미 로그인했으면 내 제안으로
+  if (!SIGNUP_ENABLED) return <Navigate to={paths.login()} replace />;
   if (user !== null) return <Navigate to={paths.proposals()} replace />;
 
   function update<K extends keyof SignupForm>(key: K, value: SignupForm[K]) {

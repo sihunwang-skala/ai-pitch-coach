@@ -6,12 +6,10 @@ import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { signIn } from '@/lib/session';
 import { MOCK_ACCOUNTS } from '@/mocks/user';
-import { paths } from '@/paths';
+import { paths, SIGNUP_ENABLED } from '@/paths';
+import { initialLoginError, WRONG_MESSAGE } from './loginMessages';
 import { SocialButtons } from './SocialButtons';
 import styles from './LoginPage.module.css';
-
-const WRONG_MESSAGE = '이메일 또는 비밀번호가 맞지 않아요';
-const SOCIAL_ERROR_MESSAGE = '간편 로그인을 하지 못했어요. 다시 시도해 주세요';
 
 export function LoginPage() {
   const user = useCurrentUser();
@@ -19,8 +17,8 @@ export function LoginPage() {
   const [searchParams] = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(
-    searchParams.get('error') === 'oauth' ? SOCIAL_ERROR_MESSAGE : null,
+  const [error, setError] = useState<string | null>(() =>
+    initialLoginError(searchParams.get('error')),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -91,12 +89,14 @@ export function LoginPage() {
 
         <SocialButtons action="로그인" />
 
-        <p className={styles.foot}>
-          계정이 없나요?{' '}
-          <Link className={styles.footLink} to={paths.signup()}>
-            회원가입
-          </Link>
-        </p>
+        {SIGNUP_ENABLED && (
+          <p className={styles.foot}>
+            계정이 없나요?{' '}
+            <Link className={styles.footLink} to={paths.signup()}>
+              회원가입
+            </Link>
+          </p>
+        )}
 
         {/* 개발 서버에서만: 계정을 누르면 이메일 칸에 채워 줌 */}
         {import.meta.env.DEV && (
