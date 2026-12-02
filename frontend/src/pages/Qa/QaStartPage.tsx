@@ -54,7 +54,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const { data: proposal } = useProposalQuery(proposalId);
   const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
   const documents = useDocumentsQuery(proposalId); // 제안서를 올렸는지 보려고 받음
-  // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (못 받아도 서버 409가 막고 연습 화면이 안내함)
+  // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (서버 409 안내는 Q&A #272부터 안 오지만 안전망으로 남겨 둠)
   const proposalNotice = documents.data === undefined ? null : getProposalNotice(documents.data);
   // 제안서를 읽는 중이면 막지는 않고 알려만 줌
   const readingNotice =
