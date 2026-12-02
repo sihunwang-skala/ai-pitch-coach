@@ -14,18 +14,18 @@ TURNS = [
     {"question": "I6?", "answer": "", "next": "", "unfinished": True, "evaluator": "price", "source": "interjection"}]
 
 def judged(verdict, **kw):
-    return {"verdict": verdict, "conclusion_first": kw.get("first", True), "has_evidence": kw.get("ev", True), "good": kw.get("good", ""), "improve": "", "better_answer": "", "needs_check": False, "evidence": []}
+    return {"verdict": verdict, "good": kw.get("good", ""), "improve": "", "better_answer": "", "needs_check": False, "evidence": []}
 
 def test_questions_followups_and_interruptions_form_sets():
     items = R.items_of(TURNS)
     assert [i["question"] for i in items] == ["Q1?", "Q2?", "F3?", "F4?", "Q5?", "I6?"]
-    for i, v in zip(items[:5], ["맞음", "맞음", "부분 맞음", "모름", "틀림"]): i["grade"] = judged(v, ev=v == "맞음", first=v == "맞음")
+    for i, v in zip(items[:5], ["맞음", "맞음", "부분 맞음", "모름", "틀림"]): i["grade"] = judged(v)
     got = R.build(items)
     assert [[x["label"] for x in s["items"]] for s in got["sets"]] == [["질문"], ["질문", "꼬리질문", "꼬리질문"], ["질문", "끼어들기"]]
     assert [x["n"] for s in got["sets"] for x in s["items"]] == [1, 2, 3, 4, 5, 6]
     assert [s["status"] for s in got["sets"]] == ["충분", "보통", "약함"]
     assert got["summary"]["answers"] == 5 and got["summary"]["first"] == 3 and got["summary"]["followups"] == 2
-    assert got["summary"]["conclusion_first"] == 2 and got["summary"]["no_evidence"] == 2 and got["summary"]["could_not_answer"] == 1
+    assert got["summary"]["could_not_answer"] == 1 and "conclusion_first" not in got["summary"] and "no_evidence" not in got["summary"]
     assert [(c["key"], c["verdict"], c["questions"], c["followups"]) for c in got["evaluators"]] == [("tech", "흔들림", 2, 2), ("price", "막힘", 1, 0)]
     assert [(u["ref"], u["reason"], u["evaluator"]) for u in got["unanswered"]] == [("2-2", "답 못함", "tech"), ("3-1", "답변 없음", "tech" if False else got["sets"][2]["evaluator"])]
     assert [x["ref"] for s in got["sets"] for x in s["items"]] == ["1", "2", "2-1", "2-2", "3", "3-1"]
@@ -93,7 +93,7 @@ class _LQ:
     def __init__(self, answers): self.answers = answers
     async def gen(self, system, user):
         q = user.split("[질문]\n")[1].split("\n")[0]
-        return {"verdict": self.answers.get(q, "맞음"), "conclusion_first": True, "has_evidence": True}
+        return {"verdict": self.answers.get(q, "맞음")}
 
 def test_a_practice_updates_the_record_and_the_report():
     async def run():
