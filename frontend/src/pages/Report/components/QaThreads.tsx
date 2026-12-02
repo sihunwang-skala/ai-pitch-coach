@@ -23,11 +23,11 @@ import styles from './QaReport.module.css';
 interface QaThreadsProps {
   report: QaReport;
   titleId: string;
-  pending: string[]; // 다음 회차에 넣거나 빼는 중인 질문
+  isBusy: boolean; // 다음 회차에 넣거나 빼는 중 — 그동안 [+]는 모두 꺼 둠 (하나씩만 보냄)
   onToggleNext: (question: string) => void;
 }
 
-export function QaThreads({ report, titleId, pending, onToggleNext }: QaThreadsProps) {
+export function QaThreads({ report, titleId, isBusy, onToggleNext }: QaThreadsProps) {
   const [selected, setSelected] = useState(0);
   const current = report.sets[selected] ?? report.sets[0];
 
@@ -71,7 +71,7 @@ export function QaThreads({ report, titleId, pending, onToggleNext }: QaThreadsP
               set={current}
               evaluator={evaluatorName(report, current.evaluator)}
               isComing={(question) => isComingNext(report.comingBack, question)}
-              pending={pending}
+              isBusy={isBusy}
               onToggleNext={onToggleNext}
             />
           )}
@@ -137,13 +137,13 @@ function Thread({
   set,
   evaluator,
   isComing,
-  pending,
+  isBusy,
   onToggleNext,
 }: {
   set: QaQuestionSet;
   evaluator: string;
   isComing: (question: string) => boolean;
-  pending: string[];
+  isBusy: boolean;
   onToggleNext: (question: string) => void;
 }) {
   const title = firstQuestion(set)?.question ?? '';
@@ -187,7 +187,7 @@ function Thread({
           isOpen={open.has(item.n)}
           onToggleOpen={() => toggle(item.n)}
           isComing={isComing(item.question)}
-          isPending={pending.includes(item.question)}
+          isBusy={isBusy}
           onToggleNext={() => onToggleNext(item.question)}
         />
       ))}
@@ -202,7 +202,7 @@ function Turn({
   isOpen,
   onToggleOpen,
   isComing,
-  isPending,
+  isBusy,
   onToggleNext,
 }: {
   set: QaQuestionSet;
@@ -211,7 +211,7 @@ function Turn({
   isOpen: boolean;
   onToggleOpen: () => void;
   isComing: boolean;
-  isPending: boolean;
+  isBusy: boolean;
   onToggleNext: () => void;
 }) {
   const heading = itemHeading(set, item, evaluator);
@@ -237,7 +237,7 @@ function Turn({
             aria-pressed={isComing}
             aria-label={isComing ? '다음 회차에서 빼기' : '다음 회차에 넣기'}
             title={isComing ? '다음 회차에 나와요 (누르면 빼기)' : '다음 회차에 넣기'}
-            disabled={isPending}
+            disabled={isBusy}
             onClick={onToggleNext}
           >
             {isComing ? '✓' : '+'}

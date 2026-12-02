@@ -25,7 +25,9 @@ export function QaReportPage() {
 function QaReport({ proposalId }: { proposalId: number }) {
   const { data, isError, refetch } = useQaReportQuery(proposalId);
 
-  if (isError) {
+  // 받아 둔 리포트가 있으면 다시 받기가 실패해도 그대로 보여 줌 (React Query는 실패해도 data를 둠 — 인서 님 #199 1).
+  // 채점 중 1.5초마다 받다 한 번 실패해도 채점 중 화면 그대로, 다음 받기에서 이어짐
+  if (isError && data === undefined) {
     return (
       <Empty
         title="질의응답 리포트를 불러오지 못했어요"

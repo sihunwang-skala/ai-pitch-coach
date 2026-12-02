@@ -27,9 +27,6 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
   // + 버튼 · '다음 회차에 넣기'가 같이 씀. 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
   const nextRound = useNextQaRoundMutation(proposalId);
   const { toast, showToast } = useToast();
-  const pending = nextRound.isPending
-    ? [...(nextRound.variables?.add ?? []), ...(nextRound.variables?.remove ?? [])]
-    : [];
 
   // 실패 문구는 서버 것 그대로 (409 QA_TALK_GONE: 서버가 다시 켜져 이 연습을 잊음 — 피그마 토스트)
   function changeNextRound(body: QaNextRoundRequest, done?: string) {
@@ -83,7 +80,7 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
         <QaThreads
           report={report}
           titleId="qa-threads-title"
-          pending={pending}
+          isBusy={nextRound.isPending}
           onToggleNext={toggleQuestion}
         />
         <QaNextRound
