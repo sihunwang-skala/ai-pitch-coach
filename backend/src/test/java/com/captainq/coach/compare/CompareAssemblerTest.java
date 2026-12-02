@@ -3,12 +3,15 @@ package com.captainq.coach.compare;
 import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
+import com.captainq.coach.compare.dto.CompareView.CompareQa;
+import com.captainq.coach.compare.dto.CompareView.CompareRound;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -101,6 +104,113 @@ class CompareAssemblerTest {
 
         assertThat(view.attempts()).extracting("date").containsExactly(createdAt);
     }
+
+    @Test
+    void v4_회차마다_발표_숫자와_목표를_줌() {
+        Attempt first = attempt(1, 3.76, V4_REPORT);
+
+        CompareView view = assembler.assemble(List.of(first), Map.of(), 15);
+
+        CompareRound round = view.rounds().getFirst();
+        assertThat(round.attemptNo()).isEqualTo(1);
+        assertThat(round.total100()).isEqualTo(69); // (3.76 − 1) ÷ 4 × 100
+        // 순서는 발표 리포트와 같게, score_100이 없으면 5점 점수로 계산
+        assertThat(round.items()).extracting("key", "label", "score100")
+                .containsExactly(tuple("delivery", "전달력", 66), tuple("structure", "구성", 75));
+        assertThat(round.fillerCount()).isEqualTo(4);
+        assertThat(round.fillerInRange()).isFalse();
+        assertThat(round.fillerWords()).extracting("word", "count")
+                .containsExactly(tuple("어", 2), tuple("음", 1), tuple("그러니까", 1));
+        assertThat(round.gazeRatio()).isEqualTo(0.55);
+        assertThat(round.keywords()).extracting("text", "delivered")
+                .containsExactly(tuple("TCO 30% 절감", true), tuple("무중단 전환", false));
+        assertThat(round.qa()).isNull(); // 이 회차로 한 질의응답이 없음
+
+        assertThat(view.targets().presentationMinutes()).isEqualTo(15);
+        assertThat(view.targets().gazeRatio()).isEqualTo(0.6);
+        assertThat(view.targets().followupHandledRatio()).isEqualTo(0.7);
+    }
+
+    @Test
+    void v4_질의응답_숫자는_그_회차_발표의_리포트에서() {
+        Attempt first = attempt(1, 3.5, "{}");
+        Attempt second = attempt(2, 3.8, "{}");
+        ReflectionTestUtils.setField(first, "id", 11L);
+        ReflectionTestUtils.setField(second, "id", 12L);
+
+        CompareView view = assembler.assemble(List.of(first, second), Map.of(12L, QA_REPORT), null);
+
+        assertThat(view.rounds().get(0).qa()).isNull();
+        CompareQa qa = view.rounds().get(1).qa();
+        assertThat(qa.questionCount()).isEqualTo(4); // summary.answers
+        assertThat(qa.followupReceived()).isEqualTo(2);
+        assertThat(qa.followupHandled()).isEqualTo(1); // 꼬리질문 중 "맞음"만 (부분 맞음은 아님)
+        assertThat(qa.unanswered()).isEqualTo(1); // 시간이 없어 묻지 못한 질문은 뺌
+        assertThat(qa.ungrounded()).isNull(); // Q&A가 근거 판정을 안 함
+        // 빈 리포트면 칸은 null, 목록은 비어 있음
+        CompareRound empty = view.rounds().get(0);
+        assertThat(empty.total100()).isEqualTo(63);
+        assertThat(empty.items()).isEmpty();
+        assertThat(empty.fillerWords()).isEmpty();
+        assertThat(empty.fillerCount()).isNull();
+        assertThat(empty.keywords()).isNull();
+        assertThat(view.targets().presentationMinutes()).isNull();
+    }
+
+    @Test
+    void v4_질의응답_리포트가_깨져_있으면_그_회차만_질의응답_없이() {
+        Attempt only = attempt(1, 3.5, "{}");
+        ReflectionTestUtils.setField(only, "id", 21L);
+
+        CompareView view = assembler.assemble(List.of(only), Map.of(21L, "{깨진"), null);
+
+        assertThat(view.rounds().getFirst().qa()).isNull();
+    }
+
+    @Test
+    void v4_회차가_없어도_목표는_줌() {
+        CompareView view = assembler.assemble(List.of(), Map.of(), 20);
+
+        assertThat(view.rounds()).isEmpty();
+        assertThat(view.targets().presentationMinutes()).isEqualTo(20);
+    }
+
+    // v4가 읽는 칸만. jsonb처럼 항목 순서를 뒤집어 둠 (structure가 먼저)
+    private static final String V4_REPORT = """
+            {
+              "items": {
+                "structure": {"label": "구성", "score": 4.0},
+                "delivery": {"label": "전달력", "score": 3.6, "score_100": 66,
+                             "parts": [{"metric": "filler_per_min", "score": 3.2}]}
+              },
+              "metrics": {"gaze_front_ratio": {"value": 0.55}, "filler_count": {"value": 4}},
+              "events": {"fillers": [
+                {"t": 1.0, "word": "어"}, {"t": 2.0, "word": "음"}, {"t": 3.0, "word": "어"}, {"t": 4.0, "word": "그러니까"}
+              ]},
+              "messages": {"checks": [
+                {"id": "1", "text": "TCO 30% 절감", "pass": true},
+                {"id": "2", "text": "무중단 전환", "pass": false}
+              ]}
+            }
+            """;
+
+    // Q&A 리포트 (QA_REPORT_API.md 모양): 질문 1 + 꼬리질문 2(맞음 · 부분 맞음) + 끼어들기 1
+    private static final String QA_REPORT = """
+            {
+              "practice": 2,
+              "summary": {"answers": 4, "followups": 2},
+              "sets": [{"n": 1, "items": [
+                {"kind": "question", "verdict": "틀림"},
+                {"kind": "followup", "verdict": "맞음"},
+                {"kind": "followup", "verdict": "부분 맞음"},
+                {"kind": "interjection", "verdict": "모름"}
+              ]}],
+              "unanswered": [
+                {"question": "q1", "reason": "답 못함"},
+                {"question": "q2", "reason": "시간이 없어 묻지 못함"}
+              ]
+            }
+            """;
 
     // 연습 시각을 정해서 만든 회차 (엔진에서 가져온 회차). 점수·리포트는 날짜 테스트와 상관없는 값
     private Attempt importedAttempt(int attemptNo, LocalDateTime rehearsedAt) {
