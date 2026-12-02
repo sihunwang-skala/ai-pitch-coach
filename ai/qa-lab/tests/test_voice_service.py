@@ -273,7 +273,7 @@ def test_any_evaluator_may_interrupt_but_never_the_one_who_is_asking():
     assert s._interrupter("contradiction_rfp", "예산 150명 규모 숫자가 다릅니다") == "price"
 
 def test_a_mic_check_and_two_practice_questions_come_first_and_leave_no_trace_in_the_record(voice):
-    from qa_lab.service.voice import MIC_TEST, WARMUP, WARMUP_DONE
+    from qa_lab.service.voice import MIC_TEST, WARMUP
     c, stt, tts = voice
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=True)
@@ -284,20 +284,20 @@ def test_a_mic_check_and_two_practice_questions_come_first_and_leave_no_trace_in
             s.answer()
         got = s.until_done(); real = next(e for e in got if e["type"] == "QUESTION_STARTED")
         assert [q["text"] for q in asked] == [MIC_TEST, *WARMUP] and all(q["warmup"] is True for q in asked)
-        assert real["warmup"] is False and real["text"].startswith(WARMUP_DONE) and real["repeat"] is False
+        assert real["warmup"] is False and real["repeat"] is False and "연습" not in real["text"] and "잘 들렸어요" not in real["text"]
         s.answer(); s.until_done(); s.send("END_SESSION")
     turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
     assert turns and all(t["question"] not in (MIC_TEST, *WARMUP) for t in turns)
 
 def test_the_mic_check_alone_says_what_was_heard_and_then_goes_on(voice):
-    from qa_lab.service.voice import MIC_TEST, MIC_DONE
+    from qa_lab.service.voice import MIC_TEST
     c, stt, tts = voice; stt.text = "안녕하세요"
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True)
         first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED"); assert first["text"] == MIC_TEST and first["warmup"] is True
         s.answer(); got = s.until_done()
         assert any(e["type"] == "ANSWER_COMPLETED" and e["text"] == "안녕하세요" for e in got)
-        real = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert real["warmup"] is False and real["text"].startswith(MIC_DONE)
+        real = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert real["warmup"] is False and "마이크가 잘 들려요" not in real["text"]
 
 def test_a_practice_answer_that_is_not_heard_gets_the_reason_and_the_same_question(voice):
     from qa_lab.service.voice import MIC_TEST
@@ -344,3 +344,13 @@ def test_a_long_answer_is_not_cut_in_on_for_its_length():
     p = RulePolicy([]); p.max_secs = None
     assert p.triggers("우선 구조를 설명드리고 이어서 일정을 말씀드리겠습니다", "설명해 주세요", 200.0, []).interject is False          # 200 s: no cut-in for length
     q = RulePolicy([]); assert q.triggers("우선 구조를 설명드리고 이어서 일정을 말씀드리겠습니다", "설명해 주세요", 200.0, []).kind == "overlong"    # the old default is still there for other callers
+
+def test_seven_seconds_of_silence_in_a_practice_question_says_why_and_asks_again(voice):
+    from qa_lab.service.voice import MIC_TEST
+    c, stt, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True); s.until_done()
+        s.send("START_ANSWER")
+        for _ in range(8): ws.send_bytes(SILENT)                                           # nothing said, no button pressed
+        again = next(e for e in s.until(lambda e: e["type"] == "QUESTION_STARTED") if e["type"] == "QUESTION_STARTED")
+        assert again["warmup"] is True and again["repeat"] is True and again["text"].endswith(MIC_TEST) and "다시 여쭙겠습니다" in again["text"]
