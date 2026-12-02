@@ -107,7 +107,7 @@ class Talk:
         s["errors"] = [": ".join(e.split(": ")[:2]) for e in s["errors"]]      # stage and error kind only: provider messages stay in the server
         ended = self.end_hash is not None
         ready = ended and (self.lq.done or len(self.lq.askable()) >= READY_N)          # the screen may now tell the person to start
-        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, **s, **more}
+        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, "proposal_missing": self.lq.proposal_missing, **s, **more}
 
     def close(self):
         for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
@@ -137,7 +137,7 @@ class TalkStore:
         tid = str(body.get("talk_id") or "")
         if not TALK_ID.fullmatch(tid): return _no(422, "bad_talk_id", "talk_id는 영문·숫자·-·_ 64자 이내예요")
         rfp, proposal = body.get("rfp_text") or "", body.get("proposal_text") or ""
-        if not isinstance(rfp, str) or not isinstance(proposal, str) or not proposal.strip(): return _no(422, "no_proposal", "proposal_text가 필요해요 (rfp_text는 없어도 돼요)")
+        if not isinstance(rfp, str) or not isinstance(proposal, str): return _no(422, "bad_text", "rfp_text와 proposal_text는 글이어야 해요")          # both may be empty: without a proposal the talk itself stands in for it
         if len(rfp) > LIMITS["rfp_text"] or len(proposal) > LIMITS["proposal_text"]: return _no(413, "too_long", "문서가 너무 길어요")
         llm = str(body.get("llm") or DEFAULT_LLM); helper = str(body.get("helper") or "same")
         if llm not in LLMS or helper not in ("same", *LLMS): return _no(422, "bad_model", f"llm은 {', '.join(LLMS)} 중 하나, helper는 same 또는 같은 목록이에요")
@@ -152,7 +152,7 @@ class TalkStore:
             return (200, old.status(duplicate=True)) if old.docs_hash == docs else _no(409, "talk_exists", "같은 talk_id가 다른 자료로 이미 시작됐어요")
         if len(self.talks) >= self.max_talks: return _no(429, "too_many_talks", "동시에 처리할 수 있는 발표 수를 넘었어요")
         if self.caller is None and not os.environ.get("OPENAI_API_KEY"): return _no(503, "no_model_key", "서버에 OpenAI 키가 없어요")
-        passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + f"[제안서: proposal]\n{proposal}"
+        passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + (f"[제안서: proposal]\n{proposal}" if proposal.strip() else "")
         got = from_materials_text(passage)
         crit = got[3] if got else []
         check = llm if helper == "same" else helper
