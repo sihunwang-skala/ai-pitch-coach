@@ -31,7 +31,7 @@ from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
 from . import script as S
 from . import messages as deck_messages
-from . import slide_video, stt_double_check
+from . import slide_check, slide_video, stt_double_check
 from . import pretalk  # 발표 시작 전 점검 대화 빼기·총점 보류 (구현기록 204)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -515,7 +515,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         timer.start("slide_video")
         try:
             deck = deck_messages.parse_slides_text((project or {}).get("slides_text"))
-            video_marks = slide_video.detect(media, dur, deck)
+            video_marks = slide_video.detect(media, dur, deck, retain_ocr=slide_check.enabled())
             for mark in video_marks:
                 mark["source"] = "video"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -575,6 +575,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
     scoring.attach_slides(report["findings"], report["slides"])
     scoring.attach_slides(report["findings_raw"], report["slides"])
+    # [J1] 대본 추정이나 리포트가 채워 넣은 첫 장을 제외하고 실제 전환 기록만 사용한다.
+    if slide_check.enabled():
+        report["slide_number_checks"] = None
+        try:
+            report["slide_number_checks"] = slide_check.check(
+                project, sents, words, slide_timeline.get("slides"), dur, video_source=bool(video_marks),
+                reread=lambda times: slide_video.reread_number_frames(media, dur, times))
+        except Exception as exc:  # 선택 지표의 실패는 기본 리포트에 영향을 주지 않는다.
+            warnings.append(f"슬라이드 숫자 대조를 완료하지 못했습니다 ({type(exc).__name__}).")
     # 배점 커버리지(report.coverage)·4축 레지스트리(report.registry) — 차별점 ③, 구현기록 139
     # 슬라이드 시간표(report["slides"])로 평가 항목별 발표 시간을 재므로 리포트를 묶은 뒤에 한다. 발표 건이 없으면 두 칸 모두 null.
     # 칸만 더한다(형식 1.8에 포함). 질문 재료(아래 QM.build)가 이 결과를 읽으므로 먼저 만든다. 실패해도 리포트는 나온다(경고만)
