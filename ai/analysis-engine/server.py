@@ -1074,7 +1074,9 @@ def rewrite_script_slide(pid: str, body: dict = Body(..., examples=[{"slide_no":
 
     백엔드 흐름: POST /api/proposals/{id}/script/slides/{n}/rewrite → ensureProject로 자료를 맞춘 뒤 저장된 그 장 글을 이 주소로.
     요청: {"slide_no": 1부터, "text": 그 장의 지금 글(0~5000자, REWRITE만 빈 글 가능 — 슬라이드 글로 새로 씀), "mode": "REWRITE"|"SHORTER"|"TONE"}
-    응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자(한 번 다시 고친 뒤에도 남은 것), "retried", "materials_trimmed", "model"}
+    응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자 조각, "missing_marks": 빠진 [동작]·끊어 읽기 표시,
+          "shortened_ratio": SHORTER일 때 고친 글 ÷ 지금 글 길이(그 밖 null), "retried", "materials_trimmed", "model"}
+          (숫자·표시·덜 줄어듦은 한 번 다시 고친 뒤에도 남은 것)
     엔진 토큰·사용량 한도·lock은 /api/projects/{pid}/ask와 같다(ENGINE_TOKEN이 없으면 403, 한도는 백엔드가 셈)"""
     if not ENGINE_TOKEN:  # 유료 LLM을 백엔드(소유권·한도)를 거치지 않고 부르지 못하게(코치와 같은 이유, #125 리뷰)
         raise HTTPException(403, "AI로 고치기는 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")

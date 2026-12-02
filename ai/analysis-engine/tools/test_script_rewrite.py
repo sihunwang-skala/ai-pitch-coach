@@ -4,6 +4,8 @@
   ① 근거 글: 이 장의 슬라이드 글·제목·메시지·RFP 조각이 들어가고, 다른 장 슬라이드 글·다른 장 스크립트는 안 들어가는지
   ② mode마다 고치는 방법 글이 바뀌는지, 빈 글 REWRITE는 "(비어 있음)"으로 보내는지
   ③ 숫자: 근거에 없는 숫자를 쓰면 한 번 다시 고치고(주의 글에 그 숫자), 다시 고쳐서 없어지면 [], 남으면 unverified_numbers
+     한글 숫자·단위(370통 ≠ 370명)·쉼표 숫자·장 번호 (#266 리뷰) / [동작]·끊어 읽기 표시 빠짐 → missing_marks /
+     더 짧게가 85%보다 길면 한 번 더 → shortened_ratio / 시드 없음 / mode별 출력 몫
   ④ 모델 답의 머리말("고친 글:")·감싼 따옴표를 떼는지, 빈 답은 503
   ⑤ 엔드포인트: mode·slide_no·text 잘못 400, 빈 글은 REWRITE만, 없는 발표 건 404, 깨진 발표 건 503, LLM 실패 503,
      입력 한도 413, 엔진 토큰(서버 토큰 없음 403·요청 토큰 없음 401, LLM 0번), 발표 건 파일을 바꾸지 않음
@@ -58,10 +60,11 @@ def fake(answers):
 
 # ① ② 근거 글·고치는 방법
 calls.clear()
-llm.call_llm = fake([{"text": "하루 상담이 370통 줄어듭니다."}])
+llm.call_llm = fake([{"text": "상담 370통 감소."}])
 out = SR.rewrite(PROJECT, 3, "하루 상담이 크게 줄어듭니다.", "SHORTER")
 user = calls[0][1]
-check("고친 글", out["text"], "하루 상담이 370통 줄어듭니다.")
+check("고친 글", out["text"], "상담 370통 감소.")
+check("더 짧게: 줄어든 비율", out["shortened_ratio"], round(len("상담 370통 감소.") / len("하루 상담이 크게 줄어듭니다."), 2))
 check("이 장 슬라이드 글(370 근거)이라 숫자 문제 없음", out["unverified_numbers"], [])
 check("다시 고치지 않음", (out["retried"], len(calls)), (False, 1))
 for want in ("[이 장의 슬라이드 글]\n제목: 기대 효과\n상담 370통 감소 목표", "정답률 90% 못 미치면 확대 안 함",
@@ -83,15 +86,62 @@ calls.clear()
 llm.call_llm = fake([{"text": "하루 상담이 500통 줄어듭니다."}, {"text": "하루 상담이 370통 줄어듭니다."}])
 out = SR.rewrite(PROJECT, 3, "하루 상담이 크게 줄어듭니다.", "REWRITE")
 check("지어낸 숫자 → 다시 고침", (out["retried"], len(calls)), (True, 2))
-check("다시 고칠 때 주의 글에 그 숫자", "근거 글에 없는 숫자(500)" in calls[1][1], True)
+check("다시 고칠 때 주의 글에 그 숫자", "근거 글에 없는 숫자(500통)" in calls[1][1], True)
 check("다시 고친 글엔 문제 없음", (out["text"], out["unverified_numbers"]), ("하루 상담이 370통 줄어듭니다.", []))
 
 calls.clear()
 llm.call_llm = fake([{"text": "500통, 30% 줄어듭니다."}, {"text": "500통 줄어듭니다."}])
 out = SR.rewrite(PROJECT, 3, "하루 상담이 크게 줄어듭니다.", "REWRITE")
-check("다시 고쳐도 남으면 unverified_numbers", out["unverified_numbers"], [500.0])
+check("다시 고쳐도 남으면 unverified_numbers", out["unverified_numbers"], ["500통"])
 check("세 번은 안 부름", len(calls), 2)
 check("지금 글의 숫자는 근거", SR._bad_numbers("2단계 3개", "2단계로 3개를"), [])
+check("REWRITE는 shortened_ratio null", out["shortened_ratio"], None)
+
+# ③-2 숫자 읽기 (#266 은주 1·승민 3)
+check("한글 숫자도 봄(삼백 통 ↔ 370통)", SR._bad_numbers("하루 삼백 통이 줄어요", "하루 370통 감소"), ["삼백 통"])
+check("한글 숫자가 근거와 같으면 통과", SR._bad_numbers("하루 삼백칠십 통이 줄어요", "하루 370통 감소"), [])
+check("퍼센트·달 한글", SR._bad_numbers("구십 퍼센트, 여섯 달", "정답률 90%로 6개월 운영"), [])
+check("단위가 다르면 다른 숫자(370명 ↔ 370통)", SR._bad_numbers("370명이 줄어요", "하루 370통 감소"), ["370명"])
+check("쉼표 숫자(1,200억 ↔ 1200억)", SR._bad_numbers("사업비 1,200억 원", "사업비는 1200억"), [])
+check("쉼표 숫자 단위 없이", SR._bad_numbers("1,200 건의 요청", "1200 요청"), [])
+check("장 번호는 근거", SR._bad_numbers("3장에서는 이렇게 말합니다", "글", slide_no=3), [])
+check("다른 장 번호는 걸림", SR._bad_numbers("5장에서는", "글", slide_no=3), ["5"])
+
+# ③-3 표시 (#266 은주 2)
+OLD = "이렇게 AI가 맡으면 / 하루 상담이 줄어듭니다. // [손바닥 펼침] 저녁에도 안내합니다. 24/7 운영"
+check("표시가 다 있으면 []", SR._missing_marks("AI가 맡으면 / 상담이 줄어요. // [손바닥 펼침] 저녁에도 안내해요. 24/7", OLD, "TONE"), [])
+check("동작·끊어 읽기 빠짐", SR._missing_marks("AI가 맡으면 상담이 줄어요. 저녁에도 안내해요.", OLD, "TONE"),
+      ["[손바닥 펼침]", "// 1개 중 0개", "/ 1개 중 0개"])
+check("24/7의 /는 끊어 읽기로 안 셈", SR._pauses("24/7 운영 / 끝"), {"/": 1, "//": 0})
+check("SHORTER는 동작 표시만 봄", SR._missing_marks("[손바닥 펼침] 상담이 줄어요.", OLD, "SHORTER"), [])
+calls.clear()
+llm.call_llm = fake([{"text": "AI가 맡으면 상담이 줄어요. 저녁에도 안내해요."},
+                     {"text": "이렇게 AI가 맡으면 / 상담이 줄어요. // [손바닥 펼침] 저녁에도 안내해요."}])
+out = SR.rewrite(PROJECT, 3, OLD, "TONE")
+check("표시 빠짐 → 한 번 다시", (out["retried"], len(calls), out["missing_marks"]), (True, 2, []))
+check("다시 고칠 때 주의 글에 빠진 표시", "[손바닥 펼침]" in calls[1][1].split("[주의]")[1], True)
+calls.clear()
+llm.call_llm = fake([{"text": "상담이 줄어요."}, {"text": "상담이 줄어요."}])
+out = SR.rewrite(PROJECT, 3, OLD, "TONE")
+check("다시 고쳐도 빠지면 missing_marks", out["missing_marks"], ["[손바닥 펼침]", "// 1개 중 0개", "/ 1개 중 0개"])
+
+# ③-4 더 짧게가 덜 줄면 한 번 더 (#266 은주 3)
+LONG = "하루 상담이 크게 줄어듭니다. 저녁과 주말에도 안내합니다. 대기 시간도 짧아집니다."
+calls.clear()
+llm.call_llm = fake([{"text": LONG[:-3] + "요."}, {"text": "하루 상담이 줄고 저녁에도 안내합니다."}])
+out = SR.rewrite(PROJECT, 3, LONG, "SHORTER")
+check("덜 줄면 한 번 다시", (out["retried"], len(calls)), (True, 2))
+check("다시 고칠 때 주의 글에 목표 글자 수", f"{round(len(LONG) * SR.SHORTER_RATIO)}자 안팎으로 더 줄여라" in calls[1][1], True)
+check("다시 줄인 비율", out["shortened_ratio"], round(len("하루 상담이 줄고 저녁에도 안내합니다.") / len(LONG), 2))
+
+# ③-5 시드 없음·mode별 출력 몫 (#266 승민 1·2)
+seeds = []
+llm.call_llm = lambda system, user, schema, **k: seeds.append(k.get("seed")) or {"text": "상담이 줄어요."}
+SR.rewrite(PROJECT, 3, "상담이 줄어요.", "TONE")
+check("시드를 넘기지 않음", seeds, [None])
+check("출력 몫: SHORTER < TONE < REWRITE", SR.out_tokens_for("가" * 3000, "SHORTER") < SR.out_tokens_for("가" * 3000, "TONE")
+      < SR.out_tokens_for("가" * 3000, "REWRITE"), True)
+check("출력 몫 최소", SR.out_tokens_for("", "SHORTER"), SR.MIN_OUT)
 
 # ④ 답 다듬기
 check("머리말 뗌", SR._clean({"text": "고친 글: 안녕하십니까."}), "안녕하십니까.")
@@ -118,7 +168,8 @@ with tempfile.TemporaryDirectory() as d:
     llm.call_llm = fake([{"text": "하루 상담이 많이 줄어요."}])
     r = c.post(url, headers=H, json=ok)
     check("200", r.status_code, 200)
-    check("응답 칸", sorted(r.json()), ["materials_trimmed", "model", "retried", "text", "unverified_numbers"])
+    check("응답 칸", sorted(r.json()), ["materials_trimmed", "missing_marks", "model", "retried", "shortened_ratio", "text",
+                                       "unverified_numbers"])
     check("발표 건 파일 그대로(저장 안 함)", pf.read_text(), before)
 
     calls.clear()
