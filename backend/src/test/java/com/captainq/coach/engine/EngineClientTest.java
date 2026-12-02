@@ -445,13 +445,16 @@ class EngineClientTest {
         server.expect(requestTo("http://engine/api/projects/p1/script/rewrite")).andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{\"slide_no\": 3, \"text\": \"지금 글\", \"mode\": \"SHORTER\"}"))
                 .andRespond(withSuccess("""
-                        {"text": "고친 글", "unverified_numbers": [500.0], "retried": true, "materials_trimmed": false, "model": "x"}
+                        {"text": "고친 글", "unverified_numbers": ["삼백 통"], "missing_marks": ["[손바닥 펼침]"],
+                         "shortened_ratio": 0.87, "retried": true, "materials_trimmed": false, "model": "x"}
                         """, MediaType.APPLICATION_JSON));
 
         var result = engineClient.rewriteScriptSlide("p1", 3, "지금 글", "SHORTER");
 
         assertThat(result.text()).isEqualTo("고친 글");
-        assertThat(result.unverifiedNumbers()).containsExactly(500.0);
+        assertThat(result.unverifiedNumbers()).containsExactly("삼백 통");
+        assertThat(result.missingMarks()).containsExactly("[손바닥 펼침]");
+        assertThat(result.shortenedRatio()).isEqualTo(0.87);
     }
 
     @Test

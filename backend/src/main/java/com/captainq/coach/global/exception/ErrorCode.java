@@ -28,6 +28,9 @@ public enum ErrorCode {
     // 엔진이 한 번 다시 고쳐도 근거(자료·지금 글)에 없는 숫자가 남음 → 고친 글을 버림 (숫자를 지어낸 글을 화면에 넣지 않게)
     SCRIPT_REWRITE_UNVERIFIED_NUMBER(HttpStatus.SERVICE_UNAVAILABLE,
             "AI가 자료에 없는 숫자를 넣어서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
+    // 엔진이 한 번 다시 고쳐도 지금 글의 [동작] 표시·끊어 읽기(/ · //)가 빠짐 → 리허설 동작 판정이 없어지지 않게 버림
+    SCRIPT_REWRITE_MISSING_MARKS(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI가 동작·끊어 읽기 표시를 빠뜨려서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
     SCRIPT_REWRITE_EMPTY(HttpStatus.BAD_REQUEST, "고칠 글이 없어요. 글을 먼저 쓰거나 '이 장 다시 쓰기'를 눌러 주세요"),
     SCRIPT_REWRITE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "스크립트가 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 글을 줄여 주세요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 DocumentStorage.MAX_SIZE_BYTES · application.yaml의 multipart 제한과 같이 바꾸기

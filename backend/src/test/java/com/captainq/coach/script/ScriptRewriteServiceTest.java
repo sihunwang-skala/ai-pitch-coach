@@ -8,6 +8,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.usage.DailyUsageLimiter;
 import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.script.dto.ScriptRewriteMode;
+import com.captainq.coach.script.dto.ScriptRewriteResponse;
 import com.captainq.coach.script.dto.ScriptSlideResponse;
 import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
@@ -45,11 +46,12 @@ class ScriptRewriteServiceTest {
         when(dailyUsageLimiter.use(UsageFeature.SCRIPT_REWRITE)).thenReturn(DAY);
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", "SHORTER"))
-                .thenReturn(new EngineScriptRewrite("  고친 글  ", List.of()));
+                .thenReturn(new EngineScriptRewrite("  고친 글  ", List.of(), List.of(), 0.6));
         ScriptSlideResponse preview = new ScriptSlideResponse(3, "제목", null, null, "고친 글", true, 1, null, 0);
         when(scriptService.previewRewritten(7L, 3, "고친 글")).thenReturn(preview);
 
-        assertThat(service.rewrite(7L, 3, ScriptRewriteMode.SHORTER)).isEqualTo(preview);
+        assertThat(service.rewrite(7L, 3, ScriptRewriteMode.SHORTER))
+                .isEqualTo(ScriptRewriteResponse.of(preview, false, false));
         verify(dailyUsageLimiter, never()).refundIfNotRunning(any(), any(), any());
     }
 
@@ -97,22 +99,59 @@ class ScriptRewriteServiceTest {
         when(dailyUsageLimiter.use(UsageFeature.SCRIPT_REWRITE)).thenReturn(DAY);
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", "REWRITE"))
-                .thenReturn(new EngineScriptRewrite("500통 줄어듭니다", List.of(500.0)));
+                .thenReturn(new EngineScriptRewrite("500통 줄어듭니다", List.of("500통"), List.of(), null));
 
         assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_UNVERIFIED_NUMBER);
         verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
     }
 
     @Test
-    void 저장_상한보다_긴_글은_잘라서_돌려줌() {
+    void 표시가_빠진_글은_버림() { // #266 은주 2: [동작]·끊어 읽기가 빠지면 리허설 동작 판정이 없어짐
+        givenEngineReturns("REWRITE", new EngineScriptRewrite("고친 글", List.of(), List.of("[손바닥 펼침]"), null));
+
+        assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_MISSING_MARKS);
+        verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
+    }
+
+    @Test
+    void 더_짧게가_85퍼센트보다_길면_글은_주고_거의_안_줄었다고_표시() {
+        givenEngineReturns("SHORTER", new EngineScriptRewrite("고친 글", List.of(), List.of(), 0.87));
+        when(scriptService.previewRewritten(7L, 3, "고친 글")).thenReturn(PREVIEW);
+
+        ScriptRewriteResponse result = service.rewrite(7L, 3, ScriptRewriteMode.SHORTER);
+
+        assertThat(result.barelyShortened()).isTrue();
+        assertThat(result.truncated()).isFalse();
+    }
+
+    @Test
+    void 저장_상한보다_긴_글은_마지막_문장_끝에서_자르고_잘렸다고_표시() {
+        String sentence = "가".repeat(99) + "."; // 100자 문장
+        String longText = sentence.repeat(ScriptSlide.MAX_TEXT_LENGTH / 100) + "나".repeat(30);
+        givenEngineReturns("REWRITE", new EngineScriptRewrite(longText, null, null, null));
+        String cut = sentence.repeat(ScriptSlide.MAX_TEXT_LENGTH / 100);
+        when(scriptService.previewRewritten(7L, 3, cut)).thenReturn(PREVIEW);
+
+        ScriptRewriteResponse result = service.rewrite(7L, 3, ScriptRewriteMode.REWRITE);
+
+        assertThat(result.truncated()).isTrue();
+        verify(scriptService).previewRewritten(7L, 3, cut);
+    }
+
+    @Test
+    void 문장_끝이_없으면_5000자에서_그냥_자름() {
+        assertThat(ScriptRewriteService.cutAtSentenceEnd("가".repeat(6000), 5000)).hasSize(5000);
+        assertThat(ScriptRewriteService.cutAtSentenceEnd("가나. 다라", 4)).isEqualTo("가나.");
+        assertThat(ScriptRewriteService.cutAtSentenceEnd("짧은 글", 5000)).isEqualTo("짧은 글");
+    }
+
+    private static final ScriptSlideResponse PREVIEW = new ScriptSlideResponse(3, "제목", null, null, "고친 글", true, 1, null, 0);
+
+    private void givenEngineReturns(String mode, EngineScriptRewrite result) {
         when(scriptService.getSlideText(7L, 3)).thenReturn("지금 글");
         when(dailyUsageLimiter.use(UsageFeature.SCRIPT_REWRITE)).thenReturn(DAY);
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
-        when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", "REWRITE"))
-                .thenReturn(new EngineScriptRewrite("가".repeat(ScriptSlide.MAX_TEXT_LENGTH + 10), null));
-
-        service.rewrite(7L, 3, ScriptRewriteMode.REWRITE);
-        verify(scriptService).previewRewritten(7L, 3, "가".repeat(ScriptSlide.MAX_TEXT_LENGTH));
+        when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", mode)).thenReturn(result);
     }
 
     private static void assertError(ThrowableAssert.ThrowingCallable call, ErrorCode expected) {

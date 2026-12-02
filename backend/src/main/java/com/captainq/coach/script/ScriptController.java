@@ -1,7 +1,7 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.script.dto.ScriptRewriteRequest;
-import com.captainq.coach.script.dto.ScriptSlideResponse;
+import com.captainq.coach.script.dto.ScriptRewriteResponse;
 import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
 import com.captainq.coach.script.dto.ScriptView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,7 +45,7 @@ public class ScriptController {
     // 저장된 그 장 글을 엔진이 고쳐 돌려줌 (저장 안 함). 하루 한도는 코치와 따로 셈 (SCRIPT_REWRITE_DAILY_LIMIT)
     @Operation(summary = "AI로 한 장 고치기 (다시 쓰기 · 더 짧게 · 말투 바꾸기) — 고친 장을 돌려주고 저장은 안 함")
     @PostMapping("/slides/{slideNo}/rewrite")
-    public ScriptSlideResponse rewriteSlide(@PathVariable Long proposalId, @PathVariable int slideNo,
+    public ScriptRewriteResponse rewriteSlide(@PathVariable Long proposalId, @PathVariable int slideNo,
                                             @Valid @RequestBody ScriptRewriteRequest request) {
         return scriptRewriteService.rewrite(proposalId, slideNo, request.mode());
     }

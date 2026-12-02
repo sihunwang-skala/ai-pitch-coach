@@ -8,7 +8,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.usage.DailyUsageLimiter;
 import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.script.dto.ScriptRewriteMode;
-import com.captainq.coach.script.dto.ScriptSlideResponse;
+import com.captainq.coach.script.dto.ScriptRewriteResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,7 +31,12 @@ public class ScriptRewriteService {
     private final EngineClient engineClient;
     private final DailyUsageLimiter dailyUsageLimiter;
 
-    public ScriptSlideResponse rewrite(Long proposalId, int slideNo, ScriptRewriteMode mode) {
+    // '더 짧게' 결과가 지금 글의 이 비율보다 길면 덜 줄어든 것 (엔진 script_rewrite.SHORTER_RETRY와 같은 값, #266 은주 3)
+    static final double SHORTER_ENOUGH = 0.85;
+    // 5000자를 넘어 자를 때 문장 끝을 찾는 범위: 끝에서 이 글자 수 안에 문장 끝이 없으면 그냥 5000자에서 자름 (너무 많이 버리지 않게)
+    static final int CUT_LOOKBACK = 1000;
+
+    public ScriptRewriteResponse rewrite(Long proposalId, int slideNo, ScriptRewriteMode mode) {
         String text = scriptService.getSlideText(proposalId, slideNo); // 없는 장이면 404 (한도를 쓰기 전에)
         // 빈 글은 '다시 쓰기'만 됨 (엔진이 장표 글로 새로 씀). 줄이거나 말투를 바꿀 글이 없으면 엔진도 400이라 미리 막음
         if (text.isBlank() && mode != ScriptRewriteMode.REWRITE) {
@@ -53,10 +58,36 @@ public class ScriptRewriteService {
                     proposalId, slideNo, result.unverifiedNumbers().size()); // 숫자·글은 찍지 않음 (발표 내용)
             throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNVERIFIED_NUMBER);
         }
-        String rewritten = result.text().strip();
-        if (rewritten.length() > ScriptSlide.MAX_TEXT_LENGTH) { // 저장(PUT) 상한을 넘으면 화면이 저장하지 못함 → 잘라서 줌
-            rewritten = rewritten.substring(0, ScriptSlide.MAX_TEXT_LENGTH);
+        // 엔진이 한 번 다시 고쳐도 [동작]·끊어 읽기 표시가 빠짐 → 리허설 동작 판정이 없어지지 않게 버림 (한도는 숫자와 같이 안 돌려줌)
+        if (result.missingMarks() != null && !result.missingMarks().isEmpty()) {
+            log.warn("AI로 고치기: 표시가 빠져 고친 글을 버림 proposalId={} slideNo={} count={}",
+                    proposalId, slideNo, result.missingMarks().size());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_MISSING_MARKS);
         }
-        return scriptService.previewRewritten(proposalId, slideNo, rewritten);
+        String rewritten = result.text().strip();
+        boolean truncated = rewritten.length() > ScriptSlide.MAX_TEXT_LENGTH; // 저장(PUT) 상한을 넘으면 화면이 저장하지 못함 → 잘라서 줌
+        if (truncated) {
+            rewritten = cutAtSentenceEnd(rewritten, ScriptSlide.MAX_TEXT_LENGTH);
+        }
+        boolean barelyShortened = mode == ScriptRewriteMode.SHORTER
+                && result.shortenedRatio() != null && result.shortenedRatio() > SHORTER_ENOUGH;
+        return ScriptRewriteResponse.of(scriptService.previewRewritten(proposalId, slideNo, rewritten), truncated, barelyShortened);
+    }
+
+    /**
+     * max자 안에서 마지막 문장 끝(. ! ? 。 줄바꿈) 뒤에서 자름 (#267 리뷰: 문장 중간에서 잘리면 모르고 저장할 수 있음).
+     * 끝에서 CUT_LOOKBACK자 안에 문장 끝이 없으면 max자에서 그냥 자름
+     */
+    static String cutAtSentenceEnd(String text, int max) {
+        if (text.length() <= max) {
+            return text;
+        }
+        for (int i = max - 1; i >= Math.max(0, max - CUT_LOOKBACK); i--) {
+            char c = text.charAt(i);
+            if (c == '.' || c == '!' || c == '?' || c == '。' || c == '\n') {
+                return text.substring(0, i + 1).strip();
+            }
+        }
+        return text.substring(0, max);
     }
 }

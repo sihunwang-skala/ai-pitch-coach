@@ -471,8 +471,9 @@ export interface ProposalDetailResponse extends ProposalCreateRequest {
 // ── 발표 스크립트 ──
 // GET  /api/proposals/{proposalId}/script                           응답 ScriptView
 // PUT  /api/proposals/{proposalId}/script/slides/{slideNo}          요청 ScriptSlideUpdateRequest → 응답 ScriptView
-// POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptSlide (저장은 하지 않음, 서버에 저장된 그 장 글을 고침)
-//   실패: 429 SCRIPT_REWRITE_DAILY_LIMIT · 503 SCRIPT_REWRITE_UNAVAILABLE · SCRIPT_REWRITE_UNVERIFIED_NUMBER(자료에 없는 숫자) · 400 SCRIPT_REWRITE_EMPTY · 413 · 504 → 화면은 message를 그대로 보여 줌
+// POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptRewriteResult (저장은 하지 않음, 서버에 저장된 그 장 글을 고침)
+//   실패: 429 SCRIPT_REWRITE_DAILY_LIMIT · 503 SCRIPT_REWRITE_UNAVAILABLE · SCRIPT_REWRITE_UNVERIFIED_NUMBER(자료에 없는 숫자) ·
+//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · 400 SCRIPT_REWRITE_EMPTY · 413 · 504 → 화면은 message를 그대로 보여 줌
 export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다시 쓰기 / 더 짧게 / 말투 바꾸기
 
 // 꼭 말해야 하는 키워드 하나
@@ -512,6 +513,12 @@ export interface ScriptSlideUpdateRequest {
 
 export interface ScriptRewriteRequest {
   mode: ScriptRewriteMode;
+}
+
+// AI로 고친 한 장 (POST …/rewrite 응답). 칸은 ScriptSlide와 같고 두 칸을 더함
+export interface ScriptRewriteResult extends ScriptSlide {
+  truncated: boolean; // 고친 글이 5000자를 넘어 뒷부분을 잘랐음 (마지막 문장 끝에서)
+  barelyShortened: boolean; // '더 짧게'인데 거의 줄지 않음 (지금 글의 85%보다 김)
 }
 
 // ── 질의응답 연습 ──
