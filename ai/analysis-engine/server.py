@@ -33,6 +33,7 @@ from analysis.clock import KST, kst
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
+from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
 from analysis import messages as M
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
@@ -1029,6 +1030,47 @@ def coach_opener(pid: str, sid: str | None = None):
     except (TypeError, ValueError, OverflowError):  # 회차 시각을 못 읽으면 첫 말 없이(화면 기본 인사)
         return None
     return coach_chat.opener(coach_chat.message_streaks(history, project.get("messages") or []))
+
+
+@app.post("/api/projects/{pid}/script/rewrite", tags=["발표 건"], summary="스크립트 한 장을 AI로 고치기(다시 쓰기·더 짧게·말투 바꾸기, 저장 안 함)",
+          responses={400: {"description": "장 번호·mode·글이 잘못됨"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 발표 건"},
+                     413: {"description": "입력이 모델 한도를 넘음"}, 503: {"description": "AI(LLM)가 지금 고치지 못함 — 잠시 뒤 다시"}})
+def rewrite_script_slide(pid: str, body: dict = Body(..., examples=[{"slide_no": 3, "text": "현행 시스템은 유지 비용이 해마다 늘고 있습니다.", "mode": "SHORTER"}])):
+    """스크립트 화면 'AI로 고치기' 버튼(analysis/script_rewrite.py). 발표 건 자료(그 장 슬라이드 글·메시지·RFP·제안서)를 근거로 고친다.
+
+    백엔드 흐름: POST /api/proposals/{id}/script/slides/{n}/rewrite → ensureProject로 자료를 맞춘 뒤 저장된 그 장 글을 이 주소로.
+    요청: {"slide_no": 1부터, "text": 그 장의 지금 글(0~5000자, REWRITE만 빈 글 가능 — 슬라이드 글로 새로 씀), "mode": "REWRITE"|"SHORTER"|"TONE"}
+    응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자(한 번 다시 고친 뒤에도 남은 것), "retried", "materials_trimmed", "model"}
+    엔진 토큰·사용량 한도·lock은 /api/projects/{pid}/ask와 같다(ENGINE_TOKEN이 없으면 403, 한도는 백엔드가 셈)"""
+    if not ENGINE_TOKEN:  # 유료 LLM을 백엔드(소유권·한도)를 거치지 않고 부르지 못하게(코치와 같은 이유, #125 리뷰)
+        raise HTTPException(403, "AI로 고치기는 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    b = body if isinstance(body, dict) else {}
+    mode, text, n = b.get("mode"), b.get("text"), b.get("slide_no")
+    if mode not in script_rewrite.MODES:
+        raise HTTPException(400, f"mode는 {', '.join(script_rewrite.MODES)} 중 하나여야 합니다")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise HTTPException(400, "slide_no는 1 이상의 정수여야 합니다")
+    if text is None:
+        text = ""
+    if not isinstance(text, str) or len(text) > script_rewrite.MAX_TEXT:
+        raise HTTPException(400, f"text는 {script_rewrite.MAX_TEXT}자 이하의 글이어야 합니다")
+    if not text.strip() and mode != "REWRITE":
+        raise HTTPException(400, "고칠 글이 비어 있습니다")
+    try:
+        project = load_project(pid)
+    except (ValueError, OSError) as e:  # 깨진 발표 건 파일 → 503(코치와 같음)
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    try:
+        return script_rewrite.rewrite(project, n, text, mode)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"스크립트가 AI 입력 한도를 넘었습니다. 글을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·빈 답: 다시 누르면 됨, 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
 
 
 @app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
