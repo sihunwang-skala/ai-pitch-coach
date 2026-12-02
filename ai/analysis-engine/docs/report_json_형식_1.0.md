@@ -25,6 +25,7 @@
 > | `emphasis[].cues`·`cue_count`·`observed`, `deictic[]` | #147 | 강조 단서별 True/False/None(`loud`·`pause_after`·`pitch`·`gesture`), `"1/4"`, 관측 문장. `deictic[]` = "보시는 것처럼" 같은 말마다 가리키기·슬라이드 보기 관측 |
 > | `findings` 새 code `SLIDE_STARE`·`SLIDE_REF`, `type` `"hold"` | #147 | 3절 표. 근거가 약하면(손끝이 닿은 걸 못 봄, 쉼이 전환·되말하기 후보 등) 고칠 점 대신 `type: "hold"`(확인) |
 > | `words[].double_check` | #148 | `STT_DOUBLE_CHECK=1`일 때만. 숫자·용어를 다시 들어 다른 값이 뚜렷하면 그 어절에 `"확인해 보세요"`. 없으면 일치 또는 보류 |
+> | `messages.checks[].numbers_found` | 구현기록 197 | 디버그용 `{메시지 숫자 조각: {how, t, shared}}`. `how` = `"창 안"`(인용 앞뒤 3문장) 또는 `"발표 전체"`(창 밖 문장인데 메시지의 그 숫자 주변 낱말 `shared`를 공유, `t` = 그 문장 시각). 화면은 안 씀, `level`·`missing_numbers` 뜻은 그대로 |
 
 
 > **1.6 (11/30, #108):** 화면 전환 감지(`timeline.slide_video: true`)로 장을 나눈 리포트에 ① `slides[].slide_id`(같은 화면에 다시 돌아오면 같은 번호 — 되돌아간 구간을 묶는 열쇠) ② 맨 위 `slide_totals[]`(같은 `slide_id`끼리 합친 장별 합계)를 **추가**했다. 다른 칸은 그대로다.
