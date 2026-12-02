@@ -45,6 +45,13 @@ def test_a_question_the_record_added_itself_can_be_taken_out_again():
     assert [x["q"] for x in led.due(2)] == ["틀린 질문인가요?"]
     assert led.drop("틀린 질문인가요?") and not led.items
 
+def test_a_figure_in_the_feedback_that_no_document_has_is_flagged():
+    docs = {"제안서": "구축 기간은 8개월이다.", "발표": "", "RFP": "구축 기간은 6개월 이내여야 한다."}
+    base = {"verdict": "틀림", "quotes": ["구축 기간은 8개월이다"], "better_answer": ""}
+    ok = R.checked({**base, "improve": "제안서는 8개월인데 답변은 6개월이라 서로 어긋납니다."}, "기간?", "6개월입니다", docs)
+    bad = R.checked({**base, "improve": "제안서에는 12개월이라고 되어 있습니다."}, "기간?", "6개월입니다", docs)
+    assert ok["needs_check"] is False and bad["needs_check"] is True
+
 def test_a_quote_about_something_else_is_not_shown_as_the_basis():
     docs = {"제안서": "개인정보는 AES-256으로 암호화해 저장한다. 기존 도서관 시스템과는 표준 인터페이스로 연계한다.", "발표": "", "RFP": ""}
     raw = {"verdict": "틀림", "quotes": ["개인정보는 AES-256으로 암호화해 저장한다", "기존 도서관 시스템과는 표준 인터페이스로 연계한다"]}
