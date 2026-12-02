@@ -1,6 +1,6 @@
 // pages/Documents/documentRows.ts — '1. 자료 올리기' 카드의 줄 정보와 화면에 보일 글을 만드는 계산
 // (피그마 자료 올리기) 제안서 · RFP · 발표 자료 세 줄. RFP는 예상 질문의 재료라 선택으로 둠
-// 제안서는 필수 — 질의응답 서버가 제안서 글이 없으면 연습을 시작하지 않음 (접속권 API 409 QA_NEEDS_PROPOSAL)
+// 제안서는 필수 (12/2 인서 님 화면 기획 결정). Q&A 서버는 #272부터 제안서 없이도 시작하지만, 화면은 필수로 둠
 // 발표 리허설과 스크립트 초안도 제안서가 있어야 시작함 (12/2 인서 님) — 판단은 getDocumentNotice
 import type { DocumentResponse, DocumentType, ExtractStatus } from '@/types/api';
 
@@ -27,7 +27,7 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     type: 'PROPOSAL_DOC',
     badge: '제안',
     label: '제안서 (필수)',
-    hint: '질의응답 질문과 숫자 대조의 기준이 돼요',
+    hint: '발표와 숫자를 맞춰 보고 질문을 만드는 재료예요. 리허설·스크립트 전에 꼭 올려 주세요',
     accept: '.pdf,.docx,.hwp,.hwpx',
     formats: 'PDF · Word(.docx) · 한글(.hwp·.hwpx)',
     unit: '쪽',
@@ -114,7 +114,7 @@ export function getMissingDocuments(documents: DocumentResponse[], need: Documen
 
 // 그 단계에 필요한 자료가 빠졌으면 무엇이 빠졌는지 알려 주는 안내 문장, 다 있으면 null
 // - 제안서: 셋 다 필요. 읽기에 실패한 제안서(FAILED)는 글이 없어서 안 올린 것과 같음. 읽는 중(PENDING)은 곧 끝나서 막지 않음
-//   (질의응답은 그래도 글이 없으면 접속권 API가 409 QA_NEEDS_PROPOSAL로 막고, 연습 화면이 자료 올리기로 안내함)
+//   (읽는 중이면 질의응답 시작 전 화면이 getProposalReadingNotice로 따로 알려 줌)
 // - 발표 자료: 스크립트 초안에만 필요 (장표를 읽어 초안을 씀)
 export function getDocumentNotice(
   documents: DocumentResponse[],
@@ -133,4 +133,11 @@ export function getDocumentNotice(
 // 질의응답 연습에 쓸 제안서가 없을 때 안내 (자료 올리기 · 질의응답 연습 시작 전 · 연습 화면에서 같이 씀)
 export function getProposalNotice(documents: DocumentResponse[]): string | null {
   return getDocumentNotice(documents, 'qa');
+}
+
+// 제안서를 읽는 중(PENDING)일 때 알려 줄 문장, 아니면 null. 막지는 않음 — '다시 올려 주세요'로 오해하지 않게 따로 보여 줌 (#255 시훈 님)
+export function getProposalReadingNotice(documents: DocumentResponse[]): string | null {
+  const proposal = findDocument(documents, 'PROPOSAL_DOC');
+  if (proposal?.extractStatus !== 'PENDING') return null;
+  return '제안서를 읽는 중이에요. 잠시 뒤 다시 와 주세요';
 }

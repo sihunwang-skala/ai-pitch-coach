@@ -233,7 +233,7 @@ function Qa({ proposalId }: { proposalId: number }) {
   // 끝냈을 때 창을 닫았는지. 닫으면 창 뒤의 '연습을 마쳤어요' 카드(다시 연습하기)가 보임
   const [isDoneClosed, setIsDoneClosed] = useState(false);
   const isDoneOpen = phase === 'ended' && state.error === null && !isDoneClosed;
-  // 제안서가 없어서 접속권을 못 받음 (서버 409 QA_NEEDS_PROPOSAL) — 문서 목록으로 미리 막지만 그 사이에 지웠을 때 등
+  // 제안서가 없어서 접속권을 못 받음 (서버 409 QA_NEEDS_PROPOSAL) — Q&A #272부터는 안 오지만 안전망으로 남겨 둠
   const needsProposal = state.error === QA_MESSAGES.needsProposal;
 
   // 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움

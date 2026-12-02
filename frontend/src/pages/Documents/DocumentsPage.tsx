@@ -130,7 +130,7 @@ function Documents({ proposalId }: { proposalId: number }) {
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
       title="발표 자료를 올려 주세요"
-      subtitle="제안서와 발표 자료(PPT)를 올리면 발표 스크립트 초안을 만들어 드려요."
+      subtitle="제안서와 발표 자료(PPT)를 올리면, PPT 발표자 노트로 발표 스크립트 초안을 만들어 드려요."
     >
       <div className={styles.row}>
         <div className={styles.main}>

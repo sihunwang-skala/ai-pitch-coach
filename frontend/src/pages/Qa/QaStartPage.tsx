@@ -9,7 +9,7 @@ import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
-import { getProposalNotice } from '@/pages/Documents/documentRows';
+import { getProposalNotice, getProposalReadingNotice } from '@/pages/Documents/documentRows';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useDocumentsQuery } from '@/queries/documents';
 import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
@@ -56,6 +56,9 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const documents = useDocumentsQuery(proposalId); // 제안서를 올렸는지 보려고 받음
   // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (못 받아도 서버 409가 막고 연습 화면이 안내함)
   const proposalNotice = documents.data === undefined ? null : getProposalNotice(documents.data);
+  // 제안서를 읽는 중이면 막지는 않고 알려만 줌
+  const readingNotice =
+    documents.data === undefined ? null : getProposalReadingNotice(documents.data);
   const practiceMin = getPracticeMin(proposal?.qaMinutes); // 제안에 정한 질의응답 시간
   const [draft, setDraft] = useState(''); // 새 질문 입력 칸에 적은 글
   const [editingId, setEditingId] = useState<number | null>(null); // 지금 고치는 질문 (없으면 null)
@@ -283,6 +286,11 @@ function QaStart({ proposalId }: { proposalId: number }) {
         </section>
 
         <div className={styles.cta}>
+          {readingNotice !== null && (
+            <p className={styles.notice} role="status">
+              {readingNotice}
+            </p>
+          )}
           {proposalNotice === null ? (
             <button
               type="button"

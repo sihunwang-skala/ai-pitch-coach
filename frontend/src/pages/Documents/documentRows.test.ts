@@ -7,6 +7,7 @@ import {
   getDocumentNotice,
   getMissingDocuments,
   getProposalNotice,
+  getProposalReadingNotice,
 } from './documentRows';
 import { getNextStepTitle } from './sideCards';
 
@@ -84,6 +85,17 @@ describe('getDocumentNotice', () => {
     expect(getNextStepTitle(getMissingDocuments([proposal, slides], 'script'))).toBe(
       '자료와 키워드가 준비됐어요.',
     );
+  });
+
+  it('제안서를 읽는 중이면 막지 않고 읽는 중이라고만 알려 줌', () => {
+    const reading = [doc('PROPOSAL_DOC', 'PENDING')];
+    expect(getProposalNotice(reading)).toBeNull();
+    expect(getProposalReadingNotice(reading)).toBe(
+      '제안서를 읽는 중이에요. 잠시 뒤 다시 와 주세요',
+    );
+    expect(getProposalReadingNotice([doc('PROPOSAL_DOC', 'DONE')])).toBeNull();
+    expect(getProposalReadingNotice([doc('PROPOSAL_DOC', 'FAILED')])).toBeNull();
+    expect(getProposalReadingNotice([])).toBeNull();
   });
 
   it('제안서를 올렸으면(읽는 중 포함) 막지 않음', () => {
