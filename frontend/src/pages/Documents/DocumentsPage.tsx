@@ -24,7 +24,7 @@ import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
 import { UploadCard, type RowError } from './components/UploadCard';
-import { checkDocumentSize, findDocument, getProposalNotice } from './documentRows';
+import { checkDocumentSize } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
@@ -126,13 +126,11 @@ function Documents({ proposalId }: { proposalId: number }) {
   if (isPending) return <Loading />;
   if (error) return <p className={shared.error}>{error.message}</p>;
 
-  const hasSlides = findDocument(documents, 'SLIDES') !== undefined;
-
   return (
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
       title="발표 자료를 올려 주세요"
-      subtitle="PPT를 올리면 장표를 읽어 발표 스크립트 초안을 써 드려요."
+      subtitle="제안서와 발표 자료(PPT)를 올리면 발표 스크립트 초안을 만들어 드려요."
     >
       <div className={styles.row}>
         <div className={styles.main}>
@@ -159,11 +157,7 @@ function Documents({ proposalId }: { proposalId: number }) {
             presentationMinutes={proposal?.presentationMinutes}
             qaMinutes={proposal?.qaMinutes}
           />
-          <NextStepCard
-            proposalId={proposalId}
-            hasSlides={hasSlides}
-            proposalNotice={getProposalNotice(documents)}
-          />
+          <NextStepCard proposalId={proposalId} documents={documents} />
         </div>
       </div>
       {slidesToReplace !== null && (

@@ -6,8 +6,8 @@ export function formatMinutes(minutes: number | null | undefined): string {
   return `${minutes}분`;
 }
 
-// 다음 단계 카드의 제목 문장
-export function getNextStepTitle(hasSlides: boolean): string {
-  if (hasSlides) return '자료와 키워드가 준비됐어요.';
-  return '발표 자료를 먼저 올려 주세요.';
+// 다음 단계 카드의 제목 문장. missing = 스크립트 초안에 빠진 자료 (getMissingDocuments)
+export function getNextStepTitle(missing: string[]): string {
+  if (missing.length === 0) return '자료와 키워드가 준비됐어요.';
+  return `${missing.join('와 ')}를 먼저 올려 주세요.`;
 }
