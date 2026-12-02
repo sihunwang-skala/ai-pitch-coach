@@ -30,10 +30,15 @@ export function QaCompareCard({ fromNo, toNo, qa }: QaCompareCardProps) {
   );
 }
 
+// 분모가 0인 회차(받은 꼬리질문 없음)는 0%가 아니라 '–'
+function percentText(percent: number | null): string {
+  return percent === null ? '–' : `${percent}%`;
+}
+
 const INSIDE_MIN_PERCENT = 30; // 막대가 이보다 낮으면 값 글자가 막대 안에 안 들어가서 위에 씀
 
 function QaTileView({ tile, fromNo, toNo }: { tile: QaTile; fromNo: number; toNo: number }) {
-  const inside = tile.to.percent >= INSIDE_MIN_PERCENT;
+  const inside = (tile.to.percent ?? 0) >= INSIDE_MIN_PERCENT;
   return (
     <div className={styles.tile}>
       <div className={styles.head}>
@@ -47,10 +52,14 @@ function QaTileView({ tile, fromNo, toNo }: { tile: QaTile; fromNo: number; toNo
           </p>
         </div>
         <div className={styles.chips}>
-          <span className={`${card.chip} ${card[tile.delta.tone]}`}>{tile.delta.text}</span>
-          <span className={`${card.chip} ${card.chipSmall} ${card[tile.goal.tone]}`}>
-            {tile.goal.text}
-          </span>
+          {tile.delta !== null && (
+            <span className={`${card.chip} ${card[tile.delta.tone]}`}>{tile.delta.text}</span>
+          )}
+          {tile.goal !== null && (
+            <span className={`${card.chip} ${card.chipSmall} ${card[tile.goal.tone]}`}>
+              {tile.goal.text}
+            </span>
+          )}
         </div>
       </div>
       {/* 막대 칸: 바닥 선에서 위로 100% = 136px. 목표를 채운 쪽을 옅은 초록으로 칠하고 목표 높이에 점선 */}
@@ -61,17 +70,20 @@ function QaTileView({ tile, fromNo, toNo }: { tile: QaTile; fromNo: number; toNo
         <div className={styles.band} />
         <div className={styles.targetLine} />
         <span className={styles.targetText}>{tile.targetText}</span>
-        <div className={styles.column} style={{ '--value': tile.from.percent } as CSSProperties}>
-          <span className={styles.value}>{tile.from.percent}%</span>
+        <div
+          className={styles.column}
+          style={{ '--value': tile.from.percent ?? 0 } as CSSProperties}
+        >
+          <span className={styles.value}>{percentText(tile.from.percent)}</span>
           <span className={styles.bar} />
           <span className={styles.round}>{fromNo}회차</span>
           <span className={styles.fraction}>{tile.from.fraction}</span>
         </div>
         <div
           className={`${styles.column} ${styles.to} ${inside ? styles.inside : ''}`}
-          style={{ '--value': tile.to.percent } as CSSProperties}
+          style={{ '--value': tile.to.percent ?? 0 } as CSSProperties}
         >
-          <span className={styles.value}>{tile.to.percent}%</span>
+          <span className={styles.value}>{percentText(tile.to.percent)}</span>
           <span className={styles.bar} />
           <span className={styles.round}>{toNo}회차</span>
           <span className={styles.fraction}>{tile.to.fraction}</span>

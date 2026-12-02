@@ -307,7 +307,7 @@ export function missedKeywordText(missed: string[]): string {
 
 // ───────────── 질의응답 지표 ─────────────
 
-export type QaTileKey = 'FOLLOWUP' | 'UNANSWERED' | 'UNGROUNDED';
+export type QaTileKey = 'FOLLOWUP' | 'UNANSWERED';
 
 interface QaTileRule {
   key: QaTileKey;
@@ -335,18 +335,10 @@ const QA_TILES: QaTileRule[] = [
     count: (qa) => [qa.unanswered, qa.questionCount],
     target: (targets) => targets.unansweredRatio,
   },
-  {
-    key: 'UNGROUNDED',
-    title: '근거 없는 답 비율',
-    formula: '근거 없는 답변 / 전체 답변',
-    higherIsBetter: false,
-    count: (qa) => [qa.ungrounded, qa.questionCount],
-    target: (targets) => targets.ungroundedRatio,
-  },
 ];
 
 export interface QaBar {
-  percent: number; // 0~100
+  percent: number | null; // 0~100. 분모가 0이면(받은 꼬리질문 없음) null → 화면은 '–'
   fraction: string; // '3/9'
 }
 
@@ -357,10 +349,10 @@ export interface QaTile {
   higherIsBetter: boolean;
   from: QaBar;
   to: QaBar;
-  delta: DeltaChip; // 예 '+31%p'
+  delta: DeltaChip | null; // 예 '+31%p'. 한 회차라도 비율이 없으면 null
   targetPercent: number;
   targetText: string; // '목표 70% 이상'
-  goal: GoalChip;
+  goal: GoalChip | null; // 뒤 회차 비율이 없으면 null (목표 미달로 보이지 않게)
 }
 
 export interface QaCompare {
@@ -369,7 +361,7 @@ export interface QaCompare {
 }
 
 function qaBar([count, total]: [number, number]): QaBar {
-  return { percent: total === 0 ? 0 : toPercent(count / total), fraction: `${count}/${total}` };
+  return { percent: total === 0 ? null : toPercent(count / total), fraction: `${count}/${total}` };
 }
 
 // 두 회차 모두 질의응답 연습이 묶여 있을 때만 (하나라도 없으면 null → 카드를 숨김)
@@ -390,10 +382,13 @@ export function qaCompare(pair: ComparePair, targets: CompareTargets): QaCompare
         higherIsBetter: rule.higherIsBetter,
         from,
         to,
-        delta: deltaChip(to.percent - from.percent, '%p', rule.higherIsBetter),
+        delta:
+          from.percent === null || to.percent === null
+            ? null
+            : deltaChip(to.percent - from.percent, '%p', rule.higherIsBetter),
         targetPercent,
         targetText: `목표 ${targetPercent}% ${rule.higherIsBetter ? '이상' : '이하'}`,
-        goal: goalChip(to.percent, targetPercent, rule.higherIsBetter),
+        goal: to.percent === null ? null : goalChip(to.percent, targetPercent, rule.higherIsBetter),
       };
     }),
   };
@@ -475,6 +470,7 @@ export function pairSummary(pair: ComparePair, targets: CompareTargets): PairSum
   }
 
   for (const tile of qaCompare(pair, targets)?.tiles ?? []) {
+    if (tile.from.percent === null || tile.to.percent === null || tile.delta === null) continue;
     const diff = tile.to.percent - tile.from.percent;
     candidates.push({
       key: tile.key,

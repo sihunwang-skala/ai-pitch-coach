@@ -161,18 +161,24 @@ describe('질의응답 지표', () => {
   it('비율과 목표까지 남은 %p', () => {
     const qa = qaCompare(firstVsLast, targets);
     expect(qa?.questionText).toBe('질문 수 14 → 18개');
-    expect(qa?.tiles.map((tile) => [tile.from.percent, tile.to.percent, tile.delta.text])).toEqual([
-      [33, 64, '+31%p'],
-      [29, 11, '−18%p'],
-      [50, 22, '−28%p'],
-    ]);
-    expect(qa?.tiles.map((tile) => tile.goal.text)).toEqual([
-      '목표까지 6%p',
-      '목표까지 1%p',
-      '목표까지 2%p',
-    ]);
+    expect(qa?.tiles.map((tile) => [tile.from.percent, tile.to.percent, tile.delta?.text])).toEqual(
+      [
+        [33, 64, '+31%p'],
+        [29, 11, '−18%p'],
+      ],
+    );
+    expect(qa?.tiles.map((tile) => tile.goal?.text)).toEqual(['목표까지 6%p', '목표까지 1%p']);
     expect(qa?.tiles[0]).toMatchObject({ targetText: '목표 70% 이상', delta: { tone: 'good' } });
     expect(qa?.tiles[1]).toMatchObject({ targetText: '목표 10% 이하', delta: { tone: 'good' } });
+  });
+
+  it('받은 꼬리질문이 없는 회차는 0%가 아니라 비율 없음 — 차이·목표 판정도 없음', () => {
+    const noFollowup = { ...first, qa: { ...first.qa!, followupReceived: 0, followupHandled: 0 } };
+    const tile = qaCompare({ from: first, to: noFollowup }, targets)?.tiles[0];
+    expect(tile).toMatchObject({ to: { percent: null, fraction: '0/0' }, delta: null, goal: null });
+    expect(
+      pairSummary({ from: noFollowup, to: third }, targets).improved.map((row) => row.key),
+    ).not.toContain('FOLLOWUP');
   });
 
   it('한 회차라도 질의응답 연습이 없으면 비교하지 않음', () => {
@@ -186,7 +192,7 @@ describe('pairSummary', () => {
     expect(summary.improved.map((row) => [row.label, row.chip])).toEqual([
       ['군말', '−55%'],
       ['꼬리질문 받아낸 비율', '+31%p'],
-      ['근거 없는 답 비율', '−28%p'],
+      ['답 못한 비율', '−18%p'],
     ]);
     expect(summary.offTarget.map((row) => [row.label, row.fromText, row.toText, row.chip])).toEqual(
       [
@@ -200,7 +206,7 @@ describe('pairSummary', () => {
     expect(pairSummary(previousVsLast, targets).improved.map((row) => row.chip)).toEqual([
       '−36%',
       '+14%p',
-      '−9%p',
+      '−8%p',
     ]);
   });
 

@@ -28,7 +28,6 @@ const MOCK_TARGETS: CompareTargets = {
   gazeRatio: 0.6,
   followupHandledRatio: 0.7,
   unansweredRatio: 0.1,
-  ungroundedRatio: 0.2,
 };
 
 const MOCK_ROUNDS: CompareRound[] = [
@@ -53,7 +52,6 @@ const MOCK_ROUNDS: CompareRound[] = [
       followupReceived: 9,
       followupHandled: 3,
       unanswered: 4,
-      ungrounded: 7,
     },
   },
   {
@@ -77,7 +75,6 @@ const MOCK_ROUNDS: CompareRound[] = [
       followupReceived: 10,
       followupHandled: 5,
       unanswered: 3,
-      ungrounded: 5,
     },
   },
   {
@@ -101,7 +98,6 @@ const MOCK_ROUNDS: CompareRound[] = [
       followupReceived: 11,
       followupHandled: 7,
       unanswered: 2,
-      ungrounded: 4,
     },
   },
 ];

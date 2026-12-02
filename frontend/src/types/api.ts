@@ -49,9 +49,8 @@ export interface CompareItemScore {
 export interface CompareQa {
   questionCount: number; // 받은 질문(= 전체 답변) 수
   followupReceived: number; // 받은 꼬리질문 수
-  followupHandled: number; // 받아낸 꼬리질문 수
+  followupHandled: number; // 받아낸 꼬리질문 수 (판정이 '맞음'인 꼬리질문)
   unanswered: number; // 답 못한 답변 수
-  ungrounded: number; // 근거 없는 답변 수
 }
 
 export interface CompareRound {
@@ -75,7 +74,6 @@ export interface CompareTargets {
   gazeRatio: number; // 시선 유지 목표 (예 0.6 = 60% 이상)
   followupHandledRatio: number; // 꼬리질문 받아낸 비율 목표 (예 0.7 이상)
   unansweredRatio: number; // 답 못한 비율 목표 (예 0.1 이하)
-  ungroundedRatio: number; // 근거 없는 답 비율 목표 (예 0.2 이하)
 }
 
 export interface CompareView {
