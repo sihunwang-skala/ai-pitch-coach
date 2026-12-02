@@ -5,6 +5,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.live.QaTalkClient.QaReply;
 import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.live.dto.QaNextRoundRequest;
+import com.captainq.coach.live.dto.QaReportHistoryItem;
 import com.captainq.coach.live.dto.QaReportResponse;
 import com.captainq.coach.live.dto.QaReportView;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,11 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -27,6 +33,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class QaReportService {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     private final LiveSessionService liveSessionService;
     private final QaTalkClient qaTalkClient;
@@ -46,6 +54,39 @@ public class QaReportService {
         return qaReportStore.findLatestReport(proposalId)
                 .map(json -> QaReportResponse.ready(parse(json)))
                 .orElseGet(() -> QaReportResponse.of(QaReportResponse.Status.NONE));
+    }
+
+    /**
+     * 리포트 탭의 연습 고르기: 저장해 둔 연습 리포트들 (최근 것부터, 30개까지). 날짜는 연습이 끝난 시각(한국 시간).
+     * 마지막 연습은 리포트 탭을 열 때(getLatest) 저장되니, 화면은 getLatest를 받은 뒤 이 목록을 받음
+     */
+    public List<QaReportHistoryItem> history(Long proposalId) {
+        liveSessionService.checkProposal(proposalId);
+        return qaReportStore.findRecentReports(proposalId).stream()
+                .map(report -> new QaReportHistoryItem(report.getId(), report.getPractice(), practicedAt(report)))
+                .toList();
+    }
+
+    // 고른 지난 연습의 리포트 (저장해 둔 것 그대로). 다른 제안의 번호면 없는 것처럼 404
+    public QaReportResponse getSaved(Long proposalId, Long reportId) {
+        liveSessionService.checkProposal(proposalId);
+        String json = qaReportStore.findReport(proposalId, reportId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.QA_REPORT_NOT_FOUND));
+        return QaReportResponse.ready(parse(json));
+    }
+
+    // 리포트의 practiced_at(UTC, 예 "2026-12-02T07:21:03+00:00") → 한국 시간. 없거나 못 읽으면 저장한 시각
+    private LocalDateTime practicedAt(QaReport report) {
+        try {
+            JsonNode root = jsonMapper.readTree(report.getReportJson());
+            JsonNode at = root.hasNonNull("practiced_at") ? root.get("practiced_at") : root.path("practicedAt");
+            if (at.isString()) {
+                return OffsetDateTime.parse(at.asString()).atZoneSameInstant(SEOUL).toLocalDateTime();
+            }
+        } catch (JacksonException | DateTimeParseException e) {
+            log.info("질의응답 리포트의 연습 시각을 읽지 못해 저장 시각으로: reportId={}", report.getId());
+        }
+        return report.getCreatedAt();
     }
 
     /**

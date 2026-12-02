@@ -710,6 +710,13 @@ export interface LoginRequest {
 // READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음
 export type QaReportStatus = 'READY' | 'GRADING' | 'FAILED' | 'NONE';
 
+// 질의응답 리포트 탭의 연습 고르기 한 줄 (GET /qa/report/history, 최근 것부터)
+export interface QaReportHistoryItem {
+  reportId: number; // GET /qa/report/saved/{reportId}로 그 연습 리포트를 받음
+  practice: number; // Q&A 서버의 연습 번호 (발표가 바뀌면 1부터 다시일 수 있어 화면에는 날짜로 보여 줌)
+  practicedAt: string; // 연습이 끝난 시각 (한국 시간), 예 '2026-12-02T16:21:03'
+}
+
 export interface QaReportResponse {
   status: QaReportStatus;
   report: QaReport | null; // READY일 때만

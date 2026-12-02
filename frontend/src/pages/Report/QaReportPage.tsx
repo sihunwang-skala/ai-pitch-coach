@@ -6,11 +6,11 @@
 //  - FAILED: 마지막 연습 리포트를 만들지 못함 → 회색 자리 위에 창. 닫으면 안내 카드
 // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { Loading } from '@/components';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
-import { useQaReportQuery } from '@/queries/qaReport';
+import { useQaReportQuery, useSavedQaReportQuery } from '@/queries/qaReport';
 import { parseId } from '@/utils/params';
 import { QaReportLoading, QaReportSkeleton } from './components/QaReportLoading';
 import { QaReportView } from './components/QaReportView';
@@ -18,8 +18,30 @@ import styles from './components/QaReport.module.css';
 
 export function QaReportPage() {
   const proposalId = parseId(useParams().proposalId);
+  const [searchParams] = useSearchParams();
+  const pickedId = parseId(searchParams.get('report') ?? undefined); // 고른 지난 연습 (#31)
   if (proposalId === null) return null;
+  if (pickedId !== null) return <SavedQaReport proposalId={proposalId} reportId={pickedId} />;
   return <QaReport proposalId={proposalId} />;
+}
+
+// 고른 지난 연습: 저장해 둔 리포트를 그대로. 다음 연습 질문 고르기는 마지막 연습에서만 (서버가 지금 발표에만 넣음)
+function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId: number }) {
+  const navigate = useNavigate();
+  const { data, isError } = useSavedQaReportQuery(proposalId, reportId);
+  if (isError) {
+    return (
+      <Empty
+        title="그 연습의 리포트를 찾을 수 없어요"
+        text="마지막 연습 리포트를 볼 수 있어요."
+        action={{ label: '마지막 연습 보기', onClick: () => navigate(paths.qaReport(proposalId)) }}
+      />
+    );
+  }
+  if (data?.report == null) return <Loading />;
+  return (
+    <QaReportView key={`saved-${reportId}`} proposalId={proposalId} report={data.report} readOnly />
+  );
 }
 
 function QaReport({ proposalId }: { proposalId: number }) {

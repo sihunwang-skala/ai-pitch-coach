@@ -31,7 +31,9 @@ export const paths = {
   // 리포트 탭 (발표 리포트 · 질의응답 리포트 · 회차 비교)
   report: (proposalId: number, attemptId: number) =>
     `/proposals/${proposalId}/attempts/${attemptId}/report`,
-  qaReport: (proposalId: number) => `/proposals/${proposalId}/qa-report`,
+  // reportId: 지난 연습을 골랐을 때 (없으면 마지막 연습)
+  qaReport: (proposalId: number, reportId?: number) =>
+    `/proposals/${proposalId}/qa-report${reportId === undefined ? '' : `?report=${reportId}`}`,
   compare: (proposalId: number) => `/proposals/${proposalId}/compare`,
 
   // 예전 이름 — 제안 카드가 쓰고 있어서 남겨 둠. 제안을 열면 제안 홈으로 감

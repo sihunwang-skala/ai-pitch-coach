@@ -14,6 +14,7 @@ import {
   nextRows,
   NO_PICKS,
   pickState,
+  practiceOptionText,
   questionsToAdd,
   setDuration,
   setStatusTone,
@@ -294,5 +295,13 @@ describe('화면 표시', () => {
   it('피드백은 잘한 점·아쉬운 점·예시 답 중 하나라도 있으면 펼칠 수 있음', () => {
     expect(hasFeedback(set.items[1])).toBe(true);
     expect(hasFeedback(set.items[0])).toBe(false);
+  });
+});
+
+describe('practiceOptionText', () => {
+  it('연습 고르기 한 줄: 끝난 날짜·시각, 가장 최근 것에는 마지막 (N번째 연습 대신, #10)', () => {
+    const item = { reportId: 12, practice: 2, practicedAt: '2026-12-02T16:21:03' };
+    expect(practiceOptionText(item, true)).toBe('12.02 16:21 연습 · 마지막');
+    expect(practiceOptionText(item, false)).toBe('12.02 16:21 연습');
   });
 });

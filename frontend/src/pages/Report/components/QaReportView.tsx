@@ -24,9 +24,10 @@ import styles from './QaReport.module.css';
 interface QaReportViewProps {
   proposalId: number;
   report: QaReport;
+  readOnly?: boolean; // 지난 연습 — [+]·다음 연습에 넣기를 끔 (다음 연습 질문은 마지막 연습에서만 고름)
 }
 
-export function QaReportView({ proposalId, report }: QaReportViewProps) {
+export function QaReportView({ proposalId, report, readOnly = false }: QaReportViewProps) {
   // 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
   const nextRound = useNextQaRoundMutation(proposalId);
   const { toast, showToast } = useToast();
@@ -91,17 +92,23 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
           report={report}
           titleId="qa-threads-title"
           picks={picks}
-          isBusy={nextRound.isPending}
+          isBusy={readOnly || nextRound.isPending}
           onToggleNext={toggleQuestion}
         />
-        <QaNextRound
-          report={report}
-          picks={picks}
-          hasAddedNow={hasAddedNow}
-          isPending={nextRound.isPending}
-          onToggle={toggleQuestion}
-          onAdd={addToNextRound}
-        />
+        {readOnly ? (
+          <p className={styles.readOnlyNote}>
+            지난 연습이에요. 다음 연습에 다시 낼 질문은 마지막 연습 리포트에서 고를 수 있어요.
+          </p>
+        ) : (
+          <QaNextRound
+            report={report}
+            picks={picks}
+            hasAddedNow={hasAddedNow}
+            isPending={nextRound.isPending}
+            onToggle={toggleQuestion}
+            onAdd={addToNextRound}
+          />
+        )}
       </section>
       {toast !== null && <Toast message={toast} />}
     </div>

@@ -1,15 +1,24 @@
 // pages/Rehearsal/RehearsalLayout.tsx — '리포트' 메뉴의 틀 (탭: 발표 리포트 · 질의응답 리포트 · 회차 비교)
 // 피그마 v3: 짙은 배경 머리(제안 이름 칩 · '리포트' · 설명) 아래 탭 줄 — 왼쪽 탭, 오른쪽 [회차 고르기][내보내기][다시 연습하기 →]
 import { useState } from 'react';
-import { Navigate, Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router';
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  useMatch,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 import { Loading, PageHero, Tabs, type TabItem } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
 import { ExportDialog } from '@/pages/Report/components/ExportDialog';
+import { QaPracticeSelect } from '@/pages/Report/components/QaPracticeSelect';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
-import { useQaReportQuery } from '@/queries/qaReport';
+import { useQaReportHistoryQuery, useQaReportQuery } from '@/queries/qaReport';
 import type { AttemptSummary } from '@/types/api';
 import { parseId } from '@/utils/params';
 import styles from './RehearsalLayout.module.css';
@@ -46,6 +55,13 @@ export function RehearsalLayout() {
   // 질의응답 리포트 탭: 오른쪽에 'N번째 연습'을 보여 주려고 화면과 같은 캐시를 봄 (피그마 v5 select.round)
   const { data: qaReport } = useQaReportQuery(proposalId ?? 0, {
     enabled: isQaReport && proposalId !== null,
+  });
+  // 질의응답 리포트 탭: 저장해 둔 연습 목록 → 날짜로 고르기. 마지막 연습이 저장된 뒤(READY) 받음
+  const [searchParams] = useSearchParams();
+  const pickedQaReportId = parseId(searchParams.get('report') ?? undefined);
+  const latestQaPractice = qaReport?.report?.practice ?? null;
+  const { data: qaHistory } = useQaReportHistoryQuery(proposalId ?? 0, latestQaPractice, {
+    enabled: isQaReport && proposalId !== null && qaReport?.status === 'READY',
   });
 
   if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
@@ -146,9 +162,13 @@ export function RehearsalLayout() {
           {isReport && urlAttemptId !== null && (
             <AttemptSelect tone="dark" proposalId={proposalId} attemptId={urlAttemptId} />
           )}
-          {/* 질의응답 리포트 탭: 몇 번째 연습의 리포트인지 (서버가 마지막 연습만 줘서 고르지는 않음) */}
-          {isQaReport && qaReport?.report != null && (
-            <span className={styles.glassChip}>{qaReport.report.practice}번째 연습</span>
+          {/* 질의응답 리포트 탭: 연습 고르기 — 끝난 날짜·시각으로, 지난 연습도 볼 수 있음 */}
+          {isQaReport && qaHistory !== undefined && qaHistory.length > 0 && (
+            <QaPracticeSelect
+              proposalId={proposalId}
+              history={qaHistory}
+              reportId={pickedQaReportId}
+            />
           )}
           {/* 내보내기는 발표 리포트를 내보냄 → 질의응답 리포트 탭에서는 숨김 (질의응답 리포트 내보내기는 아직 없음) */}
           {!isQaReport && (

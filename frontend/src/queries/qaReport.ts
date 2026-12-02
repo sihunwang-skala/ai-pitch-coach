@@ -1,6 +1,6 @@
 // src/queries/qaReport.ts — 질의응답 리포트 조회 · 다음 연습 질문 고르기 (백엔드 #193)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getQaReport, nextQaRound } from '@/api/qa';
+import { getQaReport, getQaReportHistory, getSavedQaReport, nextQaRound } from '@/api/qa';
 import { queryKeys } from '@/api/queryKeys';
 import type { QaComingBack, QaNextRoundRequest, QaReportResponse } from '@/types/api';
 
@@ -19,6 +19,29 @@ export function useQaReportQuery(
     enabled,
     refetchInterval: (query) =>
       query.state.data?.status === 'GRADING' ? QA_GRADING_POLL_MS : false,
+  });
+}
+
+// 저장해 둔 연습 목록 (리포트 탭의 연습 고르기). 마지막 연습이 바뀌면(새 연습을 끝냄) 다시 받음
+export function useQaReportHistoryQuery(
+  proposalId: number,
+  latestPractice: number | null,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: queryKeys.qaReportHistory(proposalId, latestPractice),
+    queryFn: () => getQaReportHistory(proposalId),
+    enabled,
+  });
+}
+
+// 고른 지난 연습의 리포트. 저장해 둔 것이라 다시 받을 일 없음 (reportId가 null이면 안 받음)
+export function useSavedQaReportQuery(proposalId: number, reportId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.qaSavedReport(proposalId, reportId ?? 0),
+    queryFn: () => getSavedQaReport(proposalId, reportId ?? 0),
+    enabled: reportId !== null,
+    staleTime: Infinity,
   });
 }
 

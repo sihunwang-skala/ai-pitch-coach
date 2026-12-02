@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 
 // 질의응답 리포트·다시 출제 기록의 DB 일 (짧은 트랜잭션). Q&A 서버 호출은 QaReportService가 트랜잭션 밖에서
@@ -36,6 +37,16 @@ public class QaReportStore {
     @Transactional(readOnly = true)
     public Optional<String> findLatestReport(Long proposalId) {
         return qaReportRepository.findFirstByProposalIdOrderByIdDesc(proposalId).map(QaReport::getReportJson);
+    }
+
+    @Transactional(readOnly = true)
+    public List<QaReport> findRecentReports(Long proposalId) {
+        return qaReportRepository.findTop30ByProposalIdOrderByIdDesc(proposalId);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<String> findReport(Long proposalId, Long reportId) {
+        return qaReportRepository.findByIdAndProposalId(reportId, proposalId).map(QaReport::getReportJson);
     }
 
     @Transactional(readOnly = true)

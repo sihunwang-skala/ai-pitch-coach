@@ -70,6 +70,7 @@ public enum ErrorCode {
     QA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요"),
     QA_TALK_NOT_READY(HttpStatus.CONFLICT, "분석이 끝난 회차가 있어야 질의응답을 시작할 수 있어요"),
     QA_NEEDS_PROPOSAL(HttpStatus.CONFLICT, "질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요"),
+    QA_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "그 질의응답 연습의 리포트를 찾을 수 없어요"),
     QA_TALK_GONE(HttpStatus.CONFLICT, "질의응답 서버가 다시 켜져 이 연습을 잊었어요. 질의응답 연습을 한 번 더 시작하면 다음 연습 질문을 고를 수 있어요"),
     LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
