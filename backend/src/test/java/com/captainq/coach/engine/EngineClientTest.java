@@ -110,6 +110,31 @@ class EngineClientTest {
         server.verify();
     }
 
+    @Test
+    void 엔진의_재추출_요청은_명시적으로_true일_때만_켜짐() {
+        String uri = "http://engine/api/projects/p1";
+        for (String json : List.of("{\"id\":\"p1\",\"slides_text\":\"옛 글\"}",
+                "{\"slides_reextract_required\":false}", "{\"slides_reextract_required\":true}")) {
+            server.expect(requestTo(uri)).andExpect(method(HttpMethod.PUT))
+                    .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+        }
+        server.expect(requestTo(uri)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        assertThat(engineClient.updateProject("p1", "발표", 5)).isEqualTo(EngineClient.ProjectSync.LINKED);
+        assertThat(engineClient.updateProject("p1", "발표", 5)).isEqualTo(EngineClient.ProjectSync.LINKED);
+        assertThat(engineClient.updateProject("p1", "발표", 5)).isEqualTo(EngineClient.ProjectSync.NEEDS_SLIDE_REEXTRACTION);
+        assertThat(engineClient.updateProject("p1", "발표", 5)).isEqualTo(EngineClient.ProjectSync.MISSING);
+        server.verify();
+    }
+
+    @Test
+    void 같은_자료의_재추출은_조건부_요청으로_보내고_이미_처리된_204를_받음() {
+        server.expect(requestTo("http://engine/api/projects/p1/slides?refresh_only=true"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        engineClient.reextractSlides("p1", slides);
+        server.verify();
+    }
+
     // 가짜 서버가 받은 요청 본문(JSON)을 Map으로. 키 순서와 상관없이 비교하려고
     private static Map<?, ?> bodyOf(ClientHttpRequest request) throws IOException {
         return JSON.readValue(((MockClientHttpRequest) request).getBodyAsString(), Map.class);
