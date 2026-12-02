@@ -82,7 +82,14 @@ def main():
     assert rules.auto_targets({"proposal_text": "사업 책임자(PM) | 자격 | 제출 서류"})["pm_name"] is None
     got = rules.auto_targets({"proposal_text": "사업 책임자(PM) 자격\n사업 책임자(PM) 김하늘"})["pm_name"]
     assert got and got["value"] == "김하늘", got
-    print("자동 후보 시험 통과 10/10")
+    # 11. 지원 님 재리뷰 4(구현기록 208): 성씨 글자로 시작하는 PM 문단 낱말("권한"·"부재")은 이름 아님, 다음 줄의 진짜 이름을 고름
+    for t in ("사업 책임자(PM) 권한\n사업 책임자(PM) 김하늘", "사업 책임자(PM) 부재\n사업 책임자(PM) 김하늘",
+              "사업 책임자(PM) | 권한 | 범위\n사업 책임자(PM) | 김하늘 | 수석"):
+        got = rules.auto_targets({"proposal_text": t})["pm_name"]
+        assert got and got["value"] == "김하늘", (t, got)
+    for t in ("사업 책임자(PM) 권한", "사업 책임자(PM) 부재 시 대리인 지정", "사업 책임자(PM) | 공석 |"):
+        assert rules.auto_targets({"proposal_text": t})["pm_name"] is None, t
+    print("자동 후보 시험 통과 11/11")
 
 
 if __name__ == "__main__":
