@@ -13,6 +13,7 @@ public record ProposalHomeView(
         Integer slidePageCount,         // 올린 발표 자료의 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
         boolean slidesUploaded,         // 발표 자료를 올렸는지 (단계 ① 완료)
         boolean analyzing,              // 분석 중인 회차가 있는지 (단계 ③ "분석 중")
+        boolean qaPracticed,            // 질의응답 연습을 한 번이라도 했는지 = 저장된 질의응답 리포트가 있음 (단계 ④ 완료, 할 일에서 뺌)
         List<HomeAttempt> attempts,     // 분석이 끝난 회차들, 회차 순 (카드 막대 · 회차별 발표 시간)
         List<HomeTodo> todos            // 이어서 할 일, 최대 3개, 위가 먼저
 ) {

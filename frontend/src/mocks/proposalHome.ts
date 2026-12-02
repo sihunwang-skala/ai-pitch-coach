@@ -7,6 +7,7 @@ const STARTED: ProposalHomeView = {
   slidePageCount: 18,
   slidesUploaded: true,
   analyzing: false,
+  qaPracticed: false,
   attempts: [
     {
       attemptId: 1,
@@ -63,6 +64,7 @@ const FRESH: ProposalHomeView = {
   slidePageCount: null,
   slidesUploaded: false,
   analyzing: false,
+  qaPracticed: false,
   attempts: [],
   todos: [
     {

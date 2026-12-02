@@ -60,7 +60,7 @@ public class ReportAssembler {
      * 저장된 5점 점수로 계산해서, 100점 칸이 없는 옛 리포트(형식 1.4 이전)와 새 리포트가 같은 규칙이 됨.
      * +1e-9: 4.1 − 1이 컴퓨터에선 3.0999…라 77.5가 77.4999…로 계산돼 77로 내려감 → 아주 작은 값을 더해 78로 (엔진과 같은 처리)
      */
-    public static Integer toHundred(Double score) {
+    public static Integer toHundred(Double score) { // 회차 비교·내 제안 카드의 최근 점수(ProposalProgress)도 같은 식
         return score == null ? null : (int) Math.round((score - 1) / 4 * 100 + 1e-9);
     }
 
