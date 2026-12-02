@@ -18,6 +18,8 @@ import threading
 import time
 import traceback
 import uuid
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -25,7 +27,8 @@ from urllib.parse import unquote, urlsplit
 import httpx
 import numpy as np
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pypdf.errors import PyPdfError
 
 from analysis import audio as A
 from analysis import clock
@@ -525,6 +528,24 @@ def _session_created(d, meta):
 
 
 # ── 발표 건 ─────────────────────────────────────────────────
+SLIDE_EXTRACTOR_VERSION = 1  # 기존 저장본은 이 값이 없다. 원본으로 다시 읽어야 하는 변경 때 올린다.
+_project_locks = [threading.Lock() for _ in range(64)]
+
+
+def project_lock(pid):
+    # 같은 프로젝트의 문서 갱신과 보정을 직렬화하되 프로젝트 수만큼 lock을 보관하지 않는다.
+    return _project_locks[hash(pid) % len(_project_locks)]
+
+
+def needs_slide_refresh(pr):
+    version = pr.get("slide_extractor_version")
+    return type(version) is not int or version < SLIDE_EXTRACTOR_VERSION
+
+
+def project_response(pr):
+    return {**pr, "slides_reextract_required": needs_slide_refresh(pr)}
+
+
 def load_project(pid):
     if not pid or not re.fullmatch(r"[0-9a-f]{8}", str(pid)):
         return None
@@ -534,7 +555,13 @@ def load_project(pid):
 
 def save_project(pr):
     pr["updated"] = clock.now()
-    (PROJECTS / f"{pr['id']}.json").write_text(json.dumps(pr, ensure_ascii=False, indent=1))
+    with tempfile.NamedTemporaryFile(dir=PROJECTS, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_text(json.dumps(pr, ensure_ascii=False, indent=1))
+        path.replace(PROJECTS / f"{pr['id']}.json")
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _meta(d):
@@ -1135,7 +1162,7 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
           "title": "새 발표", "bid_type": "모름", "messages": []}
     _apply_project(pr, body)
     save_project(pr)
-    return pr
+    return project_response(pr)
 
 
 def _apply_project(pr, body):
@@ -1164,12 +1191,16 @@ def _apply_project(pr, body):
         pr[k] = v
 
 
-@app.get("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 조회", responses={200: {"model": D.Project}})
 def get_project(pid: str):
     pr = load_project(pid)
     if not pr:
         raise HTTPException(404)
     return pr
+
+
+@app.get("/api/projects/{pid}", name="get_project", tags=["발표 건"], summary="발표 건 조회", responses={200: {"model": D.Project}})
+def read_project(pid: str):
+    return project_response(get_project(pid))
 
 
 @app.get("/api/projects/{pid}/qa_materials", tags=["발표 건"], summary="발표 전 문서끼리 질문 재료(꼬리 질문 먼저 시작용)",
@@ -1209,31 +1240,44 @@ def project_coverage(pid: str):
 
 @app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
 def update_project(pid: str, body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
-    pr = get_project(pid)
-    _apply_project(pr, body)
-    save_project(pr)
-    return pr
+    with project_lock(pid):
+        pr = get_project(pid)
+        _apply_project(pr, body)
+        if body.get("slides_text") == "" and body.get("slide_titles") == "":
+            pr["slide_extractor_version"] = SLIDE_EXTRACTOR_VERSION
+        save_project(pr)
+        return project_response(pr)
 
 
 @app.post("/api/projects/{pid}/slides", tags=["발표 건"], summary="발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트",
-          responses={200: {"model": D.SlidesUploaded}, 400: {"description": "사용자 파일 문제(다시 보내도 같음): pptx·pdf가 아님, 파일이 망가져 못 읽음, 깨진 글꼴 PDF"}})
-def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False):
+          responses={200: {"model": D.SlidesUploaded}, 204: {"description": "이미 현 버전으로 처리한 자료"}, 400: {"description": "장표 본문·노트를 읽을 수 없는 파일"}})
+def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False, refresh_only: bool = False):
     """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
 
     pptx에 발표자 노트가 있으면 "[슬라이드 N]" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면
     그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면
     (pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
     출력: {slides, titles, pages_without_text(본문이 빈 장 번호), hidden(숨긴 장 수), notes_slides, script_from_notes, script_kept, script_cleared}
-    400 이유(모두 사용자 파일 문제 — 같은 파일을 다시 보내도 같은 400, 발표 건은 바뀌지 않음): pptx·pdf가 아님,
-    파일이 망가져 못 읽음(zip이 아닌 pptx, 잘린 pdf 등), PDF 글자가 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106).
-    이 API가 채우는 칸은 slides_text·slide_titles·(pptx 노트가 있으면) script_text 셋뿐이다. 메시지(messages)는
-    /messages/auto를 불렀을 때만, 발표 전략은 RFP·회사 글에서 만들어 슬라이드와 무관하다 (구현기록 107)
+    refresh_only=true는 같은 원본을 새 추출기로 한 번 다시 읽는다. 이미 처리했으면 204, 저장된 대본은 보존한다.
+    보정 중 원본을 판독할 수 없으면 오래된 본문·제목을 비우고 400을 돌려준다. 일시적인 처리 실패는 다음 회차에 재시도한다.
     """
-    pr = get_project(pid)
+    with project_lock(pid):
+        pr = get_project(pid)
+        if refresh_only and not needs_slide_refresh(pr):
+            return Response(status_code=204)
+        try:
+            return _extract_project_slides(pr, file, replace_script, refresh_only)
+        except HTTPException as exc:
+            if refresh_only and exc.status_code == 400:
+                pr.update(slides_text="", slide_titles="", slide_extractor_version=SLIDE_EXTRACTOR_VERSION)
+                save_project(pr)
+            raise
+
+
+def _extract_project_slides(pr, file, replace_script, refresh_only):
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
     if suffix not in (".pptx", ".pdf"):
         raise HTTPException(400, "pptx 또는 pdf만 받음")
-    import tempfile
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp.flush()
@@ -1244,7 +1288,7 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
                 slides, hidden = M.visible_pptx_slides(tmp.name)
             else:
                 slides, hidden = M.load_slides(tmp.name), 0
-        except Exception as e:
+        except (BadZipFile, ParseError, PyPdfError, UnicodeError, KeyError) as e:
             raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
     # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
     pages_without_text = [s["n"] for s in slides if not s["text"].strip()]
@@ -1259,18 +1303,20 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
     notes = M.notes_script(slides)
     had_script = bool((pr.get("script_text") or "").strip())
-    kept = bool(notes) and had_script and not replace_script
+    kept = bool(notes) and had_script and (refresh_only or not replace_script)
     # replace_script=1 = "스크립트는 이 파일 노트를 따른다" (구현기록 96, PR #93). 팀 앱은 스크립트를 노트에서만 받아서,
     # 노트 없는 새 버전(pdf, 노트 없는 pptx)을 올리면 예전 버전 노트가 남아 슬라이드와 어긋났다 → 이때는 비운다
-    cleared = replace_script and not notes and had_script
-    if notes and not kept:
+    cleared = not refresh_only and replace_script and not notes and had_script
+    from_notes = bool(notes) and not kept and not refresh_only
+    if from_notes:
         pr["script_text"] = notes
     elif cleared:
         pr["script_text"] = ""
+    pr["slide_extractor_version"] = SLIDE_EXTRACTOR_VERSION
     save_project(pr)
     return {"slides": len(slides), "titles": titles, "pages_without_text": pages_without_text, "hidden": hidden,
             "notes_slides": sum(1 for x in slides if x.get("notes")),
-            "script_from_notes": bool(notes) and not kept, "script_kept": kept, "script_cleared": cleared}
+            "script_from_notes": from_notes, "script_kept": kept, "script_cleared": cleared}
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
@@ -1324,26 +1370,30 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
     r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""), pr.get("slide_titles"))
     r["saved"] = save
     if save:
-        pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
-        save_project(pr)
+        with project_lock(pid):
+            current = get_project(pid)
+            current["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+            save_project(current)
     return r
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
 def delete_project(pid: str):
-    get_project(pid)
-    (PROJECTS / f"{pid}.json").unlink()
+    with project_lock(pid):
+        get_project(pid)
+        (PROJECTS / f"{pid}.json").unlink()
     return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/strategy")
 def make_strategy(pid: str):
     """발표 전략을 만든다 (LLM, 수십 초~몇 분). 상태는 GET /api/projects/{pid}의 strategy_status."""
-    pr = get_project(pid)
-    if pr.get("strategy_status") == "running":
-        raise HTTPException(409, "이미 만드는 중")
-    pr["strategy_status"] = "running"
-    save_project(pr)
+    with project_lock(pid):
+        pr = get_project(pid)
+        if pr.get("strategy_status") == "running":
+            raise HTTPException(409, "이미 만드는 중")
+        pr["strategy_status"] = "running"
+        save_project(pr)
 
     def work():
         warn = []
@@ -1351,13 +1401,15 @@ def make_strategy(pid: str):
             with lock:
                 st = strategy.build(pr.get("rfp_text", ""), pr.get("company_text", ""),
                                     pr.get("competitor_text", ""), pr.get("proposal_text", ""), warn)
-            cur = load_project(pid)
-            cur.update(strategy=st, strategy_status="done", strategy_error="")
+            result = dict(strategy=st, strategy_status="done", strategy_error="")
         except Exception as e:
             traceback.print_exc()
+            result = dict(strategy_status="error", strategy_error=f"{e}" + (f" ({'; '.join(warn)})" if warn else ""))
+        with project_lock(pid):
             cur = load_project(pid)
-            cur.update(strategy_status="error", strategy_error=f"{e}" + (f" ({'; '.join(warn)})" if warn else ""))
-        save_project(cur)
+            if cur is not None:
+                cur.update(result)
+                save_project(cur)
     threading.Thread(target=work, daemon=True).start()
     return {"ok": True}
 

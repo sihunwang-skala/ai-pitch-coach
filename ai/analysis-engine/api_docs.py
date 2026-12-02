@@ -165,6 +165,7 @@ class Project(Open):
     time_limit_min: Optional[float] = Field(None, description="제한 시간(분)")
     slides_text: Optional[str] = Field(None, description="'[슬라이드 N]\\n글자' 묶음")
     slide_titles: Optional[str] = Field(None, description="슬라이드 제목, 줄마다 하나")
+    slides_reextract_required: bool = Field(description="저장된 장표가 현 추출기에서 아직 처리되지 않았음. 백엔드는 같은 버전의 원본이 있으면 조건부로 다시 전송")
     script_text: Optional[str] = Field(None, description="'[슬라이드 N]' 줄로 나눈 발표 스크립트")
     messages: list[dict[str, Any]] = Field(default=[], description="꼭 전달할 메시지 [{id: M1, text, source, why, quote, slide}]")
     terms: Optional[str] = Field(None, description="공식 용어, 쉼표로")
