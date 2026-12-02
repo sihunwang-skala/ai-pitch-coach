@@ -3,7 +3,7 @@ ONLY the event types listed there are sent: the screen's state rules have no def
 Order per question: AGENT_THINKING -> QUESTION_STARTED -> AGENT_SPEAKING started -> audio -> synth_done -> done.
 Button mode: silence never ends an answer. While the person speaks, pieces are transcribed in the background, so little is left at the button."""
 from __future__ import annotations
-import array, asyncio, math, re, time
+import array, asyncio, collections, math, re, time
 from ..contracts import Action, Question, Requirement
 from ..core.engine import QAEngine, MAX_FU
 from ..core.llm import make_llm
@@ -31,6 +31,9 @@ SILENCE_S = 7.0                      # this long without any sound while answeri
 SILENCE_REASK = "질문을 다시 말씀드리겠습니다."                                  # what an evaluator does when the presenter says nothing: ask again, no coaching
 SILENCE_SKIP = "답변이 없으셔서 다음 질문으로 넘어가겠습니다."                    # and when there is still nothing: go on to the next question
 NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
+SPEECH_X = 3.0                       # for the silence timer only: speech must stand 3x above the room's own noise (a laptop mic with auto gain is rarely below VOICED_RMS)
+SPEECH_CAP = 1500.0                  # ... but never ask for more than this
+SPEECH_RUN = 5                       # ... for at least 5 frames (100 ms) in a row: a click or a cough does not count as an answer
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
 FOLLOW = (Action.DEEPEN, Action.CLARIFY, Action.VERIFY, Action.CHALLENGE)
 INTERJECTION_ACTION = {"contradiction_rfp": Action.CHALLENGE, "contradiction_prior": Action.CHALLENGE, "off_topic": Action.CLARIFY, "repetition": Action.CLARIFY, "unsupported": Action.VERIFY}
@@ -182,7 +185,7 @@ class VoiceSession:
         """What the report needs to know about the question being answered."""
         secs = round(len(self.buf) / 2 / IN_RATE + self.carry_s, 1)
         row = getattr(self.e.cur, "live", None) or {}
-        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "external": row.get("external"), "seconds": secs,
+        return {"evaluator": self.evaluator or "business", "lens": row.get("lens") if row.get("evaluator") == self.evaluator else None, "source": getattr(self.e.cur, "source", "") if self.e.cur else "", "external": row.get("external"), "noise_floor": round(getattr(self, "floor", 0.0)), "seconds": secs,
                 "asked_at": getattr(self, "asked_at", None), "ended_at": time.monotonic()}
 
     async def _drop_twins(self, q):
@@ -296,14 +299,19 @@ class VoiceSession:
     def _reset_audio(self):
         self.buf = bytearray(); self.cut = 0; self.scanned = 0; self.quiet = 0.0; self.voiced = False; self.pieces: list[asyncio.Task] = []
         self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0
+        self.window = collections.deque(maxlen=150); self.run = 0; self.floor = 0.0          # the last 3 s of loudness: the room's own noise is its low end
 
     async def audio(self, data: bytes):
         if self.state != "listening" or len(self.buf) > MAX_ANSWER_S * IN_RATE * 2: return
         self.buf += data
         while self.scanned + FRAME <= len(self.buf):
-            loud = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])) >= VOICED_RMS; self.scanned += FRAME
-            if loud: self.voiced = True; self.quiet = 0.0; self.silent_s = 0.0
-            else: self.quiet += 0.02; self.silent_s += 0.02
+            level = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])); loud = level >= VOICED_RMS; self.scanned += FRAME
+            self.window.append(level); self.floor = sorted(self.window)[len(self.window) // 10]
+            self.run = self.run + 1 if level >= min(max(VOICED_RMS, SPEECH_X * self.floor), SPEECH_CAP) else 0
+            if loud: self.voiced = True; self.quiet = 0.0
+            else: self.quiet += 0.02
+            if self.run >= SPEECH_RUN: self.silent_s = 0.0
+            else: self.silent_s += 0.02
             if self.silent_s >= SILENCE_S:
                 self.silent_s = 0.0; self._bg(self._silence_cut()); break          # once per stretch of silence
             length = (self.scanned - self.cut) / 2 / IN_RATE
