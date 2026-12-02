@@ -235,11 +235,15 @@ function byPage(a: FocusSlide, b: FocusSlide): number {
 }
 
 // 배너에서 장을 부르는 말: 쪽을 알면 "7장", 모르면 그 구간이 시작한 시각 "03:20 구간" ("?장"으로 보이지 않게, 수정사항 #28)
-// 시각도 모르면(말하지 않고 넘긴 장) "쪽 모르는 구간"
-export function focusName(slide: { page: number | null; startSec: number | null }): string {
+// 시각도 모르면(말하지 않고 넘긴 장) 장 순서로 "3번째 장" — 둘 이상 뽑혀도 이름이 겹치지 않게 (#259 인서 님)
+export function focusName(slide: {
+  page: number | null;
+  startSec: number | null;
+  order: number;
+}): string {
   if (slide.page !== null) return `${slide.page}장`;
   if (slide.startSec !== null) return `${formatClock(Math.floor(slide.startSec))} 구간`;
-  return '쪽 모르는 구간';
+  return `${slide.order}번째 장`;
 }
 
 // 배너 "다음 연습 · 4회차 / 7장 · 11장 · 13장만 다시 신경 쓰면 돼요"

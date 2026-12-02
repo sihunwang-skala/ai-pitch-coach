@@ -20,9 +20,11 @@ function span(order: number, page: number | null, startSec: number | null, impro
 
 describe('focusName', () => {
   it('쪽을 알면 "n장", 모르면 시작 시각으로 — "?장"으로 보이지 않게', () => {
-    expect(focusName({ page: 7, startSec: 200 })).toBe('7장');
-    expect(focusName({ page: null, startSec: 200.6 })).toBe('03:20 구간');
-    expect(focusName({ page: null, startSec: null })).toBe('쪽 모르는 구간');
+    expect(focusName({ page: 7, startSec: 200, order: 1 })).toBe('7장');
+    expect(focusName({ page: null, startSec: 200.6, order: 2 })).toBe('03:20 구간');
+    // 시각도 모르면 장 순서로 — 둘 이상이어도 이름이 겹치지 않게
+    expect(focusName({ page: null, startSec: null, order: 3 })).toBe('3번째 장');
+    expect(focusName({ page: null, startSec: null, order: 5 })).toBe('5번째 장');
   });
 });
 

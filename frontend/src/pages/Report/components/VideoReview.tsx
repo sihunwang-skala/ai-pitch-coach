@@ -129,7 +129,9 @@ export function VideoReview({
     if (list === null || playingIndex < 0) return;
     const item = list.children[playingIndex];
     if (!(item instanceof HTMLElement)) return;
-    const top = item.offsetTop - list.offsetTop;
+    // 목록 안에서의 위치 — offsetTop은 기준 요소(position)가 바뀌면 어긋나서 화면 위치 차이로 셈 (#259 인서 님)
+    const top =
+      item.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
     if (top < list.scrollTop || top + item.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTo({ top, behavior: 'smooth' });
     }
