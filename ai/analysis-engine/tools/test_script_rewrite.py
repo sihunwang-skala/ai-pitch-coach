@@ -6,7 +6,7 @@
   ③ 숫자: 근거에 없는 숫자를 쓰면 한 번 다시 고치고(주의 글에 그 숫자), 다시 고쳐서 없어지면 [], 남으면 unverified_numbers
      한글 숫자·단위(370통 ≠ 370명)·쉼표 숫자·장 번호 (#266 리뷰) / [동작]·끊어 읽기 표시 빠짐 → missing_marks /
      더 짧게가 85%보다 길면 한 번 더 → shortened_ratio / 시드 없음 / mode별 출력 몫
-  ④ 모델 답의 머리말("고친 글:")·감싼 따옴표를 떼는지, 빈 답은 503
+  ④ 모델 답의 머리말("고친 글:")·감싼 따옴표를 떼는지, 빈 답은 한 번 다시, 두 번 다 비면 503
   ⑤ 엔드포인트: mode·slide_no·text 잘못 400, 빈 글은 REWRITE만, 없는 발표 건 404, 깨진 발표 건 503, LLM 실패 503,
      입력 한도 413, 엔진 토큰(서버 토큰 없음 403·요청 토큰 없음 401, LLM 0번), 발표 건 파일을 바꾸지 않음
 방법: 실제 LLM 없이 — llm.call_llm을 정해진 답을 돌려주는 대역으로 바꾼다
@@ -104,6 +104,10 @@ check("퍼센트·달 한글", SR._bad_numbers("구십 퍼센트, 여섯 달", "
 check("단위가 다르면 다른 숫자(370명 ↔ 370통)", SR._bad_numbers("370명이 줄어요", "하루 370통 감소"), ["370명"])
 check("쉼표 숫자(1,200억 ↔ 1200억)", SR._bad_numbers("사업비 1,200억 원", "사업비는 1200억"), [])
 check("쉼표 숫자 단위 없이", SR._bad_numbers("1,200 건의 요청", "1200 요청"), [])
+check("근거 120억 원 ↔ 고친 글 120억 통과(#266 승민 재리뷰)", SR._bad_numbers("사업비는 120억입니다", "사업비 120억 원"), [])
+check("근거 10억 원 ↔ 고친 글 10억 통과", SR._bad_numbers("10억 들어요", "총 10억 원"), [])
+check("그래도 370명 ↔ 370통은 걸림", SR._bad_numbers("370명이 줄어요", "하루 370통 감소"), ["370명"])
+check("단위 없는 500 ↔ 370통은 걸림", SR._bad_numbers("500 줄어요", "하루 370통 감소"), ["500"])
 check("장 번호는 근거", SR._bad_numbers("3장에서는 이렇게 말합니다", "글", slide_no=3), [])
 check("다른 장 번호는 걸림", SR._bad_numbers("5장에서는", "글", slide_no=3), ["5"])
 
@@ -146,12 +150,17 @@ check("출력 몫 최소", SR.out_tokens_for("", "SHORTER"), SR.MIN_OUT)
 # ④ 답 다듬기
 check("머리말 뗌", SR._clean({"text": "고친 글: 안녕하십니까."}), "안녕하십니까.")
 check("감싼 따옴표 뗌", SR._clean({"text": "“안녕하십니까.”"}), "안녕하십니까.")
-llm.call_llm = fake([{"text": "  "}])
+calls.clear()
+llm.call_llm = fake([{"text": "  "}, {"text": "상담이 줄어요."}])
+out = SR.rewrite(PROJECT, 3, "상담이 줄어듭니다.", "TONE")
+check("첫 답이 빈 글이면 한 번 다시(#266 은주 재리뷰)", (out["text"], out["retried"], len(calls)), ("상담이 줄어요.", True, 2))
+check("다시 고칠 때 빈 글이었다고 알려 줌", "빈 글을 돌려줬다" in calls[1][1], True)
+llm.call_llm = fake([{"text": "  "}, {"text": " "}])
 try:
     SR.rewrite(PROJECT, 3, "글", "TONE")
-    check("빈 답 → ValueError", False, True)
+    check("두 번 다 빈 답 → ValueError", False, True)
 except ValueError:
-    check("빈 답 → ValueError", True, True)
+    check("두 번 다 빈 답 → ValueError", True, True)
 
 # ⑤ 엔드포인트
 orig = server.PROJECTS, getattr(server, "ENGINE_TOKEN", "")

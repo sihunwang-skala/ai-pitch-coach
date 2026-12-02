@@ -98,7 +98,8 @@ def _bad_numbers(new, known_text, slide_no=None):
 
     1) 단위가 붙은 숫자(한글 숫자 포함)는 crosscheck.numbers_in의 (값, 단위)로 비교: 근거에 같은 값·같은 단위가 있거나,
        근거에 단위 없이 같은 아라비아 숫자가 있으면 통과("1200억" ↔ "1,200억 원"). "370통"과 "370명"은 다름 (#266 은주 1)
-    2) 그 밖의 아라비아 숫자는 쉼표를 빼고 값만 비교. 장 번호도 근거로 봄("3장에서는…", #266 승민 3)
+    2) 그 밖의 아라비아 숫자는 쉼표를 빼고 값만 비교. 장 번호와 근거 단위 조각 속 숫자("120억 원"의 120)도 근거로 봄
+       ("3장에서는…", "120억" — #266 승민 3·재리뷰)
     한계: 단위 없는 한글 숫자("천이백억")는 numbers_in이 못 읽어서 보지 않음
     """
     new, known_text = _COMMA.sub("", new or ""), _COMMA.sub("", known_text or "")
@@ -114,8 +115,11 @@ def _bad_numbers(new, known_text, slide_no=None):
         ok = any(ku == u and _close(v, kv) for kv, ku, _ in known_units) or (raw and any(_close(raw[0], k) for k in plain))
         if not ok and frag not in out:
             out.append(frag)
+    # 단위 없는 숫자는 근거 단위 조각의 아라비아 숫자와도 비교(#266 승민 재리뷰: 근거 "120억 원" ↔ 고친 글 "120억"이 걸렸음).
+    # 위의 단위 비교는 그대로라 "370명"↔"370통"은 계속 걸림
+    unit_raw = {x for _, _, frag in known_units for x in llm._numbers(frag)}
     for n in llm._numbers(rest_new):
-        if not any(_close(n, k) for k in plain | {kv for kv, _, _ in known_units}) and f"{n:g}" not in out:
+        if not any(_close(n, k) for k in plain | unit_raw | {kv for kv, _, _ in known_units}) and f"{n:g}" not in out:
             out.append(f"{n:g}")
     return out
 
@@ -196,9 +200,9 @@ def rewrite(project, slide_no, text, mode, warn=None):
     new = ask(user)
     bad, marks, ratio = problems(new)
     long_ = ratio is not None and ratio > SHORTER_RETRY
-    retried = bool(bad or marks or long_)
-    if retried:  # 걸린 것을 알려 주고 한 번만 더
-        notes = []
+    retried = bool(not new or bad or marks or long_)
+    if retried:  # 걸린 것을 알려 주고 한 번만 더 (빈 답도 한 번 더, #266 은주 재리뷰)
+        notes = [] if new else ["빈 글을 돌려줬다. 이 장에서 읽을 대사를 써라."]
         if bad:
             notes.append(f"근거 글에 없는 숫자({', '.join(bad)})를 썼다. 근거 글에 있는 숫자만 쓰거나 숫자를 빼라.")
         if marks:
