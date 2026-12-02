@@ -37,7 +37,6 @@ export function QaThreads({ report, titleId, pending, onToggleNext }: QaThreadsP
         <h2 id={titleId} className={styles.cardTitle}>
           질문과 꼬리질문
         </h2>
-        <span className={styles.cardRule} aria-hidden="true" />
         <span className={styles.legend}>
           답변마다
           {VERDICT_ORDER.map((verdict) => (

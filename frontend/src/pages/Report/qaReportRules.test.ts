@@ -14,7 +14,7 @@ import {
   setDuration,
   setStatusTone,
   toggleNextRound,
-  totalsText,
+  totalQuestions,
   verdictCountTone,
   verdictCounts,
   verdictTone,
@@ -149,11 +149,13 @@ describe('화면 표시', () => {
     ],
   };
 
-  it('답한 시간은 분:초, 묶음의 대화 시간은 합', () => {
+  it('답한 시간은 분:초, 묶음의 대화 시간은 Q&A가 잰 시간 (없으면 답한 시간의 합)', () => {
     expect(formatAnswerTime(38)).toBe('0:38');
     expect(formatAnswerTime(null)).toBeNull();
     expect(setDuration(set)).toBe(189);
     expect(formatAnswerTime(setDuration(set))).toBe('3:09');
+    expect(setDuration({ ...set, talkSeconds: 245.4 })).toBe(245.4);
+    expect(setDuration({ ...set, talkSeconds: null })).toBe(189);
   });
 
   it('목록 줄 아래에는 첫 질문을 뺀 꼬리질문·끼어들기 수와 판정 점', () => {
@@ -209,7 +211,10 @@ describe('화면 표시', () => {
     expect(evaluatorBadge('security', '보안·법규 평가위원')).toBe('보안');
     expect(evaluatorBadge('legal', '법무 평가위원')).toBe('법무');
     expect(evaluatorCountsText(report.evaluators[0])).toBe('질문 2개 · 꼬리질문 1건');
-    expect(totalsText(report.summary)).toBe('답변 3개 (첫 답변 2 · 꼬리질문 1 · 끼어들기 0)');
+    expect(totalQuestions(report.summary)).toBe(3);
+    expect(totalQuestions({ ...report.summary, answers: null })).toBe(
+      verdictCounts(report.summary).reduce((sum, { count }) => sum + count, 0),
+    );
   });
 
   it('피드백은 잘한 점·아쉬운 점·예시 답 중 하나라도 있으면 펼칠 수 있음', () => {

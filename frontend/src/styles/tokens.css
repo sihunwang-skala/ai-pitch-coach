@@ -265,7 +265,7 @@
   --radius-qa-inner: 18px; /* 위원 카드 · 대화 칸 */
   --radius-qa-bubble-tail: 4px; /* 말풍선 꼬리 쪽 모서리 */
   --size-qa-list: 500px; /* 왼쪽 질문 목록 너비 */
-  --size-qa-pane: 488px; /* 질문 목록 · 대화 칸 높이 (넘으면 스크롤) */
+  --size-qa-pane: 337px; /* 질문 목록 · 대화 칸 높이 (넘으면 스크롤) */
   --size-qa-badge: 36px; /* 위원 카드 두 글자 동그라미 */
   --size-qa-number: 28px; /* 질문 번호 칸 · + 버튼 */
   --size-qa-mini: 22px; /* 대화 속 위원 한 글자 동그라미 */
@@ -273,6 +273,7 @@
   --size-qa-dot: 7px; /* 꼬리질문 판정 점 */
   --size-qa-chip-dot: 6px; /* 칩 안 점 */
   --font-qa-stat: 28px; /* 이번 질의응답 전체의 큰 숫자 */
+  --font-qa-card-title: 17px; /* 평가위원별로 보면 · 질문과 꼬리질문 제목 */
   --font-qa-thread: 16px; /* 대화 칸 제목 */
   --space-qa-thread-x: 22px; /* 대화 칸 좌우 여백 */
   --size-qa-empty-icon: 64px; /* 끝난 연습 없음 동그라미 */

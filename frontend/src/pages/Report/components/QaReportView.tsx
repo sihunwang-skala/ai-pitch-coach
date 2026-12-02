@@ -8,9 +8,8 @@ import {
   evaluatorBadge,
   evaluatorCountsText,
   evaluatorTone,
-  LONG_ANSWER_SEC,
   toggleNextRound,
-  totalsText,
+  totalQuestions,
   verdictCountTone,
   verdictCounts,
   type QaTone,
@@ -59,14 +58,15 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
         </div>
       </section>
 
-      <section className={styles.card} aria-labelledby="qa-totals-title">
+      {/* 피그마 v5 수정본: 제목 옆 답변 수 글과 평균 답변 시간 칸을 빼고, 맨 앞에 바탕 없는 '전체 질문' */}
+      <section className={`${styles.card} ${styles.totalsCard}`} aria-labelledby="qa-totals-title">
         <div className={styles.cardHead}>
-          <h2 id="qa-totals-title" className={styles.cardTitle}>
+          <h2 id="qa-totals-title" className={`${styles.cardTitle} ${styles.cardTitleSmall}`}>
             이번 질의응답 전체
           </h2>
-          <span className={styles.cardNote}>{totalsText(report.summary)}</span>
         </div>
         <dl className={styles.totals}>
+          <Total label="전체 질문" value={totalQuestions(report.summary)} unit="개" />
           {verdictCounts(report.summary).map(({ verdict, count }) => (
             <Total
               key={verdict}
@@ -76,12 +76,6 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
               tone={verdictCountTone(verdict)}
             />
           ))}
-          <Total
-            label="평균 답변 시간"
-            value={report.summary.avgSeconds === null ? '–' : Math.round(report.summary.avgSeconds)}
-            unit={report.summary.avgSeconds === null ? '' : '초'}
-            tone={(report.summary.avgSeconds ?? 0) > LONG_ANSWER_SEC ? 'warn' : 'good'}
-          />
         </dl>
       </section>
 
@@ -108,18 +102,18 @@ export function QaReportView({ proposalId, report }: QaReportViewProps) {
   );
 }
 
-// 카드 제목 + 오른쪽으로 이어지는 가는 선
+// 카드 제목 (피그마 v5 수정본: 제목 옆 가는 선 없음)
 export function CardHead({ id, title }: { id: string; title: string }) {
   return (
     <div className={styles.cardHead}>
       <h2 id={id} className={styles.cardTitle}>
         {title}
       </h2>
-      <span className={styles.cardRule} aria-hidden="true" />
     </div>
   );
 }
 
+// 숫자 칸. tone이 없으면 바탕 없이 검은 숫자 ('전체 질문')
 function Total({
   label,
   value,
@@ -127,12 +121,18 @@ function Total({
   tone,
 }: {
   label: string;
-  value: number | string;
+  value: number;
   unit: string;
-  tone: QaTone;
+  tone?: QaTone;
 }) {
   return (
-    <div className={`${styles.total} ${styles[tone]}`}>
+    <div
+      className={
+        tone === undefined
+          ? `${styles.total} ${styles.totalPlain}`
+          : `${styles.total} ${styles[tone]}`
+      }
+    >
       <dt className={styles.totalLabel}>{label}</dt>
       <dd className={styles.totalValue}>
         <span className={styles.totalNumber}>{value}</span>

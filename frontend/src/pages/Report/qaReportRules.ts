@@ -11,7 +11,7 @@ import type {
   QaVerdict,
 } from '@/types/api';
 
-// 요약 칸 순서 (Q&A 서버 안내: 맞음, 부분 맞음, 틀림, 모름 + 평균 답변 시간)
+// 요약 칸 순서 (Q&A 서버 안내: 맞음, 부분 맞음, 틀림, 모름. 피그마는 그 앞에 '전체 질문')
 export const VERDICT_ORDER: QaVerdict[] = ['맞음', '부분 맞음', '틀림', '모름'];
 
 // 판정별 답 수. 서버가 안 준 판정은 0
@@ -59,9 +59,6 @@ export function verdictCountTone(verdict: QaVerdict): QaTone {
   return verdict === '모름' ? 'warn' : verdictTone(verdict);
 }
 
-// 평균 답변 시간이 이 초를 넘으면 주황 (질문 하나에 30초 안쪽으로 답하는 게 보통 권하는 길이)
-export const LONG_ANSWER_SEC = 30;
-
 // 위원 카드 오른쪽 판정: 잘 받아냄 · 흔들림 · 막힘 · 평가하지 못함
 export function evaluatorTone(verdict: string): QaTone {
   if (verdict === '잘 받아냄') return 'good';
@@ -99,8 +96,10 @@ export function formatAnswerTime(sec: number | null): string | null {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-// 질문 묶음의 대화 시간 = 답한 시간의 합 (피그마 '대화 3:09'). 하나도 모르면 null
+// 질문 묶음의 대화 시간 (피그마 '대화 3:09'): Q&A가 잰 시간(질문을 읽기 시작해서 마지막 답이 끝날 때까지, #196).
+// 그 칸이 없는 리포트는 답한 시간의 합. 하나도 모르면 null
 export function setDuration(set: QaQuestionSet): number | null {
+  if (set.talkSeconds != null) return set.talkSeconds;
   const times = set.items.map((item) => item.seconds).filter((sec): sec is number => sec !== null);
   return times.length === 0 ? null : times.reduce((sum, sec) => sum + sec, 0);
 }
@@ -135,14 +134,10 @@ export function evaluatorCountsText(card: QaEvaluatorCard): string {
   ].join(' · ');
 }
 
-// 이번 질의응답 전체 옆 '답변 18개 (첫 답변 8 · 꼬리질문 9 · 끼어들기 1)'
-export function totalsText(summary: QaReportSummary): string {
-  const detail = [
-    `첫 답변 ${summary.first ?? 0}`,
-    `꼬리질문 ${summary.followups ?? 0}`,
-    `끼어들기 ${summary.interjections ?? 0}`,
-  ].join(' · ');
-  return `답변 ${summary.answers ?? 0}개 (${detail})`;
+// 이번 질의응답 전체의 '전체 질문' = 답한 질문 수 (꼬리질문·끼어들기 포함, 판정 칸 넷의 합과 같음).
+// 서버가 답한 수를 안 주면 판정 수를 더함
+export function totalQuestions(summary: QaReportSummary): number {
+  return summary.answers ?? verdictCounts(summary).reduce((sum, { count }) => sum + count, 0);
 }
 
 // 대화 속 한 줄의 머리글과 색

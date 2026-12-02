@@ -619,6 +619,9 @@ export type QaVerdict = '맞음' | '부분 맞음' | '틀림' | '모름';
 
 export interface QaReport {
   practice: number; // 몇 번째 연습 (녹화를 새로 해도 이어짐)
+  // 아래 ?가 붙은 칸은 Q&A #196 · 백엔드 be-qa-report-fields부터 옴. 그 전 서버나 예전에 저장한 리포트는 없거나 null
+  practicedAt?: string | null; // 이 연습이 끝난 시각 (ISO-8601, UTC)
+  practiceDates?: Record<string, string> | null; // 연습 번호 → 끝난 시각 (Q&A 서버가 지금 들고 있는 연습만)
   summary: QaReportSummary;
   evaluators: QaEvaluatorCard[]; // 위원별 카드
   sets: QaQuestionSet[]; // 질문과 꼬리질문 묶음 (위원이 처음 물은 질문 하나 + 그 꼬리질문·끼어들기)
@@ -641,6 +644,7 @@ export interface QaEvaluatorCard {
   key: string; // business · tech · security · price · people · external
   name: string; // 예 "기술 평가위원"
   verdict: string;
+  looksAt?: string | null; // 위원이 보는 것 (예 "구조, 개발, 데이터, AI …")
   questions: number | null;
   followups: number | null;
   interjections: number | null;
@@ -655,6 +659,7 @@ export interface QaQuestionSet {
   status: string;
   followups: number | null;
   interjections: number | null;
+  talkSeconds?: number | null; // 대화 시간: 질문을 읽기 시작해서 마지막 답변이 끝날 때까지(초)
   items: QaAnswerItem[];
 }
 
@@ -662,6 +667,7 @@ export type QaItemKind = 'question' | 'followup' | 'interjection';
 
 export interface QaAnswerItem {
   n: number;
+  ref?: string | null; // 묶음 안 번호: 질문 "3", 꼬리질문·끼어들기 "3-1"
   kind: QaItemKind;
   label: string | null; // 예 "질문" · "꼬리질문"
   question: string;
@@ -680,11 +686,13 @@ export interface QaAnswerItem {
   interruptKind: string | null;
 }
 
-// 답변 없음 · 받아쓰기 실패 · 시간이 없어 묻지 못함
+// 답 못함(모름) · 답변 없음 · 받아쓰기 실패 · 시간이 없어 묻지 못함
 export interface QaUnanswered {
   question: string;
   kind: QaItemKind;
   reason: string;
+  ref?: string | null; // items의 ref와 같은 번호. 시간이 없어 묻지 못한 질문은 null
+  evaluator?: string | null; // 위원 key
 }
 
 // next: 다음 연습에 나옴 · later: 맞혀서 몇 회차 뒤 한 번 더 · done: 두 번 맞혀 끝 (화면은 next만 보여도 됨)

@@ -29,6 +29,8 @@ const BASE_NEXT: QaComingQuestion[] = [
 
 const REPORT: Omit<QaReport, 'comingBack'> = {
   practice: 2,
+  practicedAt: '2026-12-02T03:10:00+00:00',
+  practiceDates: { '1': '2026-12-01T09:00:00+00:00', '2': '2026-12-02T03:10:00+00:00' },
   summary: {
     verdicts: { 맞음: 2, '부분 맞음': 2, 틀림: 1, 모름: 1 },
     avgSeconds: 21.4,
@@ -97,6 +99,7 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
       status: '보통',
       followups: 1,
       interjections: 0,
+      talkSeconds: 74, // Q&A가 잰 대화 시간 (#196). 다른 묶음은 없어서 답한 시간의 합으로 보임
       items: [
         {
           n: 1,
@@ -234,6 +237,14 @@ const REPORT: Omit<QaReport, 'comingBack'> = {
     },
   ],
   unanswered: [
+    // '답 못함'(모름)도 옴 (#196)
+    {
+      question: '유지보수 비용이 다른 곳보다 높은 이유는요?',
+      kind: 'question',
+      reason: '답 못함',
+      ref: '3',
+      evaluator: 'price',
+    },
     { question: '도입 뒤 교육은 몇 번 하나요?', kind: 'question', reason: '시간이 없어 묻지 못함' },
   ],
 };

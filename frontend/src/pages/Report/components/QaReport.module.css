@@ -16,7 +16,7 @@
   box-shadow: 0 6px 20px var(--color-shadow);
 }
 
-/* 카드 제목 줄: 제목 + 가는 선 (+ 오른쪽 범례) */
+/* 카드 제목 줄: 제목 (+ 오른쪽 범례). 피그마 v5 수정본에서 제목 옆 가는 선은 빠짐 */
 .cardHead {
   display: flex;
   align-items: center;
@@ -26,16 +26,14 @@
 
 .cardTitle {
   margin: 0;
-  font-size: var(--font-lead);
+  font-size: var(--font-qa-card-title);
   font-weight: var(--font-weight-bold);
   color: var(--color-text);
   white-space: nowrap;
 }
 
-.cardRule {
-  flex: 1;
-  height: var(--border-width);
-  background: var(--color-border);
+.cardTitleSmall {
+  font-size: var(--font-lead);
 }
 
 .cardNote {
@@ -227,6 +225,10 @@ button.chip:focus-visible {
 }
 
 /* ── 이번 질의응답 전체 ── */
+.totalsCard {
+  gap: var(--space-3);
+}
+
 .totals {
   margin: 0;
   display: grid;
@@ -259,6 +261,13 @@ button.chip:focus-visible {
   color: var(--color-text-sub);
 }
 
+/* '전체 질문': 바탕 없이 검은 숫자 */
+.totalPlain {
+  --tone: var(--color-text);
+
+  background: transparent;
+}
+
 .totalNumber {
   font-size: var(--font-qa-stat);
   font-weight: var(--font-weight-bold);
@@ -268,6 +277,7 @@ button.chip:focus-visible {
 /* ── 질문과 꼬리질문 ── */
 .legend {
   display: flex;
+  margin-left: auto;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2-5);
@@ -294,12 +304,12 @@ button.chip:focus-visible {
   gap: var(--space-4-5);
 }
 
-/* 왼쪽 질문 목록 — 넘으면 스크롤 */
+/* 왼쪽 질문 목록 — 높이는 대화 칸과 같게 고정, 넘으면 스크롤 (피그마 '대화가 짧을 때'도 같은 높이) */
 .questionList {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  max-height: var(--size-qa-pane);
+  height: var(--size-qa-pane);
   margin: 0;
   padding: 0 var(--space-4) 0 0;
   overflow-y: auto;
@@ -402,7 +412,7 @@ button.chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-3-5);
-  max-height: var(--size-qa-pane);
+  height: var(--size-qa-pane);
   padding: var(--space-4-5) var(--space-qa-thread-x);
   overflow-y: auto;
   border-radius: var(--radius-qa-inner);
