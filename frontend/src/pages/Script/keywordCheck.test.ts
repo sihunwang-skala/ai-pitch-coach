@@ -3,7 +3,9 @@ import { MAX_COACH_QUESTION } from '@/api/coach';
 import type { CoachAnswer, CoachSuggestion, ScriptKeyword, ScriptSlide } from '@/types/api';
 import {
   NO_SUGGESTION_TEXT,
+  caretAfter,
   findPlaceSlideNo,
+  keywordSentence,
   keywordQuestion,
   suggestionHasKeyword,
   toAdvice,
@@ -85,6 +87,28 @@ describe('suggestionHasKeyword', () => {
 
   it('추천 문장에 키워드가 없으면 false', () => {
     expect(suggestionHasKeyword(SUGGESTION, '24시간 관제')).toBe(false);
+  });
+});
+
+describe('keywordSentence', () => {
+  it('키워드로 틀 문장을 만듦 (앞뒤 공백은 뺌)', () => {
+    expect(keywordSentence(' 보안 인증(ISMS-P) ')).toBe(
+      '보안 인증(ISMS-P)도 함께 말씀드리겠습니다.',
+    );
+  });
+});
+
+describe('caretAfter', () => {
+  it('넣은 문장 바로 뒤', () => {
+    expect(caretAfter('앞 문장. 넣은 문장. 뒤 문장.', '넣은 문장.')).toBe(12);
+  });
+
+  it('같은 문장이 여러 번이면 마지막 것 뒤', () => {
+    expect(caretAfter('가. 가.', '가.')).toBe(5);
+  });
+
+  it('못 찾으면 글 끝', () => {
+    expect(caretAfter('고친 글', '넣은 문장.')).toBe(4);
   });
 });
 

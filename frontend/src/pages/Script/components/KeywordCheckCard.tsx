@@ -12,6 +12,7 @@ import {
   findPlaceSlideNo,
   getPlaceText,
   isIncluded,
+  keywordSentence,
   sortMissingFirst,
   suggestionHasKeyword,
   type KeywordAdvice,
@@ -26,7 +27,8 @@ interface KeywordCheckCardProps {
   isBusy: boolean; // 넣는 중이거나 AI가 고치는 중이면 넣기 버튼을 끔
   errorMessage: string | null; // 넣지 못했을 때 문구
   onAsk: (keyword: ScriptKeyword) => void; // [넣을 문장 추천]
-  onInsert: (suggestion: CoachSuggestion) => void; // [넣기] · [N장에 넣기]
+  // [넣기] · [N장에 키워드만 넣기]. polish = 틀 문장이라 넣은 뒤 다듬어 달라고 알릴지
+  onInsert: (suggestion: CoachSuggestion, polish: boolean) => void;
 }
 
 export function KeywordCheckCard({
@@ -63,14 +65,19 @@ export function KeywordCheckCard({
         </button>
       );
     }
-    // 추천이 없거나 실패했을 때 · 추천 문장에 키워드가 없을 때 쓰는 길: 키워드 글자만 장 끝에 넣음
+    // 추천이 없거나 실패했을 때 · 추천 문장에 키워드가 없을 때 쓰는 길: 키워드로 만든 틀 문장을 장 끝에 넣음
     const placeNo = findPlaceSlideNo(keyword, slides, currentNo);
     const keywordOnly = (
       <button
         type="button"
         className={`${styles.tool} ${styles.insertButton}`}
         disabled={isBusy}
-        onClick={() => onInsert({ slideNo: placeNo, text: keyword.text, after: null, seconds: 0 })}
+        onClick={() =>
+          onInsert(
+            { slideNo: placeNo, text: keywordSentence(keyword.text), after: null, seconds: 0 },
+            true,
+          )
+        }
       >
         {placeNo}장에 키워드만 넣기
       </button>
@@ -93,7 +100,7 @@ export function KeywordCheckCard({
               type="button"
               className={`${styles.tool} ${styles.insertButton}`}
               disabled={isBusy}
-              onClick={() => onInsert(suggestion)}
+              onClick={() => onInsert(suggestion, false)}
             >
               넣기
             </button>

@@ -392,6 +392,12 @@
   margin-top: var(--space-1);
 }
 
+/* 키워드 틀 문장을 넣은 뒤 입력 칸 아래 한 줄 */
+.polishHint {
+  font-size: var(--font-sm);
+  color: var(--color-primary);
+}
+
 /* 코치가 추천한 'N장 · 문장' (또는 추천이 없을 때 안내) + 넣기 버튼 */
 .advice {
   display: flex;

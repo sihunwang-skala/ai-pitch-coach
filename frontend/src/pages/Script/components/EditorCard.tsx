@@ -1,12 +1,21 @@
 // pages/Script/components/EditorCard.tsx — 가운데 카드 (피그마 article.card.editor)
 // 위: 제목 + 'AI 초안' 칩 / 큰 장표 / 스크립트 입력 칸 + AI로 고치기 / 아래: 키워드 칩 · 저장 상태 · 다음 장
 // 장을 바꾸면 ScriptPage가 key를 바꿔 이 카드를 새로 만듦 → 쓰던 글(state)이 그 장의 글로 다시 시작됨
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
+import { caretAfter } from '../keywordCheck';
 import { REWRITE_TOOLS, getSaveText, getSlideHeading } from '../scriptSlides';
 import styles from './cards.module.css';
 import { SlideImage } from './SlideImage';
+
+// 키워드 반영 카드에서 방금 이 장에 넣은 문장 (ScriptPage가 넣은 장일 때만 넘김)
+export interface InsertedText {
+  slideNo: number;
+  text: string; // 넣은 문장
+  polish: boolean; // 틀 문장이라 '다듬어 주세요'를 보여 줄지
+  id: number; // 넣을 때마다 새 값 → 다시 커서를 옮김
+}
 
 interface EditorCardProps {
   slide: ScriptSlide; // 지금 쓰는 장 (저장된 값)
@@ -21,6 +30,7 @@ interface EditorCardProps {
   onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<string | null>;
   onNext: () => void;
   onImageError: () => void; // 장표 그림을 못 불러옴 (주소 만료 등)
+  inserted: InsertedText | null; // 방금 이 장에 넣은 문장. 넣은 문장 끝에 커서를 둠
 }
 
 export function EditorCard({
@@ -35,6 +45,7 @@ export function EditorCard({
   onRewrite,
   onNext,
   onImageError,
+  inserted,
 }: EditorCardProps) {
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
@@ -51,9 +62,25 @@ export function EditorCard({
   }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // 키워드 반영 카드에서 넣으면 입력 칸에 들어가 넣은 문장 끝에 커서를 둠 → 바로 이어서 다듬을 수 있게
+  // 넣은 글은 이 카드가 그 장의 글로 따라간 뒤(그림을 그린 뒤)라 칸의 지금 글에서 자리를 셈
+  const insertedId = inserted?.id ?? null;
+  const insertedText = inserted?.text ?? '';
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (insertedId === null || textarea === null) return;
+    const caret = caretAfter(textarea.value, insertedText);
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+  }, [insertedId, insertedText]);
+  // '다듬어 주세요' 한 줄 — 틀 문장을 넣었을 때만. 글을 고치기 시작하면 숨김
+  const [polishedId, setPolishedId] = useState<number | null>(null);
+  const showPolish = inserted !== null && inserted.polish && polishedId !== inserted.id;
+
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setDraft(event.target.value);
     setUndoText(null); // 고친 글을 손보기 시작하면 되돌리기는 없앰
+    if (inserted !== null) setPolishedId(inserted.id); // 다듬기 시작했으니 안내를 숨김
   }
 
   // 입력 칸에서 나갈 때 (다른 곳을 누르거나 Tab) 저장 — 저장 버튼이 따로 없음
@@ -151,6 +178,11 @@ export function EditorCard({
           onBlur={handleBlur}
           aria-label={`${slide.slideNo}장에서 말할 내용`}
         />
+        {showPolish && (
+          <p className={styles.polishHint} role="status">
+            넣은 문장을 발표에 맞게 다듬어 주세요
+          </p>
+        )}
       </section>
 
       {errorMessage !== null && (

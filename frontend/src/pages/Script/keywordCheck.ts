@@ -52,6 +52,19 @@ export function toAdvice(keywordId: number, answer: CoachAnswer): KeywordAdvice 
   return { keywordId, status: 'found', suggestion: answer.suggestion };
 }
 
+// 추천을 못 받았을 때 넣을 틀 문장 — 키워드 글자만 붙이면 앞 문장과 끊겨서 문장으로 넣음 (#257 은주 님 · 승민 님)
+// 조사가 '도'라 키워드 끝 글자와 상관없이 맞음. 넣은 뒤 사용자가 발표에 맞게 다듬음
+export function keywordSentence(keyword: string): string {
+  return `${keyword.trim()}도 함께 말씀드리겠습니다.`;
+}
+
+// 넣은 문장 바로 뒤 커서 자리 — 그 장 글에서 넣은 문장을 찾아 끝. 못 찾으면(그 사이 고쳐짐) 글 끝
+// 같은 문장이 여러 번 있으면 마지막 것 (장 끝에 넣는 일이 많아서)
+export function caretAfter(text: string, sentence: string): number {
+  const index = text.lastIndexOf(sentence.trim());
+  return index === -1 ? text.length : index + sentence.trim().length;
+}
+
 // 추천 문장에 그 키워드가 들어 있는지 — 엔진이 키워드 없는 문장을 줄 때가 있어서, 없으면 넣기 전에 알려 줌
 export function suggestionHasKeyword(suggestion: CoachSuggestion, keyword: string): boolean {
   return includesCompact(suggestion.text, keyword);
