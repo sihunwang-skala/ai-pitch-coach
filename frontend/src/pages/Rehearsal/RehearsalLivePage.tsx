@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { watchAnalysis } from '@/lib/analysisWatch';
-import { createLiveTimeline } from '@/lib/media';
+import { createTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
@@ -25,6 +25,7 @@ import { EMPTY_LIVE_METRICS } from './emptyLiveMetrics';
 import { getNextAttemptNo } from './nextAttemptNo';
 import { useCountdown } from './useCountdown';
 import { useLiveCaption } from './useLiveCaption';
+import { useLiveVision } from './useLiveVision';
 import { useRecorder, type RecorderState } from './useRecorder';
 import shared from './shared.module.css';
 import styles from './RehearsalLivePage.module.css';
@@ -52,6 +53,7 @@ function Live({ proposalId }: { proposalId: number }) {
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
   const liveCaption = useLiveCaption(proposalId, stream, recorder.state); // 녹화 중 음성을 받아쓰기 서버로
+  const liveVision = useLiveVision(videoRef, recorder.state); // 녹화 중 카메라 화면에서 시선·몸짓을 감지
   const submit = useSubmitRehearsalMutation(proposalId);
   const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
   const { data: attempts } = useAttemptsQuery(proposalId);
@@ -103,7 +105,7 @@ function Live({ proposalId }: { proposalId: number }) {
         source: 'RECORDING',
         video,
         fileName: 'rehearsal.webm',
-        timeline: createLiveTimeline(live),
+        timeline: createTimeline(liveVision.finish(), live),
         onUploadProgress: setUploadRatio,
       },
       { onSuccess: (attempt) => setAnalyzing({ attemptId: attempt.attemptId, videoSec }) },
