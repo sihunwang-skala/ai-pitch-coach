@@ -516,6 +516,8 @@ def _from_numbers(cross, sents, texts, reqs):
     for x in (cross or {}).get("mismatches", []):
         if x.get("kind") not in C.SURE_STATUSES:
             continue
+        prefix = "num" if x["source"] == "제안서" else "alt"
+        key = f"{prefix}|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}"
         sp = {"said": True, "t": x["t"], "quote": x["sentence"][:120]}
         said_ev = speech_ref(x["sentence"], sents, t=x["t"])
         link = link_requirements(x["doc"] + " " + x["sentence"], reqs)
@@ -527,14 +529,15 @@ def _from_numbers(cross, sents, texts, reqs):
                 # 발표 값이 RFP 기준과는 같고 제안서와만 다름(crosscheck ②, 구현기록 185) — 평가위원은 "RFP에 맞춘 건지, 제안서가 맞는지"를 묻는다
                 q = (f"{name}에는 '{x['doc_frag']}'인데 발표에서는 RFP 기준과 같은 '{x['said']}'{_ida(x['said'])} 하셨습니다. "
                      "어느 쪽이 확정된 값입니까?")
-            rows.append(_row(T_NUM, f"num|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
+            rows.append(_row(T_NUM, key, q,
                              [doc_ref(src, x["doc"], texts), said_ev], sp, link, "needs_evidence", "adversarial",
+                             _quote_order=(x.get("overlap", 0), -x["t"]) if said_ev else None,
                              detail={"said": x["said"], "doc_frag": x["doc_frag"], "unit": x["unit"],
                                      "same_as_rfp": bool(x.get("same_as_rfp"))}))
         else:
             rs = reason_near(x["t"], sents)
             q = (f"RFP는 '{x['doc_frag']}'인데 발표에서는 '{x['said']}'{_ida(x['said'])} 하셨습니다. 다르게 제안한 근거는 무엇입니까?")
-            rows.append(_row(T_ALT, f"alt|{llm.norm(x['doc'])[:40]}|{llm.norm(x['doc_frag'])}", q,
+            rows.append(_row(T_ALT, key, q,
                              [doc_ref("RFP", x["doc"], texts), said_ev], sp, link,
                              "supported" if rs["said"] else "needs_reasoning", "neutral" if rs["said"] else "adversarial",
                              weight=REASONED_WEIGHT if rs["said"] else None, reason=rs,
@@ -1009,7 +1012,13 @@ def build(project, report, prev_report=None, msgs_in=None):
             + _from_risks(project, texts, reqs))
     # 같은 key는 하나만(앞의 것 = 더 구체적인 출처가 먼저 오게 위 순서를 둠)
     seen, uniq = set(), []
+    number_quotes = {}
     for r in rows:
+        # 같은 제안서 수치를 여러 번 말했으면 검증된 인용 중 문맥 겹침이 큰 발화를 고른다.
+        # key 중복 제거와 점수·순위 계산에는 기존 행을 그대로 쓴다.
+        order = r.pop("_quote_order", None)
+        if order is not None and (r["key"] not in number_quotes or order > number_quotes[r["key"]][0]):
+            number_quotes[r["key"]] = (order, r)
         if r["key"] in seen:
             continue
         seen.add(r["key"])
@@ -1034,6 +1043,11 @@ def build(project, report, prev_report=None, msgs_in=None):
         r["id"] = f"QM-{i + 1:03d}"
         r["rank"] = i + 1
         r.pop("_weight", None)
+        # 다른 재료와 합쳐진 장면은 각 근거가 같은 시각을 가리켜야 한다.
+        if r["key"] in number_quotes and not r.get("merged"):
+            quote = number_quotes[r["key"]][1]
+            for field in ("question", "detail", "speech_ref", "said_at", "evidence_refs"):
+                r[field] = quote[field]
     # 행 안의 칸 순서를 형식 설명(모듈 맨 위) 순서로 맞춘다 — 사람이 report.json을 열어 읽기 쉽게
     order = ("id", "rank", "type", "question", "question_type", "requirement_refs", "evidence_refs", "speech_ref", "said_at",
              "status", "answer_status", "practice", "priority", "carried_from", "persona", "persona_name", "attitude",
