@@ -26,7 +26,7 @@ PARTIAL_S = 4.0
 MAX_ANSWER_S = 240.0
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
-SILENCE_S = 5.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
+SILENCE_S = 7.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
 SILENCE_NOTE = "말씀이 없으셔서 끼어들겠습니다. 어려우시면 아는 부분만 먼저 말씀해 주세요."
 NO_SOUND_RMS = 40.0                  # quieter than this the whole time: nothing is coming in at all
 VOICED_RMS = 250.0                   # PCM16: quieter than this is treated as silence (no call is made for silent audio)
@@ -302,7 +302,7 @@ class VoiceSession:
             self.partial_at = len(self.buf); self.partial_task = self._bg(self._partial())
 
     async def _silence_cut(self):
-        """5 s of silence while answering. First time: say so and let the person go on (what was said so far is kept). Second time for the
+        """7 s of silence while answering. First time: say so and let the person go on (what was said so far is kept). Second time for the
         same question: the answer is over (the normal end of an answer, which also says why nothing was heard)."""
         if self.state != "listening": return
         t0 = self.answer_t0
@@ -317,7 +317,7 @@ class VoiceSession:
         if self.state != "listening" or t0 != self.answer_t0: return
         said = heal_spacing(f"{done} {extra}".strip(), self.vocab)
         self.carry = f"{self.carry} {said}".strip(); self.carry_s += round(len(self.buf) / 2 / IN_RATE, 1)
-        self.state = "asking"; await self._event({"type": "AGENT_INTERJECTED", "kind": "silence", "reason": "정적 5초"})
+        self.state = "asking"; await self._event({"type": "AGENT_INTERJECTED", "kind": "silence", "reason": "정적 7초"})
         await self._event({"type": "AGENT_THINKING"})
         await self.ask(SILENCE_NOTE, interjection=True)
 
