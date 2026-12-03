@@ -12,6 +12,7 @@ import com.captainq.coach.script.dto.ScriptRewriteResponse;
 import com.captainq.coach.script.dto.ScriptSlideResponse;
 import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -46,7 +47,7 @@ class ScriptRewriteServiceTest {
         when(dailyUsageLimiter.use(UsageFeature.SCRIPT_REWRITE)).thenReturn(DAY);
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", "SHORTER"))
-                .thenReturn(new EngineScriptRewrite("  고친 글  ", List.of(), List.of(), 0.6));
+                .thenReturn(new EngineScriptRewrite("  고친 글  ", List.of(), List.of(), 0.6, List.of()));
         ScriptSlideResponse preview = new ScriptSlideResponse(3, "제목", null, null, "고친 글", true, 1, null, 0);
         when(scriptService.previewRewritten(7L, 3, "고친 글")).thenReturn(preview);
 
@@ -99,7 +100,7 @@ class ScriptRewriteServiceTest {
         when(dailyUsageLimiter.use(UsageFeature.SCRIPT_REWRITE)).thenReturn(DAY);
         when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
         when(engineClient.rewriteScriptSlide("p1", 3, "지금 글", "REWRITE"))
-                .thenReturn(new EngineScriptRewrite("500통 줄어듭니다", List.of("500통"), List.of(), null));
+                .thenReturn(new EngineScriptRewrite("500통 줄어듭니다", List.of("500통"), List.of(), null, List.of()));
 
         assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_UNVERIFIED_NUMBER);
         verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
@@ -107,15 +108,43 @@ class ScriptRewriteServiceTest {
 
     @Test
     void 표시가_빠진_글은_버림() { // #266 은주 2: [동작]·끊어 읽기가 빠지면 리허설 동작 판정이 없어짐
-        givenEngineReturns("REWRITE", new EngineScriptRewrite("고친 글", List.of(), List.of("[손바닥 펼침]"), null));
+        givenEngineReturns("REWRITE", new EngineScriptRewrite("고친 글", List.of(), List.of("[손바닥 펼침]"), null, List.of()));
 
         assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_MISSING_MARKS);
         verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
     }
 
     @Test
+    void 숫자의_조건이나_뜻이_바뀐_글은_버리고_503() { // W3 C7: changed_conditions가 비어 있지 않으면 거절
+        givenEngineReturns("REWRITE",
+                new EngineScriptRewrite("기준 30%를 달성했습니다", List.of(), List.of(), null, List.of("기준 → 달성")));
+
+        assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING);
+        verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
+        verify(dailyUsageLimiter, never()).refundIfNotRunning(any(), any(), any()); // LLM은 이미 불렀으니 숫자와 같이 안 돌려줌
+    }
+
+    @Test
+    void 바뀐_조건이_없거나_칸이_없는_옛_응답이면_고친_글을_줌() { // 엔진 W-E2 전 응답에는 changed_conditions가 없음 → null
+        when(scriptService.previewRewritten(7L, 3, "고친 글")).thenReturn(PREVIEW);
+
+        givenEngineReturns("REWRITE", new EngineScriptRewrite("고친 글", List.of(), List.of(), null, null));
+        assertThat(service.rewrite(7L, 3, ScriptRewriteMode.REWRITE)).isEqualTo(ScriptRewriteResponse.of(PREVIEW, false, false));
+
+        givenEngineReturns("TONE", new EngineScriptRewrite("고친 글", List.of(), List.of(), null, List.of()));
+        assertThat(service.rewrite(7L, 3, ScriptRewriteMode.TONE)).isEqualTo(ScriptRewriteResponse.of(PREVIEW, false, false));
+    }
+
+    @Test
+    void 뜻_바뀜_오류는_C7_문구와_503() {
+        assertThat(ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING.getMessage())
+                .isEqualTo("AI 수정안이 숫자의 조건이나 뜻(예: 기준 → 달성, 이상 → 미만)을 바꿔서 쓰지 않았어요. 다시 시도해 주세요.");
+    }
+
+    @Test
     void 더_짧게가_85퍼센트보다_길면_글은_주고_거의_안_줄었다고_표시() {
-        givenEngineReturns("SHORTER", new EngineScriptRewrite("고친 글", List.of(), List.of(), 0.87));
+        givenEngineReturns("SHORTER", new EngineScriptRewrite("고친 글", List.of(), List.of(), 0.87, List.of()));
         when(scriptService.previewRewritten(7L, 3, "고친 글")).thenReturn(PREVIEW);
 
         ScriptRewriteResponse result = service.rewrite(7L, 3, ScriptRewriteMode.SHORTER);
@@ -128,7 +157,7 @@ class ScriptRewriteServiceTest {
     void 저장_상한보다_긴_글은_마지막_문장_끝에서_자르고_잘렸다고_표시() {
         String sentence = "가".repeat(99) + "."; // 100자 문장
         String longText = sentence.repeat(ScriptSlide.MAX_TEXT_LENGTH / 100) + "나".repeat(30);
-        givenEngineReturns("REWRITE", new EngineScriptRewrite(longText, null, null, null));
+        givenEngineReturns("REWRITE", new EngineScriptRewrite(longText, null, null, null, List.of()));
         String cut = sentence.repeat(ScriptSlide.MAX_TEXT_LENGTH / 100);
         when(scriptService.previewRewritten(7L, 3, cut)).thenReturn(PREVIEW);
 
