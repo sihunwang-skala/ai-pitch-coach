@@ -169,7 +169,9 @@ def pick_slide_marks(timeline, video_marks, estimated):
       ③ 실제 전환이 잡혔으면 쪽을 못 알아봐도 영상 구간 경계·slide_id(다시 돌아간 장)는 그대로 둔다 (#348 지원)
       ④ 못 알아본 구간은 그 구간 안(m.t − SCRIPT_PAGE_SLACK ≤ 첫 대사 < 다음 표시)에서 말하기 시작한 대본 장으로만 채운다
          → 장을 넘기고 몇 초 뒤에 말을 시작해도 앞 장 번호로 채우지 않음 (#348 은주·지원)
-      ⑤ 그런 장이 없으면 같은 slide_id의 앞선 방문 장 번호를 따른다 (다시 돌아간 장)
+         구간 끝은 다음 표시와 그 구간의 실측 끝(m.end, PPT가 사라진 시각) 중 이른 쪽 — slide_info와 같은 끝 (#348 지원)
+      ⑤ 같은 slide_id(다시 돌아간 장)는 쪽이 갈리지 않게: 영상이 알아본 쪽이 있으면 그것을, 없으면 앞선 방문의 추정을 따르고,
+         앞선 추정과 이번 대본 추정이 다르면 채우지 않는다 (#348 지원)
       ⑥ 채울 번호가 바로 앞·뒤 구간의 장 번호와 같으면 채우지 않는다 — 다른 장이라고 볼 근거가 없음 (#348 은주)
       채운 구간은 page_estimated=True. 근거가 없으면 그대로 None ("?")
     """
@@ -179,19 +181,31 @@ def pick_slide_marks(timeline, video_marks, estimated):
     marks = [dict(m) for m in video_marks]
     if len(marks) == 1 and marks[0].get("page") is None and known:
         return timeline, "영상에서 발표 자료의 쪽을 알아보지 못해 장 구분은 대본으로 추정했습니다"
+    # 같은 slide_id(영상에서 같은 장으로 본 구간)의 쪽: 영상이 직접 알아본 쪽이 있으면 그것이 기준 (어느 방문이든)
+    confirmed = {m["slide_id"]: m["page"] for m in reversed(marks)
+                 if m.get("slide_id") is not None and m.get("page") is not None}
+    guessed = {}  # slide_id → 앞선 방문에서 대본 추정으로 채운 쪽
     for i, m in enumerate(marks):
         if m.get("page") is not None:
             continue
+        # 구간 끝 = 다음 표시와 이 구간의 실측 끝(PPT가 화면에서 사라진 시각) 중 이른 쪽 — slide_info가 자르는 끝과 같게 (#348 지원)
         end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
+        if m.get("end") is not None:
+            end = min(end, m["end"])
         inside = [e for e in known if m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < end]
         page = inside[0]["n"] if inside else None
-        if page is None and m.get("slide_id") is not None:
-            first = next((x for x in marks[:i] if x.get("slide_id") == m["slide_id"] and x.get("page") is not None), None)
-            page = first["page"] if first else None
+        sid = m.get("slide_id")
+        if sid in confirmed:
+            page = confirmed[sid]  # 영상이 알아본 쪽이 대본 추정보다 먼저 — 같은 장의 방문끼리 쪽이 갈리지 않게 (#348 지원)
+        elif sid in guessed:
+            # 앞선 방문도 추정이었음: 이번 추정이 없으면 앞선 것을 따르고, 서로 다르면 어느 쪽도 믿을 근거가 없어 보류
+            page = guessed[sid] if page in (None, guessed[sid]) else None
         neighbors = {marks[j].get("page") for j in (i - 1, i + 1) if 0 <= j < len(marks)}
         if page is not None and page not in neighbors:
             m["page"] = page
             m["page_estimated"] = True
+            if sid is not None:
+                guessed.setdefault(sid, page)
     return {**timeline, "slides": marks}, None
 
 

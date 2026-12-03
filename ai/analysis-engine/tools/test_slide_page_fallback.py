@@ -85,6 +85,41 @@ class PickSlideMarksTest(unittest.TestCase):
         used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.5}, {"n": 2, "t": 13.0}])
         self.assertEqual(pages(used), [1, 2, 1])
 
+    def test_measured_end_limits_the_segment(self):
+        # 지원 님 재현: 영상 구간 20~28초, 28초에 PPT가 사라지고 3장 첫 대사는 35초 → 그 구간을 3장으로 채우지 않음
+        marks = [mark(0.0, 1, 1, 1), mark(10.0, 2, 2, 2), {**mark(20.0, 3, None, 3), "end": 28.0}]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 10.5}, {"n": 3, "t": 35.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, None])
+        slides = pipeline.slide_info(used, 60, None, [], None)
+        self.assertEqual((slides[-1]["start"], slides[-1]["end"]), (20.0, 28.0))  # 구간 시간은 그대로
+
+    def test_first_line_before_measured_end_still_fills(self):
+        marks = [mark(0.0, 1, 1, 1), {**mark(20.0, 2, None, 2), "end": 28.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.0}, {"n": 2, "t": 22.0}])
+        self.assertEqual(pages(used), [1, 2])
+
+    def test_revisit_keeps_confirmed_page_over_script_guess(self):
+        # 지원 님 재현: slide_id 1→2→1, 알아본 쪽 1→2→미상, 세 번째 구간에 대본 3장 발화 → 1·2·1 (예전 1·2·3)
+        marks = [mark(0.0, 1, 1, 1), mark(12.0, 2, 2, 2), mark(30.0, 3, None, 1)]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 12.5}, {"n": 3, "t": 31.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, 1])
+        slides = pipeline.slide_info(used, 42, None, [], None)
+        self.assertEqual([(s["slide_id"], s["page"]) for s in slides], [(1, 1), (2, 2), (1, 1)])
+
+    def test_confirmed_page_of_a_later_visit_is_used_too(self):
+        marks = [mark(0.0, 1, None, 1), mark(12.0, 2, 2, 2), mark(30.0, 3, 1, 1)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 3, "t": 0.5}])
+        self.assertEqual(pages(used), [1, 2, 1])
+
+    def test_revisit_with_conflicting_script_guesses_stays_unknown(self):
+        # 영상이 알아본 쪽이 없고, 앞선 방문 추정(1장)과 이번 대본 추정(3장)이 다르면 보류
+        marks = [mark(0.0, 1, None, 1), mark(12.0, 2, None, 2), mark(30.0, 3, None, 1)]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 12.5}, {"n": 3, "t": 31.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, None])
+
     def test_known_pages_untouched_and_input_not_mutated(self):
         marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
         estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 26.0}]
