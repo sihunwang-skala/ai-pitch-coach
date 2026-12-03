@@ -4,6 +4,8 @@ import com.captainq.coach.BackendApplication;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -48,6 +50,7 @@ class AttemptFailReasonMigrationTest {
             failedId = saveAttempt(app, AttemptFailReason.ANALYSIS_FAILED);
             uploadingId = saveAttempt(app, null); // 실패 전이라 fail_reason NULL
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            jdbc.execute("DROP TABLE proposal_cleanup_task"); // V5 이전 DB에는 이 엔티티가 없었다.
             jdbc.execute("DROP TABLE flyway_schema_history");
             jdbc.execute("ALTER TABLE attempt DROP CONSTRAINT attempt_fail_reason_check");
             jdbc.execute("ALTER TABLE attempt ADD CONSTRAINT attempt_fail_reason_check CHECK (fail_reason IN ("
@@ -109,23 +112,38 @@ class AttemptFailReasonMigrationTest {
         }
     }
 
-    @Test
-    void V4에서_이관하면_기존_행을_보존하고_매핑_칼럼이_사라지면_기동을_거절한다() throws SQLException {
-        String url = createDatabase("v4_upgrade");
+    @ParameterizedTest
+    @ValueSource(ints = {4, 5})
+    void 기존_DB는_행을_보존하며_빈_DB와_같아지고_매핑_칼럼이_사라지면_기동을_거절한다(int baseVersion) throws SQLException {
+        String url = createDatabase("v" + baseVersion + "_upgrade");
         List<String> referenceSchema;
-        try (ConfigurableApplicationContext app = startBackend(createDatabase("v6_reference"))) {
+        try (ConfigurableApplicationContext app = startBackend(createDatabase("v6_reference_" + baseVersion))) {
             referenceSchema = schemaDefinitions(app.getBean(JdbcTemplate.class));
         }
         Long attemptId;
         try (ConfigurableApplicationContext app = startBackend(url,
-                "--spring.flyway.target=4", "--spring.jpa.hibernate.ddl-auto=update")) {
+                "--spring.flyway.target=" + baseVersion, "--spring.jpa.hibernate.ddl-auto=update")) {
             attemptId = saveAttempt(app, AttemptFailReason.VIDEO_TOO_LONG);
-            assertThat(schemaDefinitions(app.getBean(JdbcTemplate.class))).isEqualTo(referenceSchema);
+            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            if (baseVersion == 4) {
+                // 현재 엔티티로 옛 Hibernate DB를 만드는 시험이라 V5 당시 새로 도입한 표를 제거한다.
+                jdbc.execute("DROP TABLE proposal_cleanup_task");
+            } else {
+                assertThat(schemaDefinitions(jdbc)).isEqualTo(referenceSchema);
+                jdbc.update("""
+                        INSERT INTO proposal_cleanup_task (proposal_id, kind, target, next_attempt_at, created_at)
+                        VALUES (1, 'ENGINE_LIVE_SESSION', 'pending-live', now() + interval '1 day', now())
+                        """);
+            }
         }
         try (ConfigurableApplicationContext app = startBackend(url)) {
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
             assertThat(failReasonOf(jdbc, attemptId)).isEqualTo("VIDEO_TOO_LONG");
             assertThat(schemaDefinitions(jdbc)).isEqualTo(referenceSchema);
+            if (baseVersion == 5) {
+                assertThat(jdbc.queryForObject("SELECT attempts FROM proposal_cleanup_task WHERE target = 'pending-live'",
+                        Integer.class)).isZero();
+            }
             assertThat(jdbc.queryForObject(
                     "SELECT count(*) FROM flyway_schema_history WHERE version = '6' AND success", Integer.class))
                     .isOne();
@@ -138,14 +156,14 @@ class AttemptFailReasonMigrationTest {
         }).hasStackTraceContaining("timeline_key");
     }
 
-    // V4 시점에 있던 13개 업무 테이블의 FK·UNIQUE·CHECK·인덱스와 칼럼 기본값까지 비교
+    // V5의 제안 삭제 정리 작업을 포함해 14개 업무 테이블의 FK·UNIQUE·CHECK·인덱스와 칼럼 기본값까지 비교
     private static List<String> schemaDefinitions(JdbcTemplate jdbc) {
         return jdbc.queryForList("""
                 WITH tables AS (
                     SELECT oid, relname FROM pg_class
                     WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r'
                       AND relname IN ('attempt', 'daily_usage', 'document', 'key_message', 'live_session',
-                                      'proposal', 'qa_question', 'qa_report', 'qa_review_state', 'script_slide',
+                                      'proposal', 'proposal_cleanup_task', 'qa_question', 'qa_report', 'qa_review_state', 'script_slide',
                                       'user_social_accounts', 'users', 'video')
                 )
                 SELECT format('column %s.%s %s not_null=%s identity=%s default=%s',
