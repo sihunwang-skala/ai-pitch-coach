@@ -51,7 +51,8 @@ public class ReportAssembler {
         return new ReportView(header(attempt, report, proposalTitle, presentationMinutes, videoId),
                 score(attempt, report, attemptsOfProposal),
                 cards(report), items(report), metricRange(report), alerts(report),
-                ReportEvidenceReader.read(report), SlideTimelineReader.read(report));
+                ReportEvidenceReader.read(report), SlideTimelineReader.read(report),
+                ReportScenesReader.context(report), ReportScenesReader.scenes(report));
     }
 
     /**
@@ -201,7 +202,8 @@ public class ReportAssembler {
                     score100.isNumber() ? Integer.valueOf(score100.asInt()) : toHundred(score),
                     focus(item.path("focus")),
                     measuredMetrics(key, item), unmeasuredLabels(item),
-                    text(item.path("comment")), text(item.path("tip"))
+                    text(item.path("comment")), text(item.path("tip")),
+                    "structure".equals(key) ? ReportScenesReader.checks(item) : null // 확인 항목은 구성 항목만 (C5)
             ));
         }
         items.sort(Comparator.comparingInt(item -> orderOf(item.key()))); // 정렬이 안정적이라 새 항목끼리는 원래 순서 유지

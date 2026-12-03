@@ -1,5 +1,8 @@
 package com.captainq.coach.attempt.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.databind.JsonNode;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -7,6 +10,7 @@ import java.util.List;
  * 발표 리포트 화면을 통째로 채우는 응답 (GET /api/proposals/{proposalId}/attempts/{attemptId}/report). 노션 명세 4절.
  * 1차 범위: 헤더, 지표 카드, 항목 점수, 구간별 피드백.
  * 2차에 추가: 카드 배지, 슬라이드 타임라인, 개선 우선순위, 내용 누락 목록, 영상.
+ * 12/3 추가 (작업 문서 W3 C5, W-B4): 상황(context), 장면(scenes), 구성 항목의 확인 항목(items[].checks).
  */
 public record ReportView(
         Header header,
@@ -16,7 +20,9 @@ public record ReportView(
         MetricRange metricRange, // 지표 기준 범위 — 요약 카드 "범위 밖 지표 n개", 전달 지표 표
         List<Alert> alerts, // 구간별 피드백, 시간순. 없으면 빈 리스트
         ReportEvidence evidence, // 근거 카드 셋: 빠뜨린 메시지 · 숫자 대조 · 내 말버릇 (항목별 점수를 펼친 아래)
-        SlideTimeline slideTimeline // 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래). 장 구분이 없으면 null
+        SlideTimeline slideTimeline, // 장별 시간 · 말 빠르기 막대 (영상 다시 보기 아래). 장 구분이 없으면 null
+        List<String> context,   // 그 회차에 쓴 상황 (엔진 report.context, 예 ["request"]). 옛 리포트면 []
+        ReportScenes scenes     // 장면 카드·전달 단서·촬영 점검·사전 코칭 결과. 장면 칸이 없는 옛 리포트면 null
 ) {
 
     public record Header(
@@ -55,7 +61,24 @@ public record ReportView(
             List<RangeMetric> metrics, // 이 항목에서 잰 지표 전부 (총점 제외 항목도 포함). 항목 카드의 지표 줄
             List<String> unmeasured, // 이 항목에서 못 잰 지표 이름 (예 ["몸 흔들림"]). 다 쟀으면 빈 목록
             String comment,         // AI 코치 한마디 (엔진 LLM). 꺼져 있거나 못 만들었으면 null
-            String tip              // AI 코치 다음 연습 팁. 없으면 null
+            String tip,             // AI 코치 다음 연습 팁. 없으면 null
+            List<Check> checks      // 확인 항목 (엔진 items.structure.checks). structure 항목만 채우고 나머지·옛 리포트는 null
+    ) {}
+
+    /**
+     * 구성 항목의 확인 항목 하나 (설득형 R1·R2, 청중 참여형 P1·P2, 공통 S1~). pass가 null이면 판단 보류 (P2 등).
+     * waitAfterSec: P1만 — 질문 끝 → 발표자의 다음 말까지 초. 바로 이어 말했으면 0, 못 쟀으면 null.
+     * 엔진이 그 칸을 안 준 항목(P1이 아닌 것)은 응답에서 칸을 아예 뺌 → 프론트는 undefined(칸 없음)와 null(못 잼)을 구분
+     */
+    public record Check(
+            String id,
+            String label,
+            Boolean pass,
+            String quote,
+            String rejected,
+            @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode waitAfterSec, // 칸 없음 = Java null(응답에서 뺌), 못 잼 = JSON null
+            Integer delivered,      // S1(메시지 전달)만: 전달한 메시지 수. 없으면 null
+            Integer total           // S1만: 메시지 수. 없으면 null
     ) {}
 
     // 점수 영역. 100점 = (5점 총점 − 1) ÷ 4 × 100, 반올림 (엔진 scoring.total_100과 같은 식, #96)
