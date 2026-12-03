@@ -126,6 +126,36 @@ describe('deliveryVerdict — #305 리뷰', () => {
   });
 });
 
+describe('예전 백엔드 응답 (overSec·scoreHoldMessage 없음) — #305 지원 님', () => {
+  // 프론트가 먼저 배포되면 새 칸이 빠진 응답을 받음
+  function oldHeader(patch: Partial<ReportView['header']>): ReportView['header'] {
+    const header = { ...MOCK_REPORT.header, ...patch };
+    delete header.overSec;
+    delete header.scoreHoldMessage;
+    return header;
+  }
+
+  it('초과 시간은 영상 길이로 계산 (NaN이 아님)', () => {
+    const report = withReport({
+      header: oldHeader({ durationSec: 650, presentationMinutes: 10 }),
+      alerts: [],
+    });
+    const time = deliveryVerdict(report).lines.find((line) => line.key === 'time');
+    expect(time?.text).toContain('50초');
+    expect(time?.text).not.toContain('NaN');
+  });
+
+  it('총점이 없으면 보류 이유 대신 일반 안내 (undefined가 안 보임)', () => {
+    const report = withReport({
+      header: oldHeader({}),
+      score: { ...MOCK_REPORT.score, total100: null },
+    });
+    const { headline } = deliveryVerdict(report);
+    expect(headline).toBe('점수를 낼 만큼 재지 못했어요. 아래 걸린 것부터 보세요.');
+    expect(headline).not.toContain('undefined');
+  });
+});
+
 describe('strategyVerdict', () => {
   it('전략이 없으면 null', () => {
     expect(strategyVerdict(MOCK_REPORT, null)).toBeNull();

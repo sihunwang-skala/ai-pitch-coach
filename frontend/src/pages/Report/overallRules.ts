@@ -103,7 +103,9 @@ function countImproveCodes(alerts: ReportAlert[]): [string, number][] {
 // 제한 시간을 넘긴 초. 모르면 null, 안 넘겼으면 0 이하
 // 엔진 time.over_sec(녹화 앞 점검 대화를 뺀 길이 기준)을 먼저 씀. 옛 리포트면 영상 길이로 셈 (#305 은주 님)
 function overSeconds(report: ReportView): number | null {
-  const { durationSec, presentationMinutes, overSec } = report.header;
+  const { durationSec, presentationMinutes } = report.header;
+  // 예전 백엔드는 이 칸을 안 줌(undefined) — 프론트·백엔드가 따로 배포되니 없으면 예전 계산으로 (#305 지원 님)
+  const overSec = report.header.overSec ?? null;
   if (overSec !== null) return Math.round(overSec);
   if (durationSec === null || presentationMinutes === null) return null;
   return Math.round(durationSec) - presentationMinutes * 60;
@@ -115,8 +117,10 @@ function headlineOf(report: ReportView, hasBad: boolean): string {
   const total100 = report.score.total100;
   if (total100 === null) {
     // 엔진이 총점을 보류한 이유가 있으면 그대로 (말소리가 30초보다 짧음 등). 없으면 원인을 단정하지 않음
-    return report.header.scoreHoldMessage !== null
-      ? `${report.header.scoreHoldMessage}. 총점은 보류했어요.`
+    // 예전 백엔드는 이 칸을 안 줌(undefined) → 이유 없음으로 (#305 지원 님)
+    const holdMessage = report.header.scoreHoldMessage ?? null;
+    return holdMessage !== null
+      ? `${holdMessage}. 총점은 보류했어요.`
       : '점수를 낼 만큼 재지 못했어요. 아래 걸린 것부터 보세요.';
   }
   if (total100 >= 85 && !hasBad) return '이대로 들어가도 됩니다. 남은 건 자잘한 버릇뿐이에요.';
