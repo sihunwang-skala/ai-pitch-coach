@@ -113,20 +113,22 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
             session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
             while True:
                 m = await asyncio.wait_for(ws.receive(), IDLE_S)
-                if m.get("type") == "websocket.disconnect": break
+                if m.get("type") == "websocket.disconnect" or talk.deleted: break
+                try: d = json.loads(m["text"]) if m.get("text") else None
+                except ValueError: d = None
+                if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
+                    # A replacement may have finalized THIS socket before its queued END was read.
+                    if session.state == "closed" and session.finalizer is None: break
+                    session.begin_ending()
+                    if d.get("report_ack") is True:
+                        await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
+                    break
                 if session.state in ("ending", "closed"): break
                 talk.used = __import__("time").monotonic()
                 if m.get("bytes") is not None:
                     if len(m["bytes"]) <= MAX_FRAME: await session.audio(m["bytes"])
                     continue
-                try: d = json.loads(m.get("text") or "")
-                except ValueError: continue
                 if not isinstance(d, dict): continue
-                if d.get("cmd") == "END_SESSION":
-                    session.begin_ending()
-                    if d.get("report_ack") is True:
-                        await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
-                    break
                 if d.get("cmd") == "FINISH_ANSWER": session._bg(_guard(session.command(d), fail, talk.id))      # audio and END_SESSION keep being read
                 else: await _guard(session.command(d), fail, talk.id)
         except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError): pass

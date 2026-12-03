@@ -123,6 +123,30 @@ def test_empty_and_warmup_only_end_do_not_claim_the_previous_report(voice):
     assert c.get("/api/talk/a1/report", headers=H, params={"practice": 2}).json()["code"] == "no_report"
     assert ready_report(c, 1)["practices"] == [1]
 
+@pytest.mark.parametrize("message", ["receipt", "audio", "legacy", "deleted"])
+def test_a_replaced_open_socket_can_only_ack_its_own_explicit_end(voice, message):
+    c, _, _ = voice
+    with c.websocket_connect("/ws/voice") as first:
+        old = Screen(first); old.send("AUTH", ticket=ticket(c)); old.send("START"); old.until_done()
+        old.send("START_ANSWER"); first.send_bytes(LOUD)
+        with c.websocket_connect("/ws/voice") as second:
+            new = Screen(second); new.send("AUTH", ticket=ticket(c)); new.send("START"); new.until_done()
+            new.send("START_ANSWER"); second.send_bytes(LOUD)
+            assert end_receipt(new)["practice"] == 2
+        if message == "receipt":
+            assert end_receipt(old) == {"type": "SESSION_ENDING", "talk_id": "a1", "practice": 1}
+        else:
+            if message == "audio":
+                first.send_bytes(LOUD)
+            elif message == "legacy":
+                old.send("END_SESSION")
+            else:
+                assert c.delete("/api/talk/a1", headers=H).status_code == 200
+                old.send("END_SESSION", report_ack=True)
+            assert first.receive()["type"] == "websocket.close"
+    if message != "deleted":
+        assert ready_report(c, 2)["practices"] == [1, 2]
+
 @pytest.mark.parametrize(("outcome", "tag"), [("empty", "답변 없음"), ("failure", "받아쓰기 실패"), ("timeout", "받아쓰기 실패")])
 def test_an_accepted_last_recording_reaches_a_terminal_report_even_without_text(voice, monkeypatch, outcome, tag):
     c, stt, _ = voice
