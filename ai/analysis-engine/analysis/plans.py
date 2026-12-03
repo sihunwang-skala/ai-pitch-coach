@@ -40,25 +40,47 @@ def suggest(project, message_id, script_quote, source_quote):
     msg = next((m for m in (project or {}).get("messages") or [] if m.get("id") == message_id), None)
     if msg is None:
         return None
-    docs = "\n".join(str((project or {}).get(k) or "") for k in ("proposal_text", "rfp_text", "slides_text"))
-    if not (source_quote or "").strip() or not M.quote_in(source_quote, docs) or not _numbers_kept(source_quote, docs):
+    if not (source_quote or "").strip() or not _grounded(source_quote, project):
         return []  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
     return coaching_plan.pause_candidates(msg.get("text") or "", script_quote or "", source_quote)
 
 
 _RAW_NUM = re.compile(r"[-+−]?\d+(?:\.\d+)?\s*%?")
+_DOC_SENT = re.compile(r"(?<=[.?!。])\s+|\n+")
+GROUND_SPAN = 3  # 인용을 맞춰 볼 이어진 문장 수 [설계값: 근거 구절은 한두 문장, 줄바꿈으로 끊긴 것까지]
 
 
-def _numbers_kept(quote, docs):
-    """근거 구절의 숫자가 원문에 숫자·소수점·단위까지 그대로 있나. quote_in은 글자 비교라 소수점이 지워져
-    원문 "9.5%"에 요청 "95%"가 통과했다(#342 지원 님 리뷰 1)."""
-    strip = lambda t: re.sub(r"(?<=\d),(?=\d{3})", "", t or "")
-    q, d = strip(quote), strip(docs)
-    have = {(v, u) for v, u, _ in crosscheck.numbers_in(d)}
-    if any((v, u) not in have for v, u, _ in crosscheck.numbers_in(q)):
-        return False
-    raw_d = {re.sub(r"\s+", "", x) for x in _RAW_NUM.findall(d)}
-    return all(re.sub(r"\s+", "", x) in raw_d for x in _RAW_NUM.findall(q))
+def _nums(text):
+    t = re.sub(r"(?<=\d),(?=\d{3})", "", text or "")
+    return [(v, u) for v, u, _ in crosscheck.numbers_in(t)], [re.sub(r"\s+", "", x) for x in _RAW_NUM.findall(t)]
+
+
+def _in_order(want, have):
+    """want가 have 안에 순서대로 들어 있나(부분 수열)."""
+    it = iter(have)
+    return all(any(x == y for y in it) for x in want)
+
+
+def _grounded(quote, project):
+    """근거 구절이 발표 건 문서 **한 곳**(같은 문서의 이어진 1~3문장)에 글과 숫자·단위까지 순서대로 있나.
+
+    #342 지원 님 리뷰: 문서 전체에서 숫자를 모으면 RFP의 "만족도 목표 95%"가 제안서 "정답률 9.5%" 근거를 통과시켰다.
+    글은 quote_in(띄어쓰기·문장부호 무시)으로, 숫자는 그 구간 안에서만 (값, 단위)와 숫자 글자 모양을 순서대로 대조한다.
+    """
+    want_vu, want_raw = _nums(quote)
+    for key in ("proposal_text", "rfp_text", "slides_text"):
+        sents = [x.strip() for x in _DOC_SENT.split(str((project or {}).get(key) or "")) if x.strip()]
+        for i in range(len(sents)):
+            for span in range(1, GROUND_SPAN + 1):
+                window = " ".join(sents[i:i + span])
+                if not M.quote_in(quote, window):
+                    continue
+                # 인용이 처음 맞는 가장 짧은 구간에서만 숫자를 본다 — 더 넓히면 다음 문단의 다른 지표 숫자가 들어온다(재리뷰)
+                have_vu, have_raw = _nums(window)
+                if _in_order(want_vu, have_vu) and _in_order(want_raw, have_raw):
+                    return True
+                break
+    return False
 
 
 def _anchor_starts_in_row(plan, words, row):

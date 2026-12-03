@@ -60,6 +60,17 @@ try:
         server.save_project({**copy.deepcopy(PROJECT), "proposal_text": SOURCE.replace("95%", "9.5%")})
         check("리뷰1 원문 9.5% ↔ 요청 95% → 후보 없음",
               c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"], [])
+        # 재리뷰: 다른 문서(RFP)나 같은 문서 다른 문단의 다른 지표 95%로 통과하면 안 됨
+        bad = SOURCE.replace("95%", "9.5%")
+        for name, extra in (("RFP의 만족도 95%", {"rfp_text": "별첨 사용자 만족도 목표는 95%입니다."}),
+                            ("같은 제안서 다른 문단의 만족도 95%", {"proposal_text": bad + "\n\n사용자 만족도 목표는 95%입니다."})):
+            server.save_project({**copy.deepcopy(PROJECT), "proposal_text": bad, **extra})
+            check(f"재리뷰 {name} → 정답률 9.5% 근거로 95% 후보 없음",
+                  c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"], [])
+        server.save_project({**copy.deepcopy(PROJECT), "rfp_text": "별첨 사용자 만족도 목표는 95%입니다.",
+                             "proposal_text": "개요입니다.\n" + SOURCE + "\n다음 문단입니다."})
+        check("재리뷰 정상 95% 원문은 다른 문서·문단이 있어도 추천",
+              len(c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"]), 1)
         server.save_project(copy.deepcopy(PROJECT))
         check("① 없는 발표 건 → 404", c.post("/api/projects/ffff0000/coaching-plan/suggest",
                                                 json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)
