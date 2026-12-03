@@ -14,7 +14,7 @@
 import re
 from unicodedata import normalize
 
-from . import coaching_plan, crosscheck, delivery_actions, llm, messages as M
+from . import coaching_plan, crosscheck, delivery_actions, llm, meaning_guard, messages as M
 
 KINDS = ("PAUSE", "VOLUME", "PITCH", "SLOWER", "GESTURE")
 SEARCH_BEFORE, SEARCH_AFTER = 5.0, 20.0  # 쉼 관측 때 메시지 구간 앞뒤로 찾아볼 초 [설계값: 고른 두 대사가 메시지 문장 뒤로 이어질 수 있어 뒤를 넉넉히]
@@ -40,6 +40,9 @@ def pick_source(message_text, project):
     메시지의 숫자(값·단위)를 모두 가진 문장. 없으면 None. 등록된 문서에서만 고르므로 지어낸 근거가 나오지 않는다(C9)."""
     want = coaching_plan.terms(message_text or "")
     nums = {(v, u) for v, u, _ in crosscheck.numbers_in(message_text or "")}
+    # 메시지 숫자마다 바로 앞 지표 낱말(예 "정답률 95%" → 정답률). 원문에서도 같은 값이 같은 지표 뒤에 있어야 함(#342 재리뷰:
+    # "정답률은 9.5%이고 만족도는 95%"의 95%는 만족도라 정답률 근거가 아님)
+    metric_of = {(v, u): meaning_guard._metric(message_text, a) for v, u, _, a, _ in crosscheck._scan(message_text or "")}
     best, top = None, 0
     for key in ("proposal_text", "rfp_text", "slides_text"):
         for raw in _DOC_SENT.split(str((project or {}).get(key) or "")):
@@ -51,8 +54,23 @@ def pick_source(message_text, project):
                 continue
             if nums and not nums <= {(v, u) for v, u, _ in crosscheck.numbers_in(sent)}:
                 continue
+            if not _same_metrics(sent, metric_of):
+                continue
             best, top = sent, common
     return best
+
+
+def _same_metrics(sent, metric_of):
+    """메시지 숫자의 지표 낱말이 원문 문장에서도 그 숫자 바로 앞 지표와 같은가. 메시지에 지표가 없는 숫자는 보지 않음.
+    같은 값이 문장에 여러 번이면 하나라도 같은 지표 뒤에 있으면 됨. 지표를 특정할 수 없으면(원문 쪽 지표 없음) 고르지 않음."""
+    for (v, u), metric in metric_of.items():
+        if not metric:
+            continue
+        at = [_metric for vv, uu, _f, a, _b in crosscheck._scan(sent) if (vv, uu) == (v, u)
+              for _metric in [meaning_guard._metric(sent, a)]]
+        if metric not in at:
+            return False
+    return True
 
 
 def suggest(project, message_id, script_text, source_quote=None, message_text=None):

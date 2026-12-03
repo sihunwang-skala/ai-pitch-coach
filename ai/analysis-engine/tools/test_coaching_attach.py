@@ -58,6 +58,13 @@ try:
         j = r.json()
         check("#347 계약: 후보 PAUSE·근거는 등록 문서 문장·대본 인용은 두 대사", ([x["kind"] for x in j["candidates"]], j["source_quote"], j["script_quote"]),
               (["PAUSE"], SOURCE, SCRIPT))
+        # #342 재재재리뷰: 자동 인용에서 한 문장 안의 다른 지표 숫자(만족도 95%)를 정답률 근거로 고르면 안 됨 — 대조군과 한 쌍
+        for label, doc, want_n in (("정답률 9.5%·만족도 95% → 후보 없음", "정답률은 9.5%이고 만족도는 95%이며 미달 항목은 확대하지 않는다.", 0),
+                                   ("대조군 정답률 95%·만족도 9.5% → 후보 1", "정답률은 95%이고 만족도는 9.5%이며 미달 항목은 확대하지 않는다.", 1)):
+            server.save_project({**copy.deepcopy(PROJECT), "proposal_text": doc})
+            r = c.post(url, json={"message_id": "M1", "message_text": PROJECT["messages"][0]["text"], "script_text": SCRIPT, "source_text": ""})
+            check(f"재재재리뷰 {label}", len(r.json()["candidates"]), want_n)
+        server.save_project(copy.deepcopy(PROJECT))
         r = c.post(url, json={"message_id": "M3", "message_text": "상담사 2명이 매주 검토", "script_text": SCRIPT, "source_text": ""})
         check("#347 계약: 등록 문서에 근거 없는 메시지 → 후보·인용 없음", (r.json()["candidates"], r.json()["source_quote"]), ([], None))
         r = c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": "문서에 없는 근거 정답률 95% 이상 미달 항목"})
