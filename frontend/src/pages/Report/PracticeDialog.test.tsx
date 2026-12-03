@@ -119,6 +119,12 @@ describe('originalSegment — 원래 장면', () => {
     });
   });
 
+  it('끝난 연습의 original이 null(정렬 실패)이면 리포트 값으로 채우지 않고 숨김 (C6, #337 승민 님 5)', () => {
+    const done = practice(1, { result: { ...RESULT, original: null } });
+    expect(originalSegment([done], REPORT, 'M1')).toBeNull();
+    expect(render([done])).not.toContain('원래 장면');
+  });
+
   it('말하지 않은 메시지(인용 없음)는 null → 칸을 숨김', () => {
     expect(originalSegment([], REPORT, 'M3')).toBeNull();
   });

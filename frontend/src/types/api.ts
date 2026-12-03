@@ -714,7 +714,7 @@ export interface KeyMessageSuggestion {
 // GET  /practices?messageId=M1              → 200 PracticeView[] (tryNo 순)
 // GET  /practices/{practiceId}/audio        → 200 PracticeAudioResponse (이번 녹음 다운로드 주소)
 // 오류: 404 ATTEMPT_NOT_FOUND · PRACTICE_NOT_FOUND · PRACTICE_MESSAGE_NOT_FOUND / 409 REPORT_NOT_DONE · PRACTICE_LIMIT(DONE 3건) ·
-//       PRACTICE_AUDIO_NOT_UPLOADED · ANALYSIS_QUEUE_FULL / 400 INVALID_INPUT(대사 1~300자) · PRACTICE_AUDIO_INVALID(10MB·형식·60초) /
+//       PRACTICE_AUDIO_NOT_UPLOADED / 429 ANALYSIS_QUEUE_FULL(다른 부분 연습이 계정 슬롯을 씀) / 400 INVALID_INPUT(대사 1~300자) · PRACTICE_AUDIO_INVALID(10MB·형식·60초) /
 //       503(엔진 바쁨, Retry-After: 30 — 같은 연습 ID로 다시 분석)
 // 음성만 녹음해 확인함 — 손짓·시선은 보지 않고, 전체 점수·누락 통계는 만들지 않음 (F5)
 export type PracticeStatus = 'UPLOADING' | 'ANALYZING' | 'DONE' | 'FAILED';

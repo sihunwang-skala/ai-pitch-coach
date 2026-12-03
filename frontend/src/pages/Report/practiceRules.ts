@@ -56,6 +56,7 @@ export interface PracticeInput {
   line: string;
   audio: Blob;
   practiceId: number | null; // 업로드·분석을 다시 시도할 때 그 연습 ID (새로 만들지 않음)
+  uploaded?: boolean; // 이미 올린 녹음이면 true → 올리기를 건너뛰고 분석 접수만 다시 (#337 승민 님 3)
 }
 
 export type PracticeOutcome =
@@ -63,7 +64,7 @@ export type PracticeOutcome =
   | { kind: 'limit'; message: string }
   | { kind: 'error'; message: string; practiceId: number | null }
   | { kind: 'uploadFailed'; practiceId: number; message: string }
-  | { kind: 'busy'; practiceId: number; message: string }
+  | { kind: 'busy'; practiceId: number; message: string } // 올린 뒤 분석 접수가 실패 — 같은 연습 ID로 분석만 다시
   | { kind: 'analyzing'; practiceId: number }
   | { kind: 'done'; practiceId: number }
   | { kind: 'failed'; practiceId: number };
@@ -98,6 +99,11 @@ export async function submitPractice(
   const contentType = audioContentType(input.audio.type);
   if (contentType === null || input.audio.size === 0) {
     return { kind: 'invalid', message: '이 브라우저의 녹음 형식은 올릴 수 없어요' };
+  }
+
+  // 이미 올린 녹음이면 분석 접수만 다시
+  if (input.practiceId !== null && input.uploaded === true) {
+    return analyzeStep(deps, input.practiceId);
   }
 
   // ① 만들기 (다시 시도면 그 연습의 주소를 다시 받음)
@@ -139,17 +145,22 @@ export async function submitPractice(
     };
   }
 
-  // ③ 분석 접수
+  return analyzeStep(deps, practiceId);
+}
+
+// ③ 분석 접수 — 세 번 다 끝났으면(409 PRACTICE_LIMIT) 잠금, 그 밖의 실패(엔진 503 · 계정 슬롯 429 ANALYSIS_QUEUE_FULL ·
+// 연결 끊김 등)는 녹음이 이미 올라가 있어서 같은 연습 ID로 분석만 다시 시도함 (새 연습을 만들지 않음, #337 승민 님 3·4)
+async function analyzeStep(deps: PracticeDeps, practiceId: number): Promise<PracticeOutcome> {
   try {
     const view = await deps.analyze(practiceId);
     if (view.status === 'DONE') return { kind: 'done', practiceId };
     if (view.status === 'FAILED') return { kind: 'failed', practiceId };
     return { kind: 'analyzing', practiceId };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 503) {
-      return { kind: 'busy', practiceId, message: error.message };
+    if (error instanceof ApiError && error.code === 'PRACTICE_LIMIT') {
+      return { kind: 'limit', message: error.message };
     }
-    return { kind: 'error', message: messageOf(error, '분석을 시작하지 못했어요'), practiceId };
+    return { kind: 'busy', practiceId, message: messageOf(error, '분석을 시작하지 못했어요') };
   }
 }
 
@@ -232,16 +243,18 @@ export interface OriginalSegment {
   t1: number | null; // 끝 시각을 모르면 null → 멈추지 않고 재생
 }
 
-// 원래 회차의 같은 메시지 구간 — 끝난 연습의 original을 먼저, 아직 없으면 리포트(문장 단서 구간 · 메시지 판정의 말한 문장)
+// 원래 회차의 같은 메시지 구간 — 끝난 연습이 있으면 그 original, 아직 없으면 리포트(문장 단서 구간 · 메시지 판정의 말한 문장)
 // 둘 다 시각이나 인용이 없으면 null → 화면은 이 칸을 숨김 (꾸며 넣지 않음)
 export function originalSegment(
   practices: PracticeView[],
   report: ReportWithScenes,
   messageId: string,
 ): OriginalSegment | null {
-  const fromPractice = latestDone(practices)?.result?.original ?? null;
-  if (fromPractice !== null) {
-    return { quote: fromPractice.quote, t0: fromPractice.t0, t1: fromPractice.t1 };
+  // 끝난 연습이 있으면 그 결과를 따름 — 엔진이 시각·인용을 못 찾아 original이 null이면 칸을 숨김 (C6, #337 승민 님 5)
+  const done = latestDone(practices);
+  if (done?.result != null) {
+    const original = done.result.original;
+    return original === null ? null : { quote: original.quote, t0: original.t0, t1: original.t1 };
   }
   const delivered = report.evidence.messages?.delivered.find((message) => message.id === messageId);
   const emphasis = report.scenes?.emphasis.find((row) => row.messageId === messageId);

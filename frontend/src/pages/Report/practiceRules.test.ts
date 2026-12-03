@@ -131,6 +131,42 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     });
   });
 
+  it('분석 접수의 429(ANALYSIS_QUEUE_FULL)·연결 끊김도 같은 연습 ID로 다시 — 새 연습을 만들지 않음 (#337 승민 님 3)', async () => {
+    const queue = deps({
+      analyze: vi.fn(async () =>
+        Promise.reject(new ApiError(429, 'ANALYSIS_QUEUE_FULL', '다른 연습을 분석 중')),
+      ),
+    });
+    expect(await submitPractice(queue, INPUT)).toEqual({
+      kind: 'busy',
+      practiceId: 7,
+      message: '다른 연습을 분석 중',
+    });
+    const offline = deps({
+      analyze: vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    });
+    expect(await submitPractice(offline, INPUT)).toMatchObject({ kind: 'busy', practiceId: 7 });
+  });
+
+  it('이미 올린 녹음을 다시 시도하면 분석 접수만 (만들기·주소·올리기 안 부름)', async () => {
+    const d = deps();
+    expect(await submitPractice(d, { ...INPUT, practiceId: 7, uploaded: true })).toEqual({
+      kind: 'analyzing',
+      practiceId: 7,
+    });
+    expect(d.create).not.toHaveBeenCalled();
+    expect(d.renew).not.toHaveBeenCalled();
+    expect(d.put).not.toHaveBeenCalled();
+    expect(d.analyze).toHaveBeenCalledWith(7);
+  });
+
+  it('분석 접수에서 409 PRACTICE_LIMIT이면 바로 limit (#337 승민 님 4)', async () => {
+    const d = deps({
+      analyze: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),
+    });
+    expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
+  });
+
   it('세 번 끝났으면(409 PRACTICE_LIMIT) limit', async () => {
     const d = deps({
       create: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),

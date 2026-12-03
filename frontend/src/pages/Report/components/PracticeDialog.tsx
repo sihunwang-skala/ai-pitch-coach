@@ -108,6 +108,8 @@ export function PracticeDialog({
 
       {done?.result != null && (
         <ResultTable
+          // 연습마다 새로 — 지난 녹음의 다시 듣기 주소가 새 결과에 남지 않게 (#337 승민 님 1)
+          key={done.practiceId}
           proposalId={proposalId}
           attemptId={attemptId}
           practice={done}
@@ -204,11 +206,12 @@ function PracticeRecorder({
   // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
   const retryId =
     outcome?.kind === 'uploadFailed' || outcome?.kind === 'busy' ? outcome.practiceId : null;
+  const retryUploaded = outcome?.kind === 'busy'; // 이미 올렸으면 분석 접수만 다시
 
   function send(practiceId: number | null) {
     if (recorder.audio === null) return;
     submit.mutate(
-      { messageId, line, audio: recorder.audio, practiceId },
+      { messageId, line, audio: recorder.audio, practiceId, uploaded: retryUploaded },
       {
         onSuccess: (result) => {
           setOutcome(result);
