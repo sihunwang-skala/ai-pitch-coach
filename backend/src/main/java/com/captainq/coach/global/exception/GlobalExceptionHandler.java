@@ -19,7 +19,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e){
-        return toResponse(e.getErrorCode());
+        ErrorCode code = e.getErrorCode();
+        return ResponseEntity.status(code.getStatus()).body(new ErrorResponse(code.name(), e.getMessage()));
     }
 
     // @Valid 검사 실패 (예: title이 비었음) → 400 INVALID_INPUT, 메시지는 첫 번째 필드의 메시지

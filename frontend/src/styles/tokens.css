@@ -142,6 +142,7 @@
   --size-avatar: 30px; /* 프로필 동그라미 */
   --size-menu: 240px; /* 드롭다운 메뉴 너비 */
   --size-menu-wide: 400px; /* 넓은 메뉴 너비 (제안 바꾸기) */
+  --size-report-problems: 360px; /* 발표 리포트 문제 구간 목록 높이 (영상 + 시간 막대 높이쯤, 넘치면 스크롤) */
   --size-side-panel: 420px; /* 왼쪽 입력 패널 너비 */
   --min-width: 360px; /* 이보다 좁은 창에서만 가로 스크롤 */
   /* 창 너비 기준 (미디어 쿼리에는 변수를 못 써서 숫자로 적음): 1100px 이하 = 태블릿, 720px 이하 = 휴대폰 */
@@ -179,6 +180,7 @@
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
   --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
   --size-export-doc: 1100px; /* 내보낼 문서(PDF·PNG) 너비 */
+  --export-print-zoom: 0.63; /* PDF: 1100px 문서를 A4 본문 너비(186mm ≈ 703px)에 맞게 줄임. 0.63 = 693px로 여유 (0.64는 704px라 1px 넘침) */
 
   /* 랜딩 페이지 (피그마 v3-C, 1440 기준) */
   --size-landing-hero: 860px; /* 처음 화면 배경 높이 */

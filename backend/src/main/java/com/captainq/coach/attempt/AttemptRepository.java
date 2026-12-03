@@ -17,6 +17,8 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     // 한 제안의 회차는 많아도 수십 개라 한 번에 읽고 메모리에서 거르는 쪽이 쿼리를 늘리지 않음
     List<Attempt> findAllByProposalIdOrderByAttemptNoAsc(Long proposalId);
 
+    boolean existsByIdAndProposalIdAndStatus(Long id, Long proposalId, AttemptStatus status);
+
     // 이미 가져온 엔진 리포트인지 (같은 리포트를 두 번 가져오지 않게)
     boolean existsByEngineReportId(String engineReportId);
 
@@ -44,6 +46,12 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
             + " or (a.status = :uploading and a.analysisClaimedAt > :since)")
     long countAnalysesInFlight(@Param("analyzing") AttemptStatus analyzing, @Param("uploading") AttemptStatus uploading,
                                @Param("since") LocalDateTime since);
+
+    // 한 사용자(제안 주인)의 진행 중인 분석 수 — 위와 같은 규칙을 그 사용자의 제안에만
+    @Query("select count(a) from Attempt a where a.proposal.ownerId = :ownerId and (a.status = :analyzing"
+            + " or (a.status = :uploading and a.analysisClaimedAt > :since))")
+    long countAnalysesInFlightByOwner(@Param("ownerId") Long ownerId, @Param("analyzing") AttemptStatus analyzing,
+                                      @Param("uploading") AttemptStatus uploading, @Param("since") LocalDateTime since);
 
     // 지금 선점 중인 회차 수 (선점이 since보다 최근인 것만) — 아직 접수 전이라 하루 한도를 셀 때 더함
     @Query("select count(a) from Attempt a where a.status = :uploading and a.analysisClaimedAt > :since")

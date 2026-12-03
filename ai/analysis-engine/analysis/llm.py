@@ -30,11 +30,13 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 - 호출 시간 제한 180초 (구현기록 9)
 """
 import json
+import math
 import os
 import re
 import threading
 import time
 from functools import lru_cache
+from unicodedata import normalize
 
 from . import abstain  # [E2] T2 확신 등급 (abstain.py)
 
@@ -299,7 +301,7 @@ def _numbers(text):
 
 def norm(t):
     """비교용으로 한글·영문·숫자만 남긴다(띄어쓰기·문장부호 제거). 인용 확인을 띄어쓰기 차이에 흔들리지 않게 한다."""
-    return re.sub(r"[^0-9A-Za-z가-힣]", "", t)
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", normalize("NFC", t))
 
 
 def locate(quote, sentences, min_len=4):
@@ -664,7 +666,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             adj = 0
         it["llm_adjust"] = adj
         it["adjust_reason"] = reason if adj else ""
-        it["score"] = round(max(1.0, min(5.0, it["rule_score"] + adj)), 1)
+        it["score"] = max(1.0, min(5.0, math.floor((it["rule_score"] + adj) * 10 + 0.5 + 1e-9) / 10))  # scoring.round1과 같은 사사오입
         for field in ("comment", "tip"):
             ok, bad = _verified(x.get(field, ""), known)
             it[field] = x.get(field, "")

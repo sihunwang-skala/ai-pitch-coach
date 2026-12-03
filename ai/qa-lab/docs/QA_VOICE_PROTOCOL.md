@@ -1,6 +1,6 @@
 # Q&A 음성 연결 형식 (화면용) — 초안, 2026-12-01
 
-기준: `frontend/src/types/qa.ts`. **서버는 이 파일에 있는 이벤트만 보냅니다.** (`qaReducer`에 기본 분기가 없어 모르는 이벤트가 오면 화면 상태가 깨짐)
+이벤트 형식은 `frontend/src/types/qa.ts`를 따른다. 회차 번호를 받을 수 있는 화면은 종료할 때 `report_ack: true`를 보낸다.
 상태: 팀 서버에 배포됨, **내부 문답 검증 완료(배포 담당 확인), 외부 화면 연결 대기.** 허용 화면 주소는 적용됨(g3-1-manifests#22). 외부 Ingress에는 아직 Q&A 경로가 없습니다. 화면 담당과 확정이 필요합니다.
 
 ## 1. 접속
@@ -31,11 +31,13 @@
 | (바이너리) 마이크 소리 | `START_ANSWER` 뒤. **PCM16 little-endian, 모노, 16,000Hz**. 100ms(3,200바이트)씩 권장, 한 번에 최대 64,000바이트. 말이 없어도 계속 보냄 |
 | `{"cmd":"FINISH_ANSWER"}` | [답변 끝내기] |
 | `{"cmd":"END_SESSION"}` | 연습 끝 (화면의 남은 시간이 0이 될 때 포함) |
+| `{"cmd":"END_SESSION","report_ack":true}` | 종료를 접수한 발표 건과 회차를 `SESSION_ENDING`으로 받음. 마이크 전송은 종료 명령과 함께 멈추고, 접수를 받은 뒤 소켓을 닫음 |
 
 지금 화면의 `send(command: QaCommand)`는 글자만 받습니다. 위처럼 `{"cmd": …}` JSON으로 감싸면 됩니다.
 
 ## 3. 서버 → 화면
-- JSON: `types/qa.ts`의 이벤트 그대로 (칸 추가·변경 없음). `evaluator`는 `security`·`tech`·`business`·`price`. **꼬리질문·끼어들기·다시 읽기는 앞 질문의 위원을 그대로** 보냅니다.
+- JSON 이벤트는 `types/qa.ts`를 따릅니다. `evaluator`는 `security`·`tech`·`business`·`price`. **꼬리질문·끼어들기·다시 읽기는 앞 질문의 위원을 그대로** 보냅니다.
+- `{"type":"SESSION_ENDING","talk_id":"a1","practice":2}`는 `report_ack: true`를 요청한 화면에만 돌아옵니다. `practice`가 숫자면 서버가 해당 회차를 먼저 접수한 것이므로 백엔드를 통해 그 회차를 조회합니다. 최종 전사나 채점 중이면 `grading`입니다. 본 질문에 채점할 녹음이나 기록 없이 끝나면 `practice: null`입니다.
 - 바이너리: **AI 목소리 PCM16 little-endian, 모노, 24,000Hz.** 받은 조각을 이어서 재생.
 - 질문 하나의 순서: `AGENT_THINKING` → `QUESTION_STARTED` → `AGENT_SPEAKING started` → (소리) → `synth_done` → `done`
 - `done`은 **서버가 소리 길이로 계산해** 보냅니다. 화면 재생이 늦으면 말씀해 주세요(화면이 재생 끝을 알리는 방식으로 바꿀 수 있음).
@@ -54,7 +56,7 @@
 **`gpu`를 쓰려면** `whisper-gpu`의 NetworkPolicy에 `qa-service`를 추가해야 합니다(지금은 `analysis-engine`만 허용). GPU가 바쁘면 503 → 짧게 재시도, 계속 바쁘면 그 답변은 같은 질문을 다시 읽습니다. **GPU 방식은 실제 서버로 시험하지 않았습니다.**
 
 ## 6. 결과 가져오기
-`GET /api/talk/{talk_id}/answers` (X-QA-Token) → 질문·답변·판정·다음 질문·시간. **Q&A 리포트 화면 형식은 아직 정하지 않았습니다.**
+`GET /api/talk/{talk_id}/answers` (X-QA-Token) → 질문·답변·판정·다음 질문·시간. 회차별 리포트의 조회 방법은 [리포트 API](QA_REPORT_API.md)에 있습니다.
 - 연습이 끝날 때 답변 중이던 말은 `unfinished: true`, `next: ""`로 남습니다([답변 끝]을 누른 뒤였다면 `false`). `stt_failed: true`면 일부 말을 받아쓰지 못한 것입니다.
 - `END_SESSION` 직후에는 마지막 받아쓰기 때문에 이 항목이 잠깐(최대 8초) 늦게 보일 수 있습니다.
 

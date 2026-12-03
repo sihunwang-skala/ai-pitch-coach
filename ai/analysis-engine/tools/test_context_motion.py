@@ -182,5 +182,16 @@ check("이미 돌아온 뒤 가리킴 → 칭찬 안 함", not any(f["code"] == 
 early_point = {"slide": {"side": "right", "points": [{"start": 15.0, "end": 16.0}], "looks": [{"start": 20.5, "end": 22.5, "kind": "ref"}]}}
 check("돌기 4초 전에 가리킴(다른 동작) → 칭찬 안 함", not any(f["code"] == "SLIDE_REF" for f in segs({}, early_point)))
 
+# 정면 복귀를 감지했을 때만 가리키고 돌아왔다고 판정한다.
+fs = seq(30)
+for f in fs[20:40]:
+    f["tw"], f["lw"] = 35.0, [0.85, 0.40]
+for samples, end, kind in ((fs, 4.0, "ref"), (fs[:40] + fs[60:], 3.9, "partial"),
+                           (fs[:40] + [{**fs[40], "tw": None}] + fs[41:], 4.0, "partial")):
+    slide = motion.slide_events(samples, R)
+    check(f"몸 돌림 2~{end}초 ({kind})", slide["turns"] == [{"start": 2.0, "end": end, "kind": kind}])
+    check(f"정면 복귀 관찰 여부로 SLIDE_REF 결정 ({kind})",
+          any(f["code"] == "SLIDE_REF" for f in segs({}, {"slide": slide}, dur=30)) == (kind == "ref"))
+
 print(f"\n통과 {ok} / 실패 {fail}")
 sys.exit(1 if fail else 0)

@@ -1,5 +1,6 @@
 // pages/Qa/qaSession.ts — 질의응답 연습의 상태와, 신호를 받을 때마다 상태를 바꾸는 규칙
 // 화면(QaPage)은 이 상태만 보고 그림. 서버 신호의 뜻은 types/qa.ts 참고
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
 
 // 지금 무엇을 하는 중인지
@@ -9,6 +10,7 @@ export type QaPhase =
   | 'thinking' // AI가 질문을 준비하는 중
   | 'asking' // AI가 질문을 읽는 중 (마이크 꺼짐)
   | 'answering' // 내가 답하는 중 (녹음 중) — 질문이 끝나면 버튼 없이 바로 시작됨
+  | 'ending' // 마이크를 닫고 서버가 이번 연습의 리포트 번호를 예약하기를 기다림
   | 'ended'; // 연습을 끝냄
 
 // 질문 종류 — 음성 쪽과 같은 색을 씀: 일반(검정) · 꼬리질문(파랑) · 끼어들기(빨강)
@@ -27,6 +29,7 @@ export interface QaState {
   answeredCount: number; // 끝낸 답변 수
   interjectionCount: number; // AI가 끼어든 횟수
   error: string | null;
+  reportTarget: QaReportTarget | null;
 }
 
 export const INITIAL_QA_STATE: QaState = {
@@ -40,6 +43,7 @@ export const INITIAL_QA_STATE: QaState = {
   answeredCount: 0,
   interjectionCount: 0,
   error: null,
+  reportTarget: null,
 };
 
 // 화면에서 버튼을 눌러 생기는 일 (서버 신호와 구분하려고 LOCAL_을 붙임)
@@ -47,7 +51,8 @@ export type QaLocalAction =
   | { type: 'LOCAL_COUNTDOWN' } // 연습 시작하기를 누름 → 3초 세기
   | { type: 'LOCAL_START'; warmup: boolean } // 다 세고 연습이 시작됨. warmup = START에 연습 질문을 달라고 보냈는지
   | { type: 'LOCAL_FINISH_ANSWER' } // 답변 끝내기
-  | { type: 'LOCAL_END' }; // 연습 끝내기
+  | { type: 'LOCAL_END_PENDING' }
+  | { type: 'LOCAL_END' }; // 본 질문을 받기 전에 끝냄
 
 export type QaAction = QaServerEvent | QaLocalAction;
 
@@ -73,6 +78,15 @@ export function qaReducer(state: QaState, action: QaAction): QaState {
       return { ...state, phase: 'thinking' }; // 다음 질문을 기다림
     case 'LOCAL_END':
       return { ...state, phase: 'ended' };
+    case 'LOCAL_END_PENDING':
+      return { ...state, phase: 'ending' };
+    case 'SESSION_ENDING':
+      return {
+        ...state,
+        phase: 'ended',
+        reportTarget:
+          action.practice === null ? null : { talkId: action.talk_id, practice: action.practice },
+      };
 
     // ── 서버가 보낸 것 ──
     case 'AGENT_THINKING':

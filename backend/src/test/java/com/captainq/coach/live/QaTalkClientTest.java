@@ -124,6 +124,8 @@ class QaTalkClientTest {
         assertThat(grading.result()).isEqualTo(QaResult.OK);
         assertThat(grading.body().path("status").asString()).isEqualTo("grading");
 
+        assertThat(client.fetchReport("abc123", 2).result()).isEqualTo(QaResult.OK);
+        assertThat(requests.get(1)).startsWith("/api/talk/abc123/report?practice=2 ");
         assertThat(client.fetchReport("none").result()).isEqualTo(QaResult.NO_REPORT);
         assertThat(client.fetchReport("lost").result()).isEqualTo(QaResult.UNKNOWN_TALK);
     }
@@ -158,7 +160,7 @@ class QaTalkClientTest {
     private void reply(HttpExchange exchange, int status, String body) throws IOException {
         String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         methods.add(exchange.getRequestMethod());
-        requests.add(exchange.getRequestURI().getPath() + " " + exchange.getRequestHeaders().getFirst("X-QA-Token") + " " + request);
+        requests.add(exchange.getRequestURI() + " " + exchange.getRequestHeaders().getFirst("X-QA-Token") + " " + request);
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);

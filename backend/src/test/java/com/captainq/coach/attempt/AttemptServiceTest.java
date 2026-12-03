@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -42,7 +43,7 @@ class AttemptServiceTest {
     private final EngineClient engineClient = mock(EngineClient.class);
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
-            new AnalysisProperties(Duration.ofHours(2), 2, Duration.ofMinutes(5));
+            new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5));
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
             videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter);
@@ -256,6 +257,24 @@ class AttemptServiceTest {
     }
 
     @Test
+    void 같은_사용자의_분석이_이미_진행_중이면_429_다른_사용자_자리는_남김() { // 보안 점검 #37
+        when(proposal.getOwnerId()).thenReturn(3L);
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
+        when(attemptRepository.countAnalysesInFlight(any(), any(), any())).thenReturn(1L); // 팀 자리는 남음
+        when(attemptRepository.countAnalysesInFlightByOwner(eq(3L), any(), any(), any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.claimAnalysis(5L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    // 옛 화면도 회차를 지우지 않고 다시 시작하게 화면이 아는 코드로, 안내만 다르게 (#291 리뷰)
+                    assertThat(((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.ANALYSIS_QUEUE_FULL);
+                    assertThat(e.getMessage()).isEqualTo(AttemptService.USER_BUSY_MESSAGE);
+                });
+        assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isFalse();
+    }
+
+    @Test
     void 진행_중_분석이_한도면_429() {
         Attempt uploading = Attempt.uploaded(proposal, 1);
         when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(uploading));
@@ -399,10 +418,12 @@ class AttemptServiceTest {
     void 멱등_키는_처음_접수는_1_주소_만료로_다시_접수하면_2() {
         Attempt attempt = Attempt.uploaded(proposal, 1);
         org.springframework.test.util.ReflectionTestUtils.setField(attempt, "id", 5L);
-        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("attempt-5-video-12-1");
-        assertThat(attempt.nextAnalysisRequestKey(13L)).isEqualTo("attempt-5-video-13-1"); // 다른 영상이면 다른 키 (#133 인서 님)
+        org.springframework.test.util.ReflectionTestUtils.setField(attempt, "createdAt", LocalDateTime.of(2026, 12, 2, 0, 0));
+        // 1796169600 = 2026-12-02 00:00 (UTC로 센 초) — 회차를 만든 시각이 달라지면 키도 달라짐
+        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("proposal-7-attempt-5-video-12-1796169600-1");
+        assertThat(attempt.nextAnalysisRequestKey(13L)).isEqualTo("proposal-7-attempt-5-video-13-1796169600-1"); // 다른 영상이면 다른 키 (#133 인서 님)
         attempt.markAnalyzing("r1");
-        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("attempt-5-video-12-2");
+        assertThat(attempt.nextAnalysisRequestKey(12L)).isEqualTo("proposal-7-attempt-5-video-12-1796169600-2");
     }
 
     // ── AI 코치가 물을 리포트 (리포트 화면과 같은 규칙) ──

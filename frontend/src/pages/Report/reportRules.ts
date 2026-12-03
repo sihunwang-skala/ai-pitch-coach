@@ -201,6 +201,7 @@ export function nextAttemptNo(attempts: AttemptSummary[] | undefined): number | 
 // 다음 연습 후보 장. 같은 장으로 돌아가 두 번 나온 구간은 하나로 합침
 interface FocusSlide {
   page: number | null; // 몇 쪽인지 모르는 구간이면 null
+  startSec: number | null; // 처음 나온 구간의 시작 시각 — 쪽을 모를 때 이 시각으로 부름
   order: number; // 처음 나온 구간의 순서 (고칠 점 수가 같을 때 앞선 것 먼저)
   improveCount: number; // 합친 구간들의 고칠 점 수 합
 }
@@ -211,7 +212,12 @@ export function groupFocusSlides(slides: ReportSlideSpan[]): FocusSlide[] {
   const unknown: FocusSlide[] = [];
   for (const slide of slides) {
     if (slide.improveCount === 0) continue;
-    const focus = { page: slide.page, order: slide.order, improveCount: slide.improveCount };
+    const focus = {
+      page: slide.page,
+      startSec: slide.startSec,
+      order: slide.order,
+      improveCount: slide.improveCount,
+    };
     if (slide.page === null) {
       unknown.push(focus);
       continue;
@@ -228,6 +234,18 @@ function byPage(a: FocusSlide, b: FocusSlide): number {
   return (a.page ?? Infinity) - (b.page ?? Infinity) || a.order - b.order;
 }
 
+// 배너에서 장을 부르는 말: 쪽을 알면 "7장", 모르면 그 구간이 시작한 시각 "03:20 구간" ("?장"으로 보이지 않게, 수정사항 #28)
+// 시각도 모르면(말하지 않고 넘긴 장) 장 순서로 "3번째 장" — 둘 이상 뽑혀도 이름이 겹치지 않게 (#259 인서 님)
+export function focusName(slide: {
+  page: number | null;
+  startSec: number | null;
+  order: number;
+}): string {
+  if (slide.page !== null) return `${slide.page}장`;
+  if (slide.startSec !== null) return `${formatClock(Math.floor(slide.startSec))} 구간`;
+  return `${slide.order}번째 장`;
+}
+
 // 배너 "다음 연습 · 4회차 / 7장 · 11장 · 13장만 다시 신경 쓰면 돼요"
 // 1. 고칠 점이 많은 장 최대 3개 (같은 장은 합쳐서 셈, 장 번호 순으로 보여 줌). 칩 = "n장 · 그 장에서 가장 많은 고칠 점"
 // 2. 자리가 남으면 빠뜨린 메시지 하나 (어느 장인지는 엔진이 아직 안 줌)
@@ -237,7 +255,7 @@ export function pickNextFocus(report: ReportView): NextFocus {
     .sort((a, b) => b.improveCount - a.improveCount || a.order - b.order)
     .slice(0, MAX_FOCUS)
     .sort(byPage);
-  const name = (slide: FocusSlide) => `${slide.page ?? '?'}장`;
+  const name = focusName;
 
   const chips = slides.map((slide) => {
     // 구간 지적의 slide는 엔진의 n이라, 쪽을 모르는 구간에선 쪽 번호가 아님 → 그때는 개수만
@@ -271,11 +289,16 @@ export function pickNextFocus(report: ReportView): NextFocus {
 //   2. 제안 제목에 파일 이름으로 못 쓰는 글자(\ / : * ? " < > |)가 있으면 공백 하나로 바꾸고, 공백이 여러 개면 하나로, 앞뒤 공백 빼기
 //      (Chrome은 알아서 바꿔 주지만 브라우저마다 달라서 직접 정리)
 //   3. 정리하고 나니 제목이 빈 글자면 제목 조각도 빼기
-export function printTitle(header: ReportHeader): string {
-  const title = header.proposalTitle
+// 파일 이름에 못 쓰는 글자(\ / : * ? " < > |)를 빈칸으로, 빈칸은 하나로
+export function fileSafeTitle(title: string): string {
+  return title
     .replace(/[\\/:*?"<>|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function printTitle(header: ReportHeader): string {
+  const title = fileSafeTitle(header.proposalTitle);
   const day =
     header.rehearsedAt === null ? '' : formatMonthDay(header.rehearsedAt).replace('.', '');
   // 조각을 따로 두고 빈 조각만 뺀 뒤 이음 → 날짜·제목이 없을 때 '_'가 겹치거나 끝에 남지 않음

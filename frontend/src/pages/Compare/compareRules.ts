@@ -78,8 +78,18 @@ export function formatMinSec(totalSec: number): string {
 
 // ───────────── 발표 점수 ─────────────
 
+function sameScoreStandard(from: CompareRound, to: CompareRound): boolean {
+  return Boolean(from.rubricVersion) && from.rubricVersion === to.rubricVersion;
+}
+
+export function sameTotalBasis(from: CompareRound, to: CompareRound): boolean {
+  const items = from.totalItems;
+  return sameScoreStandard(from, to) && Boolean(items?.length) && items.length === to.totalItems?.length
+    && items.every((item, index) => item === to.totalItems[index]);
+}
+
 export function scoreDelta(pair: ComparePair): DeltaChip | null {
-  if (pair.from.total100 === null || pair.to.total100 === null) return null;
+  if (pair.from.total100 === null || pair.to.total100 === null || !sameTotalBasis(pair.from, pair.to)) return null;
   return deltaChip(pair.to.total100 - pair.from.total100, '점', true);
 }
 
@@ -93,9 +103,10 @@ export interface ItemScoreRow {
 
 // 항목 점수 줄 — 뒤 회차의 항목을 기준으로 앞 회차의 같은 항목을 짝지음
 export function itemScoreRows(pair: ComparePair): ItemScoreRow[] {
+  const comparable = sameScoreStandard(pair.from, pair.to);
   return pair.to.items.map((item) => {
     const from = pair.from.items.find((other) => other.key === item.key)?.score100 ?? null;
-    const diff = from === null || item.score100 === null ? null : item.score100 - from;
+    const diff = !comparable || from === null || item.score100 === null ? null : item.score100 - from;
     return {
       key: item.key,
       label: item.label,
@@ -121,12 +132,34 @@ export function scoreTicks(rounds: CompareRound[]): [number, number, number] {
 
 // 가장 높은 점수의 회차 (★ 표시). 같은 점수면 나중 회차
 export function bestRound(rounds: CompareRound[]): CompareRound | null {
-  return rounds.reduce<CompareRound | null>((best, round) => {
+  const scored = rounds.filter((round) => round.total100 !== null);
+  if (!scored.length || !scored.every((round) => sameTotalBasis(round, scored[0]))) return null;
+  return scored.reduce<CompareRound | null>((best, round) => {
     if (round.total100 === null) return best;
     return best === null || best.total100 === null || round.total100 >= best.total100
       ? round
       : best;
   }, null);
+}
+
+// 같은 채점 기준과 총점 항목으로 점수를 낸 회차만 이음
+interface ScorePoint {
+  index: number;
+  score: number;
+}
+
+export function scoreSegments(rounds: CompareRound[]): ScorePoint[][] {
+  const segments: ScorePoint[][] = [];
+  let segment: ScorePoint[] = [];
+  for (const [index, round] of rounds.entries()) {
+    if (index > 0 && !sameTotalBasis(rounds[index - 1], round)) {
+      if (segment.length > 1) segments.push(segment);
+      segment = [];
+    }
+    if (round.total100 !== null) segment.push({ index, score: round.total100 });
+  }
+  if (segment.length > 1) segments.push(segment);
+  return segments;
 }
 
 // ───────────── 발표 시간 ─────────────
