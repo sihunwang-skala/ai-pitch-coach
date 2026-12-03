@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -30,6 +31,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -91,6 +93,8 @@ class ProposalDeleteIntegrationTest {
     ProposalCleanupTaskRepository cleanupTaskRepository;
     @Autowired
     ProposalCleanup proposalCleanup;
+    @Autowired
+    JdbcTemplate jdbcTemplate;
 
     @Test
     void 제안을_지우면_질의응답_줄과_제안_폴더의_파일이_모두_지워지고_다른_제안은_그대로() throws Exception {
@@ -174,6 +178,45 @@ class ProposalDeleteIntegrationTest {
 
         assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
         assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
+    }
+
+    @Test
+    void 업로드_중이던_회차는_주소가_끝난_뒤_늦게_도착한_영상까지_지움() throws Exception { // #256 지원 님 승인 코멘트
+        Cookie user2 = login(2);
+        long id = createProposal(user2, "올리는 중에 지운 제안");
+        MvcResult attempt = mvc.perform(post("/api/proposals/" + id + "/attempts").cookie(user2)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"videoSource\":\"UPLOAD\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long attemptId = ((Number) JsonPath.read(attempt.getResponse().getContentAsString(), "$.attemptId")).longValue();
+        mvc.perform(post("/api/videos/uploads").cookie(user2).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"attemptId\":" + attemptId + ",\"fileName\":\"a.webm\",\"contentType\":\"video/webm\",\"sizeBytes\":1000}"))
+                .andExpect(status().isCreated()); // 주소만 받고 아직 올리는 중 (PENDING)
+
+        mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
+
+        String folder = "videos/" + attemptId + "/";
+        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        assertThat(left).singleElement().satisfies(task -> { // 처음 정리는 다 끝났고 늦은 작업만 남음
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getTarget()).isEqualTo(folder);
+            assertThat(task.getAttempts()).isZero();
+            assertThat(task.getNextAttemptAt()).isAfter(LocalDateTime.now().plusHours(2));
+        });
+
+        // 첫 정리 뒤에 보내던 영상이 도착함
+        objectStorage.put(folder + "1/original.webm", new byte[]{5}, "video/webm");
+
+        proposalCleanup.retryDue(); // 아직 시각 전이라 안 함
+        assertThat(objectStorage.findSize(folder + "1/original.webm")).isPresent();
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).hasSize(1);
+
+        jdbcTemplate.update("update proposal_cleanup_task set next_attempt_at = ? where id = ?", // 시각이 지남
+                LocalDateTime.now().minusMinutes(1), left.getFirst().getId());
+        proposalCleanup.retryDue();
+
+        assertThat(objectStorage.findSize(folder + "1/original.webm")).isEmpty();
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty(); // 한 번 지우면 끝
     }
 
     private Cookie login(int n) throws Exception {
