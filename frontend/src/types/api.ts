@@ -439,9 +439,7 @@ export interface ReportView {
 
 // ── 리포트 장면 (W3 C5·C9). 백엔드 attempt/dto/ReportScenes.java와 같은 모양 ──
 
-// C9 사전 코칭에서 고른 행동
-export type CoachingPlanKind = 'PAUSE' | 'VOLUME' | 'PITCH' | 'SLOWER' | 'GESTURE';
-
+// C9 사전 코칭에서 고른 행동 (CoachingPlanKind는 아래 '문장별 사전 코칭'에 있음)
 export type Plan = { kind: CoachingPlanKind; instruction: string; anchorText: string };
 
 export type Observation = {
