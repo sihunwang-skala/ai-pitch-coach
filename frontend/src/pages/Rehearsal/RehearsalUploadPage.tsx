@@ -162,8 +162,11 @@ function Upload({ proposalId }: { proposalId: number }) {
       },
     }).then((frames) => {
       if (abort.signal.reason === 'leave') throw new Error('화면을 떠나서 올리기를 멈췄어요.');
-      detectAbortRef.current = null;
-      setDetecting(null);
+      // 내 감지일 때만 지움 — 올리기가 바로 실패해 다른 파일을 고르면, 늦게 끝난 지난 감지가 새 감지 표시를 지우지 않게 (#320 승민 님)
+      if (detectAbortRef.current === abort) {
+        detectAbortRef.current = null;
+        setDetecting(null);
+      }
       return createTimeline(frames, null, { slideVideo: true });
     });
     // 올리기가 먼저 실패하면 아무도 timeline을 기다리지 않음 → 거절돼도 처리 안 된 오류로 남지 않게

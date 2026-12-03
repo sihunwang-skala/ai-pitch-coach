@@ -3,6 +3,7 @@
 import type { CSSProperties } from 'react';
 import {
   labelSide,
+  labelsOverlap,
   type FillerCompare,
   type GazeCompare,
   type KeywordCompare,
@@ -82,7 +83,11 @@ function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
           <div className={styles.connector} />
           <span className={styles.fromDot} />
           <span className={styles.toDot} />
-          <span className={`${styles.fromLabel} ${LABEL_CLASS[labelSide(fromAt, toAt)]}`}>
+          <span
+            className={`${styles.fromLabel} ${LABEL_CLASS[labelSide(fromAt, toAt)]} ${
+              labelsOverlap(fromAt, toAt) ? styles.labelLift : ''
+            }`}
+          >
             {fromNo}회차 {time.fromText}
           </span>
           <span className={`${styles.toLabel} ${LABEL_CLASS[labelSide(toAt, fromAt)]}`}>

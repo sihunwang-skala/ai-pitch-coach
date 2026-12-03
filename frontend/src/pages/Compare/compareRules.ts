@@ -617,3 +617,11 @@ export function labelSide(at: number, other: number): 'center' | 'start' | 'end'
   if (isLeft) return 'center';
   return at > LABEL_FLIP_AT ? 'end' : 'start';
 }
+
+// 그래도 두 글자가 같은 쪽에 붙는지 — 가까운 두 점이 막대 양끝(예: 90·93, 5·8)에 있으면 양옆으로 못 나눔
+// 그때는 앞 회차 글자를 한 줄 위로 올림 (#320 승민 님: 둘 다 제한 시간을 넘긴 회차를 비교하면 오른쪽 끝에서 실제로 나옴)
+export function labelsOverlap(fromAt: number, toAt: number): boolean {
+  return (
+    Math.abs(fromAt - toAt) < LABEL_CLOSE_GAP && labelSide(fromAt, toAt) === labelSide(toAt, fromAt)
+  );
+}

@@ -5,6 +5,7 @@ import type { CompareRound, CompareTargets } from '@/types/api';
 import {
   activeQuick,
   labelSide,
+  labelsOverlap,
   bestRound,
   fillerCompare,
   formatMinSec,
@@ -281,5 +282,18 @@ describe('labelSide — 발표 시간 막대 글자 자리', () => {
 
   it('가까운데 왼쪽 끝이면 왼쪽 점 글자를 점 왼쪽으로 못 붙임', () => {
     expect(labelSide(5, 8)).toBe('start');
+  });
+});
+
+describe('labelsOverlap — 양끝에 몰린 두 점 (#320 승민 님)', () => {
+  it('오른쪽 끝(90·93), 왼쪽 끝(5·8), 같은 자리는 겹침 → 앞 회차 글자를 올림', () => {
+    expect(labelsOverlap(90, 93)).toBe(true);
+    expect(labelsOverlap(5, 8)).toBe(true);
+    expect(labelsOverlap(50, 50)).toBe(true);
+  });
+
+  it('가운데에서 가까우면 양옆으로 나뉘어 안 겹침, 멀면 안 겹침', () => {
+    expect(labelsOverlap(44.8, 45.2)).toBe(false);
+    expect(labelsOverlap(30, 70)).toBe(false);
   });
 });
