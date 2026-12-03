@@ -130,7 +130,7 @@ function Upload({ proposalId }: { proposalId: number }) {
     setFileError(problem);
     if (problem !== null) return;
     const videoSec = await readVideoDurationSec(file);
-    // 길이 상한을 넘으면 올리지 않음: 올려도 엔진이 분석 전에 실패시킴 (1GB 영상을 다 올린 뒤에야 알게 되지 않게)
+    // 길이 상한을 넘으면 올리지 않음: 올려도 엔진이 분석 전에 실패시킴 (3GB 영상을 다 올린 뒤에야 알게 되지 않게)
     // 길이를 모르면(null) 그대로 올림 — 엔진이 다시 재서 판단
     if (videoSec !== null && videoSec > MAX_VIDEO_MIN * 60) {
       setFileError(

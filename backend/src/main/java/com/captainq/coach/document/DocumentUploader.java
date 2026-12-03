@@ -13,13 +13,18 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 
 /**
  * 문서 올리기·목록 (DocumentController가 부름). 파일을 열어 쪽 수를 세는 일은 여기서 트랜잭션 밖에서 하고,
- * DB 일만 DocumentService(트랜잭션)에 맡김 — 50MB PDF·pptx를 여는 동안 DB 연결을 붙잡지 않게 (#130 리뷰, KeyMessageSuggester와 같은 구조)
+ * DB 일만 DocumentService(트랜잭션)에 맡김 — 큰 PDF·pptx(300MB까지)를 여는 동안 DB 연결을 붙잡지 않게 (#130 리뷰, KeyMessageSuggester와 같은 구조).
+ * 파일은 byte[]로 메모리에 올리지 않고 임시 파일(DocumentTempFile)에 받아서 셈. 다 쓰면 바로 지움
  */
 @Slf4j
 @Component
@@ -36,7 +41,10 @@ public class DocumentUploader {
     // 개요 화면 - 문서 업로드. 저장하기 전에 열어 봄: 못 여는 파일이면 DOCUMENT_BROKEN으로 멈춰서 이전에 올린 파일이 그대로 남음
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         DocumentService.validateFile(type, file);
-        Integer pageCount = documentPageCounter.count(file.getOriginalFilename(), readBytes(file));
+        Integer pageCount;
+        try (DocumentTempFile content = copyToTempFile(file)) {
+            pageCount = documentPageCounter.count(file.getOriginalFilename(), content.path());
+        }
         DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
         if (type == DocumentType.SLIDES) {
             slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
@@ -103,7 +111,7 @@ public class DocumentUploader {
     private Integer verifyAndCount(String fileName, String uploadKey, String verifiedKey) {
         // 이전 시도가 원본을 저장한 뒤 DB 커밋에 실패했어도 동일한 파일을 기준으로 복구한다.
         if (documentStorage.findSize(verifiedKey).isPresent()) {
-            return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
+            return countStored(fileName, verifiedKey);
         }
         long size = documentStorage.findSize(uploadKey)
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
@@ -111,20 +119,29 @@ public class DocumentUploader {
             documentStorage.delete(uploadKey);
             throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
         }
-        byte[] content = documentStorage.read(uploadKey);
-        Integer pageCount;
-        try {
-            pageCount = documentPageCounter.count(fileName, content);
-        } catch (BusinessException e) {
-            if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
-                documentStorage.delete(uploadKey); // 못 여는 파일은 남기지 않음
+        // 센 파일과 최종 키에 저장하는 파일이 같아야 해서, 한 번 받은 임시 파일로 세고 그 파일을 그대로 저장함
+        try (DocumentTempFile content = documentStorage.readToTempFile(uploadKey)) {
+            Integer pageCount;
+            try {
+                pageCount = documentPageCounter.count(fileName, content.path());
+            } catch (BusinessException e) {
+                if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
+                    documentStorage.delete(uploadKey); // 못 여는 파일은 남기지 않음
+                }
+                throw e;
             }
-            throw e;
+            if (documentStorage.putVerified(verifiedKey, content.path())) {
+                return pageCount;
+            }
         }
-        if (documentStorage.putVerified(verifiedKey, content)) {
-            return pageCount;
+        return countStored(fileName, verifiedKey);
+    }
+
+    // 저장소의 파일을 임시 파일로 받아 쪽 수를 셈. 다 세면 임시 파일은 지움
+    private Integer countStored(String fileName, String storageKey) {
+        try (DocumentTempFile content = documentStorage.readToTempFile(storageKey)) {
+            return documentPageCounter.count(fileName, content.path());
         }
-        return documentPageCounter.count(fileName, documentStorage.read(verifiedKey));
     }
 
     // 개요 화면 - 올린 문서 목록. 쪽 수를 세기 전에 올린 파일(PENDING)은 먼저 한 번 세서 저장 → 계속 "준비 중"으로 남지 않게
@@ -139,8 +156,7 @@ public class DocumentUploader {
     // 저장소에서 못 읽은 것(DOCUMENT_READ_FAILED)은 파일 문제가 아닐 수 있어서 PENDING 그대로 두고 다음에 다시 셈
     private void countSavedFile(UncountedDocument document) {
         try {
-            byte[] content = documentStorage.read(document.storageKey());
-            Integer pageCount = documentPageCounter.count(document.fileName(), content);
+            Integer pageCount = countStored(document.fileName(), document.storageKey());
             documentService.saveCount(document.id(), document.version(), pageCount);
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.DOCUMENT_BROKEN) {
@@ -151,10 +167,18 @@ public class DocumentUploader {
         }
     }
 
-    private byte[] readBytes(MultipartFile file) {
-        try {
-            return file.getBytes();
+    // 예전 multipart 방식으로 받은 파일을 임시 파일로 복사 (쪽 수 세기가 파일로 열어서).
+    // transferTo는 Tomcat이 원본을 옮겨 버려 뒤의 저장(getBytes)이 못 읽을 수 있어서 스트림으로 복사
+    private DocumentTempFile copyToTempFile(MultipartFile file) {
+        Path temp = null;
+        try (InputStream input = file.getInputStream()) {
+            temp = Files.createTempFile("document-upload-", ".tmp");
+            Files.copy(input, temp, StandardCopyOption.REPLACE_EXISTING);
+            return new DocumentTempFile(temp);
         } catch (IOException e) {
+            if (temp != null) {
+                DocumentTempFile.deleteQuietly(temp);
+            }
             throw new BusinessException(ErrorCode.DOCUMENT_UPLOAD_FAILED);
         }
     }

@@ -175,7 +175,7 @@ export interface VideoUploadRequest {
   attemptId: number;
   fileName: string;
   contentType: string; // 예 'video/mp4', 'video/webm'
-  sizeBytes: number; // 최대 1GiB
+  sizeBytes: number; // 최대 3GiB (MAX_VIDEO_BYTES)
 }
 
 export interface VideoUploadResponse {

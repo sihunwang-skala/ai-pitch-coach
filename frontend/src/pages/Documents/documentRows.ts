@@ -17,7 +17,7 @@ export interface UploadRowMeta {
 
 // 올릴 수 있는 파일 크기(MB) — 백엔드 DocumentStorage.MAX_SIZE_BYTES와 같음
 // 서버도 업로드 주소를 줄 때 막지만, 보내기 전에 화면에서 먼저 알려 줌 (파일은 S3로 바로 가서 인그레스 한도와는 상관없음)
-export const MAX_DOCUMENT_MB = 50;
+export const MAX_DOCUMENT_MB = 300;
 
 // 화면에 그리는 순서 — 제안서 → RFP → 발표 자료 (11/30 피그마)
 // accept는 서버 DocumentService의 허용 확장자와 같음. .hwp·.hwpx는 엔진이 글을 뽑음 (12/1 은주 님, 배포용·암호 문서는 못 읽음)

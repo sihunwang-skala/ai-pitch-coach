@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,8 +43,9 @@ public class DocumentStorage {
             ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation");
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
-    // 올릴 수 있는 크기 — ErrorCode.DOCUMENT_TOO_LARGE 문구 · 프론트 MAX_DOCUMENT_MB와 같음
-    public static final long MAX_SIZE_BYTES = 50L * 1024 * 1024;
+    // 올릴 수 있는 크기 (300MB) — ErrorCode.DOCUMENT_TOO_LARGE 문구 · 프론트 MAX_DOCUMENT_MB와 같음.
+    // 이만큼 크면 메모리에 통째로 올리지 않음: 읽을 때는 readToTempFile로 임시 파일에 받아 파일 그대로 씀
+    public static final long MAX_SIZE_BYTES = 300L * 1024 * 1024;
 
     private static final String STAGING_PREFIX = "proposals/staging/";
     private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -88,7 +90,7 @@ public class DocumentStorage {
      * 확인한 내용을 최종 키에 저장. 이미 있으면 덮어쓰지 않음(처음 한 번만) — 완료가 두 번 와도 처음 확인한 내용이 남음.
      * 못 쓰면 DOCUMENT_UPLOAD_FAILED
      */
-    public boolean putVerified(String key, byte[] content) {
+    public boolean putVerified(String key, Path content) {
         try {
             return objectStorage.putIfAbsent(key, content, contentTypeOf(key));
         } catch (BusinessException e) { // STORAGE_UNAVAILABLE
@@ -117,7 +119,8 @@ public class DocumentStorage {
 
     /**
      * 파일을 저장하고 Document.storageKey에 넣을 키를 돌려준다. 예 "proposals/1/SLIDES/v2.pdf"
-     * (예전 방식: 백엔드가 파일을 받아 저장. 화면은 이제 업로드 주소로 바로 올리고, 이건 multipart API만 씀)
+     * (예전 방식: 백엔드가 파일을 받아 저장. 화면은 이제 업로드 주소로 바로 올리고, 이건 multipart API만 씀.
+     * multipart는 application.yaml 한도로 50MB까지만 들어와서 getBytes로 메모리에 올려도 됨)
      * 같은 키로 다시 저장하면 덮어쓴다 (저장만 되고 DB 기록이 실패했던 파일이 남아 있어도 문제없음)
      */
     public String save(Long proposalId, DocumentType type, int version, MultipartFile file) {
@@ -136,18 +139,42 @@ public class DocumentStorage {
     }
 
     /**
-     * 저장해 둔 파일을 통째로 읽는다 (문서는 50MB까지라 메모리에 올려도 됨).
-     * 저장소에 없으면 예전 폴더에서 찾고, 거기도 없으면 DOCUMENT_NOT_FOUND. 저장소 장애는 DOCUMENT_READ_FAILED
+     * 저장해 둔 파일을 임시 파일에 받아 돌려준다. 다 쓰면 close로 지움 (try-with-resources).
+     * 문서는 300MB까지라 byte[]로 메모리에 올리지 않음 — 저장소에서 조금씩 받아 디스크에 씀.
+     * 임시 파일 끝에는 원래 확장자를 붙임 (LibreOffice 등이 확장자로 형식을 알아보게).
+     * 저장소에 없으면 예전 폴더에서 찾고, 거기도 없으면 DOCUMENT_NOT_FOUND. 저장소 장애·임시 파일을 못 만듦은 DOCUMENT_READ_FAILED
      */
-    public byte[] read(String storageKey) {
+    public DocumentTempFile readToTempFile(String storageKey) {
+        Path temp = createTempFile(extensionOf(storageKey));
         try {
-            return objectStorage.get(storageKey);
+            copyTo(storageKey, temp);
+            return new DocumentTempFile(temp);
+        } catch (RuntimeException e) {
+            DocumentTempFile.deleteQuietly(temp);
+            throw e;
+        }
+    }
+
+    private void copyTo(String storageKey, Path temp) {
+        try {
+            objectStorage.download(storageKey, temp);
         } catch (BusinessException e) {
             // 없음(STORAGE_OBJECT_NOT_FOUND)·폴더 밖을 가리키는 키(INVALID_INPUT, 로컬 저장소) → 예전 폴더에서 찾음
             if (e.getErrorCode() == ErrorCode.STORAGE_OBJECT_NOT_FOUND || e.getErrorCode() == ErrorCode.INVALID_INPUT) {
-                return readLegacy(storageKey);
+                copyLegacy(storageKey, temp);
+                return;
             }
             log.error("문서 파일을 읽지 못함 key={}", storageKey, e);
+            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
+        }
+    }
+
+    // 서버의 임시 폴더(java.io.tmpdir)에 빈 파일을 만듦. 파일 이름에 사용자 값은 넣지 않음 (확장자도 extensionOf로 검사한 것만)
+    private static Path createTempFile(String extension) {
+        try {
+            return Files.createTempFile("document-", extension.isEmpty() ? ".tmp" : extension);
+        } catch (IOException e) {
+            log.error("문서 임시 파일을 만들지 못함", e);
             throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
         }
     }
@@ -180,13 +207,13 @@ public class DocumentStorage {
     }
 
     // 예전 폴더의 파일 읽기. 키가 폴더 밖을 가리키거나 파일이 없으면 404 ("../"로 서버의 다른 파일을 엔진으로 내보내지 않게)
-    private byte[] readLegacy(String storageKey) {
+    private void copyLegacy(String storageKey, Path target) {
         Path path = legacyDir.resolve(storageKey).normalize();
         if (!path.startsWith(legacyDir) || !Files.isRegularFile(path)) {
             throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
         }
         try {
-            return Files.readAllBytes(path);
+            Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             log.error("예전 폴더의 문서 파일을 읽지 못함", e);
             throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
