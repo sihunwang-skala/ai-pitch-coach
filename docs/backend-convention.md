@@ -25,17 +25,23 @@ com.captainq.coach
 │  ├─ config/              SwaggerConfig, JpaConfig, RestClientConfig, SchedulingConfig
 │  ├─ exception/           ErrorCode, BusinessException, ErrorResponse, GlobalExceptionHandler
 │  ├─ entity/              BaseTimeEntity (createdAt, updatedAt)
+│  ├─ health/              배포 상태 확인
 │  ├─ storage/             ObjectStorage (영상·timeline 파일: 로컬 폴더 / 배포 S3)
 │  ├─ transaction/         AfterCommit (커밋 뒤에 할 일: 파일 지우기 등)
 │  └─ usage/               DailyUsageLimiter (팀 전체 하루 한도: 분석·메시지 자동 추출·AI 코치)
+├─ auth/                   로그인 (이메일 가입·로그인, 구글 간편 로그인, 로그인 쿠키)
 ├─ engine/                 분석 엔진 호출만 (EngineClient, 엔진 응답 DTO)
 ├─ proposal/               제안 + 내 제안 목록(메인)
-├─ attempt/                회차 + 가져오기 + 발표 리포트(ReportView)
-├─ document/               개요: 문서 업로드 (RFP·제안서·발표 자료)
+├─ home/                   제안 홈 (준비 단계 ①~④)
+├─ document/               자료 올리기 (RFP·제안서·발표 자료)
+├─ script/                 발표 스크립트 (장마다 글, AI로 고치기)
+├─ keymessage/             꼭 전달할 메시지
+├─ attempt/                회차 + 분석 시작·가져오기 + 발표 리포트(ReportView)
+├─ video/                  영상 올리기·보관 (presigned 주소)
 ├─ compare/                회차 비교(CompareView)
+├─ coach/                  AI 코치 (화면 오른쪽 아래 대화창)
 ├─ qa/                     질의응답 연습 (내가 추가한 질문)
-├─ live/                   녹화 중 실시간 받아쓰기 → 꼬리질문(Q&A) 서버 중계
-└─ rubric/                 평가 기준 근거(RubricView)
+└─ live/                   녹화 중 실시간 받아쓰기 → 꼬리질문(Q&A) 서버 중계, 질의응답 리포트
 ```
 
 도메인 폴더 안은 파일을 바로 두고, DTO만 `dto/` 하위 폴더에 모읍니다.
@@ -55,12 +61,13 @@ attempt/
 
 **도메인별로 나누는 이유:** 화면 단위로 일을 나눴기 때문에, 각자 자기 폴더에서만 작업하면 같은 파일을 고칠 일이 적습니다. 계층별로 나누면 둘 다 `controller/`, `service/` 폴더를 동시에 건드립니다.
 
-**담당 (중간점검까지)**
+**담당**
 
 | 폴더 | 담당 |
 |---|---|
-| `global/`, `engine/`, `proposal/`(내 제안 목록), `attempt/`(가져오기·발표 리포트·계산 규칙), `keymessage/`(꼭 전달할 메시지), `home/`(제안 홈), `live/`(실시간 받아쓰기 → Q&A) | 승민 (팀원1: 분석·결과) |
-| `document/`(개요·문서 업로드), `compare/`, `rubric/`, 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 (팀원2: 입력·흐름) |
+| `global/`, `engine/`, `proposal/`(내 제안 목록), `home/`(제안 홈), `attempt/`(분석·발표 리포트·계산 규칙), `video/`(영상), `keymessage/`(꼭 전달할 메시지), `coach/`(AI 코치), `qa/`(내 질문), `live/`(실시간 받아쓰기 → Q&A 중계·질의응답 리포트) | 승민 |
+| `auth/`(로그인), `document/`(자료 올리기), `script/`(발표 스크립트), `compare/`(회차 비교), 직전 회차 찾기(`AttemptRepository`의 조회 메서드 + `PreviousAttemptFinder`) | 인서 |
+| `global/health/`, 배포 설정 | 지원 |
 
 **공용 파일 규칙:** `global/` 아래 파일, `engine/EngineClient.java`(둘 다 엔진을 부름), `Attempt.java`는 같이 씁니다. 고치기 전에 단톡에 한 줄 남기고, 작은 PR로 먼저 develop에 합칩니다.
 
@@ -71,7 +78,7 @@ attempt/
 | 컨트롤러 / 서비스 / 저장소 | `도메인 + Controller/Service/Repository` | `AttemptController` |
 | 요청 DTO | `~Request` | `AttemptImportRequest` |
 | 작은 응답 DTO | `~Response` | `AttemptImportResponse` |
-| 화면 하나를 채우는 응답 DTO | `~View` (명세 이름 그대로) | `ReportView`, `CompareView`, `RubricView` |
+| 화면 하나를 채우는 응답 DTO | `~View` (명세 이름 그대로) | `ReportView`, `CompareView`, `QaReportView` |
 | enum | 단수 명사, 값은 대문자 | `AttemptStatus.DONE` |
 | 메서드 | 동사로 시작 | `importFromEngine()`, `findPreviousComparable()` |
 | DB 테이블·칸 | 자동 변환에 맡김 (자바 `engineReportId` → DB `engine_report_id`) | 직접 이름 붙이지 않기 |
@@ -89,7 +96,7 @@ attempt/
 | `update~` | 서비스 | 사용자가 입력한 정보 수정 | `updateTitle(id, request)` |
 | 의미 있는 동사 | 엔티티 | 상태 변경 (setter 대신) | `markFailed()`, `markDone()` |
 | `delete~` | 서비스 | 삭제 | `deleteAttempt(id)` |
-| `fetch~` | `EngineClient`만 | **외부(엔진) 호출**. 이름만 보고 네트워크를 탄다는 걸 알 수 있게 | `fetchReport(engineReportId)`, `fetchReports()`, `fetchRubric()` |
+| `fetch~` | `EngineClient`만 | **외부(엔진) 호출**. 이름만 보고 네트워크를 탄다는 걸 알 수 있게 | `fetchReport(engineReportId)`, `fetchReports()`, `fetchProjectTexts(engineProjectId)` |
 | `calculate~` | 계산 규칙 클래스 | 숫자를 계산 | `calculateDelta(current, previous)` |
 | `decide~` | 계산 규칙 클래스 | 상태·등급을 판정 | `decideSlideStatus(slide)`, `decideBadge(card)` |
 | `is~`, `has~`, `can~` | 어디서나 | `boolean`을 돌려주는 메서드 | `isComparableWith(other)`, `hasProject()` |

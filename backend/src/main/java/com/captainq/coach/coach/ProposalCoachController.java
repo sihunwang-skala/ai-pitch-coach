@@ -16,7 +16,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-// 제안 안 어느 화면에서나 쓰는 AI 코치 (회차를 몰라도 됨). 회차 리포트 근거 질문은 /attempts/{attemptId}/coach와 같음
+// 제안 안 어느 화면에서나 쓰는 AI 코치 (회차를 몰라도 됨). 회차 리포트 근거로 물을 때는 attemptId를 같이 보냄
+// (옛 /attempts/{attemptId}/coach 주소는 화면이 안 써서 지움)
 @Tag(name = "AI 코치")
 @RestController
 @RequestMapping("/api/proposals/{proposalId}/coach")
