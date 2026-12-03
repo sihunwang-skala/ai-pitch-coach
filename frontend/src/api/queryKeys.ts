@@ -13,6 +13,10 @@ export const queryKeys = {
   myQuestions: (proposalId: number) => ['myQuestions', proposalId] as const,
   keyMessages: (proposalId: number) => ['keyMessages', proposalId] as const,
   script: (proposalId: number) => ['script', proposalId] as const,
+  // 문장별 사전 코칭 — 제안 단위로 한꺼번에 무효화할 수 있게 앞 두 칸은 제안까지
+  coachingPlans: (proposalId: number) => ['coachingPlan', proposalId] as const,
+  coachingPlan: (proposalId: number, messageId: string) =>
+    ['coachingPlan', proposalId, messageId] as const,
   qaReport: (proposalId: number) => ['qaReport', proposalId] as const,
   qaPracticeReport: (proposalId: number, talkId: string, practice: number) =>
     ['qaPracticeReport', proposalId, talkId, practice] as const,

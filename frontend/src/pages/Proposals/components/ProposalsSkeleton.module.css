@@ -1,0 +1,6 @@
+/* 내 제안 목록 회색 자리 — 탭 자리 줄 */
+.tabs {
+  display: flex;
+  gap: var(--space-2-5);
+  margin-bottom: var(--space-5);
+}

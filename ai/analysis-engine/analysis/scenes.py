@@ -187,6 +187,42 @@ def speech_contrast(levels_db, words, start, end):
     return None
 
 
+def speech_rate(words):
+    seconds, _ = audio.speaking_time(words)
+    count = sum(audio.syllables(token) for word in words for token in word["word"].split()
+                if not audio.is_filler(token))
+    return count, count / seconds if seconds > 0 else None
+
+
+def baseline_windows(words, start, end):
+    """발표 구간 시작에 맞춘 10초 창. 단어는 시작한 창에 한 번만 센다."""
+    buckets = defaultdict(list)
+    for word in words:
+        if start <= word["start"] < end:
+            index = math.floor((word["start"] - start) / 10)
+            buckets[index].append(word)
+    windows = []
+    for index, group in buckets.items():
+        lo = start + 10 * index
+        _, rate = speech_rate(group)
+        if rate is not None:
+            windows.append((lo, min(lo + 10, end), rate))
+    return windows
+
+
+def message_labels(message_text, request, start, window):
+    labels = []
+    if message_text and crosscheck.numbers_in(message_text):
+        labels.append("수치 전달")
+    if request:
+        labels.append("요청")
+    if start < window["start"] + 30:
+        labels.append("도입")
+    if start >= window["end"] - 60:
+        labels.append("마무리")
+    return labels
+
+
 def build(report, rubric, frames=(), wav=None, levels=None, previous=None, project=None, prosody=None):
     """기본 채점 뒤에만 실행한다. 발화 구간에서 신뢰할 수 있는 관찰과 비교용 점수를 모은다."""
     words = report.get("words") or []
@@ -215,6 +251,12 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         if c.get("pass") and c.get("t") is not None:
             checks[c["t"]].append(c)
     weights = {m["id"]: m.get("points") for m in (project or {}).get("messages", []) if "id" in m}
+    word_starts = [w["start"] for w in words]
+    windows = baseline_windows(words, a, b)
+    request_pattern = None
+    if "request" in (report.get("context") or []):
+        request_checks = rubric.get("contexts", {}).get("request", {}).get("checks", [])
+        request_pattern = next((c.get("quote_must") for c in request_checks if c["id"] == "R1"), None)
     times = [f["t"] for f in frames]
     deck = {s["n"]: s["text"] for s in messages.parse_slides_text((project or {}).get("slides_text"))}
     def card(kind, obs, action, basis, badge="중", priority=1):
@@ -258,11 +300,23 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
             if near_fillers:
                 card("filler_before_message", "핵심 문장 직전에 군말이 들렸어요.", "군말을 쉬는 시간으로 바꾸고 문장을 시작해 보세요.",
                      {"count": len(near_fillers), "times": [e["t"] for e in near_fillers]}, priority=2)
+            left = bisect_left(word_starts, start)
+            right = bisect_left(word_starts, end)
+            pause_before = max(0., start - words[left - 1]["end"]) if left else None
+            count, rate = speech_rate(words[left:right])
+            others = [r for lo, hi, r in windows if hi <= start or end <= lo]
+            typical = float(np.median(others)) if others else None
+            ratio = rate / typical if count >= 20 and rate is not None and typical else None
+            request = request_pattern and re.search(request_pattern, text)
             for anchor in matched or [{}]:
                 emph.append(dict(message_id=anchor.get("id"), t0=start, t1=end, loud_db_delta=delta, pause_after=pause,
                                  pitch_delta=pitch_delta, gesture=gesture, front_ratio=gaze, fillers_before=len(near_fillers), aligned=any(cues) if cues else None,
                                  # 단서별 관측(관측과 해석 구분): aligned는 단서 하나만 참이어도 참이라 "내용에 맞게 강조했다"로 읽으면 과하다.
                                  # 무엇이 관측됐는지를 단서마다 남기고(True/False/None=잴 수 없음), 문장은 관측만 쓴다
+                                 message_text=anchor.get("text"), cues_expected=len(cue),
+                                 cues_measurable=len(cues), cues_observed=sum(cues), rate_ratio=ratio,
+                                 pause_before=pause_before, labels=message_labels(anchor.get("text"), request, start, win),
+                                 selected_plan=None, plan_observation=None,
                                  cues=cue, cue_count=f"{sum(cues)}/{len(cues)}" if cues else None,
                                  observed=observed_text(text, cue, delta, pause, pitch_delta)))
             if delta is not None and delta <= -3:

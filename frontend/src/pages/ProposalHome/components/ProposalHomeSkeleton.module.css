@@ -1,0 +1,12 @@
+/* 제안 홈 회색 자리 */
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
