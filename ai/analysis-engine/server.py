@@ -1556,16 +1556,39 @@ def make_strategy(pid: str):
 
 def pdf_text(reader):
     """PDF 글자 뽑기. 띄어쓰기를 제어 문자(\\x01)로 넣은 PDF는 pypdf가 그 문자를 버려 띄어쓰기가 사라진다
-    (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다."""
+    (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다.
+    글을 못 뽑은 쪽은 건너뛴다 (pdf_text_pages)."""
+    return pdf_text_pages(reader)[0]
+
+
+def pdf_text_pages(reader):
+    """pdf_text와 같고, 글을 못 뽑아 건너뛴 쪽 번호(1부터)도 같이 돌려준다 → (글, [쪽 번호]).
+    한 쪽이 실패해도 나머지 쪽은 살린다 (12/3 배포: 156쪽 제안서의 83·105쪽에서 pypdf LimitReachedError
+    "Reached maximum number of tokens per stream" → 예전엔 파일 전체가 400이 되어 제안서 글이 비고 질의응답이 막혔다).
+    다 실패하면 빈 글 → /api/extract의 "글자를 거의 찾지 못함" 검사가 그대로 400을 준다"""
     pdf_fonts.restore_korean_cmaps(reader)
-    return "\n\n".join(pdf_fonts.extract_page_text(page) for page in reader.pages).strip()
+    pieces, failed = [], []
+    for number, page in enumerate(reader.pages, start=1):
+        try:
+            pieces.append(pdf_fonts.extract_page_text(page))
+        except Exception as e:  # pypdf는 망가진 쪽마다 여러 예외를 던진다 (한도·파싱·글꼴)
+            failed.append(number)
+            pieces.append("")
+            logging.getLogger(__name__).warning("PDF %d쪽 글 뽑기 실패, 건너뜀: %s", number, type(e).__name__)
+    if failed:
+        logging.getLogger(__name__).warning("PDF %d쪽 중 %d쪽을 건너뜀: %s", len(reader.pages), len(failed), failed)
+    return "\n\n".join(pieces).strip(), failed
+
+
+PDF_SKIP_LIMIT = 0.1  # /api/extract: 글을 못 읽은 쪽이 전체의 10%를 넘으면 400 (그 아래는 그 쪽만 건너뛰고 skipped_pages로 알림)
 
 
 @app.post("/api/extract")
 async def extract_text(file: UploadFile = File(...)):
     """RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
-    출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
+    출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars, skipped_pages(PDF에서 글을 못 읽어 건너뛴 쪽 번호, 그 밖은 없음)}. 못 읽으면 400과 이유 문장.
+    PDF는 쪽마다 따로 읽어 실패한 쪽만 건너뛴다(12/3). 건너뛴 쪽이 10%를 넘으면 400.
     PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
     DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25).
     HWP·HWPX(구현기록 189, 12/1): 공공 RFP는 대부분 한글 파일이라 엔진에서 읽는다(analysis/hwp.py). docx와 같은 모양(문단 한 줄,
@@ -1601,9 +1624,12 @@ async def extract_text(file: UploadFile = File(...)):
         from pypdf import PdfReader
         try:
             reader = PdfReader(io.BytesIO(data))
-            text, pages = pdf_text(reader), len(reader.pages)
+            (text, skipped), pages = pdf_text_pages(reader), len(reader.pages)
         except Exception as e:
             raise HTTPException(400, f"PDF를 읽지 못함: {e}")
+        # 못 읽은 쪽이 많으면 반쪽짜리 글로 조용히 넘어가지 않게 예전처럼 거절 (12/3)
+        if len(skipped) > PDF_SKIP_LIMIT * pages:
+            raise HTTPException(400, f"{pages}쪽 PDF 중 {len(skipped)}쪽에서 글을 읽지 못함. 원본에서 PDF를 다시 만들거나 docx로 올려 주세요")
         if len(text) < 20 * max(1, pages):
             raise HTTPException(400, f"{pages}쪽 PDF에서 글자를 거의 찾지 못함 (스캔한 이미지 PDF일 수 있음)")
         ok = len(re.findall(r"[가-힣A-Za-z0-9.,%()\-:/·]", text)) / max(1, len(re.sub(r"\s", "", text)))
@@ -1613,7 +1639,7 @@ async def extract_text(file: UploadFile = File(...)):
         bad = M.hangul_garbled(text)
         if bad:
             raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 docx로 올려 주세요")
-        return {"text": text, "pages": pages, "chars": len(text)}
+        return {"text": text, "pages": pages, "chars": len(text), "skipped_pages": skipped}
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
