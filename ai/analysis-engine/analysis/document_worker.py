@@ -126,12 +126,16 @@ def process(kind, path):
 
 def main():
     # Set limits before loading PDF, Office or native dependencies.
-    resource.setrlimit(resource.RLIMIT_CPU, (40, 45))
+    kind, input_path, output_path = sys.argv[1:]
+    # Our 156-page proposal can use over 40 CPU seconds on an emulated x86 worker.
+    # The parent still ends all formats after 60 seconds of wall time.
+    pdf_text_job = kind == "extract" and Path(input_path).suffix.lower() == ".pdf"
+    cpu_seconds = 50 if pdf_text_job else 40
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_RESULT_BYTES, MAX_RESULT_BYTES))
     if sys.platform.startswith("linux"):
         memory = 1536 * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-    kind, input_path, output_path = sys.argv[1:]
     data = process(kind, Path(input_path))
     with open(output_path, "wb") as stream:
         for part in json.JSONEncoder(ensure_ascii=False).iterencode(data):
