@@ -9,6 +9,7 @@ import { ComparePage } from './Compare/ComparePage';
 import { RequireDocuments } from './Documents/RequireDocuments';
 import { ProposalHomePage } from './ProposalHome/ProposalHomePage';
 import { ProposalsPage } from './Proposals/ProposalsPage';
+import { QaReportPage } from './Report/QaReportPage';
 import { RehearsalSkeleton } from './Rehearsal/components/RehearsalSkeleton';
 import { ScriptPage, ScriptPageSkeleton } from './Script/ScriptPage';
 
@@ -63,6 +64,14 @@ describe('받는 동안 회색 자리', () => {
     const html = render('/proposals/7', '/proposals/:proposalId', <ProposalHomePage />);
     expect(html).toContain('제안 홈을 불러오는 중이에요');
     expect(html).not.toContain(SPINNER_TEXT);
+  });
+
+  it('질의응답 리포트 — 마지막 연습·고른 지난 연습 둘 다 이름 있는 상태 요소로 알림 (#349 지원 님)', () => {
+    for (const path of ['/proposals/7/qa-report', '/proposals/7/qa-report?report=3']) {
+      const html = render(path, '/proposals/:proposalId/qa-report', <QaReportPage />);
+      expect(html).toMatch(/role="status" aria-label="질의응답 리포트를 불러오는 중이에요"/);
+      expect(html).not.toContain(SPINNER_TEXT);
+    }
   });
 
   it('회차 비교', () => {

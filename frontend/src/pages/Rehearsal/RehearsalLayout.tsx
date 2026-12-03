@@ -12,8 +12,6 @@ import {
 } from 'react-router';
 import { PageHero, Tabs, type TabItem } from '@/components';
 import { CompareSkeleton } from '@/pages/Compare/components/CompareSkeleton';
-import { QaReportSkeleton } from '@/pages/Report/components/QaReportLoading';
-import { ReportSkeleton } from '@/pages/Report/components/ReportLoading';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
@@ -246,18 +244,9 @@ export function RehearsalLayout() {
           )}
         </div>
       </div>
-      {/* 회차 목록을 기다리는 동안 도는 표시 대신 그 탭의 회색 자리 (발표 리포트 · 질의응답 리포트 · 회차 비교) */}
-      {isWaitingAttempts ? (
-        isReport ? (
-          <ReportSkeleton />
-        ) : isQaReport ? (
-          <QaReportSkeleton />
-        ) : (
-          <CompareSkeleton />
-        )
-      ) : (
-        <Outlet />
-      )}
+      {/* 회차 비교 탭이 회차 목록을 기다리는 동안 도는 표시 대신 회차 비교 회색 자리 (isWaitingAttempts는 회차 비교에서만 참,
+          발표·질의응답 리포트의 받는 중은 각 화면이 그림 — #349 지원 님) */}
+      {isWaitingAttempts ? <CompareSkeleton /> : <Outlet />}
       {isExportOpen && canExport && (
         <ExportDialog
           proposalId={proposalId}

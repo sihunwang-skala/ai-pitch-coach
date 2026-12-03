@@ -42,7 +42,7 @@ function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId:
       />
     );
   }
-  if (data?.report == null) return <QaReportSkeleton />; // 도는 표시 대신 회색 자리
+  if (data?.report == null) return <QaReportPending />; // 도는 표시 대신 회색 자리
   return (
     <QaReportView key={`saved-${reportId}`} proposalId={proposalId} report={data.report} readOnly />
   );
@@ -65,7 +65,7 @@ function QaReport({ proposalId, target }: { proposalId: number; target?: QaRepor
       />
     );
   }
-  if (data === undefined) return <QaReportSkeleton />;
+  if (data === undefined) return <QaReportPending />;
   if (data.status === 'READY' && data.report !== null) {
     // 연습이 바뀌면(다른 탭에서 연습을 끝내고 다시 받음) 지난 연습에서 고른 질문을 버림 (key)
     return (
@@ -182,5 +182,15 @@ function Empty({
         {action.label}
       </button>
     </section>
+  );
+}
+
+// 받는 동안: 회색 자리는 aria-hidden이라, 바깥에 이름 있는 상태 요소를 둬서 화면 읽기 프로그램에 알림
+// (발표 리포트 ReportPage와 같은 방식, #349 지원 님)
+function QaReportPending() {
+  return (
+    <div role="status" aria-label="질의응답 리포트를 불러오는 중이에요">
+      <QaReportSkeleton />
+    </div>
   );
 }
