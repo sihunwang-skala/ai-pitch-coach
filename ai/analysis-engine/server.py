@@ -1118,6 +1118,16 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
 
+def _probe_audio(path):
+    """소리 흐름이 있는 음원으로 해석되나(ffprobe, 파일을 쓰지 않음). ffprobe 자체를 못 돌리면(서버 문제) True — 변환 단계가 503으로 가린다."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return r.returncode == 0 and "audio" in r.stdout
+
+
 PRACTICE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
 PRACTICE_LINE_MAX = 300  # 읽을 대사 상한 = 백엔드 practice.line varchar(300) (C6)
 
@@ -1181,12 +1191,13 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
                 raise HTTPException(400, str(e)[:300])
             except (RuntimeError, OSError) as e:  # 네트워크·S3 일시 오류, 임시 파일 쓰기 실패 — 다시 하면 됨
                 raise HTTPException(503, f"녹음을 받지 못함 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
-            # 400은 ffmpeg가 음원을 해석하지 못했다고 확인된 경우만(CalledProcessError). 디스크 부족·임시 파일 오류 같은
-            # 서버 입출력 실패(OSError 등)는 503 — 예전엔 모두 400이라 서버 문제도 사용자 파일 오류로 확정됐다(#353 지원 님 리뷰)
+            # 400은 ffprobe가 "소리 흐름이 있는 음원으로 해석할 수 없음"을 확인한 경우만. ffprobe는 파일을 쓰지 않아 디스크 문제와 섞이지 않는다.
+            # 해석은 되는데 변환(load_audio — ffmpeg가 임시 wav를 씀)이 실패하면 서버 입출력 문제로 보고 503(#353 지원 님 리뷰 1·2차:
+            # CalledProcessError는 입력 해석 실패와 임시 wav 쓰기 실패 양쪽에서 나서 그것만으로는 나눌 수 없다)
+            if not _probe_audio(clip):
+                raise HTTPException(400, "녹음 파일을 읽지 못함 (해석할 수 없는 음원)")
             try:
                 audio = A.load_audio(clip)
-            except subprocess.CalledProcessError:
-                raise HTTPException(400, "녹음 파일을 읽지 못함 (해석할 수 없는 음원)")
             except Exception as e:
                 raise HTTPException(503, f"녹음을 읽는 중 서버 오류 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
         dur = len(audio) / A.SR
