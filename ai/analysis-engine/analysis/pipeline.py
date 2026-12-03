@@ -32,6 +32,7 @@ from . import coverage, registry, strategy  # 배점 커버리지·4축 레지�
 from . import script as S
 from . import messages as deck_messages
 from . import slide_check, slide_video, stt_double_check
+from . import pretalk  # 발표 시작 전 점검 대화 빼기·총점 보류 (구현기록 204)
 
 ROOT = Path(__file__).resolve().parent.parent
 RUBRIC_PATH = ROOT / "rubric.json"
@@ -392,6 +393,14 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         words = A.transcribe(wav, prompt=A.stt_prompt(project) if A.STT_TERMS else None,
                              dropped_segments=dropped_segments)
     timer.stop("stt")
+    # 녹화 맨 앞 점검 대화("마이크가 안 켜진 거 아니에요?")는 발표가 아니라 채점에서 뺀다(12/2 지원 님, 운영 회차 13 — 구현기록 204).
+    # 단어를 여기서 빼서 뒤의 모든 지표·AI 판정·리포트 전사가 발표 부분만 본다. 뺀 문장은 report.pre_talk에 남긴다
+    pre_start, pre_sents = pretalk.split(
+        [{"start": s[0]["start"], "end": s[-1]["end"], "text": " ".join(w["word"] for w in s)} for s in A.sentences(words)])
+    if pre_sents:
+        words = pretalk.drop_before(words, pre_start)
+    # 발표 시작 시각: 소리·몸 지표와 분당 횟수도 이 뒤만 센다(영상 시각은 원래 좌표 그대로) — #236 재리뷰 7 P2, 구현기록 215
+    talk0 = pre_start if pre_sents else 0.0
 
     # ── ④ 말 지표 (속도·멈춤·군말·크기·말끝·억양)
     stage("MEASURING")
@@ -399,9 +408,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 단계별 시간(초): 소리·몸·대본·AI 판정을 따로 남긴다 (피드백대응 C5 "지연의 당위성", 고도화 28번, 구현기록 111·123)
     # 예전엔 stt·llm(코칭)만 있어서 리포트가 늦을 때 어느 단계 때문인지 몰랐다
     timer.start("audio")
-    levels = A.voiced_mask(wav)
+    levels = A.voiced_mask(wav, start=talk0)
     prosody = {"pitch_range_st": None}
-    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody)
+    am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody,
+                                         start=talk0)
     timer.stop("audio")
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
@@ -409,14 +419,15 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     raw_frames = timeline.get("frames") or []
     frames = [f for f in raw_frames if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
               and (f.get("people") is None or isinstance(f["people"], (int, float)))]
-    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur)
+    mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur, start=talk0)
     if len(raw_frames) != len(frames):
         warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
     timer.stop("motion")
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
     timer.start("script")
-    script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words, frames, dur)
+    script, gesture_events, sm = S.analyze_script(timeline.get("script", ""), words,
+                                                  [f for f in frames if f["t"] >= talk0 - 1e-6], dur)
     timer.stop("script")
     metrics_raw = {**am, **mm, **sm}
     # 점수를 읽을 때 주의할 점 (리포트 맨 위 경고)
@@ -430,7 +441,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     if timeline.get("fast_file"):
         warnings.append("영상 파일 빠른 분석: 재생하지 않고 0.1초 간격으로 장면을 감지함 (실시간 알림 없음)")
     speech_sec = A.speaking_time(words)[0] if words else 0
-    if speech_sec < 0.3 * dur:
+    talk_dur = dur - pre_start if pre_sents else dur  # 발표 길이(녹화 앞 점검 대화 뺌) — 제한 시간·시간 목표용
+    score_hold = pretalk.hold(speech_sec)  # 발표 말소리가 MIN_SPEECH_SEC보다 짧으면 총점 보류(구현기록 204)
+    if pre_sents:
+        warnings.append(f"녹화 앞 점검 대화 {len(pre_sents)}문장({pre_start:.0f}초까지)은 발표가 아니라 채점에서 뺐습니다")
+    if score_hold:
+        warnings.append(f"{pretalk.HOLD_MESSAGE} — 발표 말소리 {speech_sec:.0f}초(총점은 {pretalk.MIN_SPEECH_SEC:.0f}초 이상일 때 냄), 종합 점수는 측정 보류")
+    if speech_sec < 0.3 * talk_dur:
         warnings.append(f"말소리가 {speech_sec:.0f}초뿐이라 음성 지표 신뢰도가 낮음 (마이크 확인)")
 
     # 문장 단위로 묶기(AI 판정·숫자 대조·회차 비교가 문장을 본다), '잠깐, 다시' 구간 찾기
@@ -469,7 +486,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
 
     # ── ⑧ 점수·구간 지적: 10초마다 규칙에 걸리는 곳 → '다시' 구간 빼기 → 지표 점수 → 항목 점수
     findings_raw = scoring.find_segments(aev, mev, dur, rubric)
-    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, dur, exclude)
+    metrics, findings, removed = apply_restarts(metrics_raw, aev, findings_raw, rs, talk_dur, exclude)  # 분당 횟수는 발표 길이로
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
 
@@ -535,10 +552,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),
                    "llm_provider": llm.PROVIDER, "llm_votes": llm.VOTES},
-        "total": scoring.total(items, rubric),
+        # 총점 보류(score_hold)면 total·total_100은 null — 항목 점수는 남기되 종합은 내지 않는다(구현기록 204)
+        "total": None if score_hold else scoring.total(items, rubric),
+        "score_hold": score_hold,
+        "pre_talk": {"end": round(pre_start, 1) if pre_sents else None, "sentences": pre_sents},
         "total_items": scoring.total_items(items, rubric),  # 회차 비교에서 같은 항목으로 낸 총점끼리만 잇는 데 (형식 1.3)
         # 100점 칸과 "몇 개 항목으로 낸 총점" (형식 1.4, 결정기록 29). 엔진 점수는 1~5 그대로, 화면에 무엇을 보일지는 프론트가 고름
-        "total_100": scoring.total_100(scoring.total(items, rubric)),
+        "total_100": None if score_hold else scoring.total_100(scoring.total(items, rubric)),
         "total_basis": scoring.total_basis(items, rubric),
         "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 코칭 ±1 뒤 최종 점수로 (구현기록 100)
         "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
@@ -554,7 +574,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         "transcript": sents, "words": words, "dropped_segments": dropped_segments.result(),
         "restarts": {"list": rs, "excluded": bool(exclude), "removed": removed},
         "messages": messages, "crosscheck": cross, "terms": terms,
-        "time": time_info(project, dur, messages),
+        # 제한 시간은 점검 대화를 뺀 발표 길이로(#236 지원 님 리뷰 P2). messages_at 등 시각은 영상 시각 그대로
+        "time": time_info(project, talk_dur, messages),
+        "talk_duration": round(talk_dur, 1),
         "slides": slides, "slide_totals": slide_totals(slides),
         "live_alerts": live_alerts or timeline.get("alerts", []),
         "timing": None,  # 맨 끝(return 직전)에 채운다 — total에 뒤 단계(말버릇·인상)까지 넣으려고
@@ -592,7 +614,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         timer.stop("coverage")
     # 규정 점검 RC1~RC6 (형식 1.8, 구현기록 140·141, 결정기록 35): 규칙 코드만(LLM 없음), 점수에 안 넣음 — total·items와 무관.
     # 발표 건이 없으면 None(숫자 대조와 같은 규칙). duration은 report.time과 같은 값이라 두 칸의 넘긴 초가 같다
-    report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms)
+    report["rule_checks"] = rules.check_all(project, sents, dur, terms=terms, start=pre_start if pre_sents else 0.0)
     # 질문 재료 qa_materials[] + 30초 카드·평가위원 시선·예비 장표 (형식 1.8, 구현기록 142~146, 결정기록 36). LLM 없음.
     # 숫자 대조·메시지·용어·규정 점검·슬라이드가 모두 정해진 뒤라 여기서 만든다. prev(앞 회차)가 있으면 이월(I6)
     report.update(QM.build(project, report, prev_report=(prev or {}).get("report"), msgs_in=msgs_in))
@@ -754,7 +776,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     rs = (report.get("restarts") or {}).get("list", restarts.detect(report["transcript"]))
     exclude = timeline.get("exclude_restarts", True)
     findings_raw = report.get("findings_raw", report["findings"])
-    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs, report["duration"], exclude)
+    talk_dur = report["duration"] - ((report.get("pre_talk") or {}).get("end") or 0.0)  # 발표 길이(점검 대화 뺌, 구현기록 215)
+    metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs, talk_dur, exclude)
     items = scoring.score_items(metrics, rubric)
     attach_structure(items, structure)
     same_context = context == report.get("context", [])
@@ -765,7 +788,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
         if it["rule_score"] is not None:
             it["score"] = max(1.0, min(5.0, round(it["rule_score"] + it.get("llm_adjust", 0), 1)))
-    total = scoring.total(items, rubric)
+    # 총점 보류된 회차는 다시 채점해도 보류 그대로(발표 말소리는 바뀌지 않음, 구현기록 204)
+    total = None if report.get("score_hold") else scoring.total(items, rubric)
     report.update(items=items, script=script, total=total,
                   total_items=scoring.total_items(items, rubric), context=context,
                   total_100=scoring.total_100(total), total_basis=scoring.total_basis(items, rubric),  # 형식 1.4 (구현기록 100)
@@ -784,7 +808,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # 형식 1.7 칸(규정 점검·질문 재료)은 대본·상황과 무관해 다시 계산하지 않는다. 다만 옛 리포트를 다시 채점하면 번호만 1.7이 되고
     # 칸이 없게 되므로(구현기록 80과 같은 어긋남) 없을 때만 채운다 — 규칙 코드라 LLM 없이 몇 ms. 앞 회차는 몰라 이월은 없음
     if "rule_checks" not in report:
-        report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"))
+        report["rule_checks"] = rules.check_all(project, report.get("transcript") or [], report["duration"], terms=report.get("terms"),
+                                                start=((report.get("pre_talk") or {}).get("end") or 0.0))
     if "qa_materials" not in report:
         report.update(QM.build(project, report))
     report["goals"] = goals.make(report)
