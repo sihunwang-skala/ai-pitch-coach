@@ -1,10 +1,13 @@
 // 리포트 내보내기 규칙: 파일 이름, 문제 구간 한 줄, 글자만 복사
 import { describe, expect, it } from 'vitest';
 import type { QaReport, ReportAlert, ReportView } from '@/types/api';
+import { MOCK_REPORT } from '@/mocks/attempts';
+import { deliveryVerdict } from './overallRules';
 import {
   exportFileName,
   exportText,
   localPracticedAt,
+  overallText,
   qaPracticeLabel,
   qaSummaryLine,
   sceneLine,
@@ -250,5 +253,50 @@ describe('exportText', () => {
     expect(text).not.toContain('    아쉬운 점: \n'); // 빈 피드백은 뺌
     expect(text).toContain('- 보안 인증은요? (질문 · 시간이 없어 묻지 못함)');
     expect(text).not.toContain('■ 발표 리포트');
+  });
+});
+
+// 종합 평가는 근거(숫자·말버릇·지표)까지 읽어서 실제 모양의 예시 리포트로
+const FULL = MOCK_REPORT;
+
+describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
+  it('말·시선·행동 칸: 첫 줄 → [칩] 문제 → 고칠 것, 화면 박스와 같은 순서', () => {
+    const text = overallText(FULL, 'PERSUASIVE');
+    const delivery = deliveryVerdict(FULL);
+    expect(text.split('\n').slice(0, 3)).toEqual([
+      '종합 평가',
+      '[말 · 시선 · 행동]',
+      delivery.headline,
+    ]);
+    delivery.lines.forEach((line) => {
+      expect(text).toContain(`- [${line.tag}] ${line.text}`);
+      if (line.fix !== null) expect(text).toContain(`  → ${line.fix}`);
+    });
+  });
+
+  it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)도 짚음', () => {
+    const text = overallText(FULL, 'PERSUASIVE');
+    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
+    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(
+      text.indexOf('[전략별 · 공격적·설득형 발표]'),
+    );
+    expect(text).toContain('48초');
+  });
+
+  it('전략을 안 골랐으면 고르라고, 제안 정보를 못 받았으면(undefined) 전략별 칸을 뺌', () => {
+    expect(overallText(FULL, null)).toContain('[전략별 평가]\n제안 전략을 아직 고르지 않았어요.');
+    const unknown = overallText(FULL, undefined);
+    expect(unknown).not.toContain('[전략별');
+    expect(unknown).not.toContain('고르지 않았어요');
+  });
+
+  it('발표 리포트를 넣으면 점수보다 앞에, 안 넣으면 없음', () => {
+    const text = exportText(FULL, { ...NONE, report: true }, null, null, 'A', 'PERSUASIVE');
+    expect(text).toContain('■ 발표 리포트\n종합 평가\n[말 · 시선 · 행동]');
+    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
+    expect(text.indexOf('종합 평가')).toBeLessThan(text.indexOf('이번 발표 점수'));
+    expect(
+      exportText(FULL, { ...NONE, scenes: true }, null, null, 'A', 'PERSUASIVE'),
+    ).not.toContain('종합 평가');
   });
 });

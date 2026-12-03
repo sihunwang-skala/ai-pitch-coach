@@ -9,6 +9,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.live.LiveQaRelay;
+import com.captainq.coach.proposal.PresentationStrategy;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
@@ -334,6 +335,80 @@ class AttemptAnalysisServiceTest {
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
         assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 다시 요청할 때도 같은 발표 건
         verify(liveQaRelay).linkAttempt(eq(7L), any(), eq(5L)); // 실시간 받아쓰기 세션이 있으면 이 회차와 이어 둠
+    }
+
+    // ── 발표 유형 → timeline.context (W-B2, 계약 C1·C3) ──
+
+    // 분석을 시작하고 엔진에 보낸 timeline 글자를 돌려줌 (저장소에 넣은 글자와 같은지도 확인)
+    private String startWith(PresentationStrategy strategy, String timelineJson) {
+        uploadedAttemptWithVideo();
+        when(proposal.getPresentationStrategy()).thenReturn(strategy);
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r9");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
+
+        service.startAnalysis(7L, 5L, 12L, new MockMultipartFile("timeline", "timeline.json", "application/json",
+                timelineJson.getBytes(StandardCharsets.UTF_8)));
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(anyString(), sent.capture(), anyString(), eq(5L), anyString());
+        ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
+        verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
+        assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue());
+        return sent.getValue();
+    }
+
+    @Test
+    void 설득형이면_context는_request() {
+        assertThat(startWith(PresentationStrategy.PERSUASIVE, "{}")).contains("\"context\":[\"request\"]");
+    }
+
+    @Test
+    void 청중_참여형이면_context는_engagement() {
+        assertThat(startWith(PresentationStrategy.ENGAGEMENT, "{}")).contains("\"context\":[\"engagement\"]");
+    }
+
+    @Test
+    void 기업_발표예전_값이면_context는_빈_목록() {
+        assertThat(startWith(PresentationStrategy.CORPORATE, "{}")).contains("\"context\":[]");
+    }
+
+    @Test
+    void 유형을_안_골랐으면_context는_빈_목록() {
+        assertThat(startWith(null, "{}")).contains("\"context\":[]");
+    }
+
+    @Test
+    void 브라우저가_보낸_context는_무시하고_서버의_유형으로_덮어씀() { // project_id와 같은 방식
+        String sent = startWith(PresentationStrategy.ENGAGEMENT, "{\"fps\": 10, \"context\": [\"apology\", \"request\"]}");
+
+        assertThat(sent).contains("\"context\":[\"engagement\"]").contains("\"fps\":10").doesNotContain("apology");
+    }
+
+    @Test
+    void 유형이_없을_때_브라우저가_보낸_context도_지움() {
+        assertThat(startWith(null, "{\"context\": [\"apology\"]}")).contains("\"context\":[]").doesNotContain("apology");
+    }
+
+    @Test
+    void 다시_요청은_저장된_timeline의_context를_그대로_씀() { // 회차별 기준 보존 — 그 뒤에 유형을 바꿔도 이 회차는 처음 값
+        when(proposal.getPresentationStrategy()).thenReturn(PresentationStrategy.ENGAGEMENT);
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
+        when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
+        Video video = Video.requested(attempt, "video/mp4", 100);
+        video.assignStorageKey("videos/3/12/original.mp4");
+        video.assignTimelineKey("videos/3/12/timeline.json");
+        ReflectionTestUtils.setField(video, "id", 12L);
+        when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
+        String storedTimeline = "{\"project_id\":\"p1\",\"context\":[\"request\"]}";
+        when(objectStorage.get("videos/3/12/timeline.json")).thenReturn(storedTimeline.getBytes(StandardCharsets.UTF_8));
+        when(objectStorage.createDownloadUrl("videos/3/12/original.mp4")).thenReturn("https://s3/new-url");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(3L), anyString())).thenReturn("r2");
+
+        service.refreshStatus(7L, 3L);
+
+        verify(engineClient).requestAnalysis(eq("https://s3/new-url"), eq(storedTimeline), anyString(), eq(3L), anyString());
     }
 
     @Test

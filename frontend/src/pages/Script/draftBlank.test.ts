@@ -25,6 +25,17 @@ describe('runDraft', () => {
     expect(s.onProgress).toHaveBeenLastCalledWith(3, 3);
   });
 
+  it('AI가 숫자의 조건·뜻을 바꿨으면(SCRIPT_REWRITE_CHANGED_MEANING) 그 장만 건너뛰고 다음 장 계속, 문구는 서버 것 그대로 (W-F3)', async () => {
+    const message =
+      'AI 수정안이 숫자의 조건이나 뜻(예: 기준 → 달성, 이상 → 미만)을 바꿔서 쓰지 않았어요. 다시 시도해 주세요.';
+    const s = steps({ 2: new ApiError(503, 'SCRIPT_REWRITE_CHANGED_MEANING', message) });
+    const result = await runDraft([1, 2, 3], s);
+    expect(result.written).toEqual([1, 3]);
+    expect(result.failed).toEqual([{ slideNo: 2, message }]);
+    expect(result.stopped).toBeNull();
+    expect(s.draft).toHaveBeenCalledTimes(3);
+  });
+
   it('하루 한도에 걸리면 뒤 장은 부르지 않고 멈춤', async () => {
     const s = steps({
       2: new ApiError(429, 'SCRIPT_REWRITE_DAILY_LIMIT', '오늘 쓸 수 있는 횟수를 다 썼어요'),

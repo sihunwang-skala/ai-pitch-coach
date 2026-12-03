@@ -1,12 +1,13 @@
 // src/pages/Proposals/ProposalsPage.tsx — 내 제안 목록 (메인 화면, 피그마 v4)
 import { useState } from 'react';
-import { Loading, PageHero } from '@/components';
+import { PageHero } from '@/components';
 import { useProposalsQuery } from '@/queries/proposals';
 import type { ProposalSummary } from '@/types/api';
 import { countDaysUntil } from '@/utils/date';
 import { NewProposalDialog } from './components/NewProposalDialog';
 import { PastProposalRow } from './components/PastProposalRow';
 import { ProposalCard } from './components/ProposalCard';
+import { ProposalsSkeleton } from './components/ProposalsSkeleton';
 import styles from './ProposalsPage.module.css';
 
 type Filter = 'all' | 'inProgress' | 'past';
@@ -26,7 +27,7 @@ export function ProposalsPage() {
   const [keyword, setKeyword] = useState('');
   const [isCreating, setIsCreating] = useState(false); // 새 제안 만들기 창이 열려 있는지
 
-  if (isPending) return <Loading />;
+  if (isPending) return <ProposalsSkeleton />; // 도는 표시 대신 회색 자리
   if (isError) return <p>{error.message}</p>;
 
   const inProgress = sortByPresentationDate(data.filter((item) => item.status === 'IN_PROGRESS'));
