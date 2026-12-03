@@ -11,9 +11,13 @@ interface QaEndConfirmDialogProps {
 
 export function QaEndConfirmDialog({ onConfirm, onCancel }: QaEndConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
+  // 창을 연 뒤에 취소에 포커스 — React의 autoFocus는 창이 아직 닫혀 있을 때(showModal 전) focus()를 불러 무시되고,
+  // showModal()이 창 안 첫 버튼(끝내기)에 포커스를 줘서 엔터·스페이스만 눌러도 끝났음 (#318 승민 님)
   useEffect(() => {
     dialogRef.current?.showModal();
+    cancelRef.current?.focus();
   }, []);
 
   return (
@@ -30,8 +34,8 @@ export function QaEndConfirmDialog({ onConfirm, onCancel }: QaEndConfirmDialogPr
         <button type="button" className={shared.primary} onClick={onConfirm}>
           끝내기
         </button>
-        {/* 처음 포커스는 취소에 — 엔터를 눌러도 바로 끝나지 않게 */}
-        <button type="button" className={shared.outline} onClick={onCancel} autoFocus>
+        {/* 처음 포커스는 취소에 — 엔터·스페이스를 눌러도 바로 끝나지 않게 (위 useEffect에서) */}
+        <button ref={cancelRef} type="button" className={shared.outline} onClick={onCancel}>
           취소
         </button>
       </div>
