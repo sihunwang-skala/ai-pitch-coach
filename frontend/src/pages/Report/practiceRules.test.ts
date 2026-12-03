@@ -8,6 +8,9 @@ import {
   checkText,
   completedOf,
   isLocked,
+  lockOf,
+  lockText,
+  showsLock,
   latestDone,
   pauseText,
   pickRecorderMime,
@@ -174,6 +177,19 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
   });
 
+  it('만들기 10번을 넘었으면(409 PRACTICE_TRY_LIMIT) limit — 다시 시도 없이 잠금 (#359)', async () => {
+    const d = deps({
+      create: vi.fn(async () =>
+        Promise.reject(new ApiError(409, 'PRACTICE_TRY_LIMIT', '이 회차에서 더 연습할 수 없어요')),
+      ),
+    });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      message: '이 회차에서 더 연습할 수 없어요',
+    });
+    expect(d.put).not.toHaveBeenCalled();
+  });
+
   it('대사가 비었거나 300자를 넘으면 보내지 않음', async () => {
     const d = deps();
     expect((await submitPractice(d, { ...INPUT, line: '  ' })).kind).toBe('invalid');
@@ -204,6 +220,38 @@ describe('완료 n/3과 잠금', () => {
     expect(completedOf(three)).toBe(3);
     expect(isLocked(three)).toBe(true);
     expect(completedOf([])).toBe(0);
+  });
+
+  it('완료가 3번이 안 돼도 만든 번호가 10번이면 잠금 — 완료 3번을 먼저 봄 (#359)', () => {
+    const nine = Array.from({ length: 9 }, (_, i) => view({ tryNo: i + 1, status: 'FAILED' }));
+    expect(lockOf(nine)).toBeNull();
+    const ten = [...nine, view({ tryNo: 10, status: 'UPLOADING' })];
+    expect(lockOf(ten)).toBe('tries');
+    expect(isLocked(ten)).toBe(true);
+    const doneThree = [
+      view({ tryNo: 8, status: 'DONE', completedCount: 3 }),
+      view({ tryNo: 9, status: 'DONE', completedCount: 3 }),
+      view({ tryNo: 10, status: 'DONE', completedCount: 3 }),
+    ];
+    expect(lockOf(doneThree)).toBe('done');
+    expect(lockOf([])).toBeNull();
+  });
+
+  it('만들기 10번으로 잠겨도 방금 만든 연습의 다시 시도는 남김 — 완료 3번은 늘 잠금', () => {
+    expect(showsLock('tries', false)).toBe(true);
+    expect(showsLock('tries', true)).toBe(false);
+    expect(showsLock('done', true)).toBe(true);
+    expect(showsLock(null, false)).toBe(false);
+  });
+
+  it('잠금 문구는 이유별로, 끝난 결과가 없으면 아래 결과 말을 뺌', () => {
+    expect(lockText('done', true)).toBe(
+      '이 문장은 3번 다 연습했어요. 아래에서 결과를 다시 볼 수 있어요.',
+    );
+    expect(lockText('tries', false)).toBe(
+      '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요.',
+    );
+    expect(lockText('tries', true)).toContain('아래에서 결과를 다시 볼 수 있어요.');
   });
 
   it('가장 최근 DONE을 결과로', () => {

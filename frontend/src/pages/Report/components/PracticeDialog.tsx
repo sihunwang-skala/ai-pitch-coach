@@ -20,9 +20,11 @@ import {
   checkText,
   completedOf,
   isAnalyzing,
-  isLocked,
   latestDone,
+  lockOf,
+  lockText,
   originalSegment,
+  showsLock,
   pauseText,
   rateText,
   type OriginalSegment,
@@ -186,7 +188,7 @@ function PracticeRecorder({
   const recorder = useAudioRecorder();
   const submit = useSubmitPracticeMutation(proposalId, attemptId);
   const [outcome, setOutcome] = useState<PracticeOutcome | null>(null);
-  const locked = isLocked(practices);
+  const lock = lockOf(practices); // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음
   const analyzing = isAnalyzing(practices) || submit.isPending;
 
   // 이번 녹음 다시 듣기 주소 — 녹음이 바뀌면 새로 만들고 지난 주소는 풀어 줌
@@ -244,9 +246,9 @@ function PracticeRecorder({
         </span>
       </label>
 
-      {locked ? (
+      {showsLock(lock, retryId !== null) ? (
         <p className={styles.locked} role="status">
-          이 문장은 {MAX_PRACTICE_DONE}번 다 연습했어요. 아래에서 결과를 다시 볼 수 있어요.
+          {lockText(lock, latestDone(practices) !== null)}
         </p>
       ) : (
         <div className={styles.recordRow}>
