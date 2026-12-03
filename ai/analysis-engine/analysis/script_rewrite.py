@@ -31,6 +31,7 @@ MODES = {
 MAX_TEXT = 5000      # 지금 글 상한 = 백엔드 스크립트 한 장 상한(ScriptSlideUpdateRequest 5000자)과 같게
 DOC_PIECES = 4       # RFP·제안서에서 이 장 글과 가까운 조각 수(BM25). 조각 220자 × 4 ≈ 900자. 설계값 — 코치(6개)보다 적게: 고칠 글이 주인공
 SLIDE_CHARS = 600    # 이 장 슬라이드 글 상한. 장 하나 글은 보통 100~400자. 설계값
+TABLE_CHARS = 1200   # 이 장 표 줄 상한(W-E6). 첫 범위는 표 한 장(F8), 행 10개 × 100자 안팎. 설계값
 SHORTER_RATIO = 0.65  # '더 짧게' 목표 길이 = 지금 글 × 0.65 (MODES 글의 60~70% 가운데). 설계값
 SHORTER_RETRY = 0.85  # '더 짧게' 결과가 지금 글의 85%보다 길면 덜 줄어든 것 → 한 번 더 (#266 은주 3). 설계값
 # 출력 몫 = 지금 글 어림 토큰 × 배수 (#266 승민 2: 늘 ×1.5라 Ollama 8k에서 약 3,000자부터 늘 413이었음).
@@ -54,10 +55,22 @@ SYSTEM = """너는 발표 스크립트를 다듬는 코치다. 발표자가 쓴 
 한국어로, JSON으로만 답한다."""
 
 
+def _whole_lines(lines, limit):
+    """줄 목록에서 limit 글자 안에 통째로 들어가는 앞쪽 줄들 → (줄들, 빠진 줄이 있나). 줄 중간에서 자르지 않는다."""
+    out, used = [], 0
+    for line in lines:
+        need = len(line) + (1 if out else 0)
+        if used + need > limit:
+            return out, True
+        out.append(line)
+        used += need
+    return out, False
+
+
 def materials(project, slide_no, text, room):
     """이 장을 고칠 때 넣는 근거 글(room 토큰 안) → (글, 줄였나).
 
-    넣는 순서: 이 장의 슬라이드 글 → 꼭 전달할 메시지 → RFP·제안서에서 이 장 글과 가까운 조각(search.rank BM25).
+    넣는 순서: 이 장의 슬라이드 글 → 이 장의 표(PPTX, W-E6) → 꼭 전달할 메시지 → RFP·제안서에서 이 장 글과 가까운 조각(search.rank BM25).
     다른 장 스크립트는 넣지 않는다 — 넣으면 모델이 다른 장 내용을 이 장으로 끌어온다
     """
     pr = project or {}
@@ -73,8 +86,22 @@ def materials(project, slide_no, text, room):
     slide = next((s["text"] for s in M.parse_slides_text(pr.get("slides_text", "")) if s["n"] == slide_no), "")
     titles = pr.get("slide_titles") or []
     title = titles[slide_no - 1] if 0 < slide_no <= len(titles) and titles[slide_no - 1] else ""
-    if slide or title:
-        put("[이 장의 슬라이드 글]\n" + (f"제목: {title}\n" if title else "") + slide[:SLIDE_CHARS])
+    # 이 장의 표(W-E6, 작업문서 F8): PPTX 표를 "머리글: 값" 줄로 따로 넣는다. 슬라이드 글에도 같은 줄이 붙어 있지만(W-J4)
+    # 600자에서 잘리면 뒤에 붙은 표가 빠져서, 본문에서는 빼고 표 칸에 따로(TABLE_CHARS까지). 셀과 발언의 대조는 하지 않음(재료만)
+    rows = [line for t in (pr.get("slide_tables") or {}).get(str(slide_no), []) for line in M.table_lines(t)]
+    if rows:
+        listed = set(rows)
+        slide = "\n".join(x for x in slide.splitlines() if x not in listed)
+    # 글자 수로 자르면 "95%"가 "9"로 잘려 틀린 9%가 근거로 통과했다(#344 지원 님 리뷰) → 줄 단위로 다 들어가는 줄만, 빠진 줄이 있으면 trimmed
+    slide_lines, cut = _whole_lines(slide.splitlines(), SLIDE_CHARS)
+    trimmed = trimmed or cut
+    if slide_lines or title:
+        put("[이 장의 슬라이드 글]\n" + (f"제목: {title}\n" if title else "") + "\n".join(slide_lines))
+    if rows:
+        table_rows, cut = _whole_lines(rows, TABLE_CHARS)
+        trimmed = trimmed or cut
+        if table_rows:
+            put("[이 장의 표] (머리글: 값)\n" + "\n".join(table_rows))
     msgs = [m for m in pr.get("messages") or [] if str(m.get("text") or "").strip()]
     if msgs:
         put("[발표 자료] 꼭 전달할 메시지:\n" + "\n".join(f"- {m['text']}" for m in msgs))
