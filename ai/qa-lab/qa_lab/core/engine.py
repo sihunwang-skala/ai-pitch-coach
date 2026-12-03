@@ -1,6 +1,7 @@
 """QAEngine: Phase A (presentation ingest, candidate queue) + Phase B (adaptive Q&A). Transport-agnostic."""
 from __future__ import annotations
 import os
+from .common_text import norm
 import asyncio, re, time
 from ..contracts import Action, Assessment, Question, Requirement
 from .bridges import Bridges
@@ -696,6 +697,30 @@ class QAEngine:
         """The fixed sentence the next interruption of this kind would say, opener included; "" when both have been used."""
         t = next((t for t in IJ_TEMPLATES.get(kind, []) if not self._seen(t)), "")
         return f"{self.bridges.peek('interject')} {t}" if t else ""
+    @staticmethod
+    def _quote_particle(phrase: str) -> str:
+        """'라고' or '이라고' by whether the last sound of the phrase has a final consonant (Hangul by code point, digits by how they are read)."""
+        ch = (phrase.strip() or " ")[-1]
+        if "가" <= ch <= "힣": return "이라고" if (ord(ch) - 0xAC00) % 28 else "라고"
+        return "이라고" if ch in "013678" else "라고"
+    def reason_sentence(self, kind: str, reason: str) -> str:
+        """WHAT was caught, in one sentence, from the two facts the rule found (code, never a model): '제안서에는 12만원이라고 되어 있는데 방금은 15만원이라고 하셨어요.'
+        "" when the reason carries no such facts (the fixed sentence of that kind says why)."""
+        cut = lambda x: " ".join(str(x).split())[:40].strip(" .,'\"")
+        reason = reason or ""; q = self._quote_particle
+        m = re.match(r"RFP\([^)]*\) '(.+?)' vs 답변 '(.+)'$", reason)
+        if m and kind == "contradiction_rfp":
+            a, b = cut(m.group(1)), cut(m.group(2)); live = getattr(self, "live", None); docs = getattr(getattr(live, "pool", None), "docs", None) or {}
+            src = next((n for n in ("제안서", "RFP", "발표") if norm(a) and norm(a) in docs.get(n, "")), "자료"); src = {"발표": "발표자료"}.get(src, src)
+            return f"{src}에는 '{a}'{q(a)} 되어 있는데 방금은 '{b}'{q(b)} 하셨어요. 어느 쪽이 맞나요?" if a and b else ""
+        m = re.match(r"이전 답변 '(.+?)' vs 지금 '(.+)'$", reason)
+        if m and kind == "contradiction_prior":
+            a, b = cut(m.group(1)), cut(m.group(2))
+            return f"앞에서는 '{a}'{q(a)} 하셨는데 방금은 '{b}'{q(b)} 하셨어요. 어느 쪽이 맞나요?" if a and b else ""
+        m = re.match(r"필수 요건과 다름: '(.+)'$", reason)
+        if m and kind == "contradiction_rfp":
+            a = cut(m.group(1)); return f"자료에는 '{a}'{q(a)} 되어 있는데, 방금 말씀은 이와 다르게 들렸어요. 어떻게 하신다는 뜻인가요?" if a else ""
+        return ""
     def next_interjections(self) -> list[str]:
         return [s for s in (self.fixed_interjection(k) for k in IJ_TEMPLATES) if s]
 
@@ -703,7 +728,8 @@ class QAEngine:
         """Interjection question, generated in full first so it can be checked: it must not repeat (or paraphrase) a question already asked.
         Returns "" when no acceptable question could be made -> the AI stays quiet instead of repeating itself."""
         if getattr(self, "fast_interject", True):                                # fixed sentence per kind: no LLM call, voice synthesised in advance
-            said = self.fixed_interjection("requirement" if reason.startswith("필수 요건") else kind)
+            dyn = self.reason_sentence(kind, reason)                              # what was caught, from the rule's own facts: the voice is made now (not ahead)
+            said = f"{self.bridges.peek('interject')} {dyn}" if dyn and not self._seen(dyn) else self.fixed_interjection("requirement" if reason.startswith("필수 요건") else kind)
             if said: self.bridges.used(self.bridges.peek("interject")); return said
         base = interject_prompt(kind, partial, self.cur.text if self.cur else "", self.asked_texts)
         for attempt in range(2):

@@ -44,8 +44,11 @@ def voice(monkeypatch):
             assert time.monotonic() < end; time.sleep(0.02)
         yield c, stt, tts
 
+import re as _re
+OPENING = _re.compile(r"\s*이제 본 질문 시작하겠습니다\. \S+(?: \S+)* 평가위원이 먼저 질문하겠습니다\.")          # the announcement before the first real question
+
 class Screen:
-    def __init__(self, ws): self.ws = ws; self.events = []; self.audio = 0
+    def __init__(self, ws): self.ws = ws; self.events = []; self.audio = 0; self.raw = []             # raw: the question texts as the screen got them
     def send(self, cmd, **more): self.ws.send_text(json.dumps({"cmd": cmd, **more}))
     def until(self, pred):
         got = []
@@ -55,6 +58,7 @@ class Screen:
             assert m.get("text") is not None, m
             e = json.loads(m["text"]); got.append(e); self.events.append(e)
             assert set(e) == FIELDS[e["type"]], e
+            if e["type"] == "QUESTION_STARTED": self.raw.append(e["text"]); e["text"] = OPENING.sub("", e["text"]).strip()          # the tests below compare the question itself
             if pred(e): return got
     def until_done(self): return self.until(lambda e: e["type"] == "AGENT_SPEAKING" and e["state"] == "done")
     def answer(self, pcm=LOUD, seconds=2):
@@ -508,3 +512,33 @@ def test_sound_arriving_faster_than_speech_is_dropped(voice, monkeypatch):
         for _ in range(100): ws.send_bytes(bytes(3200))                      # 100 x 0.1 s = 10 s of sound, sent in an instant
         time.sleep(0.3); session = c.app.state.talks.talks["a1"].voice
         assert len(session.buf) / 2 / 16000 <= 3.6                           # about the 3 s head start (+ what real time allowed meanwhile), not 10 s
+
+
+def test_the_first_real_question_is_announced_and_each_evaluator_says_who_they_are_once(voice):
+    c, _, tts = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=False); first = s.until_done()
+        q1 = next(e for e in first if e["type"] == "QUESTION_STARTED")
+        assert s.raw[0].startswith("이제 본 질문 시작하겠습니다. ") and "평가위원이 먼저 질문하겠습니다." in s.raw[0] and s.raw[0].endswith(q1["text"])        # spoken and shown
+        said_first = [t for t in tts.said if "이제 본 질문 시작하겠습니다" in t]; assert len(said_first) == 1
+        for _ in range(6): s.answer(); s.until_done()
+    intros = [t for t in tts.said if t.endswith("평가위원입니다.")]
+    assert len(intros) == len(set(intros)) and len(intros) <= 6                                      # prepared ahead, one per evaluator, never twice
+    assert not any(t.startswith("이제 본 질문") and t.count("이제 본 질문") > 1 for t in tts.said)      # announced once
+
+def test_an_evaluator_who_cuts_in_for_the_first_time_says_who_they_are_and_what_was_caught(voice, monkeypatch):
+    c, stt, tts = voice
+    async def decide(self, partial, elapsed): return Decision(True, "RFP(G1) '12명' vs 답변 '50명'", "contradiction_rfp", "t")
+    from qa_lab.core.engine import QAEngine
+    monkeypatch.setattr(QAEngine, "should_interject", decide)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER")
+        for _ in range(5): ws.send_bytes(LOUD)
+        got = s.until_done(); q = next(e for e in got if e["type"] == "QUESTION_STARTED")
+    assert q["interjection"] is True and "'12명'" in q["text"] and "'50명'" in q["text"] and "하셨어요" in q["text"]          # WHAT was caught, on the screen and in the voice
+    assert any("'12명'" in t and "'50명'" in t for t in tts.said)
+    who = q["evaluator"]; from qa_lab.core.evaluators import BY_KEY
+    intro_said = f"{BY_KEY[who].name}입니다." in tts.said
+    first_asker = next(t for t in s.raw[:1])
+    assert intro_said or BY_KEY[who].name in first_asker                                           # introduced (here), or already announced as the first asker
