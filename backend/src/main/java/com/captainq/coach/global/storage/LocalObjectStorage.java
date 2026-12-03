@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -149,6 +150,48 @@ public class LocalObjectStorage implements ObjectStorage {
         } catch (IOException e) {
             throw new StorageDeleteException("LocalDeleteAll:" + e.getClass().getSimpleName());
         }
+    }
+
+    @Override
+    public List<String> listFolders(String prefix) {
+        Path folder = existingFolder(prefix);
+        if (folder == null) {
+            return List.of();
+        }
+        try (Stream<Path> children = Files.list(folder)) {
+            return children.filter(Files::isDirectory).map(path -> path.getFileName().toString()).sorted().toList();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public Optional<Instant> latestModified(String prefix) {
+        Path folder = existingFolder(prefix);
+        if (folder == null) {
+            return Optional.empty();
+        }
+        try (Stream<Path> paths = Files.walk(folder)) {
+            Instant latest = null;
+            for (Path path : paths.filter(Files::isRegularFile).toList()) {
+                Instant modified = Files.getLastModifiedTime(path).toInstant();
+                if (latest == null || modified.isAfter(latest)) {
+                    latest = modified;
+                }
+            }
+            return Optional.ofNullable(latest);
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    // 접두어가 가리키는 폴더. 없으면 null, 접두어가 잘못됐으면 INVALID_INPUT
+    private Path existingFolder(String prefix) {
+        if (!ObjectStorage.isFolderPrefix(prefix)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        Path folder = resolve(prefix);
+        return Files.isDirectory(folder) ? folder : null;
     }
 
     // LocalStorageController가 브라우저의 PUT 본문을 그대로 저장할 때 씀
