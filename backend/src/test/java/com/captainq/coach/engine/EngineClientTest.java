@@ -60,6 +60,20 @@ class EngineClientTest {
     }
 
     @Test
+    void 글_뽑기는_응답_2분짜리_연결로_보냄() { // 300MB 문서는 30초를 넘길 수 있어서 (#311 승민 님)
+        RestClient.Builder normalBuilder = RestClient.builder().baseUrl("http://engine");
+        MockRestServiceServer normal = MockRestServiceServer.bindTo(normalBuilder).build();
+        RestClient.Builder slowBuilder = RestClient.builder().baseUrl("http://engine");
+        MockRestServiceServer slow = MockRestServiceServer.bindTo(slowBuilder).build();
+        slow.expect(requestTo("http://engine/api/extract"))
+                .andRespond(withSuccess("{\"text\": \"본문\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(new EngineClient(normalBuilder.build(), slowBuilder.build()).extractText(rfp)).isEqualTo("본문");
+        slow.verify();
+        normal.verify(); // 보통 연결로는 아무것도 안 보냄
+    }
+
+    @Test
     void 글_뽑기는_임시_파일_내용을_확장자만_살린_이름으로_보냄() {
         server.expect(requestTo("http://engine/api/extract"))
                 .andExpect(request -> assertThat(((MockClientHttpRequest) request).getBodyAsString())
