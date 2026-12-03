@@ -34,7 +34,7 @@ public class ScriptAssembler {
                 .toList();
         List<ScriptKeywordResponse> keywords = keyMessages.stream()
                 .map(message -> new ScriptKeywordResponse(message.getId(), message.getText(),
-                        findSlideNos(slides, message.getText())))
+                        findSlideNos(slides, message.getText()), null)) // 엔진 ID는 ScriptKeywordIds가 트랜잭션 밖에서 붙임
                 .toList();
         int estimatedTotalSec = slideResponses.stream().mapToInt(ScriptSlideResponse::estimatedSec).sum();
         return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec, slidesKey);
