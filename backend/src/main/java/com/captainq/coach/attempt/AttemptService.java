@@ -44,6 +44,9 @@ public class AttemptService {
 
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
     static final long ANALYSIS_START_LOCK = 31_0001L;
+    // 사용자별 분석 한도(보안 점검 #37)의 안내. 코드는 화면이 이미 '시작만 다시'로 다루는 ANALYSIS_QUEUE_FULL을 그대로 씀 —
+    // 새 코드를 쓰면 배포 때 이미 열려 있던 탭(옛 화면)이 다시 못 하는 실패로 보고 올린 영상까지 지움 (#291 리뷰)
+    static final String USER_BUSY_MESSAGE = "이미 분석 중인 영상이 있어요. 그 분석이 끝난 뒤 다시 시도해 주세요";
 
     /**
      * 회차를 만들기 전에 오늘 분석 자리가 남았는지 (#139 인서 님 1) — 영상을 다 올린 뒤에야 "오늘은 끝"이 뜨지 않게.
@@ -195,6 +198,12 @@ public class AttemptService {
                 AttemptStatus.ANALYZING, AttemptStatus.UPLOADING, now.minus(claimTimeout));
         if (inFlight >= analysisProperties.maxInFlight()) {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL);
+        }
+        // 한 사람이 팀 전체 자리를 다 차지하지 않게 사용자별로도 셈 (보안 점검 #37). 주인 없는 옛 제안(로그인 전)은 팀 한도만
+        Long ownerId = attempt.getProposal().getOwnerId();
+        if (ownerId != null && attemptRepository.countAnalysesInFlightByOwner(ownerId, AttemptStatus.ANALYZING,
+                AttemptStatus.UPLOADING, now.minus(claimTimeout)) >= analysisProperties.maxInFlightPerUser()) {
+            throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL, USER_BUSY_MESSAGE);
         }
         String token = UUID.randomUUID().toString();
         attempt.claimAnalysis(now, token);
