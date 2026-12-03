@@ -1,7 +1,7 @@
 // pages/Report/components/VideoReview.tsx — 발표 영상 다시 보기 + 문제 구간 (피그마 v4 section.card.video-review)
 // 제목 옆에 발표 시간 칩: 제한 시간을 넘기면 빨강 (인서 님 #102 리뷰 1번)
 // 아래에 장별 시간 · 말 빠르기 (SlideSpeed)
-// 문제 구간(목록·영상 아래 표시)을 누르면 영상이 그 시각부터 재생됨
+// 문제 구간 목록을 누르면 영상이 그 시각부터 재생됨 (영상 아래 구간 막대는 12/3에 뺌 — 영상 재생 막대와 겹쳐 헷갈림)
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -35,12 +35,6 @@ const TYPE_CHIP: Record<ReportAlertType, { tone: Tone; text: string }> = {
   improve: { tone: 'warn', text: '고칠 점' },
   good: { tone: 'good', text: '잘한 점' },
   hold: { tone: 'neutral', text: '판단 보류' },
-};
-
-const MARK_CLASS: Record<Tone, string> = {
-  warn: styles.markWarn,
-  good: styles.markGood,
-  neutral: styles.markNeutral,
 };
 
 // 영상 종류 칩 (피그마 v3: 제목 옆 '실시간 녹화')
@@ -85,7 +79,7 @@ export function VideoReview({
   videoSource,
   showPlayer,
 }: VideoReviewProps) {
-  const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (진행 막대·목록 강조용)
+  const [currentSec, setCurrentSec] = useState(0); // 지금 재생 위치 (목록 강조용)
   // 영상을 재생했거나 위치를 옮긴 뒤에만 목록에서 '지금 구간'을 강조함.
   // 처음엔 0초라 0초에 시작하는 구간이 눌린 것처럼 보였음 (수정사항 #7)
   const [hasMoved, setHasMoved] = useState(false);
@@ -93,7 +87,6 @@ export function VideoReview({
   const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
   const [failures, setFailures] = useState(0); // 연달아 실패한 횟수 (재생이 되면 0으로)
   const resumeRef = useRef<Resume | null>(null); // 다시 받은 뒤 돌아갈 곳
-  const totalSec = header.durationSec ?? 0;
   const timeChip = pickTimeChip(header);
   const hasVideo = videoId !== null;
   const canSeek = hasVideo && !failed; // 영상이 있고 지금 보여 주는 중일 때만 구간을 눌러 옮길 수 있음
@@ -103,11 +96,6 @@ export function VideoReview({
     setFailures(0);
     setSrcVersion((version) => version + 1);
     onFailedChange(false);
-  }
-
-  // 시각 → 막대 위 위치(%)
-  function percent(sec: number): number {
-    return totalSec > 0 ? Math.min(100, Math.max(0, (sec / totalSec) * 100)) : 0;
   }
 
   // 지금 재생 위치가 이 구간 안인지 (재생·이동 전에는 어느 구간도 아님)
@@ -215,36 +203,6 @@ export function VideoReview({
             {!hasVideo && (
               <div className={styles.noVideo}>
                 엔진 화면에서 가져온 회차라 여기서 다시 볼 영상이 없어요.
-              </div>
-            )}
-
-            {canSeek && totalSec > 0 && (
-              <div className={styles.timeline}>
-                <div className={styles.track}>
-                  <div className={styles.progress} style={{ width: `${percent(currentSec)}%` }} />
-                  {problems.map((problem, index) => {
-                    const { startSec, endSec } = problem;
-                    if (startSec === null) return null;
-                    const widthPercent = endSec === null ? 0 : percent(endSec) - percent(startSec);
-                    return (
-                      <button
-                        key={`${startSec}-${index}`}
-                        type="button"
-                        className={`${styles.mark} ${MARK_CLASS[chipOf(problem).tone]}`}
-                        style={{
-                          left: `${percent(startSec)}%`,
-                          width: `max(var(--space-1-5), ${widthPercent}%)`,
-                        }}
-                        aria-label={`${formatClock(Math.floor(startSec))} ${problemTitle(problem)}`}
-                        onClick={() => onSeek(startSec)}
-                      />
-                    );
-                  })}
-                </div>
-                <div className={styles.timeLabels}>
-                  <span>00:00</span>
-                  <span>{formatClock(Math.round(totalSec))}</span>
-                </div>
               </div>
             )}
           </div>

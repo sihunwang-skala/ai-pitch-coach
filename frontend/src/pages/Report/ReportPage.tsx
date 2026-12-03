@@ -1,15 +1,17 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v3 '리포트 — 탭 1 발표 리포트')
-// 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 항목별 점수와 근거(펼치면 근거 카드 셋) → 다음 연습 배너
+// 종합 평가(탭: 말·시선·행동 / 전략별) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 항목별 점수와 근거(펼치면 근거 카드 셋) → 다음 연습 배너
 // 제목·탭·회차 고르기·내보내기는 바깥 틀(RehearsalLayout)의 머리에 있음. 내보내기(PDF·그림·글자)는 ExportDialog
 import { useRef, useState, type RefObject } from 'react';
 import { useParams } from 'react-router';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useProposalQuery } from '@/queries/proposals';
 import { isReportNotReady, useReportQuery } from '@/queries/report';
 import type { ReportView, VideoSource } from '@/types/api';
 import { useCoachTarget } from '@/layouts/coachTarget';
 import { parseId } from '@/utils/params';
 import { ItemScores } from './components/ItemScores';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
+import { OverallVerdict } from './components/OverallVerdict';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
@@ -89,7 +91,7 @@ export interface ReportVideoControl {
   onSeek: (sec: number) => void;
 }
 
-// 리포트 본문: 영상 다시 보기 + 문제 구간 → 점수 → 항목별 점수와 근거 → 다음 연습 배너
+// 리포트 본문: 종합 평가 → 영상 다시 보기 + 문제 구간 → 점수 → 항목별 점수와 근거 → 다음 연습 배너
 // 화면(Report)과 내보내기(ExportDocument)가 같이 씀
 export function ReportSections({
   proposalId,
@@ -105,8 +107,15 @@ export function ReportSections({
   const { header } = report;
   const noop = () => undefined;
   const canSeek = video !== null && header.videoId !== null && !video.failed;
+  // 종합 평가의 '전략별' 탭에 쓸 제안 전략. 받기 전·못 받으면 null (전략을 고르라는 문구)
+  const { data: proposal } = useProposalQuery(proposalId);
   return (
     <div className={styles.page}>
+      <OverallVerdict
+        report={report}
+        strategy={proposal?.presentationStrategy ?? null}
+        printAll={video === null}
+      />
       <VideoReview
         videoRef={video?.ref ?? null}
         videoId={video === null ? null : header.videoId}
