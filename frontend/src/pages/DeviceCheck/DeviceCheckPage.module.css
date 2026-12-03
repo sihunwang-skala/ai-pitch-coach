@@ -89,6 +89,20 @@
   color: var(--color-text-sub);
 }
 
+/* 받는 중: 설명 한 줄 · 칩 자리 (막대의 색과 움직임은 styles/skeleton.module.css) */
+.boneText {
+  width: 180px;
+  max-width: 100%;
+  height: 13px;
+  margin-top: var(--space-0-5);
+}
+
+.boneChip {
+  flex-shrink: 0;
+  width: 64px;
+  height: 24px;
+}
+
 /* 상태 칩 — 앞에 같은 색 점 */
 .chip {
   display: inline-flex;

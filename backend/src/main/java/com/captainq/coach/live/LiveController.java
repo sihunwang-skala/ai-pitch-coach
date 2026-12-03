@@ -1,5 +1,6 @@
 package com.captainq.coach.live;
 
+import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.live.dto.LiveEndRequest;
 import com.captainq.coach.live.dto.LiveSessionResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,12 +33,12 @@ public class LiveController {
     }
 
     // 본문 = 16kHz 모노 PCM16 그대로 (0.2~34초). 조각은 하나씩 차례로 보내야 겹친 곳을 바르게 이어 붙임
-    @Operation(summary = "녹화 중 음성 조각 하나 (offset = 녹화 시작부터 초)")
+    // 응답 = 이 조각에서 받아 적은 단어 (화면 실시간 지표의 채움말에 씀)
+    @Operation(summary = "녹화 중 음성 조각 하나 (offset = 녹화 시작부터 초) — 받아 적은 단어를 돌려줌")
     @PostMapping(value = "/{liveId}/chunks", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-    public ResponseEntity<Void> chunk(@PathVariable Long proposalId, @PathVariable String liveId,
-                                      @RequestParam double offset, @RequestBody byte[] pcm) {
-        liveQaRelay.receiveChunk(proposalId, liveId, offset, pcm);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<LiveChunkResponse> chunk(@PathVariable Long proposalId, @PathVariable String liveId,
+                                                   @RequestParam double offset, @RequestBody byte[] pcm) {
+        return ResponseEntity.ok(liveQaRelay.receiveChunk(proposalId, liveId, offset, pcm));
     }
 
     @Operation(summary = "녹화 끝 — 마지막 조각까지 보낸 뒤 (최종 전사를 Q&A로 바로)")

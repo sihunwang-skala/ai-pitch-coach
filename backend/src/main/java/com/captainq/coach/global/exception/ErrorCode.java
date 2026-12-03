@@ -23,8 +23,18 @@ public enum ErrorCode {
     KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
             "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
     SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
-    // 장별 초안 쓰기·고치기를 해 주는 엔진 API가 아직 없음 → 생기면 이 코드는 지움
-    SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI로 고치기는 아직 쓸 수 없어요"),
+    // AI로 고치기 (엔진 POST /api/projects/{id}/script/rewrite). 엔진 403·503·연결 실패·주소 없음(엔진 배포 전) 모두 "잠시 뒤 다시"
+    SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI가 지금 스크립트를 고치지 못했어요. 잠시 뒤 다시 시도해 주세요"),
+    // 엔진이 한 번 다시 고쳐도 근거(자료·지금 글)에 없는 숫자가 남음 → 고친 글을 버림 (숫자를 지어낸 글을 화면에 넣지 않게)
+    SCRIPT_REWRITE_UNVERIFIED_NUMBER(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI가 자료에 없는 숫자를 넣어서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
+    // 엔진이 한 번 다시 고쳐도 지금 글의 [동작] 표시·끊어 읽기(/ · //)가 빠짐 → 리허설 동작 판정이 없어지지 않게 버림
+    SCRIPT_REWRITE_MISSING_MARKS(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI가 동작·끊어 읽기 표시를 빠뜨려서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
+    SCRIPT_REWRITE_EMPTY(HttpStatus.BAD_REQUEST, "고칠 글이 없어요. 글을 먼저 쓰거나 '이 장 다시 쓰기'를 눌러 주세요"),
+    // 엔진 400: 엔진이 요청을 받지 않음(글 길이·빈 글·mode 확인에 걸림). "잠시 뒤 다시"로는 안 풀려서 따로 (#267 은주 재리뷰)
+    SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),
+    SCRIPT_REWRITE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "스크립트가 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 글을 줄여 주세요"),
     DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 50MB까지 올릴 수 있어요"), // 숫자는 DocumentStorage.MAX_SIZE_BYTES · application.yaml의 multipart 제한과 같이 바꾸기
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
@@ -50,6 +60,7 @@ public enum ErrorCode {
     ANALYSIS_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 영상 분석 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     KEY_MESSAGE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 메시지 자동 추출 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     COACH_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI 코치 질문 횟수를 다 썼어요. 내일 다시 물어봐 주세요"),
+    SCRIPT_REWRITE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI로 고치기 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
     ENGINE_PROJECT_NOT_LINKED(HttpStatus.CONFLICT, "이 제안은 아직 엔진 발표 건에 연결되지 않았어요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),

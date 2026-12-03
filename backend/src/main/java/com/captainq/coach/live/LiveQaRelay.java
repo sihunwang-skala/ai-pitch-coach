@@ -10,6 +10,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageService;
 import com.captainq.coach.live.QaTalkClient.QaResult;
+import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.live.dto.LiveSessionResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,8 +82,9 @@ public class LiveQaRelay {
     /**
      * 음성 조각 하나: 엔진이 받아 적음 → 응답은 바로 하고, 새로 확정된 문장을 Q&A로 보내는 건 뒤에서 (sendConfirmedText).
      * 받아 적기가 실패하면 실패 수를 남기고 오류를 그대로 줌 (화면은 다음 조각을 계속 보내면 됨 — 엔진 화면과 같음)
+     * 받아 적은 단어는 화면에 그대로 돌려줌 (실시간 지표의 채움말, #15). 단어는 로그에 남기지 않음
      */
-    public void receiveChunk(Long proposalId, String liveId, double offset, byte[] pcm) {
+    public LiveChunkResponse receiveChunk(Long proposalId, String liveId, double offset, byte[] pcm) {
         if (pcm == null || pcm.length < MIN_BYTES || pcm.length > MAX_BYTES || pcm.length % 2 != 0
                 || offset < 0 || offset > 3600) {
             throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
@@ -103,6 +105,20 @@ public class LiveQaRelay {
         if (qaTalkClient.isEnabled()) {
             background.execute(() -> sendConfirmedText(proposalId, liveId));
         }
+        return new LiveChunkResponse(toWords(transcribed.words()));
+    }
+
+    // 엔진 단어 {word, start, end, prob} → 화면에 줄 {word, start, end}. 칸이 빠졌거나 모양이 다른 단어는 뺌
+    static List<LiveChunkResponse.Word> toWords(List<Map<String, Object>> words) {
+        if (words == null) {
+            return List.of();
+        }
+        return words.stream()
+                .filter(w -> w != null && w.get("word") instanceof String
+                        && w.get("start") instanceof Number && w.get("end") instanceof Number)
+                .map(w -> new LiveChunkResponse.Word((String) w.get("word"),
+                        ((Number) w.get("start")).doubleValue(), ((Number) w.get("end")).doubleValue()))
+                .toList();
     }
 
     /**

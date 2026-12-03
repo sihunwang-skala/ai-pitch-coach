@@ -30,9 +30,15 @@ export function useCoachOpenerQuery(
 
 // 추천 문장을 그 장 스크립트에 넣고 저장. 넣기 직전에 스크립트를 새로 받아 그 글에 넣음 (그 사이 고친 글을 덮지 않게)
 // 성공하면 서버가 돌려준 화면 전체 값을 스크립트 캐시에 넣음 → 스크립트 화면을 열면 바로 보임
+// 넣기 mutation의 키 — 스크립트 화면이 코치 넣기 · 키워드 넣기가 가는 중인지 세어 서로 겹치지 않게 막음 (pages/Script/insertGuard.ts)
+export function insertSuggestionKey(proposalId: number) {
+  return ['insertSuggestion', proposalId] as const;
+}
+
 export function useInsertSuggestionMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: insertSuggestionKey(proposalId),
     mutationFn: async (suggestion: CoachSuggestion) => {
       const script = await getScript(proposalId);
       const slide = script.slides.find((item) => item.slideNo === suggestion.slideNo);

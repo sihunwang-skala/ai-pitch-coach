@@ -21,9 +21,14 @@ public record SlidePreview(
         return new DocumentRef(documentId, version);
     }
 
+    // 그 제안의 장표 그림 폴더 (모든 자료·버전). 제안을 지울 때 폴더째 지움
+    public static String folderOf(Long proposalId) {
+        return "slides/" + proposalId + "/";
+    }
+
     // 그 장(1부터)의 저장소 키
     public String key(int pageNo) {
-        return "slides/" + proposalId + "/" + documentId + "-v" + version + "/" + pageNo + ".jpg";
+        return folderOf(proposalId) + documentId + "-v" + version + "/" + pageNo + ".jpg";
     }
 
     // 만들어 둔 그림의 키 전부 (지울 때). 그림이 없으면 빈 리스트

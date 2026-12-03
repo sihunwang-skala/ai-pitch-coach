@@ -1,0 +1,146 @@
+/* 발표 스크립트 불러오는 중 (ScriptLoading) — 회색 막대의 크기와 모서리만. 색과 움직임은 styles/skeleton.module.css */
+
+/* 왼쪽 장표 목록 */
+.thumbs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.thumb {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1-5);
+}
+
+.boneNo {
+  flex-shrink: 0;
+  width: var(--space-4);
+  height: 10px;
+}
+
+.boneThumb {
+  flex: 1;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+}
+
+/* 가운데 카드 */
+.bonePreview {
+  align-self: center;
+  width: 100%;
+  max-width: var(--size-slide-preview);
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-item);
+}
+
+/* 스크립트 입력 칸 자리 — 테두리만 있는 칸 안에 글 줄 */
+.textBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: var(--size-script-text);
+  padding: var(--space-3-5) var(--pane-gap);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+/* 오른쪽 키워드 반영 줄 */
+.keywordRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--control-pad-y) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.keywordNames {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+/* 오른쪽 AI 코치 카드 자리 */
+.coach {
+  flex: 1;
+  gap: var(--space-3);
+  min-height: var(--size-script-coach);
+  padding: var(--space-4-5);
+}
+
+/* 막대 크기 */
+.boneTitle {
+  width: 72px;
+  height: 14px;
+}
+
+.boneSub {
+  width: 28px;
+  height: 10px;
+}
+
+.boneHeading {
+  width: 160px;
+  height: 14px;
+}
+
+.boneChip {
+  flex-shrink: 0;
+  width: 64px;
+  height: 24px;
+}
+
+.boneScriptTitle {
+  width: 180px;
+  height: 12px;
+}
+
+.boneTools {
+  width: 220px;
+  height: 22px;
+}
+
+.boneLine {
+  height: 10px;
+}
+
+.boneSaved {
+  width: 64px;
+  height: 10px;
+  margin-left: auto;
+}
+
+.boneButton {
+  width: 88px;
+  height: 32px;
+  border-radius: var(--radius-md);
+}
+
+.boneRatio {
+  width: 44px;
+  height: 24px;
+}
+
+.boneKeyword {
+  width: 112px;
+  height: 12px;
+}
+
+.bonePlace {
+  width: 56px;
+  height: 9px;
+}
+
+.boneWide {
+  width: 100%;
+  height: 34px;
+  border-radius: var(--radius-md);
+}
+
+.boneInput {
+  width: 100%;
+  height: 40px;
+  margin-top: auto;
+}
