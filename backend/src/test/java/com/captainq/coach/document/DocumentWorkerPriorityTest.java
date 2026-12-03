@@ -12,8 +12,11 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,14 +32,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class DocumentWorkerPriorityTest {
     @TempDir Path temp;
 
-    @Test
-    void scriptGetsActualTextDuringPreviewAndTheInterruptedPreviewFinishesAfterwards() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"1, deck.pdf", "2, preview.pptx"})
+    void scriptGetsActualTextDuringPreviewAndTheInterruptedPreviewFinishesAfterwards(
+            long scriptProposal, String previewName) throws Exception {
         Path pdf = temp.resolve("deck.pdf");
         try (var doc = new PDDocument()) {
             for (int i = 0; i < 2; i++) {
@@ -53,17 +59,27 @@ class DocumentWorkerPriorityTest {
             doc.save(pdf.toFile());
         }
 
+        Path previewFile = temp.resolve(previewName);
+        if (previewName.endsWith(".pptx")) {
+            assumeTrue(SlidePreviewRendererTest.hasLibreOffice(), "PPTX 미리보기에 LibreOffice 필요");
+            try (var slides = new XMLSlideShow(); var out = Files.newOutputStream(previewFile)) {
+                slides.createSlide().createTextBox().setText("다른 제안의 첫 장");
+                slides.createSlide().createTextBox().setText("다른 제안의 끝 장");
+                slides.write(out);
+            }
+        }
+
         var documents = mock(DocumentService.class);
         var storage = mock(DocumentStorage.class);
         var objects = mock(ObjectStorage.class);
         var scripts = mock(ScriptService.class);
         var preview = new SlidePreview(1L, 3L, 1, null);
-        var ref = new DocumentRef(3L, 1);
-        when(documents.findSlidePreviewSource(1L)).thenReturn(Optional.of(new SlidePreviewSource(preview, "deck.pdf", "key", 2)));
+        var ref = new DocumentRef(scriptProposal == 1L ? 3L : 4L, 1);
+        when(documents.findSlidePreviewSource(1L)).thenReturn(Optional.of(new SlidePreviewSource(preview, previewName, "key", 2)));
         when(storage.readToTempFile("key")).thenAnswer(call ->
-                new DocumentTempFile(Files.copy(pdf, Files.createTempDirectory(temp, "preview").resolve("deck.pdf"))));
-        when(documents.findLatestRef(1L, DocumentType.SLIDES)).thenReturn(Optional.of(ref));
-        when(documents.findLatestFile(1L, DocumentType.SLIDES)).thenAnswer(call ->
+                new DocumentTempFile(Files.copy(previewFile, Files.createTempDirectory(temp, "preview").resolve(previewName))));
+        when(documents.findLatestRef(scriptProposal, DocumentType.SLIDES)).thenReturn(Optional.of(ref));
+        when(documents.findLatestFile(scriptProposal, DocumentType.SLIDES)).thenAnswer(call ->
                 Optional.of(new DocumentFile("deck.pdf", 1, Files.copy(pdf, temp.resolve("script.pdf")))));
         var firstPage = new CountDownLatch(1);
         var finishPut = new CountDownLatch(1);
@@ -80,7 +96,7 @@ class DocumentWorkerPriorityTest {
         }).when(objects).put(eq(preview.key(1)), any(byte[].class), anyString());
         when(documents.saveSlidePreview(3L, 1, 2)).thenAnswer(call -> { saved.countDown(); return true; });
         var view = mock(ScriptView.class);
-        when(scripts.getScript(1L)).thenReturn(view);
+        when(scripts.getScript(scriptProposal)).thenReturn(view);
         var renderer = new SlidePreviewRenderer(new SlidePreviewProperties("soffice", Duration.ofSeconds(30), 320, 0.8f, 10));
         var previews = new SlidePreviewQueue(documents, storage, objects, renderer);
         var loader = new ScriptLoader(scripts, documents, new SlideTextReader(), previews);
@@ -89,14 +105,14 @@ class DocumentWorkerPriorityTest {
             previews.executor = threads;
             try {
                 previews.request(1L);
-                assertThat(firstPage.await(20, TimeUnit.SECONDS)).isTrue();
-                var script = threads.submit(() -> loader.getScript(1L));
+                assertThat(firstPage.await(45, TimeUnit.SECONDS)).isTrue();
+                var script = threads.submit(() -> loader.getScript(scriptProposal));
                 await(() -> DocumentWorker.QUEUE.waitingForeground() == 1);
                 finishPut.countDown();
                 assertThat(script.get(20, TimeUnit.SECONDS)).isSameAs(view);
-                verify(scripts).replaceSlides(eq(1L), eq(ref), argThat(rows -> rows.size() == 2
+                verify(scripts).replaceSlides(eq(scriptProposal), eq(ref), argThat(rows -> rows.size() == 2
                         && rows.get(0).sourceText().contains("Slide 1") && rows.get(1).sourceText().contains("Slide 2")));
-                assertThat(saved.await(20, TimeUnit.SECONDS)).isTrue();
+                assertThat(saved.await(45, TimeUnit.SECONDS)).isTrue();
                 verify(storage, times(2)).readToTempFile("key");
                 verify(objects).delete(preview.key(1));
             } finally {

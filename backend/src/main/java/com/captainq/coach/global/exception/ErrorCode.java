@@ -82,6 +82,7 @@ public enum ErrorCode {
     SCRIPT_REWRITE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI로 고치기 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
     ENGINE_PROJECT_NOT_LINKED(HttpStatus.CONFLICT, "이 제안은 아직 엔진 발표 건에 연결되지 않았어요"),
+    REPORT_ID_MISMATCH(HttpStatus.CONFLICT, "요청한 리포트와 응답의 ID가 달라요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
     UNSUPPORTED_SCHEMA(HttpStatus.UNPROCESSABLE_ENTITY, "지원하지 않는 리포트 형식이에요"),
     ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),

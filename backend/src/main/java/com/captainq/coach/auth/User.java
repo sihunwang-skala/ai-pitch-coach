@@ -37,7 +37,6 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean emailVerified;
 
-
     private User(String email, String name, String passwordHash, boolean emailVerified) {
         this.email = email;
         this.name = name;

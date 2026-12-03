@@ -23,6 +23,11 @@ spring:
     show-sql: true            # print SQL to console (for learning/debugging)
     open-in-view: false       # close DB connection after the service layer finishes
 
+live:
+  session-limits:
+    open-per-hour: ${LIVE_SESSION_OPEN_PER_HOUR:2}
+    starts-per-six-hours: ${LIVE_SESSION_STARTS_PER_SIX_HOURS:8}
+
 engine: # 로컬 기본값은 유지하고, 클라우드에서는 내부 Service 주소를 주입할 수 있게 수정
   base-url: ${ENGINE_BASE_URL:http://localhost:8000}   # 은주's analysis engine
   username: ${ENGINE_USERNAME:}   # 비어 있으면 인증 없이 호출 (로컬 엔진)

@@ -134,7 +134,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
             }
         } catch (BusinessException e) {
-            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY || e.getErrorCode() == ErrorCode.ENGINE_TIMEOUT) throw e;
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
         }
@@ -203,7 +203,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
             }
         } catch (BusinessException e) {
-            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY || e.getErrorCode() == ErrorCode.ENGINE_TIMEOUT) throw e;
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
         }
@@ -255,7 +255,11 @@ public class EngineProjectLinker {
                     ? attemptService.saveEngineProjectId(proposalId, createdId)
                     : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
         } catch (RuntimeException e) {
-            cleanup.engineProject(proposalId, createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
+            try {
+                cleanup.engineProject(proposalId, createdId);
+            } catch (RuntimeException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
             throw e;
         }
         if (!createdId.equals(keptId)) {

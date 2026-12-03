@@ -26,6 +26,7 @@ public class LiveSessionService {
     private final LiveSessionRepository liveSessionRepository;
     private final ProposalRepository proposalRepository;
     private final AttemptRepository attemptRepository;
+    private final LiveSessionLimits limits;
 
     public void checkProposal(Long proposalId) {
         if (!proposalRepository.existsById(proposalId)) throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
@@ -55,8 +56,8 @@ public class LiveSessionService {
             return new Reservation(liveId, session.isEngineReady());
         }
         var now = LocalDateTime.now();
-        if (owner != null && (liveSessionRepository.countByProposalOwnerIdAndEndedAtIsNullAndExternalAiConsentedAtAfter(owner, now.minusHours(1)) >= 2
-                || liveSessionRepository.countByProposalOwnerIdAndExternalAiConsentedAtAfter(owner, now.minusHours(6)) >= 8)) {
+        if (owner != null && (liveSessionRepository.countByProposalOwnerIdAndEndedAtIsNullAndExternalAiConsentedAtAfter(owner, now.minusHours(1)) >= limits.openPerHour()
+                || liveSessionRepository.countByProposalOwnerIdAndExternalAiConsentedAtAfter(owner, now.minusHours(6)) >= limits.startsPerSixHours())) {
             throw new BusinessException(ErrorCode.LIVE_SESSION_LIMIT);
         }
         liveSessionRepository.save(LiveSession.opened(proposal, liveId));

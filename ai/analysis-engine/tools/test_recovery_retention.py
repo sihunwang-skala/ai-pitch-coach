@@ -114,6 +114,22 @@ class RecoveryRetentionTest(unittest.TestCase):
         self.assertEqual((bad_json / "report.json").read_text(), "{")
         self.assertEqual((bad_error / "error.json").read_bytes(), b"\xff")
 
+    def test_project_reports_exclude_foreign_and_unbound_results(self):
+        client = TestClient(server.app)
+        sessions = []
+        for index, project in enumerate(("ours", "other", None)):
+            d = self.session(1, index)
+            result = {"id": d.name, "title": "리포트", "created": "2026-11-09T14:07:12+09:00",
+                      "duration": 60.0, "total": 4.0, "items": {}, "project_id": project}
+            (d / "report.json").write_text(json.dumps(result))
+            sessions.append(d.name)
+        with patch.object(server, "ENGINE_TOKEN", None):
+            path = "/api/projects/ours/reports"
+            self.assertEqual([row["id"] for row in client.get(path).json()], sessions[:1])
+            self.assertEqual(client.get(f"{path}/{sessions[0]}").json()["id"], sessions[0])
+            for sid in sessions[1:]:
+                self.assertEqual(client.get(f"{path}/{sid}").status_code, 404)
+
     def test_restart_two_processes(self):
         damaged = self.session(2, 1)
         (damaged / "timeline.json").unlink()
