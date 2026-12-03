@@ -431,7 +431,15 @@ def t5_server_pipeline():
     for k in ("rule_checks", "qa_materials", "qa_materials_info", "qa_cards", "evaluator_view", "backup_slides"):
         old.pop(k)
     old["schemaVersion"] = "1.4"
+    old.pop("findings_raw", None)
+    old["findings"].append({"code": "FACE_TOUCH", "item": "confidence", "type": "improve", "start": 0.0,
+                            "end": 10.0, "text": "손으로 얼굴을 만졌어요", "tip": "손은 허리 높이에 두세요",
+                            "value": 1, "events": [{"start": 3.0, "end": 4.0}]})
     again = P.rescore(old, {}, log=lambda s: None, project=proj)
+    for field in ("findings", "findings_raw"):
+        face = next(f for f in again[field] if f["code"] == "FACE_TOUCH")
+        check(f"rescore: 옛 회차의 {field}도 얼굴 접촉 판단 보류", (face["type"], face["events"]),
+              ("hold", [{"start": 3.0, "end": 4.0}]))
     check("rescore: 지금 형식 + rule_checks·qa_materials 채움", (again["schemaVersion"], again["rule_checks"] is not None,
                                                          len(again["qa_materials"]) > 0), (P.SCHEMA_VERSION, True, True))
 

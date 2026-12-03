@@ -1,8 +1,17 @@
 // pages/Report/exportRules.ts — 리포트 내보내기 창에서 "무엇을 넣고, 글자로는 어떻게 쓸지" (화면 없이 계산만)
-import type { CompareView, QaAnswerItem, QaReport, ReportAlert, ReportView } from '@/types/api';
+import { STRATEGY_META } from '@/constants/presentationStrategy';
+import type {
+  CompareView,
+  PresentationStrategy,
+  QaAnswerItem,
+  QaReport,
+  ReportAlert,
+  ReportView,
+} from '@/types/api';
 import { formatClock } from '@/utils/duration';
 import { formatMonthDay, formatTime } from '@/utils/date';
 import { toMetricText } from '@/pages/Compare/metricText';
+import { deliveryVerdict, strategyVerdict, type Verdict } from './overallRules';
 import {
   evaluatorCountsText,
   evaluatorName,
@@ -174,14 +183,44 @@ function qaText(qa: QaExport): string {
   return lines.join('\n');
 }
 
+// 종합 평가 한 칸 → 줄들 (화면 박스와 같은 순서: 첫 줄 → 칩 · 문제 → 고칠 것)
+function verdictLines(title: string, verdict: Verdict): string[] {
+  const lines = [title, verdict.headline];
+  verdict.lines.forEach((line) => {
+    lines.push(`- [${line.tag}] ${line.text}`);
+    if (line.fix !== null) lines.push(`  → ${line.fix}`);
+  });
+  return lines;
+}
+
+// 리포트 맨 위 '종합 평가' 두 칸 (PDF·그림은 두 탭을 다 펼친 것과 같음, #305)
+// strategy: undefined = 제안 정보를 못 받아 모름 → 전략별 칸은 뺌 (안 골랐다고 잘못 말하지 않게) · null = 안 골랐음
+export function overallText(report: ReportView, strategy?: PresentationStrategy | null): string {
+  const lines = ['종합 평가', ...verdictLines('[말 · 시선 · 행동]', deliveryVerdict(report))];
+  if (strategy === undefined) return lines.join('\n');
+  const byStrategy = strategyVerdict(report, strategy);
+  lines.push('');
+  if (strategy === null || byStrategy === null) {
+    lines.push(
+      '[전략별 평가]',
+      '제안 전략을 아직 고르지 않았어요. 제안 정보 수정에서 고르면 그 발표에 맞춰 평가해요.',
+    );
+  } else {
+    lines.push(...verdictLines(`[전략별 · ${STRATEGY_META[strategy].label}]`, byStrategy));
+  }
+  return lines.join('\n');
+}
+
 // "글자만 복사" — 메일 본문에 붙일 수 있게 제목 줄과 빈 줄로 묶음
 // report는 발표 리포트·장면·회차 비교를 넣을 때만 씀 (질의응답만이면 null이어도 됨)
+// strategy: 제안 전략 — 발표 리포트의 종합 평가 '전략별' 칸에 씀. 제안 정보를 못 받았으면 undefined (그 칸을 뺌)
 export function exportText(
   report: ReportView | null,
   contents: ExportContents,
   compare: CompareView | null,
   qa: QaExport | null,
   proposalTitle: string,
+  strategy?: PresentationStrategy | null,
 ): string {
   const blocks: string[] = [];
   const withAttempt = report !== null && needsAttempt(contents);
@@ -195,7 +234,7 @@ export function exportText(
 
   if (withAttempt && contents.report) {
     const { score, items, header } = report;
-    const lines = ['■ 발표 리포트'];
+    const lines = ['■ 발표 리포트', overallText(report, strategy), ''];
     lines.push(
       score.total100 === null
         ? '이번 발표 점수: 측정 못 함'

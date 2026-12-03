@@ -123,7 +123,8 @@ def t4_save_false():
     r = c.post(f"/api/projects/{pid}/messages/auto")
     assert r.json()["saved"] is False and [m["text"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["사용자가 직접 넣은 메시지"]
     r = c.post(f"/api/projects/{pid}/messages/auto?save=true")
-    assert r.json()["saved"] is True and [m["id"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["M1", "M2"]
+    # ID 고정(W-E1): 직접 넣은 M1과 다른 글이라 새 번호 M2·M3 — 지운 M1은 다시 쓰지 않음(예전엔 순서대로 M1·M2)
+    assert r.json()["saved"] is True and [m["id"] for m in c.get(f"/api/projects/{pid}").json()["messages"]] == ["M2", "M3"]
     print("4 통과: 기본·save=false는 후보만(저장 그대로), save=true만 저장, quality 칸")
     return server, c, pid, tmp
 
