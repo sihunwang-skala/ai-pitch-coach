@@ -3,6 +3,7 @@ package com.captainq.coach.attempt;
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ReportView;
+import com.captainq.coach.coachingplan.CoachingPlanSnapshot;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
@@ -41,6 +42,7 @@ public class AttemptService {
     private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
     private final AnalysisProperties analysisProperties;
     private final DailyUsageLimiter dailyUsageLimiter;
+    private final CoachingPlanSnapshot coachingPlanSnapshot; // 회차를 만들 때 고른 사전 코칭을 고정 (W-B8 C9, 엔진을 안 부름)
 
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
     static final long ANALYSIS_START_LOCK = 31_0001L;
@@ -83,6 +85,8 @@ public class AttemptService {
             // 회차 만들기를 동시에 두 번 부르면 같은 회차 번호를 받아 unique 제약에 걸림 → 500 대신 409 (가져오기와 같은 처리)
             throw new BusinessException(ErrorCode.ATTEMPT_CREATE_CONFLICT);
         }
+        // 업로드·실시간 녹화 둘 다 여기서 회차가 생김 → 이 순간 고른 사전 코칭을 이 회차에 고정 (뒤에 대본·선택을 바꿔도 이 회차는 그대로)
+        coachingPlanSnapshot.freeze(proposalId, savedAttempt);
         proposal.touch();
         return AttemptStatusResponse.from(savedAttempt);
     }

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 꼭 전달할 메시지 ↔ 엔진 고정 ID ("M3" 꼴). ID는 엔진이 정함 (W-E1: 같은 글은 같은 ID, 새 글은 새 번호, 지운 번호는 다시 안 씀).
@@ -55,6 +56,21 @@ public class EngineMessageIds {
             }
         }
         return ids;
+    }
+
+    /**
+     * 엔진 메시지 ID → 그 메시지 글 (사전 코칭 GET·PUT coaching-plan, C9). 엔진에 연결 안 된 제안·엔진에 없는 ID는 비어 있음.
+     * 엔진 오류는 그대로 던짐 (ENGINE_UNAVAILABLE) — "없는 메시지(404)"로 답하면 화면이 메시지가 사라진 줄 앎
+     */
+    public Optional<String> textOf(Long proposalId, String messageId) {
+        String engineProjectId = engineProjectId(proposalId);
+        if (engineProjectId == null) {
+            return Optional.empty();
+        }
+        return engineClient.fetchProjectMessages(engineProjectId).stream()
+                .filter(message -> message.id().equals(messageId))
+                .map(EngineMessage::text)
+                .findFirst();
     }
 
     /**
