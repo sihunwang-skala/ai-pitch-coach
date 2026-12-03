@@ -7,7 +7,6 @@
 // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { Loading } from '@/components';
 import { parseQaReportTarget, type QaReportTarget } from '@/lib/qaReportTarget';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -43,7 +42,7 @@ function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId:
       />
     );
   }
-  if (data?.report == null) return <Loading />;
+  if (data?.report == null) return <QaReportSkeleton />; // 도는 표시 대신 회색 자리
   return (
     <QaReportView key={`saved-${reportId}`} proposalId={proposalId} report={data.report} readOnly />
   );
@@ -66,7 +65,7 @@ function QaReport({ proposalId, target }: { proposalId: number; target?: QaRepor
       />
     );
   }
-  if (data === undefined) return <Loading />;
+  if (data === undefined) return <QaReportSkeleton />;
   if (data.status === 'READY' && data.report !== null) {
     // 연습이 바뀌면(다른 탭에서 연습을 끝내고 다시 받음) 지난 연습에서 고른 질문을 버림 (key)
     return (

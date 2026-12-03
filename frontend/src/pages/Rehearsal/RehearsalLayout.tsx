@@ -10,7 +10,10 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router';
-import { Loading, PageHero, Tabs, type TabItem } from '@/components';
+import { PageHero, Tabs, type TabItem } from '@/components';
+import { CompareSkeleton } from '@/pages/Compare/components/CompareSkeleton';
+import { QaReportSkeleton } from '@/pages/Report/components/QaReportLoading';
+import { ReportSkeleton } from '@/pages/Report/components/ReportLoading';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
@@ -243,7 +246,18 @@ export function RehearsalLayout() {
           )}
         </div>
       </div>
-      {isWaitingAttempts ? <Loading /> : <Outlet />}
+      {/* 회차 목록을 기다리는 동안 도는 표시 대신 그 탭의 회색 자리 (발표 리포트 · 질의응답 리포트 · 회차 비교) */}
+      {isWaitingAttempts ? (
+        isReport ? (
+          <ReportSkeleton />
+        ) : isQaReport ? (
+          <QaReportSkeleton />
+        ) : (
+          <CompareSkeleton />
+        )
+      ) : (
+        <Outlet />
+      )}
       {isExportOpen && canExport && (
         <ExportDialog
           proposalId={proposalId}

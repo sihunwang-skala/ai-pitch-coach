@@ -2,7 +2,8 @@
 // 서버가 회차별 숫자(rounds · targets)를 주면 피그마 v4 모양(두 회차 고르기 · 꺾은선 · 지표 카드),
 // 아직 안 주면 예전 모양(회차별 지표 표 · 점수 막대 · 코칭 포인트)을 보여 줌
 import { useNavigate, useParams } from 'react-router';
-import { Button, Card, Loading, Toast } from '@/components';
+import { Button, Card, Toast } from '@/components';
+import { CompareSkeleton } from './components/CompareSkeleton';
 import { useToast } from '@/hooks/useToast';
 import { paths } from '@/paths';
 import { useCompareQuery } from '@/queries/compare';
@@ -28,7 +29,7 @@ export function ComparePage() {
   const { data: compare, error, isPending } = useCompareQuery(proposalId);
 
   if (proposalId === null) return null;
-  if (isPending) return <Loading />;
+  if (isPending) return <CompareSkeleton />; // 도는 표시 대신 회색 자리
   if (error) return <p className={styles.error}>{error.message}</p>;
 
   const { attempts, metrics, coachingPoints, rounds, targets } = compare;
