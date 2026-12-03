@@ -88,6 +88,8 @@ import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않�
 
 @asynccontextmanager
 async def lifespan(app):
+    if not ENGINE_TOKEN and not local_without_token():
+        raise RuntimeError("ENGINE_TOKEN must be configured before starting the analysis engine")
     # 첫 정리를 끝낸 뒤 복구 작업이 분석 잠금을 잡도록 한다.
     purge_old_media()
     _resume_unfinished()
@@ -713,10 +715,14 @@ def _delete_media(d, why, research=True):
 
 
 # 백엔드는 엔진 내부 API를 호출할 때 같은 토큰을 X-Engine-Token에 넣는다.
-ENGINE_TOKEN = os.environ.get("ENGINE_TOKEN") or None
+ENGINE_TOKEN = (os.environ.get("ENGINE_TOKEN") or "").strip() or None
 # GET만: k8s probe(startup·readiness·liveness)는 httpGet = GET. 처음엔 HEAD도 넣었는데 /api/rubric은 GET 라우트만 있어
 # HEAD는 토큰과 상관없이 405 → 예외에 둘 이유가 없어 뺌(#113 리뷰, 구현기록 120)
 TOKEN_FREE = {("GET", "/api/rubric")}
+
+
+def local_without_token():
+    return os.environ.get("ENGINE_LOCAL_NO_AUTH") == "1" and "KUBERNETES_SERVICE_HOST" not in os.environ
 
 
 def _needs_token(request: Request) -> bool:
@@ -849,9 +855,11 @@ _document_slot = DocumentSlots(active=1, waiting=1)
 
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    if ENGINE_TOKEN and _needs_token(request):
+    if _needs_token(request):
+        if not ENGINE_TOKEN and not local_without_token():
+            return JSONResponse({"detail": "엔진 인증 설정 필요"}, 503)
         given = request.headers.get("x-engine-token", "")
-        if not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
+        if ENGINE_TOKEN and not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
             return JSONResponse({"detail": "엔진 토큰 필요"}, 401)
     # 다른 사이트가 이 서버로 요청을 보내지 못하게, 바꾸는 요청은 같은 출처만 받는다
     origin = request.headers.get("origin")

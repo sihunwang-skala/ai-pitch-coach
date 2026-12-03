@@ -69,7 +69,7 @@ public class Proposal extends BaseTimeEntity {
 
     // 주인 (users.id). 목록·조회는 내 것만 (ProposalAccess). 회차·문서·리포트·질의응답은 제안을 따라감.
     // null = 소유자가 확인되지 않은 제안. 확인된 이관 전까지 일반 사용자의 조회에서 제외한다.
-    @Column(name = "owner_id")
+    @Column(name = "owner_id", updatable = false)
     private Long ownerId;
 
     @Builder
@@ -88,6 +88,9 @@ public class Proposal extends BaseTimeEntity {
     }
 
     public void assignOwner(Long ownerId) {
+        if (ownerId == null || (this.ownerId != null && !this.ownerId.equals(ownerId))) {
+            throw new IllegalStateException("제안 소유자는 생성 시 지정합니다");
+        }
         this.ownerId = ownerId;
     }
 

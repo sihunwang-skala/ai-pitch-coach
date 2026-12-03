@@ -4,7 +4,9 @@
       k8s 확인 경로(GET /api/rubric)는 토큰 없이 통과, 기존 화면 경로는 404, 토큰을 끄면 예전과 같음.
 실행: .venv/bin/python tools/test_engine_token.py
 """
+import os
 import sys
+from unittest.mock import patch
 import tempfile
 from pathlib import Path
 
@@ -48,7 +50,20 @@ try:
         check("401 본문", c.get("/api/reports").json(), {"detail": "엔진 토큰 필요"})
 
         server.ENGINE_TOKEN = None
-        check("토큰 끄면 예전처럼 헤더 없이 통과", c.get("/api/reports").status_code, 200)
+        with patch.dict(os.environ, {"ENGINE_LOCAL_NO_AUTH": ""}):
+            check("토큰 누락 시 접근 차단", c.get("/api/reports").status_code, 503)
+            try:
+                with TestClient(server.app):
+                    pass
+            except RuntimeError as ex:
+                check("토큰 누락 시 기동 중지", "ENGINE_TOKEN" in str(ex), True)
+            else:
+                fails.append("토큰 없이 기동됨")
+        with patch.dict(os.environ, {"ENGINE_LOCAL_NO_AUTH": "1"}):
+            os.environ.pop("KUBERNETES_SERVICE_HOST", None)
+            check("명시한 로컬 개발 모드", c.get("/api/reports").status_code, 200)
+            os.environ["KUBERNETES_SERVICE_HOST"] = "cluster"
+            check("클러스터에서는 개발 모드 거절", c.get("/api/reports").status_code, 503)
 finally:
     server.ENGINE_TOKEN, server.PROJECTS, server.DATA = orig
 
