@@ -153,6 +153,37 @@ def time_info(project, duration, messages):
             "messages_at": at}
 
 
+# [설계값] 영상 장 표시 시각과 대본 추정 시각이 이만큼 어긋나도 같은 장으로 본다 (추정은 그 장의 첫 대사 시각이라 화면 전환보다 늦음)
+SCRIPT_PAGE_SLACK = 1.0
+
+
+def pick_slide_marks(timeline, video_marks, estimated):
+    """영상에서 찾은 장 표시(slide_video)를 쓸지 정하고, 쪽을 못 알아본 구간은 대본 추정 장 번호로 채운다.
+
+    왜: 리포트 장별 막대 숫자는 발표 PPT 장 번호여야 하는데, 영상 장 찾기 결과가 대본 추정을 늘 덮어써서 PPT 화면이 안 찍힌
+        영상은 전부 "?", 쪽을 못 알아본 구간은 "?"로 나왔다 (12/3 인서)
+    입력: timeline (분석 요청), video_marks (slide_video.detect 결과, source="video"), estimated (script.slide_marks: [{"n","t"}])
+    출력: (slide_info에 넘길 timeline, 경고 문장 또는 None)
+      ① 표시가 없으면 timeline 그대로
+      ② 쪽(page)을 하나도 못 알아봤으면 영상 표시를 버림 → slide_info가 대본으로 추정 (경고 한 줄)
+      ③ 일부만 못 알아봤으면 그 구간 시작 시각(+SCRIPT_PAGE_SLACK) 전에 시작한 대본 추정 장 번호로 채우고 page_estimated 표시
+         대본 추정이 없거나 그 전에 시작한 장이 없으면 그대로 둔다 (꾸며 넣지 않음)
+    """
+    if not video_marks:
+        return timeline, None
+    if not any(m.get("page") for m in video_marks):
+        return timeline, "영상에서 발표 자료의 쪽을 하나도 알아보지 못해 장 구분은 대본으로 추정했습니다"
+    known = sorted((e for e in estimated or [] if e.get("t") is not None), key=lambda e: e["t"])
+    for m in video_marks:
+        if m.get("page") is not None:
+            continue
+        started = [e for e in known if e["t"] <= m["t"] + SCRIPT_PAGE_SLACK]
+        if started:
+            m["page"] = started[-1]["n"]
+            m["page_estimated"] = True
+    return {**timeline, "slides": video_marks}, None
+
+
 def slide_info(timeline, duration, messages, findings, project, words=None):
     """슬라이드별 시간 표를 만든다: 언제 시작해 몇 초 썼나, 그 안에서 전달한 메시지, 고칠 점 수, 말하지 않은 슬라이드.
 
@@ -197,6 +228,8 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
             identity = {"source": "video", "visit": visit, "page": m.get("page")}
             if "slide_id" in m:
                 identity["slide_id"] = m["slide_id"]
+            if m.get("page_estimated"):
+                identity["page_estimated"] = True  # 영상에서 쪽을 못 알아봐 대본 추정 장 번호로 채움 (pick_slide_marks)
             if identity["page"] is None:
                 title = ""
         out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
@@ -600,7 +633,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
             warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
         finally:
             timer.stop("slide_video")  # OCR 시간 초과·실패도 포함
-    slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
+    # 쪽을 못 알아본 구간은 대본 추정 장 번호로, 하나도 못 알아봤으면 대본 추정으로 (막대 숫자 = PPT 장 번호)
+    estimated = (S.slide_marks(timeline.get("script") or (project or {}).get("script_text", ""), words)
+                 if video_marks and words else [])
+    slide_timeline, slide_warning = pick_slide_marks(timeline, video_marks, estimated)
+    if slide_warning:
+        warnings.append(slide_warning)
     slides = slide_info(slide_timeline, dur, messages, findings, project, words)
     for slide in slides or []:
         if slide["start"] is None:
