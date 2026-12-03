@@ -55,7 +55,8 @@ function plan(partial: Partial<CoachingPlanView>): CoachingPlanView {
 describe('CoachingPlanSection', () => {
   it('안 고른 상태: 근거·내 대사·쉼 후보 하나와 건너뛰기, 눌리지 않은 버튼', () => {
     const html = render(plan({}));
-    expect(html).toContain('M2');
+    expect(html).toContain('“무중단 전환”');
+    expect(html).not.toMatch(/>M\d/); // 메시지 ID는 보여 주지 않음
     expect(html).toContain('무중단 전환 절차를 적용한다 (제안서 4.2)');
     expect(html).toContain('내 대사');
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*적용 · 쉼/);

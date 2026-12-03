@@ -57,10 +57,8 @@ export function CoachingPlanSection({ proposalId, slide, keywords }: CoachingPla
       <ul className={styles.list}>
         {rows.map(({ message, plan, state }) => (
           <li key={message.messageId} className={styles.item}>
-            <p className={styles.messageHead}>
-              <span className={styles.messageId}>{message.messageId}</span>
-              {message.text}
-            </p>
+            {/* 메시지 ID(M1)는 보여 주지 않고 메시지 글만 (12/3 인서 님) */}
+            <p className={styles.messageHead}>“{message.text}”</p>
             {state === 'loading' && (
               <p className={styles.sub} role="status">
                 추천 행동을 찾는 중이에요…

@@ -32,12 +32,6 @@
   font-weight: var(--font-weight-medium);
 }
 
-.messageId {
-  margin-right: var(--space-1-5);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
 .body {
   display: flex;
   flex-direction: column;
