@@ -3,6 +3,9 @@ package com.captainq.coach.global.storage;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
@@ -71,6 +74,25 @@ class S3ObjectStorageTest {
         when(s3Client.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
 
         assertThatCode(() -> storage.deleteAll("slides/7/")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void 같은_버킷_안에서_복사하고_원본이_없으면_false_그_밖_오류는_저장소_장애() { // 부분 연습 녹음 고정 (#350 지원 님)
+        assertThat(storage.copy("practices/5/12.webm", "practices/5/12-a.webm")).isTrue();
+        ArgumentCaptor<CopyObjectRequest> sent = ArgumentCaptor.forClass(CopyObjectRequest.class);
+        verify(s3Client).copyObject(sent.capture());
+        assertThat(sent.getValue().sourceBucket()).isEqualTo("bucket");
+        assertThat(sent.getValue().sourceKey()).isEqualTo("practices/5/12.webm");
+        assertThat(sent.getValue().destinationBucket()).isEqualTo("bucket");
+        assertThat(sent.getValue().destinationKey()).isEqualTo("practices/5/12-a.webm");
+
+        when(s3Client.copyObject(any(CopyObjectRequest.class))).thenThrow(NoSuchKeyException.builder().build());
+        assertThat(storage.copy("practices/5/99.webm", "practices/5/99-a.webm")).isFalse();
+
+        when(s3Client.copyObject(any(CopyObjectRequest.class))).thenThrow(s3Error("AccessDenied"));
+        assertThatThrownBy(() -> storage.copy("practices/5/12.webm", "practices/5/12-b.webm"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.STORAGE_UNAVAILABLE));
     }
 
     @Test

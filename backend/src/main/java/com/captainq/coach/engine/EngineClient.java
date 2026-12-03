@@ -7,6 +7,9 @@ import com.captainq.coach.engine.dto.EngineCoachOpener;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineLiveText;
 import com.captainq.coach.engine.dto.EngineLiveTranscript;
+import com.captainq.coach.engine.dto.EnginePracticeOutcome;
+import com.captainq.coach.engine.dto.EnginePracticeRequest;
+import com.captainq.coach.engine.dto.EnginePracticeResult;
 import com.captainq.coach.engine.dto.EngineMessage;
 import com.captainq.coach.engine.dto.EngineProjectMessages;
 import com.captainq.coach.engine.dto.EngineProjectTexts;
@@ -419,6 +422,46 @@ public class EngineClient {
     // (JDK HttpClient = HttpTimeoutException, 다른 요청 팩토리 = SocketTimeoutException)
     // 연결 시간 초과(HttpConnectTimeoutException)는 HttpTimeoutException의 하위 타입이지만 엔진에 아예 못 닿은 것이라
     // "다른 분석 중"(ENGINE_BUSY)이 아님 → 빼서 ENGINE_UNAVAILABLE로
+    /**
+     * 부분 연습 분석 (POST /api/reports/{sid}/practice, W3 C6 · 엔진 W-E3). 응답 2분까지 기다림 (C6: 엔진 호출 제한 120초).
+     * 400(60초 초과·음원 오류)·404(리포트·메시지 없음)는 확정 실패로 돌려줌. 503 = 엔진 분석 잠금이 바쁨 → ENGINE_BUSY,
+     * 시간 초과 → ENGINE_TIMEOUT (엔진은 계속 만들 수 있어 결과 미확정), 그 밖 → ENGINE_UNAVAILABLE.
+     * 받기 주소·대사·전사는 로그에 안 남김
+     */
+    public EnginePracticeOutcome requestPractice(String engineReportId, EnginePracticeRequest request) {
+        try {
+            EnginePracticeResult result = engineSlowRestClient.post()
+                    .uri("/api/reports/{sid}/practice", engineReportId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve()
+                    .body(EnginePracticeResult.class);
+            if (result == null) {
+                log.warn("엔진 부분 연습 응답이 비어 있음: engineReportId={} practiceId={}", engineReportId, request.practiceId());
+                throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+            }
+            return EnginePracticeOutcome.done(result);
+        } catch (HttpClientErrorException.BadRequest e) {
+            return EnginePracticeOutcome.failed(EnginePracticeOutcome.AUDIO_REJECTED);
+        } catch (HttpClientErrorException.NotFound e) {
+            return EnginePracticeOutcome.failed(EnginePracticeOutcome.SOURCE_NOT_FOUND);
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            throw new BusinessException(ErrorCode.ENGINE_BUSY);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("엔진 부분 연습 시간 초과: engineReportId={} practiceId={}", engineReportId, request.practiceId());
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("엔진 부분 연습 연결 실패: engineReportId={} practiceId={} error={}", engineReportId,
+                    request.practiceId(), e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("엔진 부분 연습 실패: engineReportId={} practiceId={} error={}", engineReportId,
+                    request.practiceId(), e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
     private static boolean isTimeout(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             if (cause instanceof HttpConnectTimeoutException) {

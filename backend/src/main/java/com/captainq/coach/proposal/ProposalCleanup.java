@@ -100,6 +100,23 @@ public class ProposalCleanup {
                 .toList();
     }
 
+    /**
+     * 부분 연습 녹음 폴더(practices/{회차}/)도 영상과 같은 이유로 주소가 끝난 뒤 한 번 더 지움 (W-B5 C6).
+     * 대상은 PracticeRepository.findAttemptIdsWithLiveUpload가 고른 회차 (아직 올리는 중이거나 주소를 받은 지 유효 시간이 안 지남)
+     */
+    public List<ProposalCleanupTask> latePracticeFolderTasks(Long proposalId, List<Long> attemptIds) {
+        LocalDateTime at = LocalDateTime.now().plus(uploadUrlTtl).plus(LATE_UPLOAD_MARGIN);
+        return attemptIds.stream()
+                .map(attemptId -> ProposalCleanupTask.notBefore(proposalId, ProposalCleanupKind.OBJECT_FOLDER,
+                        "practices/" + attemptId + "/", at))
+                .toList();
+    }
+
+    // 이 시각보다 뒤에 주소를 받은 녹음은 아직 주소가 살아 있음 (지금 - 업로드 주소 유효 시간)
+    public LocalDateTime uploadUrlLiveSince() {
+        return LocalDateTime.now().minus(uploadUrlTtl);
+    }
+
     // 정해 둔 시각 뒤에 할 작업을 같은 트랜잭션으로 저장만 함 (커밋 뒤 바로 하지 않음). 그 시각이 되면 주기 작업(retryDue)이 집음
     public void scheduleLater(List<ProposalCleanupTask> tasks) {
         if (!tasks.isEmpty()) {

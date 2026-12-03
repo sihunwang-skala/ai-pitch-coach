@@ -1,6 +1,7 @@
 package com.captainq.coach.global.storage;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -22,8 +23,18 @@ public interface ObjectStorage {
     // 이 키의 파일을 받을 수 있는 임시 주소 발급 (presigned GET) — 다시 보기, 엔진 분석에 씀
     String createDownloadUrl(String key);
 
+    // createDownloadUrl과 같지만 유효 시간을 정함 — 부분 연습 녹음을 엔진에 넘길 때 300초만 (W-B5 C6)
+    String createDownloadUrl(String key, Duration ttl);
+
     // 실제로 올라간 파일 크기. 파일이 없으면 empty — 업로드 완료 확인에 씀
     Optional<Long> findSize(String key);
+
+    /**
+     * 저장소 안에서 파일을 복사 (서버로 내려받지 않음). 원본이 없으면 false, 저장소 장애면 STORAGE_UNAVAILABLE.
+     * 부분 연습 녹음을 분석 접수 때 고정하려고 씀 — 처음 준 PUT 주소가 아직 유효해서 원본 키가 덮어써져도
+     * 엔진이 받은 녹음과 다시 듣는 녹음이 같게 (W-B5, #350 지원 님 리뷰)
+     */
+    boolean copy(String sourceKey, String targetKey);
 
     // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
     void put(String key, byte[] content, String contentType);

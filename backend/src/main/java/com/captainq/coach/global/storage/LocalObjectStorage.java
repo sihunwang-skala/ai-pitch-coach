@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -54,6 +55,11 @@ public class LocalObjectStorage implements ObjectStorage {
     }
 
     @Override
+    public String createDownloadUrl(String key, Duration ttl) { // 로컬 가짜 저장소 주소는 만료가 없음
+        return localUrl(key);
+    }
+
+    @Override
     public Optional<Long> findSize(String key) {
         Path file = resolve(key);
         try {
@@ -61,6 +67,22 @@ public class LocalObjectStorage implements ObjectStorage {
         } catch (NoSuchFileException e) {
             return Optional.empty();
         } catch (IOException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public boolean copy(String sourceKey, String targetKey) {
+        Path source = resolve(sourceKey);
+        Path target = resolve(targetKey);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (NoSuchFileException e) {
+            return false;
+        } catch (IOException e) {
+            log.error("로컬 복사 실패: sourceKey={} targetKey={}", sourceKey, targetKey, e);
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
     }
