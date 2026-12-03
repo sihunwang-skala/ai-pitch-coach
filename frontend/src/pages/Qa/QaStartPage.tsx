@@ -10,6 +10,7 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { getProposalNotice, getProposalReadingNotice } from '@/pages/Documents/documentRows';
+import { useRequirementContext } from '@/pages/Documents/useRequirementContext';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useDocumentsQuery } from '@/queries/documents';
 import { useMyQuestionsQuery, useSaveMyQuestionsMutation } from '@/queries/myQuestions';
@@ -56,7 +57,11 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
   const documents = useDocumentsQuery(proposalId); // 제안서를 올렸는지 보려고 받음
   // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (서버 409 안내는 Q&A #272부터 안 오지만 안전망으로 남겨 둠)
-  const proposalNotice = documents.data === undefined ? null : getProposalNotice(documents.data);
+  const requirement = useRequirementContext(proposalId); // 제안 전략마다 필수 자료가 다름 (12/3)
+  const proposalNotice =
+    documents.data === undefined || requirement.isPending
+      ? null
+      : getProposalNotice(documents.data, requirement.context);
   // 제안서를 읽는 중이면 막지는 않고 알려만 줌
   const readingNotice =
     documents.data === undefined ? null : getProposalReadingNotice(documents.data);

@@ -26,7 +26,8 @@ import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
 import { ScriptImportRow } from './components/ScriptImportRow';
 import { UploadCard, type RowError } from './components/UploadCard';
-import { checkDocumentSize } from './documentRows';
+import { checkDocumentSize, isScriptRequired, uploadRows } from './documentRows';
+import { useRequirementContext } from './useRequirementContext';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
 
@@ -43,6 +44,8 @@ export function DocumentsPage() {
 function Documents({ proposalId }: { proposalId: number }) {
   const { data: documents, error, isPending } = useDocumentsQuery(proposalId);
   const { data: proposal } = useProposalQuery(proposalId); // 받기 전에는 undefined → 발표 조건이 '미정'
+  const requirement = useRequirementContext(proposalId); // 제안 전략마다 필수 자료가 다름 (12/3)
+  const strategy = requirement.context.strategy;
 
   // 자료 올리기 · 지우기
   const upload = useUploadDocumentMutation(proposalId);
@@ -150,6 +153,7 @@ function Documents({ proposalId }: { proposalId: number }) {
       <div className={styles.row}>
         <div className={styles.main}>
           <UploadCard
+            rows={uploadRows(strategy)}
             documents={documents}
             uploadingType={uploadingType}
             busy={upload.isPending || remove.isPending}
@@ -161,6 +165,7 @@ function Documents({ proposalId }: { proposalId: number }) {
                 proposalId={proposalId}
                 hasSlides={documents.some((document) => document.type === 'SLIDES')}
                 disabled={upload.isPending || remove.isPending}
+                required={isScriptRequired(strategy)}
               />
             }
           />
@@ -179,7 +184,11 @@ function Documents({ proposalId }: { proposalId: number }) {
             presentationMinutes={proposal?.presentationMinutes}
             qaMinutes={proposal?.qaMinutes}
           />
-          <NextStepCard proposalId={proposalId} documents={documents} />
+          <NextStepCard
+            proposalId={proposalId}
+            documents={documents}
+            requirement={requirement.context}
+          />
         </div>
       </div>
       {slidesToReplace !== null && (
