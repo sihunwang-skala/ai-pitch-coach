@@ -1,0 +1,61 @@
+// pages/Script/coachingPlanRules.ts — 대본 화면의 장별 사전 코칭 규칙 (W-F6, 작업 명세 C9·F14)
+// 장마다 그 장에 들어간 메시지별로 근거·대사·추천 행동을 보여 주고, 사용자가 한 가지를 고르거나 건너뜀
+// 미선택·건너뛰기는 점수에 영향 없음. 장 번호는 서버(coaching-plan의 slideNo)를 따르고 추측하지 않음
+import type {
+  CoachingCandidate,
+  CoachingPlanKind,
+  CoachingPlanView,
+  ScriptKeyword,
+} from '@/types/api';
+
+// 12/4 시연은 쉼 한 가지부터 (작업 명세 W6). 다른 행동은 측정이 붙으면 여기에 더함
+export const ENABLED_KINDS: CoachingPlanKind[] = ['PAUSE'];
+
+export const KIND_LABEL: Record<CoachingPlanKind, string> = {
+  PAUSE: '쉼',
+  VOLUME: '목소리 크기',
+  PITCH: '높낮이',
+  SLOWER: '속도 늦추기',
+  GESTURE: '손짓',
+};
+
+export interface SlideMessage {
+  messageId: string; // 리포트와 같은 'M1' 꼴
+  text: string;
+}
+
+// 메시지 ID — 엔진이 메시지 목록 순서대로 M1, M2…를 붙임 (엔진 server.py _apply_project)
+// ※ W-E1(ID 고정) 뒤에도 같은 규칙인지 백엔드 W-B8과 확인 필요 — 바뀌면 이 함수만 고침
+function messageIdAt(index: number): string {
+  return `M${index + 1}`;
+}
+
+// 이 장에 들어간 메시지 (스크립트 키워드의 slideNos 기준) — 이 메시지들만 사전 코칭을 받아 옴
+export function slideMessages(keywords: ScriptKeyword[], slideNo: number): SlideMessage[] {
+  return keywords.flatMap((keyword, index) =>
+    keyword.slideNos.includes(slideNo)
+      ? [{ messageId: messageIdAt(index), text: keyword.text }]
+      : [],
+  );
+}
+
+// 보여 줄 후보 — 지금 켠 종류만. 이미 고른 것은 종류와 상관없이 보여 줌
+export function visibleCandidates(plan: CoachingPlanView): CoachingCandidate[] {
+  return plan.candidates.filter(
+    (candidate) => ENABLED_KINDS.includes(candidate.kind) || candidate.kind === plan.selected?.kind,
+  );
+}
+
+export type PlanState = 'loading' | 'error' | 'hidden' | 'empty' | 'open' | 'selected';
+
+export function planState(
+  plan: CoachingPlanView | undefined,
+  slideNo: number,
+  isError: boolean,
+): PlanState {
+  if (plan === undefined) return isError ? 'error' : 'loading';
+  if (plan.slideNo !== slideNo) return 'hidden';
+  if (plan.selected !== null) return 'selected';
+  if (visibleCandidates(plan).length === 0) return 'empty';
+  return 'open';
+}

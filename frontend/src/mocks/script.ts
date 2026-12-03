@@ -88,6 +88,20 @@ function findSlide(proposalId: number, slideNo: number): ScriptSlide | undefined
   return (byProposal[proposalId] ?? []).find((item) => item.slideNo === slideNo);
 }
 
+// 사전 코칭 가짜 데이터(mocks/coachingPlans.ts)가 대본 판본을 알아채려고 그 장의 지금 글을 읽음
+export function mockSlideText(proposalId: number, slideNo: number): string | null {
+  return findSlide(proposalId, slideNo)?.text ?? null;
+}
+
+// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드와 같은 순서·같은 장
+export function mockKeywordSlides(proposalId: number, text: string): number[] {
+  return (byProposal[proposalId] ?? [])
+    .filter((item) => item.text.includes(text))
+    .map((item) => item.slideNo);
+}
+
+export const MOCK_KEYWORD_TEXTS = KEYWORD_TEXTS;
+
 export function mockGetScript(proposalId: number): Promise<ScriptView> {
   return Promise.resolve(toView(byProposal[proposalId] ?? []));
 }

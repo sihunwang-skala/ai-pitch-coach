@@ -705,6 +705,35 @@ export interface KeyMessageSuggestion {
   slide: number | null; // 근거가 있는 장. 모르면 null
 }
 
+// ── 문장별 사전 코칭 (작업 명세 C9, 백엔드 W-B8) ──
+// GET /api/proposals/{proposalId}/messages/{messageId}/coaching-plan → CoachingPlanView
+//   서버가 그 메시지·장표·대본 판본을 확인해 추천 행동 후보를 줌. 근거가 없으면 후보는 [], 처음 선택은 null
+// PUT 같은 경로  요청 CoachingPlanUpdateRequest → 응답 CoachingPlanView
+//   kind=null은 선택 해제. 그 판본이 준 후보 하나만 저장. 자료·대본이 바뀌었으면 409(새로 고르라는 안내 — 화면은 서버 문구 그대로)
+// messageId는 리포트의 메시지 ID와 같은 'M1' 꼴. 미선택·건너뛰기는 점수에 영향 없음 (F14)
+export type CoachingPlanKind = 'PAUSE' | 'VOLUME' | 'PITCH' | 'SLOWER' | 'GESTURE';
+
+// 추천 행동 후보 하나 — 측정할 수 있는 행동만 (C9 관측 가능한 행동)
+export interface CoachingCandidate {
+  kind: CoachingPlanKind;
+  instruction: string; // 행동 지시 (예 '"95% 이상"과 "미달 항목은" 사이에서 한 박자 쉬기')
+  anchorText: string; // 그 행동을 붙일 대사 조각
+}
+
+export interface CoachingPlanView {
+  revision: string; // 메시지·대본·장표·근거 판본을 함께 나타냄. 저장할 때 그대로 돌려보냄
+  slideNo: number | null; // 그 메시지가 있는 장. 연결된 장이 없으면 null (추측하지 않음)
+  sourceQuote: string | null; // 그 장의 원문 근거 인용
+  scriptQuote: string | null; // 대본에서 그 메시지를 말하는 대사
+  candidates: CoachingCandidate[];
+  selected: CoachingCandidate | null; // 지금 판본에서 고른 후보. 안 골랐으면 null
+}
+
+export interface CoachingPlanUpdateRequest {
+  revision: string;
+  kind: CoachingPlanKind | null; // null = 선택 해제
+}
+
 // ── 로그인·회원가입 (/api/auth) ─────────────────────────────
 // 간편 로그인 서비스. 주소에는 소문자(google)로 들어감. 카카오·네이버는 12/2에 뺌
 export type SocialProvider = 'google';
