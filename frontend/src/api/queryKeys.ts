@@ -31,4 +31,7 @@ export const queryKeys = {
   // 이 문장 다시 말하기 — 회차·메시지별 연습 목록
   practices: (proposalId: number, attemptId: number, messageId: string) =>
     ['practices', proposalId, attemptId, messageId] as const,
+  // 서버가 한도 응답(409)으로 확정한 그 문장의 잠금 이유 — 창을 닫았다 열어도 남게 (화면에서만 씀, 서버 조회 없음)
+  practiceLimit: (proposalId: number, attemptId: number, messageId: string) =>
+    ['practiceLimit', proposalId, attemptId, messageId] as const,
 };
