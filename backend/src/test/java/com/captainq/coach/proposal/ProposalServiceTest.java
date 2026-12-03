@@ -2,21 +2,23 @@ package com.captainq.coach.proposal;
 
 import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.attempt.AttemptRepository;
+import com.captainq.coach.attempt.AttemptStatus;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.DocumentRepository;
-import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.live.LiveSessionRepository;
+import com.captainq.coach.live.QaReportRepository;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.qa.QaQuestionRepository;
 import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 import java.time.LocalDate;
@@ -47,21 +49,21 @@ class ProposalServiceTest {
     private final QaQuestionRepository qaQuestionRepository = mock(QaQuestionRepository.class);
     private final KeyMessageRepository keyMessageRepository = mock(KeyMessageRepository.class);
     private final ScriptSlideRepository scriptSlideRepository = mock(ScriptSlideRepository.class);
-    private final DocumentStorage documentStorage = mock(DocumentStorage.class);
-    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
+    private final ProposalCleanup proposalCleanup = mock(ProposalCleanup.class);
+    private final LiveSessionRepository liveSessionRepository = mock(LiveSessionRepository.class);
+    private final QaReportRepository qaReportRepository = mock(QaReportRepository.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
-            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
-            objectStorage,
-            engineClient, mock(ProposalAccess.class));
+            documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository,
+            liveSessionRepository, qaReportRepository, proposalCleanup, engineClient, mock(ProposalAccess.class));
 
     @Test
     void 내_제안_목록은_단계_점수를_계산하고_발표일이_지난_제안만_지난_발표() {
         ProposalAccess access = mock(ProposalAccess.class);
         when(access.currentUserId()).thenReturn(Optional.of(3L));
         ProposalService listing = new ProposalService(proposalRepository, attemptRepository, documentRepository,
-                videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository, documentStorage,
-                objectStorage, engineClient, access);
+                videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository,
+                liveSessionRepository, qaReportRepository, proposalCleanup, engineClient, access);
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         Proposal rehearsed = mock(Proposal.class); // 자료 올림 + 리허설 끝, 발표는 오늘 → 아직 진행 중
         when(rehearsed.getId()).thenReturn(1L);
@@ -154,13 +156,12 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         verify(videoRepository).deleteAll(List.of(analyzed, notAnalyzed));
-        verify(objectStorage).delete("videos/3/12/original.mp4");
-        verify(objectStorage).delete("videos/3/12/timeline.json");
-        verify(objectStorage).delete("videos/3/13/original.webm");
-        verify(objectStorage).delete("slides/7/5-v3/1.jpg");
-        verify(objectStorage).delete("slides/7/5-v3/2.jpg");
-        verify(objectStorage, times(5)).delete(anyString()); // 없는 timeline 키(null), 그림이 없는 문서로는 지우기를 부르지 않음
-        verify(documentStorage).delete("proposals/7/RFP/v1.pdf");
+        // 없는 timeline 키(null), 그림이 없는 문서로는 작업을 만들지 않음
+        assertThat(scheduled(ProposalCleanupKind.OBJECT_KEY)).containsExactly(
+                "videos/3/12/original.mp4", "videos/3/12/timeline.json", "videos/3/13/original.webm",
+                "slides/7/5-v3/1.jpg", "slides/7/5-v3/2.jpg");
+        assertThat(scheduled(ProposalCleanupKind.DOCUMENT_KEY))
+                .containsExactly("proposals/7/RFP/v1.pdf", "proposals/7/SLIDES/v3.pptx");
     }
 
     @Test
@@ -173,8 +174,7 @@ class ProposalServiceTest {
 
         assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
 
-        verify(objectStorage, never()).delete(anyString());
-        verify(documentStorage, never()).delete(anyString());
+        verify(proposalCleanup, never()).schedule(any());
     }
 
     @Test
@@ -218,6 +218,72 @@ class ProposalServiceTest {
     }
 
     @Test
+    void 제안을_지우면_키가_안_남은_파일까지_제안_폴더째_지운다() { // 보안 점검표 3번 — 옛 버전 문서·장표 그림, 끝내지 않은 업로드
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt first = mock(Attempt.class);
+        when(first.getId()).thenReturn(3L);
+        when(first.getStatus()).thenReturn(AttemptStatus.DONE);
+        Attempt second = mock(Attempt.class);
+        when(second.getId()).thenReturn(4L);
+        when(second.getStatus()).thenReturn(AttemptStatus.UPLOADING);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(first, second));
+
+        service.deleteProposal(7L);
+
+        assertThat(scheduled(ProposalCleanupKind.OBJECT_FOLDER)).containsExactly(
+                "proposals/7/", "proposals/staging/7/", "slides/7/", "videos/3/", "videos/4/");
+    }
+
+    @Test
+    void 제안을_지우면_Q와A_서버의_발표도_한_번씩_지운다() { // 받아쓰기 세션 번호 = talk_id, 리포트 쪽 번호와 겹치면 한 번만
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(liveSessionRepository.findEngineLiveIdsByProposalId(7L)).thenReturn(List.of("live-1", "live-2"));
+        when(qaReportRepository.findTalkIdsByProposalId(7L)).thenReturn(List.of("live-2", "talk-9"));
+
+        service.deleteProposal(7L);
+
+        assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("live-1", "live-2", "talk-9");
+        // 엔진 받아쓰기 세션은 세션 줄의 번호만 (리포트 쪽 talk_id·attempt-{id}는 엔진 번호가 아님)
+        assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).containsExactly("live-1", "live-2");
+    }
+
+    @Test
+    void 영상을_올린_회차로_Q와A를_시작하고_리포트를_안_열었어도_그_발표를_지운다() { // #256 지원 님 P2 — talk_id "attempt-{회차 id}"
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt uploadedDone = mock(Attempt.class); // 영상을 올려 분석이 끝난 회차 — 받아쓰기 세션도 저장한 리포트도 없음
+        when(uploadedDone.getId()).thenReturn(3L);
+        when(uploadedDone.getStatus()).thenReturn(AttemptStatus.DONE);
+        Attempt notAnalyzed = mock(Attempt.class); // 분석 전이면 Q&A를 시작할 수 없음
+        when(notAnalyzed.getId()).thenReturn(4L);
+        when(notAnalyzed.getStatus()).thenReturn(AttemptStatus.UPLOADING);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(uploadedDone, notAnalyzed));
+        when(liveSessionRepository.findEngineLiveIdsByProposalId(7L)).thenReturn(List.of());
+        when(qaReportRepository.findTalkIdsByProposalId(7L)).thenReturn(List.of());
+
+        service.deleteProposal(7L);
+
+        assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("attempt-3");
+        assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).isEmpty();
+    }
+
+    @Test
+    void 분석_중이라_막히면_폴더와_Q와A_발표도_지우지_않는다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Attempt analyzing = Attempt.uploaded(null, 1);
+        analyzing.markAnalyzing("engine-1");
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(analyzing));
+        when(liveSessionRepository.findEngineLiveIdsByProposalId(7L)).thenReturn(List.of("live-1"));
+
+        assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
+
+        verify(proposalCleanup, never()).schedule(any());
+    }
+
+    @Test
     void 분석_중이라_막히면_엔진_리포트도_지우지_않는다() {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
@@ -228,6 +294,15 @@ class ProposalServiceTest {
         assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
 
         verify(engineClient, never()).deleteReport(anyString());
+    }
+
+    // 제안 삭제가 정리 작업으로 넘긴 대상 (그 종류만, 넘긴 순서대로)
+    @SuppressWarnings("unchecked")
+    private List<String> scheduled(ProposalCleanupKind kind) {
+        ArgumentCaptor<List<ProposalCleanupTask>> captor = ArgumentCaptor.forClass(List.class);
+        verify(proposalCleanup).schedule(captor.capture());
+        assertThat(captor.getValue()).allSatisfy(task -> assertThat(task.getProposalId()).isEqualTo(7L));
+        return captor.getValue().stream().filter(task -> task.getKind() == kind).map(ProposalCleanupTask::getTarget).toList();
     }
 
     // 키만 정해 둔 가짜 영상
