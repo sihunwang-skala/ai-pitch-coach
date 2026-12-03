@@ -1,0 +1,68 @@
+/* 동그란 그림 버튼 — 동그라미 아래에 작은 이름 (질의응답 연습 화면 .round와 같은 모양) */
+.round {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-qa-action);
+  height: var(--size-qa-action);
+  border-radius: var(--radius-pill);
+  transition: transform 0.15s ease;
+}
+
+.icon {
+  width: 40%;
+  height: 40%;
+}
+
+.accent .circle {
+  background: var(--color-accent);
+  color: var(--color-on-primary);
+}
+
+/* 다시 찍기처럼 덜 앞세울 버튼 — 옅은 바탕 (질의응답 연습 끝내기와 같은 색) */
+.soft .circle {
+  background: var(--color-primary-soft);
+  color: var(--color-text-sub);
+}
+
+.small .circle {
+  width: var(--size-qa-exit);
+  height: var(--size-qa-exit);
+}
+
+.small .icon {
+  width: 50%;
+  height: 50%;
+}
+
+.round:not(:disabled):hover .circle {
+  transform: scale(1.05);
+}
+
+.round:focus-visible {
+  outline: none;
+}
+
+.round:focus-visible .circle {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.round:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
