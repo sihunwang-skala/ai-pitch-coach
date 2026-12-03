@@ -63,7 +63,7 @@ export interface PracticeInput {
 
 export type PracticeOutcome =
   | { kind: 'invalid'; message: string }
-  | { kind: 'limit'; message: string }
+  | { kind: 'limit'; lock: PracticeLock; message: string } // lock = 서버가 알려 준 잠금 이유
   | { kind: 'error'; message: string; practiceId: number | null }
   | { kind: 'uploadFailed'; practiceId: number; message: string }
   | { kind: 'busy'; practiceId: number; message: string } // 올린 뒤 분석 접수가 실패 — 같은 연습 ID로 분석만 다시
@@ -71,11 +71,15 @@ export type PracticeOutcome =
   | { kind: 'done'; practiceId: number }
   | { kind: 'failed'; practiceId: number };
 
-// 더 연습할 수 없다는 서버 오류 — 완료 3번(PRACTICE_LIMIT) / 만들기 10번(PRACTICE_TRY_LIMIT). 둘 다 다시 시도해도 안 풀려서 잠금
-const LIMIT_CODES = new Set(['PRACTICE_LIMIT', 'PRACTICE_TRY_LIMIT']);
+// 더 연습할 수 없다는 서버 오류 → 잠금 이유. 완료 3번(PRACTICE_LIMIT) / 만들기 10번(PRACTICE_TRY_LIMIT). 둘 다 다시 시도해도 안 풀림
+const LIMIT_LOCKS = new Map<string, PracticeLock>([
+  ['PRACTICE_LIMIT', 'done'],
+  ['PRACTICE_TRY_LIMIT', 'tries'],
+]);
 
-function isLimit(error: unknown): error is ApiError {
-  return error instanceof ApiError && error.code !== null && LIMIT_CODES.has(error.code);
+function limitOf(error: unknown): PracticeLock | null {
+  if (!(error instanceof ApiError) || error.code === null) return null;
+  return LIMIT_LOCKS.get(error.code) ?? null;
 }
 
 function messageOf(error: unknown, fallback: string): string {
@@ -133,8 +137,9 @@ export async function submitPractice(
       first = await deps.renew(practiceId);
     }
   } catch (error) {
-    if (isLimit(error)) {
-      return { kind: 'limit', message: error.message };
+    const lock = limitOf(error);
+    if (lock !== null) {
+      return { kind: 'limit', lock, message: messageOf(error, '더 연습할 수 없어요') };
     }
     return {
       kind: 'error',
@@ -166,8 +171,9 @@ async function analyzeStep(deps: PracticeDeps, practiceId: number): Promise<Prac
     if (view.status === 'FAILED') return { kind: 'failed', practiceId };
     return { kind: 'analyzing', practiceId };
   } catch (error) {
-    if (isLimit(error)) {
-      return { kind: 'limit', message: error.message };
+    const lock = limitOf(error);
+    if (lock !== null) {
+      return { kind: 'limit', lock, message: messageOf(error, '더 연습할 수 없어요') };
     }
     return { kind: 'busy', practiceId, message: messageOf(error, '분석을 시작하지 못했어요') };
   }
@@ -188,6 +194,15 @@ export function lockOf(practices: PracticeView[]): PracticeLock | null {
   if (completedOf(practices) >= MAX_PRACTICE_DONE) return 'done';
   const lastTry = Math.max(0, ...practices.map((practice) => practice.tryNo));
   return lastTry >= MAX_PRACTICE_TRIES ? 'tries' : null;
+}
+
+// 지금 문장의 잠금 — 목록으로 안 보여도 서버가 한도 응답으로 확정했으면 잠금 (#364 지원 님 3)
+// 예: 이 탭에 9번 목록이 캐시된 사이 다른 탭이 10번째를 만들고, 이 탭의 만들기가 409를 받은 뒤 목록 다시 받기도 실패한 때
+export function currentLock(
+  practices: PracticeView[],
+  outcome: PracticeOutcome | null,
+): PracticeLock | null {
+  return lockOf(practices) ?? (outcome?.kind === 'limit' ? outcome.lock : null);
 }
 
 export function isLocked(practices: PracticeView[]): boolean {

@@ -20,8 +20,8 @@ import {
   checkText,
   completedOf,
   isAnalyzing,
+  currentLock,
   latestDone,
-  lockOf,
   lockText,
   originalSegment,
   recordView,
@@ -93,7 +93,9 @@ export function PracticeDialog({
 
       {original !== null && <OriginalScene original={original} videoId={report.header.videoId} />}
 
+      {/* 메시지가 바뀌면 녹음·결과(한도 응답 포함)를 새로 시작 */}
       <PracticeRecorder
+        key={`${attemptId}-${messageId}`}
         proposalId={proposalId}
         attemptId={attemptId}
         messageId={messageId}
@@ -189,7 +191,8 @@ function PracticeRecorder({
   const recorder = useAudioRecorder();
   const submit = useSubmitPracticeMutation(proposalId, attemptId);
   const [outcome, setOutcome] = useState<PracticeOutcome | null>(null);
-  const lock = lockOf(practices); // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음
+  // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음 (목록 또는 서버의 한도 응답으로)
+  const lock = currentLock(practices, outcome);
   const analyzing = isAnalyzing(practices) || submit.isPending;
 
   // 이번 녹음 다시 듣기 주소 — 녹음이 바뀌면 새로 만들고 지난 주소는 풀어 줌
@@ -337,6 +340,7 @@ function OutcomeNotice({
   switch (outcome.kind) {
     case 'analyzing':
     case 'done':
+    case 'limit': // 위 잠금 칸이 같은 말을 해서 두 번 쓰지 않음
       return null;
     case 'failed':
       return (
