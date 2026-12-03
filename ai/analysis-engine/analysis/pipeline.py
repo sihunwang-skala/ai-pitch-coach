@@ -712,6 +712,13 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     except Exception as exc:
         # 선택 지표의 실패는 격리하고 이미 완성된 기본 리포트를 보존한다.
         report["warnings"].append(f"톤앤매너 비교 지표를 계산하지 못했습니다 ({type(exc).__name__}).")
+    # 사전 코칭에서 고른 행동(W-E8, 작업문서 C9) — 회차 스냅샷 timeline.coaching_plans를 메시지 구간에 붙임. 실패해도 기본 리포트는 지킴
+    from . import plans
+    try:
+        plans.attach(report, timeline)
+    except Exception as exc:
+        report["coaching_outcomes"] = []
+        report["warnings"].append(f"고른 행동의 관측을 붙이지 못했습니다 ({type(exc).__name__}).")
     if not (srt or reuse_words) and stt_double_check.enabled():
         timer.start("stt_double_check")
         try:
