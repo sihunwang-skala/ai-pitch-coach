@@ -68,6 +68,7 @@ export function PracticeDialog({
       ref={dialogRef}
       className={styles.dialog}
       aria-labelledby="practice-dialog-title"
+      data-message-id={messageId}
       onClose={onClose}
     >
       <header className={styles.header}>
@@ -84,10 +85,7 @@ export function PracticeDialog({
           닫기
         </button>
       </header>
-      <p className={styles.message}>
-        <span className={styles.messageId}>{messageId}</span>
-        {messageText ?? '메시지 글을 찾지 못했어요'}
-      </p>
+      <p className={styles.message}>“{messageText ?? '메시지 글을 찾지 못했어요'}”</p>
       <p className={styles.note}>음성만 녹음해 손짓·시선은 확인하지 않아요</p>
 
       {original !== null && <OriginalScene original={original} videoId={report.header.videoId} />}

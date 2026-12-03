@@ -1,39 +1,32 @@
-/* 리포트 첫 화면: 고칠 것 최대 세 장 (W-F2) — 다른 리포트 카드와 같은 흰 카드, 왼쪽에 색 막대 */
-.box {
+/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 근거 카드 셋(EvidenceCards.module.css)과 같은 카드 모양 */
+.section {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-5);
-  border-left: var(--space-1) solid var(--color-primary);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
-  box-shadow: 0 8px 24px var(--color-shadow);
 }
 
-.title {
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.heading {
   font-size: var(--font-card-title);
   font-weight: var(--font-weight-bold);
 }
 
 .headline {
-  font-size: var(--font-lg);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-tight);
-}
-
-.empty,
-.sub,
-.time {
   font-size: var(--font-md);
   color: var(--color-text-sub);
 }
 
-/* 카드 셋 — 넓으면 세 칸, 좁으면 한 줄씩 */
-.cards {
+.row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-item-tile-min)), 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -44,86 +37,79 @@
   align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+/* 제목 위 짧은 색 막대 */
+.accent {
+  width: var(--size-evidence-accent);
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+}
+
+.accentDanger {
+  background: var(--color-danger);
+}
+
+.accentWarn {
+  background: var(--color-warning);
+}
+
+.accentPrimary {
+  background: var(--color-primary);
+}
+
+.title {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.sub,
+.muted {
+  font-size: var(--font-sm);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+.empty {
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+/* 근거 카드의 상자와 같게 — 메시지 인용 · 목표 · 다음 연습 · 장면 보기 */
+.box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3-5) var(--space-4);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-lg);
+  background: var(--color-primary-softer);
 }
 
-.cardHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.order {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-step-no);
-  height: var(--size-step-no);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  font-size: var(--font-sm);
+.quote {
+  font-size: var(--font-title);
   font-weight: var(--font-weight-bold);
-  color: var(--color-on-primary);
+  line-height: var(--line-height-tight);
 }
 
-.badge {
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-}
-
-.message {
-  font-size: var(--font-md);
-  font-weight: var(--font-weight-medium);
-}
-
-.messageId {
-  margin-right: var(--space-1-5);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
-.rows {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-2) var(--space-3);
-  width: 100%;
-}
-
-/* 줄마다 감싼 div는 칸을 만들지 않음 → 이름 칸 너비가 모든 줄에서 같음 */
-.row {
-  display: contents;
-}
-
-.label {
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text-sub);
-}
-
-.value {
-  font-size: var(--font-md);
-}
-
-.next {
-  font-weight: var(--font-weight-bold);
-}
-
-/* 고른 목표와 관측 */
+/* 내가 고른 목표와 결과 칩 */
 .plan {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  align-items: flex-start;
+  gap: var(--space-2);
   width: 100%;
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-primary-softer);
 }
 
 .planHead {
   font-size: var(--font-md);
+  line-height: var(--line-height);
 }
 
 .planLabel {
@@ -132,52 +118,37 @@
   color: var(--color-primary);
 }
 
-.planResult {
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
-}
-
-.observed {
-  color: var(--color-success);
-}
-
-.notObserved {
-  color: var(--color-warning);
-}
-
-.unavailable {
-  color: var(--color-text-sub);
-}
-
-.seek {
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
+/* → 다음 연습 */
+.next {
   font-size: var(--font-md);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-  cursor: pointer;
+  line-height: var(--line-height);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  width: 100%;
+  margin-top: auto;
 }
 
 .practice {
-  margin-top: auto;
-  padding: var(--control-pad-y) var(--space-4);
+  margin-left: auto;
+  padding: var(--button-sm-pad-y) var(--space-3);
   border: var(--border-width) solid var(--color-primary);
   border-radius: var(--radius-icon);
   background: var(--color-surface);
   font: inherit;
-  font-size: var(--font-md);
+  font-size: var(--font-sm);
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
   cursor: pointer;
 }
 
-.seek:focus-visible,
 .practice:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
-  border-radius: var(--radius-sm);
 }
 
 .holds {
@@ -195,6 +166,12 @@
   gap: var(--space-2);
   font-size: var(--font-sm);
   color: var(--color-text-sub);
+}
+
+@media (max-width: 1100px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* 종이에는 누를 버튼이 필요 없음 */

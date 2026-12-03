@@ -107,11 +107,6 @@
   font-weight: var(--font-weight-medium);
 }
 
-.messageId {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
 .quote {
   font-size: var(--font-md);
 }

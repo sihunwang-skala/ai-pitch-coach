@@ -1,5 +1,7 @@
 // pages/Report/coachingRules.ts — 리포트 첫 화면 코칭 카드(최대 3장)와 접힌 상세의 규칙 (W-F2, 작업 명세 F3·C5·C9)
-// 첫 화면: 무엇·언제·다음 행동이 있는 카드 최대 세 장
+// 첫 화면: 고칠 장면 카드 최대 세 장 — 모양은 리포트의 '문제 구간'·근거 카드와 같게 (12/3 인서 님 피드백)
+//   제목 'N장 · 무엇'(장 번호는 장별 시간에서 찾음) · 엔진이 본 것(회색) · 메시지 글(따옴표) · → 다음 연습 · ▶ 장면 보기
+//   메시지 ID(M1)·엔진 용어(측정/관찰)는 화면에 쓰지 않음
 //   ① 사전 코칭에서 고른 목표와 연결된 엔진 장면 → 장면 카드가 없으면 같은 메시지의 선택 결과가 한 자리
 //      (장면 없이 목표대로 한(OBSERVED) 선택 결과는 ② 뒤로)
 //   ② 그 밖의 엔진 장면 (엔진이 준 순서)
@@ -22,6 +24,7 @@ export const MAX_COACHING_CARDS = 3;
 
 export interface CoachingCard {
   key: string;
+  title: string; // 'N장 · 무엇' (장을 모르면 무엇만)
   source: 'plan' | 'scene' | 'summary'; // 고른 목표의 결과 / 엔진 장면 / 기존 요약 규칙
   messageId: string | null; // 있으면 '이 문장 다시 말하기'를 열 수 있음
   messageText: string | null;
@@ -33,6 +36,7 @@ export interface CoachingCard {
   tone: VerdictTone | null; // 요약 규칙 카드의 색
   evidenceLevel: '측정' | '관찰' | null;
   confidenceBadge: string | null;
+  confidence: string | null; // 사용자에게 보일 확실도 (엔진 '상' → '확실도 높음', '중' → '확실도 보통')
   plan: Plan | null; // 고른 목표. 안 골랐으면 null
   observation: Observation | null; // 그 목표의 관측. 안 골랐으면 null
 }
@@ -109,13 +113,80 @@ function planResults(scenes: ReportScenes): PlanResult[] {
   });
 }
 
+// 엔진 장면 카드 종류(scene_cards[].id = 엔진 analysis/scenes.py의 kind) → 제목의 '무엇'
+const SCENE_TITLE: Record<string, string> = {
+  filler_before_message: '핵심 문장 앞 군말',
+  quiet_message: '작아진 목소리',
+  hedged_number: '숫자에 추정 표현',
+  promise: '확신 표현에서 고개 숙임',
+  reading: '슬라이드 읽기',
+  deictic_no_point: '화면을 가리키지 않음',
+  MID_PAUSE: '문장 중간 멈춤',
+  FILLER: '군말',
+};
+
+// 요약 규칙 줄(overallRules VerdictLine.key) → 제목의 '무엇'
+const SUMMARY_TITLE: Record<string, string> = {
+  time: '제한 시간 초과',
+  hedge: "'~것 같습니다' 말투",
+  FAST_SPEECH: '말 빠르기',
+  SLOW_SPEECH: '늘어지는 말',
+  FILLER: '군말',
+  MID_PAUSE: '문장 중간 멈춤',
+  LONG_SILENCE: '긴 침묵',
+  QUIET_VOICE: '작아진 목소리',
+  TRAILING_DROP: '흐려진 말끝',
+  GAZE_AWAY: '청중 보기',
+  SLIDE_STARE: '슬라이드만 보기',
+  FACE_TOUCH: '얼굴 만지기',
+  BODY_SWAY: '몸 흔들림',
+};
+
+const CONFIDENCE_TEXT: Record<string, string> = { 상: '확실도 높음', 중: '확실도 보통' };
+
+export function confidenceText(badge: string | null): string | null {
+  if (badge === null || badge.trim() === '') return null;
+  return CONFIDENCE_TEXT[badge] ?? `확실도 ${badge}`;
+}
+
+// 그 시각에 발표하던 장 (장별 시간 · 말 빠르기 막대와 같은 자료). 모르면 null
+export function slideAt(report: ReportWithScenes, sec: number | null): number | null {
+  if (sec === null) return null;
+  const span = report.slideTimeline?.slides.find(
+    (slide) =>
+      slide.startSec !== null &&
+      slide.endSec !== null &&
+      slide.startSec <= sec &&
+      sec < slide.endSec,
+  );
+  return span?.page ?? null;
+}
+
+// 엔진 id는 종류 이름이라 같은 종류가 여러 장일 수 있음 → 종류+시각으로 한 장을 가림
+function sceneKey(card: SceneCard): string {
+  return `${card.id}-${card.t0}`;
+}
+
+// 장면 없이 선택 결과만 있는 카드의 제목 — 결과를 바로 알 수 있게
+const PLAN_TITLE: Record<Observation['status'], string> = {
+  OBSERVED: '고른 목표대로 했어요',
+  NOT_OBSERVED: '고른 목표가 안 보였어요',
+  UNAVAILABLE: '고른 목표 판단 보류',
+};
+
+function titleWith(slide: number | null, what: string): string {
+  return slide === null ? what : `${slide}장 · ${what}`;
+}
+
 function sceneCard(
   card: SceneCard,
   report: ReportWithScenes,
   plan: PlanResult | null,
 ): CoachingCard {
   return {
-    key: `scene-${card.id}`,
+    // 엔진 id는 종류 이름이라 같은 종류가 두 장일 수 있음 → 시각을 붙여 겹치지 않게
+    key: `scene-${sceneKey(card)}`,
+    title: titleWith(slideAt(report, card.t0), SCENE_TITLE[card.id] ?? '전달'),
     source: 'scene',
     messageId: card.messageId,
     messageText:
@@ -128,6 +199,7 @@ function sceneCard(
     tone: null,
     evidenceLevel: card.evidenceLevel,
     confidenceBadge: card.confidenceBadge,
+    confidence: confidenceText(card.confidenceBadge),
     plan: plan?.plan ?? null,
     observation: plan?.observation ?? null,
   };
@@ -137,20 +209,23 @@ function planCard(result: PlanResult, report: ReportWithScenes): CoachingCard {
   const messageText = messageTextOf(report, result.messageId, result.emphasis);
   return {
     key: `plan-${result.messageId}`,
+    title: titleWith(
+      slideAt(report, result.t0),
+      result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
+    ),
     source: 'plan',
     messageId: result.messageId,
     messageText,
     t0: result.t0,
     t1: result.t1,
-    // 장면 카드가 없으니 '무엇'은 엔진이 본 그 문장의 관측 → 없으면 고른 목표의 관측
-    what:
-      result.emphasis?.observed ??
-      (result.observation === null ? '고른 목표의 관측' : observationText(result.observation)),
-    next: result.plan.instruction,
+    // 장면 카드가 없으니 '엔진이 본 것'은 그 문장의 관측만. 없으면 비움 (목표의 결과는 결과 칩이 보여 줌)
+    what: result.emphasis?.observed ?? '',
+    next: null, // 고른 행동은 '내가 고른 목표' 상자에 이미 있음 — 같은 글을 두 번 쓰지 않음
     tag: null,
     tone: null,
     evidenceLevel: null,
     confidenceBadge: null,
+    confidence: null,
     plan: result.plan,
     observation: result.observation,
   };
@@ -164,6 +239,7 @@ function summaryScreen(report: ReportWithScenes, holds: string[]): CoachingFirst
     .slice(0, MAX_COACHING_CARDS)
     .map((line) => ({
       key: `summary-${line.key}`,
+      title: SUMMARY_TITLE[line.key] ?? line.tag,
       source: 'summary',
       messageId: null,
       messageText: null,
@@ -175,6 +251,7 @@ function summaryScreen(report: ReportWithScenes, holds: string[]): CoachingFirst
       tone: line.tone,
       evidenceLevel: null,
       confidenceBadge: null,
+      confidence: null,
       plan: null,
       observation: null,
     }));
@@ -218,17 +295,17 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   const observedOnly: PlanResult[] = [];
   for (const result of results) {
     const scene = scenes.cards.find((card) => card.messageId === result.messageId);
-    if (scene !== undefined) push(sceneCard(scene, report, result), scene.id);
+    if (scene !== undefined) push(sceneCard(scene, report, result), sceneKey(scene));
     else if (result.observation?.status === 'OBSERVED') observedOnly.push(result);
     else push(planCard(result, report), null);
   }
   // ② 그 밖의 엔진 장면
   for (const scene of scenes.cards) {
-    if (usedScenes.has(scene.id)) continue;
+    if (usedScenes.has(sceneKey(scene))) continue;
     if (scene.messageId !== null && usedMessages.has(scene.messageId)) continue;
     if (scene.messageId === null && usedSpans.has(`${scene.t0}-${scene.t1}`)) continue;
     const plan = scene.messageId === null ? null : (planByMessage.get(scene.messageId) ?? null);
-    push(sceneCard(scene, report, plan), scene.id);
+    push(sceneCard(scene, report, plan), sceneKey(scene));
   }
   for (const result of observedOnly) push(planCard(result, report), null);
 

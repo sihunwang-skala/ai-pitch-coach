@@ -31,16 +31,23 @@ const persuasive = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
 const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 
 describe('첫 화면', () => {
-  it('카드 3장 — 판단 보류인 고른 목표(M3)가 먼저, 그다음 엔진 장면, 목표대로 한 M1은 밀려남', () => {
+  it('카드 3장 — 판단 보류인 고른 목표가 먼저, 그다음 엔진 장면, 목표대로 한 목표는 밀려남', () => {
     const html = cards(persuasive);
     expect(html.match(/<li class="[^"]*card/g)).toHaveLength(3);
-    expect(html.indexOf('M3')).toBeLessThan(html.indexOf('반복 문의 62%'));
-    expect(html).toContain('고른 목표');
+    // 판단 보류인 보안 인증 목표 → 반복 문의 62% 장면 순서
+    expect(html.indexOf('보안 인증(ISMS-P) 확보')).toBeLessThan(html.indexOf('반복 문의 62%'));
+    expect(html).toContain('내가 고른 목표');
     expect(html).toContain('판단 보류 · 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
-    // M3는 시각이 없어서 만들지 않고 없다고만
-    expect(html).toContain('시각을 찾지 못했어요');
     expect(html).toContain('도입 15초');
     expect(html).not.toContain('목표대로 했어요');
+  });
+
+  it('메시지 ID(M1)·엔진 용어(측정·관찰·정렬 확인)는 화면에 없음 (12/3 인서 님)', () => {
+    const html = cards(persuasive) + detail(persuasive, true);
+    expect(html).not.toMatch(/>M\d/);
+    expect(html).not.toContain('정렬 확인');
+    expect(html).not.toMatch(/>(측정|관찰)</);
+    expect(html).not.toContain('R1 ·');
   });
 
   it('총점·단서 세 숫자를 보여 주지 않음', () => {
@@ -51,24 +58,24 @@ describe('첫 화면', () => {
 
   it('메시지가 있는 카드만 "이 문장 다시 말하기" — 모의 질의응답 버튼과 이름이 다름', () => {
     const html = cards(persuasive);
-    // M3(고른 목표) · M5(장면) — 메시지 없는 도입 장면에는 버튼이 없음
+    // 보안 인증(고른 목표) · 반복 문의 62%(장면) — 메시지 없는 도입 장면에는 버튼이 없음
     expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(2);
     expect(html).not.toContain('질의응답');
   });
 
   it('시각은 누르면 재생하는 버튼, 영상이 없으면 글자만', () => {
-    expect(cards(persuasive)).toMatch(/<button[^>]*aria-label="03:22 ~ 03:27 장면 재생"/);
-    expect(cards(persuasive, false)).not.toContain('장면 재생');
+    expect(cards(persuasive)).toMatch(/<button[^>]*>.*장면 보기 · <\/span>03:22<\/button>/);
+    expect(cards(persuasive, false)).not.toContain('장면 보기');
   });
 
   it('측정 보류 이유를 남김', () => {
     expect(cards(persuasive)).toContain('상체가 화면에 다 들어오지 않아 손짓은 재지 못했어요');
   });
 
-  it('옛 리포트는 요약 규칙 카드 — 언제 줄·다시 말하기 없이', () => {
+  it('옛 리포트는 요약 규칙 카드 — 장면 보기·다시 말하기 없이', () => {
     const html = cards(MOCK_REPORT);
-    expect(html).toContain('무엇');
-    expect(html).not.toContain('언제');
+    expect(html).toContain('제한 시간 초과');
+    expect(html).not.toContain('장면 보기');
     expect(html).not.toContain('이 문장 다시 말하기');
   });
 
@@ -94,7 +101,7 @@ describe('상세', () => {
   it('그 회차 기준의 확인 항목 — 설득형 R1·R2', () => {
     const html = detail(persuasive, true);
     expect(html).toContain('설득형 기준 확인 항목');
-    expect(html).toContain('R1 · 요청을 분명히 말함');
+    expect(html).toContain('요청을 분명히 말함');
     expect(html).toContain('안 됨');
   });
 
@@ -108,13 +115,13 @@ describe('상세', () => {
     expect(html).toContain('혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.');
   });
 
-  it('메시지별 결과 — 장면 카드 없는 M3도 보류 사유와 다시 말하기', () => {
+  it('메시지별 결과 — 장면 카드 없는 메시지도 보류 사유와 다시 말하기', () => {
     const html = detail(persuasive, true);
     expect(html).toContain('메시지별 결과');
-    // 첫 화면에서 밀려난 M1의 '목표대로 했어요'는 상세에서 봄
+    // 첫 화면에서 밀려난 '목표대로 했어요'는 상세에서 봄
     expect(html).toContain('목표대로 했어요 · 0.7초');
     expect(html).toContain('발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
-    // M1~M5 다섯 줄 모두 다시 말하기
+    // 메시지 다섯 줄 모두 다시 말하기
     expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(5);
   });
 
