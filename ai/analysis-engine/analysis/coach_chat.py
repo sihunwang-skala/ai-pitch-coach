@@ -260,15 +260,19 @@ def slide_numbers(project):
 # ── 수치 주장 확인: 무엇의 수치인지·값·단위를 함께 본다 (12/3 지원 님, 구현기록 217) ─────────────────────────
 # 왜: 예전엔 답 속 숫자가 자료 어디엔가 있으면 통과였다. 문서의 "지연 시간 30초" 때문에 근거 없는 "정확도 30%"가 통과했고
 #     스크립트 추천 문장에도 남았다(모의 LLM 응답 시험). 숫자만 같은 다른 수치를 근거로 삼은 것이다.
-# 방법: 숫자마다 바로 뒤 단위(없으면 None)와 바로 앞 낱말(대상, 조사 뗌)을 꺼낸다. 자료의 같은 값(0.1 차이까지) 중에서
-#       ① 단위가 같고(한쪽이 단위 없음이면 통과) ② 대상이 있으면 그 자료 숫자 앞 30자 안에 대상 낱말 앞 2글자가 있어야 근거로 인정
+# 방법: 숫자 앞의 대상 낱말과 뒤의 단위를 읽고 각 수치에 묶는다.
+#       같은 값(0.1 차이까지)·단위라도 다른 대상이 수치에 붙어 있으면 근거로 보지 않는다.
 # 한계: 한글 수("삼십 퍼센트")는 안 봄. 대상 낱말이 자료와 다르게 바뀌어 쓰이면(정확도 ↔ 정답률) 확인 필요로 뜬다 — 지어낸 수치를
 #       통과시키는 것보다 확인을 한 번 더 부르는 쪽을 고름
-_UNIT = (r"%|퍼센트|ms|초|분|시간|일|주|개월|년|건|명|만\s*원|억\s*원|천\s*원|원|억|만|개|곳|대|회|점|배|음절|장|쪽|GB|TB|MB|배수")
-_CLAIM = re.compile(r"(?:([가-힣A-Za-z][가-힣A-Za-z0-9·-]{1,})\s*(?:은|는|이|가|을|를|의|도|을|로|으로|에서)?\s*)?"
-                    r"(\d+(?:[.,]\d+)?)\s*(" + _UNIT + r")?")
+_UNIT = (r"%|퍼센트|ms|초|분|시간|일|주|개월|년|건|명|만\s*원|억\s*원|천\s*원|원|억|만|개|곳|대|회|통|점|배|음절|장|쪽|GB|TB|MB|배수")
+_CLAIM = re.compile(
+    r"(?:([가-힣A-Za-z][가-힣A-Za-z0-9·-]+)[ \t]*[:：]?[ \t]*"
+    r"(?:(?:약|총|평균|최대|최소|대략|약간)[ \t]+)*)?"
+    r"(\d+(?:[.,]\d+)?)\s*(" + _UNIT + r")?"
+)
+_SUBJECT_PARTICLE = re.compile(r"(?<=[가-힣]{2})(?:에서는|으로는|으로|에서|은|는|이|가|을|를|의|로)$")
 _UNIT_NORM = {"퍼센트": "%"}
-_SKIP_SUBJ = re.compile(r"^(약|총|평균|최대|최소|대략|모두|각각|그|이|저|매|하루|월|연|년|전체|단|및|또는|그리고|약간|에서|으로|부터|까지|에게|보다|에는|에도)$")
+_SKIP_SUBJ = re.compile(r"^(약|총|평균|최대|최소|대략|모두|각각|그|이|저|매|하루|월|연|년|전체|단|및|또는|그리고|약간|에서|으로|부터|까지|에게|보다|에는|에도|제안서|전사문|리포트|스크립트|RFP)$")
 
 
 def claims(text):
@@ -283,15 +287,16 @@ def claims(text):
         unit = m.group(3)
         unit = _UNIT_NORM.get(unit, re.sub(r"\s+", "", unit)) if unit else None
         subj = m.group(1)
-        if subj and _SKIP_SUBJ.match(subj):
-            subj = None
+        subject = _SUBJECT_PARTICLE.sub("", subj) if subj else None
+        if subject and _SKIP_SUBJ.fullmatch(subject):
+            subj = subject = None
         shown = m.group(2) + (m.group(3) or "")
-        out.append({"value": value, "unit": unit, "subject": subj, "text": (subj + " " + shown) if subj else shown,
-                    "pos": m.start(2)})
+        out.append({"value": value, "unit": unit, "subject": subject,
+                    "text": (subj + " " + shown) if subj else shown})
     return out
 
 
-def _supported(claim, src_claims, src_text):
+def _supported(claim, src_claims):
     """자료의 수치 주장 중 값·단위·대상이 맞는 것이 있나."""
     for c in src_claims:
         if abs(c["value"] - claim["value"]) > 0.1:
@@ -300,10 +305,8 @@ def _supported(claim, src_claims, src_text):
             continue
         if claim["unit"] and not c["unit"] and claim["unit"] in ("%",):
             continue  # 퍼센트는 단위가 곧 뜻이라 단위 없는 같은 숫자로는 인정 안 함
-        if claim["subject"]:
-            window = src_text[max(0, c["pos"] - 30):c["pos"]]
-            if claim["subject"][:2] not in window:
-                continue
+        if claim["subject"] and claim["subject"] != c["subject"]:
+            continue
         return True
     return False
 
@@ -315,7 +318,7 @@ def unsupported_claims(text, known_text, extra_values=()):
     for c in claims(text):
         if c["unit"] is None and any(abs(c["value"] - v) <= 0.1 for v in extra_values):
             continue
-        if not _supported(c, src, known_text):
+        if not _supported(c, src):
             bad.append(c["text"])
     return list(dict.fromkeys(bad))
 

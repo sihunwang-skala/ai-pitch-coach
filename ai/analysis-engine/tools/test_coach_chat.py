@@ -399,5 +399,16 @@ check("⑨ 근거 없는 수치가 든 추천은 보류", (got, held), (None, {"
 check("⑨ 근거 있는 추천은 그대로", coach_chat._hold_suggestion({"slide": 5, "sentence": "정답률 90% 이상이면 확대합니다.", "after": None}, DOC),
       ({"slide": 5, "sentence": "정답률 90% 이상이면 확대합니다.", "after": None}, None))
 
+# ⑩ 값과 단위가 같아도 그 수치에 붙은 대상이 다르면 근거가 아니다.
+RATES = "정확도 90%, 재현율 30%입니다."
+check("⑩ 같은 단위 다른 대상은 근거 없음", coach_chat.unsupported_claims("정확도 30%입니다.", RATES), ["정확도 30%"])
+check("⑩ 줄바꿈 뒤 다른 대상은 근거 없음",
+      coach_chat.unsupported_claims("정확도 30%입니다.", "정확도 90%이며\n재현율 30%입니다."), ["정확도 30%"])
+check("⑩ 꾸밈말이 있어도 대상 비교", coach_chat.unsupported_claims("정확도 약 30%입니다.", RATES), ["정확도 30%"])
+check("⑩ 같은 대상에 조사와 꾸밈말이 있는 경우는 근거 있음",
+      coach_chat.unsupported_claims("정확도를 90%로 높입니다.", "정확도는 약 90%입니다."), [])
+check("⑩ 인접한 다른 대상의 수치가 든 추천은 보류", coach_chat._hold_suggestion(sug, RATES),
+      (None, {"reason": "근거를 확인하지 못한 수치", "numbers": ["정확도 30%"]}))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
