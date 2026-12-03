@@ -110,7 +110,10 @@ public class ReportAssembler {
             // 깨진 회차 하나 때문에 회차 목록 전체가 실패하지 않게 그 회차만 빈 목록 (그 회차 리포트를 열면 그때 에러)
             return List.of();
         }
+        return totalItemsIn(report);
+    }
 
+    public static List<String> totalItemsIn(JsonNode report) {
         JsonNode totalItems = report.path("total_items");
         if (totalItems.isArray()) { // 1.3부터 엔진이 준 목록 (path()는 칸이 없어도 null이 아니라 빈 노드를 줌)
             return texts(totalItems);
@@ -126,7 +129,7 @@ public class ReportAssembler {
                 keys.add(entry.getKey());
             }
         }
-        keys.sort(Comparator.comparingInt(this::orderOf)); // jsonb는 키 순서를 보존하지 않아서 ITEM_ORDER 순서로
+        keys.sort(Comparator.comparingInt(ReportAssembler::orderOf)); // jsonb는 키 순서를 보존하지 않아서 ITEM_ORDER 순서로
         return keys;
     }
 
@@ -228,7 +231,7 @@ public class ReportAssembler {
         return labels;
     }
 
-    private int orderOf(String itemKey) {
+    private static int orderOf(String itemKey) {
         int index = ITEM_ORDER.indexOf(itemKey);
         return index < 0 ? ITEM_ORDER.size() : index;
     }
@@ -339,7 +342,7 @@ public class ReportAssembler {
         return node.isString() ? node.asString() : null;
     }
 
-    private List<String> texts(JsonNode array) {
+    private static List<String> texts(JsonNode array) {
         List<String> texts = new ArrayList<>();
         for (JsonNode element : array) {
             if (element.isString()) {
