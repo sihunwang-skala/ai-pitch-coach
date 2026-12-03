@@ -1,8 +1,8 @@
 // pages/Qa/components/QaEndConfirmDialog.tsx — '연습 끝내기'를 눌렀을 때 정말 끝낼지 묻는 창 (12/3 테스트 피드백)
-// 잘못 눌러 연습이 끝나지 않게 한 번 더 물음. 모양은 연습을 끝냈을 때 창(QaDoneDialog)과 같음
+// 잘못 눌러 연습이 끝나지 않게 한 번 더 물음. 모양은 다른 확인 창(제안 삭제·발표 자료 바꾸기)과 같음
 import { useEffect, useRef } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import styles from './QaDoneDialog.module.css';
+import styles from './QaEndConfirmDialog.module.css';
 
 interface QaEndConfirmDialogProps {
   onConfirm: () => void; // 끝내기
@@ -30,15 +30,16 @@ export function QaEndConfirmDialog({ onConfirm, onCancel }: QaEndConfirmDialogPr
       <h2 id="qa-end-title" className={styles.title}>
         정말 끝낼까요?
       </h2>
-      <div className={shared.actions}>
-        <button type="button" className={shared.primary} onClick={onConfirm}>
-          끝내기
-        </button>
+      {/* 버튼 순서는 다른 확인 창처럼 [취소][끝내기], 오른쪽 정렬 */}
+      <footer className={styles.footer}>
         {/* 처음 포커스는 취소에 — 엔터·스페이스를 눌러도 바로 끝나지 않게 (위 useEffect에서) */}
         <button ref={cancelRef} type="button" className={shared.outline} onClick={onCancel}>
           취소
         </button>
-      </div>
+        <button type="button" className={shared.primary} onClick={onConfirm}>
+          끝내기
+        </button>
+      </footer>
     </dialog>
   );
 }
