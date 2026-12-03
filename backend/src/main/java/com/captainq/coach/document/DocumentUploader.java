@@ -43,6 +43,7 @@ public class DocumentUploader {
     private final DocumentStorage documentStorage;
     private final DocumentPageCounter documentPageCounter;
     private final SlidePreviewQueue slidePreviewQueue;
+    private final DocumentCompletionLock completionLock;
     private final ConcurrentHashMap<String, CompletableFuture<DocumentResponse>> completions = new ConcurrentHashMap<>();
     private final Semaphore duplicateWaiters = new Semaphore(8);
 
@@ -96,7 +97,7 @@ public class DocumentUploader {
         if (existing != null) {
             return awaitSameUpload(existing);
         }
-        try {
+        try (var lease = completionLock.acquire(verifiedKey)) {
             DocumentResponse response = completeOnce(proposalId, type, fileName, uploadKey, verifiedKey);
             result.complete(response);
             return response;

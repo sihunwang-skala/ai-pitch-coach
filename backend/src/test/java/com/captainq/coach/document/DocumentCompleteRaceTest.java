@@ -78,6 +78,23 @@ class DocumentCompleteRaceTest {
         objectStorage = app.getBean(ObjectStorage.class);
     }
 
+    @Test
+    void independentBackendSessionsExcludeTheSameUploadAndReleaseOnClose() {
+        var properties = app.getBean(org.springframework.boot.jdbc.autoconfigure.DataSourceProperties.class);
+        var first = new DocumentCompletionLock(properties);
+        var second = new DocumentCompletionLock(properties);
+        try (var held = first.acquire("shared-upload")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> second.acquire("shared-upload"))
+                    .isInstanceOf(com.captainq.coach.global.exception.BusinessException.class);
+            try (var other = second.acquire("another-upload")) {
+                assertThat(other).isNotNull();
+            }
+        }
+        try (var retried = second.acquire("shared-upload")) {
+            assertThat(retried).isNotNull();
+        }
+    }
+
     @AfterAll
     static void stopBackend() {
         app.close();
