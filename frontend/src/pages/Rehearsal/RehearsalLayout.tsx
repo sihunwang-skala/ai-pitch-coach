@@ -218,7 +218,7 @@ export function RehearsalLayout() {
               proposalId={proposalId}
               history={qaHistory}
               reportId={pickedQaReportId}
-              isExactReport={qaTarget !== undefined}
+              target={qaTarget ?? undefined}
             />
           )}
           {/* 내보내기 — 질의응답 리포트 탭에서는 보고 있는 연습을 골라 둔 채로 엶 (수정사항 #32) */}

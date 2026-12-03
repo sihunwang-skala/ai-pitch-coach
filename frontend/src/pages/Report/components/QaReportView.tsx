@@ -8,8 +8,9 @@ import { Link } from 'react-router';
 import { queryKeys } from '@/api/queryKeys';
 import { paths } from '@/paths';
 import { useNextQaRoundMutation } from '@/queries/qaReport';
-import type { QaEvaluatorCard, QaReport } from '@/types/api';
+import type { QaComingBack, QaEvaluatorCard, QaReport } from '@/types/api';
 import {
+  afterAdd,
   evaluatorBadge,
   evaluatorCountsText,
   evaluatorTone,
@@ -31,14 +32,21 @@ interface QaReportViewProps {
   readOnly?: boolean; // 지난 연습 — [+]·다음 연습에 넣기를 끔 (다음 연습 질문은 마지막 연습에서만 고름)
 }
 
-export function QaReportView({ proposalId, report, readOnly = false }: QaReportViewProps) {
+export function QaReportView({
+  proposalId,
+  report: givenReport,
+  readOnly = false,
+}: QaReportViewProps) {
   // 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
   const nextRound = useNextQaRoundMutation(proposalId);
   const queryClient = useQueryClient();
   const { toast, showToast } = useToast();
   // + 버튼 · 체크 칸은 고르기만 함. [다음 회차에 넣기]를 눌러야 서버에 넣고, 넣은 질문은 더는 못 뺌
   const [picks, setPicks] = useState<QaPicks>(NO_PICKS);
-  const [hasAddedNow, setHasAddedNow] = useState(false); // 이 화면에서 넣었는지 — '다시 나오는 질문' 칸을 보여 줌
+  // 넣은 뒤 서버가 준 '다음에 나오는 질문'. 캐시는 마지막 연습 리포트만 바뀌어서, 종료 직후 연 리포트(talkId·practice)에서도 바로 보이게 여기 둠
+  const [comingBack, setComingBack] = useState<QaComingBack | null>(null);
+  const report: QaReport = comingBack === null ? givenReport : { ...givenReport, comingBack };
+  const hasAddedNow = picks.added.length > 0; // 이 화면에서 넣었는지 — '다시 나오는 질문' 칸을 보여 줌
 
   function toggleQuestion(question: string) {
     setPicks((current) => togglePick(report, current, question));
@@ -50,9 +58,9 @@ export function QaReportView({ proposalId, report, readOnly = false }: QaReportV
     nextRound.mutate(
       { add: questions, remove: [] },
       {
-        onSuccess: () => {
-          setHasAddedNow(true);
-          setPicks((current) => ({ ...current, picked: [] })); // 넣은 줄은 '다시 나오는 질문'으로 감
+        onSuccess: (next) => {
+          setComingBack(next);
+          setPicks((current) => afterAdd(current, questions)); // 넣은 줄은 '다시 나오는 질문'으로 감
           showToast(`${questions.length}개를 다음 연습에 넣었어요`);
         },
         onError: (error) => showToast(error.message),

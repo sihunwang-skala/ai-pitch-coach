@@ -1,5 +1,5 @@
 // pages/Report/components/QaNextRound.tsx — 답하지 못한 질문 · 다음 연습에 다시 나오는 질문 (피그마 v5 qa-threads 아래 두 칸)
-// 답하지 못한 질문: 처음엔 모두 체크. 대화의 +로 고른 질문도 이 칸에 체크된 줄로 들어옴
+// 답하지 못한 질문: 처음엔 모두 체크 안 됨(고르면 체크). 대화의 +로 고른 질문도 이 칸에 체크된 줄로 들어옴
 // [다음 회차에 넣기 (n)]를 눌러야 서버에 넣음. 넣은 질문은 체크를 못 품
 // 다음 연습에 다시 나오는 질문: 내가 넣은 질문이 있을 때만 보임 (서버가 고른 '틀렸거나 부족했던 질문'도 그때 같이)
 import type { QaReport } from '@/types/api';
@@ -25,7 +25,7 @@ export function QaNextRound({
 }: QaNextRoundProps) {
   const rows = nextRows(report, picks);
   const toAdd = questionsToAdd(rows);
-  const isAllAdded = rows.every((row) => row.state === 'added');
+  const isAllAdded = rows.length > 0 && rows.every((row) => row.state === 'added');
   const next = report.comingBack.next;
   const missedCount = report.unanswered.length;
 

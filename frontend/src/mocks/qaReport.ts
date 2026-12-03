@@ -302,8 +302,8 @@ export function mockNextQaRound(
 
 // 저장해 둔 연습 목록 — 마지막(2번째) 연습과 그 전 연습 (한국 시간)
 const HISTORY: QaReportHistoryItem[] = [
-  { reportId: 12, practice: 2, practicedAt: '2026-12-02T12:10:00' },
-  { reportId: 11, practice: 1, practicedAt: '2026-12-01T18:00:00' },
+  { reportId: 12, practice: 2, practicedAt: '2026-12-02T12:10:00', talkId: 'mock-talk', round: 2 },
+  { reportId: 11, practice: 1, practicedAt: '2026-12-01T18:00:00', talkId: 'mock-talk', round: 1 },
 ];
 
 export function mockGetQaReportHistory(proposalId: number): Promise<QaReportHistoryItem[]> {

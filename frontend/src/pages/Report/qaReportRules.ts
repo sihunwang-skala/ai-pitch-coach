@@ -35,17 +35,18 @@ export function isComingNext(comingBack: QaComingBack, question: string): boolea
 export const ADDED_REASON = '내가 추가한 질문';
 
 // + 버튼 · 체크 칸의 상태
-// added: [다음 회차에 넣기]로 이미 넣음 (또는 서버가 다시 내기로 함) — 더는 못 바꿈
-// picked: 넣으려고 골라 둠 (아직 안 넣음, 다시 누르면 풀림) / none: 안 고름
+// added: 내가 [다음 회차에 넣기]로 넣음 — 더는 못 바꿈
+// picked: 넣으려고 골라 둠 (아직 안 넣음, 다시 누르면 풀림) / none: 안 고름 (처음엔 모두 이것)
+// 서버가 스스로 다시 내기로 한 질문(틀렸거나 부족했던 질문)은 added로 보지 않음 — 내가 넣은 게 아니라서 처음부터 체크로 보이면 헷갈림
 export type QaPickState = 'added' | 'picked' | 'none';
 
-// 넣기 전에 화면이 들고 있는 고르기 상태
+// 화면이 들고 있는 고르기 상태
 export interface QaPicks {
-  picked: string[]; // 대화의 +로 고른 질문 (답하지 못한 질문 말고)
-  unchecked: string[]; // 답하지 못한 질문 중 체크를 푼 것 (처음엔 모두 체크)
+  picked: string[]; // + · 체크 칸으로 골라 둔 질문 (답하지 못한 질문 포함, 처음엔 없음)
+  added: string[]; // 이 화면에서 [다음 회차에 넣기]로 넣은 질문 (서버 이유 문구가 달라도 넣은 것으로 보이게)
 }
 
-export const NO_PICKS: QaPicks = { picked: [], unchecked: [] };
+export const NO_PICKS: QaPicks = { picked: [], added: [] };
 
 function has(list: string[], question: string): boolean {
   const key = squash(question);
@@ -64,21 +65,30 @@ function isUnanswered(report: QaReport, question: string): boolean {
   );
 }
 
+// 내가 넣은 질문인지: 이 화면에서 넣었거나, 서버의 다음 질문에 '내가 추가한 질문'으로 있음
+function isAdded(report: QaReport, picks: QaPicks, question: string): boolean {
+  if (has(picks.added, question)) return true;
+  const key = squash(question);
+  return report.comingBack.next.some(
+    (item) => item.reason === ADDED_REASON && squash(item.question) === key,
+  );
+}
+
 // 그 질문의 + 버튼 · 체크 칸 상태
 export function pickState(report: QaReport, picks: QaPicks, question: string): QaPickState {
-  if (isComingNext(report.comingBack, question)) return 'added';
-  const isPicked = isUnanswered(report, question)
-    ? !has(picks.unchecked, question)
-    : has(picks.picked, question);
-  return isPicked ? 'picked' : 'none';
+  if (isAdded(report, picks, question)) return 'added';
+  return has(picks.picked, question) ? 'picked' : 'none';
 }
 
 // + 버튼이나 체크 칸을 눌렀을 때: 고르기만 바꿈 (서버에는 [다음 회차에 넣기]를 눌러야 감). 이미 넣은 질문은 그대로
 export function togglePick(report: QaReport, picks: QaPicks, question: string): QaPicks {
-  if (isComingNext(report.comingBack, question)) return picks;
-  return isUnanswered(report, question)
-    ? { ...picks, unchecked: toggled(picks.unchecked, question) }
-    : { ...picks, picked: toggled(picks.picked, question) };
+  if (isAdded(report, picks, question)) return picks;
+  return { ...picks, picked: toggled(picks.picked, question) };
+}
+
+// [다음 회차에 넣기]가 성공한 뒤: 넣은 질문은 added로 옮기고 고르기는 비움
+export function afterAdd(picks: QaPicks, questions: string[]): QaPicks {
+  return { picked: [], added: [...picks.added, ...questions] };
 }
 
 // '답하지 못한 질문' 칸의 한 줄
@@ -89,7 +99,7 @@ export interface QaNextRow {
   state: QaPickState;
 }
 
-// 그 칸의 줄: 답하지 못한 질문 모두 + 대화의 +로 고른 질문 (넣고 나면 고른 줄은 아래 '다시 나오는 질문'으로 감)
+// 그 칸의 줄: 답하지 못한 질문 모두(처음엔 체크 안 됨) + 대화의 +로 고른 질문 (넣고 나면 고른 줄은 아래 '다시 나오는 질문'으로 감)
 export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
   const missed = report.unanswered.map((item) => {
     const state = pickState(report, picks, item.question);
@@ -102,8 +112,8 @@ export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
     };
   });
   const chosen = picks.picked
-    .filter((question) => pickState(report, picks, question) === 'picked')
     .filter((question) => !isUnanswered(report, question))
+    .filter((question) => pickState(report, picks, question) === 'picked')
     .map((question) => ({ question, sub: '고른 질문', reason: null, state: 'picked' as const }));
   return [...missed, ...chosen];
 }
@@ -261,8 +271,28 @@ export function hasFeedback(item: QaAnswerItem): boolean {
   return [item.good, item.improve, item.betterAnswer].some((text) => (text ?? '').trim() !== '');
 }
 
-// 목록 한 줄 글 — 예 '12.02 16:21 연습 · 마지막', '12.01 18:00 연습'
-export function practiceOptionText(item: QaReportHistoryItem, isLatest: boolean): string {
-  const when = `${formatMonthDay(item.practicedAt)} ${formatTime(item.practicedAt)} 연습`;
-  return isLatest ? `${when} · 마지막` : when;
+// 연습 고르기 한 줄 — 발표 리포트의 회차 고르기처럼 '몇 회차 · 언제'만 (예 '3회차 · 12.02 16:21').
+// '마지막 연습'·'연습' 같은 말은 안 붙임. round는 이 제안에서 몇 번째 연습인지 (백엔드가 줌, 없으면 목록 순서로 셈)
+export function practiceOptionText(item: QaReportHistoryItem, fallbackRound: number): string {
+  const round = item.round ?? fallbackRound;
+  return `${round}회차 · ${formatMonthDay(item.practicedAt)} ${formatTime(item.practicedAt)}`;
+}
+
+// 종료 직후 연 리포트(발표 번호·연습 번호)가 목록의 어느 줄인지. 목록에 발표 번호가 없거나 못 찾으면 null
+export function findPracticeItem(
+  history: QaReportHistoryItem[],
+  talkId: string,
+  practice: number,
+): QaReportHistoryItem | null {
+  return history.find((item) => item.talkId === talkId && item.practice === practice) ?? null;
+}
+
+// 종료 직후 연 리포트가 지금 서버의 마지막 연습인지 — 맞으면 다음 회차 질문을 고를 수 있음
+// (백엔드 next-round는 마지막으로 끝난 발표에 넣음). 끝난 시각을 둘 다 알면 시각까지 같아야 함
+export function isSamePractice(target: QaReport, latest: QaReport | null | undefined): boolean {
+  if (latest == null || latest.practice !== target.practice) return false;
+  if (target.practicedAt != null && latest.practicedAt != null) {
+    return target.practicedAt === latest.practicedAt;
+  }
+  return true;
 }
