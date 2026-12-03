@@ -88,6 +88,9 @@ public enum ErrorCode {
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),
     VIDEO_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "영상이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     VIDEO_NOT_UPLOADED(HttpStatus.CONFLICT, "아직 올리기가 끝나지 않은 영상이에요"),
+    // 엔진 보관함(/internal/engine-archive, #198) — 엔진만 부르는 내부 주소라 문장은 짧게
+    ENGINE_ARCHIVE_FORBIDDEN(HttpStatus.FORBIDDEN, "보관함 토큰이 없거나 맞지 않아요"),
+    ENGINE_ARCHIVE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보관할 파일 크기가 0이거나 한도를 넘었어요"),
     STORAGE_OBJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없어요"),
     STORAGE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "파일 저장소에 연결할 수 없어요");
 
