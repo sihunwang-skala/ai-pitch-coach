@@ -169,6 +169,44 @@ describe('homeSteps', () => {
     ]);
   });
 
+  it('한 바퀴(리허설·질의응답)를 다 돌면 회차 비교 보기와 다음 회차 리허설을 나란히 (12/4 인서 님)', () => {
+    const second = { ...done, attemptId: 2, attemptNo: 2 };
+    expect(homeTodoItems(home({ qaPracticed: true, attempts: [done, second] }), 7, false)).toEqual([
+      expect.objectContaining({ title: '회차 비교 보기', path: '/proposals/7/compare' }),
+      expect.objectContaining({ title: '3회차 리허설 하기', path: '/proposals/7/rehearsal' }),
+    ]);
+    // 회차가 하나면 비교할 게 없어 그 회차 리포트로
+    expect(homeTodoItems(home({ qaPracticed: true }), 7, false)[0]).toMatchObject({
+      action: '리포트 보기',
+      path: '/proposals/7/attempts/1/report',
+    });
+    // 질의응답을 아직 안 했으면 서버가 고른 할 일만
+    expect(homeTodoItems(home({}), 7, false)).toEqual([]);
+  });
+
+  it('서버 할 일이 있으면 뒤에 붙이고, 리허설 할 일이 이미 있으면 다음 회차 리허설은 빼고, 최대 3개', () => {
+    const rehearsal = {
+      target: 'REHEARSAL' as const,
+      title: '‘보안 인증’ 꼭 말하기',
+      text: '지난 리허설에서 빠뜨린 메시지예요.',
+      action: '리허설 시작',
+    };
+    const items = homeTodoItems(home({ qaPracticed: true, todos: [rehearsal] }), 7, false);
+    expect(items.map((item) => item.title)).toEqual([
+      '‘보안 인증’ 꼭 말하기',
+      '연습 결과 돌아보기',
+    ]);
+    const many = homeTodoItems(
+      home({
+        qaPracticed: true,
+        todos: [rehearsal, { ...rehearsal, title: '15분 안에 끝내기' }, rehearsal],
+      }),
+      7,
+      false,
+    );
+    expect(many).toHaveLength(3);
+  });
+
   it('리허설을 했는데 저장된 질의응답 리포트가 없을 때만 홈에서 리포트를 받아 둠', () => {
     expect(needsQaSync(home({}))).toBe(true);
     expect(needsQaSync(home({ qaPracticed: true }))).toBe(false);

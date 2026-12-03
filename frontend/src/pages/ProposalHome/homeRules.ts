@@ -67,7 +67,8 @@ export interface HomeTodoItem {
   path: string;
 }
 
-// 이어서 할 일. 평소에는 서버가 고른 것 그대로, 발표가 끝났으면 리허설·연습을 권하지 않고 '리포트 보기' 하나
+// 이어서 할 일. 평소에는 서버가 고른 것 + 한 바퀴를 다 돌았으면 회차 비교·다음 회차 리허설(최대 3개),
+// 발표가 끝났으면 리허설·연습을 권하지 않고 '리포트 보기' 하나
 // (끝난 회차가 2개부터 회차 비교, 1개면 비교할 게 없으니 그 회차 리포트로)
 export function homeTodoItems(
   home: ProposalHomeView,
@@ -90,12 +91,48 @@ export function homeTodoItems(
       },
     ];
   }
-  return home.todos.map((todo) => ({
+  const items = home.todos.map((todo) => ({
     title: todo.title,
     text: todo.text,
     action: todo.action,
     path: todoPath(todo.target, proposalId),
   }));
+  return [...items, ...afterCycleItems(home, proposalId)].slice(0, MAX_TODO_ITEMS);
+}
+
+const MAX_TODO_ITEMS = 3; // 서버가 고르는 할 일과 같은 최대 개수
+
+// 한 바퀴(리허설 → 질의응답)를 다 돈 뒤에도 할 일이 비지 않게 (12/4 인서 님: 회차 비교 보기 · 다음 회차 연습 둘 다)
+// 서버는 덜 한 단계만 권해서, 다 하고 나면 목록이 비었음. 리허설 할 일이 이미 있으면 다음 회차 연습은 겹쳐서 뺌
+function afterCycleItems(home: ProposalHomeView, proposalId: number): HomeTodoItem[] {
+  const latest = home.attempts.at(-1);
+  if (latest === undefined || !home.qaPracticed) return [];
+  const review: HomeTodoItem =
+    home.attempts.length >= 2
+      ? {
+          title: '회차 비교 보기',
+          text: '회차 비교로 연습하며 나아진 점을 다시 볼 수 있어요.',
+          action: '회차 비교 보기',
+          path: paths.compare(proposalId),
+        }
+      : {
+          title: '연습 결과 돌아보기',
+          text: '리허설 리포트로 연습한 결과를 다시 볼 수 있어요.',
+          action: '리포트 보기',
+          path: paths.report(proposalId, latest.attemptId),
+        };
+  const hasRehearsal = home.todos.some((todo) => todo.target === 'REHEARSAL');
+  const next: HomeTodoItem[] = hasRehearsal
+    ? []
+    : [
+        {
+          title: `${latest.attemptNo + 1}회차 리허설 하기`,
+          text: '지난 리포트에서 고칠 점을 다시 연습해 봐요.',
+          action: '리허설 시작',
+          path: paths.rehearsal(proposalId),
+        },
+      ];
+  return [review, ...next];
 }
 
 // 4단계: ① 자료 올리기 ② 발표 스크립트(선택) ③ 발표 리허설 ④ 질의응답 연습
