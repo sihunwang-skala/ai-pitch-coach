@@ -11,7 +11,9 @@
      시각이 있는 emphasis 행을 꾸며 넣지 않는다(C9)
 판정: 고른 행동과의 일치만(OBSERVED·NOT_OBSERVED·UNAVAILABLE). 점수·findings에는 넣지 않는다(F14: 미선택·건너뛰기 점수 영향 0)
 """
-from . import coaching_plan, delivery_actions, messages as M
+import re
+
+from . import coaching_plan, crosscheck, delivery_actions, messages as M
 
 KINDS = ("PAUSE", "VOLUME", "PITCH", "SLOWER", "GESTURE")
 SEARCH_BEFORE, SEARCH_AFTER = 5.0, 20.0  # 쉼 관측 때 메시지 구간 앞뒤로 찾아볼 초 [설계값: 고른 두 대사가 메시지 문장 뒤로 이어질 수 있어 뒤를 넉넉히]
@@ -39,9 +41,43 @@ def suggest(project, message_id, script_quote, source_quote):
     if msg is None:
         return None
     docs = "\n".join(str((project or {}).get(k) or "") for k in ("proposal_text", "rfp_text", "slides_text"))
-    if not (source_quote or "").strip() or not M.quote_in(source_quote, docs):
+    if not (source_quote or "").strip() or not M.quote_in(source_quote, docs) or not _numbers_kept(source_quote, docs):
         return []  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
     return coaching_plan.pause_candidates(msg.get("text") or "", script_quote or "", source_quote)
+
+
+_RAW_NUM = re.compile(r"[-+−]?\d+(?:\.\d+)?\s*%?")
+
+
+def _numbers_kept(quote, docs):
+    """근거 구절의 숫자가 원문에 숫자·소수점·단위까지 그대로 있나. quote_in은 글자 비교라 소수점이 지워져
+    원문 "9.5%"에 요청 "95%"가 통과했다(#342 지원 님 리뷰 1)."""
+    strip = lambda t: re.sub(r"(?<=\d),(?=\d{3})", "", t or "")
+    q, d = strip(quote), strip(docs)
+    have = {(v, u) for v, u, _ in crosscheck.numbers_in(d)}
+    if any((v, u) not in have for v, u, _ in crosscheck.numbers_in(q)):
+        return False
+    raw_d = {re.sub(r"\s+", "", x) for x in _RAW_NUM.findall(d)}
+    return all(re.sub(r"\s+", "", x) in raw_d for x in _RAW_NUM.findall(q))
+
+
+def _anchor_starts_in_row(plan, words, row):
+    """고른 대사의 첫 문장이 이 메시지 구간(t0~t1)에서 시작하나. 못 찾거나 두 번 이상이면 None, 찾으면 True/False.
+    뒤쪽 다른 구간에서 같은 두 대사를 찾아 그 쉼을 이 메시지에 붙이지 않게(#342 지원 님 리뷰 2)."""
+    first = next((coaching_plan.normalized(m[0]) for m in coaching_plan.SENTENCE.finditer(plan.get("anchor_text") or "")
+                  if coaching_plan.normalized(m[0])), "")
+    if not first:
+        return None
+    speech, starts = "", []
+    for w in words:
+        part = coaching_plan.normalized(w["word"])
+        starts.append((len(speech), w))
+        speech += part
+    at = speech.find(first)
+    if at < 0 or speech.find(first, at + 1) >= 0:
+        return None
+    word = max((w for off, w in starts if off <= at), key=lambda w: w["start"], default=None)
+    return word is not None and row["t0"] - 0.5 <= word["start"] <= row["t1"]
 
 
 def _actual_quote(report, row):
@@ -58,6 +94,11 @@ def observe(plan, message_id, row, report):
     if plan["kind"] == "PAUSE":
         words = [w for w in report.get("words") or []
                  if row["t0"] - SEARCH_BEFORE <= w["start"] <= row["t1"] + SEARCH_AFTER]
+        where = _anchor_starts_in_row(plan, words, row)
+        if where is None:
+            return _unavailable("이 메시지 구간에서 고른 대사의 위치를 하나로 확인하기 어려워요.")
+        if not where:
+            return _unavailable("고른 대사가 이 메시지를 말한 구간에서 시작하지 않아 쉼을 이 메시지에 붙이지 않았어요.")
         return coaching_plan.observe_pause(plan, words)
     return delivery_actions.observe(plan, message_id, row, _actual_quote(report, row))
 

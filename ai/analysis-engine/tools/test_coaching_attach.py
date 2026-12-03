@@ -56,6 +56,11 @@ try:
         check("① 근거가 발표 건 문서에 없으면 []", r.json()["candidates"], [])
         check("① 다른 제안의 메시지 → 404", c.post(url, json={"message_id": "M9", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)
         check("① 너무 긴 대본 → 400", c.post(url, json={"message_id": "M1", "script_quote": "가" * 5001, "source_quote": SOURCE}).status_code, 400)
+        # #342 지원 님 리뷰 1: 원문은 9.5%인데 요청 근거를 95%로 → 후보 없음
+        server.save_project({**copy.deepcopy(PROJECT), "proposal_text": SOURCE.replace("95%", "9.5%")})
+        check("리뷰1 원문 9.5% ↔ 요청 95% → 후보 없음",
+              c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"], [])
+        server.save_project(copy.deepcopy(PROJECT))
         check("① 없는 발표 건 → 404", c.post("/api/projects/ffff0000/coaching-plan/suggest",
                                                 json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)
 finally:
@@ -84,6 +89,14 @@ check("② coaching_outcomes 한 줄(시각 있음)", [(o["message_id"], o["t0"]
       [("M1", 10.0, "OBSERVED")])
 check("② 0.2초 → NOT_OBSERVED", plans.attach(report(0.2), {"coaching_plans": snap})["emphasis"][0]["plan_observation"]["status"], "NOT_OBSERVED")
 check("② 메시지 아닌 행은 그대로", rep["emphasis"][1]["selected_plan"], None)
+
+# #342 지원 님 리뷰 2: 고른 두 대사가 메시지 구간(10~12초)이 아니라 24초에만 있으면 그 쉼을 붙이지 않음
+far = report(0.6)
+far["words"] = [{"start": 10.0, "end": 12.0, "word": "안내 기준을 말씀드리겠습니다."}] + \
+    [dict(w, start=w["start"] + 14.0, end=w["end"] + 14.0) for w in report(0.6)["words"]]
+far["emphasis"][0].update(t0=10.0, t1=12.0)
+obs = plans.attach(far, {"coaching_plans": snap})["emphasis"][0]["plan_observation"]
+check("리뷰2 다른 구간의 쉼 → UNAVAILABLE", (obs["status"], obs["value"]), ("UNAVAILABLE", None))
 
 # ③ 미선택·옛 회차
 rep = plans.attach(report(0.6), {})
