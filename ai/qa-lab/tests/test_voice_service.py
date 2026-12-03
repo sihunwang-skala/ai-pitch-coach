@@ -32,7 +32,8 @@ class FakeTTS:
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
 
 @pytest.fixture
-def voice(monkeypatch):
+def voice(monkeypatch, tmp_path):
+    monkeypatch.setenv("QA_VOICE_USAGE_DB", str(tmp_path / "usage.db"))
     monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
     monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 1e9)          # these tests send whole answers at once; the pacing limit has its own test
     stt, tts = FakeSTT(), FakeTTS()
@@ -119,6 +120,19 @@ def test_daily_audio_limit_survives_new_voice_ticket(voice):
         ws.send_bytes(LOUD)
         assert "오늘" in s.until(lambda e: e["type"] == "ERROR")[-1]["message"]
         assert stt.calls == calls
+
+
+def test_daily_usage_persists_and_racing_charges_share_one_limit(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from qa_lab.service.talks import DailyVoiceUsage
+
+    monkeypatch.setenv("QA_VOICE_USAGE_DB", str(tmp_path / "usage.db"))
+    assert DailyVoiceUsage(1).admit("1", 16000)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: DailyVoiceUsage(1).admit("1", 16000), range(2)))
+    assert sorted(results) == [False, True]
+    assert not DailyVoiceUsage(1).admit("1", 2)
+    assert DailyVoiceUsage(1).admit("2", 32000)
 
 
 def end_receipt(s):

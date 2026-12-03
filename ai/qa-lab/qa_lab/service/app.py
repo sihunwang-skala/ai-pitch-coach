@@ -1,6 +1,6 @@
 """The app that is deployed:  uvicorn qa_lab.service.app:app --host 0.0.0.0 --port 8080   (exactly one worker: talks live in memory)."""
 from __future__ import annotations
-import asyncio, json, os
+import asyncio, json, os, sqlite3
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -108,13 +108,14 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 eng = build_engine(talk, engine_llm(talk) if engine_llm else None)
             except Exception as ex:
                 print(f"[voice {talk.id}] start failed: {type(ex).__name__}", flush=True); return await fail("음성 서버를 준비하지 못했어요")
-            while talk.voice is not None and not talk.deleted:
-                await asyncio.shield(talk.voice.begin_ending())
-            if talk.deleted:
-                return await fail("삭제된 발표예요")
-            if not talks.can_open_voice(talk):
-                return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
-            session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
+            async with talk.voice_input_lock:
+                while talk.voice is not None and not talk.deleted:
+                    await asyncio.shield(talk.voice.begin_ending())
+                if talk.deleted:
+                    return await fail("삭제된 발표예요")
+                if not talks.can_open_voice(talk):
+                    return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
+                session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
             answer_starts = 0
             async with asyncio.timeout(MAX_PRACTICE_S):
                 while True:
@@ -134,9 +135,17 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                     if m.get("bytes") is not None:
                         audio = m["bytes"]
                         if audio and len(audio) <= MAX_FRAME and session.state == "listening":
-                            if not talks.voice_usage.admit(talk.owner, len(audio)):
-                                return await fail("오늘 이 계정의 음성 입력 시간을 모두 사용했어요")
-                            await session.audio(audio)
+                            async with talk.voice_input_lock:
+                                if talk.deleted or session.state != "listening":
+                                    continue
+                                try:
+                                    admitted = await asyncio.to_thread(talks.voice_usage.admit, talk.owner, len(audio))
+                                except sqlite3.Error as ex:
+                                    print(f"[voice quota] {type(ex).__name__}", flush=True)
+                                    return await fail("음성 입력 사용량을 기록할 수 없어요. 잠시 후 다시 시도해 주세요")
+                                if not admitted:
+                                    return await fail("오늘 이 계정의 음성 입력 시간을 모두 사용했어요")
+                                await session.audio(audio)
                         continue
                     if not isinstance(d, dict): continue
                     if d.get("cmd") == "START_ANSWER" and session.state in ("asking", "waiting"):
