@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CoachRef } from '@/types/api';
-import { findLatestDone, insertSentence, openerQuestion, refSourceLabel } from './coachRules';
+import {
+  findLatestDone,
+  insertSentence,
+  openerQuestion,
+  refSourceLabel,
+  shouldCloseOnPointerDown,
+} from './coachRules';
 
 describe('insertSentence', () => {
   const slide = '첫 문장입니다. 둘째 문장입니다.';
@@ -90,5 +96,34 @@ describe('findLatestDone', () => {
   it('끝난 회차가 없으면 null (리허설 전)', () => {
     expect(findLatestDone([{ attemptNo: 1, status: 'FAILED' }])).toBeNull();
     expect(findLatestDone([])).toBeNull();
+  });
+});
+
+describe('shouldCloseOnPointerDown', () => {
+  // DOM 없이: 누른 곳은 isConnected만, 상자는 contains만 흉내 냄
+  const inside = { isConnected: true } as Node;
+  const outside = { isConnected: true } as Node;
+  const inToast = { isConnected: true } as Node;
+  const removed = { isConnected: false } as Node;
+  const panel = { contains: (node: Node | null) => node === inside };
+  const toast = { contains: (node: Node | null) => node === inToast };
+
+  it('창 밖을 누르면 닫음', () => {
+    expect(shouldCloseOnPointerDown(outside, panel)).toBe(true);
+    expect(shouldCloseOnPointerDown(outside, panel, [toast, null])).toBe(true);
+  });
+
+  it('창 안을 누르면 닫지 않음', () => {
+    expect(shouldCloseOnPointerDown(inside, panel)).toBe(false);
+  });
+
+  it('창에 딸린 것(안내 등)을 누르면 닫지 않음', () => {
+    expect(shouldCloseOnPointerDown(inToast, panel, [toast])).toBe(false);
+  });
+
+  it('누른 곳을 모르거나 창이 없으면 닫지 않음', () => {
+    expect(shouldCloseOnPointerDown(null, panel)).toBe(false);
+    expect(shouldCloseOnPointerDown(outside, null)).toBe(false);
+    expect(shouldCloseOnPointerDown(removed, panel)).toBe(false);
   });
 });
