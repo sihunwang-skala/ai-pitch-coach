@@ -212,6 +212,30 @@ public class QaTalkClient {
         }
     }
 
+    /**
+     * 발표 지우기 (DELETE /api/talk/{talk_id}) — 제안을 지울 때 Q&A 서버 메모리에 남은 발표 글·문답을 같이 치움 (커밋 뒤).
+     * 409 unknown_talk(이미 없음: 지웠거나 Q&A가 다시 켜짐)는 지울 것이 없어 OK. 실패해도 예외 없이 로그만 (Q&A가 6시간 뒤 알아서 지움)
+     */
+    public QaResult deleteTalk(String talkId) {
+        if (restClient == null) {
+            return QaResult.DISABLED;
+        }
+        try {
+            restClient.delete().uri("/api/talk/{talkId}", talkId).retrieve().toBodilessEntity();
+            return QaResult.OK;
+        } catch (HttpClientErrorException e) {
+            String code = errorCode(e);
+            if ("unknown_talk".equals(code)) {
+                return QaResult.OK;
+            }
+            log.warn("Q&A가 발표 지우기를 거절함: talkId={} status={} code={}", talkId, e.getStatusCode().value(), code);
+            return QaResult.REJECTED;
+        } catch (RestClientException e) {
+            log.warn("Q&A 발표를 지우지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
+            return QaResult.FAILED;
+        }
+    }
+
     // 본문이 있는 Q&A 응답. body는 OK일 때만
     public record QaReply(QaResult result, JsonNode body) {
         static QaReply of(QaResult result) {

@@ -37,12 +37,12 @@ class CompareAssemblerTest {
         CompareView view = assembler.assemble(List.of(first, last));
 
         assertThat(view.attempts()).extracting("attemptNo", "score")
-                .containsExactly(tuple(1, 3.3), tuple(2, 3.9));
+                .containsExactly(tuple(1, 58.0), tuple(2, 73.0)); // 100점 (3.3 → 58, 3.9 → 73)
         assertMetric(view, "SPEED", List.of("362", "328"), "−34", BadgeLevel.GOOD); // 느려졌지만 속도 점수가 올라서 GOOD
         assertMetric(view, "GAZE", List.of("55%", "68%"), "+13%p", BadgeLevel.GOOD);
         assertMetric(view, "FILLER", List.of("21회", "14회"), "−7", BadgeLevel.GOOD);
         assertMetric(view, "OMISSION", List.of("4곳", "2곳"), "−2", BadgeLevel.GOOD);
-        assertMetric(view, "SCORE", List.of("3.3", "3.9"), "+0.6", BadgeLevel.GOOD);
+        assertMetric(view, "SCORE", List.of("58점", "73점"), "+15점", BadgeLevel.GOOD);
         assertThat(view.coachingPoints()).containsExactly("메시지 3 전달하기", "군말 줄이기"); // 마지막 회차 것만
     }
 
@@ -57,7 +57,7 @@ class CompareAssemblerTest {
         assertMetric(view, "GAZE", List.of("70%", "60%"), "−10%p", BadgeLevel.BAD);
         assertMetric(view, "FILLER", List.of("10회", "15회"), "+5", BadgeLevel.BAD);
         assertMetric(view, "OMISSION", List.of("1곳", "1곳"), "0", null);
-        assertMetric(view, "SCORE", List.of("3.9", "3.5"), "−0.4", BadgeLevel.BAD);
+        assertMetric(view, "SCORE", List.of("73점", "63점"), "−10점", BadgeLevel.BAD);
     }
 
     @Test
@@ -67,7 +67,7 @@ class CompareAssemblerTest {
         CompareView view = assembler.assemble(List.of(only));
 
         assertMetric(view, "GAZE", List.of("55%"), null, null);
-        assertMetric(view, "SCORE", List.of("3.3"), null, null);
+        assertMetric(view, "SCORE", List.of("58점"), null, null);
     }
 
     @Test
@@ -79,7 +79,7 @@ class CompareAssemblerTest {
 
         assertMetric(view, "SPEED", List.of("-", "300"), null, null);
         assertMetric(view, "OMISSION", List.of("-", "-"), null, null);
-        assertMetric(view, "SCORE", List.of("3.0", "3.4"), "+0.4", BadgeLevel.GOOD);
+        assertMetric(view, "SCORE", List.of("50점", "60점"), "+10점", BadgeLevel.GOOD);
         assertThat(view.coachingPoints()).isEmpty();
     }
 

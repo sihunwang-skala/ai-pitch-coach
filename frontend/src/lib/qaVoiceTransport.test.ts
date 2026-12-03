@@ -270,12 +270,23 @@ describe('연결 실패 (연습을 시작하지 못함)', () => {
   it('접속권을 못 받으면 서버 문구로 오류를 알리고 마이크를 닫고 연결하지 않음', async () => {
     const qa = setup({
       ticket: () =>
+        Promise.reject(new ApiError(409, 'QA_TALK_NOT_READY', '분석이 끝난 발표가 없어요')),
+    });
+    await vi.waitFor(() =>
+      expect(qa.events).toEqual([{ type: 'ERROR', message: '분석이 끝난 발표가 없어요' }]),
+    );
+    expect(qa.log).toContain('mic close');
+    expect(qa.log).not.toContain('openSocket');
+  });
+
+  it('제안서가 없어 접속권을 못 받으면 정해 둔 문장으로 알림 (화면이 자료 올리기 버튼을 띄움)', async () => {
+    const qa = setup({
+      ticket: () =>
         Promise.reject(new ApiError(409, 'QA_NEEDS_PROPOSAL', '질의응답에는 제안서가 필요해요')),
     });
     await vi.waitFor(() =>
-      expect(qa.events).toEqual([{ type: 'ERROR', message: '질의응답에는 제안서가 필요해요' }]),
+      expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.needsProposal }]),
     );
-    expect(qa.log).toContain('mic close');
     expect(qa.log).not.toContain('openSocket');
   });
 

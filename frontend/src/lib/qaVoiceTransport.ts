@@ -33,6 +33,9 @@ export const QA_MESSAGES = {
   dropped: '음성 서버와 연결이 끊겼어요',
   endUnconfirmed:
     '이번 연습의 종료 접수를 확인하지 못했어요. 제안 홈에서 최근 리포트를 확인해 주세요.',
+  // 접속권 API 409 QA_NEEDS_PROPOSAL — 연습 화면이 이 문장일 때 자료 올리기 버튼을 보여 줌 (서버 문장과 같은 뜻)
+  // Q&A 서버 #272부터는 제안서 없이도 시작해서 더는 오지 않음. 백엔드에 코드가 남아 있어 안전망으로만 둠
+  needsProposal: '질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요',
 } as const;
 
 // 연결하는 도중에 통로가 정한 문장으로 멈출 때 (그 밖의 오류는 '연결할 수 없어요'로 바꿈 — 브라우저 문장이 보이지 않게)
@@ -226,7 +229,9 @@ export function createVoiceTransport(
       if (isClosed) return;
       openSocket(ticket);
     } catch (error) {
-      if (error instanceof ApiError || error instanceof VoiceStartError) fail(error.message);
+      if (error instanceof ApiError && error.code === 'QA_NEEDS_PROPOSAL') {
+        fail(QA_MESSAGES.needsProposal);
+      } else if (error instanceof ApiError || error instanceof VoiceStartError) fail(error.message);
       else fail(QA_MESSAGES.connect); // 응답 없이 실패함 (인터넷 끊김 등)
     }
   }

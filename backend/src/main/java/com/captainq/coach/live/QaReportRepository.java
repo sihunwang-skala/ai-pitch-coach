@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface QaReportRepository extends JpaRepository<QaReport, Long> {
@@ -26,4 +27,8 @@ public interface QaReportRepository extends JpaRepository<QaReport, Long> {
             LIMIT 1
             """, nativeQuery = true)
     Optional<QaReport> findLatestPractice(@Param("proposalId") Long proposalId);
+
+    // 리포트를 받은 발표 번호(talk_id) 전부 — 제안을 지울 때 Q&A 쪽 발표도 지우려고 (받아쓰기 세션 번호와 같지만 혹시 빠진 것까지)
+    @Query("select distinct r.talkId from QaReport r where r.proposal.id = :proposalId")
+    List<String> findTalkIdsByProposalId(@Param("proposalId") Long proposalId);
 }

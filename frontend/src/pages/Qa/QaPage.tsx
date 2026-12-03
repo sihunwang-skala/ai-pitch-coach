@@ -10,11 +10,14 @@ import { Navigate, useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
+import { QA_MESSAGES } from '@/lib/qaVoiceTransport';
+import { getProposalNotice } from '@/pages/Documents/documentRows';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useDocumentsQuery } from '@/queries/documents';
 import { useProposalQuery } from '@/queries/proposals';
 import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
@@ -154,10 +157,12 @@ function QaTip() {
 
 // 연습 화면을 그리기 전에 잠겼는지부터 봄
 // Qa를 먼저 그리면 화면이 뜨자마자 마이크 권한을 묻기 때문에, 잠긴 제안인데 권한 창이 뜰 수 있음 (승민 님 #101 리뷰)
+// 제안서가 없을 때도 같음: 시작하면 접속권 API가 409라서 시작 전 화면으로 돌려보냄 (거기서 자료 올리기로 안내)
 function QaGate({ proposalId }: { proposalId: number }) {
   const attempts = useAttemptsQuery(proposalId);
-  // 회차 목록을 받는 동안: 연습 화면 자리를 회색으로 (피그마 '질의응답 연습 · 연결 중 (회색)')
-  if (attempts.isPending) {
+  const documents = useDocumentsQuery(proposalId);
+  // 회차 목록·문서 목록을 받는 동안: 연습 화면 자리를 회색으로 (피그마 '질의응답 연습 · 연결 중 (회색)')
+  if (attempts.isPending || documents.isPending) {
     return (
       <QaFrame proposalId={proposalId}>
         <div className={styles.page}>
@@ -169,6 +174,10 @@ function QaGate({ proposalId }: { proposalId: number }) {
   }
   // 잠겨 있는데 주소로 바로 들어왔으면 시작 전 화면으로 돌려보냄 (거기서 잠김 화면을 보여 줌)
   if (isQaLocked(attempts.data)) return <Navigate to={paths.qa(proposalId)} replace />;
+  // 문서 목록을 못 받았으면 막지 않음 (그래도 제안서가 없으면 서버 409로 알게 됨)
+  if (documents.data !== undefined && getProposalNotice(documents.data) !== null) {
+    return <Navigate to={paths.qa(proposalId)} replace />;
+  }
   return <Qa key={proposalId} proposalId={proposalId} />;
 }
 
@@ -227,6 +236,8 @@ function Qa({ proposalId }: { proposalId: number }) {
   // 끝냈을 때 창을 닫았는지. 닫으면 창 뒤의 '연습을 마쳤어요' 카드(다시 연습하기)가 보임
   const [isDoneClosed, setIsDoneClosed] = useState(false);
   const isDoneOpen = phase === 'ended' && state.error === null && !isDoneClosed;
+  // 제안서가 없어서 접속권을 못 받음 (서버 409 QA_NEEDS_PROPOSAL) — Q&A #272부터는 안 오지만 안전망으로 남겨 둠
+  const needsProposal = state.error === QA_MESSAGES.needsProposal;
 
   // 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움
   const isMicOpen = IS_QA_AVAILABLE && phase === 'idle' && !isMicClosed;
@@ -396,13 +407,24 @@ function Qa({ proposalId }: { proposalId: number }) {
                       {reportPath ? '질의응답 리포트 보기' : '최근 리포트 보기'}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={ending === 'notStarted' ? shared.primary : shared.outline}
-                    onClick={handleRetry}
-                  >
-                    다시 연습하기
-                  </button>
+                  {/* 제안서가 없어 못 시작함: 다시 해도 같아서 자료 올리기로 가는 버튼만 */}
+                  {needsProposal ? (
+                    <button
+                      type="button"
+                      className={shared.primary}
+                      onClick={() => navigate(paths.documents(proposalId))}
+                    >
+                      자료 올리기로 가기
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={ending === 'notStarted' ? shared.primary : shared.outline}
+                      onClick={handleRetry}
+                    >
+                      다시 연습하기
+                    </button>
+                  )}
                 </div>
               </div>
             )}
