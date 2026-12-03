@@ -126,7 +126,7 @@ function afterCycleItems(home: ProposalHomeView, proposalId: number): HomeTodoIt
     ? []
     : [
         {
-          title: `${latest.attemptNo + 1}회차 리허설 하기`,
+          title: '다음 회차 리허설 하기', // 홈의 attempts는 완료 회차만이라 번호를 붙이면 실패·분석 중 회차만큼 틀림 (#368 지원 님)
           text: '지난 리포트에서 고칠 점을 다시 연습해 봐요.',
           action: '리허설 시작',
           path: paths.rehearsal(proposalId),

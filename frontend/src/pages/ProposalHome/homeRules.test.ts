@@ -173,7 +173,7 @@ describe('homeSteps', () => {
     const second = { ...done, attemptId: 2, attemptNo: 2 };
     expect(homeTodoItems(home({ qaPracticed: true, attempts: [done, second] }), 7, false)).toEqual([
       expect.objectContaining({ title: '회차 비교 보기', path: '/proposals/7/compare' }),
-      expect.objectContaining({ title: '3회차 리허설 하기', path: '/proposals/7/rehearsal' }),
+      expect.objectContaining({ title: '다음 회차 리허설 하기', path: '/proposals/7/rehearsal' }),
     ]);
     // 회차가 하나면 비교할 게 없어 그 회차 리포트로
     expect(homeTodoItems(home({ qaPracticed: true }), 7, false)[0]).toMatchObject({
