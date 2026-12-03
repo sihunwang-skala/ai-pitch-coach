@@ -83,6 +83,16 @@ class PracticeServiceTest {
     }
 
     @Test
+    void 복사는_됐는데_크기를_못_재면_복사본을_지우고_원래_오류() { // #350 지원 님 재리뷰: 다시 할 때마다 복사본이 쌓이지 않게
+        when(objectStorage.findSize(anyString())).thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.analyze(7L, 5L, 12L))
+                .extracting("errorCode").isEqualTo(ErrorCode.STORAGE_UNAVAILABLE);
+        verify(objectStorage).delete(frozenKey);
+        verify(store, never()).claim(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void 이미_고정한_연습은_다시_복사하지_않고_고정한_녹음으로() { // 임대가 끝나 다시 접수·엔진 바쁨 뒤 다시
         when(store.freezeSource(eq(7L), eq(5L), eq(12L), any())).thenReturn(Optional.empty());
         when(store.claim(eq(7L), eq(5L), eq(12L), eq(null), any())).thenReturn(started("practices/5/12-first.webm"));

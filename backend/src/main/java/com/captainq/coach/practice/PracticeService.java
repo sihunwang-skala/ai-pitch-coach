@@ -79,7 +79,12 @@ public class PracticeService {
         if (!objectStorage.copy(audioKey, key)) {
             throw new BusinessException(ErrorCode.PRACTICE_AUDIO_NOT_UPLOADED);
         }
-        return new FrozenAudio(key, objectStorage.findSize(key).orElse(-1L));
+        try {
+            return new FrozenAudio(key, objectStorage.findSize(key).orElse(-1L));
+        } catch (RuntimeException e) { // 복사본은 생겼는데 크기를 못 잼 → 다시 할 때마다 쌓이지 않게 지우고 원래 오류 (#350 지원 님 재리뷰)
+            objectStorage.delete(key);
+            throw e;
+        }
     }
 
     private void discard(FrozenAudio frozen) {
