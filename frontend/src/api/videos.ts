@@ -7,7 +7,7 @@ import type { VideoCompleteResponse, VideoUploadRequest, VideoUploadResponse } f
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
 
-export const MAX_VIDEO_BYTES = 3 * 1024 * 1024 * 1024; // 3GiB — 서버 VideoService.MAX_SIZE_BYTES와 같음. 올리기 전에 먼저 막기
+export const MAX_VIDEO_BYTES = 1024 * 1024 * 1024; // 1GiB — 서버 한도와 같음. 올리기 전에 먼저 막기
 // 영상 길이 상한(분) — 엔진 MAX_VIDEO_MIN 기본값과 같음 (엔진 #118). 넘으면 엔진이 분석 전에 실패시켜서, 올리기 전에 먼저 막음
 // 엔진 값을 바꾸면 여기도 같이 바꿔야 함 (서버가 알려 주는 API는 없음)
 export const MAX_VIDEO_MIN = 20;

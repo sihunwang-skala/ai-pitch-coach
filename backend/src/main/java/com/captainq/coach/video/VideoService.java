@@ -29,9 +29,7 @@ import java.util.Optional;
 @Transactional(readOnly = true)
 public class VideoService {
 
-    // 3GiB — 프론트 MAX_VIDEO_BYTES · ErrorCode.VIDEO_TOO_LARGE 문구와 같음. S3 한 번 PUT 한도(5GB) 안.
-    // 엔진도 이만큼 받아야 함: 엔진 MEDIA_MAX_MB(기본 2048)를 3072 이상으로, 영상 임시 디스크(emptyDir)도 넉넉히
-    public static final long MAX_SIZE_BYTES = 3L * 1024 * 1024 * 1024;
+    public static final long MAX_SIZE_BYTES = 1024L * 1024 * 1024; // 1GiB — 인프라 기준, 프론트 MAX_VIDEO_BYTES와 같음
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     // 올릴 수 있는 형식 → 저장할 때 붙일 확장자. 브라우저 녹화(MediaRecorder)는 크롬 webm, 사파리 mp4
