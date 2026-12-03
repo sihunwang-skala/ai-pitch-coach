@@ -5,10 +5,11 @@
 // 들어오면 마이크 확인 창(QaMicDialog)이 먼저 뜸. 첫 연습이면 본 질문 전에 연습 질문(마이크 확인 + 일반 질문 2개)이 오고,
 // 그동안은 '연습' 표시를 하고 남은 시간은 줄지 않으며 질문 수·평가위원에 넣지 않음 (#201, #202 리뷰)
 // 다시 듣기 · 건너뛰기 버튼은 없음 — 건너뛰기는 없애기로 했고, 다시 듣기는 "다시 말씀해 주세요"라고 말하면 음성 쪽이 처리 (11/24)
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
+import { CountdownBeeper } from '@/lib/audio/countdownBeep';
 import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
 import { QA_MESSAGES } from '@/lib/qaVoiceTransport';
 import { getProposalNotice } from '@/pages/Documents/documentRows';
@@ -23,6 +24,7 @@ import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
 import { QaConnecting } from './components/QaConnecting';
 import { QaDoneDialog } from './components/QaDoneDialog';
+import { QaEndConfirmDialog } from './components/QaEndConfirmDialog';
 import { QaMicDialog } from './components/QaMicDialog';
 import { QaOrb, type QaOrbMode } from './components/QaOrb';
 import styles from './QaPage.module.css';
@@ -161,8 +163,10 @@ function QaTip() {
 function QaGate({ proposalId }: { proposalId: number }) {
   const attempts = useAttemptsQuery(proposalId);
   const documents = useDocumentsQuery(proposalId);
-  // 회차 목록·문서 목록을 받는 동안: 연습 화면 자리를 회색으로 (피그마 '질의응답 연습 · 연결 중 (회색)')
-  if (attempts.isPending || documents.isPending) {
+  const proposal = useProposalQuery(proposalId);
+  // 회차 목록·문서 목록·제안(연습 시간)을 받는 동안: 연습 화면 자리를 회색으로 (피그마 '질의응답 연습 · 연결 중 (회색)')
+  // 제안도 기다림 — 안 기다리면 남은 시간이 기본값(분)으로 보였다가 제안에 정한 시간으로 바뀜 (12/3 테스트 피드백)
+  if (attempts.isPending || documents.isPending || proposal.isPending) {
     return (
       <QaFrame proposalId={proposalId}>
         <div className={styles.page}>
@@ -205,6 +209,19 @@ function Qa({ proposalId }: { proposalId: number }) {
   const reportPath = state.reportTarget ? paths.qaReport(proposalId, state.reportTarget) : null;
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
   const countdown = useCountdown(COUNTDOWN_SEC, phase === 'counting', begin);
+  // 세는 동안 초마다 '띵', 다 세면 조금 높은 '띵' (12/3 테스트 피드백). 리허설 녹화 카운트다운에는 소리를 넣지 않아서 여기서만
+  // 숫자가 0이 되는 그림에서도 phase는 아직 'counting'이라 시작 소리까지 남
+  const beeperRef = useRef<CountdownBeeper | null>(null);
+  useEffect(() => {
+    if (phase !== 'counting') return;
+    beeperRef.current ??= new CountdownBeeper();
+    beeperRef.current.beep(countdown);
+  }, [phase, countdown]);
+  useEffect(() => {
+    if (phase === 'counting') return;
+    beeperRef.current?.close();
+    beeperRef.current = null;
+  }, [phase]);
 
   const asker = EVALUATORS.find((item) => item.key === state.evaluator)?.name ?? 'AI 평가위원';
   // 본 질문이 오가는 중 (묻는 위원을 진하게). 연습 질문은 평가위원이 묻는 게 아니라 켜지 않음
@@ -218,11 +235,16 @@ function Qa({ proposalId }: { proposalId: number }) {
     if (isRunning && isTimeUp) end();
   }, [isRunning, isTimeUp, end]);
 
+  // 연습 끝내기를 눌러 '정말 끝낼까요?' 창이 떠 있는지. 시작한 동안에만 열림 (시간이 다 돼 끝나면 창도 사라짐)
+  const [isEndAsked, setIsEndAsked] = useState(false);
+  const isEndConfirmOpen = isEndAsked && isStarted;
+
   // 스페이스로 답변 끝내기 (마우스로 버튼을 찾지 않아도 되게)
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.code !== 'Space' || event.repeat) return; // 꾹 누르고 있을 때 되풀이되는 것은 무시
       if (phase !== 'answering') return; // 답하는 중이 아니면 스페이스는 평소처럼 동작
+      if (isEndConfirmOpen) return; // 끝낼지 묻는 창이 떠 있으면 그 창의 버튼이 먼저
       // 글을 적는 칸에서는 스페이스가 띄어쓰기여야 함
       if (event.target instanceof HTMLElement && event.target.closest('input, textarea')) return;
       // 원래 동작을 막음: 화면이 아래로 내려가는 것, 방금 누른 버튼에 포커스가 남아 그 버튼이 다시 눌리는 것
@@ -231,7 +253,7 @@ function Qa({ proposalId }: { proposalId: number }) {
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [phase, finishAnswer]);
+  }, [phase, finishAnswer, isEndConfirmOpen]);
 
   // 끝냈을 때 창을 닫았는지. 닫으면 창 뒤의 '연습을 마쳤어요' 카드(다시 연습하기)가 보임
   const [isDoneClosed, setIsDoneClosed] = useState(false);
@@ -242,9 +264,16 @@ function Qa({ proposalId }: { proposalId: number }) {
   // 쓸 수 없는 화면(준비 중)에서는 마이크를 묻지 않아서 창도 안 띄움
   const isMicOpen = IS_QA_AVAILABLE && phase === 'idle' && !isMicClosed;
 
+  // '정말 끝낼까요?'에서 끝내기를 눌렀을 때
+  function handleEndConfirm() {
+    setIsEndAsked(false);
+    end();
+  }
+
   // '다시 연습하기'를 눌렀을 때
   function handleRetry() {
     setIsDoneClosed(false);
+    setIsEndAsked(false); // 시간이 다 돼 끝났을 때 묻던 창이 다시 뜨지 않게
     start();
   }
 
@@ -357,7 +386,7 @@ function Qa({ proposalId }: { proposalId: number }) {
                       <button
                         type="button"
                         className={`${styles.round} ${styles.roundSmall}`}
-                        onClick={end}
+                        onClick={() => setIsEndAsked(true)}
                       >
                         <span className={styles.roundCircle}>
                           {/* 문 밖으로 나가는 화살표 */}
@@ -444,6 +473,11 @@ function Qa({ proposalId }: { proposalId: number }) {
       {/* 들어왔을 때: 마이크 확인 창 (권한이 막혔으면 다시 확인 버튼) */}
       {isMicOpen && (
         <QaMicDialog proposalId={proposalId} mic={mic} onClose={() => setIsMicClosed(true)} />
+      )}
+
+      {/* 연습 끝내기를 눌렀을 때: 정말 끝낼지 묻는 창 */}
+      {isEndConfirmOpen && (
+        <QaEndConfirmDialog onConfirm={handleEndConfirm} onCancel={() => setIsEndAsked(false)} />
       )}
 
       {/* 연습을 끝냈을 때 창 */}
