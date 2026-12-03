@@ -115,6 +115,18 @@ class EngineProjectLinkerTest {
         verify(cleanup).engineProject(7L, "p1");
     }
 
+    @Test
+    void 정리_기록마저_실패하면_저장_오류에_첨부한다() {
+        var saveFailure = new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        var cleanupFailure = new IllegalStateException("cleanup failed");
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
+        when(attemptService.saveEngineProjectId(7L, "p1")).thenThrow(saveFailure);
+        doThrow(cleanupFailure).when(cleanup).engineProject(7L, "p1");
+
+        assertThatThrownBy(() -> linker.ensureProject(7L)).isSameAs(saveFailure);
+        assertThat(saveFailure.getSuppressed()).containsExactly(cleanupFailure);
+    }
+
     // ── 발표 자료 (안건 6 ②): 분석을 시작할 때 최신 발표 자료를 엔진 발표 건에 보냄 ──
 
     // 엔진 호출은 가짜라 파일 내용은 안 읽음. 다 쓰면 close로 지우는데, 없는 파일이라 지울 것도 없음

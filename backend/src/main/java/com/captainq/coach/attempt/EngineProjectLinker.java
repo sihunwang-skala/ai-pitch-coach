@@ -255,7 +255,11 @@ public class EngineProjectLinker {
                     ? attemptService.saveEngineProjectId(proposalId, createdId)
                     : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
         } catch (RuntimeException e) {
-            cleanup.engineProject(proposalId, createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
+            try {
+                cleanup.engineProject(proposalId, createdId);
+            } catch (RuntimeException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
             throw e;
         }
         if (!createdId.equals(keptId)) {
