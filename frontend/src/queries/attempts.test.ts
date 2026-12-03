@@ -54,6 +54,7 @@ const input = {
 const KEEP_ON_START: Array<[string, () => unknown]> = [
   ['409 ANALYSIS_START_RETRY (접수 확정이 늦음, #153)', () => coded(409, 'ANALYSIS_START_RETRY')],
   ['429 ANALYSIS_QUEUE_FULL', () => coded(429, 'ANALYSIS_QUEUE_FULL')],
+  ['429 ANALYSIS_USER_BUSY (내 다른 영상이 분석 중, #37)', () => coded(429, 'ANALYSIS_USER_BUSY')],
   ['502 ENGINE_UNAVAILABLE', () => coded(502, 'ENGINE_UNAVAILABLE')],
   ['503 ENGINE_BUSY', () => coded(503, 'ENGINE_BUSY')],
   ['504 ENGINE_TIMEOUT', () => coded(504, 'ENGINE_TIMEOUT')],
