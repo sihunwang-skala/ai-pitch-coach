@@ -1,5 +1,6 @@
 package com.captainq.coach.document;
 
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
@@ -55,6 +56,10 @@ public class SlidePreviewRenderer {
      * expectedPages = 올릴 때 센 장 수(숨긴 슬라이드 제외). 바꾼 PDF의 쪽 수가 다르면 장 번호가 어긋나므로 만들지 않고 실패
      */
     public int render(String fileName, Path content, Integer expectedPages, PageSink onPage) {
+        return DocumentWorker.preview(fileName, content, expectedPages, properties, onPage);
+    }
+
+    int parse(String fileName, Path content, Integer expectedPages, PageSink onPage) {
         String lowerName = fileName.toLowerCase();
         if (lowerName.endsWith(".pdf")) {
             return renderPdf(content, expectedPages, onPage);
@@ -71,7 +76,12 @@ public class SlidePreviewRenderer {
         try {
             workDir = Files.createTempDirectory("slide-preview-");
             Path input = workDir.resolve("slides.pptx"); // 사용자가 올린 파일 이름은 쓰지 않음 (명령에 섞이지 않게)
-            Files.copy(pptx, input); // 디스크에서 디스크로 복사 (메모리에 올리지 않음)
+            // The private input and preview already live on the same Pod volume.
+            try {
+                Files.createLink(input, pptx);
+            } catch (UnsupportedOperationException | IOException noHardLinks) {
+                Files.copy(pptx, input);
+            }
             Path outDir = Files.createDirectory(workDir.resolve("out"));
             // 실행마다 프로필 폴더를 따로 줌 — 같은 프로필을 두 프로세스가 쓰면 잠금에 걸림 (승민 님)
             String profile = workDir.resolve("profile").toUri().toString();
@@ -97,7 +107,12 @@ public class SlidePreviewRenderer {
     }
 
     private void runLibreOffice(List<String> command, Path workDir) throws IOException {
-        Process process = new ProcessBuilder(command)
+        var limited = new java.util.ArrayList<String>();
+        if (System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("linux")) {
+            limited.addAll(List.of("/usr/bin/prlimit", "--as=805306368", "--cpu=60", "--fsize=134217728", "--"));
+        }
+        limited.addAll(command);
+        Process process = new ProcessBuilder(limited)
                 .directory(workDir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)

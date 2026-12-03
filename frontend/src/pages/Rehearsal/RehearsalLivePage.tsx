@@ -27,6 +27,7 @@ import { LiveConfirmDialog } from './components/LiveConfirmDialog';
 import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
 import { RoundAction } from './components/RoundAction';
+import { ExternalAiChoice } from './ExternalAiChoice';
 import {
   getLiveControls,
   isTakeAtRisk,
@@ -77,7 +78,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const navigate = useNavigate();
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
-  const liveCaption = useLiveCaption(proposalId, stream, recorder.state); // 녹화 중 음성을 받아쓰기 서버로
+  const [externalAiConsent, setExternalAiConsent] = useState(false);
+  const liveCaption = useLiveCaption(proposalId, stream, recorder.state, externalAiConsent); // 녹화 중 음성을 받아쓰기 서버로
   const liveVision = useLiveVision(videoRef, recorder.state); // 녹화 중 카메라 화면에서 시선·몸짓을 감지
   // 위 두 훅이 모은 소리·장면으로 2초마다 오른쪽 실시간 지표를 새로 만듦
   const liveMetrics = useLiveMetrics(recorder.state, {
@@ -146,14 +148,14 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
     canRestart: restartInfo !== null || restart.isPending,
   };
   const controls = getLiveControls(controlInput);
-  const isAtRisk = isTakeAtRisk(controlInput);
   const warnOnUnload = shouldWarnBeforeUnload(controlInput);
 
   // 녹화 중이거나 끝낸 녹화본을 아직 올리지 않았는데 다른 화면으로 가려 하면 한 번 물음
   // (모드 줄의 영상 올리기, 헤더 메뉴, 제안 바꾸기, 브라우저 뒤로가기 모두)
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      isAtRisk && currentLocation.pathname !== nextLocation.pathname,
+      currentLocation.pathname !== nextLocation.pathname &&
+      isTakeAtRisk({ ...controlInput, hasTake: recording.current !== null }),
   );
 
   // 새로고침·탭 닫기는 브라우저가 묻는 창으로 — 올리는 중에도 물음 (서버가 영상 저장을 확인할 때까지)
@@ -218,6 +220,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
         videoSec,
         input: {
           source: 'RECORDING',
+          externalAiConsent,
           video,
           contentType,
           fileName: `rehearsal.${extension}`,
@@ -252,7 +255,9 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       keepTake(null);
       if (mounted.current) {
         submit.reset();
-        setAnalyzing({ attemptId: attempt.attemptId, videoSec: take.videoSec });
+        if (take.input.externalAiConsent)
+          setAnalyzing({ attemptId: attempt.attemptId, videoSec: take.videoSec });
+        else navigate(paths.rehearsalUpload(proposalId), { state: { savedRecording: true } });
       }
     } catch (error) {
       setPendingCleanup(proposalId, getCleanupAfterSend(error));
@@ -278,7 +283,9 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       keepTake(null);
       if (mounted.current) {
         restart.reset();
-        setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec });
+        if (info.storeOnly)
+          navigate(paths.rehearsalUpload(proposalId), { state: { savedRecording: true } });
+        else setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec });
       }
     } catch (error) {
       // 녹화본을 다시 올려야 하는데 회차를 못 지웠으면 다음 올리기 때 먼저 지움
@@ -302,7 +309,9 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
     ? '마무리 중…'
     : submit.isPending
       ? uploadRatio >= 1
-        ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+        ? externalAiConsent
+          ? '분석 준비 중…'
+          : '저장 중…'
         : `올리는 중… ${Math.round(uploadRatio * 100)}%`
       : '이대로 올리기';
 
@@ -320,6 +329,11 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
+        <ExternalAiChoice
+          checked={externalAiConsent}
+          onChange={setExternalAiConsent}
+          disabled={recorder.state !== 'idle' || isCounting}
+        />
         <div className={styles.row}>
           <section className={styles.live}>
             <div className={styles.preview}>
@@ -433,7 +447,13 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                   {controls === 'restart' && (
                     <RoundAction
                       icon="play"
-                      label={restart.isPending ? '분석 준비 중…' : '분석 다시 시작'}
+                      label={
+                        restartInfo?.storeOnly
+                          ? '저장 다시 시도'
+                          : restart.isPending
+                            ? '분석 준비 중…'
+                            : '분석 다시 시작'
+                      }
                       disabled={restart.isPending}
                       onClick={() => restartInfo !== null && handleRestart(restartInfo)}
                     />
@@ -461,10 +481,6 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
 
           <LiveMetrics metrics={liveMetrics} isMeasuring={isRecording} />
         </div>
-
-        <p className={styles.footnote}>
-          카메라와 마이크 권한이 필요해요. 녹화본은 사내 클라우드에만 저장돼요.
-        </p>
       </div>
 
       {/* 버릴 녹화가 있을 때 '다시 찍기' — 잘못 눌러 녹화를 잃지 않게 한 번 물음 */}

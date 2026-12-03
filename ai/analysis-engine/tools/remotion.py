@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
 
-from analysis import audio as A, motion, scoring  # noqa: E402
+from analysis import audio as A, motion, scoring, timeline  # noqa: E402
 from analysis.pipeline import rescore, rubric_for  # noqa: E402
 
 MOTION_KEYS = ("gaze_front_ratio", "smile_ratio", "posture_sway", "gesture_ratio", "gesture_size", "face_touch_per_min")
@@ -28,6 +28,7 @@ def main():
     if len(sys.argv) > 2:
         tl["script"] = Path(sys.argv[2]).read_text()
         (d / "timeline.json").write_text(json.dumps(tl))
+    tl = timeline.normalize(tl, r["duration"], stored=True)
     rubric = rubric_for(r.get("context", []), None)
     talk_start = (r.get("pre_talk") or {}).get("end") or 0.0
     mm, mser, mev, mwarn = motion.analyze_motion(tl.get("frames", []), rubric, r["duration"], start=talk_start)

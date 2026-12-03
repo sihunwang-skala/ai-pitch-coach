@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
+from analysis import document_worker, slide_reference
 from test_slides_replace import make_pdf, make_pptx
 
 
@@ -37,7 +38,7 @@ class RefreshSlidesTest(unittest.TestCase):
     def test_same_document_refreshed_only_once(self):
         self.assertTrue(self.client.put(self.url, json={"title": "새 회차"}).json()["slides_reextract_required"])
         # 이미 등록된 같은 문서를 두 회차가 동시에 요청해도 파일 해석은 한 번만 한다.
-        with patch.object(server.M, "load_slides", wraps=server.M.load_slides) as parse:
+        with patch.object(server, "_run_document_worker", wraps=server._run_document_worker) as parse:
             with ThreadPoolExecutor(2) as pool:
                 statuses = list(pool.map(lambda _: self.upload().status_code, range(2)))
             self.assertCountEqual(statuses, [200, 204])
@@ -65,7 +66,8 @@ class RefreshSlidesTest(unittest.TestCase):
         project["slide_extractor_version"] = 1
         server.save_project(project)
         self.assertTrue(self.project()["slides_reextract_required"])
-        with patch.object(server.slide_reference, "pdf_references", return_value=["sample"]):
+        with patch.object(slide_reference, "pdf_references", return_value=["sample"]), \
+                patch.object(server, "_run_document_worker", document_worker.process):
             self.upload().raise_for_status()
             self.assertEqual(server.load_project(pid)["slide_visual_refs"], ["sample"])
             self.assertNotIn("slide_visual_refs", self.project())
@@ -86,8 +88,9 @@ class RefreshSlidesTest(unittest.TestCase):
 
     def test_retry_after_transient_error_preserves_empty_script(self):
         old = self.client.put(self.url, json={"script_text": ""}).json()
-        with patch.object(server.M, "load_slides", side_effect=OSError("temporary read error")):
-            self.assertEqual(self.upload().status_code, 500)
+        with patch.object(server.M, "load_slides", side_effect=OSError("temporary read error")), \
+                patch.object(server, "_run_document_worker", document_worker.process):
+            self.assertEqual(self.upload().status_code, 503)
         self.assertEqual(self.project(), old)
         pptx = make_pptx([("현 버전", "노트가 있어도 대본은 그대로")])
         self.assertEqual(self.upload("slides.pptx", pptx).status_code, 200)

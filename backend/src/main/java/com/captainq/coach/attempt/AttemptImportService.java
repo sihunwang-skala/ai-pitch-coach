@@ -48,9 +48,9 @@ public class AttemptImportService {
         if (!StringUtils.hasText(proposal.getEngineProjectId())) {
             return List.of();
         }
-        Set<String> importedIds = new HashSet<>(attemptRepository.findAllEngineReportIds());
+        Set<String> importedIds = new HashSet<>(attemptRepository.findImportedReportIds(proposal.getEngineProjectId()));
 
-        return engineClient.fetchReports().stream()
+        return engineClient.fetchReports(proposal.getEngineProjectId()).stream()
                 .filter(row -> "DONE".equals(row.status()))
                 .filter(row -> !importedIds.contains(row.engineReportId()))
                 .filter(row -> proposal.getEngineProjectId().equals(row.engineProjectId()))
@@ -64,21 +64,23 @@ public class AttemptImportService {
     public AttemptImportResponse importFromEngine(Long proposalId, AttemptImportRequest request) {
         String engineReportId = request.engineReportId();
 
-        // 엔진을 부르기 전에 먼저 거르기: 제안이 있는지, 이미 가져온 리포트인지
+        // 연결된 프로젝트 범위 안에서만 원본을 요청한다.
         Proposal proposal = getProposalEntity(proposalId);
         if (!StringUtils.hasText(proposal.getEngineProjectId())) {
             throw new BusinessException(ErrorCode.ENGINE_PROJECT_NOT_LINKED);
         }
-        if (attemptRepository.existsByEngineReportId(engineReportId)) {
-            throw new BusinessException(ErrorCode.ATTEMPT_ALREADY_IMPORTED);
-        }
-
         // 엔진에서 원본 받기 (느릴 수 있음 → 트랜잭션 밖)
-        String reportJson = engineClient.fetchReport(engineReportId);
+        String reportJson = engineClient.fetchProjectReport(proposal.getEngineProjectId(), engineReportId);
 
         // 원본에서 필요한 칸만 읽어 검사
         EngineReportHeader header = parseHeader(reportJson);
+        if (header == null) {
+            throw new BusinessException(ErrorCode.REPORT_ID_MISMATCH);
+        }
         validate(proposal, header);
+        if (!engineReportId.equals(header.engineReportId())) {
+            throw new BusinessException(ErrorCode.REPORT_ID_MISMATCH);
+        }
 
         // 저장만 트랜잭션 안에서
         try {

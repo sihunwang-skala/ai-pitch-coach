@@ -133,9 +133,9 @@ public class LocalObjectStorage implements ObjectStorage {
     }
 
     @Override
-    public void download(String key, Path target) {
-        try {
-            Files.copy(resolve(key), target, StandardCopyOption.REPLACE_EXISTING);
+    public void download(String key, Path target, long maxBytes) {
+        try (var source = Files.newInputStream(resolve(key))) {
+            ObjectStorage.copyLimited(source, target, maxBytes);
         } catch (NoSuchFileException e) {
             throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (IOException e) {

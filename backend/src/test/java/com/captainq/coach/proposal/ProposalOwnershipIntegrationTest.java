@@ -25,6 +25,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -148,7 +149,22 @@ class ProposalOwnershipIntegrationTest {
     }
 
     @Test
-    void 주인_없는_예전_제안은_서버를_켤_때_user1에게() throws Exception {
+    void questionReplacementRequiresTheDisplayedSnapshot() throws Exception {
+        Cookie owner = login(4);
+        String path = "/api/proposals/" + createProposal(owner, "질문 판본 검증") + "/qa-questions";
+        mvc.perform(put(path).cookie(owner).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedIds\":[],\"questions\":[{\"text\":\"첫 질문\"}]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].text").value("첫 질문"));
+        mvc.perform(put(path).cookie(owner).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedIds\":[],\"questions\":[]}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("QA_QUESTIONS_CHANGED"));
+        mvc.perform(put(path).cookie(owner).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"questions\":[]}")).andExpect(status().isBadRequest());
+        mvc.perform(get(path).cookie(owner)).andExpect(jsonPath("$[0].text").value("첫 질문"));
+    }
+
+    @Test
+    void 서버를_다시_켜도_주인_없는_제안은_비공개() throws Exception {
         long legacy = proposalRepository.save(Proposal.builder().title("로그인 전 제안").build()).getId();
         Cookie user1 = login(1);
         Cookie user2 = login(2);
@@ -157,8 +173,7 @@ class ProposalOwnershipIntegrationTest {
         seeder.run(null); // 서버를 켤 때 한 번 도는 것과 같음
 
         mvc.perform(get("/api/proposals/" + legacy).cookie(user1))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title").value("로그인 전 제안"));
+                .andExpect(status().isNotFound());
         mvc.perform(get("/api/proposals/" + legacy).cookie(user2)).andExpect(status().isNotFound());
     }
 
@@ -168,6 +183,22 @@ class ProposalOwnershipIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.attemptId")).longValue();
+    }
+
+    @Test
+    void 제안의_소유자는_바꿀_수_없다() {
+        Proposal proposal = Proposal.builder().title("개인 제안").build();
+        proposal.assignOwner(1L);
+        org.assertj.core.api.Assertions.assertThatIllegalStateException()
+                .isThrownBy(() -> proposal.assignOwner(2L));
+        assertThat(proposal.getOwnerId()).isEqualTo(1L);
+    }
+
+    @Test
+    void 해석할_수_없는_제안_ID는_서비스_호출_전에_거절한다() throws Exception {
+        mvc.perform(get("/api/proposals/invalid").cookie(login(1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
     }
 
     // 승민 님 #204 리뷰: 지원 님 완료 기준(조회·수정·삭제·분석 시작·서명 URL 발급)을 두 계정으로

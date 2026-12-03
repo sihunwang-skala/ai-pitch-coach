@@ -339,9 +339,11 @@ def _posture_sway(pose, spans, step, sw, rules):
         if threshold is None:
             continue
         on = []
-        for c in np.arange(math.floor(pt[0]) + 0.5, pt[-1], 1.0):
-            w = (pt >= c - 2.5) & (pt < c + 2.5)
-            v = float(mid_x[w].std() / sw) if w.sum() >= 3.0 / step - 1e-6 else 0.0
+        centers_t = np.arange(math.floor(pt[0]) + 0.5, pt[-1], 1.0)
+        left = np.searchsorted(pt, centers_t - 2.5)
+        right = np.searchsorted(pt, centers_t + 2.5)
+        for c, a, b in zip(centers_t, left, right):
+            v = float(mid_x[a:b].std() / sw) if b - a >= 3.0 / step - 1e-6 else 0.0
             on.append((c, v) if v > threshold else None)
         run = []
         for value in on + [None]:

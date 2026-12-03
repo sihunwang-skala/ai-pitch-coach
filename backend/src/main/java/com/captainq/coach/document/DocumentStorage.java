@@ -13,7 +13,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -51,6 +50,7 @@ public class DocumentStorage {
     // 이만큼 크면 메모리에 통째로 올리지 않음: 읽을 때는 readToTempFile로 임시 파일에 받아 파일 그대로 씀
     public static final long MAX_TEXT_DOCUMENT_BYTES = 300L * 1024 * 1024;
     public static final long MAX_SLIDES_BYTES = 300L * 1024 * 1024;
+    private static final long MAX_DOWNLOAD_BYTES = Math.max(MAX_TEXT_DOCUMENT_BYTES, MAX_SLIDES_BYTES);
 
     // 그 종류의 올릴 수 있는 크기
     public static long maxSizeBytes(DocumentType type) {
@@ -163,19 +163,19 @@ public class DocumentStorage {
      * 저장소에 없으면 예전 폴더에서 찾고, 거기도 없으면 DOCUMENT_NOT_FOUND. 저장소 장애·임시 파일을 못 만듦은 DOCUMENT_READ_FAILED
      */
     public DocumentTempFile readToTempFile(String storageKey) {
-        Path temp = createTempFile(extensionOf(storageKey));
+        DocumentTempFile temp = DocumentTempFile.download(extensionOf(storageKey));
         try {
-            copyTo(storageKey, temp);
-            return new DocumentTempFile(temp);
-        } catch (RuntimeException e) {
-            DocumentTempFile.deleteQuietly(temp);
+            copyTo(storageKey, temp.path());
+            return temp;
+        } catch (RuntimeException | Error e) {
+            temp.close();
             throw e;
         }
     }
 
     private void copyTo(String storageKey, Path temp) {
         try {
-            objectStorage.download(storageKey, temp);
+            objectStorage.download(storageKey, temp, MAX_DOWNLOAD_BYTES);
         } catch (BusinessException e) {
             // 없음(STORAGE_OBJECT_NOT_FOUND)·폴더 밖을 가리키는 키(INVALID_INPUT, 로컬 저장소) → 예전 폴더에서 찾음
             if (e.getErrorCode() == ErrorCode.STORAGE_OBJECT_NOT_FOUND || e.getErrorCode() == ErrorCode.INVALID_INPUT) {
@@ -188,15 +188,6 @@ public class DocumentStorage {
     }
 
     // 서버의 임시 폴더(java.io.tmpdir)에 빈 파일을 만듦. 파일 이름에 사용자 값은 넣지 않음 (확장자도 extensionOf로 검사한 것만)
-    private static Path createTempFile(String extension) {
-        try {
-            return Files.createTempFile("document-", extension.isEmpty() ? ".tmp" : extension);
-        } catch (IOException e) {
-            log.error("문서 임시 파일을 만들지 못함", e);
-            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
-        }
-    }
-
     // 저장된 파일 지우기. 지우지 못해도 예외를 던지지 않는다 — 쓰레기 파일 하나 때문에 업로드가 실패로 보이면 안 됨
     public void delete(String storageKey) {
         try {
@@ -230,8 +221,8 @@ public class DocumentStorage {
         if (!path.startsWith(legacyDir) || !Files.isRegularFile(path)) {
             throw new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND);
         }
-        try {
-            Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
+        try (var source = Files.newInputStream(path)) {
+            ObjectStorage.copyLimited(source, target, MAX_DOWNLOAD_BYTES);
         } catch (IOException e) {
             log.error("예전 폴더의 문서 파일을 읽지 못함", e);
             throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);

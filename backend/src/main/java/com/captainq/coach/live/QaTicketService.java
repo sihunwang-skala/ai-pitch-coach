@@ -71,7 +71,7 @@ public class QaTicketService {
         if (ticket.result() == QaResult.UNKNOWN_TALK) {
             String script = scriptService.findForEngine(proposalId).filter(text -> !text.isBlank())
                     .orElseThrow(() -> new BusinessException(ErrorCode.QA_TALK_NOT_READY));
-            QaResult started = liveQaRelay.startTalk(proposalId, source.talkId());
+            QaResult started = startTalk(proposalId, source.talkId());
             if (started != QaResult.OK) {
                 throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
             }
@@ -89,8 +89,14 @@ public class QaTicketService {
     }
 
     // Q&A에 이 발표가 없음 → 리포트로 다시 만듦 (제안서가 없어도 Q&A가 시작을 받음, #272)
+    private QaResult startTalk(Long proposalId, String talkId) {
+        QaResult result = liveQaRelay.startTalk(proposalId, talkId);
+        if (result == QaResult.ACCOUNT_LIMIT) throw new BusinessException(ErrorCode.QA_ACCOUNT_LIMIT);
+        return result;
+    }
+
     private void rebuildTalk(Long proposalId, LiveSessionService.QaTalkSource source) {
-        QaResult started = liveQaRelay.startTalk(proposalId, source.talkId());
+        QaResult started = startTalk(proposalId, source.talkId());
         if (started != QaResult.OK) {
             throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
         }

@@ -53,20 +53,62 @@ public class AttemptAnalysisService {
     private final LiveQaRelay liveQaRelay; // 실시간 받아쓰기 → Q&A: 회차 잇기·질문 재료 보내기 (실패해도 분석은 계속)
     private final CoachingPlanSnapshot coachingPlanSnapshot; // 회차에 고정한 사전 코칭 → timeline.coaching_plans (W-B8 C9)
 
+    /** Save a completed upload and its browser measurements for later, without opening an engine project. */
+    @org.springframework.transaction.annotation.Transactional
+    public AttemptStatusResponse saveRecording(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
+        Attempt attempt = attemptRepository.findByIdForUpdate(attemptId)
+                .filter(found -> found.getProposal().getId().equals(proposalId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
+        if (attempt.getStatus() != AttemptStatus.UPLOADING || attempt.getAnalysisClaimedAt() != null) {
+            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+        }
+        Video video = uploadedVideo(attemptId, videoId);
+        if (video.getTimelineKey() == null) {
+            var saved = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attemptId);
+            if (saved.isPresent()) throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
+            String key = "videos/" + attemptId + "/" + videoId + "/timeline.json";
+            byte[] json = jsonMapper.writeValueAsBytes(readTimeline(timeline));
+            objectStorage.put(key, json, "application/json");
+            video.assignTimelineKey(key);
+        }
+        return AttemptStatusResponse.from(attempt);
+    }
+
+    private ObjectNode savedTimeline(Video video) {
+        if (video.getTimelineKey() == null) {
+            // An older browser or an interrupted measurement upload may have saved only the video.
+            ObjectNode empty = jsonMapper.createObjectNode();
+            empty.putArray("frames");
+            return empty;
+        }
+        byte[] data = objectStorage.get(video.getTimelineKey());
+        if (data.length > TimelineLimits.MAX_BYTES) throw new BusinessException(ErrorCode.INVALID_INPUT);
+        try {
+            return TimelineLimits.read(new java.io.ByteArrayInputStream(data));
+        } catch (JacksonException e) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+    }
+
     // 분석 시작: 확인 → DB에서 선점 → timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
+        return startAnalysis(proposalId, attemptId, videoId, timeline, () -> {});
+    }
+
+    AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline,
+                                        Runnable releaseUpload) {
         Attempt attempt = getAttemptEntity(proposalId, attemptId);
         if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 같은 회차를 또 시작: 엔진을 다시 부르지 않고 지금 상태를 그대로
             return AttemptStatusResponse.from(attempt);
         }
-        Video video = videoRepository.findById(videoId)
-                .filter(found -> found.getAttempt().getId().equals(attemptId)) // 다른 회차의 영상은 없는 것처럼
-                .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
-        if (!video.isUploaded()) {
-            throw new BusinessException(ErrorCode.VIDEO_NOT_UPLOADED);
+        Video video = uploadedVideo(attemptId, videoId);
+        var saved = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attemptId);
+        if (saved.isPresent() && !saved.get().getId().equals(videoId)) {
+            throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
-
-        ObjectNode timelineObject = readTimeline(timeline); // 모양부터 확인 — 잘못된 요청에 엔진 발표 건을 만들지 않게
+        ObjectNode timelineObject = timeline == null ? null : readTimeline(timeline);
+        releaseUpload.run();
+        if (timelineObject == null) timelineObject = savedTimeline(video);
 
         // 엔진을 부르기 전에 DB에서 선점: 같은 회차 요청이 동시에 와도 한 요청만 엔진을 부름 + 팀 전체 동시 분석 수 제한
         AnalysisClaim claim = attemptService.claimAnalysis(attemptId);
@@ -91,6 +133,17 @@ public class AttemptAnalysisService {
             log.warn("분석 시작 저장 안 함(선점을 넘겨받은 요청이 있음): attemptId={} engineReportId={}", attemptId, engineReportId);
             throw e;
         }
+    }
+
+    private Video uploadedVideo(Long attemptId, Long videoId) {
+        Video video = videoRepository.findById(videoId)
+                .filter(found -> found.getAttempt().getId().equals(attemptId)) // 다른 회차의 영상은 없는 것처럼
+                .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
+        if (!video.isUploaded()) {
+            throw new BusinessException(ErrorCode.VIDEO_NOT_UPLOADED);
+        }
+
+        return video;
     }
 
     // 엔진에 분석 요청: 엔진 발표 건 연결 → timeline 저장 → 영상 받기 주소 발급 → 요청. 엔진 리포트 id를 돌려줌
@@ -237,7 +290,7 @@ public class AttemptAnalysisService {
     private AttemptStatusResponse requestAgain(Attempt attempt) {
         Video video = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attempt.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
-        String timelineJson = new String(objectStorage.get(video.getTimelineKey()), StandardCharsets.UTF_8);
+        String timelineJson = jsonMapper.writeValueAsString(savedTimeline(video));
         // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
@@ -248,16 +301,14 @@ public class AttemptAnalysisService {
 
     // 브라우저가 보낸 timeline 파일 → JSON 객체. 객체가 아니면 엔진이 못 읽으니 미리 400
     private ObjectNode readTimeline(MultipartFile timeline) {
-        JsonNode root;
-        try {
-            root = jsonMapper.readTree(new String(timeline.getBytes(), StandardCharsets.UTF_8));
+        if (timeline.getSize() > TimelineLimits.MAX_BYTES) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        try (var input = timeline.getInputStream()) {
+            return TimelineLimits.read(input);
         } catch (IOException | JacksonException e) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
-        if (!(root instanceof ObjectNode object)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT);
-        }
-        return object;
     }
 
     private EngineReportHeader parseHeader(String reportJson) {

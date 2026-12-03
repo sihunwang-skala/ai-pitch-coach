@@ -159,6 +159,7 @@ export interface AttemptStatusResponse {
 // 회차 목록의 한 줄 (GET /api/proposals/{proposalId}/attempts → 회차 번호순, 회차가 없으면 [])
 // 리포트의 회차 선택, 제안 홈의 회차별 막대·발표 시간 추이에 씀
 export interface AttemptSummary {
+  savedVideoId?: number | null;
   attemptId: number;
   attemptNo: number;
   status: AttemptStatus;
@@ -741,6 +742,7 @@ export interface MyQuestion {
 }
 
 export interface MyQuestionsUpdateRequest {
+  expectedIds: number[];
   questions: { text: string }[]; // id는 보내지 않음
 }
 

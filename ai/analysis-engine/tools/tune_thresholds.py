@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from analysis import audio as A  # noqa: E402
+from analysis import audio as A, timeline  # noqa: E402
 from guide_eval import load_script, section_starts  # noqa: E402
 
 CACHE = ROOT / "data" / "tune_cache"  # 음량 계산 결과 (영상이 지워져도 다시 돌릴 수 있게)
@@ -23,7 +23,7 @@ CACHE = ROOT / "data" / "tune_cache"  # 음량 계산 결과 (영상이 지워�
 def load(sid, script, ver):
     d = ROOT / "data" / "sessions" / sid
     r = json.loads((d / "report.json").read_text())
-    tl = json.loads((d / "timeline.json").read_text())
+    tl = timeline.normalize(json.loads((d / "timeline.json").read_text()), r["duration"], stored=True)
     CACHE.mkdir(exist_ok=True)
     c = CACHE / f"{sid}.npz"
     if c.exists():
@@ -41,7 +41,7 @@ def load(sid, script, ver):
     bounds = list(zip(st, st[1:] + [r["duration"]]))
     last = len(secs)
     normal = set(range(1, last + 1)) if ver == "A" else {1, 3, last}
-    return {"sid": sid, "ver": ver, "r": r, "frames": tl["frames"], "db": db, "voiced": voiced,
+    return {"sid": sid, "ver": ver, "r": r, "frames": tl.get("frames") or [], "db": db, "voiced": voiced,
             "bounds": bounds, "normal": normal}
 
 

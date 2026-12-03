@@ -10,11 +10,19 @@ import java.nio.file.Path;
 public record DocumentFile(
         String fileName, // 사용자가 올린 원래 파일 이름 (예 "발표자료.pptx")
         int version,     // 몇 번째로 올린 파일인지. 엔진에 보낸 버전과 같으면 다시 안 보내려고
-        Path path        // 저장소에서 받아 둔 임시 파일
+        DocumentTempFile content
 ) implements AutoCloseable {
+
+    public DocumentFile(String fileName, int version, Path path) {
+        this(fileName, version, new DocumentTempFile(path));
+    }
+
+    public Path path() {
+        return content.path();
+    }
 
     @Override
     public void close() {
-        DocumentTempFile.deleteQuietly(path);
+        content.close();
     }
 }

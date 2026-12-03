@@ -15,6 +15,8 @@ import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.script.ScriptService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 
 import java.nio.file.Path;
@@ -44,8 +46,9 @@ class EngineProjectLinkerTest {
     private final DocumentService documentService = mock(DocumentService.class); // 기본: 발표 자료 없음(빈 Optional)
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class); // 기본: 메시지 없음(빈 목록)
     private final ScriptService scriptService = mock(ScriptService.class); // 기본: 보낼 스크립트 없음(빈 Optional)
+    private final com.captainq.coach.proposal.ProposalCleanup cleanup = mock(com.captainq.coach.proposal.ProposalCleanup.class);
     private final EngineProjectLinker linker = new EngineProjectLinker(
-            proposalRepository, attemptService, engineClient, documentService, keyMessageService, scriptService);
+            proposalRepository, attemptService, engineClient, documentService, keyMessageService, cleanup, scriptService);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -67,7 +70,7 @@ class EngineProjectLinkerTest {
         when(attemptService.saveEngineProjectId(7L, "p1")).thenReturn("p1");
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
-        verify(engineClient, never()).deleteProject(anyString());
+        verify(cleanup, never()).engineProject(any(), anyString());
     }
 
     @Test
@@ -96,7 +99,7 @@ class EngineProjectLinkerTest {
         when(attemptService.saveEngineProjectId(7L, "p9")).thenReturn("p1"); // 먼저 저장된 번호
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
-        verify(engineClient).deleteProject("p9");
+        verify(cleanup).engineProject(7L, "p9");
     }
 
     @Test
@@ -109,7 +112,19 @@ class EngineProjectLinkerTest {
         assertThatThrownBy(() -> linker.ensureProject(7L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
-        verify(engineClient).deleteProject("p1");
+        verify(cleanup).engineProject(7L, "p1");
+    }
+
+    @Test
+    void 정리_기록마저_실패하면_저장_오류에_첨부한다() {
+        var saveFailure = new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        var cleanupFailure = new IllegalStateException("cleanup failed");
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
+        when(attemptService.saveEngineProjectId(7L, "p1")).thenThrow(saveFailure);
+        doThrow(cleanupFailure).when(cleanup).engineProject(7L, "p1");
+
+        assertThatThrownBy(() -> linker.ensureProject(7L)).isSameAs(saveFailure);
+        assertThat(saveFailure.getSuppressed()).containsExactly(cleanupFailure);
     }
 
     // ── 발표 자료 (안건 6 ②): 분석을 시작할 때 최신 발표 자료를 엔진 발표 건에 보냄 ──
@@ -118,6 +133,21 @@ class EngineProjectLinkerTest {
     private static final Path NO_FILE = Path.of("시험용-없는-임시-파일");
 
     private final DocumentFile slidesV2 = new DocumentFile("발표자료.pptx", 2, NO_FILE);
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentType.class, names = {"SLIDES", "RFP", "PROPOSAL_DOC"})
+    void 문서_자리가_없으면_최신_문서_없이_분석을_계속하지_않는다(DocumentType type) {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
+        when(documentService.findLatestVersion(7L, type)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, type))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY));
+        assertThatThrownBy(() -> linker.ensureProject(7L))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), any());
+        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), any());
+    }
 
     @Test
     void 발표_자료_처음_연결하면_최신_발표_자료를_보내고_버전을_남김() {
@@ -130,6 +160,18 @@ class EngineProjectLinkerTest {
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).uploadSlides("p1", slidesV2);
         verify(attemptService).saveEngineSlidesVersion(7L, "p1", null, 2);
+    }
+
+    @Test
+    void 제안서_추출_시간초과에도_분석을_계속하고_버전을_기록하지_않는다() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
+        when(documentService.findLatestVersion(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(3));
+        when(documentService.findLatestFile(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(rfpV3));
+        when(engineClient.extractText(rfpV3)).thenThrow(new BusinessException(ErrorCode.ENGINE_TIMEOUT));
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient, never()).updateProjectText(anyString(), any(), anyString());
+        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), any());
     }
 
     @Test

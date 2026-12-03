@@ -26,25 +26,56 @@ public class LiveSessionService {
     private final LiveSessionRepository liveSessionRepository;
     private final ProposalRepository proposalRepository;
     private final AttemptRepository attemptRepository;
+    private final LiveSessionLimits limits;
 
-    // 엔진 세션을 열기 전에: 없는 제안이면 404 (엔진에 주인 없는 세션을 만들지 않게)
     public void checkProposal(Long proposalId) {
-        if (!proposalRepository.existsById(proposalId)) {
-            throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+        if (!proposalRepository.existsById(proposalId)) throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
+    }
+
+    public long accountId(Long proposalId) {
+        return proposalRepository.findById(proposalId).map(Proposal::getOwnerId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+    }
+
+    public record Reservation(String liveId, boolean ready) {}
+
+    @Transactional
+    public Reservation reserve(Long proposalId, java.util.UUID requestId) {
+        Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        Long owner = proposal.getOwnerId();
+        if (owner != null) liveSessionRepository.lockOwner(owner);
+        String liveId = java.util.UUID.nameUUIDFromBytes((proposalId + ":" + requestId)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        var previous = liveSessionRepository.findByEngineLiveId(liveId);
+        if (previous.isPresent()) {
+            var session = previous.get();
+            if (session.isEnded() || session.getExternalAiConsentedAt().isBefore(LocalDateTime.now().minusHours(1))) {
+                throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
+            }
+            return new Reservation(liveId, session.isEngineReady());
         }
+        var now = LocalDateTime.now();
+        if (owner != null && (liveSessionRepository.countByProposalOwnerIdAndEndedAtIsNullAndExternalAiConsentedAtAfter(owner, now.minusHours(1)) >= limits.openPerHour()
+                || liveSessionRepository.countByProposalOwnerIdAndExternalAiConsentedAtAfter(owner, now.minusHours(6)) >= limits.startsPerSixHours())) {
+            throw new BusinessException(ErrorCode.LIVE_SESSION_LIMIT);
+        }
+        liveSessionRepository.save(LiveSession.opened(proposal, liveId));
+        return new Reservation(liveId, false);
     }
 
     @Transactional
-    public void open(Long proposalId, String engineLiveId) {
-        Proposal proposal = proposalRepository.findById(proposalId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-        liveSessionRepository.save(LiveSession.opened(proposal, engineLiveId));
+    public boolean confirmEngine(Long proposalId, String liveId) {
+        LiveSession session = getSession(proposalId, liveId, true);
+        if (session.isEngineReady()) return false;
+        session.markEngineReady();
+        return true;
     }
 
     // 엔진을 부르기 전에: 이 제안의 세션이고 아직 안 끝났는지. 지금 Q&A로 어디까지 넘겼는지 돌려줌
     public LiveState checkOpen(Long proposalId, String liveId) {
         LiveSession session = getSession(proposalId, liveId, false);
-        if (session.isEnded()) {
+        if (session.isEnded() || session.getExternalAiConsentedAt().isBefore(LocalDateTime.now().minusHours(1))) {
             throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
         }
         return new LiveState(session.isQaStarted(), session.getNextSince());
@@ -100,6 +131,7 @@ public class LiveSessionService {
     @Transactional
     public boolean linkAttempt(Long proposalId, String liveId, Long attemptId) {
         return liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
+                .filter(session -> session.getExternalAiConsentedAt() != null)
                 .filter(session -> session.getProposal().getId().equals(proposalId))
                 .filter(session -> session.getAttemptId() == null || session.getAttemptId().equals(attemptId))
                 .map(session -> {
@@ -183,7 +215,8 @@ public class LiveSessionService {
         Optional<LiveSession> found = forUpdate
                 ? liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
                 : liveSessionRepository.findByEngineLiveId(liveId);
-        return found.filter(session -> session.getProposal().getId().equals(proposalId)) // 다른 제안의 세션은 없는 것처럼
+        return found.filter(session -> session.getExternalAiConsentedAt() != null)
+                .filter(session -> session.getProposal().getId().equals(proposalId)) // 다른 제안의 세션은 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.LIVE_SESSION_NOT_FOUND));
     }
 

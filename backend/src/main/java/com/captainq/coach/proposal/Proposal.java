@@ -69,8 +69,8 @@ public class Proposal extends BaseTimeEntity {
     private Integer engineProposalDocVersion;
 
     // 주인 (users.id). 목록·조회는 내 것만 (ProposalAccess). 회차·문서·리포트·질의응답은 제안을 따라감.
-    // null = 로그인 전에 만든 제안 → 서버가 켜질 때 계정 user1에게 줌 (DemoAccountSeeder)
-    @Column(name = "owner_id")
+    // null = 소유자가 확인되지 않은 제안. 확인된 이관 전까지 일반 사용자의 조회에서 제외한다.
+    @Column(name = "owner_id", updatable = false)
     private Long ownerId;
 
     // 마지막으로 올린 발표 대본 파일 이름과 올린 때 (파일은 저장하지 않음, V13). 안 올렸거나 지웠으면 둘 다 null.
@@ -94,6 +94,9 @@ public class Proposal extends BaseTimeEntity {
     }
 
     public void assignOwner(Long ownerId) {
+        if (ownerId == null || (this.ownerId != null && !this.ownerId.equals(ownerId))) {
+            throw new IllegalStateException("제안 소유자는 생성 시 지정합니다");
+        }
         this.ownerId = ownerId;
     }
 

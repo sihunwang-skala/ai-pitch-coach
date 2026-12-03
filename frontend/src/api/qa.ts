@@ -29,7 +29,10 @@ export interface QaTicket {
 
 // 제안 단위로 받음: 백엔드가 마지막으로 분석이 끝난 회차의 발표(talk_id)를 골라 접속권을 받음
 export function getQaTicket(proposalId: number): Promise<QaTicket> {
-  return api<QaTicket>(`/api/proposals/${proposalId}/qa/ticket`, { method: 'POST' });
+  return api<QaTicket>(`/api/proposals/${proposalId}/qa/ticket`, {
+    method: 'POST',
+    headers: { 'X-External-AI-Consent': 'true' },
+  });
 }
 
 // 질의응답 리포트 (마지막 연습). 백엔드 #193: Q&A 서버에서 받아 저장하고, 서버가 잊었으면 저장해 둔 마지막 리포트를 줌

@@ -1,5 +1,9 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.live.ExternalAiConsent;
+import com.captainq.coach.document.MultipartUploadFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.captainq.coach.attempt.dto.AttemptCreateRequest;
 import com.captainq.coach.attempt.dto.AttemptImportRequest;
 import com.captainq.coach.attempt.dto.AttemptImportResponse;
@@ -39,9 +43,10 @@ public class AttemptController {
     @Operation(summary = "회차 만들기 (영상 올리기 전에 먼저)")
     @PostMapping
     public ResponseEntity<AttemptStatusResponse> createAttempt(@PathVariable Long proposalId,
-                                                               @Valid @RequestBody AttemptCreateRequest request) {
+                                                               @Valid @RequestBody AttemptCreateRequest request,
+                                                               @RequestParam(defaultValue = "false") boolean storeOnly) {
         // 오늘 분석 자리가 없으면 영상을 올리기 전에 429 ANALYSIS_DAILY_LIMIT (#139 인서 님 1)
-        attemptService.checkAnalysisRoom(proposalId);
+        if (!storeOnly) attemptService.checkAnalysisRoom(proposalId);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(attemptService.createAttempt(proposalId, request.videoSource()));
     }
@@ -52,12 +57,23 @@ public class AttemptController {
         return attemptService.getAttempts(proposalId);
     }
 
+    @Operation(summary = "영상을 보관하고 브라우저 감지 결과를 저장")
+    @PostMapping(value = "/{attemptId}/recording", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AttemptStatusResponse saveRecording(@PathVariable Long proposalId, @PathVariable Long attemptId,
+                                              @RequestParam Long videoId, @RequestPart("timeline") MultipartFile timeline) {
+        return attemptAnalysisService.saveRecording(proposalId, attemptId, videoId, timeline);
+    }
+
     @Operation(summary = "분석 시작 (올리기가 끝난 영상 + 브라우저 감지 결과 timeline)")
     @PostMapping(value = "/{attemptId}/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public AttemptStatusResponse startAnalysis(@PathVariable Long proposalId, @PathVariable Long attemptId,
                                                @RequestParam Long videoId,
-                                               @RequestPart("timeline") MultipartFile timeline) {
-        return attemptAnalysisService.startAnalysis(proposalId, attemptId, videoId, timeline);
+                                               @RequestPart(value = "timeline", required = false) MultipartFile timeline,
+                                               @RequestHeader(name = ExternalAiConsent.HEADER, defaultValue = "false") boolean consent,
+                                               HttpServletRequest request) {
+        ExternalAiConsent.require(consent);
+        return attemptAnalysisService.startAnalysis(proposalId, attemptId, videoId, timeline,
+                () -> MultipartUploadFilter.releaseConsumedParts(request));
     }
 
     @Operation(summary = "회차 상태 (분석 중 화면이 5초마다 — 분석 중이면 엔진 진행도 확인)")

@@ -77,10 +77,11 @@ public class QaTalkClient {
      * reviewState: 지난 연습들의 다시 출제 기록 (Q&A가 리포트·next_round 때 준 것 그대로, #188). 없으면 안 보냄.
      * Q&A는 이 칸을 같은 자료 확인(docs hash)에 넣지 않아서 다시 보내도 "다른 자료"로 거절되지 않음
      */
-    public QaResult start(String talkId, String rfpText, String proposalText, List<String> messages, JsonNode reviewState,
+    public QaResult start(long accountId, String talkId, String rfpText, String proposalText, List<String> messages, JsonNode reviewState,
                           int attempts) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("talk_id", talkId);
+        body.put("account_id", Long.toString(accountId));
         body.put("rfp_text", cut(rfpText == null ? "" : rfpText));
         body.put("proposal_text", cut(proposalText == null ? "" : proposalText));
         if (llm != null) {
@@ -280,6 +281,9 @@ public class QaTalkClient {
                 restClient.post().uri(path).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
                 return QaResult.OK;
             } catch (HttpClientErrorException e) {
+                if (e.getStatusCode().value() == 429 && "account_limit".equals(errorCode(e))) {
+                    return QaResult.ACCOUNT_LIMIT;
+                }
                 if (e.getStatusCode().value() != 429) {
                     String code = errorCode(e);
                     if ("ended".equals(code)) {
@@ -338,6 +342,6 @@ public class QaTalkClient {
     // OK: 받음 · UNKNOWN_TALK: 시작을 모름(Q&A가 다시 켜짐 → start부터 다시) · REJECTED: 형식·모순으로 거절(다시 보내도 같음)
     // NO_REPORT: 끝난 연습이 없어 리포트 없음 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
     public enum QaResult {
-        OK, UNKNOWN_TALK, REJECTED, NO_REPORT, FAILED, DISABLED
+        OK, UNKNOWN_TALK, REJECTED, NO_REPORT, ACCOUNT_LIMIT, FAILED, DISABLED
     }
 }

@@ -84,12 +84,24 @@ def main():
     # 정상 분석 경로에서 깨진 프레임을 빼고, 선택 지표가 예외를 내도 기본 리포트를 반환해야 한다.
     t = np.arange(3 * 16000) / 16000
     wav = (.2 * np.sin(2 * np.pi * 180 * t)).astype("float32")
-    with patch.object(pipeline.A, "load_audio", return_value=wav), patch.object(scenes, "build", side_effect=ValueError):
-        report = pipeline.analyze(Path("synthetic.wav"), {"frames": [{}, {"t": 1, "people": "2"}]},
-                                  "분석 격리", words=words[:1], use_llm=False, log=lambda *_: None)
-    assert report["status"] == "DONE" and "items" in report and "scores_v1_candidate" not in report
-    assert any("프레임 2개" in w for w in report["warnings"])
-    assert any("비교 지표" in w for w in report["warnings"])
+    hand = [.1, .2, .3, .4, .5]
+    four = {"t": 1, "hd": [hand] * 4}
+    tl = {"frames": [{}, {"t": .5, "people": "2"}, four, {"t": 9}],
+          "slides": [{"n": 1, "t": 0, "end": 6, "source": "video"}, {"n": 2, "t": 5}]}
+    for probed, expected_end in ((2.5, 2.5), (None, 3.0)):
+        with patch.object(pipeline.A, "load_audio", return_value=wav), patch.object(scenes, "build", side_effect=ValueError), \
+                patch.object(pipeline.motion, "analyze_motion", wraps=pipeline.motion.analyze_motion) as motion:
+            report = pipeline.analyze(Path("synthetic.wav"), tl, "분석 격리", video_seconds=probed,
+                                      words=words[:1], use_llm=False, log=lambda *_: None)
+        assert motion.call_args.args[0] == [four]
+        assert report["status"] == "DONE" and "items" in report and "scores_v1_candidate" not in report
+        assert [(s["n"], s["end"]) for s in report["slides"]] == [(1, expected_end)]
+        assert report["warnings"].count(pipeline.timeline_schema.WARNING) == 1
+        assert any("비교 지표" in w for w in report["warnings"])
+    with patch.object(pipeline.S, "analyze_script", wraps=pipeline.S.analyze_script) as script:
+        rescored = pipeline.rescore(report, tl, log=lambda *_: None)
+    assert script.call_args.args[2] == [four]
+    assert rescored["warnings"].count(pipeline.timeline_schema.WARNING) == 1
     empty = scenes.build({"words": [], "duration": 0}, rubric)
     assert empty["scores_v1_candidate"]["total"] is None and empty["scene_cards"] == []
 

@@ -30,6 +30,8 @@ TTS_RETRY_S = 0.4
 MAX_PACE = 1.5                       # sound arriving faster than this multiple of real time is dropped (a client cannot start many transcriptions by sending a long answer at once)
 PACE_BURST_S = 3.0                   # ... after this much head start
 STT_AT_ONCE = 8                      # transcriptions running at the same time, all practices together
+STT_PER_SESSION = 2
+MAX_PENDING_PIECES = 2
 MAX_IJ_STREAK = 2                    # answers cut in on in a row: after two, the next answer is not interrupted (until one is answered through to the button)
 INTRO_WAIT_S = 1.0                   # how long a first appearance waits for the evaluator's introduction (made ahead; it is dropped, and tried again next time, if it is not ready)
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
@@ -124,6 +126,9 @@ class VoiceSession:
         """send_event(dict) and send_audio(bytes) are coroutines that keep their order."""
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.silent_s = 0.0; self.silence_n = 0; self.carry = ""; self.carry_s = 0.0; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
+        self.stt_slots = asyncio.Semaphore(STT_PER_SESSION)
+        account = getattr(talk, "account", None)
+        self.account_stt_slots = account.stt_slots if account else asyncio.Semaphore(STT_PER_SESSION)
         self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self.reactions = Reactions(); self.reacted = False; self._reset_audio()
         self.practice: int | None = None
         self.finalizer: asyncio.Task | None = None
@@ -340,12 +345,19 @@ class VoiceSession:
     # ---------- listening ----------
     def _reset_audio(self):
         self.buf = bytearray(); self.cut = 0; self.scanned = 0; self.quiet = 0.0; self.voiced = False; self.pieces: list[asyncio.Task] = []
-        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0; self.listen_t0 = time.monotonic()
+        self.partial_at = 0; self.partial_task = None; self.heard = ""; self.answer_t0 = 0.0; self.silent_s = 0.0; self.pace_at = time.monotonic(); self.credit = PACE_BURST_S
         self.window = collections.deque(maxlen=150); self.run = 0; self.floor = 0.0          # the last 3 s of loudness: the room's own noise is its low end
 
     async def audio(self, data: bytes):
-        if self.state != "listening" or len(self.buf) > MAX_ANSWER_S * IN_RATE * 2: return
-        if (len(self.buf) + len(data)) / 2 / IN_RATE > (time.monotonic() - self.listen_t0) * MAX_PACE + PACE_BURST_S: return          # faster than speech can be spoken
+        if self.state != "listening" or len(self.buf) + len(data) > MAX_ANSWER_S * IN_RATE * 2:
+            return
+        now = time.monotonic()
+        self.credit = min(PACE_BURST_S, self.credit + (now - self.pace_at) * MAX_PACE)
+        self.pace_at = now
+        seconds = len(data) / (2 * IN_RATE)
+        if seconds > self.credit:
+            return
+        self.credit -= seconds
         self.buf += data
         while self.scanned + FRAME <= len(self.buf):
             level = rms(bytes(self.buf[self.scanned:self.scanned + FRAME])); loud = level >= VOICED_RMS; self.scanned += FRAME
@@ -358,7 +370,14 @@ class VoiceSession:
             if self.silent_s >= SILENCE_S:
                 self.silent_s = 0.0; self._bg(self._silence_cut()); break          # once per stretch of silence
             length = (self.scanned - self.cut) / 2 / IN_RATE
-            if self.voiced and ((self.quiet >= PAUSE_S and length >= 1.5) or length >= FORCE_S): self._cut_piece()
+            if self.voiced and ((self.quiet >= PAUSE_S and length >= 1.5) or length >= FORCE_S):
+                pending = [piece for piece in self.pieces if not piece.done()]
+                if len(pending) >= MAX_PENDING_PIECES:
+                    # Apply backpressure to this websocket before allocating another PCM/task.
+                    await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    if self.state != "listening":
+                        return
+                self._cut_piece()
         if len(self.buf) - self.partial_at >= PARTIAL_S * IN_RATE * 2 and (self.partial_task is None or self.partial_task.done()):
             self.partial_at = len(self.buf); self.partial_task = self._bg(self._partial())
 
@@ -415,7 +434,7 @@ class VoiceSession:
         self.pieces.append(self._bg(self._hear(piece)))
 
     async def _hear(self, pcm: bytes) -> str:
-        async with _stt_gate():
+        async with self.stt_slots, self.account_stt_slots, _stt_gate():
             got = await self.stt.transcribe(pcm, self.hint)
         return "" if got and self.hint and (got in self.hint or "같은 용어가 나올 수" in got) else got      # the hint itself read back: not speech
 

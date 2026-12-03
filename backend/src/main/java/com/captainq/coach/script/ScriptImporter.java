@@ -8,6 +8,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import com.captainq.coach.document.DocumentWorker;
+import com.captainq.coach.document.DocumentTempFile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -34,7 +37,7 @@ public class ScriptImporter {
         if (slideCount == 0) {
             throw new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES);
         }
-        String text = scriptFileReader.read(file.getOriginalFilename(), readBytes(file));
+        String text = DocumentWorker.admitted(() -> readFile(file));
         if (text.isBlank()) {
             throw new BusinessException(ErrorCode.SCRIPT_IMPORT_EMPTY);
         }
@@ -59,9 +62,11 @@ public class ScriptImporter {
         return name.length() <= MAX_FILE_NAME_LENGTH ? name : name.substring(0, MAX_FILE_NAME_LENGTH);
     }
 
-    private static byte[] readBytes(MultipartFile file) {
-        try {
-            return file.getBytes();
+    private String readFile(MultipartFile file) {
+        if (file.getSize() > DocumentWorker.MAX_SCRIPT_BYTES) throw new BusinessException(ErrorCode.MULTIPART_TOO_LARGE);
+        try (DocumentTempFile input = new DocumentTempFile(Files.createTempFile("script-import-", ".tmp"))) {
+            file.transferTo(input.path());
+            return scriptFileReader.read(file.getOriginalFilename(), input.path());
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
         }

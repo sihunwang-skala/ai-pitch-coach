@@ -68,7 +68,11 @@ class EngineArchiveController {
     void delete(@RequestHeader(value = EngineArchiveProperties.TOKEN_HEADER, required = false) String token,
                 @PathVariable String id, @PathVariable String name) {
         String key = key(token, id, name);
-        storage.delete(key);
+        try {
+            storage.deleteOrThrow(key);
+        } catch (StorageDeleteException e) {
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
         if (storage.findSize(key).isPresent()) {
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
