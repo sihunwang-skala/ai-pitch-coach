@@ -73,6 +73,8 @@ function toView(slides: ScriptSlide[]): ScriptView {
       : KEYWORD_TEXTS.map((text, index) => ({
           id: index + 1,
           text,
+          // 엔진 고정 ID 예시 — 지운 번호를 다시 쓰지 않아 M3이 비어 있음 (첫 키워드는 엔진 ID를 아직 못 받은 옛 키워드)
+          messageId: index === 0 ? null : `M${index < 2 ? index + 1 : index + 2}`,
           slideNos: slides.filter((item) => item.text.includes(text)).map((item) => item.slideNo),
         }));
   return {

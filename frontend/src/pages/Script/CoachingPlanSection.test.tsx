@@ -20,7 +20,7 @@ const SLIDE: ScriptSlide = {
 
 const KEYWORDS: ScriptKeyword[] = [
   { id: 1, text: '보안 인증', slideNos: [] },
-  { id: 2, text: '무중단 전환', slideNos: [7] },
+  { id: 2, text: '무중단 전환', slideNos: [7], messageId: 'M2' },
 ];
 
 const PAUSE = {

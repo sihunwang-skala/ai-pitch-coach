@@ -489,6 +489,9 @@ export interface ScriptKeyword {
   id: number;
   text: string; // 예 '무중단 전환'
   slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열
+  // 엔진 메시지 고정 ID('M3' 꼴 — 리포트·부분 연습·사전 코칭과 같은 ID). 백엔드 W-B8에서 더함 (#330 제안)
+  // 예전 백엔드는 이 칸이 없음(undefined), 엔진 ID를 아직 못 받은 키워드는 null → 사전 코칭을 보여 주지 않음
+  messageId?: string | null;
 }
 
 // 장표 한 장의 스크립트

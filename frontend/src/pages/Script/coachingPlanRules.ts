@@ -24,19 +24,16 @@ export interface SlideMessage {
   text: string;
 }
 
-// 메시지 ID — 엔진이 메시지 목록 순서대로 M1, M2…를 붙임 (엔진 server.py _apply_project)
-// ※ W-E1(ID 고정) 뒤에도 같은 규칙인지 백엔드 W-B8과 확인 필요 — 바뀌면 이 함수만 고침
-function messageIdAt(index: number): string {
-  return `M${index + 1}`;
-}
-
 // 이 장에 들어간 메시지 (스크립트 키워드의 slideNos 기준) — 이 메시지들만 사전 코칭을 받아 옴
+// 메시지 ID는 백엔드가 실어 준 엔진 고정 ID(keyword.messageId)만 씀. 엔진 W-E1부터 지운 번호를 다시 쓰지 않아서
+// 목록 순서로 만들면 다른 메시지의 코칭이 열림 (#330 은주 님). ID가 없는 옛 키워드는 사전 코칭을 보여 주지 않음
 export function slideMessages(keywords: ScriptKeyword[], slideNo: number): SlideMessage[] {
-  return keywords.flatMap((keyword, index) =>
-    keyword.slideNos.includes(slideNo)
-      ? [{ messageId: messageIdAt(index), text: keyword.text }]
-      : [],
-  );
+  return keywords.flatMap((keyword) => {
+    const messageId = keyword.messageId ?? null;
+    return messageId !== null && keyword.slideNos.includes(slideNo)
+      ? [{ messageId, text: keyword.text }]
+      : [];
+  });
 }
 
 // 보여 줄 후보 — 지금 켠 종류만. 이미 고른 것은 종류와 상관없이 보여 줌

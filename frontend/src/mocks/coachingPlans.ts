@@ -42,9 +42,11 @@ const SUGGESTIONS: Record<string, MockSuggestion> = {
 // 고른 것: '제안-메시지' → { 판본, 고른 종류 }
 const selections = new Map<string, { revision: string; kind: CoachingCandidate['kind'] }>();
 
+// 엔진 ID → 키워드 글 (mocks/script.ts의 messageId 예시와 같은 규칙: M2, M4, M5…)
 function messageText(messageId: string): string | null {
-  const index = Number(messageId.replace(/^M/, '')) - 1;
-  return MOCK_KEYWORD_TEXTS[index] ?? null;
+  const n = Number(messageId.replace(/^M/, ''));
+  const index = n <= 2 ? n - 1 : n - 2;
+  return index >= 1 ? (MOCK_KEYWORD_TEXTS[index] ?? null) : null;
 }
 
 // 판본 = 그 장 번호 + 대본 글 (글이 바뀌면 판본이 바뀜)
