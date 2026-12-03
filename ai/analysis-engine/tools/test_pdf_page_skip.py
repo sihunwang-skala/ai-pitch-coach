@@ -57,7 +57,7 @@ class PdfPageSkipTest(unittest.TestCase):
 
 
     def test_extract_reports_skipped_pages(self):
-        # 20쪽 중 1쪽(5%) 실패 → 200, skipped_pages로 알림
+        # 20쪽 중 1쪽 실패 → 200, skipped_pages로 알림
         def fake_extract(page, count=iter(range(20))):
             if next(count) == 6:
                 raise RuntimeError("Reached maximum number of tokens per stream.")
@@ -69,16 +69,29 @@ class PdfPageSkipTest(unittest.TestCase):
         self.assertEqual(response.json()["skipped_pages"], [7])
 
     def test_extract_rejects_when_too_many_pages_fail(self):
-        # 10쪽 중 2쪽(20%) 실패 → 400
+        # 10쪽 중 6쪽(60%) 실패 → 400. 남은 4쪽 글도 쪽당 20자 기준은 넘게 길게
         def fake_extract(page, count=iter(range(10))):
-            if next(count) in (2, 5):
+            if next(count) in (0, 1, 2, 3, 4, 5):
                 raise RuntimeError("broken")
-            return "제안서 본문 내용입니다 " * 3
+            return "제안서 본문 내용입니다 " * 10
 
         with self.assertLogs(level="WARNING"):
             response = extract(blank_pdf(10), fake_extract)
         self.assertEqual(response.status_code, 400)
-        self.assertIn("2쪽에서 글을 읽지 못함", response.json()["detail"])
+        self.assertIn("6쪽에서 글을 읽지 못함", response.json()["detail"])
+
+
+    def test_extract_keeps_text_when_under_half_fail(self):
+        # 9쪽 중 1쪽 실패 → 예전(10%)엔 400이라 백엔드가 빈 글로 넣었음. 이제 8쪽 글을 살림 (#307 승민 님)
+        def fake_extract(page, count=iter(range(9))):
+            if next(count) == 3:
+                raise RuntimeError("Reached maximum number of tokens per stream.")
+            return "제안서 본문 내용입니다 " * 3
+
+        with self.assertLogs(level="WARNING"):
+            response = extract(blank_pdf(9), fake_extract)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["skipped_pages"], [4])
 
 
 if __name__ == "__main__":

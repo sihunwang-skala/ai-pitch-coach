@@ -1602,13 +1602,15 @@ def pdf_text_pages(reader):
         except Exception as e:  # pypdf는 망가진 쪽마다 여러 예외를 던진다 (한도·파싱·글꼴)
             failed.append(number)
             pieces.append("")
-            logging.getLogger(__name__).warning("PDF %d쪽 글 뽑기 실패, 건너뜀: %s", number, type(e).__name__)
+            # 쪽마다는 debug, 끝에 요약 한 줄만 warning (많이 실패하면 로그가 쪽 수만큼 쌓여서, #307 승민 님)
+            logging.getLogger(__name__).debug("PDF %d쪽 글 뽑기 실패, 건너뜀: %s", number, type(e).__name__)
     if failed:
         logging.getLogger(__name__).warning("PDF %d쪽 중 %d쪽을 건너뜀: %s", len(reader.pages), len(failed), failed)
     return "\n\n".join(pieces).strip(), failed
 
 
-PDF_SKIP_LIMIT = 0.1  # /api/extract: 글을 못 읽은 쪽이 전체의 10%를 넘으면 400 (그 아래는 그 쪽만 건너뛰고 skipped_pages로 알림)
+PDF_SKIP_LIMIT = 0.5  # /api/extract: 글을 못 읽은 쪽이 절반을 넘으면 400 (그 아래는 그 쪽만 건너뛰고 skipped_pages로 알림)
+# 10%였다가 50%로 (#307 승민 님): 백엔드는 400을 받으면 빈 글로 넣어서, 9쪽 중 1쪽만 실패해도 8쪽 글을 다 버리게 됨 → 일부라도 주는 쪽이 나음
 
 
 @app.post("/api/extract")
@@ -1616,7 +1618,7 @@ def extract_text(file: UploadFile = File(...)):
     """RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars, skipped_pages(PDF에서 글을 못 읽어 건너뛴 쪽 번호, 그 밖은 없음)}. 못 읽으면 400과 이유 문장.
-    PDF는 쪽마다 따로 읽어 실패한 쪽만 건너뛴다(12/3). 건너뛴 쪽이 10%를 넘으면 400.
+    PDF는 쪽마다 따로 읽어 실패한 쪽만 건너뛴다(12/3). 건너뛴 쪽이 절반을 넘으면 400.
     PDF 400 이유: 글자가 거의 없음(스캔), 정상 글자 70% 미만, 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106)
     DOCX는 구현기록 95(백엔드에 글 뽑기가 없어 엔진 한 곳에서 읽기, 백엔드 요청 11/25).
     HWP·HWPX(구현기록 189, 12/1): 공공 RFP는 대부분 한글 파일이라 엔진에서 읽는다(analysis/hwp.py). docx와 같은 모양(문단 한 줄,
