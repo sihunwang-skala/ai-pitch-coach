@@ -147,5 +147,43 @@ finally:
 raw_std = float(np.std(12 * np.log2(bad / np.median(bad))))  # 거르기 전(예전 계산) 약 3.3반음
 check("⑩ 옥타브 오류 5%: 거르기 전 3.3 → 2.5 아래(정상 2.0)", (round(clean, 1), noisy < 2.5, raw_std > 3.0), (2.0, True, True))
 
+# 관측이 끊기면 마지막 관측 시각에서 근접 구간을 닫는다. 손 요약이 있어도 같은 규칙을 쓴다.
+for summary in (None, [[0.5, 0.32, 1.8, 0.5, 0.3]]):
+    near = frames(0, 3)
+    for f in near:
+        f["lw"] = [0.5, 0.32]
+        if summary is not None:
+            f["hd"] = summary
+    _, _, ev, _ = motion.analyze_motion(near + frames(17, 20), RUB, 20.0)
+    check("손 근접 구간은 마지막 관측 시각까지", [(a["start"], a["end"]) for a in ev["face_touches"]], [(0.0, 2.9)])
+    check("손끝을 관찰한 경우만 tip", [a["kind"] for a in ev["face_touches"]], ["tip" if summary else "near"])
+
+# 관측 사이의 공백을 쥔 손(마이크)의 시간에 더하지 않는다.
+mic = frames(0, 1.5) + frames(25, 26.5)
+for f in mic:
+    f["hd"] = [[0.5, 0.4, 0.9, 0.5, 0.35]]
+_, _, ev, _ = motion.analyze_motion(mic, RUB, 27.0)
+check("각각 2초 미만의 쥔 손은 마이크 구간 아님", (ev["mic_holds"], ev["mic_session"]), ([], False))
+
+# 카메라 영상은 이어지지만 상반신 감지가 끊기고, 다시 잡힌 뒤 위치만 바뀌어 있다.
+left = frames(0, 4)
+hidden = frames(4, 20)
+for f in hidden:
+    f["pose"] = False
+right = frames(20, 24)
+for f in right:
+    f.update(ls=[0.6, 0.5], rs=[0.8, 0.5])
+m, _, ev, _ = motion.analyze_motion(left + hidden + right, RUB, 24.0)
+check("관찰 구간마다 가만히 있으면 흔들림 없음", (round(m["posture_sway"], 6), ev["sways"]), (0.0, []))
+
+# 끊기기 전과 후에 각각 손을 가만히 둔 경우, 위치 차이가 손짓이 되지 않는다.
+left = frames(0, 4)
+right = frames(5.1, 9)
+for group, x in ((left, 0.1), (right, 0.9)):
+    for f in group:
+        f["lw"] = [x, 0.55]
+m, _, ev, _ = motion.analyze_motion(left + right, RUB, 9.0)
+check("공백 양쪽 손목 위치 차이는 손짓 아님", (m["gesture_ratio"], m["gesture_size"], ev["gestures"]), (0.0, 0.0, []))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
