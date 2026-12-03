@@ -126,6 +126,7 @@ class VoiceSession:
         self.practice: int | None = None
         self.finalizer: asyncio.Task | None = None
         self.answer_question = ""
+        self.interviewer_voice: str | None = None
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -134,6 +135,8 @@ class VoiceSession:
     async def command(self, d: dict):
         cmd = d.get("cmd")
         if cmd == "START" and self.state == "ready":
+            if d.get("single_interviewer") is True:
+                self.interviewer_voice = "coral"
             mine = [" ".join(str(x).split())[:500] for x in (d.get("my_questions") or [])][:MAX_USER_Q] if isinstance(d.get("my_questions"), list) else []
             self.e.asked_before = {t.get("question") for t in self.talk.answers if t.get("question")}          # earlier practices on this presentation
             if mine:
@@ -211,6 +214,9 @@ class VoiceSession:
         if found: self.e.__dict__.setdefault("same_skip", set()).update(found)
 
     # ---------- speaking ----------
+    def _voice_for(self, evaluator: str | None = None) -> str:
+        return self.interviewer_voice or voice_of(evaluator or self.evaluator)
+
     async def _synth(self, text: str, voice: str, chunks: list, ready: asyncio.Event):
         try:
             for attempt in range(TTS_TRIES):
@@ -227,7 +233,7 @@ class VoiceSession:
 
     def _prepare_voice(self, text: str, evaluator: str | None = None):
         """Start (once) making the audio of a sentence in that evaluator's voice; it can be played while it is still being made."""
-        key = (voice_of(evaluator or self.evaluator), text)
+        key = (self._voice_for(evaluator), text)
         if key not in self.cache:
             chunks: list = []; ready = asyncio.Event(); task = self._bg(self._synth(text, key[0], chunks, ready)); self.cache[key] = (task, chunks, ready)
         return self.cache[key]
@@ -275,7 +281,7 @@ class VoiceSession:
 
     def _ready_audio(self, text: str) -> list:
         """The finished audio of a sentence made ahead of time, or nothing: a reaction is never waited for."""
-        got = self.cache.get((voice_of(self.evaluator), text))
+        got = self.cache.get((self._voice_for(), text))
         return list(got[1]) if got and got[0].done() and not got[0].cancelled() and not got[0].exception() else []
 
     async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False, before: str = ""):
@@ -292,7 +298,7 @@ class VoiceSession:
         self.speaking = self._bg(self._speak(shown, self._ready_audio(before) if before else []))
 
     async def _speak(self, text: str, head: list | None = None):
-        key = (voice_of(self.evaluator), text); entry = self.cache.get(key)
+        key = (self._voice_for(), text); entry = self.cache.get(key)
         if entry and entry[0].done() and (entry[0].cancelled() or entry[0].exception() or not entry[1]): del self.cache[key]
         task, chunks, ready = self._prepare_voice(text)
         i = 0; first = None; sent = 0

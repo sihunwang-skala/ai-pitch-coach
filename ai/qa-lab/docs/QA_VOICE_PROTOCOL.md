@@ -26,7 +26,7 @@
 | 메시지 | 언제 |
 |---|---|
 | `{"cmd":"AUTH","ticket":"…"}` | 연결 직후 첫 메시지 (10초 안) |
-| `{"cmd":"START","my_questions":["…"]}` | 연습 시작. `my_questions`는 '내가 추가한 질문'(최대 20개, 없으면 생략) |
+| `{"cmd":"START","my_questions":["…"]}` | 연습 시작. `my_questions`는 '내가 추가한 질문'(최대 20개, 없으면 생략). `single_interviewer: true`를 보내면 한 명의 면접관이 모든 평가 분야의 질문을 같은 목소리로 읽음 |
 | `{"cmd":"START_ANSWER"}` | `AGENT_SPEAKING done`을 받은 뒤 |
 | (바이너리) 마이크 소리 | `START_ANSWER` 뒤. **PCM16 little-endian, 모노, 16,000Hz**. 100ms(3,200바이트)씩 권장, 한 번에 최대 64,000바이트. 말이 없어도 계속 보냄 |
 | `{"cmd":"FINISH_ANSWER"}` | [답변 끝내기] |

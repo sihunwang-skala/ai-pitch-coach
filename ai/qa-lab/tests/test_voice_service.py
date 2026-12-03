@@ -24,9 +24,10 @@ class FakeSTT:
         if self.fail: raise RuntimeError("stt down")
         return self.text
 class FakeTTS:
-    def __init__(self): self.said = []; self.fail = False
+    def __init__(self): self.said = []; self.voices = []; self.fail = False
     async def stream(self, text, voice=None):
         self.said.append(text)
+        self.voices.append(voice)
         if self.fail: raise RuntimeError("tts down")
         if getattr(self, "fail_first", 0) > 0: self.fail_first -= 1; raise RuntimeError("tts hiccup")
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
@@ -399,7 +400,7 @@ def test_a_mic_check_and_two_practice_questions_come_first_and_leave_no_trace_in
     from qa_lab.service.voice import MIC_TEST, WARMUP
     c, stt, tts = voice
     with c.websocket_connect("/ws/voice") as ws:
-        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=True)
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=True, single_interviewer=True)
         asked = []
         for _ in range(3):
             got = s.until_done(); asked.append(next(e for e in got if e["type"] == "QUESTION_STARTED"))
@@ -407,17 +408,20 @@ def test_a_mic_check_and_two_practice_questions_come_first_and_leave_no_trace_in
             s.answer()
         got = s.until_done(); real = next(e for e in got if e["type"] == "QUESTION_STARTED")
         assert [q["text"] for q in asked] == [MIC_TEST, *WARMUP] and all(q["warmup"] is True for q in asked)
+        assert set(tts.voices) == {"coral"}   # one on-screen interviewer voices both warm-up and main questions
         assert real["warmup"] is False and real["repeat"] is False and "연습" not in real["text"] and "잘 들렸어요" not in real["text"]
         s.answer(); s.until_done(); s.send("END_SESSION")
     turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
     assert turns and all(t["question"] not in (MIC_TEST, *WARMUP) for t in turns)
 
 def test_the_mic_check_alone_says_what_was_heard_and_then_goes_on(voice):
+    from qa_lab.core.evaluators import voice_of
     from qa_lab.service.voice import MIC_TEST
     c, stt, tts = voice; stt.text = "안녕하세요"
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", mic_test=True)
         first = next(e for e in s.until_done() if e["type"] == "QUESTION_STARTED"); assert first["text"] == MIC_TEST and first["warmup"] is True
+        assert tts.voices[0] == voice_of(first["evaluator"])
         s.answer(); got = s.until_done()
         assert any(e["type"] == "ANSWER_COMPLETED" and e["text"] == "안녕하세요" for e in got)
         real = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert real["warmup"] is False and "마이크가 잘 들려요" not in real["text"]
