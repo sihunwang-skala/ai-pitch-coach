@@ -125,7 +125,7 @@
     "pause_ratio": {
       "label": "문장 중간 쉼 비율",
       "unit": "%",
-      "source": "전사문",
+      "source": "전사문+음성",
       "fmt": 0,
       "pct": true
     }
