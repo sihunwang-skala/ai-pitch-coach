@@ -28,21 +28,39 @@ def sentences(text):
         (12/4 W9 배포 시험: 한빛시 제안 #29 메시지 4개 모두 candidates []). observe_pause도 같은 나누기를 써서
         빈 줄이 낀 anchor를 세 조각으로 보고 보류했다
     """
-    return [m for m in SENTENCE.finditer(text or "") if m[0].strip()]
+    # 글자·숫자가 하나도 없는 조각(빈 줄, 대본의 끊어 읽기 표시 " //")도 대사가 아님 — 쉼을 "//" 앞에 권하지 않게
+    return [m for m in SENTENCE.finditer(text or "") if re.search(r"[가-힣A-Za-z0-9]", m[0])]
+
+
+# [설계값] 메시지 문장으로 볼 최소 겹친 낱말 수(메시지·원문 공통 낱말이 이보다 적으면 그 수). 1이면 "한빛시"처럼 흔한 낱말 하나만 든
+# 인사 문장도 메시지 문장이 되어 엉뚱한 곳에 쉼을 권함 → 2 (W9 한빛시 대본에서 메시지 문장은 3~4개 겹침)
+MIN_SHARED_TERMS = 2
 
 
 def pause_candidates(message_text, script_quote, source_quote):
-    """추천은 원문 근거와 메시지에 걸친 인접 두 대사의 실제 부분 문자열만 인용한다."""
+    """추천은 원문 근거와 메시지에 걸친 인접 두 대사의 실제 부분 문자열만 인용한다.
+
+    메시지 문장 = 메시지·원문 공통 낱말이 가장 많이 든 대사(MIN_SHARED_TERMS 이상). 그 문장과 **다음 대사**(마지막 대사면 앞 대사)
+    사이를 쉼 자리로 고른다. 예전엔 이웃한 두 대사가 **모두** 메시지 낱말을 가져야 해서, 메시지를 한 문장에 담는 실제 대본에서는
+    후보가 거의 안 나왔다(12/4 W9 배포 시험, 사용자 결정 B). 숫자 검사(대사의 숫자는 원문 안, 메시지 숫자와 겹침)는 그대로
+    """
     common = terms(message_text) & terms(source_quote)
     if not common:
         return []
+    need = min(MIN_SHARED_TERMS, len(common))
     source_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(source_quote)}
     message_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(message_text)}
     matches = sentences(script_quote)  # 빈 줄 조각은 빼고 이웃한 대사끼리 (W9 12/4)
-    for first, second in zip(matches, matches[1:]):
-        if not (terms(first[0]) & common and terms(second[0]) & common):
+    shared = [len(terms(m[0]) & common) for m in matches]
+    # ① 예전 규칙: 이웃한 두 대사가 모두 공통 낱말을 가짐(메시지가 두 문장에 걸친 경우) ② 메시지 문장(겹친 낱말이 많은 대사부터,
+    #    같으면 앞 대사부터)과 다음 대사, 마지막이면 앞 대사
+    pairs = [(i, i + 1) for i in range(len(matches) - 1) if shared[i] and shared[i + 1]]
+    for i in sorted((i for i, n in enumerate(shared) if n >= need), key=lambda i: (-shared[i], i)):
+        pairs += [(i, i + 1), (i - 1, i)]
+    for a, b in pairs:
+        if a < 0 or b >= len(matches):
             continue
-        anchor = script_quote[first.start():second.end()].strip()
+        anchor = script_quote[matches[a].start():matches[b].end()].strip()
         numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(anchor)}
         if not numbers.issubset(source_numbers):
             continue
@@ -55,7 +73,10 @@ def pause_candidates(message_text, script_quote, source_quote):
 
 def normalized(text):
     # ‘9.5%’와 ‘95%’를 구별하고, STT의 문장부호·띄어쓰기 차이는 허용한다.
-    return re.sub(r"\s+|[!?。]|(?<!\d)\.|\.(?!\d)", "", text).casefold()
+    # 대본의 무대 지시("[손 들기]")·끊어 읽기 표시("/", "//")와 숫자 밖 쉼표는 말하지 않는 글자라 뺀다 — 남아 있으면 받아 적은 단어와
+    # 정렬되지 않아 쉼 관측이 늘 보류됨(12/4 W9 한빛시 대본, 사용자 결정 B). 숫자 안 쉼표("1,200")는 남김
+    text = re.sub(r"\[[^\]]*\]|/", "", text)
+    return re.sub(r"\s+|[!?。]|(?<!\d)\.|\.(?!\d)|(?<!\d),|,(?!\d)", "", text).casefold()
 
 
 def observe_pause(plan, words):
