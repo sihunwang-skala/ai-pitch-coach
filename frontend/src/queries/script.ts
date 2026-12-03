@@ -1,7 +1,13 @@
 // src/queries/script.ts — 발표 스크립트 조회·저장·AI로 고치기 훅
 import { useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getScript, importScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  deleteScriptImport,
+  getScript,
+  importScript,
+  rewriteScriptSlide,
+  updateScriptSlide,
+} from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
 import { runDraft } from '@/pages/Script/draftBlank';
 import type { ScriptRewriteMode, ScriptView } from '@/types/api';
@@ -94,16 +100,31 @@ export function useRewriteSlideMutation(proposalId: number) {
   });
 }
 
-// 발표 대본 파일 올리기 (자료 올리기) — 넣은 뒤 스크립트를 다시 받음
+// 대본을 올리거나 지운 뒤 다시 받을 것: 사전 코칭(대본 판본이 바뀜) · 제안 홈과 내 제안 목록(② 완료 표시) · 스크립트
+// 스크립트 다시 받기를 기다려서 돌려줌 → 받는 동안 mutation이 끝나지 않아 '발표 대본' 줄이 빈 칸으로 깜빡이지 않음
+function refreshAfterScriptImport(queryClient: QueryClient, proposalId: number): Promise<void> {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.coachingPlans(proposalId) });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.proposals() });
+  return queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) });
+}
+
+// 발표 대본 파일 올리기 (자료 올리기) — 넣은 뒤 스크립트를 다시 받음 (올린 대본 기록 importedFile도 여기로 옴)
 export function useImportScriptMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (file: File) => importScript(proposalId, file),
-    onSettled: () => {
-      // 대본이 통째로 바뀌니 사전 코칭도 다시 받음 (판본이 바뀜)
-      void queryClient.invalidateQueries({ queryKey: queryKeys.coachingPlans(proposalId) });
-      return queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) });
-    },
+    onSettled: () => refreshAfterScriptImport(queryClient, proposalId),
+  });
+}
+
+// 올린 발표 대본 지우기 (자료 올리기 '발표 대본' 줄의 ✕) — 기록과 모든 장의 글이 비어서 같은 것들을 다시 받음
+// 스크립트를 다시 받으면 필수 자료 판단(useRequirementContext의 hasScript)도 같은 캐시라 같이 바뀜
+export function useDeleteScriptImportMutation(proposalId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => deleteScriptImport(proposalId),
+    onSettled: () => refreshAfterScriptImport(queryClient, proposalId),
   });
 }
 

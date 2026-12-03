@@ -124,7 +124,8 @@ export function homeSteps(home: ProposalHomeView, proposalId: number): HomeStep[
     {
       label: '발표 스크립트',
       note: showNotes ? '선택' : null,
-      state: 'todo', // 스크립트를 다 썼는지는 홈 API에 없음 → 선택 단계로만 보여 줌
+      // 발표 대본을 올렸으면 완료. 선택 단계라 지금 단계(current)는 되지 않음
+      state: home.scriptImported ? 'done' : 'todo',
       path: paths.script(proposalId),
     },
     {

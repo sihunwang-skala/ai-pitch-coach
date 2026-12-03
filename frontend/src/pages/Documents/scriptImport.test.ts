@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { checkScriptSize, describeImport } from './scriptImport';
+import { checkScriptSize, describeImport, getImportedFileText } from './scriptImport';
+
+describe('getImportedFileText', () => {
+  it('올린 대본은 파일 이름과 올린 때', () => {
+    expect(
+      getImportedFileText({ fileName: '발표대본.docx', importedAt: '2026-12-04T14:20:31.123' }),
+    ).toBe('발표대본.docx · 12.04 14:20');
+  });
+});
 
 describe('describeImport', () => {
   it('장 표시로 나눴으면 넣은 장 수만', () => {
