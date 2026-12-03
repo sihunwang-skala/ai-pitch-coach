@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -45,6 +46,8 @@ class QaTalkClientTest {
         });
         server.createContext("/api/talk/end", exchange ->
                 reply(exchange, 409, "{\"ok\": false, \"code\": \"unknown_talk\", \"error\": \"시작되지 않은 발표예요\"}"));
+        server.createContext("/api/talk/delivery", exchange ->
+                reply(exchange, 200, "{\"ok\": true, \"received\": 1, \"ignored\": 0}"));
         server.createContext("/api/talk/abc123/ticket", exchange ->
                 reply(exchange, 200, "{\"ticket\": \"t-1\", \"expires_in\": 120}"));
         server.createContext("/api/talk/lost/ticket", exchange ->
@@ -138,6 +141,26 @@ class QaTalkClientTest {
         assertThat(reply.body().path("review_state").path("practice").asInt()).isEqualTo(2);
         assertThat(requests.getFirst()).startsWith("/api/talk/abc123/next_round secret-token-1234 ")
                 .contains("\"add\":[\"보안 인증은요?\"]").contains("\"remove\":[]");
+    }
+
+    @Test
+    void 발표_미흡_지적은_findings로_그대로_보내고_한도를_넘으면_앞에서부터_자름() throws Exception { // 넘기면 Q&A가 422 (#300)
+        assertThat(client.sendDelivery("abc123",
+                JSON.readTree("[{\"code\": \"SLOW_SPEECH\", \"quote\": \"기본 단계에 35퍼센트\"}]"), 1))
+                .isEqualTo(QaResult.OK);
+        assertThat(requests.getFirst()).startsWith("/api/talk/delivery secret-token-1234 ")
+                .contains("\"talk_id\":\"abc123\"")
+                .contains("\"findings\":[{\"code\":\"SLOW_SPEECH\",\"quote\":\"기본 단계에 35퍼센트\"}]");
+
+        StringBuilder many = new StringBuilder("[");
+        for (int i = 0; i < QaTalkClient.MAX_FINDINGS + 3; i++) {
+            many.append(i == 0 ? "" : ",").append("{\"n\": ").append(i).append('}');
+        }
+        client.sendDelivery("abc123", JSON.readTree(many.append(']').toString()), 1);
+        String body = requests.get(1).substring(requests.get(1).indexOf('{'));
+        JsonNode sent = JSON.readTree(body).path("findings");
+        assertThat(sent).hasSize(QaTalkClient.MAX_FINDINGS);
+        assertThat(sent.get(0).path("n").asInt()).isZero();
     }
 
     @Test

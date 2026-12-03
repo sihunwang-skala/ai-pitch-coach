@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -52,6 +53,16 @@ class QaTicketServiceTest {
         verify(liveQaRelay, never()).startTalk(7L, "abc123");
         // 녹화 끝의 최종 전사가 안 갔을 수 있어 리포트 전사로 한 번 (이미 끝났으면 Q&A가 무시·거절, #157 인서 님 1)
         verify(qaTalkClient).sendEnd(eq("abc123"), eq("안녕하세요. 발표를 시작하겠습니다."), eq(0), eq(0), anyInt());
+        // 분석 뒤 보낸 발표 미흡 지적이 최종 전사보다 먼저 가서 문장을 못 찾았을 수 있어 한 번 더 (#300)
+        verify(liveQaRelay).sendFindings("abc123", REPORT);
+    }
+
+    @Test
+    void 발표_미흡_지적_다시_보내기가_예외여도_접속권은_넘김() {
+        when(qaTalkClient.requestTicket("abc123")).thenReturn(new QaTicket(QaResult.OK, "t-1", 120));
+        doThrow(new IllegalStateException("깨진 리포트")).when(liveQaRelay).sendFindings(anyString(), anyString());
+
+        assertThat(service.issue(7L)).isEqualTo(new QaTicketResponse("t-1", 120));
     }
 
     @Test
