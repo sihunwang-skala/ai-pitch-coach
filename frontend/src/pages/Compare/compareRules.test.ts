@@ -16,6 +16,7 @@ import {
   qaCompare,
   quickFrom,
   scoreDelta,
+  scoreSegments,
   scoreTicks,
   singleTiles,
   timeCompare,
@@ -90,6 +91,28 @@ describe('발표 점수', () => {
   it('가장 높은 점수의 회차', () => {
     expect(bestRound(rounds)).toBe(third);
     expect(bestRound([{ ...first, total100: null }])).toBeNull();
+  });
+
+  it('채점 버전이 다르거나 없으면 점수 차이와 최고점을 판단하지 않음', () => {
+    const updated = { ...third, rubricVersion: '1.1+msg' };
+    const pair = { from: first, to: updated };
+    expect(scoreDelta(pair)).toBeNull();
+    expect(itemScoreRows(pair)[0]).toMatchObject({ from: 66, to: 74, delta: null });
+    expect(bestRound([first, updated])).toBeNull();
+    expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
+    expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
+      [{ index: 0, score: 69 }, { index: 1, score: 74 }],
+      [{ index: 2, score: 78 }, { index: 3, score: 80 }],
+    ]);
+  });
+
+  it('같은 채점 버전이라도 총점 항목이 다르면 총점만 따로 표시함', () => {
+    const partial = { ...third, totalItems: ['speech_rate', 'delivery'] };
+    const pair = { from: first, to: partial };
+    expect(scoreDelta(pair)).toBeNull();
+    expect(itemScoreRows(pair)[0].delta).toEqual({ text: '+8', tone: 'good' });
+    expect(bestRound([first, partial])).toBeNull();
+    expect(scoreSegments([first, partial])).toEqual([]);
   });
 });
 

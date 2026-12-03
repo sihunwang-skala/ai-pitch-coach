@@ -834,10 +834,16 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         return float(np.mean(x)) if len(x) >= 5 else np.nan
 
     m, series, events = {}, {}, {"hesitations": [], "fillers": []}
+    # 대본에 없는 말버릇 낱말("그러니까")도 군말 — 군말로 세면서 말 속도 음절에도 넣던 것을 막으려고 위로 올림(구현기록 218)
+    tokens = None
+    if script and script.strip():
+        from collections import Counter
+        tokens = Counter(re.sub(r"[^가-힣 ]", " ", re.sub(r"\[[^\]]*\]", " ", script)).split())
+    fill = lambda w: is_filler(w["word"]) or filler_marker(w["word"], tokens)  # noqa: E731 — 군말 하나의 기준
     if words:
-        # ── 1) 평균 말 속도: 군말을 뺀 음절 수 / 말한 시간(1초+ 멈춤 뺌)
+        # ── 1) 평균 말 속도: 군말(음·어 + 대본에 없는 말버릇 낱말)을 뺀 음절 수 / 말한 시간(1초+ 멈춤 뺌)
         st, _ = speaking_time(words, voiced=voiced)
-        syl = sum(syllables(w["word"]) for w in words if not is_filler(w["word"]))
+        syl = sum(syllables(w["word"]) for w in words if not fill(w))
         m["spm"] = syl / st * 60 if st > 0 else None
 
         # ── 2) 10초 창별 속도 → 빠른 구간 비율 (창 안에서 3초 이상 말했을 때만)
@@ -846,21 +852,22 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         for a in np.arange(t0, dur, win):  # 발표 시작부터 10초 창 (start=0이면 예전과 같음)
             st_w, ws = speaking_time(words, a, a + win, voiced=voiced)
             if st_w >= 3:
-                s = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
+                s = sum(syllables(w["word"]) for w in ws if not fill(w))
                 windows.append({"start": float(a), "end": float(min(a + win, dur)), "spm": s / st_w * 60})
         m["fast_ratio"] = (sum(w["spm"] > seg["fast_spm"] for w in windows) / len(windows)) if windows else None
         events["rate_windows"] = windows
 
         # ── 3) 군말: 받아 적은 "음·어" + 대본에 없는 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어" → 분당 횟수 (구현기록 41)
-        tokens = None
-        if script and script.strip():
-            from collections import Counter
-            tokens = Counter(re.sub(r"[^가-힣 ]", " ", re.sub(r"\[[^\]]*\]", " ", script)).split())
-        fl = [w for w in words if is_filler(w["word"]) or filler_marker(w["word"], tokens)]
+        fl = [w for w in words if fill(w)]
         said = [{"t": w["start"], "end": w["end"], "word": w["word"], "source": "words"} for w in fl]
         events["fillers"] = sorted((f for f in said + filler_sounds(audio, voiced, said) if f["t"] >= t0 - 1e-6),
                                    key=lambda f: f["t"])
-        minutes = max(dur - t0, 1) / 60  # 분당 횟수는 발표 길이로(점검 대화 시간 뺌, 최소 1초)
+        # 분당 횟수의 분모 = 첫 말 ~ 마지막 말 구간(speech_window: 앞 1초·뒤 1.5초 여유). 예전엔 녹화 전체 길이라
+        # 앞뒤 대기가 길수록 군말·멈춤이 적게 계산됐다 — 녹화 300초 중 말한 구간 120초·군말 10회면 2.0회/분(5.0점), 이제 약 4.8회/분(구현기록 218)
+        sw = speech_window(words, dur)
+        sw["start"] = max(sw["start"], t0)  # 첫 말 직전 여유가 준비 구간으로 들어가지 않게 한다.
+        events["speech_window"] = sw
+        minutes = max(sw["end"] - sw["start"], 1.0) / 60
         m["filler_per_min"] = len(events["fillers"]) / minutes
         # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)
         m["filler_count"] = len(events["fillers"])
@@ -937,7 +944,7 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
     series["spm"] = []
     for i in range(n):
         st_w, ws = speaking_time(words, i - 3, i + 3, voiced=voiced)
-        s = sum(syllables(w["word"]) for w in ws if not is_filler(w["word"]))
+        s = sum(syllables(w["word"]) for w in ws if not fill(w))
         series["spm"].append(round(s / st_w * 60) if st_w >= 1.5 else None)
     return m, series, events, dur
 
