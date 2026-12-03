@@ -1,17 +1,9 @@
 // pages/Report/exportRules.ts — 리포트 내보내기 창에서 "무엇을 넣고, 글자로는 어떻게 쓸지" (화면 없이 계산만)
-import { STRATEGY_META } from '@/constants/presentationStrategy';
-import type {
-  CompareView,
-  PresentationStrategy,
-  QaAnswerItem,
-  QaReport,
-  ReportAlert,
-  ReportView,
-} from '@/types/api';
+import type { CompareView, QaAnswerItem, QaReport, ReportAlert, ReportView } from '@/types/api';
 import { formatClock } from '@/utils/duration';
 import { formatMonthDay, formatTime } from '@/utils/date';
 import { toMetricText } from '@/pages/Compare/metricText';
-import { deliveryVerdict, strategyVerdict, type Verdict } from './overallRules';
+import { type CoachingCard, checkRows, coachingCards, contextLabel } from './coachingRules';
 import {
   evaluatorCountsText,
   evaluatorName,
@@ -21,6 +13,7 @@ import {
   verdictCounts,
 } from './qaReportRules';
 import { fileSafeTitle, pickNextFocus, pickProblems, printTitle } from './reportRules';
+import type { ReportWithScenes } from './sceneTypes';
 
 export type ExportFormat = 'pdf' | 'png' | 'text';
 
@@ -183,44 +176,50 @@ function qaText(qa: QaExport): string {
   return lines.join('\n');
 }
 
-// 종합 평가 한 칸 → 줄들 (화면 박스와 같은 순서: 첫 줄 → 칩 · 문제 → 고칠 것)
-function verdictLines(title: string, verdict: Verdict): string[] {
-  const lines = [title, verdict.headline];
-  verdict.lines.forEach((line) => {
-    lines.push(`- [${line.tag}] ${line.text}`);
-    if (line.fix !== null) lines.push(`  → ${line.fix}`);
-  });
+// 고칠 것 한 칸 → 줄들 (화면 CoachingCards의 칸과 같은 순서: 분류 · 시각 — 행동 제목 / 한 문장 / 고른 목표 결과 / 엔진이 본 것 · 확실도)
+function cardLines(card: CoachingCard, index: number): string[] {
+  const time = card.t0 === null ? null : formatClock(Math.round(card.t0));
+  const head = [card.category, time].filter((part) => part !== null).join(' · ');
+  const lines = [`${index + 1}. ${head} — ${card.headline}`, `   ${card.description}`];
+  if (card.planNote !== null) lines.push(`   ${card.planNote}`);
+  // 요약 규칙 칸(옛 리포트)은 설명이 곧 근거라 따로 없음 — 화면과 같게
+  const evidence =
+    card.source === 'summary'
+      ? ''
+      : [card.what, card.confidence].filter((part) => part !== null && part !== '').join(' · ');
+  if (evidence !== '') lines.push(`   ${evidence}`);
   return lines;
 }
 
-// 리포트 맨 위 '종합 평가' 두 칸 (PDF·그림은 두 탭을 다 펼친 것과 같음, #305)
-// strategy: undefined = 제안 정보를 못 받아 모름 → 전략별 칸은 뺌 (안 골랐다고 잘못 말하지 않게) · null = 안 골랐음
-export function overallText(report: ReportView, strategy?: PresentationStrategy | null): string {
-  const lines = ['종합 평가', ...verdictLines('[말 · 시선 · 행동]', deliveryVerdict(report))];
-  if (strategy === undefined) return lines.join('\n');
-  const byStrategy = strategyVerdict(report, strategy);
-  lines.push('');
-  if (strategy === null || byStrategy === null) {
-    lines.push(
-      '[전략별 평가]',
-      '제안 전략을 아직 고르지 않았어요. 제안 정보 수정에서 고르면 그 발표에 맞춰 평가해요.',
-    );
-  } else {
-    lines.push(...verdictLines(`[전략별 · ${STRATEGY_META[strategy].label}]`, byStrategy));
-  }
+// 리포트 '종합 평가' — 화면 첫 화면의 고칠 것(최대 3칸)과 펼친 상세의 유형별 확인 항목 (W-B7, 작업 명세 F3)
+// 유형은 지금 제안의 유형이 아니라 그 회차를 분석할 때 쓴 기준(report.context) — 화면 상세와 같게
+export function overallText(report: ReportWithScenes): string {
+  const screen = coachingCards(report);
+  const lines = ['이번 회차에서 고칠 것'];
+  if (screen.cards.length === 0) lines.push('이번 회차에서 짚을 장면을 찾지 못했어요.');
+  screen.cards.forEach((card, index) => lines.push(...cardLines(card, index)));
+  screen.holds.forEach((hold) => lines.push(`[측정 보류] ${hold}`));
+
+  const rows = checkRows(report);
+  lines.push('', `${contextLabel(report.context)} 확인 항목`);
+  if (rows.length === 0) lines.push('이 회차에는 유형별 확인 항목이 없어요.');
+  rows.forEach((row) => {
+    lines.push(`- [${row.status}] ${row.label}`);
+    if (row.quote !== null) lines.push(`  “${row.quote}”`);
+    if (row.wait !== null) lines.push(`  ${row.wait}`);
+    if (row.note !== null) lines.push(`  ${row.note}`);
+  });
   return lines.join('\n');
 }
 
 // "글자만 복사" — 메일 본문에 붙일 수 있게 제목 줄과 빈 줄로 묶음
 // report는 발표 리포트·장면·회차 비교를 넣을 때만 씀 (질의응답만이면 null이어도 됨)
-// strategy: 제안 전략 — 발표 리포트의 종합 평가 '전략별' 칸에 씀. 제안 정보를 못 받았으면 undefined (그 칸을 뺌)
 export function exportText(
   report: ReportView | null,
   contents: ExportContents,
   compare: CompareView | null,
   qa: QaExport | null,
   proposalTitle: string,
-  strategy?: PresentationStrategy | null,
 ): string {
   const blocks: string[] = [];
   const withAttempt = report !== null && needsAttempt(contents);
@@ -234,7 +233,7 @@ export function exportText(
 
   if (withAttempt && contents.report) {
     const { score, items, header } = report;
-    const lines = ['■ 발표 리포트', overallText(report, strategy), ''];
+    const lines = ['■ 발표 리포트', overallText(report), ''];
     lines.push(
       score.total100 === null
         ? '이번 발표 점수: 측정 못 함'

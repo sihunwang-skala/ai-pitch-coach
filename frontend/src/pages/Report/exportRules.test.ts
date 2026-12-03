@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { QaReport, ReportAlert, ReportView } from '@/types/api';
 import { MOCK_REPORT } from '@/mocks/attempts';
-import { deliveryVerdict } from './overallRules';
+import { withMockScenes } from '@/mocks/reportScenes';
+import { coachingCards } from './coachingRules';
 import {
   exportFileName,
   exportText,
@@ -256,47 +257,72 @@ describe('exportText', () => {
   });
 });
 
-// 종합 평가는 근거(숫자·말버릇·지표)까지 읽어서 실제 모양의 예시 리포트로
-const FULL = MOCK_REPORT;
+// 종합 평가 = 화면 첫 화면의 고칠 것 + 펼친 상세의 유형별 확인 항목 (W-B7, 작업 명세 F3)
+// 유형은 리포트의 context(분석 당시 기준)로 — 회차마다 모양: 1회차 옛 리포트, 2회차 청중 참여형, 3회차 설득형
+const OLD = MOCK_REPORT;
+const ENGAGEMENT = withMockScenes(MOCK_REPORT, 2);
+const PERSUASIVE = withMockScenes(MOCK_REPORT, 3);
+const NO_TYPE = { ...PERSUASIVE, context: [], items: MOCK_REPORT.items };
 
-describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
-  it('말·시선·행동 칸: 첫 줄 → [칩] 문제 → 고칠 것, 화면 박스와 같은 순서', () => {
-    const text = overallText(FULL, 'PERSUASIVE');
-    const delivery = deliveryVerdict(FULL);
-    expect(text.split('\n').slice(0, 3)).toEqual([
-      '종합 평가',
-      '[말 · 시선 · 행동]',
-      delivery.headline,
+describe('종합 평가 — 글자만 복사 (W-B7)', () => {
+  it('설득형: 고칠 것 세 칸을 화면 순서대로, 엔진이 본 것·확실도·측정 보류, 설득형 확인 항목', () => {
+    const text = overallText(PERSUASIVE);
+    expect(text.split('\n').slice(0, 4)).toEqual([
+      '이번 회차에서 고칠 것',
+      '1. 핵심 문장 · 03:22 — 핵심 문장은 “음” 없이',
+      '   군말을 쉬는 시간으로 바꾸고 문장을 시작해 보세요.',
+      '   핵심 문장 직전에 군말이 들렸어요. · 확실도 보통',
     ]);
-    delivery.lines.forEach((line) => {
-      expect(text).toContain(`- [${line.tag}] ${line.text}`);
-      if (line.fix !== null) expect(text).toContain(`  → ${line.fix}`);
+    // 화면과 같은 칸만, 같은 순서로 (최대 세 칸)
+    const headlines = coachingCards(PERSUASIVE).cards.map((card) => card.headline);
+    expect(headlines).toHaveLength(3);
+    expect(text.indexOf(headlines[0])).toBeLessThan(text.indexOf(headlines[1]));
+    expect(text.indexOf(headlines[1])).toBeLessThan(text.indexOf(headlines[2]));
+    expect(text).not.toContain('4. ');
+    expect(text).toContain('[측정 보류] 상체가 화면에 다 들어오지 않아 손짓은 재지 못했어요');
+    expect(text).toContain('설득형 기준 확인 항목');
+    expect(text).toContain('- [확인됨] 요청을 분명히 말함\n  “이번 사업을 저희에게 맡겨 주십시오”');
+    expect(text).toContain('- [안 됨] 요청의 근거를 숫자로 댐');
+  });
+
+  it('청중 참여형: 질문 뒤 쉼 0초·양수·못 잼, P2 판단 보류 설명', () => {
+    const text = overallText(ENGAGEMENT);
+    expect(text).toContain('청중 참여형 기준 확인 항목');
+    expect(text).toContain('  질문 뒤 2.4초 기다렸어요');
+    expect(text).toContain('  질문 뒤 바로 이어 말했어요 (0초)');
+    expect(text).toContain('  질문 뒤 쉼은 재지 못했어요');
+    expect(text).toContain('- [판단 보류] 청중 반응을 받아 이어 감');
+    expect(text).toContain('혼자 찍은 연습이라 청중 반응은 확인할 수 없어요');
+    expect(text).not.toContain('설득형');
+  });
+
+  it('유형 없음: 공통 기준, 확인 항목이 없다고', () => {
+    const text = overallText(NO_TYPE);
+    expect(text).toContain('공통 기준 확인 항목\n이 회차에는 유형별 확인 항목이 없어요.');
+  });
+
+  it('엔진 장면이 없는 옛 리포트: 요약 규칙 칸만, 근거·확실도 줄 없이', () => {
+    const text = overallText(OLD);
+    const cards = coachingCards(OLD).cards;
+    expect(cards.length).toBeGreaterThan(0);
+    cards.forEach((card) => expect(text).toContain(`— ${card.headline}\n   ${card.description}`));
+    expect(text).not.toContain('확실도');
+    expect(text).toContain('공통 기준 확인 항목');
+  });
+
+  it('전략 이름·기업 발표·단서 숫자는 쓰지 않음', () => {
+    [OLD, ENGAGEMENT, PERSUASIVE, NO_TYPE].forEach((report) => {
+      const text = overallText(report);
+      expect(text).not.toMatch(/전략|기업 발표|평가위원|단서/);
     });
   });
 
-  it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)도 짚음', () => {
-    const text = overallText(FULL, 'PERSUASIVE');
-    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
-    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(
-      text.indexOf('[전략별 · 공격적·설득형 발표]'),
-    );
-    expect(text).toContain('48초');
-  });
-
-  it('전략을 안 골랐으면 고르라고, 제안 정보를 못 받았으면(undefined) 전략별 칸을 뺌', () => {
-    expect(overallText(FULL, null)).toContain('[전략별 평가]\n제안 전략을 아직 고르지 않았어요.');
-    const unknown = overallText(FULL, undefined);
-    expect(unknown).not.toContain('[전략별');
-    expect(unknown).not.toContain('고르지 않았어요');
-  });
-
   it('발표 리포트를 넣으면 점수보다 앞에, 안 넣으면 없음', () => {
-    const text = exportText(FULL, { ...NONE, report: true }, null, null, 'A', 'PERSUASIVE');
-    expect(text).toContain('■ 발표 리포트\n종합 평가\n[말 · 시선 · 행동]');
-    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
-    expect(text.indexOf('종합 평가')).toBeLessThan(text.indexOf('이번 발표 점수'));
-    expect(
-      exportText(FULL, { ...NONE, scenes: true }, null, null, 'A', 'PERSUASIVE'),
-    ).not.toContain('종합 평가');
+    const text = exportText(PERSUASIVE, { ...NONE, report: true }, null, null, 'A');
+    expect(text).toContain('■ 발표 리포트\n이번 회차에서 고칠 것\n1. ');
+    expect(text.indexOf('이번 회차에서 고칠 것')).toBeLessThan(text.indexOf('이번 발표 점수'));
+    expect(exportText(PERSUASIVE, { ...NONE, scenes: true }, null, null, 'A')).not.toContain(
+      '이번 회차에서 고칠 것',
+    );
   });
 });
