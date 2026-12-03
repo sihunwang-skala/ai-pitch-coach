@@ -154,6 +154,31 @@ class PickSlideMarksTest(unittest.TestCase):
         used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.0}, {"n": 3, "t": 19.5}])
         self.assertEqual(pages(used), [1, None, 3])
 
+    def test_one_line_is_not_given_to_two_separate_unknown_segments(self):
+        # 지원 님 재현: (0초 미상) → (20초 2장) → (20.5초 미상), slide_id가 모두 다르고 3장 첫 대사가 19.8초
+        # 예전에는 앞·뒤 미상 구간이 같은 대사를 각각 가져가 3장 → 2장 → 3장
+        marks = [mark(0.0, 1, None, 1), mark(20.0, 2, 2, 2), mark(20.5, 3, None, 3)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 3, "t": 19.8}])
+        self.assertEqual(pages(used), [None, 2, None])
+
+    def test_line_candidate_of_one_unknown_segment_still_fills(self):
+        # 대사가 미상 구간 하나의 후보일 때는 그대로 채움 (위 보류가 다른 경우까지 막지 않게)
+        marks = [mark(0.0, 1, None, 1), mark(20.0, 2, 2, 2), mark(40.0, 3, None, 3)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.5}, {"n": 3, "t": 41.0}])
+        self.assertEqual(pages(used), [1, 2, 3])
+
+    def test_number_checks_get_original_video_marks(self):
+        # 지원 님 재현: 대본으로 채운 쪽 번호가 숫자 대조(slide_check)에 들어가면 영상에서 확인하지 않은 장을 정식 비교로 셈
+        # → 시간표에는 채운 표시, 숫자 대조에는 원래 영상 표시 (채우기 전, 고치지 않은 목록 그대로)
+        marks = [mark(0.0, 1, None, 1), mark(10.0, 2, 2, 2)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.5}])
+        self.assertEqual(pages(used), [1, 2])
+        self.assertIs(pipeline.number_check_marks({}, marks), marks)
+        self.assertEqual([m["page"] for m in pipeline.number_check_marks({}, marks)], [None, 2])
+        # 영상 표시가 없으면(실시간 등) 요청에 온 표시 그대로 — 예전과 같음
+        manual = [{"n": 3, "t": 5.0}]
+        self.assertIs(pipeline.number_check_marks({"slides": manual}, []), manual)
+
     def test_known_pages_untouched_and_input_not_mutated(self):
         marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
         estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 26.0}]
