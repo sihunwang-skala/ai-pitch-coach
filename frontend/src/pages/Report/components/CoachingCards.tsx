@@ -1,7 +1,7 @@
 // pages/Report/components/CoachingCards.tsx — 리포트 첫 화면: 이번 회차에서 고칠 것 최대 세 장 (W-F2, 작업 명세 F3)
 // 모양은 아래 근거 카드 셋(EvidenceCards)·문제 구간 목록과 같게 (12/3 인서 님 피드백)
-//   색 막대 · 제목 'N장 · 무엇' · 엔진이 본 것(회색) · 메시지 글(따옴표 상자) · 내가 고른 목표와 결과 칩 · → 다음 연습
-//   · ▶ 장면 보기 · 이 문장 다시 말하기
+//   색 막대 · 제목 'N장 · 무엇' · 엔진이 본 것(회색) · 상자[메시지 인용 · 내가 고른 목표와 결과 칩 · → 다음 연습 · ▶ 장면 보기]
+//   · 확실도 · 이 문장 다시 말하기
 // 메시지 ID(M1)·엔진 용어(측정/관찰)·총점·단서 개수는 여기 쓰지 않음 — 점수는 접힌 상세(ReportDetail)에서
 import { useId } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -82,26 +82,29 @@ function CoachingCardItem({
       <span className={`${styles.accent} ${accentOf(card)}`} aria-hidden="true" />
       <h3 className={styles.title}>{card.title}</h3>
       {card.what !== '' && <p className={styles.sub}>{card.what}</p>}
-      {card.messageText !== null && (
-        <p className={styles.quoteBox}>
+      {/* 근거 카드(빠뜨린 메시지)처럼 한 상자에: 메시지 인용 · 고른 목표 · → 다음 연습 · ▶ 장면 보기 */}
+      <div className={styles.box}>
+        {card.messageText !== null && (
           <strong className={styles.quote}>“{card.messageText}”</strong>
-        </p>
-      )}
-      {card.plan !== null && (
-        <PlanBox instruction={card.plan.instruction} observation={card.observation} />
-      )}
-      {card.next !== null && <p className={styles.next}>→ {card.next}</p>}
-      <footer className={styles.foot}>
+        )}
+        {card.plan !== null && (
+          <PlanBox instruction={card.plan.instruction} observation={card.observation} />
+        )}
+        {card.next !== null && <span className={styles.next}>→ {card.next}</span>}
         {card.t0 !== null && (
           <SeekButton sec={card.t0} label="장면 보기" canSeek={canSeek} onSeek={onSeek} />
         )}
-        {card.confidence !== null && <span className={styles.muted}>{card.confidence}</span>}
-        {messageId !== null && onPractice !== null && (
-          <button type="button" className={styles.practice} onClick={() => onPractice(messageId)}>
-            이 문장 다시 말하기
-          </button>
-        )}
-      </footer>
+      </div>
+      {(card.confidence !== null || (messageId !== null && onPractice !== null)) && (
+        <footer className={styles.foot}>
+          {card.confidence !== null && <span className={styles.muted}>{card.confidence}</span>}
+          {messageId !== null && onPractice !== null && (
+            <button type="button" className={styles.practice} onClick={() => onPractice(messageId)}>
+              이 문장 다시 말하기
+            </button>
+          )}
+        </footer>
+      )}
     </li>
   );
 }

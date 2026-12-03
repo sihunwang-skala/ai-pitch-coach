@@ -79,16 +79,21 @@
   color: var(--color-text-sub);
 }
 
-/* 메시지 글 — 근거 카드의 따옴표 상자와 같게 */
-.quoteBox {
+/* 근거 카드의 상자와 같게 — 메시지 인용 · 목표 · 다음 연습 · 장면 보기 */
+.box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   width: 100%;
   padding: var(--space-3-5) var(--space-4);
+  border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-primary-softer);
 }
 
 .quote {
-  font-size: var(--font-md);
+  font-size: var(--font-title);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
 }
@@ -113,10 +118,9 @@
   color: var(--color-primary);
 }
 
-/* → 다음 연습 (종합 평가의 '→ 고칠 것' 줄과 같은 말투) */
+/* → 다음 연습 */
 .next {
   font-size: var(--font-md);
-  font-weight: var(--font-weight-bold);
   line-height: var(--line-height);
 }
 
@@ -127,7 +131,6 @@
   gap: var(--space-2) var(--space-4);
   width: 100%;
   margin-top: auto;
-  padding-top: var(--space-2);
 }
 
 .practice {
