@@ -2,7 +2,6 @@
 // 분석 중: 단계 줄 + 이용 팁 / 실패: 멈춘 단계와 이유, 다시 하기 버튼 (피그마 v3-B '분석 실패 모달') / 끝남: 발표 리포트로 이동
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { isQaLocked } from '@/pages/Qa/qaLock';
 import {
@@ -10,6 +9,7 @@ import {
   useAttemptsQuery,
   useCancelAttemptMutation,
 } from '@/queries/attempts';
+import skeleton from '@/styles/skeleton.module.css';
 import type { AnalysisStage, VideoSource } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
 import { getFailedStage, toKnownStage } from '../analysisStage';
@@ -128,7 +128,7 @@ export function AnalysisDialog({
             분석 상태를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.
           </p>
         ) : (
-          <Loading />
+          <AnalysisSkeleton />
         )
       ) : data.status === 'FAILED' ? (
         <FailedBody
@@ -294,5 +294,25 @@ function FailedBody({
         </button>
       </div>
     </>
+  );
+}
+
+// 회차 상태를 처음 받는 동안: 분석 중 본문(제목 · 안내 한 줄 · 진행 막대 · 이용 팁 · 아래 안내)을 같은 자리에 회색으로
+function AnalysisSkeleton() {
+  return (
+    <div className={styles.skeleton} role="status" aria-label="분석 상태를 불러오고 있어요">
+      <span className={`${skeleton.bone} ${styles.boneTitle}`} aria-hidden="true" />
+      <span className={`${skeleton.bone} ${styles.boneText}`} aria-hidden="true" />
+      <span className={`${skeleton.bone} ${styles.boneBar}`} aria-hidden="true" />
+      <div className={styles.tip} aria-hidden="true">
+        <span className={`${skeleton.bone} ${styles.boneTipIcon}`} />
+        <div className={styles.tipBody}>
+          <span className={`${skeleton.bone} ${styles.boneTipHead}`} />
+          <span className={`${skeleton.bone} ${styles.boneTipLine}`} />
+          <span className={`${skeleton.bone} ${styles.boneTipLine} ${styles.boneTipShort}`} />
+        </div>
+      </div>
+      <span className={`${skeleton.bone} ${styles.boneFootnote}`} aria-hidden="true" />
+    </div>
   );
 }

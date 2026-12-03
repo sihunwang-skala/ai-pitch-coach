@@ -2,7 +2,7 @@
 // 왼쪽: 1. 자료 올리기 · 2. 핵심 키워드 정리 / 오른쪽: 3. 발표 조건 · 다음 단계
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { Loading, PageHero } from '@/components';
+import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -20,6 +20,7 @@ import { useProposalQuery } from '@/queries/proposals';
 import type { DocumentResponse, DocumentType } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { ConditionsCard } from './components/ConditionsCard';
+import { DocumentsSkeleton } from './components/DocumentsSkeleton';
 import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
@@ -27,6 +28,10 @@ import { UploadCard, type RowError } from './components/UploadCard';
 import { checkDocumentSize, findDocument } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
 import styles from './DocumentsPage.module.css';
+
+// 위 제목 줄 부제 — 진짜 화면과 받는 중(회색 자리) 화면이 같이 씀
+const SUBTITLE =
+  '제안서와 발표 자료(PPT)를 올리면, PPT 발표자 노트로 발표 스크립트 초안을 만들어 드려요.';
 
 export function DocumentsPage() {
   const proposalId = parseId(useParams().proposalId);
@@ -122,18 +127,27 @@ function Documents({ proposalId }: { proposalId: number }) {
     });
   }
 
-  // 훅을 모두 부른 뒤에 돌려줌 (받는 중 · 못 받음)
-  if (isPending) return <Loading />;
+  // 위 제목 줄은 받는 중에도 그대로 보여 줌
+  const hero = {
+    eyebrow: <ProposalSwitch proposalId={proposalId} />,
+    title: '발표 자료를 올려 주세요',
+    subtitle: SUBTITLE,
+  };
+
+  // 훅을 모두 부른 뒤에 돌려줌 (받는 중: 카드 자리를 회색으로 · 못 받음)
+  if (isPending) {
+    return (
+      <PageHero {...hero}>
+        <DocumentsSkeleton />
+      </PageHero>
+    );
+  }
   if (error) return <p className={shared.error}>{error.message}</p>;
 
   const hasSlides = findDocument(documents, 'SLIDES') !== undefined;
 
   return (
-    <PageHero
-      eyebrow={<ProposalSwitch proposalId={proposalId} />}
-      title="발표 자료를 올려 주세요"
-      subtitle="PPT를 올리면 장표를 읽어 발표 스크립트 초안을 써 드려요."
-    >
+    <PageHero {...hero}>
       <div className={styles.row}>
         <div className={styles.main}>
           <UploadCard
