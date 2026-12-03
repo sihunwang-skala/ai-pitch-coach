@@ -1208,7 +1208,7 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
             tl = json.loads((DATA / sid / "timeline.json").read_text())
         except (OSError, ValueError):
             tl = {}
-        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid))
+        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid), practice.plan_of(tl, mid))
         result.update(practice_id=pid, idempotency_key=str(b.get("idempotency_key") or "")[:200])
         out.parent.mkdir(parents=True, exist_ok=True)
         _write_result(out, result)
