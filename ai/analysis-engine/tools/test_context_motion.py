@@ -134,10 +134,23 @@ check("가리키고 짧게 봄 → SLIDE_REF", any(c == "SLIDE_REF" and a == 20.
 def segs(aev, mev, dur=40):
     return scoring.find_segments({"rate_windows": [], **aev}, {"unobserved": [], "gaze_away": [], "gestures": [], "face_touches": [], "sways": [], **mev}, dur, RUB)
 
-f1 = segs({}, {"face_touches": [{"start": 3, "end": 4, "kind": "near"}]})
-check("손목만 가까움 → '얼굴 근처에 머물렀어요' · 확인(hold)", f1[0]["text"].startswith("손이 얼굴 근처에 머물렀어요") and f1[0]["type"] == "hold")
-f2 = segs({}, {"face_touches": [{"start": 3, "end": 4, "kind": "tip"}]})
-check("손끝 닿음 → '손으로 얼굴을 만졌어요' · 고칠 점", f2[0]["text"] == "손으로 얼굴을 만졌어요" and f2[0]["type"] == "improve")
+for name, event in [("손목", {"kind": "near"}), ("손끝", {"kind": "tip"}), ("옛 입력", {})]:
+    touch = {"start": 3, "end": 4, **event}
+    face, = segs({}, {"face_touches": [touch]})
+    check(f"{name} 관측은 접촉 판단 보류, 시각 보존",
+          face["code"] == "FACE_TOUCH" and face["type"] == "hold" and face["events"] == [touch]
+          and "만졌어요" not in face["text"] and "영상" in face["tip"])
+mic_touch = {"start": 3, "end": 4, "kind": "tip"}
+near_touch = {"start": 11, "end": 12, "kind": "near"}
+face, = segs({}, {"face_touches": [mic_touch, near_touch], "mic_holds": [{"start": 2, "end": 5}]})
+check("마이크와 겹친 손끝 및 이웃 창 손목 → 한 건 보류·원래 시각 보존",
+      face["type"] == "hold" and face["events"] == [mic_touch, near_touch] and face["value"] == 2)
+old = dict(face, type="improve", text="손으로 얼굴을 만졌어요", tip="손은 허리 높이에 두세요", slide=2)
+other = {"code": "GAZE_AWAY", "type": "improve"}
+restored = scoring.review_saved_face_touches([old, other])
+check("옛 지적 다시 채점 → 같은 보류 문구·기타 필드 유지",
+      restored == [dict(face, slide=2), other] and old["type"] == "improve")
+check("두 번 다시 채점해도 같은 결과", scoring.review_saved_face_touches(restored) == restored)
 f3 = segs({}, {"sways": [{"start": 0, "end": 20, "value": 0.2, "swings": 4}]})
 check("왕복 4번 → '좌우로 4번 왕복' · 고칠 점", f3[0]["text"] == "몸이 좌우로 4번 왕복했어요 (20초)" and f3[0]["type"] == "improve")
 f4 = segs({}, {"sways": [{"start": 0, "end": 10, "value": 0.2, "swings": 1}]})

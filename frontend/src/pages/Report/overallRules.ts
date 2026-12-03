@@ -1,7 +1,7 @@
 // pages/Report/overallRules.ts — 리포트 요약 규칙: 구간 지적(alerts)·말버릇·시간으로 고칠 점을 많은 것부터 (12/3 멘토링: "무엇을 고칠지 짧고 직설적으로")
 // 리포트 첫 화면(coachingRules)이 엔진 장면이 없는 회차(옛 리포트 포함)에 이 규칙을 세 장 안에서 씀 (작업 명세 F3)
-// 전략별 평가(strategyVerdict)는 W-F2에서 뺌 — 유형별 기준은 그 회차 리포트의 확인 항목(R1·R2·P1·P2)을 상세에서 보여 줌
-import type { ReportAlert, ReportView } from '@/types/api';
+// 전략별 평가(strategyVerdict)는 화면에서 뺌(W-F2) — 유형별 기준은 상세의 확인 항목으로. 함수는 글자만 복사(#315)용으로 남김
+import type { PresentationStrategy, ReportAlert, ReportView } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
 
 export type VerdictTone = 'bad' | 'warn' | 'good' | 'neutral';
@@ -227,4 +227,251 @@ export function deliveryVerdict(report: ReportView): Verdict {
     headline: headlineOf(report, hasBad),
     lines: unmeasured === null ? shown : [...shown, unmeasured],
   };
+}
+
+// 전략별 평가 — 리포트 화면에서는 뺐고(W-F2), 글자만 복사(exportRules, #315)에서 씀
+
+const STRATEGY_HEADLINE: Record<PresentationStrategy, string> = {
+  PERSUASIVE:
+    '설득형 발표는 확신과 숫자로 이겨요. 흐린 말 한마디, 틀린 숫자 하나가 바로 감점이에요.',
+  ENGAGEMENT: '참여형 발표는 청중을 보고, 숨 쉴 틈을 주고, 말을 걸어야 해요.',
+  CORPORATE: '기업 발표는 정확한 숫자, 지킨 시간, 단정한 말투가 전부예요.',
+};
+
+function missedMessageLines(report: ReportView, why: string): VerdictLine[] {
+  const messages = report.evidence.messages;
+  if (messages === null || messages.total === 0) {
+    return [
+      {
+        key: 'messages-none',
+        tone: 'neutral',
+        tag: '메시지',
+        text: '꼭 전달할 메시지가 없거나 판정하지 못해서 핵심을 말했는지는 못 봤어요.',
+        fix: '자료 올리기에서 핵심 키워드를 정해 두세요.',
+      },
+    ];
+  }
+  if (messages.missed.length === 0) {
+    return [
+      {
+        key: 'messages-ok',
+        tone: 'good',
+        tag: '메시지',
+        text: `꼭 전달할 메시지 ${messages.total}개를 다 말했어요.`,
+        fix: null,
+      },
+    ];
+  }
+  const first = messages.missed[0].text;
+  return [
+    {
+      key: 'messages-missed',
+      tone: 'bad',
+      tag: '메시지',
+      text: `꼭 전달할 메시지 ${messages.total}개 중 ${messages.missed.length}개를 빠뜨렸어요${
+        first === null ? '' : ` ('${first}' 등)`
+      }. ${why}`,
+      fix: '빠뜨린 메시지를 그 장의 첫 문장으로 올리세요.',
+    },
+  ];
+}
+
+function numberLines(report: ReportView, why: string): VerdictLine[] {
+  const numbers = report.evidence.numbers;
+  if (numbers === null) {
+    return [
+      {
+        key: 'numbers-none',
+        tone: 'neutral',
+        tag: '숫자',
+        text: '제안서·RFP 없이 분석해서 숫자가 맞는지는 못 봤어요.',
+        fix: null,
+      },
+    ];
+  }
+  const wrong = numbers.mismatches.filter((mismatch) => mismatch.kind === '틀림').length;
+  if (wrong === 0) {
+    return [
+      {
+        key: 'numbers-ok',
+        tone: 'good',
+        tag: '숫자',
+        text:
+          numbers.matched > 0
+            ? `숫자 ${numbers.matched}개를 문서와 똑같이 말했어요.`
+            : '틀리게 말한 숫자는 없어요.',
+        fix: null,
+      },
+    ];
+  }
+  return [
+    {
+      key: 'numbers-wrong',
+      tone: 'bad',
+      tag: '숫자',
+      text: `숫자를 ${wrong}번 문서와 다르게 말했어요. ${why}`,
+      fix: '틀린 숫자가 나온 장은 대본에 숫자를 그대로 적어 두고 읽으세요.',
+    },
+  ];
+}
+
+// 말끝 비율(%) — 문장이 없으면 null
+function endingShare(report: ReportView): { nida: number; yo: number } | null {
+  const endings = report.evidence.habits?.endings;
+  if (endings === undefined || endings === null) return null;
+  const total = endings.nida + endings.yo + endings.other;
+  if (total === 0) return null;
+  return {
+    nida: Math.round((endings.nida / total) * 100),
+    yo: Math.round((endings.yo / total) * 100),
+  };
+}
+
+function codeCount(report: ReportView, code: string): number {
+  return report.alerts.filter((alert) => alert.type === 'improve' && alert.code === code).length;
+}
+
+function persuasive(report: ReportView): VerdictLine[] {
+  const lines = [
+    ...missedMessageLines(report, '말하지 않은 건 심사위원 점수표에 안 들어가요.'),
+    ...numberLines(report, '수주 발표에서 틀린 숫자 하나면 나머지 말도 안 믿어요.'),
+  ];
+  const hedge = hedgeLine(report, '설득하는 사람이 확신이 없으면 아무도 안 넘어와요.');
+  if (hedge !== null) lines.push({ ...hedge, tone: 'bad' });
+  const weakEnd = codeCount(report, 'TRAILING_DROP') + codeCount(report, 'QUIET_VOICE');
+  if (weakEnd > 0) {
+    lines.push({
+      key: 'weak-end',
+      tone: 'warn',
+      tag: '말',
+      text: `목소리가 작아지거나 말끝이 흐려진 구간이 ${weakEnd}번이에요. 설득하는 말에 힘이 빠져요.`,
+      fix: '장마다 마지막 문장은 한 톤 올려서 끝내세요.',
+    });
+  }
+  return lines;
+}
+
+// 엔진 기준표에서 정면 시선 만점(5점)인 비율. 지표 줄이 없을 때만 씀 (rubric gaze_front_ratio: 0.5 → 1점, 0.85 → 5점)
+const GAZE_FULL_RATIO = 0.85;
+
+// 시선이 기준 안인지 — 리포트 지표 표와 같은 판정(엔진 지표 점수 5점 = 기준 안)을 먼저 씀 (#305 은주 님)
+function isGazeInRange(report: ReportView, ratio: number): boolean {
+  const metric = report.metricRange.metrics.find((item) => item.metric === 'gaze_front_ratio');
+  return metric === undefined ? ratio >= GAZE_FULL_RATIO : metric.inRange;
+}
+
+function engagement(report: ReportView): VerdictLine[] {
+  const lines: VerdictLine[] = [];
+  const gaze = report.cards.find((card) => card.key === 'gaze');
+  if (gaze !== undefined && gaze.value !== null) {
+    const percent = Math.round(gaze.value * 100);
+    lines.push(
+      isGazeInRange(report, gaze.value)
+        ? {
+            key: 'gaze',
+            tone: 'good',
+            tag: '시선',
+            text: `청중을 본 시간이 ${percent}%예요. 눈은 충분히 맞추고 있어요.`,
+            fix: null,
+          }
+        : {
+            key: 'gaze',
+            tone: 'bad',
+            tag: '시선',
+            text: `청중을 본 시간이 ${percent}%예요. 이 정도로는 청중이 참여할 틈이 안 생겨요.`,
+            fix: '질문을 던지거나 예시를 들 때는 반드시 청중을 보세요.',
+          },
+    );
+  }
+  const fast = codeCount(report, 'FAST_SPEECH');
+  if (fast > 0) {
+    lines.push({
+      key: 'fast',
+      tone: 'warn',
+      tag: '말',
+      text: `말이 빠른 구간이 ${fast}번이에요. 받아 적거나 생각할 틈이 없어요.`,
+      fix: '설명 하나가 끝나면 2초 쉬고 넘어가세요.',
+    });
+  }
+  const share = endingShare(report);
+  if (share !== null && share.nida >= 90) {
+    lines.push({
+      key: 'endings',
+      tone: 'warn',
+      tag: '말투',
+      text: `'~니다'체가 ${share.nida}%예요. 강의가 아니라 보고처럼 딱딱하게 들려요.`,
+      fix: "설명할 때는 '~요'체를 섞어 거리를 줄이세요.",
+    });
+  }
+  lines.push({
+    key: 'questions',
+    tone: 'neutral',
+    tag: '참여',
+    text: '청중에게 질문을 몇 번 던졌는지는 아직 재지 않아요.',
+    fix: null,
+  });
+  return lines;
+}
+
+function corporate(report: ReportView): VerdictLine[] {
+  const lines = numberLines(report, '보고 자리에서 숫자가 틀리면 발표 전체가 틀린 게 돼요.');
+  const over = overSeconds(report);
+  if (over !== null) {
+    lines.push(
+      over > 0
+        ? {
+            key: 'time',
+            tone: 'bad',
+            tag: '시간',
+            text: `제한 시간을 ${formatDuration(over)} 넘겼어요. 경영진 보고에서 시간 초과는 준비 부족으로 읽혀요.`,
+            fix: '결론부터 말하고, 근거는 장마다 한 줄로 줄이세요.',
+          }
+        : {
+            key: 'time',
+            tone: 'good',
+            tag: '시간',
+            text: '제한 시간 안에 끝냈어요.',
+            fix: null,
+          },
+    );
+  }
+  const share = endingShare(report);
+  if (share !== null && share.yo > 30) {
+    lines.push({
+      key: 'endings',
+      tone: 'warn',
+      tag: '말투',
+      text: `'~요'체가 ${share.yo}%예요. 경영진 앞에서는 가볍게 들려요.`,
+      fix: "'~습니다'로 통일하세요.",
+    });
+  }
+  const filler = codeCount(report, 'FILLER');
+  if (filler > 0) {
+    lines.push({
+      key: 'filler',
+      tone: 'warn',
+      tag: '말',
+      text: `군말이 ${filler}번 나왔어요. 숫자를 말하는 사람이 머뭇거리면 숫자도 의심받아요.`,
+      fix: '숫자 앞에서는 군말 대신 한 박자 쉬세요.',
+    });
+  }
+  return lines;
+}
+
+// 전략을 안 골랐으면 null → 화면이 '전략을 골라 주세요'를 보여 줌
+export function strategyVerdict(
+  report: ReportView,
+  strategy: PresentationStrategy | null,
+): Verdict | null {
+  if (strategy === null) return null;
+  const lines =
+    strategy === 'PERSUASIVE'
+      ? persuasive(report)
+      : strategy === 'ENGAGEMENT'
+        ? engagement(report)
+        : corporate(report);
+  // 나쁜 것부터 (bad → warn → neutral → good), 같으면 넣은 순서
+  const order: Record<VerdictTone, number> = { bad: 0, warn: 1, neutral: 2, good: 3 };
+  const sorted = [...lines].sort((a, b) => order[a.tone] - order[b.tone]);
+  return { headline: STRATEGY_HEADLINE[strategy], lines: sorted.slice(0, MAX_LINES) };
 }

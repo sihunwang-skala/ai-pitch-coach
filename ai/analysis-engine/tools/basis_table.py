@@ -47,7 +47,7 @@ def main():
     rows_all = []
     lines = [f"# 평가 기준값 근거표 (기준표 v{r['version']})", "",
              "`tools/basis_table.py`가 rubric.json과 코드 주석에서 만든 표다(손으로 고치지 않는다). 근거 등급: "
-             "[연구] 문헌 · [실영상] 녹화 가이드로 문제를 넣은 실제 영상 9개 · [정답 초안] Claude가 장면을 보고 단 정답(사람 확인 전) · "
+             "[연구] 문헌 · [실영상] 녹화 가이드로 문제를 넣은 실제 영상 9개 · [실영상 확장] 실영상 9개 + 녹화 6편·긴 영상 등 우리 녹화(19편) · [정답 초안] Claude가 장면을 보고 단 정답(사람 확인 전) · "
              "[설계값]·[처음 정한 값]·근거 없음 = 근거가 아직 없음(사람 채점·촬영 정답으로 맞출 대상)", ""]
 
     sec = ["## 1. 점수 항목 (항목 점수 = 아래 지표의 가중 평균)", "", "| 항목 | 지표 | 비중 | 점수 매기는 법 | 근거 | 등급 |", "|---|---|---|---|---|---|"]
@@ -55,7 +55,7 @@ def main():
         for p in it.get("parts", []):
             how = (f"{p['type']} " + (f"이상 {p.get('ideal')} ±{p.get('tol')}" if p["type"] == "range"
                    else f"1점 {p.get('x1')} · 5점 {p.get('x5')}" if "x1" in p else ""))
-            g = "근거 없음" if "근거 없음" in p.get("basis", "") else "연구"
+            g = grade(p.get("basis", ""))  # 맨 앞 [등급] 꼬리표를 읽음(#351 승민 님: 우리 영상 근거가 "연구"로 분류되던 것)
             rows_all.append(("점수 항목", g))
             sec.append(f"| {esc(it.get('label', k))} | `{p['metric']}` | {p.get('weight')} | {esc(how)} | {esc(p.get('basis', ''))} | {g} |")
     blocks = [sec]
@@ -71,6 +71,8 @@ def main():
 
     sec = ["", "## 3. 구간 지적 (10초 창, `segments`)", "", "| 값 | 기준 | 근거 | 등급 |", "|---|---|---|---|"]
     for k, v in r["segments"].items():
+        if isinstance(v, bool):
+            continue  # 켜고 끄는 스위치(filler_sound_all 등)는 기준값이 아님(#351 승민 님)
         b = r.get("segments_basis", {}).get(k, "")
         rows_all.append(("구간 지적", grade(b)))
         sec.append(f"| `{k}` | {v} | {esc(b)} | {grade(b)} |")

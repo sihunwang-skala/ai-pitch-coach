@@ -1056,7 +1056,7 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # '다시' 구간 빼기는 기본 끔(기준표 1.1, 구현기록 216): 켜 두면 "다시 하겠습니다"라고 말할 때마다 그 앞 실수가 점수에서 빠져 후해진다.
     # 사람 채점(12/1)에서 더듬기·되풀이 3곳을 사람은 감점했다. 앱은 이 값을 안 보내므로 엔진 기본값이 곧 동작. 엔진 화면 스위치로 켤 수 있다
     exclude = timeline.get("exclude_restarts", False)
-    findings_raw = report.get("findings_raw", report["findings"])
+    findings_raw = scoring.review_saved_face_touches(report.get("findings_raw", report["findings"]))
     talk_dur = report["duration"] - ((report.get("pre_talk") or {}).get("end") or 0.0)
     metrics, findings, removed = apply_restarts(raw, report["events"], findings_raw, rs,
                                                 talk_seconds(report["events"], talk_dur), exclude, rubric)
