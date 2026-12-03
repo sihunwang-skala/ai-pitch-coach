@@ -1,0 +1,115 @@
+"""문장별 사전 코칭 연결 시험 (W-E8, 12/3 작업문서 C9·F14 · W5 완료 기준: 선택·미선택·옛 회차·미정렬·다른 제안 메시지).
+
+무엇
+  ① suggest API: 한빛시 M1 → PAUSE 후보 1개(대사 안의 실제 두 문장), 원문 근거가 발표 건 문서에 없으면 [],
+     발표 건에 없는 메시지(다른 제안의 메시지) 404, 너무 긴 입력 400
+  ② attach: 고른 PAUSE가 메시지 구간 주변에서 0.6초 쉼 → OBSERVED, 0.2초 → NOT_OBSERVED
+  ③ 미선택(coaching_plans 없음) → coaching_outcomes [] · emphasis의 selected_plan null 그대로 (옛 회차도 같음)
+  ④ 미정렬(고른 메시지가 emphasis에 없음) → 시각 null + UNAVAILABLE 사유, emphasis 행을 꾸며 넣지 않음
+  ⑤ 모양이 틀린 계획·모르는 종류는 무시, 같은 메시지 두 번이면 처음 것 / VOLUME은 W-J1 cues로
+  ⑥ 점수·findings 영향 없음(F14)
+실행: .venv/bin/python tools/test_coaching_attach.py
+"""
+import copy
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import server  # noqa: E402
+from analysis import plans  # noqa: E402
+
+fails = []
+
+
+def check(name, got, want):
+    ok = got == want
+    print(("✓" if ok else "✗"), name, "→", got, "" if ok else f"(기대 {want})")
+    if not ok:
+        fails.append(name)
+
+
+SCRIPT = "정답률 기준은 95% 이상입니다. 미달 항목은 확대하지 않습니다."
+SOURCE = "시범 운영의 정답률은 95% 이상이어야 하고 미달 항목은 확대하지 않는다."
+PROJECT = {"id": "abcd1234", "title": "한빛시", "bid_type": "모름", "created": "2026-12-03T00:00:00",
+           "messages": [{"id": "M1", "text": "정답률 95% 이상, 미달 항목 확대 제외"}, {"id": "M3", "text": "상담사 2명이 매주 검토"}],
+           "proposal_text": SOURCE, "rfp_text": "", "slides_text": ""}
+
+# ① suggest
+real = server.PROJECTS
+try:
+    with tempfile.TemporaryDirectory() as d:
+        server.PROJECTS = Path(d)
+        server.save_project(copy.deepcopy(PROJECT))
+        c = TestClient(server.app)
+        url = "/api/projects/abcd1234/coaching-plan/suggest"
+        r = c.post(url, json={"message_id": "M1", "slide_no": 4, "revision": "r1", "script_quote": SCRIPT, "source_quote": SOURCE})
+        j = r.json()
+        check("① 200·PAUSE 후보 1개", (r.status_code, [x["kind"] for x in j["candidates"]]), (200, ["PAUSE"]))
+        check("① 후보 대사는 그 장 대본의 실제 두 문장", j["candidates"][0]["anchor_text"] in SCRIPT, True)
+        check("① 판본·장 그대로 돌려줌", (j["revision"], j["slide_no"]), ("r1", 4))
+        r = c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": "문서에 없는 근거 정답률 95% 이상 미달 항목"})
+        check("① 근거가 발표 건 문서에 없으면 []", r.json()["candidates"], [])
+        check("① 다른 제안의 메시지 → 404", c.post(url, json={"message_id": "M9", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)
+        check("① 너무 긴 대본 → 400", c.post(url, json={"message_id": "M1", "script_quote": "가" * 5001, "source_quote": SOURCE}).status_code, 400)
+        check("① 없는 발표 건 → 404", c.post("/api/projects/ffff0000/coaching-plan/suggest",
+                                                json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)
+finally:
+    server.PROJECTS = real
+
+PLAN = plans.coaching_plan.pause_candidates(PROJECT["messages"][0]["text"], SCRIPT, SOURCE)[0]
+
+
+def report(gap):
+    words = [{"start": 10.0, "end": 11.0, "word": "정답률 기준은"}, {"start": 11.0, "end": 12.0, "word": "95% 이상입니다."},
+             {"start": 12.0 + gap, "end": 13.0 + gap, "word": "미달 항목은"}, {"start": 13.0 + gap, "end": 14.0 + gap, "word": "확대하지 않습니다."}]
+    return {"words": words, "total": 3.2, "findings": [{"code": "FAST"}],
+            "transcript": [{"start": 10.0, "end": 12.0, "text": "정답률 기준은 95% 이상입니다."}],
+            "emphasis": [{"message_id": "M1", "t0": 10.0, "t1": 12.0, "loud_db_delta": 3.5, "pitch_delta": None,
+                          "rate_ratio": 0.9, "gesture": None, "cues": {"loud": True, "pitch": None}, "selected_plan": None,
+                          "plan_observation": None},
+                         {"message_id": None, "t0": 20.0, "t1": 22.0, "selected_plan": None, "plan_observation": None}]}
+
+
+snap = [{"message_id": "M1", **PLAN}]
+rep = plans.attach(report(0.6), {"coaching_plans": snap})
+row = rep["emphasis"][0]
+check("② 0.6초 쉼 → OBSERVED", (row["plan_observation"]["status"], row["plan_observation"]["value"]), ("OBSERVED", 0.6))
+check("② emphasis에 고른 계획", row["selected_plan"]["kind"], "PAUSE")
+check("② coaching_outcomes 한 줄(시각 있음)", [(o["message_id"], o["t0"], o["plan_observation"]["status"]) for o in rep["coaching_outcomes"]],
+      [("M1", 10.0, "OBSERVED")])
+check("② 0.2초 → NOT_OBSERVED", plans.attach(report(0.2), {"coaching_plans": snap})["emphasis"][0]["plan_observation"]["status"], "NOT_OBSERVED")
+check("② 메시지 아닌 행은 그대로", rep["emphasis"][1]["selected_plan"], None)
+
+# ③ 미선택·옛 회차
+rep = plans.attach(report(0.6), {})
+check("③ 미선택 → outcomes []", rep["coaching_outcomes"], [])
+check("③ 미선택 → selected_plan null 그대로", rep["emphasis"][0]["selected_plan"], None)
+check("③ 옛 회차 timeline(None)", plans.attach(report(0.6), None)["coaching_outcomes"], [])
+
+# ④ 미정렬
+rep = plans.attach(report(0.6), {"coaching_plans": [{"message_id": "M3", **PLAN}]})
+o = rep["coaching_outcomes"][0]
+check("④ 미정렬 → 시각 null·UNAVAILABLE·사유", (o["t0"], o["t1"], o["plan_observation"]["status"], bool(o["plan_observation"]["reason"])),
+      (None, None, "UNAVAILABLE", True))
+check("④ emphasis 행을 꾸며 넣지 않음", len(rep["emphasis"]), 2)
+
+# ⑤ 모양·종류·중복·VOLUME
+rep = plans.attach(report(0.6), {"coaching_plans": [{"message_id": "M1", "kind": "DANCE"}, "x", {"kind": "PAUSE"},
+                                                    {"message_id": "M1", "kind": "VOLUME", "instruction": "크게",
+                                                     "anchor_text": "정답률 기준은 95% 이상입니다."},
+                                                    {"message_id": "M1", **PLAN}]})
+check("⑤ 모르는 종류·모양 틀림 무시, 같은 메시지는 처음 것", [o["selected_plan"]["kind"] for o in rep["coaching_outcomes"]], ["VOLUME"])
+check("⑤ VOLUME은 W-J1 cues.loud로 OBSERVED", rep["emphasis"][0]["plan_observation"]["status"], "OBSERVED")
+
+# ⑥ 점수·findings 그대로
+before = report(0.6)
+after = plans.attach(copy.deepcopy(before), {"coaching_plans": snap})
+check("⑥ 점수·findings 영향 없음", (after["total"], after["findings"]), (before["total"], before["findings"]))
+
+print("\n실패:", fails if fails else "없음")
+sys.exit(1 if fails else 0)

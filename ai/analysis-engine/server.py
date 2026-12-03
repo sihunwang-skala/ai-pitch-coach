@@ -37,7 +37,7 @@ from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목�
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts, slide_reference
+from analysis import messages as M, pdf_fonts, plans, slide_reference
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -1543,6 +1543,29 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
             current["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
             save_project(current)
     return r
+
+
+@app.post("/api/projects/{pid}/coaching-plan/suggest", tags=["발표 건"], summary="문장별 사전 코칭 — 메시지 하나의 행동 후보(W-E8)",
+          responses={400: {"description": "입력 오류"}, 404: {"description": "발표 건 또는 메시지 없음"}})
+def coaching_plan_suggest(pid: str, body: dict = Body(..., examples=[{
+        "message_id": "M1", "slide_no": 4, "revision": "r-12",
+        "script_quote": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
+        "source_quote": "시범 운영 기간의 답변 정답률은 95% 이상이어야 하며, 기준에 못 미치는 항목은 확대 적용하지 않는다."}])):
+    """메시지 하나에 고를 수 있는 전달 행동 후보(작업문서 C9). 이번 시연 범위는 PAUSE(두 대사 사이 쉼).
+
+    백엔드(W-B8)가 소유권을 확인한 뒤 그 판본의 대본·근거를 보낸다. 엔진은 저장하지 않는다(선택 저장·회차 스냅샷은 백엔드).
+    요청: {message_id(W-E1 고정 ID), slide_no, revision, script_quote(그 장 대본 0~5000자), source_quote(원문 근거 0~2000자)}
+    응답: {message_id, slide_no, revision, candidates: [{kind, instruction, anchor_text}]} — 근거가 발표 건 문서에 없으면 candidates []"""
+    b_ = body if isinstance(body, dict) else {}
+    mid = str(b_.get("message_id") or "")
+    script_q, source_q = b_.get("script_quote") or "", b_.get("source_quote") or ""
+    if not isinstance(script_q, str) or not isinstance(source_q, str) or len(script_q) > 5000 or len(source_q) > 2000:
+        raise HTTPException(400, "script_quote는 5000자, source_quote는 2000자 이하 글")
+    pr = get_project(pid)
+    candidates = plans.suggest(pr, mid, script_q, source_q)
+    if candidates is None:
+        raise HTTPException(404, "발표 건에 없는 메시지")
+    return {"message_id": mid, "slide_no": b_.get("slide_no"), "revision": b_.get("revision"), "candidates": candidates}
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
