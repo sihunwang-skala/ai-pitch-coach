@@ -84,6 +84,8 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
       />
       {practiceMessageId !== null && (
         <PracticeDialog
+          proposalId={proposalId}
+          report={report}
           messageId={practiceMessageId}
           messageText={
             messageRows(report).find((row) => row.messageId === practiceMessageId)?.text ?? null

@@ -705,6 +705,94 @@ export interface KeyMessageSuggestion {
   slide: number | null; // 근거가 있는 장. 모르면 null
 }
 
+// ── 이 문장 다시 말하기 · 부분 연습 (작업 명세 C6·F5, 백엔드 W-B5) ──
+// 모두 /api/proposals/{proposalId}/attempts/{attemptId} 아래
+// POST /practices                           요청 PracticeCreateRequest → 201 PracticeCreateResponse
+//   (프론트) uploadUrl로 녹음 파일을 PUT — 받은 headers 그대로
+// POST /practices/{practiceId}/upload-url   → 200 PracticeUploadUrlResponse (서명 만료 때 같은 연습의 PUT 주소를 다시 받음, UPLOADING일 때만)
+// POST /practices/{practiceId}/analyze      → 200(이미 DONE) 또는 202(분석 중) PracticeView
+// GET  /practices?messageId=M1              → 200 PracticeView[] (tryNo 순)
+// GET  /practices/{practiceId}/audio        → 200 PracticeAudioResponse (이번 녹음 다운로드 주소)
+// 오류: 404 ATTEMPT_NOT_FOUND · PRACTICE_NOT_FOUND · PRACTICE_MESSAGE_NOT_FOUND / 409 REPORT_NOT_DONE · PRACTICE_LIMIT(DONE 3건) ·
+//       PRACTICE_AUDIO_NOT_UPLOADED · ANALYSIS_QUEUE_FULL / 400 INVALID_INPUT(대사 1~300자) · PRACTICE_AUDIO_INVALID(10MB·형식·60초) /
+//       503(엔진 바쁨, Retry-After: 30 — 같은 연습 ID로 다시 분석)
+// 음성만 녹음해 확인함 — 손짓·시선은 보지 않고, 전체 점수·누락 통계는 만들지 않음 (F5)
+export type PracticeStatus = 'UPLOADING' | 'ANALYZING' | 'DONE' | 'FAILED';
+
+export interface PracticeCreateRequest {
+  messageId: string; // 'M1' 꼴
+  line: string; // 읽을 대사 (1~300자)
+  contentType: string; // audio/webm · audio/ogg · audio/mp4 · audio/wav
+  sizeBytes: number; // 0보다 크고 10MB 이하
+}
+
+export interface PracticeCreateResponse {
+  practiceId: number;
+  tryNo: number; // 같은 회차·메시지의 연속 번호 — 실패 뒤에는 3보다 커질 수 있음
+  completedCount: number; // 같은 회차·메시지의 DONE 수
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface PracticeUploadUrlResponse {
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface PracticeAudioResponse {
+  url: string;
+}
+
+// 실제 발언을 비교한 결과. ok=null은 근거 부족·음성 불명확으로 판단 보류
+export interface PracticeTextCheck {
+  ok: boolean | null;
+  missing: string[];
+  changed: string[];
+}
+
+export interface PracticePause {
+  afterText: string; // 이 말 뒤의 쉼
+  sec: number;
+}
+
+export interface PracticeResult {
+  saidText: string; // 이번 녹음 받아 적기
+  durationSec: number; // 클립 길이. 클립 시각은 0초 = 클립 시작
+  content: PracticeTextCheck; // 서버가 고정한 원문 조건 대비 실제 발언
+  lineCheck: PracticeTextCheck; // 사용자가 읽으려 한 대사 대비 실제 발언
+  pauseComparison: {
+    status: 'COMPARABLE' | 'NO_COMMON_BOUNDARY' | 'UNAVAILABLE';
+    originalSec: number | null;
+    currentSec: number | null;
+    deltaSec: number | null;
+  };
+  pauses: PracticePause[]; // 문장 경계의 쉼
+  rateSps: number | null; // 음절/초 (1초 이상 쉼 뺌)
+  gesture: 'NOT_MEASURED';
+  original: null | {
+    quote: string;
+    t0: number;
+    t1: number;
+    rateSps: number | null;
+    pauses: PracticePause[];
+  }; // 원래 회차의 같은 메시지 구간. 시각·인용을 못 찾았으면 null
+}
+
+export interface PracticeView {
+  practiceId: number;
+  attemptId: number;
+  messageId: string;
+  tryNo: number;
+  completedCount: number;
+  line: string;
+  status: PracticeStatus;
+  failReason: string | null;
+  createdAt: string;
+  result: PracticeResult | null;
+}
+
 // ── 로그인·회원가입 (/api/auth) ─────────────────────────────
 // 간편 로그인 서비스. 주소에는 소문자(google)로 들어감. 카카오·네이버는 12/2에 뺌
 export type SocialProvider = 'google';
