@@ -19,7 +19,12 @@ import { QaPracticeSelect } from '@/pages/Report/components/QaPracticeSelect';
 import { paths } from '@/paths';
 import { parseQaReportTarget } from '@/lib/qaReportTarget';
 import { useAttemptsQuery } from '@/queries/attempts';
-import { useQaReportHistoryQuery, useQaReportQuery } from '@/queries/qaReport';
+import {
+  useQaReportHistoryQuery,
+  useQaReportQuery,
+  useSavedQaReportQuery,
+} from '@/queries/qaReport';
+import type { QaExport } from '@/pages/Report/exportRules';
 import type { AttemptSummary } from '@/types/api';
 import { parseId } from '@/utils/params';
 import styles from './RehearsalLayout.module.css';
@@ -54,9 +59,14 @@ export function RehearsalLayout() {
     enabled: proposalId !== null,
   });
   // 질의응답 리포트 탭: 오른쪽에 'N번째 연습'을 보여 주려고 화면과 같은 캐시를 봄 (피그마 v5 select.round)
+  // 다른 탭에서는 내보내기 창을 열 때만 받음 (창의 '질의응답 리포트' 항목 — Q&A 서버를 탭마다 부르지 않게)
   const qaTarget = isQaReport ? parseQaReportTarget(location.search) : undefined;
-  const { data: qaReport, isError: isQaReportError } = useQaReportQuery(proposalId ?? 0, {
-    enabled: isQaReport && proposalId !== null && qaTarget !== null,
+  const {
+    data: qaReport,
+    isPending: qaPending,
+    isError: isQaReportError,
+  } = useQaReportQuery(proposalId ?? 0, {
+    enabled: (isQaReport || isExportOpen) && proposalId !== null && qaTarget !== null,
     target: qaTarget ?? undefined,
   });
   // 질의응답 리포트 탭: 저장해 둔 연습 목록 → 날짜로 고르기. 마지막 연습 상태와 상관없이 받음
@@ -74,6 +84,25 @@ export function RehearsalLayout() {
       qaTarget !== null &&
       (qaReport !== undefined || isQaReportError),
   });
+  // 고른 지난 연습의 리포트 — 화면(QaReportPage)과 같은 캐시. 질의응답 탭에서 고른 연습을 내보냄
+  const { data: savedQaReport, isPending: savedQaPending } = useSavedQaReportQuery(
+    proposalId ?? 0,
+    isQaReport ? pickedQaReportId : null,
+  );
+  // 저장된 연습을 골랐으면 그 연습, 아니면 위에서 조회한 종료 접수 연습 또는 마지막 연습을 내보냄
+  // 끝난 시각은 목록의 한국 시각을 먼저 (리포트의 시각은 UTC라 exportRules가 바꿔 씀)
+  const pickedHistory = qaHistory?.find((item) => item.reportId === pickedQaReportId);
+  const qaExport: QaExport | null =
+    isQaReport && pickedQaReportId !== null
+      ? savedQaReport?.report == null
+        ? null
+        : {
+            report: savedQaReport.report,
+            practicedAt: pickedHistory?.practicedAt ?? savedQaReport.report.practicedAt ?? null,
+          }
+      : qaReport?.status === 'READY' && qaReport.report !== null
+        ? { report: qaReport.report, practicedAt: qaReport.report.practicedAt ?? null }
+        : null;
 
   if (proposalId === null || (isReport && urlAttemptId === null) || qaTarget === null) {
     return <NotFoundPage />;
@@ -96,6 +125,14 @@ export function RehearsalLayout() {
     ? urlAttemptId
     : (findLatest(doneAttempts)?.attemptId ?? null);
   const canCompare = doneAttempts.length >= MIN_COMPARE_ATTEMPTS;
+  // 내보낼 것이 하나라도 있으면 [내보내기] — 끝난 발표 회차, 또는 (질의응답 탭에서) 다 만든 질의응답 리포트
+  // 다른 탭에서는 질의응답 리포트를 창을 열 때 받으므로, 끝난 회차가 있어야 열 수 있음
+  // 질의응답 탭에서는 보고 있는 연습을 받을 때까지 기다림 (받기 전에 열면 창이 발표 리포트를 골라 둠)
+  const qaLoading = isQaReport && (pickedQaReportId === null ? qaPending : savedQaPending);
+  const canExport = !qaLoading && (exportAttemptId !== null || (isQaReport && qaExport !== null));
+  const exportHint = isQaReport
+    ? '다 만든 질의응답 리포트나 분석이 끝난 회차가 있어야 내보낼 수 있어요'
+    : '분석이 끝난 회차가 있어야 내보낼 수 있어요';
   // 끝난 회차가 1개면 회차 비교 탭을 눌러 '비교하려면 한 번 더' 화면(피그마 '회차 비교 (회차 1개)')을 볼 수 있음
   const canOpenCompare = doneAttempts.length >= 1;
   const cameFromTab = (location.state as { fromTab?: boolean } | null)?.fromTab === true;
@@ -184,20 +221,16 @@ export function RehearsalLayout() {
               isExactReport={qaTarget !== undefined}
             />
           )}
-          {/* 내보내기는 발표 리포트를 내보냄 → 질의응답 리포트 탭에서는 숨김 (질의응답 리포트 내보내기는 아직 없음) */}
-          {!isQaReport && (
-            <button
-              type="button"
-              className={styles.glassButton}
-              disabled={exportAttemptId === null}
-              title={
-                exportAttemptId === null ? '분석이 끝난 회차가 있어야 내보낼 수 있어요' : undefined
-              }
-              onClick={() => setIsExportOpen(true)}
-            >
-              내보내기
-            </button>
-          )}
+          {/* 내보내기 — 질의응답 리포트 탭에서는 보고 있는 연습을 골라 둔 채로 엶 (수정사항 #32) */}
+          <button
+            type="button"
+            className={styles.glassButton}
+            disabled={!canExport}
+            title={canExport ? undefined : exportHint}
+            onClick={() => setIsExportOpen(true)}
+          >
+            내보내기
+          </button>
           {/* 끝난 질의응답 연습이 없으면 본문의 [질의응답 연습하기]만 (피그마 NONE) */}
           {!(isQaReport && qaReport?.status === 'NONE') && (
             <button
@@ -211,12 +244,14 @@ export function RehearsalLayout() {
         </div>
       </div>
       {isWaitingAttempts ? <Loading /> : <Outlet />}
-      {isExportOpen && exportAttemptId !== null && (
+      {isExportOpen && canExport && (
         <ExportDialog
           proposalId={proposalId}
           fromCompare={isCompare}
+          fromQa={isQaReport}
           attemptId={exportAttemptId}
           doneAttempts={doneAttempts}
+          qa={qaExport}
           onClose={() => setIsExportOpen(false)}
         />
       )}
