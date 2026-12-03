@@ -1,7 +1,7 @@
 // pages/Report/components/PracticeDialog.tsx — '이 문장 다시 말하기' 창 (W-F4, 작업 명세 C6·F5)
 // 리포트의 카드·메시지 목록이 같은 messageId로 이 창을 엶 (W-F2)
 // ① 원래 장면 재생(t0~t1, t1에서 멈춤)과 원래 인용 — 없으면 숨김
-// ② 읽을 대사(처음 값 = 메시지 글) ③ 음성만 녹음(60초면 자동 정지) ④ 올리고 분석 → 결과 비교표
+// ② 읽을 대사(처음 값 = 고른 쉼 목표의 대본 두 줄, 없으면 메시지 글) ③ 음성만 녹음(60초면 자동 정지) ④ 올리고 분석 → 결과 비교표
 // ⑤ 이번 녹음 다시 듣기 ⑥ 완료 n/3, 세 번 끝나면 새 녹음 잠금 ⑦ 손짓·시선은 확인하지 않음
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
@@ -25,6 +25,7 @@ import {
   latestDone,
   lockText,
   originalSegment,
+  practiceLine,
   recordView,
   retryOf,
   pauseText,
@@ -100,7 +101,7 @@ export function PracticeDialog({
         proposalId={proposalId}
         attemptId={attemptId}
         messageId={messageId}
-        defaultLine={messageText ?? ''}
+        defaultLine={practiceLine(report, messageId, messageText)}
         practices={practices}
       />
 

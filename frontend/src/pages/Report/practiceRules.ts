@@ -4,6 +4,7 @@
 // 만들기는 안 올린 것·실패한 것까지 10번까지 (#359 — 넘으면 409 PRACTICE_TRY_LIMIT, 이 회차에선 다시 안 풀림)
 // 엔진이 바쁘거나(503) 업로드가 실패하면 같은 연습 ID로 다시 시도함
 import { ApiError } from '@/api/client';
+import { selectedPlanOf } from './coachingRules';
 import type { ReportWithScenes } from './sceneTypes';
 import type {
   PracticeCreateRequest,
@@ -18,6 +19,40 @@ export const MAX_PRACTICE_DONE = 3;
 export const MAX_PRACTICE_TRIES = 10; // 백엔드 PracticeStore.MAX_TRIES와 같음
 export const MAX_RECORD_SEC = 60;
 export const MAX_LINE_LENGTH = 300;
+
+// 대본에서 말하지 않는 글자 — 무대 지시("[손 들기]")와 끊어 읽기 표시("/", "//")
+// 엔진 analysis/coaching_plan.py의 STAGE·normalized와 같은 글자를 뺌
+const STAGE_MARK = /\[[^\]]*\]/g;
+const BREAK_MARK = /\/+/g;
+
+function spokenLine(text: string): string {
+  return text
+    .replace(STAGE_MARK, ' ')
+    .replace(BREAK_MARK, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+// 읽을 대사의 처음 값 (12/4 은주 님)
+// 고른 목표가 쉼(PAUSE)이면 그 목표의 대본 두 줄(anchorText) — 메시지 한 문장만 읽으면 문장 경계가 없어서
+// 쉼 비교가 늘 '같은 경계 없음'이 됨. 줄바꿈은 두고, 줄마다 말하지 않는 글자를 빼고, 빈 줄은 버림
+// 쉼 목표가 없거나, 빼고 나니 비었거나, 300자를 넘으면 메시지 글
+export function practiceLine(
+  report: ReportWithScenes,
+  messageId: string,
+  messageText: string | null,
+): string {
+  const fallback = messageText ?? '';
+  const plan = selectedPlanOf(report, messageId);
+  if (plan?.kind !== 'PAUSE') return fallback;
+  const line = plan.anchorText
+    .split(/\r?\n/)
+    .map(spokenLine)
+    .filter((row) => row !== '')
+    .join('\n');
+  if (line === '' || line.length > MAX_LINE_LENGTH) return fallback;
+  return line;
+}
 
 // 서버가 받는 녹음 형식 (MIME의 세미콜론 앞부분)
 const ALLOWED_TYPES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav'];
