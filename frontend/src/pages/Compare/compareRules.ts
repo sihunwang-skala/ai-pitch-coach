@@ -397,6 +397,14 @@ function qaBar([count, total]: [number, number]): QaBar {
   return { percent: total === 0 ? null : toPercent(count / total), fraction: `${count}/${total}` };
 }
 
+// 질의응답을 비교하려면 질의응답 리포트가 있는 회차가 이만큼 있어야 함
+export const QA_COMPARE_MIN_ROUNDS = 2;
+
+// 질의응답 리포트가 있는 회차가 2개 미만이면 질의응답은 비교할 수 없음 → 카드에 안내만 보여 줌
+export function canCompareQa(rounds: CompareRound[]): boolean {
+  return rounds.filter((round) => round.qa !== null).length >= QA_COMPARE_MIN_ROUNDS;
+}
+
 // 두 회차 모두 질의응답 연습이 묶여 있을 때만 (하나라도 없으면 null → 카드를 숨김)
 export function qaCompare(pair: ComparePair, targets: CompareTargets): QaCompare | null {
   const fromQa = pair.from.qa;

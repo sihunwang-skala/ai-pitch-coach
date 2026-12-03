@@ -30,6 +30,18 @@ export function QaCompareCard({ fromNo, toNo, qa }: QaCompareCardProps) {
   );
 }
 
+// 질의응답을 한 회차가 2개 미만일 때 — 지표 대신 비교할 수 없다는 안내만
+export function QaCompareUnavailable() {
+  return (
+    <section className={card.card}>
+      <header className={card.head}>
+        <h2 className={card.title}>질의응답 지표 비교</h2>
+      </header>
+      <p className={styles.empty}>질의응답을 2번 이상 해야 비교할 수 있어요</p>
+    </section>
+  );
+}
+
 // 분모가 0인 회차(받은 꼬리질문 없음)는 0%가 아니라 '–'
 function percentText(percent: number | null): string {
   return percent === null ? '–' : `${percent}%`;

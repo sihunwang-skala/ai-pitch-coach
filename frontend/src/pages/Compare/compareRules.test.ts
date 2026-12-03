@@ -5,6 +5,7 @@ import type { CompareRound, CompareTargets } from '@/types/api';
 import {
   activeQuick,
   bestRound,
+  canCompareQa,
   fillerCompare,
   formatMinSec,
   gazeCompare,
@@ -202,6 +203,14 @@ describe('질의응답 지표', () => {
     expect(
       pairSummary({ from: noFollowup, to: third }, targets).improved.map((row) => row.key),
     ).not.toContain('FOLLOWUP');
+  });
+
+  it('질의응답 리포트가 있는 회차가 2개 이상이어야 비교할 수 있음', () => {
+    expect(canCompareQa(rounds)).toBe(true);
+    const onlyOne = [first, { ...second, qa: null }, { ...third, qa: null }];
+    expect(canCompareQa(onlyOne)).toBe(false);
+    expect(canCompareQa(rounds.map((round) => ({ ...round, qa: null })))).toBe(false);
+    expect(canCompareQa([first, { ...second, qa: null }, third])).toBe(true);
   });
 
   it('한 회차라도 질의응답 연습이 없으면 비교하지 않음', () => {

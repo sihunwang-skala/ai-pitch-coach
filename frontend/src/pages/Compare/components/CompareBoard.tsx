@@ -7,6 +7,7 @@ import {
   gazeCompare,
   keywordCompare,
   pairSummary,
+  canCompareQa,
   pickPair,
   qaCompare,
   quickFrom,
@@ -16,7 +17,7 @@ import {
 import styles from './CompareBoard.module.css';
 import { DeliveryCompareCard } from './DeliveryCompareCard';
 import { PairSummaryCard } from './PairSummaryCard';
-import { QaCompareCard } from './QaCompareCard';
+import { QaCompareCard, QaCompareUnavailable } from './QaCompareCard';
 import { ScoreCompareCard } from './ScoreCompareCard';
 
 interface CompareBoardProps {
@@ -58,8 +59,12 @@ export function CompareBoard({ rounds, targets }: CompareBoardProps) {
         gaze={gazeCompare(pair, targets.gazeRatio)}
         keyword={keywordCompare(pair)}
       />
-      {/* 두 회차 모두 질의응답 연습이 있을 때만 */}
-      {qa !== null && <QaCompareCard fromNo={from.attemptNo} toNo={to.attemptNo} qa={qa} />}
+      {/* 질의응답을 한 회차가 2개 미만이면 비교할 수 없다고 알림. 2개 이상이면 고른 두 회차 모두 질의응답이 있을 때만 카드 */}
+      {!canCompareQa(rounds) ? (
+        <QaCompareUnavailable />
+      ) : (
+        qa !== null && <QaCompareCard fromNo={from.attemptNo} toNo={to.attemptNo} qa={qa} />
+      )}
     </div>
   );
 }
