@@ -7,7 +7,7 @@ import styles from './PricingPage.module.css';
 
 const FREE_FEATURES = [
   '영상 분석 2회',
-  '스크립트 초안 만들기',
+  '발표 스크립트 쓰기',
   '핵심 키워드 확인',
   '질의응답 연습 1회',
 ];

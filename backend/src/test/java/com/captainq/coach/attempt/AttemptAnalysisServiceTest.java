@@ -99,6 +99,49 @@ class AttemptAnalysisServiceTest {
     }
 
     @Test
+    void 다른_회차나_다른_제안의_리포트가_오면_저장하지_않고_실패로_끝냄() { // 보안 점검 #34
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        String otherAttempt = """
+                {"schemaVersion": "1.2", "status": "DONE", "id": "r1", "attemptId": "99", "total": 4.1}
+                """;
+        when(engineClient.fetchReport("r1")).thenReturn(otherAttempt);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService, never()).saveAnalysisDone(anyLong(), any(), anyString());
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 다른_제안의_엔진_발표_건_리포트면_저장하지_않음() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        String otherProject = """
+                {"schemaVersion": "1.2", "status": "DONE", "id": "r1", "attemptId": "3", "project_id": "p2", "total": 4.1}
+                """;
+        when(engineClient.fetchReport("r1")).thenReturn(otherProject);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService, never()).saveAnalysisDone(anyLong(), any(), anyString());
+        verify(attemptService).saveAnalysisFailed(3L, AttemptFailReason.ANALYSIS_FAILED);
+    }
+
+    @Test
+    void 회차와_발표_건이_맞으면_저장() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("done", "완료", null));
+        String mine = """
+                {"schemaVersion": "1.2", "status": "DONE", "id": "r1", "attemptId": "3", "project_id": "p1", "total": 4.1}
+                """;
+        when(engineClient.fetchReport("r1")).thenReturn(mine);
+
+        service.refreshStatus(7L, 3L);
+
+        verify(attemptService).saveAnalysisDone(eq(3L), any(EngineReportHeader.class), eq(mine));
+    }
+
+    @Test
     void 영상_주소가_만료되면_새_주소로_한_번_다시_요청() {
         when(engineClient.fetchJob("r1")).thenReturn(new EngineJob("error", "MediaUrlExpired", null));
         when(engineClient.fetchReport("r1")).thenReturn(EXPIRED_REPORT);
@@ -109,7 +152,7 @@ class AttemptAnalysisServiceTest {
         when(videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(3L)).thenReturn(Optional.of(video));
         when(objectStorage.get("videos/3/12/timeline.json")).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
         when(objectStorage.createDownloadUrl("videos/3/12/original.mp4")).thenReturn("https://s3/new-url");
-        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L), eq("attempt-3-video-12-2"))).thenReturn("r2");
+        when(engineClient.requestAnalysis(eq("https://s3/new-url"), eq("{}"), anyString(), eq(3L), eq("proposal-7-attempt-3-video-12-0-2"))).thenReturn("r2");
 
         service.refreshStatus(7L, 3L);
 
@@ -279,7 +322,7 @@ class AttemptAnalysisServiceTest {
         service.startAnalysis(7L, 5L, 12L, timeline);
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("attempt-5-video-12-1"));
+        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("proposal-7-attempt-5-video-12-0-1"));
         assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10");
         ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
@@ -326,6 +369,42 @@ class AttemptAnalysisServiceTest {
         video.markUploaded(100);
         when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
         return uploading;
+    }
+
+    @Test
+    void 이_제안_회차의_세션으로_확인_안_된_받아쓰기_번호는_엔진에_보내지_않음() { // 보안 점검 #34
+        uploadedAttemptWithVideo();
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r9");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
+        when(liveQaRelay.linkAttempt(eq(7L), any(), eq(5L))).thenReturn(false); // 남의 제안 세션이거나 이미 다른 회차에 이어짐
+        MockMultipartFile withLive = new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "{\"fps\": 10, \"live_caption\": {\"live_id\": \"other-live\"}}".getBytes(StandardCharsets.UTF_8));
+
+        service.startAnalysis(7L, 5L, 12L, withLive);
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(anyString(), sent.capture(), anyString(), eq(5L), anyString());
+        assertThat(sent.getValue()).doesNotContain("live_caption").doesNotContain("other-live").contains("\"fps\":10");
+    }
+
+    @Test
+    void 확인된_받아쓰기_번호는_그대로_보냄() {
+        uploadedAttemptWithVideo();
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r9");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
+        when(liveQaRelay.linkAttempt(eq(7L), any(), eq(5L))).thenReturn(true);
+        MockMultipartFile withLive = new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "{\"live_caption\": {\"live_id\": \"my-live\"}}".getBytes(StandardCharsets.UTF_8));
+
+        service.startAnalysis(7L, 5L, 12L, withLive);
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(anyString(), sent.capture(), anyString(), eq(5L), anyString());
+        assertThat(sent.getValue()).contains("my-live");
     }
 
     private static MockMultipartFile timeline() {
@@ -390,7 +469,7 @@ class AttemptAnalysisServiceTest {
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
         verify(engineClient, org.mockito.Mockito.times(2))
                 .requestAnalysis(anyString(), anyString(), anyString(), eq(5L), keys.capture());
-        assertThat(keys.getAllValues()).containsExactly("attempt-5-video-12-1", "attempt-5-video-12-1"); // 같은 접수 = 같은 키
+        assertThat(keys.getAllValues()).containsExactly("proposal-7-attempt-5-video-12-0-1", "proposal-7-attempt-5-video-12-0-1"); // 같은 접수 = 같은 키
         verify(attemptService).saveAnalysisStarted(eq(5L), eq("t2"), eq(12L), anyString(), eq("r1"));
     }
 
