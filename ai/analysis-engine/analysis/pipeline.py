@@ -56,6 +56,7 @@ SCHEMA_VERSION = "1.8"  # 1.1: findings[].events(정확한 시각) 추가 (구�
 #      rule_checks(규정 점검 RC1~RC6, 140·141) · qa_materials[]·qa_materials_info·qa_cards·evaluator_view·backup_slides(질문 재료, 142~146) ·
 #      message_quality(메시지 품질 경고, 156) · messages.checks[].level·missing_numbers·partial(부분 전달, 157).
 #      발표 건(project)이 없으면 coverage·registry·rule_checks·message_quality는 null
+#      findings[]·findings_raw[].quote(그 구간에 말하던 문장, 못 찾으면 null — 질의응답 질문 재료, 12/3 #300)
 
 def load_rubric():
     """기준표(rubric.json)를 읽는다. 지표별 만점 기준·비중·구간 지적 규칙이 들어 있다."""
@@ -649,6 +650,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 구간 지적마다 슬라이드 번호 (슬라이드 정보가 없으면 null)
     scoring.attach_slides(report["findings"], report["slides"])
     scoring.attach_slides(report["findings_raw"], report["slides"])
+    # 구간 지적마다 그 구간에 말하던 문장 — 질의응답이 그 순간을 묻는 질문 재료(#300, 형식 1.8 칸 추가)
+    scoring.attach_quotes(report["findings"], sents)
+    scoring.attach_quotes(report["findings_raw"], sents)
     # [J1] 대본 추정이나 리포트가 채워 넣은 첫 장을 제외하고 실제 전환 기록만 사용한다.
     if slide_check.enabled():
         report["slide_number_checks"] = None
@@ -908,6 +912,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     report["events"]["gesture_types"] = events
     scoring.attach_slides(report["findings"], report.get("slides"))
     scoring.attach_slides(report["findings_raw"], report.get("slides"))
+    scoring.attach_quotes(report["findings"], report.get("transcript"))  # 다시 채점해도 quote 유지(예전 리포트엔 새로 생김)
+    scoring.attach_quotes(report["findings_raw"], report.get("transcript"))
     for k, v in (("status", "DONE"), ("error", None), ("attemptId", None)):
         report.setdefault(k, v)
     # 형식 번호는 덮어쓴다: 다시 채점하면 아래에서 habits·impressions(형식 1.2 칸)가 붙는데, setdefault로 두면 옛 리포트가
