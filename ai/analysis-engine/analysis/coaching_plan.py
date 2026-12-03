@@ -20,6 +20,17 @@ def terms(text):
     return result
 
 
+def sentences(text):
+    """대사 단위로 나눈 match 목록. 빈 줄만 있는 조각은 대사가 아니라 뺀다.
+
+    왜: SENTENCE의 `\n+` 끝맺음 때문에 문단 사이 빈 줄("\n\n")이 따로 한 조각으로 잡혀, 문단을 빈 줄로 나눈 대본
+        (팀 대본·백엔드 저장 형식)에서는 "이웃한 두 대사"가 늘 (대사, 빈 줄)이 되어 쉼 후보가 하나도 안 나왔다
+        (12/4 W9 배포 시험: 한빛시 제안 #29 메시지 4개 모두 candidates []). observe_pause도 같은 나누기를 써서
+        빈 줄이 낀 anchor를 세 조각으로 보고 보류했다
+    """
+    return [m for m in SENTENCE.finditer(text or "") if m[0].strip()]
+
+
 def pause_candidates(message_text, script_quote, source_quote):
     """추천은 원문 근거와 메시지에 걸친 인접 두 대사의 실제 부분 문자열만 인용한다."""
     common = terms(message_text) & terms(source_quote)
@@ -27,7 +38,7 @@ def pause_candidates(message_text, script_quote, source_quote):
         return []
     source_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(source_quote)}
     message_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(message_text)}
-    matches = list(SENTENCE.finditer(script_quote))
+    matches = sentences(script_quote)  # 빈 줄 조각은 빼고 이웃한 대사끼리 (W9 12/4)
     for first, second in zip(matches, matches[1:]):
         if not (terms(first[0]) & common and terms(second[0]) & common):
             continue
@@ -55,8 +66,8 @@ def observe_pause(plan, words):
     def unavailable(reason):
         return dict(status="UNAVAILABLE", value=None, unit=None, reason=reason)
 
-    sentences = [normalized(m[0]) for m in SENTENCE.finditer(plan.get("anchor_text") or "")]
-    if plan.get("kind") != "PAUSE" or len(sentences) != 2 or not all(sentences):
+    lines = [normalized(m[0]) for m in sentences(plan.get("anchor_text"))]  # 대사 사이 빈 줄은 조각으로 세지 않음
+    if plan.get("kind") != "PAUSE" or len(lines) != 2 or not all(lines):
         return unavailable("선택한 쉼의 두 대사를 확인할 수 없어요.")
     # 경계가 한 STT 단어 안에 있으면 실제 쉼을 잴 수 없다.
     spans = []
@@ -69,14 +80,14 @@ def observe_pause(plan, words):
             parts.append(part)
             offset += len(part)
     speech = "".join(parts)
-    target = "".join(sentences)
+    target = "".join(lines)
     start = speech.find(target)
     if start < 0 or speech.find(target, start + 1) >= 0:
         return unavailable("이 구간에서 두 대사의 위치를 하나로 확인하기 어려워요.")
     edges = {offset for offset, _ in spans} | {len(speech)}
     if start not in edges or start + len(target) not in edges:
         return unavailable("선택 대사의 시작이나 끝이 전사 단어와 일치하지 않아요.")
-    pivot = start + len(sentences[0])
+    pivot = start + len(lines[0])
     for (_, left), (right_offset, right) in zip(spans, spans[1:]):
         if right_offset == pivot:
             a, b = left.get("end"), right.get("start")

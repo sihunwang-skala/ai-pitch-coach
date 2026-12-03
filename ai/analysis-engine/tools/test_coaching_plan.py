@@ -31,4 +31,16 @@ for clip in [[], words(.6)[:2], [dict(word=line, start=1, end=6)],
              [dict(w,word=w["word"].replace("미달", "초과")) for w in words(.6)]]:
     out = observe_pause(plans[0], clip)
     assert out["status"] == "UNAVAILABLE" and out["value"] is None and out["reason"]
+# 문단을 빈 줄로 나눈 대본(팀 대본·백엔드 저장 형식)에서도 후보가 나오고, 그 anchor를 그대로 관측함 (12/4 W9 배포 시험:
+# 빈 줄이 따로 한 대사로 잡혀 메시지 4개 모두 후보 0개였음). 고치기 전 코드면 여기서 실패
+blank = "정답률 기준은 95% 이상입니다.\n\n미달 항목은 확대하지 않습니다.\n\n다음은 일정입니다."
+blank_plans = pause_candidates(message, blank, source)
+assert len(blank_plans) == 1 and blank_plans[0]["anchor_text"] == "정답률 기준은 95% 이상입니다.\n\n미달 항목은 확대하지 않습니다.", blank_plans
+item = observe_pause(blank_plans[0], words(.6))
+assert (item["status"], item["value"]) == ("OBSERVED", .6), item
+# 빈 줄을 건너 이웃이 된 대사도 숫자·근거 검사는 그대로
+assert not pause_candidates(message, blank.replace("95%", "90%"), source)
+# 빈 줄만 있는 글·빈 글은 대사가 없음
+from analysis.coaching_plan import sentences
+assert sentences("\n\n\n") == [] and sentences("") == [] and sentences(None) == []
 print("근거 있는 PAUSE 후보와 같은 문장 경계의 3상태 관측 통과")
