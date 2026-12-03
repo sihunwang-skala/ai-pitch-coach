@@ -34,7 +34,8 @@ final class CompareRoundReader {
     // report: 엔진 리포트 (없거나 깨졌으면 빈 노드), qaReport: 그 회차 발표의 마지막 질의응답 리포트 (없으면 null)
     static CompareRound read(Attempt attempt, LocalDateTime date, JsonNode report, JsonNode qaReport) {
         return new CompareRound(attempt.getId(), attempt.getAttemptNo(), date,
-                ReportAssembler.toHundred(attempt.getTotalScore()),
+                ReportAssembler.toHundred(attempt.getTotalScore()), attempt.getRubricVersion(),
+                ReportAssembler.totalItemsIn(report),
                 items(report), attempt.getDurationSec(),
                 fillerCount(report), fillerInRange(report), fillerWords(report),
                 number(report.path("metrics").path("gaze_front_ratio").path("value")),

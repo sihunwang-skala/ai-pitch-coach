@@ -108,28 +108,30 @@ def valid_frames(raw_frames):
             and (f.get("people") is None or isinstance(f["people"], (int, float)))]
 
 
-def score_version(rubric, live=False):
+def score_version(rubric, live=False, exclude_restarts=False):
     """점수를 나란히 둘 수 있는 조건을 담은 버전 문자 (기준표 1.1, 구현기록 216).
 
     왜: 백엔드는 rubric_version이 같은 회차끼리만 점수를 잇는다(ReportAssembler.scoreHistory·PreviousAttemptFinder).
         그런데 같은 기준표 안에서도 ① 꼭 전달할 메시지를 넣으면 구성 체크가 바뀌고(S1 → 메시지 전달 비율)
         ② 상황(결정 요청·사과)을 고르면 지표 비중·기준이 바뀌고 ③ 실시간 녹화는 15~30초 조각으로 받아 적어 업로드와 조건이 다르다.
         이런 회차가 같은 "1.0"으로 나와 3·4회차 구성 점수가 30점 뛰는 일이 생겼다(12/3 승민 님 질문, 진행기록).
-    방법: 기준표 버전 뒤에 조건을 "+"로 붙인다. 예) "1.1", "1.1+msg", "1.1+request+msg+live". 순서는 늘 상황 → msg → live
-    입력: rubric rubric_for가 만든 기준표, live 녹화 중 받아 적기를 썼나
+    방법: 기준표 버전 뒤에 상황 → msg → live → exclude-restarts 순서로 조건을 붙인다.
     """
     tags = list(rubric.get("applied_context") or [])
     if (rubric.get("items", {}).get("structure") or {}).get("note_messages"):
         tags.append("msg")
     if live:
         tags.append("live")
+    if exclude_restarts:
+        tags.append("exclude-restarts")
     return "+".join([str(rubric["version"])] + tags)
 
 
-def score_conditions(rubric, live=False):
+def score_conditions(rubric, live=False, exclude_restarts=False):
     """score_version을 칸으로 나눈 것 — 화면이 "왜 비교가 안 되는지"를 말할 때 쓴다 (구현기록 216)."""
     return {"rubric": str(rubric["version"]), "context": list(rubric.get("applied_context") or []),
-            "messages": bool((rubric.get("items", {}).get("structure") or {}).get("note_messages")), "live": bool(live)}
+            "messages": bool((rubric.get("items", {}).get("structure") or {}).get("note_messages")), "live": bool(live),
+            "exclude_restarts": bool(exclude_restarts)}
 
 
 def time_info(project, duration, messages):
@@ -585,8 +587,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         # 맨 위 칸: 백엔드가 비동기로 받아 저장할 때 쓴다 (팀 요청 3절, 구현기록 35). 실패 리포트는 server._run이 따로 쓴다
         "schemaVersion": SCHEMA_VERSION, "status": "DONE", "error": None, "attemptId": timeline.get("attempt_id"),
         "title": title, "created": clock.now(),
-        "duration": round(dur, 1), "rubric_version": score_version(rubric, live_gaps is not None), "context": context,
-        "score_conditions": score_conditions(rubric, live_gaps is not None),
+        "duration": round(dur, 1), "rubric_version": score_version(rubric, live_gaps is not None, exclude), "context": context,
+        "score_conditions": score_conditions(rubric, live_gaps is not None, exclude),
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}"
                    + (" (녹화 중 15~30초 조각 + 빠진 구간 다시)" if live_gaps is not None else ""),
@@ -871,7 +873,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     report.update(items=items, script=script, total=total,
                   total_items=scoring.total_items(items, rubric), context=context,
                   total_100=scoring.total_100(total), total_basis=scoring.total_basis(items, rubric),  # 형식 1.4 (구현기록 100)
-                  rubric_version=score_version(rubric, live_used), score_conditions=score_conditions(rubric, live_used),
+                  rubric_version=score_version(rubric, live_used, exclude),
+                  score_conditions=score_conditions(rubric, live_used, exclude),
                   warnings=warnings, metrics_raw=raw,
                   metrics=metric_view(metrics, rubric), findings=findings, findings_raw=findings_raw,
                   restarts={"list": rs, "excluded": bool(exclude), "removed": removed})

@@ -36,6 +36,8 @@ const MOCK_ROUNDS: CompareRound[] = [
     attemptNo: 1,
     date: '2026-11-12T14:07:00',
     total100: 69,
+    rubricVersion: '1.0',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
     items: items(66, 72, 70),
     durationSec: 1120,
     fillerCount: 31,
@@ -59,6 +61,8 @@ const MOCK_ROUNDS: CompareRound[] = [
     attemptNo: 2,
     date: '2026-11-15T10:30:00',
     total100: 74,
+    rubricVersion: '1.0',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
     items: items(70, 77, 74),
     durationSec: 1025,
     fillerCount: 22,
@@ -82,6 +86,8 @@ const MOCK_ROUNDS: CompareRound[] = [
     attemptNo: 3,
     date: '2026-11-18T19:12:00',
     total100: 78,
+    rubricVersion: '1.0',
+    totalItems: ['speech_rate', 'delivery', 'confidence', 'tone_manner'],
     items: items(74, 81, 78),
     durationSec: 980,
     fillerCount: 14,
@@ -102,13 +108,13 @@ const MOCK_ROUNDS: CompareRound[] = [
   },
 ];
 
-// 회차가 3개인 경우 (피그마 예시 값. 발표 점수만 5점 만점으로 바꿈)
+// 회차가 3개인 경우 (피그마 예시 값)
 export const MOCK_COMPARE: CompareView = {
   attempts: [
     // 회차 id는 회차 목록 예시(mocks/attempts.ts의 1~3회차)와 같게 둠 — 막대를 누르면 같은 회차의 리포트로 감
-    { attemptId: 1, attemptNo: 1, date: '2026-11-12T14:07:00', score: 3.3 },
-    { attemptId: 2, attemptNo: 2, date: '2026-11-15T10:30:00', score: 3.6 },
-    { attemptId: 3, attemptNo: 3, date: '2026-11-18T19:12:00', score: 3.9 },
+    { attemptId: 1, attemptNo: 1, date: '2026-11-12T14:07:00', score: 58 },
+    { attemptId: 2, attemptNo: 2, date: '2026-11-15T10:30:00', score: 65 },
+    { attemptId: 3, attemptNo: 3, date: '2026-11-18T19:12:00', score: 73 },
   ],
   metrics: [
     {
@@ -142,8 +148,8 @@ export const MOCK_COMPARE: CompareView = {
     {
       key: 'SCORE',
       label: '발표 점수',
-      values: ['3.3', '3.6', '3.9'],
-      deltaText: '+0.6',
+      values: ['58점', '65점', '73점'],
+      deltaText: '+15점',
       deltaLevel: 'GOOD',
     },
   ],
@@ -158,13 +164,13 @@ export const MOCK_COMPARE: CompareView = {
 
 // 회차가 1개뿐인 경우 — 서버는 200으로 주고, 화면이 "2회차부터 비교할 수 있어요"를 보여 줌
 export const MOCK_COMPARE_SINGLE: CompareView = {
-  attempts: [{ attemptId: 21, attemptNo: 1, date: '2026-11-09T11:45:00', score: 3.3 }],
+  attempts: [{ attemptId: 21, attemptNo: 1, date: '2026-11-09T11:45:00', score: 58 }],
   metrics: [
     { key: 'SPEED', label: '말 속도', values: ['362'], deltaText: null, deltaLevel: null },
     { key: 'GAZE', label: '시선 유지율', values: ['55%'], deltaText: null, deltaLevel: null },
     { key: 'FILLER', label: '군말', values: ['21회'], deltaText: null, deltaLevel: null },
     { key: 'OMISSION', label: '내용 누락', values: ['4곳'], deltaText: null, deltaLevel: null },
-    { key: 'SCORE', label: '발표 점수', values: ['3.3'], deltaText: null, deltaLevel: null },
+    { key: 'SCORE', label: '발표 점수', values: ['58점'], deltaText: null, deltaLevel: null },
   ],
   coachingPoints: [],
   rounds: [{ ...MOCK_ROUNDS[0], attemptId: 21, date: '2026-11-09T11:45:00' }],
