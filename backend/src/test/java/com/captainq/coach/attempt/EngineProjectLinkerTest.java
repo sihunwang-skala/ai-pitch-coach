@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -113,7 +114,10 @@ class EngineProjectLinkerTest {
 
     // ── 발표 자료 (안건 6 ②): 분석을 시작할 때 최신 발표 자료를 엔진 발표 건에 보냄 ──
 
-    private final DocumentFile slidesV2 = new DocumentFile("발표자료.pptx", 2, new byte[]{1});
+    // 엔진 호출은 가짜라 파일 내용은 안 읽음. 다 쓰면 close로 지우는데, 없는 파일이라 지울 것도 없음
+    private static final Path NO_FILE = Path.of("시험용-없는-임시-파일");
+
+    private final DocumentFile slidesV2 = new DocumentFile("발표자료.pptx", 2, NO_FILE);
 
     @Test
     void 발표_자료_처음_연결하면_최신_발표_자료를_보내고_버전을_남김() {
@@ -126,6 +130,22 @@ class EngineProjectLinkerTest {
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient).uploadSlides("p1", slidesV2);
         verify(attemptService).saveEngineSlidesVersion(7L, "p1", null, 2);
+    }
+
+    @Test
+    void 발표_자료를_보낸_뒤_받아_둔_임시_파일을_지움(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Path temp = java.nio.file.Files.write(dir.resolve("document-1.pptx"), new byte[]{1});
+        DocumentFile file = new DocumentFile("발표자료.pptx", 2, temp);
+        when(proposal.getEngineProjectId()).thenReturn(null);
+        when(engineClient.createProject("신사업 제안", 15)).thenReturn("p1");
+        when(attemptService.saveEngineProjectId(7L, "p1")).thenReturn("p1");
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(file));
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).uploadSlides("p1", file);
+
+        linker.ensureProject(7L); // 보내기가 실패해도
+
+        assertThat(temp).doesNotExist(); // 임시 파일은 지움
     }
 
     @Test
@@ -188,7 +208,7 @@ class EngineProjectLinkerTest {
     @Test
     void 버전을_조회한_뒤_자료가_교체됐으면_읽은_파일로_새_업로드() {
         givenOldParserForV2();
-        DocumentFile replacement = new DocumentFile("새자료.pdf", 3, new byte[]{3});
+        DocumentFile replacement = new DocumentFile("새자료.pdf", 3, NO_FILE);
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(replacement));
         linker.ensureProject(7L);
 
@@ -293,7 +313,7 @@ class EngineProjectLinkerTest {
 
     // ── 문서 글 (RFP·제안서, #91): 엔진이 파일에서 글을 뽑고(/api/extract) 그 글을 발표 건에 넣음 ──
 
-    private final DocumentFile rfpV3 = new DocumentFile("제안요청서.pdf", 3, new byte[]{9});
+    private final DocumentFile rfpV3 = new DocumentFile("제안요청서.pdf", 3, NO_FILE);
 
     @Test
     void 문서_글_RFP를_처음_보내면_글을_뽑아_발표_건에_넣고_버전을_남김() {
@@ -311,7 +331,7 @@ class EngineProjectLinkerTest {
 
     @Test
     void 문서_글_제안서는_제안서_칸으로_보냄() {
-        DocumentFile proposalDoc = new DocumentFile("제안서.docx", 1, new byte[]{8});
+        DocumentFile proposalDoc = new DocumentFile("제안서.docx", 1, NO_FILE);
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineProposalDocVersion()).thenReturn(null);
@@ -478,7 +498,7 @@ class EngineProjectLinkerTest {
 
     @Test
     void 지운_뒤_다시_올린_발표_자료_v1은_예전에_v1을_보냈어도_다시_보냄() { // 다시 올리면 버전이 1부터라 0 표시로 구분
-        DocumentFile slidesV1 = new DocumentFile("새발표자료.pptx", 1, new byte[]{2});
+        DocumentFile slidesV1 = new DocumentFile("새발표자료.pptx", 1, NO_FILE);
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(0);

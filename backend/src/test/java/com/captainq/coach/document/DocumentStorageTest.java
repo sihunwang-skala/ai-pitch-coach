@@ -188,7 +188,36 @@ class DocumentStorageTest {
         String storageKey = storage.save(7L, DocumentType.SLIDES, 1,
                 new MockMultipartFile("file", "발표자료.pptx", "application/octet-stream", "슬라이드".getBytes()));
 
-        assertThat(storage.read(storageKey)).isEqualTo("슬라이드".getBytes());
+        try (DocumentTempFile file = storage.readToTempFile(storageKey)) {
+            assertThat(file.path()).hasBinaryContent("슬라이드".getBytes());
+        }
+    }
+
+    @Test
+    void 읽기_임시_파일에_받고_close하면_지워짐() throws Exception { // 300MB까지라 메모리 대신 임시 파일로 받음
+        DocumentStorage storage = storage();
+        String storageKey = storage.save(7L, DocumentType.SLIDES, 1,
+                new MockMultipartFile("file", "발표자료.pptx", "application/octet-stream", "슬라이드".getBytes()));
+
+        Path path;
+        try (DocumentTempFile file = storage.readToTempFile(storageKey)) {
+            path = file.path();
+            assertThat(path.getFileName().toString()).endsWith(".pptx"); // LibreOffice가 확장자로 형식을 알아보게
+        }
+        assertThat(path).doesNotExist();
+    }
+
+    @Test
+    void 확인한_내용은_임시_파일에서_최종_키로_한_번만_저장() throws Exception {
+        DocumentStorage storage = storage();
+        Path first = Files.writeString(tempDir.resolve("first.pdf"), "처음");
+        Path second = Files.writeString(tempDir.resolve("second.pdf"), "나중");
+
+        assertThat(storage.putVerified("proposals/7/RFP/a/original.pdf", first)).isTrue();
+        assertThat(storage.putVerified("proposals/7/RFP/a/original.pdf", second)).isFalse(); // 처음 것이 남음
+
+        assertThat(objectsDir().resolve("proposals/7/RFP/a/original.pdf")).hasContent("처음");
+        assertThat(first).exists(); // 보낸 쪽 임시 파일은 부르는 쪽이 지움
     }
 
     @Test
@@ -198,14 +227,16 @@ class DocumentStorageTest {
         Files.createDirectories(old.getParent());
         Files.writeString(old, "예전 파일");
 
-        assertThat(storage.read("proposals/7/SLIDES/v1.pptx")).isEqualTo("예전 파일".getBytes());
+        try (DocumentTempFile file = storage.readToTempFile("proposals/7/SLIDES/v1.pptx")) {
+            assertThat(file.path()).hasContent("예전 파일");
+        }
     }
 
     @Test
     void 읽기_어디에도_없으면_DOCUMENT_NOT_FOUND() {
         DocumentStorage storage = storage();
 
-        assertThatThrownBy(() -> storage.read("proposals/7/SLIDES/v9.pptx"))
+        assertThatThrownBy(() -> storage.readToTempFile("proposals/7/SLIDES/v9.pptx"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
     }
@@ -213,11 +244,11 @@ class DocumentStorageTest {
     @Test
     void 읽기_저장소가_안_되면_DOCUMENT_READ_FAILED() {
         ObjectStorage objectStorage = mock(ObjectStorage.class);
-        when(objectStorage.get("proposals/7/RFP/v1.pdf"))
-                .thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
+        doThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE))
+                .when(objectStorage).download(eq("proposals/7/RFP/v1.pdf"), any());
         DocumentStorage storage = new DocumentStorage(objectStorage, legacyDir().toString());
 
-        assertThatThrownBy(() -> storage.read("proposals/7/RFP/v1.pdf"))
+        assertThatThrownBy(() -> storage.readToTempFile("proposals/7/RFP/v1.pdf"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_READ_FAILED);
     }
@@ -227,7 +258,7 @@ class DocumentStorageTest {
         DocumentStorage storage = storage();
         Files.writeString(tempDir.resolve("secret.txt"), "읽으면 안 됨"); // 두 폴더(objects · uploads) 밖의 파일
 
-        assertThatThrownBy(() -> storage.read("../secret.txt"))
+        assertThatThrownBy(() -> storage.readToTempFile("../secret.txt"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_NOT_FOUND);
     }

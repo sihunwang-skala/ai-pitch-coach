@@ -67,9 +67,8 @@ public class SlidePreviewQueue {
     private void build(SlidePreviewSource source) {
         SlidePreview preview = source.preview();
         AtomicInteger uploaded = new AtomicInteger(); // 올린 그림 수 (실패하면 여기까지 지움)
-        try {
-            byte[] content = documentStorage.read(source.storageKey());
-            int pages = renderer.render(source.fileName(), content, source.pageCount(), (pageNo, jpeg) -> {
+        try (DocumentTempFile content = documentStorage.readToTempFile(source.storageKey())) { // 300MB까지라 임시 파일로
+            int pages = renderer.render(source.fileName(), content.path(), source.pageCount(), (pageNo, jpeg) -> {
                 objectStorage.put(preview.key(pageNo), jpeg, SlidePreview.CONTENT_TYPE);
                 uploaded.set(pageNo);
             });
