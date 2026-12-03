@@ -34,8 +34,14 @@ public class QaReportStore {
     }
 
     @Transactional(readOnly = true)
+    public Optional<String> findReport(Long proposalId, String talkId, int practice) {
+        return qaReportRepository.findByProposalIdAndTalkIdAndPractice(proposalId, talkId, practice)
+                .map(QaReport::getReportJson);
+    }
+
+    @Transactional(readOnly = true)
     public Optional<String> findLatestReport(Long proposalId) {
-        return qaReportRepository.findFirstByProposalIdOrderByIdDesc(proposalId).map(QaReport::getReportJson);
+        return qaReportRepository.findLatestPractice(proposalId).map(QaReport::getReportJson);
     }
 
     @Transactional(readOnly = true)

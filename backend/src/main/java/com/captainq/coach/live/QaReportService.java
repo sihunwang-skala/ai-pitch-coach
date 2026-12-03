@@ -48,6 +48,38 @@ public class QaReportService {
                 .orElseGet(() -> QaReportResponse.of(QaReportResponse.Status.NONE));
     }
 
+    public QaReportResponse getPractice(Long proposalId, String talkId, int practice) {
+        liveSessionService.checkProposal(proposalId);
+        if (!talkId.matches("[a-zA-Z0-9_-]{1,64}") || practice < 1) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        if (!liveSessionService.ownsDoneTalk(proposalId, talkId)) {
+            // 발표를 다시 분석 중이어도 이 제안에 이미 저장한 해당 회차는 열 수 있다.
+            return savedPractice(proposalId, talkId, practice)
+                    .orElseGet(() -> QaReportResponse.of(QaReportResponse.Status.NONE));
+        }
+
+        QaReply reply = qaTalkClient.fetchReport(talkId, practice);
+        if (reply.result() == QaResult.OK) {
+            JsonNode body = reply.body();
+            if (body.path("practice").asInt(0) != practice || !talkId.equals(body.path("talk_id").asString(""))) {
+                throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
+            }
+            return readReport(proposalId, talkId, body, true);
+        }
+        Optional<QaReportResponse> saved = savedPractice(proposalId, talkId, practice);
+        if (saved.isPresent()) return saved.get();
+        if (reply.result() == QaResult.NO_REPORT || reply.result() == QaResult.UNKNOWN_TALK) {
+            return QaReportResponse.of(QaReportResponse.Status.NONE);
+        }
+        throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
+    }
+
+    private Optional<QaReportResponse> savedPractice(Long proposalId, String talkId, int practice) {
+        return qaReportStore.findReport(proposalId, talkId, practice)
+                .map(json -> QaReportResponse.ready(parse(json)));
+    }
+
     /**
      * 리포트의 + 버튼: 다음 연습에 질문 넣기·빼기. 바뀐 다시 출제 기록도 저장 (안 하면 다시 켜질 때 고른 게 사라짐).
      * Q&A 서버가 발표를 잊었으면(다시 켜짐) 고를 곳이 없음 → 연습을 다시 시작하면 발표가 다시 만들어지며 기록이 돌아감
@@ -92,19 +124,26 @@ public class QaReportService {
         if (reply.result() != QaResult.OK) { // NO_REPORT · UNKNOWN_TALK · FAILED · DISABLED → 저장해 둔 것
             return Optional.empty();
         }
-        JsonNode body = reply.body();
+        return Optional.of(readReport(proposalId, talkId, reply.body(), false));
+    }
+
+    private QaReportResponse readReport(Long proposalId, String talkId, JsonNode body, boolean checkCurrentTalk) {
         String status = body.path("status").isString() ? body.path("status").asString() : "";
-        if ("grading".equals(status)) {
-            return Optional.of(QaReportResponse.of(QaReportResponse.Status.GRADING));
+        if ("grading".equals(status) || "finalizing".equals(status)) {
+            return QaReportResponse.of(QaReportResponse.Status.GRADING);
         }
         if (!"ready".equals(status)) {
             log.info("Q&A가 마지막 연습 리포트를 만들지 못함: proposalId={} talkId={} status={}", proposalId, talkId, status);
-            return Optional.of(QaReportResponse.of(QaReportResponse.Status.FAILED));
+            return QaReportResponse.of(QaReportResponse.Status.FAILED);
         }
         int practice = body.path("practice").asInt(0);
         saveReport(proposalId, talkId, practice, body);
-        saveReviewState(proposalId, body.path("review_state"));
-        return Optional.of(QaReportResponse.ready(jsonMapper.treeToValue(body, QaReportView.class)));
+        // 과거 발표의 리포트를 열어도 현재 발표의 다시 출제 목록을 덮지 않는다.
+        if (!checkCurrentTalk || liveSessionService.findLatestDoneTalk(proposalId)
+                .map(source -> talkId.equals(source.talkId())).orElse(false)) {
+            saveReviewState(proposalId, body.path("review_state"));
+        }
+        return QaReportResponse.ready(jsonMapper.treeToValue(body, QaReportView.class));
     }
 
     private void saveReport(Long proposalId, String talkId, int practice, JsonNode body) {

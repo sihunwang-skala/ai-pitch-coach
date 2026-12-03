@@ -17,13 +17,16 @@
 흐름: load_slides(파일) → [{n, text}] → extract(슬라이드, 스크립트) → {messages, dropped}
       서버 POST /api/projects/{id}/messages/auto 가 extract를 부르고 발표 건에 M1, M2…로 저장한다.
 """
-import html
+import math
+import posixpath
 import re
 from collections import Counter
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from unicodedata import normalize
 
-from . import crosscheck, llm
+from . import crosscheck, llm, pdf_fonts
 
 # LLM 답 형식: 메시지마다 text(주장 한 문장), slide(번호), quote(근거 구절 그대로 복사), why(고른 이유)
 SCHEMA = {"type": "object", "properties": {"messages": {"type": "array", "items": {"type": "object", "properties": {
@@ -54,7 +57,7 @@ def support(text, slide_text):
     한 글자 낱말과 STOP(허사)은 세지 않는다. 비율이 MIN_SUPPORT(0.7)보다 낮으면 _check가 메시지를 버린다.
     예: "착수 3개월 안에 전남 기업이 매일 쓰는 AI 플랫폼을 시연한다" vs 슬라이드 7 → 0.6 (8번 내용이 섞임) (구현기록 33)
     """
-    words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", text) if w not in STOP and len(w) >= 2]  # '새'·'수' 같은 한 글자는 뺀다
+    words = [w for w in re.findall(r"[가-힣A-Za-z0-9]+", normalize("NFC", text)) if w not in STOP and len(w) >= 2]
     if not words:
         return 0.0
     hay = llm.norm(slide_text)
@@ -62,10 +65,21 @@ def support(text, slide_text):
     return sum(1 for x in stems if x and x in hay) / len(stems)
 
 
-def _paragraphs(xml):
-    """XML 조각에서 문단(<a:p>)마다 글자 조각(<a:t>)을 이어 붙인다. &amp; 같은 XML 글자는 풀어서("R&amp;D" → "R&D")."""
-    paras = ["".join(re.findall(r"<a:t>(.*?)</a:t>", p, re.S)) for p in re.findall(r"<a:p>.*?</a:p>", xml, re.S)]
-    return [html.unescape(x).strip() for x in paras if x.strip()]
+def _paragraphs(element):
+    """DrawingML 문단을 읽는다. 실행 조각 사이의 공백과 명시적인 줄바꿈을 보존한다."""
+    result = []
+    for paragraph in element.findall(".//{*}p"):
+        namespace = paragraph.tag.rpartition("}")[0] + "}"
+        parts = []
+        for node in paragraph.iter():
+            if node.tag == namespace + "t":
+                parts.append(node.text or "")
+            elif node.tag == namespace + "br":
+                parts.append("\n")
+        text = "".join(parts).strip()
+        if text:
+            result.append(text)
+    return result
 
 
 # docx 본문(word/document.xml)을 너무 크게 풀지 않게 하는 한도. 압축을 풀면 수백 배로 커지는 파일(zip bomb)을 막는다.
@@ -91,7 +105,6 @@ def docx_text(data):
     실패: zip이 아니거나 word/document.xml이 없거나 너무 크거나 압축·XML이 깨졌거나 암호가 걸려 있으면 ValueError(문장은 화면에 그대로 보여도 되는 말)
     """
     import io
-    import xml.etree.ElementTree as ET
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -161,18 +174,62 @@ def _rels(z, path):
     if rp not in z.namelist():
         return {}
     out = {}
-    for rel in re.findall(r"<Relationship [^>]*/?>", z.read(rp).decode("utf8")):
-        rid, tgt = re.search(r'Id="([^"]+)"', rel), re.search(r'Target="([^"]+)"', rel)
-        if rid and tgt:
-            parts = (d + "/" + tgt.group(1)).split("/")
-            norm = []
-            for x in parts:  # "ppt/slides/../notesSlides/notesSlide1.xml" → "ppt/notesSlides/notesSlide1.xml"
-                if x == "..":
-                    norm.pop()
-                elif x:
-                    norm.append(x)
-            out[rid.group(1)] = "/".join(norm)
+    for rel in ET.fromstring(z.read(rp)).findall("{*}Relationship"):
+        rid, target = rel.get("Id"), rel.get("Target")
+        if rid and target and rel.get("TargetMode") != "External":
+            out[rid] = posixpath.normpath(posixpath.join(d, target)).lstrip("/")
     return out
+
+
+TITLE_QUANTITY = re.compile(
+    r"(?:약\s*)?[+−-]?\d+(?:,\d{3})*(?:\.\d+)?\s*"
+    r"(?:[%％]|명|통|건|개|곳|대|회|점|초|분|시간|일|주|개월|년|만\s*원|억\s*원|원|배|ms|MB|GB|TB|calls?|users?)?"
+    r"(?:\s*(?:이상|이하|이내|미만|초과))?",
+    re.IGNORECASE,
+)
+
+
+def _pptx_title(slide, slide_height, cover):
+    # 제목 자리표시자가 있으면 글꼴 서식보다 우선한다.
+    candidates = []
+    for shape in slide.findall(".//{*}sp"):
+        ph = shape.find("./{*}nvSpPr/{*}nvPr/{*}ph")
+        is_title = ph is not None and ph.get("type") in ("title", "ctrTitle")
+        paragraphs = _paragraphs(shape)
+        if not paragraphs:
+            continue
+        text = " ".join(" ".join(paragraphs).split())
+        if is_title:
+            return text
+        if TITLE_QUANTITY.fullmatch(text) or not any(c.isalpha() for c in text):
+            continue
+        sizes = [int(run.get("sz")) for run in shape.findall(".//{*}rPr") if (run.get("sz") or "").isdigit()]
+        offset = shape.find("./{*}spPr/{*}xfrm/{*}off")
+        x = offset.get("x") if offset is not None else None
+        y = offset.get("y", "") if offset is not None else ""
+        candidates.append((max(sizes, default=0), x, int(y) if y.isdigit() else None, text))
+
+    if len({size for size, _, _, _ in candidates if size}) < 2:
+        return ""
+    positioned = [row for row in candidates if row[2] is not None]
+    if slide_height and positioned:
+        top = min(row[2] for row in positioned)
+        # 표지는 여러 줄 큰 제목이 가운데에도 온다. 본문 장은 머리글 바로 아래 제목 구역만 본다.
+        limit = slide_height * 0.65 if cover else min(top + slide_height * 0.15, slide_height * 0.45)
+        candidates = [row for row in positioned if row[2] <= limit]
+    else:
+        candidates = candidates[:4]
+    largest = max((row[0] for row in candidates), default=0)
+    leaders = [(x, y, text) for size, x, y, text in candidates if size == largest and size > 0]
+    if len(leaders) == 1:
+        return leaders[0][2]
+    if not leaders or any(x is None or y is None for x, y, _ in leaders):
+        return ""
+    leaders.sort(key=lambda row: row[1])
+    # 1/100pt는 127 EMU. 왼쪽이 같고 연속된 줄만 하나의 제목으로 잇는다.
+    if any(b[0] != a[0] or not 0 < b[1] - a[1] <= largest * 127 * 1.7 for a, b in zip(leaders, leaders[1:])):
+        return ""
+    return " ".join(text for _, _, text in leaders)
 
 
 def pptx_slides(path):
@@ -185,28 +242,44 @@ def pptx_slides(path):
     - 숨긴 슬라이드: 슬라이드 XML 맨 앞 <p:sld … show="0"> 이면 hidden. n은 숨긴 것도 세는 PowerPoint 번호
     - 노트: 슬라이드 관계 파일이 가리키는 notesSlide의 본문(placeholder type="body")만. 슬라이드 그림·번호 칸은 뺀다
     """
-    z = zipfile.ZipFile(path)
-    names = set(z.namelist())
-    order = []
-    if "ppt/presentation.xml" in names:
-        rel = _rels(z, "ppt/presentation.xml")
-        ids = re.findall(r"<p:sldId [^>]*r:id=\"([^\"]+)\"", z.read("ppt/presentation.xml").decode("utf8"))
-        order = [rel[r] for r in ids if rel.get(r) in names]
-    if not order:
-        order = sorted((n for n in names if re.match(r"ppt/slides/slide\d+\.xml$", n)),
-                       key=lambda n: int(re.findall(r"\d+", n)[0]))
     out = []
-    for i, part in enumerate(order, 1):
-        x = z.read(part).decode("utf8")
-        head = re.search(r"<p:sld\b[^>]*>", x)
-        notes = ""
-        for tgt in _rels(z, part).values():
-            if "/notesSlides/" in tgt and tgt in names:
-                nx = z.read(tgt).decode("utf8")
-                body = [sp for sp in re.findall(r"<p:sp>.*?</p:sp>", nx, re.S) if re.search(r'<p:ph [^>]*type="body"', sp)]
-                notes = "\n".join(p for sp in body for p in _paragraphs(sp))
-        out.append({"n": i, "text": "\n".join(_paragraphs(x)), "notes": notes,
-                    "hidden": bool(head and re.search(r'\bshow="(0|false)"', head.group(0)))})
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        order = []
+        slide_height = None
+        if "ppt/presentation.xml" in names:
+            rel = _rels(z, "ppt/presentation.xml")
+            presentation = ET.fromstring(z.read("ppt/presentation.xml"))
+            size = presentation.find("./{*}sldSz")
+            if size is not None and size.get("cy", "").isdigit():
+                slide_height = int(size.get("cy"))
+            for slide_id in presentation.findall("./{*}sldIdLst/{*}sldId"):
+                rid = next((value for key, value in slide_id.attrib.items() if key.endswith("}id")), None)
+                if rel.get(rid) in names:
+                    order.append(rel[rid])
+        if not order:
+            order = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                           key=lambda n: int(re.findall(r"\d+", n)[0]))
+        cover = True
+        for i, part in enumerate(order, 1):
+            slide = ET.fromstring(z.read(part))
+            entry = {"n": i, "text": "\n".join(_paragraphs(slide)), "notes": "",
+                     "hidden": slide.get("show") in ("0", "false")}
+            title = _pptx_title(slide, slide_height, cover)
+            if not entry["hidden"]:
+                cover = False
+            if title:
+                entry["title"] = title
+            for target in _rels(z, part).values():
+                if "/notesSlides/" in target and target in names:
+                    notes = ET.fromstring(z.read(target))
+                    paragraphs = []
+                    for shape in notes.findall(".//{*}sp"):
+                        ph = shape.find("./{*}nvSpPr/{*}nvPr/{*}ph")
+                        if ph is not None and ph.get("type") == "body":
+                            paragraphs.extend(_paragraphs(shape))
+                    entry["notes"] = "\n".join(paragraphs)
+            out.append(entry)
     return out
 
 
@@ -256,7 +329,60 @@ def pdf_slides(path):
     입력: pdf 파일 경로 / 출력: [{n, text}]. pypdf로 쪽마다 글자를 꺼낸다. 스캔(이미지) PDF는 글자가 없다 (구현기록 14).
     """
     from pypdf import PdfReader
-    return [{"n": i, "text": (p.extract_text() or "").strip()} for i, p in enumerate(PdfReader(str(path)).pages, 1)]
+    reader = PdfReader(str(path))
+    pdf_fonts.restore_korean_cmaps(reader)
+    slides = []
+    for number, page in enumerate(reader.pages, 1):
+        # 제목 글꼴이 여러 실행 조각으로 나올 수 있다. 변환 행렬까지 적용한 실제
+        # 크기·높이가 같은 조각끼리 모은 뒤, 추출한 본문의 한 줄과 일치할 때만 쓴다.
+        lines = {}
+        # 표지 제목은 중앙 아래에도 온다. 두 경우 모두 바닥글은 후보에서 뺀다.
+        min_y = page.cropbox.bottom + page.cropbox.height * (0.2 if number == 1 else 0.5)
+
+        def visit(text, cm, tm, font, size):
+            if not text.strip() or page.rotation:
+                return
+            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+            if y < min_y:
+                return
+            height = size * math.hypot(tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3])
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+            lines.setdefault((round(height, 1), round(y, 1)), []).append((x, pdf_fonts.clean_spacing(text)))
+
+        text = pdf_fonts.extract_page_text(page, visitor_text=visit)
+        entry = {"n": number, "text": text}
+        # 한 가지 크기만 쓰면 글꼴 크기로 제목을 구분할 근거가 없다.
+        if len({size for size, _ in lines}) > 1:
+            early = [line.strip() for line in text.splitlines()[:6]]
+            visual = {}
+            for key, parts in lines.items():
+                fragments = sorted(parts, key=lambda part: part[0])
+                candidate = "".join("".join(part.split()) for _, part in fragments)
+                if any(c.isalpha() for c in candidate) and not TITLE_QUANTITY.fullmatch(candidate):
+                    visual[candidate] = (*key, fragments[0][0])
+            ranked = [(visual[k], i) for i, line in enumerate(early) if (k := "".join(line.split())) in visual]
+            if ranked:
+                (size, y, x), i = max(ranked)
+                title = [early[i]]
+                # 같은 글꼴·왼쪽 정렬로 바로 이어지는 다음 줄은 제목의 연속이다.
+                for line in early[i + 1:]:
+                    position = visual.get("".join(line.split()))
+                    if not position:
+                        break
+                    next_size, next_y, next_x = position
+                    if next_size != size or abs(next_x - x) > size * 0.25 or not 0 < y - next_y < size * 1.7:
+                        break
+                    title.append(line)
+                    y = next_y
+                entry["title"] = " ".join(title)
+        slides.append(entry)
+    return slides
+
+
+def visible_pptx_slides(path):
+    slides = pptx_slides(path)
+    shown = [s for s in slides if not s["hidden"]]
+    return [{**s, "n": i} for i, s in enumerate(shown, 1)], len(slides) - len(shown)
 
 
 def load_slides(path):
@@ -268,18 +394,23 @@ def load_slides(path):
     p = Path(path)
     if p.suffix.lower() != ".pptx":
         return pdf_slides(p)
-    shown = [s for s in pptx_slides(p) if not s["hidden"]]
-    return [{**s, "n": i} for i, s in enumerate(shown, 1)]
+    shown, _ = visible_pptx_slides(p)
+    return shown
 
 
-def parse_slides_text(text):
+def parse_slides_text(text, titles=None):
     """발표 건에 저장한 "[슬라이드 N]\n글자" 묶음 → [{n, text}]
 
     서버가 업로드 받은 슬라이드 글자를 발표 건의 slides_text 한 칸에 이 모양으로 저장해 두고, 쓸 때 다시 나눈다.
     """
+    titles = titles.splitlines() if isinstance(titles, str) else titles or []
     out = []
     for m in re.finditer(r"\[슬라이드\s*(\d+)\]\n(.*?)(?=\n\[슬라이드\s*\d+\]|\Z)", text or "", re.S):
-        out.append({"n": int(m.group(1)), "text": m.group(2).strip()})
+        n = int(m.group(1))
+        slide = {"n": n, "text": m.group(2).strip()}
+        if 0 < n <= len(titles) and titles[n - 1]:
+            slide["title"] = titles[n - 1]
+        out.append(slide)
     return out
 
 
@@ -301,17 +432,24 @@ def script_by_slide(script):
 
 
 def slide_titles(slides):
-    """슬라이드 제목 = 첫 줄이 '01 사업 이해' 같은 번호 머리면 둘째 줄.
+    """제목 자리표시자나 문서 배치로 얻은 제목을 우선하고, 없으면 본문의 앞줄을 쓴다.
 
     입력: [{n, text}] / 출력: 제목 목록(최대 40자). 발표 건 화면과 리포트의 슬라이드 표에 쓴다.
     """
+    paragraphs = [[line.strip() for line in s["text"].splitlines() if line.strip()] for s in slides]
+    first_lines = Counter(lines[0] for lines in paragraphs if lines)
     titles = []
-    for s in slides:
-        lines = [x for x in s["text"].splitlines() if x.strip()]
-        t = lines[0] if lines else ""
-        if len(lines) > 1 and re.match(r"^\d{1,2}\s", t):
-            t = lines[1]
-        titles.append(t[:40])
+    for slide, lines in zip(slides, paragraphs):
+        if slide.get("title"):
+            title = slide["title"]
+        elif lines:
+            repeated = len(slides) >= 3 and first_lines[lines[0]] > len(slides) / 2
+            section = re.match(r"^\d{1,2}(?:\s|$)", lines[0])
+            start = 1 if len(lines) > 1 and (repeated or section) else 0
+            title = next((line for line in lines[start:] if not TITLE_QUANTITY.fullmatch(line)), lines[start])
+        else:
+            title = ""
+        titles.append(title[:40])
     return titles
 
 

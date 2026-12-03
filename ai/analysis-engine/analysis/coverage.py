@@ -472,18 +472,26 @@ def item_time(items, rows, project, sents, slides_report, context=None):
     ② 아니면 전사 문장마다 항목을 이어 문장 길이(끝 − 시작)를 더한다
     """
     docs = _item_docs(items, rows, context)
-    slide_text = {s["n"]: s["text"] for s in parse_slides_text((project or {}).get("slides_text") or "")}
-    by = script_by_slide((project or {}).get("script_text") or "")
-    sl = [s for s in (slides_report or []) if s.get("dur") and not s.get("skipped") and s.get("n") in slide_text]
-    if len(sl) >= 2:
-        heads = {s["n"]: (s["text"].splitlines() or [""])[0] + " " + " ".join(s["text"].splitlines()[1:2])
-                 for s in parse_slides_text((project or {}).get("slides_text") or "")}  # 첫 두 줄("05 기대 효과" / 부제)
-        ids = _link([slide_text[s["n"]] + " " + by.get(s["n"], "") for s in sl], items, docs, [heads.get(s["n"], "") for s in sl])
+    project = project or {}
+    deck = parse_slides_text(project.get("slides_text") or "", project.get("slide_titles"))
+    slide_text = {slide["n"]: slide["text"] for slide in deck}
+    by = script_by_slide(project.get("script_text") or "")
+    timed = [s for s in (slides_report or []) if s.get("dur") and not s.get("skipped")]
+    visits = []
+    for s in timed:
+        # 영상에서 쪽을 모르면 n은 구간 순번이다. 배점표 항목을 그 번호로 추정할 수 없다.
+        page = s.get("page") if s.get("source") == "video" else s.get("n")
+        if page in slide_text:
+            visits.append((page, s["dur"]))
+    if len(visits) >= 2:
+        heads = {s["n"]: s.get("title") or " ".join(s["text"].splitlines()[:2]) for s in deck}
+        ids = _link([slide_text[n] + " " + by.get(n, "") for n, _ in visits], items, docs,
+                    [heads[n] for n, _ in visits])
         sec = {}
-        for s, i in zip(sl, ids):
-            if i:
-                sec[i] = sec.get(i, 0.0) + s["dur"]
-        return sec, sum(sec.values()), sum(s["dur"] for s in sl), "슬라이드"
+        for (_, duration), item_id in zip(visits, ids):
+            if item_id:
+                sec[item_id] = sec.get(item_id, 0.0) + duration
+        return sec, sum(sec.values()), sum(s["dur"] for s in timed), "슬라이드"
     if not sents:
         return {}, 0.0, 0.0, None
     ids = _link([s["text"] for s in sents], items, docs)
@@ -603,7 +611,7 @@ def message_importance(project, items, weights, sents, duration, messages=None, 
     msgs = [m for m in (project or {}).get("messages", []) if (m.get("text") or "").strip()]
     if not msgs:
         return []
-    slides = parse_slides_text((project or {}).get("slides_text") or "")
+    slides = parse_slides_text((project or {}).get("slides_text") or "", (project or {}).get("slide_titles"))
     titles = slide_titles(slides) if slides else []
     # 요약 장: 제목에 요약·핵심·정리·마무리가 있는 장 + 첫 장·끝 장(표지·마무리에 메시지를 적는 관행 — PMR "첫 장에 메시지")
     ends = [s for k, s in enumerate(slides) if k in (0, len(slides) - 1) or SUMMARY_WORDS.search(titles[k] or "")]

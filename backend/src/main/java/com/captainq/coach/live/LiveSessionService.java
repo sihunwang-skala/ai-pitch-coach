@@ -120,6 +120,25 @@ public class LiveSessionService {
         return findLiveIdForAttempt(attemptId).orElse("attempt-" + attemptId);
     }
 
+    // 새 리허설이 끝난 뒤에도 기존 접속권으로 끝낸 연습은 원래 제안 안에서 조회할 수 있다.
+    public boolean ownsDoneTalk(Long proposalId, String talkId) {
+        Long attemptId = liveSessionRepository.findByEngineLiveId(talkId)
+                .filter(session -> proposalId.equals(session.getProposal().getId()))
+                .map(LiveSession::getAttemptId).orElse(null);
+        if (attemptId == null && talkId.startsWith("attempt-")) {
+            try {
+                attemptId = Long.parseLong(talkId.substring("attempt-".length()));
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            if (!talkId.equals("attempt-" + attemptId) || findLiveIdForAttempt(attemptId).isPresent()) {
+                return false;
+            }
+        }
+        return attemptId != null &&
+                attemptRepository.existsByIdAndProposalIdAndStatus(attemptId, proposalId, AttemptStatus.DONE);
+    }
+
     /**
      * 질의응답 음성의 발표: 마지막으로 분석이 끝난 회차와 그 리포트. talk_id는 녹화 회차면 실시간 받아쓰기 세션 번호,
      * 영상을 올린 회차면 "attempt-{회차 id}" (Q&A talk_id 규칙: 영문·숫자·-·_ 64자 이내). 끝난 회차가 없으면 빈 값
