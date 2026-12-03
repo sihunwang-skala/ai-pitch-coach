@@ -277,7 +277,9 @@ describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
   it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)도 짚음', () => {
     const text = overallText(FULL, 'PERSUASIVE');
     expect(text).toContain('[전략별 · 공격적·설득형 발표]');
-    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(text.indexOf('[전략별 · 공격적·설득형 발표]'));
+    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(
+      text.indexOf('[전략별 · 공격적·설득형 발표]'),
+    );
     expect(text).toContain('48초');
   });
 
