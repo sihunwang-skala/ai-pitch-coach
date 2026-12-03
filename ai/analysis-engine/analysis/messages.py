@@ -455,6 +455,43 @@ def slide_titles(slides):
     return titles
 
 
+# ── 메시지 ID 고정 (W-E1, 작업문서 F4 · 12/3 찐최종본) ─────────────────────────────
+# 왜: 예전에는 저장할 때마다 순서대로 M1, M2…를 다시 매겼다. 메시지 하나를 지우거나 순서를 바꾸면 같은 ID가 다른 메시지를
+#     가리켜, 지난 회차와 맞추는 resolved_cards(scenes.py)·goals(goals.py)·부분 연습(C6)·사전 코칭 선택(C9)이 엉뚱한 메시지에 붙었다.
+# 방법: 지금 저장된 메시지와 글(llm.norm: 띄어쓰기·문장부호 무시)이 같으면 그 ID를 그대로 쓰고, 새 글이면 번호를 1 올려 새 ID.
+#      번호는 발표 건의 message_id_seq에 남겨, 지운 번호는 다시 쓰지 않는다(지운 뒤 같은 글을 다시 넣어도 새 번호 — 지난 회차의
+#      그 ID 기록과 섞이지 않게). 같은 글이 두 번 오면 앞의 것만 기존 ID, 뒤의 것은 새 ID(ID가 겹치지 않게)
+def _id_no(mid):
+    """'M12' → 12, 모양이 다르면 0."""
+    m = re.fullmatch(r"M(\d+)", str(mid or ""))
+    return int(m.group(1)) if m else 0
+
+
+def assign_ids(prev, items, seq=None):
+    """새 메시지 목록에 고정 ID를 붙인다.
+
+    입력: prev 지금 저장된 메시지 [{id, text, …}], items 새로 저장할 메시지 [{text, …}](자르기·개수 제한은 부르는 쪽이 먼저),
+         seq 지금까지 쓴 가장 큰 번호(발표 건의 message_id_seq, 없으면 prev의 가장 큰 번호)
+    출력: (ID를 붙인 새 목록, 새 seq). items의 다른 칸(source·why·slide 등)은 그대로 두고 id만 덮어쓴다
+    """
+    prev = prev or []
+    top = max([_id_no(m.get("id")) for m in prev] + [int(seq or 0)])
+    free = {}  # 글 → 아직 안 쓴 기존 ID (앞에서부터)
+    for m in prev:
+        if _id_no(m.get("id")):
+            free.setdefault(llm.norm(str(m.get("text", ""))), []).append(m["id"])
+    out = []
+    for m in items:
+        same = free.get(llm.norm(str(m.get("text", ""))))
+        if same:
+            mid = same.pop(0)
+        else:
+            top += 1
+            mid = f"M{top}"
+        out.append({**m, "id": mid})
+    return out, top
+
+
 # ── 긴 발표 나눠 뽑기 (구현기록 127, 핵심메시지 S0) ─────────────────────────────
 # 다시 물을 때(2번째 질문) 붙는 "버린 메시지·이미 남은 메시지" 글의 몫(토큰). 나눌지 정할 때 이만큼 비워 둔다.
 # 1000 근거(설계값): 버린 것 최대 10개 × (문장 60자 + 이유 30자) + 남은 것 5개 × 60자 ≈ 1,200자.

@@ -1333,8 +1333,11 @@ def _apply_project(pr, body):
             continue
         v = body[k]
         if k == "messages":
-            v = [{"id": f"M{i + 1}", "text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
-                  "why": m.get("why", "")} for i, m in enumerate(v or []) if str(m.get("text", "")).strip()][:10]
+            v = [{"text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
+                  "why": m.get("why", "")} for m in v or [] if str(m.get("text", "")).strip()][:10]
+            # ID 고정(W-E1, 작업문서 F4): 같은 글이면 지난 ID, 새 글이면 새 번호, 지운 번호는 다시 안 씀 — 순서대로 다시 매기면
+            # 지난 회차와 맞추는 resolved_cards·goals·부분 연습이 다른 메시지에 붙음. 보낸 id는 무시(엔진이 정함)
+            v, pr["message_id_seq"] = M.assign_ids(pr.get("messages"), v, pr.get("message_id_seq"))
         elif k in ("time_limit_min", "qa_time_limit_min"):
             v = float(v) if v not in (None, "") else None
             if v is not None and v <= 0:
@@ -1540,7 +1543,10 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
     if save:
         with project_lock(pid):
             current = get_project(pid)
-            current["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+            # 자동 추출로 저장할 때도 같은 ID 고정 규칙(W-E1) — 예전 메시지와 같은 글이면 그 ID를 이어 씀
+            current["messages"], current["message_id_seq"] = M.assign_ids(
+                current.get("messages"), [{k: v for k, v in m.items() if k != "id"} for m in r["messages"]],
+                current.get("message_id_seq"))
             save_project(current)
     return r
 
