@@ -11,6 +11,7 @@ import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
 import { RequireDocuments } from '@/pages/Documents/RequireDocuments';
+import { RehearsalSkeleton } from '@/pages/Rehearsal/components/RehearsalSkeleton';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { PricingPage } from '@/pages/Pricing/PricingPage';
@@ -23,7 +24,7 @@ import { ReportPage } from '@/pages/Report/ReportPage';
 import { RehearsalLayout } from '@/pages/Rehearsal/RehearsalLayout';
 import { RehearsalLivePage } from '@/pages/Rehearsal/RehearsalLivePage';
 import { RehearsalUploadPage } from '@/pages/Rehearsal/RehearsalUploadPage';
-import { ScriptPage } from '@/pages/Script/ScriptPage';
+import { ScriptPage, ScriptPageSkeleton } from '@/pages/Script/ScriptPage';
 import { SignupPage } from '@/pages/Signup/SignupPage';
 
 export const router = createBrowserRouter([
@@ -60,7 +61,10 @@ export const router = createBrowserRouter([
           {
             path: 'script',
             element: (
-              <RequireDocuments need="script">
+              <RequireDocuments
+                need="script"
+                loading={(id) => <ScriptPageSkeleton proposalId={id} />}
+              >
                 <ScriptPage />
               </RequireDocuments>
             ),
@@ -68,7 +72,10 @@ export const router = createBrowserRouter([
           {
             path: 'rehearsal',
             element: (
-              <RequireDocuments need="rehearsal">
+              <RequireDocuments
+                need="rehearsal"
+                loading={(id) => <RehearsalSkeleton proposalId={id} />}
+              >
                 <DeviceCheckPage />
               </RequireDocuments>
             ),
@@ -76,7 +83,10 @@ export const router = createBrowserRouter([
           {
             path: 'rehearsal/live',
             element: (
-              <RequireDocuments need="rehearsal">
+              <RequireDocuments
+                need="rehearsal"
+                loading={(id) => <RehearsalSkeleton proposalId={id} />}
+              >
                 <RehearsalLivePage />
               </RequireDocuments>
             ),
@@ -84,7 +94,10 @@ export const router = createBrowserRouter([
           {
             path: 'rehearsal/upload',
             element: (
-              <RequireDocuments need="rehearsal">
+              <RequireDocuments
+                need="rehearsal"
+                loading={(id) => <RehearsalSkeleton proposalId={id} />}
+              >
                 <RehearsalUploadPage />
               </RequireDocuments>
             ),
