@@ -186,41 +186,53 @@ export function timePosition(durationSec: number, limitMinutes: number): number 
 }
 
 export interface TimeCompare {
-  fromText: string; // '18:40'
+  fromText: string; // '18:40'. 못 잰 회차는 '–'
   toText: string;
-  delta: DeltaChip; // 예 '−2:20'
+  delta: DeltaChip | null; // 예 '−2:20'. 한 회차라도 못 쟀으면 null
   limitMinutes: number | null;
   // 아래는 제한 시간을 정했을 때만
-  fromAt: number | null; // 막대 위 자리(%)
+  fromAt: number | null; // 막대 위 자리(%). 못 잰 회차는 null → 그 점은 안 그림
   toAt: number | null;
   toOver: boolean; // 뒤 회차가 제한 시간을 넘었는지
-  status: { text: string; tone: 'bad' | 'done' } | null; // '15분보다 1:20 김' / '15분 이내'
+  status: { text: string; tone: 'bad' | 'done' } | null; // '15분보다 1:20 김' / '15분 이내'. 두 회차 다 잰 때만
 }
 
+// 못 잰 값은 '–' (회차가 1개일 때 칸과 같음)
+const NO_VALUE = '–';
+
+// 한 회차만 못 쟀으면 칸은 남기고 그 회차만 '–'. 두 회차 다 못 쟀을 때만 null → 칸을 뺌
 export function timeCompare(pair: ComparePair, limitMinutes: number | null): TimeCompare | null {
   const from = pair.from.durationSec;
   const to = pair.to.durationSec;
-  if (from === null || to === null) return null;
-  const diff = to - from;
+  if (from === null && to === null) return null;
   const limitSec = limitMinutes === null ? null : limitMinutes * 60;
   // 좋아졌는지: 제한 시간에 가까워졌는지(넘은 시간이 줄었는지)로 봄. 둘 다 제한 안이면 판단하지 않음
-  const overFrom = limitSec === null ? 0 : Math.max(0, from - limitSec);
-  const overTo = limitSec === null ? 0 : Math.max(0, to - limitSec);
-  const tone: DeltaTone = overTo < overFrom ? 'good' : overTo > overFrom ? 'bad' : 'same';
-  const delta: DeltaChip =
-    diff === 0 ? SAME : { text: `${diff > 0 ? '+' : MINUS}${formatMinSec(diff)}`, tone };
+  const overOf = (sec: number | null) =>
+    sec === null || limitSec === null ? 0 : Math.max(0, sec - limitSec);
+  const overFrom = overOf(from);
+  const overTo = overOf(to);
+  const both = from !== null && to !== null;
+  let delta: DeltaChip | null = null;
+  if (both) {
+    const diff = to - from;
+    const tone: DeltaTone = overTo < overFrom ? 'good' : overTo > overFrom ? 'bad' : 'same';
+    delta = diff === 0 ? SAME : { text: `${diff > 0 ? '+' : MINUS}${formatMinSec(diff)}`, tone };
+  }
+  const text = (sec: number | null) => (sec === null ? NO_VALUE : formatMinSec(sec));
 
-  const base = { fromText: formatMinSec(from), toText: formatMinSec(to), delta, limitMinutes };
+  const base = { fromText: text(from), toText: text(to), delta, limitMinutes };
   if (limitMinutes === null || limitSec === null) {
     return { ...base, fromAt: null, toAt: null, toOver: false, status: null };
   }
+  const at = (sec: number | null) => (sec === null ? null : timePosition(sec, limitMinutes));
   return {
     ...base,
-    fromAt: timePosition(from, limitMinutes),
-    toAt: timePosition(to, limitMinutes),
+    fromAt: at(from),
+    toAt: at(to),
     toOver: overTo > 0,
-    status:
-      overTo > 0
+    status: !both
+      ? null
+      : overTo > 0
         ? { text: `${limitMinutes}분보다 ${formatMinSec(overTo)} 김`, tone: 'bad' }
         : { text: `${limitMinutes}분 이내`, tone: 'done' },
   };
@@ -232,41 +244,43 @@ const FILLER_WORDS_SHOWN = 3;
 
 export interface FillerWordRow {
   word: string;
-  from: number;
-  to: number;
+  from: number | null; // 군말을 못 잰 회차는 null → '–회'
+  to: number | null;
   fromWidth: number; // 막대 길이(0~100%) — 두 회차를 통틀어 가장 많이 나온 횟수가 100
   toWidth: number;
 }
 
 export interface FillerCompare {
-  from: number;
-  to: number;
-  delta: DeltaChip; // 예 '−17회'
+  from: number | null; // 못 잰 회차는 null → '–회'
+  to: number | null;
+  delta: DeltaChip | null; // 예 '−17회'. 한 회차라도 못 쟀으면 null
   words: FillerWordRow[];
 }
 
 export function fillerCompare(pair: ComparePair): FillerCompare | null {
   const from = pair.from.fillerCount;
   const to = pair.to.fillerCount;
-  if (from === null || to === null) return null;
+  if (from === null && to === null) return null;
 
   const count = (round: CompareRound, word: string) =>
-    round.fillerWords.find((entry) => entry.word === word)?.count ?? 0;
+    round.fillerCount === null
+      ? null
+      : (round.fillerWords.find((entry) => entry.word === word)?.count ?? 0);
   // 뒤 회차에 나온 말부터 서버가 준 순서대로 3개 (앞 회차에만 나온 말은 그 뒤)
   const names = [...new Set([...pair.to.fillerWords, ...pair.from.fillerWords].map((w) => w.word))];
   const rows = names
     .slice(0, FILLER_WORDS_SHOWN)
     .map((word) => ({ word, from: count(pair.from, word), to: count(pair.to, word) }));
-  const max = Math.max(1, ...rows.flatMap((row) => [row.from, row.to]));
+  const max = Math.max(1, ...rows.flatMap((row) => [row.from ?? 0, row.to ?? 0]));
 
   return {
     from,
     to,
-    delta: deltaChip(to - from, '회', false),
+    delta: from === null || to === null ? null : deltaChip(to - from, '회', false),
     words: rows.map((row) => ({
       ...row,
-      fromWidth: (row.from / max) * 100,
-      toWidth: (row.to / max) * 100,
+      fromWidth: ((row.from ?? 0) / max) * 100,
+      toWidth: ((row.to ?? 0) / max) * 100,
     })),
   };
 }
@@ -283,24 +297,25 @@ function goalChip(percent: number, targetPercent: number, higherIsBetter: boolea
 }
 
 export interface GazeCompare {
-  from: number; // %
-  to: number;
-  delta: DeltaChip; // 예 '+13%p'
+  from: number | null; // %. 못 잰 회차는 null → 빈 고리와 '–'
+  to: number | null;
+  delta: DeltaChip | null; // 예 '+13%p'. 한 회차라도 못 쟀으면 null
   targetText: string; // '목표 60% 이상'
-  goal: GoalChip;
+  goal: GoalChip | null; // 두 회차 다 잰 때만
 }
 
 export function gazeCompare(pair: ComparePair, targetRatio: number): GazeCompare | null {
-  if (pair.from.gazeRatio === null || pair.to.gazeRatio === null) return null;
-  const from = toPercent(pair.from.gazeRatio);
-  const to = toPercent(pair.to.gazeRatio);
+  if (pair.from.gazeRatio === null && pair.to.gazeRatio === null) return null;
+  const from = pair.from.gazeRatio === null ? null : toPercent(pair.from.gazeRatio);
+  const to = pair.to.gazeRatio === null ? null : toPercent(pair.to.gazeRatio);
   const target = toPercent(targetRatio);
+  const both = from !== null && to !== null;
   return {
     from,
     to,
-    delta: deltaChip(to - from, '%p', true),
+    delta: both ? deltaChip(to - from, '%p', true) : null,
     targetText: `목표 ${target}% 이상`,
-    goal: goalChip(to, target, true),
+    goal: both ? goalChip(to, target, true) : null,
   };
 }
 
@@ -308,15 +323,15 @@ export function gazeCompare(pair: ComparePair, targetRatio: number): GazeCompare
 
 export interface KeywordRow {
   text: string;
-  from: boolean | null; // 앞 회차에 없던 키워드면 null
-  to: boolean;
+  from: boolean | null; // 앞 회차에 없던 키워드거나 키워드를 못 잰 회차면 null
+  to: boolean | null;
 }
 
 export interface KeywordCompare {
   rows: KeywordRow[];
-  fromText: string; // '3/5'
+  fromText: string; // '3/5'. 못 잰 회차는 '–'
   toText: string;
-  delta: DeltaChip; // 예 '+1개'
+  delta: DeltaChip | null; // 예 '+1개'. 한 회차라도 못 쟀으면 null
   missed: string[]; // 뒤 회차에서 빠뜨린 키워드
 }
 
@@ -324,22 +339,38 @@ function deliveredCount(keywords: { delivered: boolean }[]): number {
   return keywords.filter((keyword) => keyword.delivered).length;
 }
 
+function keywordText(keywords: { delivered: boolean }[] | null): string {
+  return keywords === null ? NO_VALUE : `${deliveredCount(keywords)}/${keywords.length}`;
+}
+
 export function keywordCompare(pair: ComparePair): KeywordCompare | null {
   const fromKeywords = pair.from.keywords;
   const toKeywords = pair.to.keywords;
-  if (fromKeywords === null || toKeywords === null) return null;
-  const fromCount = deliveredCount(fromKeywords);
-  const toCount = deliveredCount(toKeywords);
+  if (fromKeywords === null && toKeywords === null) return null;
+  // 줄은 뒤 회차의 키워드로. 뒤 회차를 못 쟀으면 앞 회차의 키워드로
+  const rows: KeywordRow[] =
+    toKeywords === null
+      ? (fromKeywords ?? []).map((keyword) => ({
+          text: keyword.text,
+          from: keyword.delivered,
+          to: null,
+        }))
+      : toKeywords.map((keyword) => ({
+          text: keyword.text,
+          from: fromKeywords?.find((other) => other.text === keyword.text)?.delivered ?? null,
+          to: keyword.delivered,
+        }));
   return {
-    rows: toKeywords.map((keyword) => ({
-      text: keyword.text,
-      from: fromKeywords.find((other) => other.text === keyword.text)?.delivered ?? null,
-      to: keyword.delivered,
-    })),
-    fromText: `${fromCount}/${fromKeywords.length}`,
-    toText: `${toCount}/${toKeywords.length}`,
-    delta: deltaChip(toCount - fromCount, '개', true),
-    missed: toKeywords.filter((keyword) => !keyword.delivered).map((keyword) => keyword.text),
+    rows,
+    fromText: keywordText(fromKeywords),
+    toText: keywordText(toKeywords),
+    delta:
+      fromKeywords === null || toKeywords === null
+        ? null
+        : deltaChip(deliveredCount(toKeywords) - deliveredCount(fromKeywords), '개', true),
+    missed: (toKeywords ?? [])
+      .filter((keyword) => !keyword.delivered)
+      .map((keyword) => keyword.text),
   };
 }
 
@@ -482,12 +513,13 @@ interface Candidate extends SummaryRow {
 
 // 발표 지표와 질의응답 지표를 한 줄에 놓고, 좋아진 크기가 큰 것부터 고름
 // 횟수(군말)는 "몇 % 줄었나", 비율(시선 · 키워드 · 질의응답)은 "몇 %p 움직였나"로 크기를 잼
+// 한 회차라도 못 잰 지표(변화 칩이 null)는 요약에 넣지 않음
 export function pairSummary(pair: ComparePair, targets: CompareTargets): PairSummary {
   const candidates: Candidate[] = [];
   const offTarget: SummaryRow[] = [];
 
   const time = timeCompare(pair, targets.presentationMinutes);
-  if (time !== null && time.toOver && time.limitMinutes !== null) {
+  if (time !== null && time.delta !== null && time.toOver && time.limitMinutes !== null) {
     offTarget.push({
       key: 'TIME',
       label: '발표 시간',
@@ -498,7 +530,7 @@ export function pairSummary(pair: ComparePair, targets: CompareTargets): PairSum
   }
 
   const filler = fillerCompare(pair);
-  if (filler !== null) {
+  if (filler !== null && filler.delta !== null && filler.from !== null && filler.to !== null) {
     const row = {
       key: 'FILLER',
       label: '군말',
@@ -512,7 +544,13 @@ export function pairSummary(pair: ComparePair, targets: CompareTargets): PairSum
   }
 
   const gaze = gazeCompare(pair, targets.gazeRatio);
-  if (gaze !== null) {
+  if (
+    gaze !== null &&
+    gaze.delta !== null &&
+    gaze.goal !== null &&
+    gaze.from !== null &&
+    gaze.to !== null
+  ) {
     const row = {
       key: 'GAZE',
       label: '시선 유지',
@@ -524,7 +562,7 @@ export function pairSummary(pair: ComparePair, targets: CompareTargets): PairSum
   }
 
   const keyword = keywordCompare(pair);
-  if (keyword !== null && keyword.missed.length > 0) {
+  if (keyword !== null && keyword.delta !== null && keyword.missed.length > 0) {
     offTarget.push({
       key: 'KEYWORD',
       label: '핵심 키워드',
@@ -630,20 +668,22 @@ const LABEL_EDGE = 15; // 막대 왼쪽 끝에서 이 비율(%) 안이면 글자
 
 // 점 위 글자 자리: 더 왼쪽 점은 가운데, 더 오른쪽 점은 점에서 시작 (피그마와 같음)
 // 두 점이 가까우면(예: 6:44와 6:47) 가운데 글자와 오른쪽 글자가 겹쳐서 → 왼쪽 점 글자는 점 왼쪽으로, 오른쪽 점 글자는 점 오른쪽으로 (12/3)
-export function labelSide(at: number, other: number): 'center' | 'start' | 'end' {
+// 멀어도 왼쪽 점이 막대 왼쪽 끝에 가까우면 가운데 글자가 칸 밖으로 나가서 → 점에서 시작
+// 다른 회차를 못 쟀으면(other가 null) 점이 하나뿐 → 가운데, 막대 양끝에서는 칸 안쪽으로
+export function labelSide(at: number, other: number | null): 'center' | 'start' | 'end' {
+  if (other === null) return at < LABEL_EDGE ? 'start' : at > LABEL_FLIP_AT ? 'end' : 'center';
   const isLeft = at < other || (at === other && at <= 50);
   if (Math.abs(at - other) < LABEL_CLOSE_GAP) {
     if (isLeft) return at >= LABEL_EDGE ? 'end' : 'start';
     return at > LABEL_FLIP_AT ? 'end' : 'start';
   }
-  if (isLeft) return 'center';
+  if (isLeft) return at < LABEL_EDGE ? 'start' : 'center';
   return at > LABEL_FLIP_AT ? 'end' : 'start';
 }
 
-// 그래도 두 글자가 같은 쪽에 붙는지 — 가까운 두 점이 막대 양끝(예: 90·93, 5·8)에 있으면 양옆으로 못 나눔
-// 그때는 앞 회차 글자를 한 줄 위로 올림 (#320 승민 님: 둘 다 제한 시간을 넘긴 회차를 비교하면 오른쪽 끝에서 실제로 나옴)
+// 두 점이 가까우면 앞 회차 글자를 한 줄 위로 올림 (막대 너비와 상관없이 안 겹치게)
+// 양옆으로 나눠도 글자가 점 쪽으로 조금씩 들어와서, 거의 같은 자리(예: 44.8 · 45.2)면 겹침
+// 막대 양끝(예: 90·93, 5·8)에서는 양옆으로도 못 나눔 (#320 승민 님: 둘 다 제한 시간을 넘긴 회차를 비교하면 오른쪽 끝에서 실제로 나옴)
 export function labelsOverlap(fromAt: number, toAt: number): boolean {
-  return (
-    Math.abs(fromAt - toAt) < LABEL_CLOSE_GAP && labelSide(fromAt, toAt) === labelSide(toAt, fromAt)
-  );
+  return Math.abs(fromAt - toAt) < LABEL_CLOSE_GAP;
 }

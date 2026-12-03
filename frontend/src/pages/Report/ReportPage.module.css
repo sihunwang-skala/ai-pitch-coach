@@ -89,9 +89,33 @@
   min-width: 0;
 }
 
-.problemsHead {
+.problemsHeadRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
   padding-bottom: var(--space-2);
+}
+
+.problemsHead {
   font-size: var(--font-md);
+}
+
+/* 장을 골랐을 때만 — 다시 전체 문제 구간으로 */
+.showAll {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.showAll:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
 }
 
 .problemList {

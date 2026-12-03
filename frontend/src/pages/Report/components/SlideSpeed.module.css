@@ -36,8 +36,9 @@
   cursor: pointer;
 }
 
-.slide:disabled {
-  cursor: default;
+/* 고른 장 — 짙은 테두리 (위 문제 구간이 이 장 것만 보임) */
+.selected {
+  box-shadow: 0 0 0 var(--focus-width) var(--color-header);
 }
 
 .slide:focus-visible {
