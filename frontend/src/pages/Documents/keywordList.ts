@@ -25,41 +25,58 @@ export function withAdded(current: KeyMessage[], text: string): KeyMessageItem[]
   return [{ text, source: 'USER', why: null, slide: null }, ...current.map(toItem)];
 }
 
-// AI 추천을 받은 뒤의 새 목록 — 직접 추가한 줄은 그대로 위에 두고, 예전 추천 줄은 새 추천으로 바꿈
-// 직접 추가한 글과 같은 추천은 빼고, 서버 최대 개수(MAX_KEYWORDS)까지만 담음
+// AI 추천을 받은 뒤 어떻게 할지
+// - save: 저장할 새 목록 (지금 줄은 직접 추가·추천 모두 그대로 두고, 새 추천만 맨 아래에 덧붙임)
+// - empty: 엔진이 후보를 하나도 안 줌 → 저장하지 않음
+// - nothingNew: 후보는 왔지만 다 이미 있는 글이거나 자리가 없음 → 저장하지 않음 (목록 그대로)
+export type SuggestionOutcome =
+  | { kind: 'save'; items: KeyMessageItem[] }
+  | { kind: 'empty' }
+  | { kind: 'nothingNew' };
+
+// 엔진이 후보를 안 줬을 때 / 줬지만 새로 넣을 게 없을 때 보여 줄 문장
+export const NO_SUGGESTION_TEXT = '자료에서 추천할 키워드를 찾지 못했어요';
+export const NOTHING_NEW_SUGGESTION_TEXT = '새로 추천할 키워드가 없어요';
+
+// AI 추천(다시 추천 포함)을 받은 뒤의 결과 — 예전 줄은 하나도 지우지 않고 새 추천만 덧붙임
+// 이미 있는 글(직접 추가·추천 모두)과 같은 추천은 빼고, 서버 최대 개수(MAX_KEYWORDS)까지만 담음
 // 엔진 추천 글·근거는 길이가 정해져 있지 않아서 서버 최대 글자 수(글 MAX_KEYWORD_LENGTH, 근거 MAX_WHY_LENGTH)로 자름
 // — 넘으면 저장이 400 (#146 승민 님)
 export function withSuggestions(
   current: KeyMessage[],
   suggestions: KeyMessageSuggestion[],
-): KeyMessageItem[] {
-  const userItems = current.filter((item) => item.source === 'USER').map(toItem);
-  const taken = new Set(userItems.map((item) => item.text.trim()));
-  const autoItems: KeyMessageItem[] = [];
-  for (const { text, why, slide } of suggestions) {
-    const trimmed = text.trim().slice(0, MAX_KEYWORD_LENGTH).trim();
-    if (trimmed === '' || taken.has(trimmed)) continue;
-    taken.add(trimmed);
-    autoItems.push({
-      text: trimmed,
+): SuggestionOutcome {
+  const candidates = suggestions
+    .map(({ text, why, slide }) => ({
+      text: text.trim().slice(0, MAX_KEYWORD_LENGTH).trim(),
+      why,
+      slide,
+    }))
+    .filter((candidate) => candidate.text !== '');
+  if (candidates.length === 0) return { kind: 'empty' };
+
+  const currentItems = current.map(toItem);
+  const taken = new Set(currentItems.map((item) => item.text.trim()));
+  const room = MAX_KEYWORDS - currentItems.length;
+  const added: KeyMessageItem[] = [];
+  for (const { text, why, slide } of candidates) {
+    if (added.length >= room) break;
+    if (taken.has(text)) continue;
+    taken.add(text);
+    added.push({
+      text,
       source: 'AUTO',
       why: why === null ? null : why.slice(0, MAX_WHY_LENGTH),
       slide,
     });
   }
-  return [...userItems, ...autoItems].slice(0, MAX_KEYWORDS);
+  if (added.length === 0) return { kind: 'nothingNew' };
+  return { kind: 'save', items: [...currentItems, ...added] };
 }
 
-// 직접 추가한 줄만으로 다 찼는지 — 그러면 추천이 들어갈 자리가 없음
-// (추천 줄까지 합쳐 다 찬 것과는 다름: 그때는 '다시 추천'으로 추천 줄만 새로 바꿀 수 있음)
+// 목록이 다 찼는지 — 추천은 덧붙이기만 해서, 다 찼으면 추천이 들어갈 자리가 없음
 export function hasNoRoomForSuggestions(current: KeyMessage[]): boolean {
-  return current.filter((item) => item.source === 'USER').length >= MAX_KEYWORDS;
-}
-
-// 새 목록에 추천 줄이 하나라도 있는지 — 없으면(엔진이 빈 목록을 줌 등) 저장하지 않음
-// 저장하면 예전 추천 줄이 다 지워져서 (#146 승민 님)
-export function hasSuggestion(items: KeyMessageItem[]): boolean {
-  return items.some((item) => item.source === 'AUTO');
+  return current.length >= MAX_KEYWORDS;
 }
 
 // id가 같은 키워드를 뺀 새 목록

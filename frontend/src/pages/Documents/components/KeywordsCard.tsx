@@ -19,7 +19,7 @@ interface KeywordsCardProps {
   errorMessage: string | null; // 저장에 실패했을 때 서버가 준 문장
   onAdd: (text: string) => void;
   onRemove: (id: number) => void;
-  onDraft: () => void; // AI가 자료에서 키워드를 뽑아 추천 줄을 새로 채움
+  onDraft: () => void; // AI가 자료에서 키워드를 뽑아 새 추천 줄을 맨 아래에 덧붙임
 }
 
 export function KeywordsCard({
@@ -33,10 +33,10 @@ export function KeywordsCard({
 }: KeywordsCardProps) {
   const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
   const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
-  // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 직접 추가한 줄은 그대로, 추천 줄만 새로 바뀜
+  // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 지금 줄(직접 추가·추천 모두)은 그대로, 새 추천만 덧붙음
   const hasSuggestions = keywords.some((keyword) => keyword.source === 'AUTO');
   const draftText = isDrafting ? '✦ 만드는 중…' : hasSuggestions ? '✦ 다시 추천' : '✦ AI 추천';
-  // 직접 추가한 줄로 다 찼으면 추천이 들어갈 자리가 없어서 끔 (추가 버튼처럼, #146 승민 님)
+  // 다 찼으면 추천이 들어갈 자리가 없어서 끔 (추가 버튼처럼, #146 승민 님)
   const noRoom = hasNoRoomForSuggestions(keywords);
 
   // Enter를 누르거나 추가 버튼을 눌렀을 때
