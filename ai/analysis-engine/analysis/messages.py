@@ -181,32 +181,55 @@ def _rels(z, path):
     return out
 
 
-def _pptx_title(slide):
+TITLE_QUANTITY = re.compile(
+    r"(?:약\s*)?[+−-]?\d+(?:,\d{3})*(?:\.\d+)?\s*"
+    r"(?:[%％]|명|통|건|개|곳|대|회|점|초|분|시간|일|주|개월|년|만\s*원|억\s*원|원|배|ms|MB|GB|TB|calls?|users?)?"
+    r"(?:\s*(?:이상|이하|이내|미만|초과))?",
+    re.IGNORECASE,
+)
+
+
+def _pptx_title(slide, slide_height, cover):
     # 제목 자리표시자가 있으면 글꼴 서식보다 우선한다.
     candidates = []
     for shape in slide.findall(".//{*}sp"):
         ph = shape.find("./{*}nvSpPr/{*}nvPr/{*}ph")
         is_title = ph is not None and ph.get("type") in ("title", "ctrTitle")
-        if len(candidates) >= 4 and not is_title:
-            continue
         paragraphs = _paragraphs(shape)
         if not paragraphs:
             continue
         text = " ".join(" ".join(paragraphs).split())
         if is_title:
             return text
-        # 자유 배치 슬라이드에서는 첫 글상자들의 명시적 글꼴 크기로만 추정한다.
+        if TITLE_QUANTITY.fullmatch(text) or not any(c.isalpha() for c in text):
+            continue
         sizes = [int(run.get("sz")) for run in shape.findall(".//{*}rPr") if (run.get("sz") or "").isdigit()]
         offset = shape.find("./{*}spPr/{*}xfrm/{*}off")
         x = offset.get("x") if offset is not None else None
-        candidates.append((max(sizes, default=0), x, text))
-    if len({size for size, _, _ in candidates if size}) < 2:
+        y = offset.get("y", "") if offset is not None else ""
+        candidates.append((max(sizes, default=0), x, int(y) if y.isdigit() else None, text))
+
+    if len({size for size, _, _, _ in candidates if size}) < 2:
         return ""
-    largest = max(size for size, _, _ in candidates)
-    leaders = [(x, text) for size, x, text in candidates if size == largest and any(c.isalpha() for c in text)]
-    if len(leaders) == 1 or (leaders and leaders[0][0] is not None and all(x == leaders[0][0] for x, _ in leaders)):
-        return " ".join(text for _, text in leaders)
-    return ""
+    positioned = [row for row in candidates if row[2] is not None]
+    if slide_height and positioned:
+        top = min(row[2] for row in positioned)
+        # 표지는 여러 줄 큰 제목이 가운데에도 온다. 본문 장은 머리글 바로 아래 제목 구역만 본다.
+        limit = slide_height * 0.65 if cover else min(top + slide_height * 0.15, slide_height * 0.45)
+        candidates = [row for row in positioned if row[2] <= limit]
+    else:
+        candidates = candidates[:4]
+    largest = max((row[0] for row in candidates), default=0)
+    leaders = [(x, y, text) for size, x, y, text in candidates if size == largest and size > 0]
+    if len(leaders) == 1:
+        return leaders[0][2]
+    if not leaders or any(x is None or y is None for x, y, _ in leaders):
+        return ""
+    leaders.sort(key=lambda row: row[1])
+    # 1/100pt는 127 EMU. 왼쪽이 같고 연속된 줄만 하나의 제목으로 잇는다.
+    if any(b[0] != a[0] or not 0 < b[1] - a[1] <= largest * 127 * 1.7 for a, b in zip(leaders, leaders[1:])):
+        return ""
+    return " ".join(text for _, _, text in leaders)
 
 
 def pptx_slides(path):
@@ -223,9 +246,13 @@ def pptx_slides(path):
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         order = []
+        slide_height = None
         if "ppt/presentation.xml" in names:
             rel = _rels(z, "ppt/presentation.xml")
             presentation = ET.fromstring(z.read("ppt/presentation.xml"))
+            size = presentation.find("./{*}sldSz")
+            if size is not None and size.get("cy", "").isdigit():
+                slide_height = int(size.get("cy"))
             for slide_id in presentation.findall("./{*}sldIdLst/{*}sldId"):
                 rid = next((value for key, value in slide_id.attrib.items() if key.endswith("}id")), None)
                 if rel.get(rid) in names:
@@ -233,11 +260,14 @@ def pptx_slides(path):
         if not order:
             order = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                            key=lambda n: int(re.findall(r"\d+", n)[0]))
+        cover = True
         for i, part in enumerate(order, 1):
             slide = ET.fromstring(z.read(part))
             entry = {"n": i, "text": "\n".join(_paragraphs(slide)), "notes": "",
                      "hidden": slide.get("show") in ("0", "false")}
-            title = _pptx_title(slide)
+            title = _pptx_title(slide, slide_height, cover)
+            if not entry["hidden"]:
+                cover = False
             if title:
                 entry["title"] = title
             for target in _rels(z, part).values():
@@ -330,7 +360,8 @@ def pdf_slides(path):
                 candidate = "".join("".join(part.split()) for _, part in fragments)
                 if any(c.isalpha() for c in candidate):
                     visual[candidate] = (*key, fragments[0][0])
-            ranked = [(visual[k], i) for i, line in enumerate(early) if (k := "".join(line.split())) in visual]
+            ranked = [(visual[k], i) for i, line in enumerate(early)
+                      if not TITLE_QUANTITY.fullmatch(line) and (k := "".join(line.split())) in visual]
             if ranked:
                 (size, y, x), i = max(ranked)
                 title = [early[i]]
@@ -413,10 +444,10 @@ def slide_titles(slides):
         if slide.get("title"):
             title = slide["title"]
         elif lines:
-            title = lines[0]
-            if len(lines) > 1 and (re.match(r"^\d{1,2}(?:\s|$)", title)
-                                   or (len(slides) >= 3 and first_lines[title] > len(slides) / 2)):
-                title = lines[1]
+            repeated = len(slides) >= 3 and first_lines[lines[0]] > len(slides) / 2
+            section = re.match(r"^\d{1,2}(?:\s|$)", lines[0])
+            start = 1 if len(lines) > 1 and (repeated or section) else 0
+            title = next((line for line in lines[start:] if not TITLE_QUANTITY.fullmatch(line)), lines[start])
         else:
             title = ""
         titles.append(title[:40])
