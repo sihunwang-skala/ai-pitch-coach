@@ -19,7 +19,8 @@
 {"talk_id": "abc123def456", "rfp_text": "RFP 글", "proposal_text": "제안서 글",
  "llm": "openai:gpt-6-luna", "helper": "same", "messages": ["꼭 전달할 메시지"]}
 ```
-- 필수: `talk_id`, `proposal_text`. 나머지는 생략 가능(`llm` 기본 `openai:gpt-6-luna`).
+- 필수: `talk_id`. 나머지는 생략 가능(`llm` 기본 `openai:gpt-6-luna`).
+- **`proposal_text`는 비어 있어도 시작합니다**(2026-12-02). 제안서가 없으면 발표 자료 글을 이 자리에 넣어 보내 주세요. 그것도 없으면 비워 두면 되고, 응답에 `proposal_missing: true`가 붙습니다. 이때 발표가 끝난 뒤 **전사문이 제안서 자리를 대신**하고 RFP는 그대로 채점 기준입니다. 빠지는 것: 제안서와 발표가 서로 다른 곳을 찾는 질문, 발표가 제안서에서 빠뜨린 항목, 제안서를 근거로 든 채점. RFP와 발표를 맞춰 보는 질문은 그대로 나옵니다. 화면은 `proposal_missing`이면 "제안서를 올리면 질문이 더 정확해져요"를 보여 줄 수 있습니다.
 - 부르는 시점: 녹화 시작(`liveId`를 받은 직후).
 
 ### 2. 발표 조각 (백엔드가 지금 보내는 모양 그대로)
@@ -58,7 +59,8 @@
 | 409 | `unknown_talk` | **start를 안 불렀거나**, 서버가 재시작됨 → start부터 다시 |
 | 409 | `talk_exists` / `chunk_conflict` / `seq_conflict` / `ended` | 앞 요청과 모순 |
 | 409 | `out_of_order` | `seq` 방식에서 순서 어긋남 (`expected_seq`) |
-| 422 · 400 · 413 | `bad_*`, `no_proposal`, `no_talk`, `too_long` | 요청 형식 |
+| 429 | `too_many_talks`, `too_many_tickets` | 동시 발표 40개 초과 · 한 발표의 안 쓴 접속권 5개 초과(120초 뒤 만료되니 잠시 뒤 다시) |
+| 422 · 400 · 413 | `bad_*`, `no_talk`, `too_long` | 요청 형식 |
 | 429 · 503 | `too_many_talks`(40개) · `no_model_key` | 서버 상태 |
 
 ## 음성 문답

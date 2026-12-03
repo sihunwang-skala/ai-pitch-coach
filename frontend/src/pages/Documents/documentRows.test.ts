@@ -1,6 +1,15 @@
-// 자료 올리기 — 올리기 전 크기 확인 (배포 인그레스 한도 20MB)
+// 자료 올리기 — 올리기 전 크기 확인 (배포 인그레스 한도 20MB) · 질의응답에 필요한 제안서 안내
 import { describe, expect, it } from 'vitest';
-import { MAX_DOCUMENT_MB, checkDocumentSize } from './documentRows';
+import type { DocumentResponse, ExtractStatus } from '@/types/api';
+import {
+  MAX_DOCUMENT_MB,
+  checkDocumentSize,
+  getDocumentNotice,
+  getMissingDocuments,
+  getProposalNotice,
+  getProposalReadingNotice,
+} from './documentRows';
+import { getNextStepTitle } from './sideCards';
 
 const MB = 1024 * 1024;
 
@@ -14,5 +23,83 @@ describe('checkDocumentSize', () => {
     expect(checkDocumentSize(MAX_DOCUMENT_MB * MB + 1)).toBe(
       `파일이 너무 커요. ${MAX_DOCUMENT_MB}MB까지 올릴 수 있어요`,
     );
+  });
+});
+
+// 단계마다 필요한 자료가 있는지 (제안서는 셋 다, 발표 자료는 스크립트 초안만)
+describe('getDocumentNotice', () => {
+  function doc(type: DocumentResponse['type'], extractStatus: ExtractStatus): DocumentResponse {
+    return { id: 1, type, fileName: 'a.pdf', version: 1, pageCount: 3, extractStatus };
+  }
+  const slides = doc('SLIDES', 'DONE');
+
+  it('제안서가 없으면 질의응답·리허설·스크립트 모두 올려 달라는 안내 (발표 자료만 있어도)', () => {
+    expect(getProposalNotice([slides, doc('RFP', 'DONE')])).toBe(
+      '제안서를 올려야 질의응답 연습을 할 수 있어요',
+    );
+    expect(getDocumentNotice([slides], 'rehearsal')).toBe(
+      '제안서를 올려야 발표 리허설을 할 수 있어요',
+    );
+    expect(getDocumentNotice([slides], 'script')).toBe(
+      '제안서를 올려야 스크립트 초안을 만들 수 있어요',
+    );
+  });
+
+  it('스크립트 초안은 발표 자료도 있어야 함 — 빠진 것을 모두 알려 줌', () => {
+    const proposal = doc('PROPOSAL_DOC', 'DONE');
+    expect(getDocumentNotice([proposal], 'script')).toBe(
+      '발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+    );
+    expect(getDocumentNotice([], 'script')).toBe(
+      '제안서와 발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+    );
+    // 리허설·질의응답은 발표 자료가 없어도 막지 않음
+    expect(getDocumentNotice([proposal], 'rehearsal')).toBeNull();
+    expect(getDocumentNotice([proposal], 'qa')).toBeNull();
+  });
+
+  it('제안서를 못 읽었으면 다시 올려 달라는 안내', () => {
+    const failed = doc('PROPOSAL_DOC', 'FAILED');
+    expect(getProposalNotice([failed])).toBe(
+      '제안서를 읽지 못했어요. 다시 올려야 질의응답 연습을 할 수 있어요',
+    );
+    expect(getDocumentNotice([failed, slides], 'rehearsal')).toBe(
+      '제안서를 읽지 못했어요. 다시 올려야 발표 리허설을 할 수 있어요',
+    );
+    expect(getDocumentNotice([failed], 'script')).toBe(
+      '제안서를 읽지 못했어요. 제안서와 발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+    );
+  });
+
+  it('다음 단계 카드 제목은 스크립트 초안에 빠진 자료를 알려 줌', () => {
+    const proposal = doc('PROPOSAL_DOC', 'DONE');
+    expect(getNextStepTitle(getMissingDocuments([], 'script'))).toBe(
+      '제안서와 발표 자료를 먼저 올려 주세요.',
+    );
+    expect(getNextStepTitle(getMissingDocuments([slides], 'script'))).toBe(
+      '제안서를 먼저 올려 주세요.',
+    );
+    expect(getNextStepTitle(getMissingDocuments([proposal], 'script'))).toBe(
+      '발표 자료를 먼저 올려 주세요.',
+    );
+    expect(getNextStepTitle(getMissingDocuments([proposal, slides], 'script'))).toBe(
+      '자료와 키워드가 준비됐어요.',
+    );
+  });
+
+  it('제안서를 읽는 중이면 막지 않고 읽는 중이라고만 알려 줌', () => {
+    const reading = [doc('PROPOSAL_DOC', 'PENDING')];
+    expect(getProposalNotice(reading)).toBeNull();
+    expect(getProposalReadingNotice(reading)).toBe(
+      '제안서를 읽는 중이에요. 잠시 뒤 다시 와 주세요',
+    );
+    expect(getProposalReadingNotice([doc('PROPOSAL_DOC', 'DONE')])).toBeNull();
+    expect(getProposalReadingNotice([doc('PROPOSAL_DOC', 'FAILED')])).toBeNull();
+    expect(getProposalReadingNotice([])).toBeNull();
+  });
+
+  it('제안서를 올렸으면(읽는 중 포함) 막지 않음', () => {
+    expect(getProposalNotice([doc('PROPOSAL_DOC', 'DONE')])).toBeNull();
+    expect(getDocumentNotice([doc('PROPOSAL_DOC', 'PENDING'), slides], 'script')).toBeNull();
   });
 });

@@ -25,6 +25,8 @@
 > | `emphasis[].cues`·`cue_count`·`observed`, `deictic[]` | #147 | 강조 단서별 True/False/None(`loud`·`pause_after`·`pitch`·`gesture`), `"1/4"`, 관측 문장. `deictic[]` = "보시는 것처럼" 같은 말마다 가리키기·슬라이드 보기 관측 |
 > | `findings` 새 code `SLIDE_STARE`·`SLIDE_REF`, `type` `"hold"` | #147 | 3절 표. 근거가 약하면(손끝이 닿은 걸 못 봄, 쉼이 전환·되말하기 후보 등) 고칠 점 대신 `type: "hold"`(확인) |
 > | `words[].double_check` | #148 | `STT_DOUBLE_CHECK=1`일 때만. 숫자·용어를 다시 들어 다른 값이 뚜렷하면 그 어절에 `"확인해 보세요"`. 없으면 일치 또는 보류 |
+> | `rule_checks.checks[].auto` | E3 | 발표 건에 `pm_name`·`company_names`가 비어 제안서에서 찾은 후보로 점검했으면 `{pm_name 또는 company_names: 값, quote: 찾은 원문}`, `message` 끝에 "(제안서에서 찾은 후보)". 사용자가 넣은 값이 있으면 없음. 화면은 "자동 후보" 표시용 |
+> | `terms.auto` | E3 | 용어를 아무도 안 넣었으면 RFP에서 찾은 공식 용어 후보 `[{term, quote}]`(사업명 핵심·「」 시스템 이름, 법령 이름 뺌, 최대 3개). 이 후보로 용어 점검(RC6)이 돎 |
 > | `messages.checks[].numbers_found` | 구현기록 197 | 디버그용 `{메시지 숫자 조각: {how, t, shared}}`. `how` = `"창 안"`(인용 앞뒤 3문장) 또는 `"발표 전체"`(창 밖 문장인데 메시지의 그 숫자 주변 낱말 `shared`를 공유, `t` = 그 문장 시각). 화면은 안 씀, `level`·`missing_numbers` 뜻은 그대로 |
 > | `messages.checks[].confidence` | E2 (T2) | 확신 등급 `{level: "상"/"중"/"하", score: 0~1, reasons: [문장]}` — 다수결 표 갈림·코드가 LLM 답을 뒤집음·숫자를 발표 전체에서 찾음·다시 물음·낱말 겹침 낮음·부분 판정에서 깎음(`analysis/abstain.py`). 늘 붙음, 기존 `pass`·`level`·점수는 그대로 |
 > | `messages.checks[].abstain`, `messages.abstained` | E2 (T2) | **`ABSTAIN=1`일 때만**: 확신 하인 칸에 `abstain: true`, 결과에 보류 수 `abstained`. 화면은 이 칸을 "판정 보류 — 직접 확인"으로 보이면 됨. 기본 꺼짐 |

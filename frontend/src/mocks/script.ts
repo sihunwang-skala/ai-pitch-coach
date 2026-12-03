@@ -3,6 +3,7 @@
 import type {
   ScriptKeyword,
   ScriptRewriteRequest,
+  ScriptRewriteResult,
   ScriptSlide,
   ScriptSlideUpdateRequest,
   ScriptView,
@@ -112,7 +113,7 @@ export function mockRewriteScriptSlide(
   proposalId: number,
   slideNo: number,
   body: ScriptRewriteRequest,
-): Promise<ScriptSlide> {
+): Promise<ScriptRewriteResult> {
   const found = findSlide(proposalId, slideNo);
   if (found === undefined) return Promise.reject(new Error('없는 장이에요.'));
 
@@ -120,6 +121,12 @@ export function mockRewriteScriptSlide(
   if (body.mode === 'SHORTER') text = found.text.split('\n\n')[0];
   if (body.mode === 'TONE')
     text = found.text.replaceAll('합니다', '해요').replaceAll('습니다', '어요');
-  const rewritten = slide(slideNo, found.title ?? '', text);
+  // 서버처럼 '더 짧게'가 지금 글의 85%보다 길면 거의 안 줄었다고 표시. 가짜 글은 5000자를 넘지 않아 잘리지 않음
+  const barelyShortened = body.mode === 'SHORTER' && text.length > found.text.length * 0.85;
+  const rewritten = {
+    ...slide(slideNo, found.title ?? '', text),
+    truncated: false,
+    barelyShortened,
+  };
   return new Promise((resolve) => setTimeout(() => resolve(rewritten), 600));
 }

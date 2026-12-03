@@ -10,6 +10,7 @@ import com.captainq.coach.engine.dto.EngineLiveTranscript;
 import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
+import com.captainq.coach.engine.dto.EngineScriptRewrite;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -510,6 +511,47 @@ public class EngineClient {
     }
 
     /**
+     * 스크립트 한 장 AI로 고치기 (POST /api/projects/{id}/script/rewrite, 엔진 analysis/script_rewrite.py). LLM이라 느린 클라이언트로.
+     * 엔진 오류 → 우리 오류: 413(글이 모델 한도 초과) → SCRIPT_REWRITE_TOO_LONG / 시간 초과 → ENGINE_TIMEOUT(하루 한도 안 돌려줌)
+     * 그 밖(404 발표 건 없음·엔진 배포 전 주소 없음, 403 토큰 꺼짐, 400, 503 LLM 실패, 연결 실패, 빈 응답)은 사용자가 할 수 있는 게
+     * "잠시 뒤 다시"뿐이라 SCRIPT_REWRITE_UNAVAILABLE 하나로. 스크립트 글은 로그에 찍지 않음 (발표 내용, 7절)
+     */
+    public EngineScriptRewrite rewriteScriptSlide(String engineProjectId, int slideNo, String text, String mode) {
+        try {
+            EngineScriptRewrite result = engineSlowRestClient.post()
+                    .uri("/api/projects/{id}/script/rewrite", engineProjectId)
+                    .body(Map.of("slide_no", slideNo, "text", text, "mode", mode))
+                    .retrieve()
+                    .body(EngineScriptRewrite.class);
+            if (result == null || result.text() == null || result.text().isBlank()) {
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+            }
+            return result;
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) {
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_TOO_LONG);
+            }
+            if (e.getStatusCode().value() == 400) { // 엔진 detail은 확인 규칙 문장(글 내용 없음)이라 로그에 남김
+                log.warn("AI로 고치기를 엔진이 받지 않음(400): engineProjectId={} slideNo={} detail={}",
+                        engineProjectId, slideNo, e.getResponseBodyAsString());
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_REJECTED);
+            }
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} status={}", engineProjectId, slideNo, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("AI로 고치기 시간 초과: engineProjectId={} slideNo={}", engineProjectId, slideNo);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} error={}", engineProjectId, slideNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} error={}", engineProjectId, slideNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        }
+    }
+
+    /**
      * AI 코치 첫 말 (GET /api/projects/{id}/coach_opener?sid=, 엔진 #189). LLM을 안 불러서 하루 한도와 상관없음.
      * engineReportId가 있으면(리포트 화면에서 열 때) 그 회차까지만 셈.
      * 첫 말은 없어도 되는 기능이라 엔진 오류·404(그 회차가 이 발표 건 것이 아님)·null 응답 모두 빈 Optional → 화면 기본 인사
@@ -553,6 +595,28 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 받아쓰기 세션 열기 실패: error={}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 받아쓰기 세션 지우기 (DELETE /api/live/sessions/{live_id}, 엔진 #269) — 제안을 지울 때 엔진 메모리의 녹화 중 전사를 치움.
+     * 200에 deleted(true 지움 · false 이미 없음)가 오면 true. 그 밖(404·5xx·연결 실패·deleted 없는 응답)은 false → 정리 작업이 다시 시도.
+     * 404는 "세션이 없음"이 아님: #269는 없는 세션에도 200 deleted=false를 줌 → 404는 이 API가 없는 옛 엔진(롤백·배포 전)이라 지운 게 아님 (#256 지원 님 리뷰)
+     */
+    public boolean deleteLiveSession(String liveId) {
+        try {
+            Map<?, ?> response = engineRestClient.delete()
+                    .uri("/api/live/sessions/{liveId}", liveId)
+                    .retrieve()
+                    .body(Map.class);
+            if (response == null || !(response.get("deleted") instanceof Boolean)) {
+                log.warn("엔진 받아쓰기 세션 지우기 응답에 deleted가 없음: liveId={}", liveId);
+                return false;
+            }
+            return true;
+        } catch (RestClientException e) {
+            log.warn("엔진 받아쓰기 세션을 지우지 못함: liveId={} error={}", liveId, e.getClass().getSimpleName());
+            return false;
         }
     }
 

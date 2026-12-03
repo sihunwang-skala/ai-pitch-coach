@@ -4,7 +4,7 @@
 // 피그마의 '빠진 키워드 넣을 위치 추천'은 AI 코치에게 넣을 장과 문장을 물음. 추천이 없으면 키워드 글자만 넣음 (keywordCheck.ts)
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { Loading, PageHero } from '@/components';
+import { PageHero } from '@/components';
 import { CoachChat } from '@/components/CoachChat/CoachChat';
 import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -29,11 +29,24 @@ import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
 import { getInsertBlockReason } from './insertGuard';
 import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
+import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
 import { PendingSaves } from './pendingSaves';
-import { findSlide, getNextSlideNo } from './scriptSlides';
+import {
+  findSlide,
+  getNextSlideNo,
+  getRewriteNotice,
+  isAllBlank,
+  type RewriteOutcome,
+} from './scriptSlides';
 import styles from './ScriptPage.module.css';
+
+// 화면 머리의 제목·부제 — 받는 중 화면과 받은 뒤 화면이 같이 씀 (#262 승민 님)
+const HERO = {
+  title: '발표 스크립트',
+  subtitle: 'PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요.',
+};
 
 const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
 
@@ -62,6 +75,9 @@ function Script({ proposalId }: { proposalId: number }) {
   const coachBasis = findLatestDone(attempts.data ?? []);
   // 보낸 저장들 — AI 코치가 [스크립트에 넣기]를 하기 전에 모두 끝나기를 기다림 (pendingSaves.ts)
   const [pendingSaves] = useState(() => new PendingSaves());
+  // 마지막으로 보낸 저장 — 저장은 하나씩 차례로 보냄. 멈출 때마다 저장해서 같은 장 저장이 겹칠 수 있는데,
+  // 겹쳐 보내면 늦게 보낸 글보다 먼저 보낸 글이 나중에 저장될 수 있음
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const rewrite = useRewriteSlideMutation(proposalId);
   // 빠진 키워드 넣기 — AI 코치에게 넣을 장과 문장을 묻고(오른쪽 코치 카드와 같은 근거 회차), 넣는 길은 코치의 [스크립트에 넣기]와 같음
   // (최신 글을 받아 after 뒤 또는 장 끝에 넣고 저장). 하루 한도는 AI 코치 질문과 같이 셈
@@ -95,7 +111,18 @@ function Script({ proposalId }: { proposalId: number }) {
   }
 
   // 훅을 모두 부른 뒤에 돌려줌 (받는 중 · 못 받음)
-  if (isPending) return <Loading />;
+  // 받는 동안: 도는 표시 대신 머리(제목)와 카드 자리를 회색으로 — 받고 나면 같은 자리에 카드가 들어옴
+  if (isPending) {
+    return (
+      <PageHero
+        eyebrow={<ProposalSwitch proposalId={proposalId} />}
+        title={HERO.title}
+        subtitle={HERO.subtitle}
+      >
+        <ScriptLoading />
+      </PageHero>
+    );
+  }
   if (error) return <p className={shared.error}>{error.message}</p>;
 
   const { slides, keywords } = script;
@@ -105,7 +132,12 @@ function Script({ proposalId }: { proposalId: number }) {
   function handleSave(text: string) {
     if (current === undefined) return;
     // 실패 문구는 saveError가 보여 줌. 실패를 언제 치울지는 pendingSaves가 정함
-    pendingSaves.add(saveSlide.mutateAsync({ slideNo: current.slideNo, text }));
+    const slideNo = current.slideNo;
+    const save = lastSave.current
+      .catch(() => undefined) // 앞 저장이 실패해도 이 저장은 보냄
+      .then(() => saveSlide.mutateAsync({ slideNo, text }));
+    lastSave.current = save;
+    pendingSaves.add(save);
   }
 
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
@@ -169,15 +201,18 @@ function Script({ proposalId }: { proposalId: number }) {
   const isInsertBusy = isInsertingKeyword || runningInserts > 0;
 
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
-  // 실패하면 null (문구는 아래 errorMessage가 보여 줌)
-  async function handleRewrite(mode: ScriptRewriteMode, draft: string): Promise<string | null> {
+  // 실패하면 null (문구는 아래 errorMessage가 보여 줌). 잘렸거나 거의 안 줄었으면 안내(notice)를 같이 줌
+  async function handleRewrite(
+    mode: ScriptRewriteMode,
+    draft: string,
+  ): Promise<RewriteOutcome | null> {
     if (current === undefined || isRewriting || isInsertBusy) return null; // 넣는 중에 고치면 넣은 문장이 덮임
     const slideNo = current.slideNo;
     setIsRewriting(true);
     try {
       if (draft !== current.text) await saveSlide.mutateAsync({ slideNo, text: draft });
-      const slide = await rewrite.mutateAsync({ slideNo, mode });
-      return slide.text;
+      const result = await rewrite.mutateAsync({ slideNo, mode });
+      return { text: result.text, notice: getRewriteNotice(result) };
     } catch {
       return null;
     } finally {
@@ -201,8 +236,8 @@ function Script({ proposalId }: { proposalId: number }) {
   return (
     <PageHero
       eyebrow={<ProposalSwitch proposalId={proposalId} />}
-      title="발표 스크립트"
-      subtitle="PPT로 쓴 초안이에요. 내 말투로 고쳐 쓰세요."
+      title={HERO.title}
+      subtitle={HERO.subtitle}
       actionsAtBottom
       actions={
         <button
@@ -215,6 +250,15 @@ function Script({ proposalId }: { proposalId: number }) {
         </button>
       }
     >
+      {/* 처음 글은 pptx 발표자 노트에서만 가져옴. 노트가 없는 자료(노트 없는 pptx · pdf)면 모든 장이 비어서 안내함
+          ※ 장표를 읽고 AI가 쓰는 초안은 엔진 API가 아직 없음 — 생기면 이 안내는 필요 없어짐 */}
+      {isAllBlank(slides) && (
+        <p className={`${shared.text} ${styles.notice}`} role="status">
+          올린 발표 자료에 발표자 노트가 없어서 스크립트가 비어 있어요. 지금은 PPT의 발표자 노트를
+          초안으로 가져와요. 노트가 있는 PPT를 다시 올리면 노트를 초안으로 가져와요. 장마다 말할
+          내용을 직접 써도 돼요.
+        </p>
+      )}
       {current === undefined ? (
         <p className={shared.text}>발표 자료를 올리면 스크립트 초안이 여기에 보여요.</p>
       ) : (
