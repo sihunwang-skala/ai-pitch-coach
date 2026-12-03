@@ -859,12 +859,15 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         if long_sil is not None:
             events["long_silences"] = long_sil
         m["hesitation_per_min"] = len(hes) / minutes
-        # 쉼 비율(기준표 1.2, 결정기록 50·구현기록 222) = 말한 구간 안에서 단어 사이 0.5초 이상 빈 시간의 합 ÷ 말한 구간 길이.
-        # 왜: 긴 침묵·잦은 끊김은 군말·멈춤 개수로는 덜 드러났다. A 0.09~0.11 / B 0.14~0.18로 3명 모두 갈림(11/5 9편).
-        # 0.5초 [설계값]: 문장 사이 보통 숨(0.3~0.5초)은 빼고 "쉰 것"만. 단어 시각 기준이라 Whisper가 침묵을 앞 단어에 붙이면 적게 잡힘
+        # 문장 중간 쉼 비율(기준표 1.2, 결정기록 50·구현기록 222) = 말한 구간 안에서 "문장이 안 끝났는데" 단어 사이가 0.5초 이상 빈 시간의 합
+        # ÷ 말한 구간 길이. 문장 끝(앞 단어가 . ? !로 끝남) 뒤의 쉼은 안 센다 — 슬라이드 넘김·시연 같은 자연스러운 쉼.
+        # 왜: 처음엔 모든 쉼을 셌더니 긴 발표 3편(5·21·32분)이 0.16~0.26으로 B(말 실수판)보다 나쁘게 나왔다(문장 끝 9.8·28.6초 쉼 등).
+        #     문장 중간만 세면 B 0.057~0.063, 그 밖 19편(A·C·녹화 6·긴 영상 4) 0.000~0.032로 갈림.
+        # 0.5초 [설계값]: 보통 숨은 빼고 "쉰 것"만. 한계: 문장 끝은 Whisper 문장부호로 판단, 단어 시각 기준이라 침묵을 앞 단어에 붙이면 적게 잡힘
         spoken = [w for w in words if re.sub(r"[^가-힣A-Za-z0-9]", "", w["word"])]
         if len(spoken) >= 2:
-            gaps = sum(b["start"] - a["end"] for a, b in zip(spoken, spoken[1:]) if b["start"] - a["end"] >= 0.5)
+            gaps = sum(b["start"] - a["end"] for a, b in zip(spoken, spoken[1:])
+                       if b["start"] - a["end"] >= 0.5 and not re.search(r"[.?!。]$", a["word"].strip()))
             m["pause_ratio"] = gaps / max(spoken[-1]["end"] - spoken[0]["start"], 1.0)
         else:
             m["pause_ratio"] = None
