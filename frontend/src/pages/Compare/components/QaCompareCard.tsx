@@ -30,6 +30,18 @@ export function QaCompareCard({ fromNo, toNo, qa }: QaCompareCardProps) {
   );
 }
 
+// 질의응답 지표를 비교할 수 없을 때 — 지표 대신 안내만 (문구는 compareRules.qaUnavailableMessage)
+export function QaCompareUnavailable({ message }: { message: string }) {
+  return (
+    <section className={card.card}>
+      <header className={card.head}>
+        <h2 className={card.title}>질의응답 지표 비교</h2>
+      </header>
+      <p className={styles.empty}>{message}</p>
+    </section>
+  );
+}
+
 // 분모가 0인 회차(받은 꼬리질문 없음)는 0%가 아니라 '–'
 function percentText(percent: number | null): string {
   return percent === null ? '–' : `${percent}%`;
