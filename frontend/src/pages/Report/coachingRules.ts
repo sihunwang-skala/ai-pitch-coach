@@ -12,6 +12,7 @@
 import type { ReportMessageCheck } from '@/types/api';
 import { deliveryVerdict, type VerdictTone } from './overallRules';
 import type {
+  CoachingOutcome,
   EmphasisRow,
   Observation,
   Plan,
@@ -71,6 +72,9 @@ function messageTextOf(
   return emphasis?.messageText ?? messageCheckOf(report, messageId)?.text ?? null;
 }
 
+// 서버가 null을 보낼 수 있는 칸을 읽을 때 쓰는 모양 (타입에는 null이 없는 칸)
+type Nullable<T> = { [K in keyof T]: T[K] | null };
+
 interface PlanResult {
   messageId: string;
   plan: Plan;
@@ -96,7 +100,10 @@ function planResults(scenes: ReportScenes): PlanResult[] {
       emphasis: row,
     });
   }
-  for (const outcome of scenes.coachingOutcomes) {
+  // 타입은 messageId·selectedPlan이 늘 있다고 하지만, 서버(ReportScenesReader)는 엔진이 그 칸을 빼먹은 행도 null로 그대로 보냄
+  // → 그런 행은 건너뜀 (아래 정렬이 messageId 글자를 비교해서, null이 하나라도 있으면 화면이 멈춤) (#343 리뷰)
+  for (const outcome of scenes.coachingOutcomes as Array<Nullable<CoachingOutcome>>) {
+    if (outcome.messageId === null || outcome.selectedPlan === null) continue;
     if (byMessage.has(outcome.messageId)) continue;
     byMessage.set(outcome.messageId, {
       messageId: outcome.messageId,

@@ -236,6 +236,21 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     expect(result.cards.map((item) => item.key)).toEqual(['scene-a-50', 'scene-b-90', 'plan-M1']);
   });
 
+  it('메시지 ID나 고른 목표가 없는 선택 결과는 건너뜀 — 화면이 멈추지 않음 (#343 리뷰)', () => {
+    // 서버는 엔진이 칸을 빼먹은 행도 null로 그대로 보냄 (타입에는 null이 없음)
+    const broken = [
+      { messageId: null, selectedPlan: PAUSE, planObservation: OBSERVED, t0: null, t1: null },
+      { messageId: 'M2', selectedPlan: null, planObservation: null, t0: null, t1: null },
+      { messageId: 'M1', selectedPlan: PAUSE, planObservation: OBSERVED, t0: null, t1: null },
+      { messageId: 'M3', selectedPlan: PAUSE, planObservation: OBSERVED, t0: null, t1: null },
+    ] as unknown as CoachingOutcome[];
+    const view = report({ scenes: scenes({ coachingOutcomes: broken }) });
+
+    expect(() => coachingCards(view)).not.toThrow();
+    const withPlan = messageRows(view).filter((row) => row.plan !== null);
+    expect(withPlan.map((row) => row.messageId)).toEqual(['M1', 'M3']);
+  });
+
   it('메시지가 같으면 한 번만 — 장면 두 장·emphasis와 outcome이 같은 메시지여도', () => {
     const result = coachingCards(
       report({
