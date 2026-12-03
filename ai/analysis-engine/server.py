@@ -1328,6 +1328,7 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
 def _apply_project(pr, body):
     if "slides_text" in body and body["slides_text"] != pr.get("slides_text"):
         pr.pop("slide_visual_refs", None)
+        pr.pop("slide_tables", None)  # 발표 자료 글을 직접 바꾸면 파일에서 읽은 표와 어긋남(W-E6)
     for k in PROJECT_FIELDS:
         if k not in body:
             continue
@@ -1466,6 +1467,13 @@ def _extract_project_slides(pr, file, replace_script, refresh_only):
     else:
         pr.pop("slide_visual_refs", None)
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
+    # 장별 표(W-E6, 작업문서 F8 — 지원 님 W-J4가 PPTX 표만 읽음). 대본 다시 쓰기 재료에 그 장의 표를 따로 넣으려고 저장.
+    # 엔진이 만드는 칸이라 PROJECT_FIELDS에 없음(백엔드가 보내지 않음). PDF·표 없는 자료면 지움
+    tables = {str(x["n"]): x["tables"] for x in slides if x.get("tables")}
+    if tables:
+        pr["slide_tables"] = tables
+    else:
+        pr.pop("slide_tables", None)
     titles = M.slide_titles(slides)
     pr["slide_titles"] = "\n".join(titles)
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀

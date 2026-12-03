@@ -29,6 +29,7 @@ MODES = {
 MAX_TEXT = 5000      # 지금 글 상한 = 백엔드 스크립트 한 장 상한(ScriptSlideUpdateRequest 5000자)과 같게
 DOC_PIECES = 4       # RFP·제안서에서 이 장 글과 가까운 조각 수(BM25). 조각 220자 × 4 ≈ 900자. 설계값 — 코치(6개)보다 적게: 고칠 글이 주인공
 SLIDE_CHARS = 600    # 이 장 슬라이드 글 상한. 장 하나 글은 보통 100~400자. 설계값
+TABLE_CHARS = 1200   # 이 장 표 줄 상한(W-E6). 첫 범위는 표 한 장(F8), 행 10개 × 100자 안팎. 설계값
 SHORTER_RATIO = 0.65  # '더 짧게' 목표 길이 = 지금 글 × 0.65 (MODES 글의 60~70% 가운데). 설계값
 SHORTER_RETRY = 0.85  # '더 짧게' 결과가 지금 글의 85%보다 길면 덜 줄어든 것 → 한 번 더 (#266 은주 3). 설계값
 # 출력 몫 = 지금 글 어림 토큰 × 배수 (#266 승민 2: 늘 ×1.5라 Ollama 8k에서 약 3,000자부터 늘 413이었음).
@@ -55,7 +56,7 @@ SYSTEM = """너는 발표 스크립트를 다듬는 코치다. 발표자가 쓴 
 def materials(project, slide_no, text, room):
     """이 장을 고칠 때 넣는 근거 글(room 토큰 안) → (글, 줄였나).
 
-    넣는 순서: 이 장의 슬라이드 글 → 꼭 전달할 메시지 → RFP·제안서에서 이 장 글과 가까운 조각(search.rank BM25).
+    넣는 순서: 이 장의 슬라이드 글 → 이 장의 표(PPTX, W-E6) → 꼭 전달할 메시지 → RFP·제안서에서 이 장 글과 가까운 조각(search.rank BM25).
     다른 장 스크립트는 넣지 않는다 — 넣으면 모델이 다른 장 내용을 이 장으로 끌어온다
     """
     pr = project or {}
@@ -71,8 +72,16 @@ def materials(project, slide_no, text, room):
     slide = next((s["text"] for s in M.parse_slides_text(pr.get("slides_text", "")) if s["n"] == slide_no), "")
     titles = pr.get("slide_titles") or []
     title = titles[slide_no - 1] if 0 < slide_no <= len(titles) and titles[slide_no - 1] else ""
+    # 이 장의 표(W-E6, 작업문서 F8): PPTX 표를 "머리글: 값" 줄로 따로 넣는다. 슬라이드 글에도 같은 줄이 붙어 있지만(W-J4)
+    # 600자에서 잘리면 뒤에 붙은 표가 빠져서, 본문에서는 빼고 표 칸에 따로(TABLE_CHARS까지). 셀과 발언의 대조는 하지 않음(재료만)
+    rows = [line for t in (pr.get("slide_tables") or {}).get(str(slide_no), []) for line in M.table_lines(t)]
+    if rows:
+        listed = set(rows)
+        slide = "\n".join(x for x in slide.splitlines() if x not in listed)
     if slide or title:
         put("[이 장의 슬라이드 글]\n" + (f"제목: {title}\n" if title else "") + slide[:SLIDE_CHARS])
+    if rows:
+        put("[이 장의 표] (머리글: 값)\n" + "\n".join(rows)[:TABLE_CHARS])
     msgs = [m for m in pr.get("messages") or [] if str(m.get("text") or "").strip()]
     if msgs:
         put("[발표 자료] 꼭 전달할 메시지:\n" + "\n".join(f"- {m['text']}" for m in msgs))

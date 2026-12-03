@@ -214,5 +214,51 @@ with tempfile.TemporaryDirectory() as d:
     check("토큰 막힘은 LLM 0번", len(calls), 0)
 server.PROJECTS, server.ENGINE_TOKEN = orig
 
+# ── W-E6 표를 대본 재료로 (작업문서 F8 — 별도 PPTX, 한빛시 실측과 섞지 않음) ──
+import tempfile as _tf  # noqa: E402
+from zipfile import ZipFile as _Zip  # noqa: E402
+from fastapi.testclient import TestClient as _TC  # noqa: E402
+
+_NS = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+       'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"')
+
+
+def _p(t):
+    return f"<a:p><a:r><a:t>{t}</a:t></a:r></a:p>"
+
+
+def _row(*vals):
+    return "<a:tr>" + "".join(f"<a:tc><a:txBody>{_p(v)}</a:txBody></a:tc>" for v in vals) + "</a:tr>"
+
+
+_TABLE = ("<p:graphicFrame><a:graphic><a:graphicData><a:tbl>" + _row("항목", "기준", "미달 시 조치")
+          + _row("정답률", "95% 이상", "확대 제외") + _row("응답 시간", "3분 이내", "재측정") + "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
+orig = (server.PROJECTS, server.ENGINE_TOKEN)
+with _tf.TemporaryDirectory() as d:
+    server.PROJECTS = Path(d)
+    deck = Path(d) / "table.pptx"
+    with _Zip(deck, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", f"<p:sld {_NS}><p:sp><p:txBody>{_p('시범 운영 기준')}</p:txBody></p:sp>{_TABLE}</p:sld>")
+        z.writestr("ppt/slides/slide2.xml", f"<p:sld {_NS}><p:sp><p:txBody>{_p('기대 효과')}</p:txBody></p:sp></p:sld>")
+    tc = _TC(server.app)
+    pid = tc.post("/api/projects", json={"title": "표 시험"}).json()["id"]
+    with deck.open("rb") as f:
+        r = tc.post(f"/api/projects/{pid}/slides", files={"file": ("table.pptx", f, "application/vnd.openxmlformats-officedocument.presentationml.presentation")})
+    check("W-E6 표 있는 pptx 올림 200", r.status_code, 200)
+    pr = server.load_project(pid)
+    check("W-E6 slide_tables는 표 있는 장만", sorted(pr.get("slide_tables") or {}), ["1"])
+    mat, _ = SR.materials(pr, 1, "", 4000)
+    check("W-E6 표 있는 장: 재료에 [이 장의 표]와 머리글·셀 줄", ("[이 장의 표]" in mat, "항목: 정답률 · 기준: 95% 이상 · 미달 시 조치: 확대 제외" in mat),
+          (True, True))
+    check("W-E6 표 줄은 슬라이드 글에 한 번만(중복 없음)", mat.count("기준: 95% 이상"), 1)
+    mat2, _ = SR.materials(pr, 2, "", 4000)
+    check("W-E6 표 없는 장: 그대로(표 칸 없음)", ("[이 장의 표]" in mat2, "기대 효과" in mat2), (False, True))
+    long_ = dict(pr, slides_text="[슬라이드 1]\n" + "가" * 700 + "\n" + pr["slides_text"].split("\n", 2)[2])
+    mat3, _ = SR.materials(long_, 1, "", 4000)
+    check("W-E6 본문이 600자를 넘어도 표는 빠지지 않음", "기준: 3분 이내" in mat3, True)
+    tc.put(f"/api/projects/{pid}", json={"slides_text": "[슬라이드 1]\n직접 고친 글"})
+    check("W-E6 발표 자료 글을 직접 바꾸면 slide_tables 지움", "slide_tables" in server.load_project(pid), False)
+server.PROJECTS, server.ENGINE_TOKEN = orig
+
 print("실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
