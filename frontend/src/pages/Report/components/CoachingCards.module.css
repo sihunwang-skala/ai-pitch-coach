@@ -1,10 +1,11 @@
-/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2, 시안 B) — 흰 카드 안에 큰 칸 하나(진한 청록) + 작은 칸 둘 */
+/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 12/3 인서 님 참고 화면 그대로
+   흰 카드 · 머리(제목 + 다시 연습하기) · 얇은 세로선으로 나눈 세 칸 · 첫 칸만 왼쪽 굵은 청록 선 */
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-7);
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-8) var(--space-6);
   border-radius: var(--radius-card);
   background: var(--color-surface);
   box-shadow: 0 8px 24px var(--color-shadow);
@@ -12,177 +13,121 @@
 
 .head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
 }
 
 .title {
-  font-size: var(--font-card-title);
+  font-size: var(--font-coach-title);
   font-weight: var(--font-weight-bold);
 }
 
-.headline,
-.empty {
-  font-size: var(--font-md);
-  color: var(--color-text-sub);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: var(--space-6);
-}
-
-.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* 가장 먼저 — 다음 연습 배너와 같은 진한 청록 */
-.first {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-6) var(--space-7);
-  border-radius: var(--radius-lg);
-  background: var(--color-header);
-  color: var(--color-on-primary);
-}
-
-.eyebrow {
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-on-dark-sub);
-}
-
-.firstLead {
-  font-size: var(--font-xl);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-tight);
-}
-
-.blunt {
-  font-size: var(--font-md);
-  line-height: var(--line-height);
-}
-
-.verdict {
-  padding: var(--chip-pad-y) var(--space-2-5);
-  border-radius: var(--radius-pill);
-  background: var(--color-on-dark-chip);
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
-}
-
-.firstNext,
-.firstMuted {
-  font-size: var(--font-sm);
-  line-height: var(--line-height);
-  color: var(--color-on-dark-sub);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-
-.listen,
 .again {
-  padding: var(--control-pad-y) var(--space-4);
+  padding: var(--space-3) var(--space-7);
+  border: none;
   border-radius: var(--radius-icon);
+  background: var(--color-header);
   font: inherit;
-  font-size: var(--font-md);
+  font-size: var(--font-coach-meta);
   font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.listen {
-  border: var(--border-width) solid transparent;
-  background: var(--color-surface);
-  color: var(--color-header);
+.empty {
+  font-size: var(--font-coach-body);
+  color: var(--color-text-sub);
 }
 
-.again {
-  border: var(--border-width) solid var(--color-on-dark-border);
-  background: var(--color-on-dark-chip);
-  color: var(--color-on-primary);
-}
-
-/* 나머지 — 작은 칸 */
-.rest {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.small {
+.column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-4) var(--space-4-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-softer);
+  align-items: flex-start;
+  min-width: 0;
+  padding: var(--space-4) var(--space-7);
+  border-left: var(--border-width) solid var(--color-border);
 }
 
-.smallLead {
-  font-size: var(--font-md);
+/* 가장 먼저 고칠 첫 칸 — 굵은 청록 선 */
+.first {
+  border-left: var(--space-1) solid var(--color-primary);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  width: 100%;
+  font-size: var(--font-coach-meta);
+}
+
+.icon {
+  flex: none;
+  width: var(--size-coach-icon);
+  height: var(--size-coach-icon);
+  color: var(--color-primary);
+}
+
+.category {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.time {
+  margin-left: auto;
+  color: var(--color-text-sub);
+}
+
+.headline {
+  margin-top: var(--space-7);
+  font-size: var(--font-coach-headline);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
 }
 
-.smallBlunt,
-.smallVerdict {
-  font-size: var(--font-sm);
+.description {
+  margin-top: var(--space-4);
+  font-size: var(--font-coach-body);
   line-height: var(--line-height);
   color: var(--color-text-sub);
 }
 
-.smallVerdict {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-warning);
-}
-
-.smallFoot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-}
-
-.where,
-.whereText,
-.link {
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
+/* 고른 목표와 이번 결과 — 사전 코칭으로 고른 문장만 */
+.note {
+  margin-top: var(--space-2);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
   color: var(--color-primary);
-  white-space: nowrap;
 }
 
-.where,
-.link {
-  padding: 0;
+.listen {
+  margin-top: auto;
+  padding: var(--space-6) 0 0;
   border: none;
   background: none;
-  font-family: inherit;
+  font: inherit;
+  font-size: var(--font-coach-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
   cursor: pointer;
 }
 
-.link {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-sub);
-  text-decoration: underline;
+.listen span {
+  margin-left: var(--space-2);
 }
 
-.listen:focus-visible,
 .again:focus-visible,
-.where:focus-visible,
-.link:focus-visible {
+.listen:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
   border-radius: var(--radius-sm);
@@ -205,16 +150,18 @@
   color: var(--color-text-sub);
 }
 
+/* 좁은 화면 — 세 칸을 한 줄씩, 세로선 대신 가로선 */
 @media (max-width: 900px) {
-  .row {
+  .columns {
     grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
   }
 }
 
 /* 종이에는 누를 버튼이 필요 없음 */
 @media print {
-  .actions,
-  .link {
+  .again,
+  .listen {
     display: none;
   }
 }

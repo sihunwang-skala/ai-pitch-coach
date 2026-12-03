@@ -27,8 +27,11 @@ export interface CoachingCard {
   key: string;
   title: string; // 'N장 · 무엇' (장을 모르면 무엇만)
   label: string; // 무엇만 (예 '작아진 목소리') — 메시지가 없는 줄의 굵은 글
-  blunt: string; // 직설 한 줄 — 왜 문제인지 돌려 말하지 않고 (장면 종류별 문구 규칙, LLM 안 씀)
-  planVerdict: string | null; // 고른 목표의 결과를 한 줄로 (예 '직접 고른 목표인데 이번에도 안 했어요 · 0.2초'). 안 골랐으면 null
+  category: string; // 칸 맨 위 분류 (예 '핵심 문장', '발표 톤', '군말')
+  icon: CoachingIcon; // 분류 아이콘
+  headline: string; // 굵은 행동 제목 (예 '결론에 힘 싣기') — 장면 종류별 규칙 문구, LLM 안 씀
+  description: string; // 회색 한 문장 — 어떻게 할지 (엔진 다음 행동 문장 또는 요약 규칙의 고칠 것)
+  planNote: string | null; // 고른 목표와 이번 결과 (예 '고른 목표 · 이번엔 0.2초'). 안 골랐으면 null
   slideNo: number | null; // 그 시각에 발표하던 장. 모르면 null
   source: 'plan' | 'scene' | 'summary'; // 고른 목표의 결과 / 엔진 장면 / 기존 요약 규칙
   messageId: string | null; // 있으면 '이 문장 다시 말하기'를 열 수 있음
@@ -153,43 +156,70 @@ const SUMMARY_TITLE: Record<string, string> = {
   BODY_SWAY: '몸 흔들림',
 };
 
-// 장면 종류 → 직설 한 줄 (12/3 인서 님: 돌려 말하지 말고 시니컬하게). 엔진 문장(observation)은 회색 근거로 따로 보여 줌
-const SCENE_BLUNT: Record<string, string> = {
-  filler_before_message: '제일 중요한 문장 바로 앞에서 “음”. 듣는 쪽은 그 숫자부터 의심해요.',
-  quiet_message: '꼭 전할 문장에서 목소리가 작아졌어요. 뒷줄 심사위원에겐 안 들렸어요.',
-  hedged_number: '숫자를 말하면서 “~것 같습니다”. 본인도 못 믿는 숫자를 누가 믿어요.',
-  promise: '“하겠습니다”라고 하면서 고개를 숙였어요. 약속이 아니라 변명처럼 보여요.',
-  reading: '슬라이드를 그대로 읽었어요. 그럴 거면 자료만 보내도 돼요.',
-  deictic_no_point: '“여기 보시면” 해 놓고 아무것도 안 가리켰어요. 청중은 어딜 봐야 할지 몰라요.',
-  MID_PAUSE: '문장 한가운데서 멈췄어요. 대본 떠올리는 게 다 보여요.',
-  FILLER: '“음·어”가 계속 나와요. 준비 안 된 발표로 들려요.',
+export type CoachingIcon = 'mic' | 'bars' | 'pause' | 'clock' | 'eye' | 'hand';
+
+interface Look {
+  category: string;
+  icon: CoachingIcon;
+  headline: string; // 굵은 행동 제목 — 짧게, 무엇을 할지
+}
+
+// 엔진 장면 종류(scene_cards[].id) → 분류·아이콘·행동 제목 (12/3 인서 님 참고 화면: 분류 · 짧은 행동 제목 · 한 문장)
+// 엔진이 잰 것만 말함 — '안 들렸다'·'의심한다' 같은 해석은 쓰지 않음 (#327 승민 님, F7)
+const SCENE_LOOK: Record<string, Look> = {
+  filler_before_message: { category: '핵심 문장', icon: 'mic', headline: '핵심 문장은 “음” 없이' },
+  hedged_number: { category: '핵심 문장', icon: 'mic', headline: '숫자는 단정해서 말하기' },
+  quiet_message: { category: '발표 톤', icon: 'bars', headline: '결론에 힘 싣기' },
+  promise: { category: '시선', icon: 'eye', headline: '약속할 땐 고개 들기' },
+  reading: { category: '시선', icon: 'eye', headline: '슬라이드 말고 청중 보기' },
+  deictic_no_point: { category: '손짓', icon: 'hand', headline: '말한 곳을 손으로 짚기' },
+  MID_PAUSE: { category: '멈춤', icon: 'pause', headline: '문장 끝에서 끊기' },
+  FILLER: { category: '군말', icon: 'pause', headline: '‘음, 어’ 대신 잠깐 쉬기' },
+};
+
+// 몸·시선 근거 장면 — E13 확인 전이라 앞세우지 않음 (F11, #327 승민 님 5) → 같은 묶음 안에서 뒤로
+const BODY_SCENES = new Set(['promise', 'reading', 'deictic_no_point']);
+
+// 고른 행동 종류 → 장면 없이 목표 결과만 있는 칸의 행동 제목
+const PLAN_HEADLINE: Record<Plan['kind'], string> = {
+  PAUSE: '고른 쉼 지키기',
+  VOLUME: '고른 크기로 말하기',
+  PITCH: '높낮이 살리기',
+  SLOWER: '고른 속도로 천천히',
+  GESTURE: '고른 손짓 더하기',
+};
+
+// 요약 규칙 줄(overallRules VerdictLine.key) → 분류·아이콘·행동 제목
+const SUMMARY_LOOK: Record<string, Look> = {
+  time: { category: '시간', icon: 'clock', headline: '제한 시간 안에 끝내기' },
+  hedge: { category: '말투', icon: 'mic', headline: '‘~입니다’로 끊기' },
+  FAST_SPEECH: { category: '말 빠르기', icon: 'bars', headline: '숫자 앞에서 속도 늦추기' },
+  SLOW_SPEECH: { category: '말 빠르기', icon: 'bars', headline: '문장 짧게 끊기' },
+  FILLER: { category: '군말', icon: 'pause', headline: '‘음, 어’ 대신 잠깐 쉬기' },
+  MID_PAUSE: { category: '멈춤', icon: 'pause', headline: '문장 끝에서 끊기' },
+  LONG_SILENCE: { category: '멈춤', icon: 'pause', headline: '장마다 첫 문장 외우기' },
+  QUIET_VOICE: { category: '발표 톤', icon: 'bars', headline: '끝까지 같은 크기로' },
+  TRAILING_DROP: { category: '발표 톤', icon: 'bars', headline: '말끝까지 또렷하게' },
+  GAZE_AWAY: { category: '시선', icon: 'eye', headline: '청중 보고 말하기' },
+  SLIDE_STARE: { category: '시선', icon: 'eye', headline: '슬라이드 말고 청중 보기' },
+  FACE_TOUCH: { category: '자세', icon: 'hand', headline: '손은 허리 높이에' },
+  BODY_SWAY: { category: '자세', icon: 'hand', headline: '발 고정하기' },
 };
 
 function valueOf(observation: Observation): string {
   return typeof observation.value === 'number'
-    ? ` · ${Math.round(observation.value * 10) / 10}${observation.unit ?? ''}`
+    ? ` ${Math.round(observation.value * 10) / 10}${observation.unit ?? ''}`
     : '';
 }
 
-// 장면 없이 목표 결과만 있는 카드의 직설 한 줄
-function planBlunt(observation: Observation | null): string {
-  if (observation === null) return '고른 목표의 결과가 없어요.';
-  if (observation.status === 'NOT_OBSERVED') {
-    return `직접 고르고도 안 했어요${valueOf(observation)}. 다음에도 이러면 고른 의미가 없어요.`;
-  }
-  if (observation.status === 'OBSERVED') {
-    return `고른 대로 했어요${valueOf(observation)}. 이 문장은 넘어가도 돼요.`;
-  }
-  return `확인할 수가 없었어요. ${observation.reason ?? '근거가 부족해요.'}`;
-}
-
-// 고른 목표의 결과 → 직설 한 줄 (장면 카드에 붙음)
-function planVerdictOf(observation: Observation | null): string | null {
+// 고른 목표와 이번 결과 — 이번 회차만 말함 (지난 회차를 보지 않으니 '이번에도'라고 하지 않음, #327 승민 님 2)
+function planNoteOf(observation: Observation | null): string | null {
   if (observation === null) return null;
-  const value = valueOf(observation);
-  if (observation.status === 'OBSERVED') return `고른 목표는 지켰어요${value}`;
-  if (observation.status === 'NOT_OBSERVED') return `직접 고른 목표인데 이번에도 안 했어요${value}`;
-  return `고른 목표는 확인 못 했어요 · ${observation.reason ?? '근거가 부족해요'}`;
+  if (observation.status === 'OBSERVED')
+    return `고른 목표 · 이번엔 지켰어요${valueOf(observation)}`;
+  if (observation.status === 'NOT_OBSERVED')
+    return `고른 목표 · 이번엔 안 됐어요${valueOf(observation)}`;
+  return `고른 목표 · 확인 못 함 (${observation.reason ?? '근거 부족'})`;
 }
 
 const CONFIDENCE_TEXT: Record<string, string> = { 상: '확실도 높음', 중: '확실도 보통' };
@@ -224,6 +254,14 @@ const PLAN_TITLE: Record<Observation['status'], string> = {
   UNAVAILABLE: '고른 목표 판단 보류',
 };
 
+// 모르는 종류는 메시지가 있으면 '핵심 문장', 없으면 받은 이름으로
+function lookOf(look: Look | undefined, hasMessage: boolean, fallback = '전달'): Look {
+  if (look !== undefined) return look;
+  return hasMessage
+    ? { category: '핵심 문장', icon: 'mic', headline: '이 문장 다시 다듬기' }
+    : { category: fallback, icon: 'bars', headline: fallback };
+}
+
 function titleWith(slide: number | null, what: string): string {
   return slide === null ? what : `${slide}장 · ${what}`;
 }
@@ -238,8 +276,9 @@ function sceneCard(
     key: `scene-${sceneKey(card)}`,
     title: titleWith(slideAt(report, card.t0), SCENE_TITLE[card.id] ?? '전달'),
     label: SCENE_TITLE[card.id] ?? '전달',
-    blunt: SCENE_BLUNT[card.id] ?? card.observation,
-    planVerdict: planVerdictOf(plan?.observation ?? null),
+    ...lookOf(SCENE_LOOK[card.id], card.messageId !== null),
+    description: card.nextAction,
+    planNote: planNoteOf(plan?.observation ?? null),
     slideNo: slideAt(report, card.t0),
     source: 'scene',
     messageId: card.messageId,
@@ -269,8 +308,11 @@ function planCard(result: PlanResult, report: ReportWithScenes): CoachingCard {
     ),
     label: result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
     // 목표만 있는 카드는 결과가 곧 할 말 — 직설 한 줄에 결과를 담고 결과 줄은 따로 두지 않음
-    blunt: planBlunt(result.observation),
-    planVerdict: null,
+    category: '핵심 문장',
+    icon: 'mic',
+    headline: PLAN_HEADLINE[result.plan.kind] ?? '고른 목표 지키기',
+    description: result.plan.instruction,
+    planNote: planNoteOf(result.observation),
     slideNo: slideAt(report, result.t0),
     source: 'plan',
     messageId: result.messageId,
@@ -300,8 +342,9 @@ function summaryScreen(report: ReportWithScenes, holds: string[]): CoachingFirst
       key: `summary-${line.key}`,
       title: SUMMARY_TITLE[line.key] ?? line.tag,
       label: SUMMARY_TITLE[line.key] ?? line.tag,
-      blunt: line.text, // 요약 규칙 문장은 이미 직설 (overallRules)
-      planVerdict: null,
+      ...lookOf(SUMMARY_LOOK[line.key], false, line.tag),
+      description: line.fix ?? line.text,
+      planNote: null,
       slideNo: null,
       source: 'summary',
       messageId: null,
@@ -354,16 +397,22 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   }
 
   // ① 고른 목표 — 같은 메시지의 엔진 장면이 있으면 그 장면, 없으면 선택 결과
-  //   단 장면 없이 '목표대로 했어요'(OBSERVED)인 선택 결과는 ② 뒤로 — 잘한 카드가 고칠 장면을 밀어내지 않게 (#327 은주 님)
+  //   단 장면 없이 '목표대로 했어요'(OBSERVED)·'확인 못 함'(UNAVAILABLE)인 선택 결과는 ② 뒤로
+  //   — 잘한 칸·잴 수 없었던 칸이 고칠 장면을 밀어내지 않게 (#327 은주 님, 승민 님 4)
   const observedOnly: PlanResult[] = [];
   for (const result of results) {
     const scene = scenes.cards.find((card) => card.messageId === result.messageId);
+    const status = result.observation?.status;
     if (scene !== undefined) push(sceneCard(scene, report, result), sceneKey(scene));
-    else if (result.observation?.status === 'OBSERVED') observedOnly.push(result);
+    else if (status === 'OBSERVED' || status === 'UNAVAILABLE') observedOnly.push(result);
     else push(planCard(result, report), null);
   }
-  // ② 그 밖의 엔진 장면
-  for (const scene of scenes.cards) {
+  // ② 그 밖의 엔진 장면 — 몸·시선 근거 장면은 뒤로 (F11, #327 승민 님 5)
+  const ordered = [
+    ...scenes.cards.filter((scene) => !BODY_SCENES.has(scene.id)),
+    ...scenes.cards.filter((scene) => BODY_SCENES.has(scene.id)),
+  ];
+  for (const scene of ordered) {
     if (usedScenes.has(sceneKey(scene))) continue;
     if (scene.messageId !== null && usedMessages.has(scene.messageId)) continue;
     if (scene.messageId === null && usedSpans.has(`${scene.t0}-${scene.t1}`)) continue;

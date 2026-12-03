@@ -31,23 +31,24 @@ const persuasive = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
 const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 
 describe('첫 화면', () => {
-  it('가장 먼저 하나를 크게, 나머지 둘은 작게 — 판단 보류인 고른 목표가 가장 먼저 (시안 B)', () => {
+  it('세 칸 — 분류 · 시각 · 굵은 행동 제목 · 한 문장 · 구간 듣기, 첫 칸만 강조 (12/3 인서 님 참고 화면)', () => {
     const html = cards(persuasive);
-    expect(html.match(/<article class="[^"]*first/g)).toHaveLength(1);
-    expect(html.match(/<li class="[^"]*small/g)).toHaveLength(2);
-    // 가장 먼저 = 판단 보류인 보안 인증 목표, 그다음 반복 문의 62% 장면
-    expect(html.indexOf('가장 먼저')).toBeLessThan(html.indexOf('보안 인증(ISMS-P) 확보'));
-    expect(html.indexOf('보안 인증(ISMS-P) 확보')).toBeLessThan(html.indexOf('반복 문의 62%'));
-    expect(html).toContain(
-      '확인할 수가 없었어요. 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요',
+    expect(html.match(/<li class="[^"]*column/g)).toHaveLength(3);
+    expect(html.match(/<li class="[^"]*first/g)).toHaveLength(1);
+    // 엔진 장면 순서: 핵심 문장 앞 군말(반복 문의 62%) → 도입 군말 → 작아진 목소리
+    expect(html.indexOf('핵심 문장은 “음” 없이')).toBeLessThan(
+      html.indexOf('‘음, 어’ 대신 잠깐 쉬기'),
     );
-    expect(html).not.toContain('고른 목표는 지켰어요');
+    expect(html.indexOf('‘음, 어’ 대신 잠깐 쉬기')).toBeLessThan(html.indexOf('결론에 힘 싣기'));
+    expect(html).toContain('이 문장을 한 단계 크게 말해 보세요.');
+    expect(html).toContain('03:22');
+    // 확인 못 한·지킨 고른 목표는 장면 뒤라 세 칸 밖
+    expect(html).not.toContain('고른 목표 ·');
   });
 
-  it('직설 한 줄은 장면 종류별 규칙 문구 (시니컬하게, LLM 안 씀)', () => {
-    const html = cards(persuasive);
-    expect(html).toContain('제일 중요한 문장 바로 앞에서 “음”. 듣는 쪽은 그 숫자부터 의심해요.');
-    expect(html).toContain('“음·어”가 계속 나와요. 준비 안 된 발표로 들려요.');
+  it('다시 연습하기는 첫 칸 문장으로 — 메시지가 없으면 버튼 없음', () => {
+    expect(cards(persuasive)).toMatch(/<button[^>]*>다시 연습하기<\/button>/);
+    expect(cards(MOCK_REPORT)).not.toContain('다시 연습하기');
   });
 
   it('메시지 ID(M1)·엔진 용어(측정·관찰·정렬 확인)는 화면에 없음 (12/3 인서 님)', () => {
@@ -64,28 +65,21 @@ describe('첫 화면', () => {
     expect(html).not.toMatch(/\d\/\d/);
   });
 
-  it('메시지가 있는 카드만 "이 문장 다시 말하기" — 모의 질의응답 버튼과 이름이 다름', () => {
-    const html = cards(persuasive);
-    // 보안 인증(고른 목표) · 반복 문의 62%(장면) — 메시지 없는 도입 장면에는 버튼이 없음
-    expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(2);
-    expect(html).not.toContain('질의응답');
-  });
-
-  it('시각은 누르면 재생하는 버튼, 영상이 없으면 글자만', () => {
-    // 장·시각 '9장 · 03:22' — 장 번호는 장별 시간에서 그 시각으로 찾음
-    expect(cards(persuasive)).toMatch(/<button[^>]*>▶ 9장 · 03:22<\/button>/);
-    expect(cards(persuasive, false)).toContain('9장 · 03:22');
-    expect(cards(persuasive, false)).not.toContain('▶ 9장');
+  it('구간 듣기는 영상이 있을 때만 — 모의 질의응답 버튼과 이름이 다름', () => {
+    expect(cards(persuasive).match(/구간 듣기/g)).toHaveLength(3);
+    expect(cards(persuasive, false)).not.toContain('구간 듣기');
+    expect(cards(persuasive)).not.toContain('질의응답');
   });
 
   it('측정 보류 이유를 남김', () => {
     expect(cards(persuasive)).toContain('상체가 화면에 다 들어오지 않아 손짓은 재지 못했어요');
   });
 
-  it('옛 리포트는 요약 규칙 카드 — 장면 보기·다시 말하기 없이', () => {
+  it('옛 리포트는 요약 규칙 칸 — 시각·구간 듣기·다시 연습하기 없이', () => {
     const html = cards(MOCK_REPORT);
-    expect(html).toContain('제한 시간 초과');
-    expect(html).not.toContain('장면 보기');
+    expect(html).toContain('제한 시간 안에 끝내기');
+    expect(html).toContain('장별 시간에서 가장 긴 장부터 줄이세요.');
+    expect(html).not.toContain('구간 듣기');
     expect(html).not.toContain('이 문장 다시 말하기');
   });
 
