@@ -167,6 +167,40 @@ try:
         check("리뷰3 한 녹음에 같은 경계가 두 번이면 보류", PR.pause_comparison(dup, words_of([("네.", .5), ("그", .05)]))["status"],
               "NO_COMMON_BOUNDARY")
 
+        # #379 지원 님 리뷰: 메시지 인용은 한 문장이지만 고른 쉼 목표의 두 대사를 그대로 다시 읽음 → 원래 구간을 두 대사까지 넓혀 비교
+        orig = words_of([("인사드립니다.", 1.0), ("기존", .05), ("업무는", .05), ("멈추지", .05), ("않습니다.", .67),
+                         ("다음은", .05), ("전환", .05), ("일정입니다.", 1.0), ("끝입니다.", .05)], t0=50.0)
+        pause = {"kind": "PAUSE", "instruction": "쉬기",
+                 "anchor_text": "기존 업무는 / 멈추지 않습니다.\n[손 들기] 다음은 전환 일정입니다."}
+        rep = {"words": orig,
+               "messages": {"checks": [{"id": "M1", "t": orig[1]["start"], "quote": "기존 업무는 멈추지 않습니다"}]},
+               "coaching_outcomes": [{"message_id": "M1", "selected_plan": pause}]}
+        cur = words_of([("기존", .05), ("업무는", .05), ("멈추지", .05), ("않습니다.", .83), ("다음은", .05), ("전환", .05),
+                        ("일정입니다.", .05)])
+        j = PR.analyze(rep, "M1", "기존 업무는 멈추지 않습니다.\n다음은 전환 일정입니다.", cur, 5.0)
+        check("#379 쉼 목표 두 대사 → COMPARABLE +0.16", j["pause_comparison"],
+              {"status": "COMPARABLE", "original_sec": 0.67, "current_sec": 0.83, "delta_sec": 0.16})
+        check("#379 원래 구간은 두 대사 끝까지(인용은 메시지 그대로)",
+              (j["original"]["t0"], j["original"]["t1"], j["original"]["quote"]),
+              (orig[1]["start"], orig[7]["end"], "기존 업무는 멈추지 않습니다"))
+        no_plan = {**rep, "coaching_outcomes": []}
+        check("#379 쉼 목표 없으면 그대로 → NO_COMMON_BOUNDARY",
+              PR.analyze(no_plan, "M1", "", cur, 5.0)["pause_comparison"]["status"], "NO_COMMON_BOUNDARY")
+        volume = {**rep, "coaching_outcomes": [{"message_id": "M1", "selected_plan": {**pause, "kind": "VOLUME"}}]}
+        check("#379 쉼이 아닌 목표면 넓히지 않음", PR.analyze(volume, "M1", "", cur, 5.0)["pause_comparison"]["status"],
+              "NO_COMMON_BOUNDARY")
+        twice = {**rep, "words": orig + words_of([("기존", .05), ("업무는", .05), ("멈추지", .05), ("않습니다.", .4),
+                                                  ("다음은", .05), ("전환", .05), ("일정입니다.", .05)], t0=80.0)}
+        check("#379 두 대사가 전사에 두 번 나오면 넓히지 않음",
+              PR.analyze(twice, "M1", "", cur, 5.0)["pause_comparison"]["status"], "NO_COMMON_BOUNDARY")
+        far = {**rep, "words": words_of([("기존", .05), ("업무는", .05), ("멈추지", .05), ("않습니다.", 1.0)], t0=10.0)
+               + words_of([("인사드립니다.", 1.0), ("기존", .05), ("업무를", .05), ("멈추지", .05), ("않습니다.", .67),
+                           ("다음은", .05), ("전환", .05), ("일정입니다.", .05)], t0=50.0)}
+        far["messages"] = {"checks": [{"id": "M1", "t": far["words"][0]["start"], "quote": "기존 업무는 멈추지 않습니다"}]}
+        far["coaching_outcomes"] = [{"message_id": "M1", "selected_plan": {**pause, "anchor_text": "인사드립니다.\n기존 업무를 멈추지 않습니다."}}]
+        check("#379 메시지 구간과 떨어진 두 대사는 붙이지 않음",
+              PR.with_plan(far, "M1", PR.original_span(far, "M1"))["t1"], far["words"][3]["end"])
+
         # ⑧ 양쪽 같은 경계 0.2 → 0.6
         REPORT["words"] = said("정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대하지 않습니다.", 0.2)
         for w in REPORT["words"]:
