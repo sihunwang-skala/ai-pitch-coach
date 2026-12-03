@@ -51,6 +51,7 @@ interface SetupOptions {
   connectTimeoutMs?: number;
   endAckTimeoutMs?: number;
   warmup?: boolean;
+  isSingleInterviewer?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -101,7 +102,10 @@ function setup(options: SetupOptions = {}) {
     connectTimeoutMs: options.connectTimeoutMs,
     endAckTimeoutMs: options.endAckTimeoutMs,
   };
-  const transport = createVoiceTransport(deps, { warmup: options.warmup });
+  const transport = createVoiceTransport(deps, {
+    warmup: options.warmup,
+    isSingleInterviewer: options.isSingleInterviewer,
+  });
   const events: QaServerEvent[] = [];
   transport.onEvent((event) => events.push(event));
   return {
@@ -131,6 +135,14 @@ const QUESTION = {
 };
 
 describe('연결 순서', () => {
+  it('한 명의 면접관을 표시하는 연습은 START에서 같은 목소리를 요청함', async () => {
+    const qa = setup({ isSingleInterviewer: true });
+    await qa.connected();
+    qa.socket.open();
+    qa.transport.send('START');
+    expect(qa.socket.commands().at(-1)).toEqual({ cmd: 'START', single_interviewer: true });
+  });
+
   it('소리 장치 → 마이크 → 내 질문 → 접속권 → 연결 (접속권은 연결 바로 앞에서)', async () => {
     const qa = setup();
     await qa.connected();

@@ -2,9 +2,11 @@
 // 화면은 이 모양만 알고, 안쪽이 연습용(가짜)인지 진짜 WebSocket인지는 모름
 import { createMockQaTransport } from '@/mocks/qaSession';
 import type { QaCommand, QaServerEvent } from '@/types/qa';
+import type { SpeechPose } from './audio/pcmPlayer';
 import { createBrowserVoiceDeps, createVoiceTransport } from './qaVoiceTransport';
 
 export interface QaTransport {
+  readSpeechPose?: () => SpeechPose;
   onEvent: (listener: (event: QaServerEvent) => void) => void; // 서버가 보낸 것을 받을 곳을 정함
   send: (command: QaCommand) => void;
   close: () => void; // 연결을 끊고 남은 타이머·마이크·소리를 정리함
@@ -32,5 +34,6 @@ export function createQaTransport(options: QaTransportOptions): QaTransport {
   if (USE_MOCK) return createMockQaTransport({ warmup: options.warmup });
   return createVoiceTransport(createBrowserVoiceDeps(options.proposalId, options.micDeviceId), {
     warmup: options.warmup,
+    isSingleInterviewer: true,
   });
 }

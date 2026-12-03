@@ -21,7 +21,7 @@
   color: var(--color-on-primary);
 }
 
-/* 평가위원 이름표 6개 — 동그라미 아래 한 줄. 지금 묻는 위원만 채움 */
+/* 평가 분야 이름표. 지금 질문에 해당하는 분야만 채운다. */
 .tags {
   display: flex;
   flex-wrap: wrap;
@@ -133,20 +133,16 @@
   height: var(--space-2);
 }
 
-/* 가운데 칸: 동그라미(QaOrb) + 평가위원 이름표 */
+/* 면접관 영상과 평가 분야 */
 .stage {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: var(--space-4);
-  min-height: 291px; /* 준비하는 동안의 회색 자리(QaConnecting)와 같은 높이 — 화면이 안 흔들리게 */
-  padding: var(--space-8) var(--space-5);
-  border-radius: var(--radius-xl);
-  background: var(--color-primary-softer);
 }
 
-/* 지금 묻는 평가위원의 색 — 동그라미(QaOrb)와 켜진 이름표가 이 --tone을 따름. 묻는 위원이 없으면 기본 청록 */
+/* 평가 분야별 이름표 색 */
 .stage[data-tone='business'] {
   --tone: var(--color-qa-business);
 }

@@ -9,7 +9,7 @@ export function QaConnecting() {
   return (
     // 회색 자리는 읽어 줄 글이 없어서 상태만 따로 알림
     <div className={styles.wrap} role="status" aria-label="질의응답 연습 화면을 준비하고 있어요">
-      {/* 연습 카드: 제목과 안내 한 줄 · 오른쪽 남은 시간 · 가운데 큰 칸(동그라미와 평가위원 이름표) · 아래 가운데 동그란 버튼 */}
+      {/* 연습 카드: 제목과 안내 한 줄 · 오른쪽 남은 시간 · 면접관과 평가 분야 이름표 · 아래 가운데 동그란 버튼 */}
       <div className={page.card} aria-hidden="true">
         <div className={page.cardHead}>
           <div className={page.headText}>

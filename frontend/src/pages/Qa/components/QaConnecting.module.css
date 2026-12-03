@@ -28,9 +28,10 @@
   height: 11px;
 }
 
-/* 가운데 큰 칸 (동그라미 · 평가위원 이름표) */
+/* 면접관 영상 자리 */
 .stage {
-  height: 291px;
+  width: 100%;
+  aspect-ratio: 1672 / 941;
   border-radius: var(--radius-item);
 }
 

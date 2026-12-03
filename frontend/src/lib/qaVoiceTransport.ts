@@ -14,7 +14,7 @@ import { getQaTicket } from '@/api/qa';
 import { startMicCapture } from '@/lib/audio/micCapture';
 import { requestQaMic } from '@/lib/audio/micDevices';
 import { ByteChunker, Downsampler, floatToPcm16 } from '@/lib/audio/pcm';
-import { PcmPlayer } from '@/lib/audio/pcmPlayer';
+import { PcmPlayer, REST_POSE, type SpeechPose } from '@/lib/audio/pcmPlayer';
 import { parseQaServerEvent } from '@/lib/qaEvents';
 import type { QaTransport } from '@/lib/qaTransport';
 import type { QaCommand, QaServerEvent } from '@/types/qa';
@@ -44,6 +44,7 @@ class VoiceStartError extends Error {}
 export type VoiceSocket = Pick<WebSocket, 'send' | 'close' | 'onopen' | 'onmessage' | 'onclose'>;
 
 export interface VoicePlayer {
+  readSpeechPose?: () => SpeechPose;
   enqueue: (data: ArrayBuffer) => void;
   whenDrained: () => Promise<void>;
   stop: () => void;
@@ -71,7 +72,7 @@ export interface VoiceDeps {
 // start.warmup: 첫 연습이면 true → START에 warmup: true를 붙여 본 질문 전에 연습 질문을 받음
 export function createVoiceTransport(
   deps: VoiceDeps,
-  start: { warmup?: boolean } = {},
+  start: { warmup?: boolean; isSingleInterviewer?: boolean } = {},
 ): QaTransport {
   let listener: (event: QaServerEvent) => void = () => undefined;
   let socket: VoiceSocket | null = null;
@@ -122,6 +123,7 @@ export function createVoiceTransport(
   function startCommand(): object {
     return {
       cmd: 'START',
+      ...(start.isSingleInterviewer && { single_interviewer: true }),
       ...(myQuestions.length > 0 && { my_questions: myQuestions }),
       ...(start.warmup === true && { warmup: true }),
     };
@@ -239,6 +241,7 @@ export function createVoiceTransport(
   void connect();
 
   return {
+    readSpeechPose: () => deps.player.readSpeechPose?.() ?? REST_POSE,
     onEvent: (next) => {
       listener = next;
     },

@@ -1,6 +1,7 @@
 // pages/Qa/useQaSession.ts — 질의응답 연습 한 번을 맡는 훅 (연결 · 상태 · 버튼이 부를 함수 · 답변 시간)
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { getQaReportStatus } from '@/api/qa';
+import { REST_POSE } from '@/lib/audio/pcmPlayer';
 import {
   createQaTransport,
   IS_QA_AVAILABLE,
@@ -126,5 +127,9 @@ export function useQaSession(options: QaTransportOptions) {
     transport.send('END_SESSION');
   }, [state.kind, state.phase]);
 
-  return { state, answerSec, sessionSec, start, begin, finishAnswer, end };
+  const readSpeechPose = useCallback(
+    () => transportRef.current?.readSpeechPose?.() ?? REST_POSE,
+    [],
+  );
+  return { state, answerSec, sessionSec, start, begin, finishAnswer, end, readSpeechPose };
 }

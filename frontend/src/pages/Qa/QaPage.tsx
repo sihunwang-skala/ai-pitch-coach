@@ -1,6 +1,5 @@
 // pages/Qa/QaPage.tsx — 질의응답 연습 화면 (피그마 v4 '질의응답 연습'). AI가 목소리로 묻고, 목소리로 답함
-// 평가위원 6명은 동그라미 아래 이름표로, 남은 시간은 카드 머리 오른쪽에 작은 시계와 함께 (피그마 12/2). 위쪽 평가위원 줄은 없앰
-// 가운데에는 동그라미(QaOrb) — AI가 질문하는 동안 뾰족한 모양이 움직임. 큰 시계와 소리 막대는 없앰 (12/2)
+// 한 명의 AI 평가위원이 여섯 분야의 질문을 읽는다. 화면 아래 이름표는 현재 질문의 평가 분야를 표시한다.
 // 버튼은 셋, 모두 동그란 그림 버튼: 연습 시작하기(▶) → (누르면 사라지고 3초를 셈) → 답변 끝내기(■) · 오른쪽 끝에 연습 끝내기. 제목 왼쪽에는 뒤로가기(시작 전 화면으로)
 // 들어오면 마이크 확인 창(QaMicDialog)이 먼저 뜸. 첫 연습이면 본 질문 전에 연습 질문(마이크 확인 + 일반 질문 2개)이 오고,
 // 그동안은 '연습' 표시를 하고 남은 시간은 줄지 않으며 질문 수·평가위원에 넣지 않음 (#201, #202 리뷰)
@@ -24,7 +23,7 @@ import { parseId } from '@/utils/params';
 import { QaConnecting } from './components/QaConnecting';
 import { QaDoneDialog } from './components/QaDoneDialog';
 import { QaMicDialog } from './components/QaMicDialog';
-import { QaOrb, type QaOrbMode } from './components/QaOrb';
+import { QaInterviewer } from './components/QaInterviewer';
 import styles from './QaPage.module.css';
 import { COUNTDOWN_SEC, EVALUATORS, getPracticeMin, getShortName } from './qaConfig';
 import { isQaLocked } from './qaLock';
@@ -57,14 +56,6 @@ function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding, warmup: b
   if (phase === 'asking') return `${asker}의 질문을 듣는 중`;
   if (phase === 'answering') return `${asker}의 질문에 답하는 중`;
   return ENDED_TITLE[ending];
-}
-
-// 가운데 동그라미가 보여 줄 모습
-function getOrbMode(phase: QaPhase): QaOrbMode {
-  if (phase === 'counting') return 'counting';
-  if (phase === 'asking') return 'speaking'; // AI가 말하는 중
-  if (phase === 'answering') return 'listening'; // 내가 답하는 중
-  return 'idle';
 }
 
 // 제목 아래 안내 문구
@@ -188,7 +179,7 @@ function Qa({ proposalId }: { proposalId: number }) {
   const [isMicClosed, setIsMicClosed] = useState(false);
   const mic = useMicCheck(IS_QA_AVAILABLE, !isMicClosed); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   // 창에서 고른 마이크로 연습함
-  const { state, sessionSec, start, begin, finishAnswer, end } = useQaSession({
+  const { state, sessionSec, start, begin, finishAnswer, end, readSpeechPose } = useQaSession({
     proposalId,
     micDeviceId: mic.chosenId,
   });
@@ -280,15 +271,16 @@ function Qa({ proposalId }: { proposalId: number }) {
 
             {phase !== 'ended' && (
               <>
-                {/* data-tone = 지금 묻는 평가위원 → 동그라미와 켜진 이름표의 색 (연습 중이 아니면 기본 색) */}
                 <div
                   className={styles.stage}
                   data-tone={isRunning ? (state.evaluator ?? undefined) : undefined}
                 >
-                  {/* 가운데 동그라미 — 3초 세는 동안에는 안에 숫자, AI가 질문하는 동안에는 뾰족한 모양이 움직임 */}
-                  <QaOrb mode={getOrbMode(phase)} countdown={countdown} />
-                  {/* 평가위원 6명 — 지금 묻는 위원만 채움 */}
-                  <ul className={styles.tags} aria-label="AI 평가위원">
+                  <QaInterviewer
+                    phase={phase}
+                    countdown={countdown}
+                    readSpeechPose={readSpeechPose}
+                  />
+                  <ul className={styles.tags} aria-label="질문 평가 분야">
                     {EVALUATORS.map((item) => {
                       const isAsking = isSpeaking && item.key === state.evaluator;
                       return (
