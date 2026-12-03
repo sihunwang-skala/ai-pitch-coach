@@ -45,10 +45,12 @@ import tools.jackson.databind.JsonNode;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 // 분석 엔진 호출만 담당 — 서비스에서 트랜잭션 밖에서 부르기 (5절)
 @Slf4j
@@ -219,14 +221,14 @@ public class EngineClient {
             }
         });
         try {
-            engineRestClient.post()
+            retryBusyDocument(() -> engineSlowRestClient.post()
                     .uri(builder -> builder.path("/api/projects/{id}/slides")
                             .queryParam(option, true)
                             .build(engineProjectId))
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)
                     .retrieve()
-                    .toBodilessEntity();
+                    .toBodilessEntity());
         } catch (HttpClientErrorException.BadRequest e) {
             log.warn("엔진이 발표 자료를 읽지 못함 (사용자 파일 문제): engineProjectId={}", engineProjectId);
             throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
@@ -272,12 +274,12 @@ public class EngineClient {
         try {
             // 2분짜리로: 300MB까지 받게 되면서(#311) 큰 PDF·HWP는 쪽마다 뽑는 데 30초를 넘길 수 있음. 넘기면 ENGINE_UNAVAILABLE이라
             // 버전을 기록하지 않아 ensureProject를 부를 때마다(분석·질의응답 시작·코치…) 다시 받고 다시 보냄 (#311 승민 님)
-            Map<?, ?> extracted = engineSlowRestClient.post()
+            Map<?, ?> extracted = retryBusyDocument(() -> engineSlowRestClient.post()
                     .uri("/api/extract")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)
                     .retrieve()
-                    .body(Map.class);
+                    .body(Map.class));
             Object text = extracted == null ? null : extracted.get("text");
             if (text == null) {
                 throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
@@ -289,6 +291,27 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 문서 글자 뽑기 실패", e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 엔진이 문서 처리 자리를 배정하기 전에 보낸 503만 한 번 다시 보낸다.
+    // 같은 임시 파일을 다시 열 수 있다. 타임아웃처럼 처리 여부가 모호한 경우에는 재전송하지 않는다.
+    private <T> T retryBusyDocument(Supplier<T> request) {
+        try {
+            return request.get();
+        } catch (HttpServerErrorException.ServiceUnavailable busy) {
+            HttpHeaders headers = busy.getResponseHeaders();
+            String delay = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
+            if (delay == null || !delay.matches("[0-5]")) {
+                throw busy;
+            }
+            try {
+                Thread.sleep(Duration.ofSeconds(Integer.parseInt(delay)));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw busy;
+            }
+            return request.get();
         }
     }
 

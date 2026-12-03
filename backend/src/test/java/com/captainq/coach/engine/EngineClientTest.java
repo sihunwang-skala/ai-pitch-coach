@@ -8,6 +8,9 @@ import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageSource;
 import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -112,6 +115,46 @@ class EngineClientTest {
         assertThatThrownBy(() -> engineClient.extractText(rfp))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
+    @Test
+    void 글_뽑기_접수가_바쁘면_같은_문서를_한번_다시_보낸다() {
+        String url = "http://engine/api/extract";
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "0"));
+        server.expect(requestTo(url)).andExpect(request -> assertThat(((MockClientHttpRequest) request)
+                .getBodyAsString()).contains("RFP 원본"))
+                .andRespond(withSuccess("{\"text\":\"본문\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.extractText(rfp)).isEqualTo("본문");
+        server.verify();
+    }
+
+    @Test
+    void 두번째_접수도_바쁘면_중단한다() {
+        String url = "http://engine/api/projects/p1/slides?replace_script=true";
+        server.expect(org.springframework.test.web.client.ExpectedCount.twice(), requestTo(url))
+                .andExpect(request -> assertThat(((MockClientHttpRequest) request).getBodyAsString())
+                        .contains("발표 자료 원본"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "0"));
+
+        assertThatThrownBy(() -> engineClient.uploadSlides("p1", slides))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "6", "invalid"})
+    void 워커_503에_짧은_재시도_안내가_없으면_재전송하지_않는다(String delay) {
+        var response = withStatus(HttpStatus.SERVICE_UNAVAILABLE);
+        if (!delay.isEmpty()) {
+            response.header(HttpHeaders.RETRY_AFTER, delay);
+        }
+        server.expect(requestTo("http://engine/api/extract")).andRespond(response);
+
+        assertThatThrownBy(() -> engineClient.extractText(rfp))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+        server.verify();
     }
 
     // ── 발표 자료 올리기 (#100: 망가진 파일·글꼴이 깨진 PDF는 엔진 400) ──
