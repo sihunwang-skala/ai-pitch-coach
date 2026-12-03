@@ -46,6 +46,14 @@ describe('첫 화면', () => {
     expect(html).not.toContain('고른 목표 ·');
   });
 
+  it('칸마다 엔진이 본 것 · 확실도를 작게 남김 (#327 지원 님)', () => {
+    const html = cards(persuasive);
+    expect(html).toContain('핵심 내용에서 주변보다 음량이 작았어요. · 확실도 높음');
+    expect(html).toContain('핵심 문장 직전에 군말이 들렸어요. · 확실도 보통');
+    // 옛 리포트(요약 규칙 칸)는 설명이 곧 근거라 따로 없음
+    expect(cards(MOCK_REPORT)).not.toContain('확실도');
+  });
+
   it('다시 연습하기는 첫 칸 문장으로 — 메시지가 없으면 버튼 없음', () => {
     expect(cards(persuasive)).toMatch(/<button[^>]*>다시 연습하기<\/button>/);
     expect(cards(MOCK_REPORT)).not.toContain('다시 연습하기');

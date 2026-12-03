@@ -110,6 +110,14 @@
   color: var(--color-primary);
 }
 
+/* 엔진이 본 것 · 확실도 — 근거라 작고 옅게 */
+.evidence {
+  margin-top: var(--space-2);
+  font-size: var(--font-base);
+  line-height: var(--line-height);
+  color: var(--color-text-muted);
+}
+
 .listen {
   margin-top: auto;
   padding: var(--space-3-5) 0 0;

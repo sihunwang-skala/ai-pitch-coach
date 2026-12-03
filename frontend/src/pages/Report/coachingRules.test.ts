@@ -250,6 +250,19 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     expect(result.cards.map((item) => item.category)).toEqual(['발표 톤', '시선']);
   });
 
+  it('고른 목표에 붙은 몸·시선 장면도 뒤로 — 목표는 그대로 붙임 (F11, #327 지원 님)', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('promise', 'M1', 10), card('quiet_message', 'M2', 50)],
+          emphasis: [emphasis('M1', 10, { selectedPlan: PAUSE, planObservation: OBSERVED })],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => item.category)).toEqual(['발표 톤', '시선']);
+    expect(result.cards[1].plan).toEqual(PAUSE);
+  });
+
   it('분류·아이콘·행동 제목은 장면 종류별 규칙, 설명은 엔진의 다음 행동 문장', () => {
     const result = coachingCards(
       report({
