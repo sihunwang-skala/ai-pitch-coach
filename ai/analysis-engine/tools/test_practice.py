@@ -239,5 +239,87 @@ try:
 finally:
     server.DATA, server._download, A.load_audio, A.transcribe, server._probe_audio = real
 
+# 12/4 W9 배포 시험(사용자 결정): content는 메시지가 담지 않은 원문 사실까지 요구하지 않음 — 고치기 전 코드면 ①②가 false
+from analysis import practice as P
+HB_SRC = "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다"
+HB_MSG = "모든 처리는 한빛시 전산실 안에서 합니다."
+check("W9① 메시지를 그대로 말함 → content true (원문의 '보내지 않는다'는 메시지에 없어 요구 안 함)",
+      P.content_check(HB_SRC, HB_MSG, HB_MSG)["ok"], True)
+check("W9② 받아쓰기가 고유명사를 틀림('3bc') → 메시지와 같은 발언이라 true",
+      P.content_check(HB_SRC, HB_MSG, "모든 처리는 3bc 전산실 안에서 합니다.")["ok"], True)
+check("W9③ 원문 근거를 통째로 말함 → true", P.content_check(HB_SRC, HB_MSG, "모든 처리는 한 비씨 전사실 내부 서버에서 하며 외부로 개인 정보를 보내지 않는다.")["ok"], True)
+check("W9④ 뜻을 바꿈('외부 클라우드 서버에서') → false", P.content_check(HB_SRC, HB_MSG, "모든 처리는 외부 클라우드 서버에서 합니다.")["ok"], False)
+check("W9⑤ 범위를 바꿈('일부 처리') → false", P.content_check(HB_SRC, HB_MSG, "일부 처리는 한빛시 전산실 안에서 합니다.")["ok"], False)
+check("W9⑥ 엉뚱한 말 → false", P.content_check(HB_SRC, HB_MSG, "오늘 날씨가 좋습니다.")["ok"], False)
+S95 = "시범 운영 기간 정답률이 95%에 못 미치는 항목은 확대하지 않는다"
+check("W9⑦ 숫자를 바꿔 말함(90%) → false", P.content_check(S95, "정답률 95%에 못 미치는 항목은 확대하지 않습니다.", "정답률 90%에 못 미치는 항목은 확대하지 않습니다.")["ok"], False)
+check("W9⑧ 메시지를 '95% 달성'으로 잘못 적고 그대로 읽음 → false (#332 리뷰 1 보호 유지)",
+      P.content_check(S95, "정답률 95% 달성", "정답률 95% 달성")["ok"], False)
+
+# #377 지원 님 리뷰 1: 첫 문장에서 면제한 '부정'을 다른 문장에 넓히지 않음
+SRC2 = "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다. 상담 기록은 30일 뒤에도 삭제하지 않는다."
+MSG2 = "모든 처리는 한빛시 전산실 안에서 합니다. 상담 기록은 30일 뒤에도 삭제하지 않습니다."
+check("리뷰1 메시지 그대로 → true", P.content_check(SRC2, MSG2, MSG2)["ok"], True)
+check("리뷰1 둘째 문장 부정을 뒤집음('삭제한다') → false",
+      P.content_check(SRC2, MSG2, "모든 처리는 한빛시 전산실 안에서 합니다. 상담 기록은 30일 뒤에도 삭제합니다.")["ok"], False)
+# #377 지원 님 리뷰 2: 메시지가 원문 사실을 하나도 담지 않아 확인할 사실이 없을 때 — 메시지와 비슷한 발언만 통과
+SRC3, MSG3 = "서버의 목표 가동률은 99% 이상이다.", "서비스는 안정적으로 운영합니다."
+check("리뷰2 엉뚱한 말 → false", P.content_check(SRC3, MSG3, "오늘 날씨가 좋습니다.")["ok"], False)
+check("리뷰2 메시지 그대로 → true", P.content_check(SRC3, MSG3, MSG3)["ok"], True)
+
+# #379 지원 님 리뷰: 다시 말하기 기본 대사가 고른 쉼 두 줄이면, 원래 구간도 그 경계까지 넓혀 비교(메시지 인용은 첫 문장뿐)
+def _w(text, a, b):
+    return {"word": text, "start": a, "end": b}
+ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 10.0),
+        _w("기존", 10.5, 10.9), _w("업무는", 10.9, 11.4), _w("멈추지", 11.4, 11.9), _w("않습니다.", 11.9, 12.5),
+        _w("다음은", 13.17, 13.6), _w("전환", 13.6, 14.0), _w("일정입니다.", 14.0, 14.8)]
+REP_P = {"words": ORIG, "messages": {"checks": [{"id": "M7", "text": "기존 업무는 멈추지 않습니다.", "pass": True,
+                                                 "quote": "기존 업무는 멈추지 않습니다", "t": 10.5}]}}
+ANCHOR = "기존 업무는 / 멈추지 않습니다.\n[일정표 가리키기] 다음은 전환 일정입니다."
+CUR = [_w("기존", 0.2, 0.6), _w("업무는", 0.6, 1.1), _w("멈추지", 1.1, 1.6), _w("않습니다.", 1.6, 2.2),
+       _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+got = P.analyze(REP_P, "M7", "기존 업무는 멈추지 않습니다.\n다음은 전환 일정입니다.", CUR, 5.0, "", ANCHOR)["pause_comparison"]
+check("#379 고른 쉼 두 줄 → 원래 0.67초·이번 0.83초 COMPARABLE +0.16",
+      (got["status"], got["original_sec"], got["current_sec"], got["delta_sec"]), ("COMPARABLE", 0.67, 0.83, 0.16))
+got = P.analyze(REP_P, "M7", "", CUR, 5.0, "", "")["pause_comparison"]
+check("#379 고른 쉼이 없으면 예전처럼 메시지 문장까지만 → NO_COMMON_BOUNDARY", got["status"], "NO_COMMON_BOUNDARY")
+far = [dict(w, start=w["start"] + 40, end=w["end"] + 40) for w in ORIG[2:]]
+REP_FAR = {"words": ORIG[:2] + [_w("기존", 10.5, 10.9), _w("업무는", 10.9, 11.4), _w("멈추지", 11.4, 11.9), _w("않습니다", 11.9, 12.5),
+                                _w("그리고", 12.6, 13.0), _w("마칩니다.", 13.0, 13.5)] + far,
+           "messages": REP_P["messages"]}
+got = P.analyze(REP_FAR, "M7", "", CUR, 5.0, "", ANCHOR)["pause_comparison"]
+check("#379 두 줄이 메시지 구간과 떨어진 곳(40초 뒤)에만 있으면 넓히지 않음", got["status"] == "COMPARABLE", False)
+check("#379 plan_of: PAUSE 스냅샷의 두 대사", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": "PAUSE", "anchor_text": ANCHOR}]}, "M7"), ANCHOR)
+check("#379 plan_of: 고른 목표 없음(kind null) → 빈 글", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": None, "anchor_text": None}]}, "M7"), "")
+
+# #381 지원 님 리뷰: 두 대사가 줄바꿈으로만 나뉘어 받아쓰기에 문장 끝 표시가 없어도, 고른 두 대사로 같은 경계를 양쪽에서 잼
+NL_ANCHOR = "한빛시 전산실에서 모든 업무 처리\n다음은 전환 일정입니다."
+NL_ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 10.0), _w("한빛시", 10.5, 10.9), _w("전산실에서", 10.9, 11.4),
+           _w("모든", 11.4, 11.7), _w("업무", 11.7, 12.0), _w("처리", 12.0, 12.5),
+           _w("다음은", 13.17, 13.6), _w("전환", 13.6, 14.0), _w("일정입니다.", 14.0, 14.8)]
+NL_REP = {"words": NL_ORIG, "messages": {"checks": [{"id": "M8", "text": "한빛시 전산실에서 모든 업무 처리", "pass": True,
+                                                     "quote": "한빛시 전산실에서 모든 업무 처리", "t": 10.5}]}}
+for end_word, label in (("처리", "양쪽 '처리'"), ("처리.", "이번에만 '처리.'")):
+    NL_CUR = [_w("한빛시", 0.2, 0.6), _w("전산실에서", 0.6, 1.1), _w("모든", 1.1, 1.4), _w("업무", 1.4, 1.7), _w(end_word, 1.7, 2.2),
+              _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+    got = P.analyze(NL_REP, "M8", "", NL_CUR, 5.0, "", NL_ANCHOR)["pause_comparison"]
+    check(f"#381 줄바꿈 두 대사({label}) → COMPARABLE +0.16",
+          (got["status"], got["original_sec"], got["current_sec"], got["delta_sec"]), ("COMPARABLE", 0.67, 0.83, 0.16))
+got = P.analyze(NL_REP, "M8", "", [_w("오늘", 0.2, 0.6), _w("날씨가", 0.6, 1.0), _w("좋습니다.", 1.0, 1.6)], 2.0, "", NL_ANCHOR)["pause_comparison"]
+check("#381 이번 녹음에 두 대사가 없으면 원래 쪽 초만 → NO_COMMON_BOUNDARY", (got["status"], got["original_sec"]), ("NO_COMMON_BOUNDARY", 0.67))
+
+# #381 지원 님 리뷰 2: 메시지 인용은 10.0~12.2초, 고른 두 대사는 18초 뒤에만 — 원래 쪽 쉼을 비교에 넣지 않음
+GAP_ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 9.9), _w("메시지", 10.0, 10.6), _w("문장을", 10.6, 11.4), _w("말합니다.", 11.4, 12.2),
+            _w("한빛시", 18.0, 18.4), _w("전산실에서", 18.4, 18.9), _w("모든", 18.9, 19.2), _w("업무", 19.2, 19.5), _w("처리", 19.5, 20.0),
+            _w("다음은", 20.67, 21.0), _w("전환", 21.0, 21.2), _w("일정입니다.", 21.2, 21.55)]
+GAP_REP = {"words": GAP_ORIG, "messages": {"checks": [{"id": "M9", "text": "메시지 문장을 말합니다.", "pass": True,
+                                                       "quote": "메시지 문장을 말합니다", "t": 10.0}]}}
+GAP_CUR = [_w("한빛시", 0.2, 0.6), _w("전산실에서", 0.6, 1.1), _w("모든", 1.1, 1.4), _w("업무", 1.4, 1.7), _w("처리", 1.7, 2.2),
+           _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+res = P.analyze(GAP_REP, "M9", "", GAP_CUR, 5.0, "", NL_ANCHOR)
+check("#381 리뷰2 떨어진 곳의 두 대사 → 원래 쉼 안 씀(COMPARABLE 아님, 원래 초 없음)",
+      (res["pause_comparison"]["status"] == "COMPARABLE", res["pause_comparison"]["original_sec"]), (False, None))
+check("#381 리뷰2 원래 구간은 메시지 인용 그대로", (res["original"]["t0"], res["original"]["t1"]), (10.0, 12.2))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

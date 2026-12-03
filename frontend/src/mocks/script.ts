@@ -18,7 +18,13 @@ const KEYWORD_TEXTS = [
   '24시간 관제',
   '3단계 구축',
   '전담 PM',
+  '전 구간 데이터 암호화', // 엔진이 고쳐 쓴 메시지 — 대본(11장)에 글자 그대로는 없음
 ];
+
+// 엔진이 메시지를 뽑을 때 정한 장 (백엔드 #378의 두 번째 기준). 글이 대본에 그대로 없을 때만 씀
+const ENGINE_SLIDE: Record<string, number> = {
+  '전 구간 데이터 암호화': 11,
+};
 
 // 장 하나 (글 · AI 초안 여부만 다르고 나머지는 글에서 계산)
 function slide(slideNo: number, title: string, text: string, aiDraft = true): ScriptSlide {
@@ -69,6 +75,14 @@ let byProposal: Record<number, ScriptSlide[]> = {
 // 제안마다 마지막으로 올린 발표 대본 (없으면 null)
 let importedByProposal: Record<number, ScriptImportedFile | null> = {};
 
+// 사전 코칭을 띄울 장 — 백엔드 #378과 같은 순서: 글이 들어간 첫 장 → 엔진이 정한 장(지금 대본에 있을 때만) → null
+function coachingSlideNo(slides: ScriptSlide[], text: string): number | null {
+  const found = slides.find((item) => item.text.includes(text));
+  if (found !== undefined) return found.slideNo;
+  const engineSlide = ENGINE_SLIDE[text] ?? null;
+  return slides.some((item) => item.slideNo === engineSlide) ? engineSlide : null;
+}
+
 // 장 목록으로 화면 전체 값을 만듦 (키워드가 들어간 장 · 전체 예상 시간)
 function toView(slides: ScriptSlide[], proposalId: number): ScriptView {
   const keywords: ScriptKeyword[] =
@@ -80,6 +94,7 @@ function toView(slides: ScriptSlide[], proposalId: number): ScriptView {
           // 엔진 고정 ID 예시 — 지운 번호를 다시 쓰지 않아 M3이 비어 있음 (첫 키워드는 엔진 ID를 아직 못 받은 옛 키워드)
           messageId: index === 0 ? null : `M${index < 2 ? index + 1 : index + 2}`,
           slideNos: slides.filter((item) => item.text.includes(text)).map((item) => item.slideNo),
+          coachingSlideNo: coachingSlideNo(slides, text),
         }));
   return {
     slides,
@@ -100,11 +115,9 @@ export function mockSlideText(proposalId: number, slideNo: number): string | nul
   return findSlide(proposalId, slideNo)?.text ?? null;
 }
 
-// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드와 같은 순서·같은 장
-export function mockKeywordSlides(proposalId: number, text: string): number[] {
-  return (byProposal[proposalId] ?? [])
-    .filter((item) => item.text.includes(text))
-    .map((item) => item.slideNo);
+// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드의 coachingSlideNo와 같은 장
+export function mockCoachingSlideNo(proposalId: number, text: string): number | null {
+  return coachingSlideNo(byProposal[proposalId] ?? [], text);
 }
 
 export const MOCK_KEYWORD_TEXTS = KEYWORD_TEXTS;

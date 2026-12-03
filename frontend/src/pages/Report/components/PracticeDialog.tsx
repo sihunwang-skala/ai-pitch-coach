@@ -1,13 +1,14 @@
 // pages/Report/components/PracticeDialog.tsx — '이 문장 다시 말하기' 창 (W-F4, 작업 명세 C6·F5)
 // 리포트의 카드·메시지 목록이 같은 messageId로 이 창을 엶 (W-F2)
 // ① 원래 장면 재생(t0~t1, t1에서 멈춤)과 원래 인용 — 없으면 숨김
-// ② 읽을 대사(처음 값 = 메시지 글) ③ 음성만 녹음(60초면 자동 정지) ④ 올리고 분석 → 결과 비교표
+// ② 읽을 대사(처음 값 = 고른 쉼 목표의 대본 두 줄, 없으면 메시지 글) ③ 음성만 녹음(60초면 자동 정지) ④ 올리고 분석 → 결과 비교표
 // ⑤ 이번 녹음 다시 듣기 ⑥ 완료 n/3, 세 번 끝나면 새 녹음 잠금 ⑦ 손짓·시선은 확인하지 않음
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import {
   usePracticeAudioMutation,
+  usePracticeLimitQuery,
   usePracticesQuery,
   useSubmitPracticeMutation,
 } from '@/queries/practices';
@@ -20,10 +21,11 @@ import {
   checkText,
   completedOf,
   isAnalyzing,
+  currentLock,
   latestDone,
-  lockOf,
   lockText,
   originalSegment,
+  practiceLine,
   recordView,
   retryOf,
   pauseText,
@@ -93,11 +95,13 @@ export function PracticeDialog({
 
       {original !== null && <OriginalScene original={original} videoId={report.header.videoId} />}
 
+      {/* 메시지가 바뀌면 녹음·결과(한도 응답 포함)를 새로 시작 */}
       <PracticeRecorder
+        key={`${attemptId}-${messageId}`}
         proposalId={proposalId}
         attemptId={attemptId}
         messageId={messageId}
-        defaultLine={messageText ?? ''}
+        defaultLine={practiceLine(report, messageId, messageText)}
         practices={practices}
       />
 
@@ -189,7 +193,9 @@ function PracticeRecorder({
   const recorder = useAudioRecorder();
   const submit = useSubmitPracticeMutation(proposalId, attemptId);
   const [outcome, setOutcome] = useState<PracticeOutcome | null>(null);
-  const lock = lockOf(practices); // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음
+  // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음 (목록 또는 서버의 한도 응답으로 — 한도 응답은 창을 다시 열어도 남음)
+  const knownLimit = usePracticeLimitQuery(proposalId, attemptId, messageId);
+  const lock = currentLock(practices, knownLimit);
   const analyzing = isAnalyzing(practices) || submit.isPending;
 
   // 이번 녹음 다시 듣기 주소 — 녹음이 바뀌면 새로 만들고 지난 주소는 풀어 줌
@@ -337,6 +343,7 @@ function OutcomeNotice({
   switch (outcome.kind) {
     case 'analyzing':
     case 'done':
+    case 'limit': // 위 잠금 칸이 같은 말을 해서 두 번 쓰지 않음
       return null;
     case 'failed':
       return (

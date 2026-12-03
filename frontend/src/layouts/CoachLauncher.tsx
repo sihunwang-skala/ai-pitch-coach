@@ -1,5 +1,6 @@
 // layouts/CoachLauncher.tsx — 화면 오른쪽 아래 'AI 코치' (발표 스크립트 · 실시간 발표 · 질의응답 연습을 뺀 모든 화면)
-// 헤더 틀(MainLayout · ProposalLayout)이 한 번만 띄워서, 화면을 옮겨 다녀도 같은 창·대화가 이어짐 (같은 근거 회차일 때)
+// 헤더 틀(MainLayout · ProposalLayout)이 한 번만 띄움. 다른 화면으로 가거나 창 밖을 누르면 창은 닫히지만
+// 대화는 남아서, 다시 열면 이어짐 (같은 근거 회차일 때. 회차가 바뀌거나 버튼을 숨기는 화면에 가면 새 창)
 // 근거 회차: 리포트 화면이 알려 준 회차(useCoachTarget) → 없으면 그 제안에서 마지막으로 분석이 끝난 회차
 // 회차가 없으면(리허설 전) 올린 자료만으로 답함 (백엔드 #192)
 import { useState, type ReactNode } from 'react';

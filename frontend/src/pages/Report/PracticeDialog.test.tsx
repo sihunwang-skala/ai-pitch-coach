@@ -63,10 +63,13 @@ function render(practices: PracticeView[] | null, report: ReportWithScenes = REP
 }
 
 describe('PracticeDialog', () => {
-  it('처음: 완료 0/3, 대사 기본값은 메시지 글, 녹음 시작, 음성만 안내', () => {
+  it('처음: 완료 0/3, 대사 기본값은 고른 쉼 목표의 대본 두 줄, 녹음 시작, 음성만 안내', () => {
     const html = render([]);
     expect(html).toContain('완료 0/3');
-    expect(html).toMatch(/<textarea[^>]*>6개월 안에 전환<\/textarea>/);
+    // 끊어 읽기 표시·무대 지시는 빼고 줄바꿈은 둠 (12/4 은주 님)
+    expect(html).toMatch(
+      /<textarea[^>]*>6개월 안에 전환하겠습니다\.\n기존 업무는 멈추지 않습니다\.<\/textarea>/,
+    );
     expect(html).toContain('음성 녹음 시작 (최대 60초)');
     expect(html).toContain('음성만 녹음해 손짓·시선은 확인하지 않아요');
     expect(html).not.toContain('번째 녹음 결과');
@@ -113,6 +116,13 @@ describe('PracticeDialog', () => {
   });
 });
 
+describe('읽을 대사의 처음 값', () => {
+  it('고른 목표가 없는 회차(2회차)는 메시지 글', () => {
+    const html = render([], withMockScenes<ReportWithScenes>(MOCK_REPORT, 2));
+    expect(html).toMatch(/<textarea[^>]*>6개월 안에 전환<\/textarea>/);
+  });
+});
+
 describe('originalSegment — 원래 장면', () => {
   it('연습 결과가 없으면 리포트의 말한 문장·문장 구간', () => {
     expect(originalSegment([], REPORT, 'M1')).toEqual({
@@ -151,5 +161,34 @@ describe('originalSegment — 원래 장면', () => {
     expect(html).not.toContain('아래에서 결과를 다시 볼 수 있어요');
     expect(html).not.toContain('음성 녹음 시작');
     expect(html).not.toContain('다시 녹음');
+  });
+
+  it('한도 응답은 창 밖에 남아 같은 문장을 다시 열어도 잠금, 다른 문장은 그대로 (#365 지원 님)', () => {
+    // 9번 목록이 캐시된 채(다시 받기 실패) 만들기가 409 PRACTICE_TRY_LIMIT을 받아 캐시에 남은 상태
+    const client = new QueryClient();
+    const nine = Array.from({ length: 9 }, (_, i) =>
+      practice(i + 1, { status: 'FAILED', result: null }),
+    );
+    client.setQueryData(queryKeys.practices(1, ATTEMPT, 'M1'), nine);
+    client.setQueryData(queryKeys.practices(1, ATTEMPT, 'M2'), nine);
+    client.setQueryData(queryKeys.practiceLimit(1, ATTEMPT, 'M1'), 'tries');
+    const open = (messageId: string) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <PracticeDialog
+            proposalId={1}
+            report={REPORT}
+            messageId={messageId}
+            messageText="6개월 안에 전환"
+            onClose={() => undefined}
+          />
+        </QueryClientProvider>,
+      );
+    const reopened = open('M1'); // 창을 닫으면 언마운트돼서 새로 그린 것과 같음
+    expect(reopened).toContain('이 문장은 이 회차에서 더 연습할 수 없어요.');
+    expect(reopened).not.toContain('음성 녹음 시작');
+    const other = open('M2');
+    expect(other).not.toContain('더 연습할 수 없어요');
+    expect(other).toContain('음성 녹음 시작');
   });
 });

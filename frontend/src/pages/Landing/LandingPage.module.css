@@ -806,11 +806,9 @@
   background: var(--color-header);
 }
 
-.footerDot {
-  width: var(--space-3);
-  height: var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
+.footerMarkImage {
+  width: 90%;
+  height: auto;
 }
 
 .footerLinks {

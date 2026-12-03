@@ -127,6 +127,13 @@ function planResults(scenes: ReportScenes): PlanResult[] {
   });
 }
 
+// 그 메시지에 사전 코칭에서 고른 목표 — 위와 같은 순서(emphasis 먼저, 없으면 coachingOutcomes). 없으면 null
+export function selectedPlanOf(report: ReportWithScenes, messageId: string): Plan | null {
+  const scenes = scenesOf(report);
+  if (scenes === null) return null;
+  return planResults(scenes).find((result) => result.messageId === messageId)?.plan ?? null;
+}
+
 // 엔진 장면 카드 종류(scene_cards[].id = 엔진 analysis/scenes.py의 kind) → 제목의 '무엇'
 const SCENE_TITLE: Record<string, string> = {
   filler_before_message: '핵심 문장 앞 군말',

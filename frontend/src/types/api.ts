@@ -585,7 +585,11 @@ export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다�
 export interface ScriptKeyword {
   id: number;
   text: string; // 예 '무중단 전환'
-  slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열
+  slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열 (키워드 확인 칸의 '들어 있음' 판정용)
+  // 사전 코칭을 띄울 장 (백엔드 #378). 글이 들어간 첫 장, 없으면 엔진이 메시지를 뽑을 때 정한 장(지금 대본에 있을 때만), 둘 다 아니면 null
+  // coaching-plan 응답의 slideNo와 같은 값. 엔진 메시지는 대본에 글자 그대로 없을 때가 많아서 slideNos로는 장을 못 정함
+  // 예전 백엔드(#378 전)는 이 칸이 없음(undefined) → slideNos로 정함. null은 '띄울 장 없음'
+  coachingSlideNo?: number | null;
   // 엔진 메시지 고정 ID('M3' 꼴 — 리포트·부분 연습·사전 코칭과 같은 ID). 백엔드 W-B8에서 더함 (#330 제안)
   // 예전 백엔드는 이 칸이 없음(undefined), 엔진 ID를 아직 못 받은 키워드는 null → 사전 코칭을 보여 주지 않음
   messageId?: string | null;

@@ -11,7 +11,7 @@
 """
 import re
 
-from . import audio as A, llm, meaning_guard
+from . import audio as A, coaching_plan, llm, meaning_guard
 
 MAX_SEC = 60.0  # 부분 연습 녹음 최대 길이(F5). 백엔드·화면도 60초에서 멈춤
 PAUSE_MIN = 0.3  # 쉼 목록에 넣는 최소 간격(초) — W-J2 계약값(작업문서 W5)
@@ -63,14 +63,91 @@ def message_check(report, message_id):
 SPAN_SENTS = 4  # 인용을 찾아볼 문장 수(t의 문장부터) [설계값: 메시지 하나는 한두 문장, 받아 적기가 잘게 끊는 것까지]
 
 
-def original_span(report, message_id):
+# [설계값] 고른 쉼 두 대사를 원래 녹화에서 찾아볼 범위(메시지 시각 앞뒤 초) — plans.SEARCH_BEFORE·SEARCH_AFTER와 같은 값
+PLAN_BEFORE, PLAN_AFTER = 5.0, 20.0
+
+
+def plan_of(timeline, message_id):
+    """그 회차 스냅샷에서 이 메시지에 고른 쉼 목표(PAUSE)의 두 대사(anchor_text). 없으면 ""."""
+    for p in (timeline or {}).get("coaching_plans") or []:
+        if (isinstance(p, dict) and str(p.get("message_id")) == message_id and p.get("kind") == "PAUSE"
+                and str(p.get("anchor_text") or "").strip()):
+            return str(p["anchor_text"])
+    return ""
+
+
+def _overlaps(found, span, t):
+    """찾은 두 대사(첫 단어, 끝 단어)가 메시지 구간(span, 없으면 메시지 시각 t)과 겹치나."""
+    p0, p1 = found[0]["start"], found[1]["end"]
+    t0, t1 = (span["t0"], span["t1"]) if span else (t, t)
+    return not (p0 > t1 + 0.05 or p1 < t0 - 0.05)
+
+
+def _with_plan(report, c, span, anchor):
+    """메시지 구간(span)을 고른 쉼 두 대사의 구간까지 넓힘 — 두 대사가 메시지 구간과 겹치고 한 군데에서만 확인될 때만.
+
+    왜: 다시 말하기 기본 대사가 고른 쉼의 두 줄이 됐는데(#379), 원래 구간은 메시지 인용 문장까지라 두 줄 사이 경계가 원래 쪽에
+        없어 늘 NO_COMMON_BOUNDARY였다(#379 지원 님 리뷰). 못 찾거나 두 군데면 넓히지 않고 메시지 구간 그대로."""
+    t = c["t"]
+    near = [w for w in report.get("words") or [] if t - PLAN_BEFORE <= w["start"] <= t + PLAN_AFTER]
+    found = coaching_plan.locate_pair(anchor, near)
+    if found is None:
+        return span
+    if not _overlaps(found, span, t):
+        return span  # 메시지 구간과 떨어진 곳의 같은 두 대사 — 이 메시지 경계로 쓰지 않음
+    p0, p1 = found[0]["start"], found[1]["end"]
+    t0, t1 = (span["t0"], span["t1"]) if span else (t, t)
+    lo, hi = min(t0, p0), max(t1, p1)
+    words = [w for w in report.get("words") or [] if lo - 0.01 <= w["start"] and w["end"] <= hi + 0.01]
+    return {"quote": (span or {}).get("quote") or c.get("quote") or "", "t0": round(lo, 2), "t1": round(hi, 2), "words": words}
+
+
+def _plan_pause(report, message_id, anchor, cur_words):
+    """고른 쉼 두 대사(anchor)의 경계를 원래 녹화·이번 녹음 양쪽에서 coaching_plan.observe_pause로 재서 비교. 못 쓰면 None(→ 문장 끝 방식).
+
+    왜: 문장 끝 표시(마침표·'다')로 경계를 찾는 pause_comparison은 대본 두 줄이 줄바꿈으로만 나뉘면("…업무 처리" / "다음은…")
+        받아쓰기에 문장 끝이 없어 UNAVAILABLE·NO_COMMON_BOUNDARY였다(#381 지원 님 리뷰). 고른 두 대사로 자리를 찾으면 문장 끝 표시와
+        상관없이 같은 경계를 양쪽에서 잰다. 한쪽만 재지면 NO_COMMON_BOUNDARY(잰 쪽 초만), 둘 다 못 재면 None"""
+    if not anchor:
+        return None
+    c = message_check(report, message_id)
+    if not c or c.get("t") is None:
+        return None
+    plan = {"kind": "PAUSE", "anchor_text": anchor}
+    # 원래 쪽은 _with_plan과 같은 조건 — 두 대사가 메시지 구간과 겹칠 때만 잰다. 떨어진 곳(8초 뒤)의 같은 두 대사 쉼을
+    # 이 메시지 비교에 넣지 않음(#381 지원 님 리뷰 2)
+    near = [w for w in report.get("words") or [] if c["t"] - PLAN_BEFORE <= w["start"] <= c["t"] + PLAN_AFTER]
+    found = coaching_plan.locate_pair(anchor, near)
+    orig = None
+    if found is not None and _overlaps(found, _quote_span(report, c), c["t"]):
+        pair = [w for w in near if found[0]["start"] - 0.01 <= w["start"] and w["end"] <= found[1]["end"] + 0.01]
+        orig = coaching_plan.observe_pause(plan, pair)["value"]
+    cur = coaching_plan.observe_pause(plan, cur_words)["value"]
+    if orig is not None and cur is not None:
+        return {"status": "COMPARABLE", "original_sec": round(orig, 2), "current_sec": round(cur, 2),
+                "delta_sec": round(cur - orig, 2)}
+    if orig is None and cur is None:
+        return None
+    return {"status": "NO_COMMON_BOUNDARY", "original_sec": None if orig is None else round(orig, 2),
+            "current_sec": None if cur is None else round(cur, 2), "delta_sec": None}
+
+
+def original_span(report, message_id, anchor=""):
     """그 회차의 같은 메시지 구간: messages.checks의 quote·t로 찾는다. 출력 {quote, t0, t1, words} 또는 None.
 
     인용 **전체**(llm.norm)가 t의 문장에서 시작해 이어진 문장(최대 SPAN_SENTS개) 안에서 끝나야 하고, 그 문장들을 구간으로 쓴다. 끝 몇 글자만 맞추면 "…않습니다"처럼 어미가 같은 다른 문장을 열었다(#332 지원 님 리뷰 2) — 못 찾으면 None(보류).
     """
     c = message_check(report, message_id)
-    want = llm.norm((c or {}).get("quote") or "")
-    if not c or c.get("t") is None or len(want) < 4:
+    if not c or c.get("t") is None:
+        return None
+    span = _quote_span(report, c)
+    return _with_plan(report, c, span, anchor) if anchor else span
+
+
+def _quote_span(report, c):
+    """메시지 인용 문장들의 구간(original_span 설명 참고). 못 찾으면 None."""
+    want = llm.norm(c.get("quote") or "")
+    if len(want) < 4:
         return None
     sents = [s for s in A.sentences(report.get("words") or []) if s]
     start = next((i for i, s in enumerate(sents) if s[0]["start"] - 0.05 <= c["t"] <= s[-1]["end"]), None)
@@ -140,18 +217,72 @@ def source_of(timeline, message_id):
     return ""
 
 
-def analyze(report, message_id, line, words, duration_sec, source=""):
+# [설계값] 받아쓰기가 원문 근거 문장을 못 찾았어도(고유명사 오인식 "한빛시"→"3bc") 발언이 메시지 글과 이만큼 비슷하면
+# 메시지가 이미 맞게 담은 원문 사실은 말한 것으로 본다. 글자 2-gram 겹침(meaning_guard._score) — W9 1번 녹음 0.6대, 엉뚱한 문장은 0.2 아래
+SAID_LIKE_MESSAGE = 0.5
+
+
+def _aspect(item):
+    """meaning_guard 결과 한 줄의 종류 — '부정: "원문" → "새 글"'은 '부정', '95% 미만 → 90% 미만'은 '95% 미만'."""
+    head = item.split(" → ")[0]
+    return head.split(":")[0] if head.startswith(("부정:", "범위:", "시점:", "지표:")) else head
+
+
+def content_check(source, message, said):
+    """원문 근거(source) 대 발언(said) — 단, 메시지 글(message)이 원래 담지 않은 원문 사실은 요구하지 않는다.
+
+    왜: content가 원문 근거 문장 전체를 요구해서, 메시지("모든 처리는 한빛시 전산실 안에서 합니다")를 그대로 말해도 메시지에 없는
+        원문의 부정("…외부로 개인정보를 보내지 않는다")이 빠졌다고 ok=false였다(12/4 W9 배포 시험, 사용자 결정).
+    어떻게 (원문 문장마다 따로 — 한 문장에서 면제한 종류를 다른 문장에 넓히지 않음, #377 지원 님 리뷰 1):
+      ① 메시지가 그 원문 문장을 아예 담지 않으면(compare(문장, message)가 문장째 missing) 그 문장은 요구하지 않음
+      ② 담았으면 compare(문장, message)에서 걸리는 것 중 '빠진 조각'과 부정·범위·시점 종류는 그 문장 안에서만 면제.
+         숫자·경계가 바뀐 것은 면제하지 않음 — 메시지를 "95% 달성"처럼 틀리게 적고 그대로 읽어도 false(#332 리뷰 1)
+      ③ 받아쓰기가 원문 문장을 통째로 못 찾았어도 발언이 메시지와 SAID_LIKE_MESSAGE 이상 비슷하면 메시지 판정을 따름
+      ④ 원문 문장이 모두 ①로 빠져 확인한 사실이 하나도 없으면, 발언이 메시지와 비슷한지로만 판정(엉뚱한 말은 false, #377 리뷰 2)
+    한계: 메시지에 없는 원문 부정을 발언이 반대로 말한 경우("…개인정보를 보냅니다")는 이 확인에서 잡지 않는다(메시지 밖 내용).
+    """
+    base = meaning_guard.compare(source or "", said)
+    if base["ok"] is None or not (message or "").strip():
+        return base
+    like_message = meaning_guard._score(message, said) >= SAID_LIKE_MESSAGE
+    missing, changed, checked = [], [], 0
+    for f in meaning_guard.facts(source):
+        sent = f["sent"]
+        ref = meaning_guard.compare(sent, message)
+        if sent in ref["missing"]:
+            continue  # ① 메시지가 이 원문 문장을 담지 않음
+        checked += 1
+        got = meaning_guard.compare(sent, said)
+        kinds = {_aspect(c) for c in ref["changed"] if _aspect(c) in ("부정", "범위", "시점")}
+        whole = sent in got["missing"]
+        for m in got["missing"]:
+            if m in ref["missing"] or _aspect(m) in kinds:
+                continue
+            if m == sent and like_message:
+                continue  # ③ 받아쓰기가 문장을 못 찾았지만 발언이 메시지와 같음
+            missing.append(m)
+        changed += [c for c in got["changed"] if _aspect(c) not in kinds]
+        if whole and like_message:
+            changed += [c for c in ref["changed"] if _aspect(c) not in kinds and c not in changed]
+    if checked == 0:  # ④
+        return {**base, "ok": like_message, "missing": [] if like_message else [message], "changed": []}
+    return {**base, "ok": not missing and not changed, "missing": missing, "changed": changed}
+
+
+def analyze(report, message_id, line, words, duration_sec, source="", anchor=""):
     """부분 연습 결과 (C6 PracticeView.result와 같은 내용, snake_case).
 
     입력: report 그 회차 리포트, message_id, line 읽으려 한 대사, words 이번 녹음 받아 적기 단어, duration_sec 녹음 길이,
           source 그 회차에 고정한 원문 근거(source_of). 없으면 content는 ok null(보류)
+          anchor 그 회차에 고른 쉼 목표의 두 대사(plan_of). 있으면 원래 구간을 그 경계까지 넓혀 쉼을 비교
     출력: {said_text, duration_sec, content, line_check, pause_comparison, pauses, rate_sps, gesture, original}
     """
     said = " ".join((w.get("word") or "").strip() for w in words).strip()
-    content = meaning_guard.compare(source or "", said)  # 근거 없음 → ok None
+    message = (message_check(report, message_id) or {}).get("text") or ""
+    content = content_check(source, message, said)  # 근거 없음 → ok None. 메시지가 담지 않은 원문 사실은 요구 안 함
     line_check = meaning_guard.compare(line or "", said)
     m = measure_words(words)
-    span = original_span(report, message_id)
+    span = original_span(report, message_id, anchor)  # 고른 쉼 두 대사가 있으면 그 경계까지 포함(#379 리뷰)
     original = None
     if span:
         om = measure_words(span["words"])
@@ -162,7 +293,7 @@ def analyze(report, message_id, line, words, duration_sec, source=""):
         "duration_sec": round(float(duration_sec), 2),
         "content": _check(content),
         "line_check": _check(line_check),
-        "pause_comparison": pause_comparison(span["words"] if span else None, words),
+        "pause_comparison": _plan_pause(report, message_id, anchor, words) or pause_comparison(span["words"] if span else None, words),
         "pauses": m["pauses"],
         "rate_sps": m["rate_sps"],
         "gesture": "NOT_MEASURED",  # 음성만 녹음 — 손짓·시선은 확인하지 않음(F5)

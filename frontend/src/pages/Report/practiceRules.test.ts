@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import type { PracticeResult, PracticeView } from '@/types/api';
+import { MOCK_REPORT } from '@/mocks/attempts';
+import type { Plan, ReportWithScenes } from './sceneTypes';
 import {
   MAX_RECORD_SEC,
   audioContentType,
@@ -10,11 +12,14 @@ import {
   isLocked,
   lockOf,
   lockText,
+  currentLock,
+  strongerLock,
   recordView,
   retryOf,
   latestDone,
   pauseText,
   pickRecorderMime,
+  practiceLine,
   rateText,
   shouldAutoStop,
   submitPractice,
@@ -189,14 +194,22 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     const d = deps({
       analyze: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),
     });
-    expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      lock: 'done',
+      message: '세 번까지',
+    });
   });
 
   it('세 번 끝났으면(409 PRACTICE_LIMIT) limit', async () => {
     const d = deps({
       create: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),
     });
-    expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      lock: 'done',
+      message: '세 번까지',
+    });
   });
 
   it('만들기 10번을 넘었으면(409 PRACTICE_TRY_LIMIT) limit — 다시 시도 없이 잠금 (#359)', async () => {
@@ -207,6 +220,7 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     });
     expect(await submitPractice(d, INPUT)).toEqual({
       kind: 'limit',
+      lock: 'tries',
       message: '이 회차에서 더 연습할 수 없어요',
     });
     expect(d.put).not.toHaveBeenCalled();
@@ -283,8 +297,43 @@ describe('완료 n/3과 잠금', () => {
       uploaded: false,
     });
     expect(retryOf({ kind: 'error', practiceId: null, message: '만들기 실패' })).toBeNull();
-    expect(retryOf({ kind: 'limit', message: '더 못 함' })).toBeNull();
+    expect(retryOf({ kind: 'limit', lock: 'tries', message: '더 못 함' })).toBeNull();
     expect(retryOf(null)).toBeNull();
+  });
+
+  it('9번 목록 캐시 → 만들기 409 PRACTICE_TRY_LIMIT → 목록 다시 받기 실패여도 잠금, 전송 버튼 없음 (#364 지원 님 3)', async () => {
+    const nine = Array.from({ length: 9 }, (_, i) => view({ tryNo: i + 1, status: 'FAILED' }));
+    expect(currentLock(nine, null)).toBeNull();
+    const d = deps({
+      create: vi.fn(async () =>
+        Promise.reject(new ApiError(409, 'PRACTICE_TRY_LIMIT', '이 회차에서 더 연습할 수 없어요')),
+      ),
+    });
+    const outcome = await submitPractice(d, INPUT);
+    expect(outcome.kind === 'limit' && outcome.lock).toBe('tries');
+    const lock = currentLock(nine, outcome.kind === 'limit' ? outcome.lock : null); // 목록은 그대로 9번 (다시 받기 실패)
+    expect(lock).toBe('tries');
+    expect(recordView(lock, retryOf(outcome), true)).toBe('lock'); // 녹음·전송 칸 대신 잠금 문구
+  });
+
+  it('목록이든 한도 응답이든 완료 3번(done)이 먼저 (#365 지원 님 P3)', () => {
+    const three = [view({ tryNo: 3, status: 'DONE', completedCount: 3 })];
+    expect(currentLock(three, 'tries')).toBe('done');
+    expect(currentLock([], 'done')).toBe('done');
+    expect(currentLock([], null)).toBeNull();
+    // 역방향: 목록은 만들기 10번·완료 2번(tries)인데 서버가 분석 접수에 PRACTICE_LIMIT(done)을 줌 → done
+    const tenTwoDone = Array.from({ length: 10 }, (_, i) =>
+      view({ tryNo: i + 1, status: i < 2 ? 'DONE' : 'FAILED', completedCount: 2 }),
+    );
+    expect(lockOf(tenTwoDone)).toBe('tries');
+    expect(currentLock(tenTwoDone, 'done')).toBe('done');
+    expect(currentLock(tenTwoDone, null)).toBe('tries');
+  });
+
+  it('한도 응답 보관: done은 tries로 덮지 않음', () => {
+    expect(strongerLock(undefined, 'tries')).toBe('tries');
+    expect(strongerLock('tries', 'done')).toBe('done');
+    expect(strongerLock('done', 'tries')).toBe('done');
   });
 
   it('잠금 문구는 이유별로, 끝난 결과가 없으면 아래 결과 말을 뺌', () => {
@@ -365,5 +414,80 @@ describe('결과 비교표 문장', () => {
     expect(rateText(RESULT)).toBe('원래 6.1 → 이번 5.2 음절/초');
     expect(rateText({ ...RESULT, original: null })).toBe('이번 5.2 음절/초');
     expect(rateText({ ...RESULT, rateSps: null, original: null })).toBe('재지 못했어요');
+  });
+});
+
+describe('practiceLine — 읽을 대사의 처음 값 (12/4 은주 님)', () => {
+  const PAUSE: Plan = {
+    kind: 'PAUSE',
+    instruction: '첫 문장을 마친 뒤 0.5~1초 쉬고 다음 문장을 이어 말해 보세요.',
+    anchorText:
+      '구축은 6개월 안에 / 끝냅니다.\r\n\n[화면 가리키기] 기존 업무는 // 멈추지 않습니다.',
+  };
+
+  function reportWith(
+    emphasisPlan: Plan | null,
+    outcomePlan: Plan | null = null,
+    messageId = 'M1',
+  ): ReportWithScenes {
+    const row = {
+      messageId,
+      sentenceIdx: 0,
+      t0: 10,
+      t1: 14,
+      selectedPlan: emphasisPlan,
+      planObservation: null,
+    };
+    const outcome = {
+      messageId,
+      selectedPlan: outcomePlan,
+      planObservation: null,
+      t0: null,
+      t1: null,
+    };
+    return {
+      ...MOCK_REPORT,
+      scenes: {
+        emphasis: [row],
+        coachingOutcomes: outcomePlan === null ? [] : [outcome],
+      },
+    } as unknown as ReportWithScenes;
+  }
+
+  it('쉼 목표면 대본 두 줄 — 끊어 읽기 표시·무대 지시·빈 줄을 빼고 줄바꿈은 둠', () => {
+    expect(practiceLine(reportWith(PAUSE), 'M1', '6개월 안에 끝냅니다')).toBe(
+      '구축은 6개월 안에 끝냅니다.\n기존 업무는 멈추지 않습니다.',
+    );
+  });
+
+  it('숫자 사이 슬래시는 남기고 띄어 쓴 분수는 붙임 (#379 은주 님)', () => {
+    const fraction: Plan = {
+      ...PAUSE,
+      anchorText: '시범 대상은 전체의 1 / 2입니다. / 다음은 일정입니다.\n12/4까지 // 끝냅니다.',
+    };
+    expect(practiceLine(reportWith(fraction), 'M1', '메시지')).toBe(
+      '시범 대상은 전체의 1/2입니다. 다음은 일정입니다.\n12/4까지 끝냅니다.',
+    );
+  });
+
+  it('emphasis에 없으면 coachingOutcomes의 쉼 목표', () => {
+    expect(practiceLine(reportWith(null, PAUSE), 'M1', '메시지')).toBe(
+      '구축은 6개월 안에 끝냅니다.\n기존 업무는 멈추지 않습니다.',
+    );
+  });
+
+  it('쉼이 아닌 목표·다른 메시지의 목표·장면 없음은 메시지 글', () => {
+    const volume: Plan = { ...PAUSE, kind: 'VOLUME' };
+    expect(practiceLine(reportWith(volume), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(reportWith(PAUSE, null, 'M2'), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(MOCK_REPORT as ReportWithScenes, 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(MOCK_REPORT as ReportWithScenes, 'M1', null)).toBe('');
+  });
+
+  it('빼고 나니 비었거나 300자를 넘으면 메시지 글', () => {
+    const empty: Plan = { ...PAUSE, anchorText: '[손 들기] // \n /' };
+    const long: Plan = { ...PAUSE, anchorText: `${'가'.repeat(200)}.\n${'나'.repeat(120)}.` };
+    expect(practiceLine(reportWith(empty), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(reportWith(long), 'M1', '메시지')).toBe('메시지');
   });
 });

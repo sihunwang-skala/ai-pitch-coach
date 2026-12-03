@@ -28,7 +28,15 @@ import { ScriptImportRow } from './components/ScriptImportRow';
 import { UploadCard, type RowError } from './components/UploadCard';
 import { checkDocumentSize, isScriptRequired, uploadRows } from './documentRows';
 import { useRequirementContext } from './useRequirementContext';
-import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
+import {
+  NO_SUGGESTION_TEXT,
+  NOTHING_NEW_SUGGESTION_TEXT,
+  nextKeywordSave,
+  toKeywordList,
+  withAdded,
+  withRemoved,
+  withSuggestions,
+} from './keywordList';
 import styles from './DocumentsPage.module.css';
 
 // 위 제목 줄 부제 — 진짜 화면과 받는 중(회색 자리) 화면이 같이 씀
@@ -91,42 +99,53 @@ function Documents({ proposalId }: { proposalId: number }) {
     setSlidesToReplace(null);
   }
 
-  // 핵심 키워드 — 받기 전에는 빈 목록. 더하거나 지울 때마다 목록을 통째로 저장
+  // 핵심 키워드 — 더하거나 지울 때마다 목록을 통째로 저장
+  // 서버 목록을 읽기 전·실패면 추천·추가·삭제를 막음 (빈 목록으로 저장하면 서버 키워드가 지워짐, #372 지원 님)
   const keyMessages = useKeyMessagesQuery(proposalId);
-  const keywords = keyMessages.data ?? [];
+  const keywordList = toKeywordList(keyMessages);
+  const keywords = keyMessages.data ?? []; // 보여 주기만 (저장은 keywordList로)
   const saveKeywords = useSaveKeyMessagesMutation(proposalId);
   const suggest = useSuggestKeyMessagesMutation(proposalId);
-  // AI 추천이 새로 넣을 키워드를 하나도 못 줬을 때 (저장하지 않고 이 문장만 보여 줌)
-  const [noSuggestion, setNoSuggestion] = useState(false);
-  const keywordError =
-    keyMessages.error?.message ??
-    suggest.error?.message ??
-    saveKeywords.error?.message ??
-    (noSuggestion ? '자료에서 추천할 키워드를 찾지 못했어요' : null);
+  // AI 추천으로 새로 넣을 키워드가 하나도 없을 때의 문장 (저장하지 않고 이 문장만 보여 줌)
+  const [suggestNotice, setSuggestNotice] = useState<string | null>(null);
+  const keywordError = suggest.error?.message ?? saveKeywords.error?.message ?? suggestNotice;
 
   function handleAddKeyword(text: string) {
-    setNoSuggestion(false);
-    saveKeywords.mutate(withAdded(keywords, text));
+    const items = nextKeywordSave(keywordList, (current) => withAdded(current, text));
+    if (items === null) return;
+    setSuggestNotice(null);
+    saveKeywords.mutate(items);
   }
 
   function handleRemoveKeyword(id: number) {
-    setNoSuggestion(false);
-    saveKeywords.mutate(withRemoved(keywords, id));
+    const items = nextKeywordSave(keywordList, (current) => withRemoved(current, id));
+    if (items === null) return;
+    setSuggestNotice(null);
+    saveKeywords.mutate(items);
   }
 
-  // AI 추천: 후보를 받아 직접 추가한 줄 아래에 추천 줄로 넣고 저장 (받는 동안 목록은 못 고침)
-  // 새로 넣을 추천이 하나도 없으면(엔진이 빈 목록을 줌 등) 저장하지 않음 — 저장하면 예전 추천 줄이 다 지워짐 (#146 승민 님)
+  // AI 추천·다시 추천: 후보를 받아 지금 목록(직접 추가·추천 줄 모두 그대로) 맨 아래에 새 추천만 덧붙이고 저장
+  // (받는 동안 목록은 못 고침). 새로 넣을 추천이 없으면 저장하지 않고 이유만 보여 줌
+  // — 엔진이 후보를 안 줌 / 후보가 다 이미 있는 글이거나 자리가 없음
   function handleDraftKeywords() {
+    if (keywordList.state !== 'ready') return;
     saveKeywords.reset(); // 지난 저장 실패 문장을 지움
-    setNoSuggestion(false);
+    setSuggestNotice(null);
     suggest.mutate(undefined, {
       onSuccess: (suggestions) => {
-        const next = withSuggestions(keywords, suggestions);
-        if (!hasSuggestion(next)) {
-          setNoSuggestion(true);
+        const outcome = nextKeywordSave(keywordList, (current) =>
+          withSuggestions(current, suggestions),
+        );
+        if (outcome === null) return;
+        if (outcome.kind === 'empty') {
+          setSuggestNotice(NO_SUGGESTION_TEXT);
           return;
         }
-        saveKeywords.mutate(next);
+        if (outcome.kind === 'nothingNew') {
+          setSuggestNotice(NOTHING_NEW_SUGGESTION_TEXT);
+          return;
+        }
+        saveKeywords.mutate(outcome.items);
       },
     });
   }
@@ -171,7 +190,10 @@ function Documents({ proposalId }: { proposalId: number }) {
           />
           <KeywordsCard
             keywords={keywords}
-            isSaving={saveKeywords.isPending || keyMessages.isPending || suggest.isPending}
+            listState={keywordList.state}
+            isReloading={keyMessages.isFetching}
+            onReload={() => void keyMessages.refetch()}
+            isSaving={saveKeywords.isPending || suggest.isPending}
             isDrafting={suggest.isPending}
             errorMessage={keywordError}
             onAdd={handleAddKeyword}

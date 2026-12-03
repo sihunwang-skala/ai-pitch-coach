@@ -133,6 +133,70 @@ far["emphasis"][0].update(t0=10.0, t1=12.0)
 obs = plans.attach(far, {"coaching_plans": snap})["emphasis"][0]["plan_observation"]
 check("리뷰2 다른 구간의 쉼 → UNAVAILABLE", (obs["status"], obs["value"]), ("UNAVAILABLE", None))
 
+# #358 지원 님 리뷰 (후보 생성 → 리포트 관측 끝까지)
+HB_MSG = "모든 처리는 한빛시 전산실 안에서 합니다."
+HB_SRC = "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다"
+
+
+def e2e(message, script, source, words, t0, t1):
+    cand = plans.coaching_plan.pause_candidates(message, script, source)
+    if not cand:
+        return None, None
+    rep = {"words": words, "transcript": [], "findings": [],
+           "emphasis": [{"message_id": "M2", "t0": t0, "t1": t1, "selected_plan": None, "plan_observation": None}]}
+    obs = plans.attach(rep, {"coaching_plans": [{"message_id": "M2", **cand[0]}]})["emphasis"][0]["plan_observation"]
+    return cand[0]["anchor_text"], (obs["status"], obs["value"])
+
+
+# 리뷰 1: 무대 지시가 단독 줄 — 인용이 "[손 들기]"에서 끝나지 않고 두 실제 대사 경계에서 잼
+anchor, got = e2e(HB_MSG, HB_MSG + "\n[손 들기]\n다음은 보안입니다.", HB_SRC,
+                  [{"start": 10.0, "end": 12.0, "word": "모든 처리는 한빛시 전산실 안에서 합니다."},
+                   {"start": 12.7, "end": 14.0, "word": "다음은 보안입니다."}], 10.0, 12.0)
+check("#358 리뷰1 무대 지시 단독 줄 → 인용은 두 대사·0.7초 OBSERVED",
+      (anchor.endswith("다음은 보안입니다."), got), (True, ("OBSERVED", 0.7)))
+# 리뷰 2: 메시지가 마지막 대사 — (앞 대사, 메시지)로 묶여도 메시지 구간(10~12초)에서 관측
+last_words = [{"start": 7.0, "end": 9.3, "word": "다음은 보안입니다."},
+              {"start": 10.0, "end": 12.0, "word": "모든 처리는 한빛시 전산실 안에서 합니다."}]
+anchor, got = e2e(HB_MSG, "다음은 보안입니다.\n\n" + HB_MSG, HB_SRC, last_words, 10.0, 12.0)
+check("#358 리뷰2 메시지가 마지막 대사 → 0.7초 OBSERVED", got, ("OBSERVED", 0.7))
+# 리뷰 2 보호: 같은 두 대사가 메시지 구간(10~12초)이 아닌 30초 뒤에만 있으면 붙이지 않음
+_, got = e2e(HB_MSG, "다음은 보안입니다.\n\n" + HB_MSG, HB_SRC,
+             [{"start": 10.0, "end": 12.0, "word": "안내 기준을 말씀드리겠습니다."}] +
+             [dict(w, start=w["start"] + 30, end=w["end"] + 30) for w in last_words], 10.0, 12.0)
+check("#358 리뷰2 보호: 다른 구간의 같은 두 대사 → UNAVAILABLE", got, ("UNAVAILABLE", None))
+# 리뷰 3: 숫자 사이 슬래시(1/2)는 수치 — "12"로 말하면 정렬하지 않음, "1/2"로 말하면 관측
+HALF = "시범 대상은 전체의 1/2입니다. 다음은 일정입니다."
+HALF_SRC = "시범 대상은 전체의 1/2이다"
+for said, want in (("전체의 12입니다.", ("UNAVAILABLE", None)), ("전체의 1/2입니다.", ("OBSERVED", 0.7))):
+    _, got = e2e("시범 대상은 전체의 1/2입니다.", HALF, HALF_SRC,
+                 [{"start": 10.0, "end": 11.0, "word": "시범 대상은"}, {"start": 11.0, "end": 12.0, "word": said},
+                  {"start": 12.7, "end": 14.0, "word": "다음은 일정입니다."}], 10.0, 12.0)
+    check(f"#358 리뷰3 대본 1/2 · 발화 '{said}'", got, want)
+
+# #358 재리뷰 1: 무대 지시 안 낱말("한빛시·전산실")만으로는 메시지 문장이 아님 → 후보 0
+check("#358 재리뷰1 무대 지시 안 낱말만 겹침 → 후보 없음",
+      plans.coaching_plan.pause_candidates(HB_MSG, "[한빛시 전산실 화면 가리키기] 다음 장을 보세요. 이제 일정을 안내합니다.", HB_SRC), [])
+# #358 재리뷰 2: 띄어 쓴 분수 "1 / 2"도 "1/2"와 같은 값, "12"와는 다른 값
+HALF_SP = "시범 대상은 전체의 1 / 2입니다. 다음은 일정입니다."
+for said, want in (("전체의 12입니다.", ("UNAVAILABLE", None)), ("전체의 1/2입니다.", ("OBSERVED", 0.7)),
+                   ("전체의 1 / 2입니다.", ("OBSERVED", 0.7))):
+    _, got = e2e("시범 대상은 전체의 1 / 2입니다.", HALF_SP, "시범 대상은 전체의 1 / 2이다",
+                 [{"start": 10.0, "end": 11.0, "word": "시범 대상은"}, {"start": 11.0, "end": 12.0, "word": said},
+                  {"start": 12.7, "end": 14.0, "word": "다음은 일정입니다."}], 10.0, 12.0)
+    check(f"#358 재리뷰2 대본 '1 / 2' · 발화 '{said}'", got, want)
+check("#358 재리뷰2 끊어 읽기 표시는 그대로 지움", plans.coaching_plan.normalized("반복 문의를 / 밤낮없이 //"), "반복문의를밤낮없이")
+
+# 12/4 W9 배포 시험(사용자 결정 A): 받아쓰기 오류("한비씨·안에")가 있어도 후보 → 리포트 관측까지 0.6초 OBSERVED (고치기 전 UNAVAILABLE)
+W9_SCRIPT = ("그래서 모든 처리는 한빛시 전산실 안의 서버에서 하고, / 외부 AI 서비스로는 개인정보를 한 글자도 보내지 않습니다.\n\n"
+             "상담 기록은 개인정보를 가린 뒤에만 학습과 개선에 씁니다.")
+w9_words = [{"start": 113.97, "end": 115.2, "word": "그래서 모든 처리는 한비씨"}, {"start": 115.2, "end": 116.9, "word": "전산실 안에 서버에서 하고,"},
+            {"start": 117.0, "end": 118.6, "word": "외부 AI 서비스로는 개인정보를"}, {"start": 118.6, "end": 120.1, "word": "한 글자도 보내지 않습니다."},
+            {"start": 120.7, "end": 122.4, "word": "상담 기록은 개인정보를 가린 뒤에만"}, {"start": 122.4, "end": 123.9, "word": "학습과 개선에 씁니다."}]
+_, got = e2e(HB_MSG, W9_SCRIPT, HB_SRC, w9_words, 113.97, 123.95)
+check("W9 받아쓰기 오류(한비씨·안에) → 0.6초 OBSERVED", got, ("OBSERVED", 0.6))
+_, got = e2e(HB_MSG, W9_SCRIPT, HB_SRC, w9_words + [dict(w, start=w["start"] + 10, end=w["end"] + 10) for w in w9_words], 113.97, 123.95)
+check("W9 같은 두 대사를 10초 뒤(찾는 범위 안) 또 말함 → UNAVAILABLE", got, ("UNAVAILABLE", None))
+
 # ③ 미선택·옛 회차
 rep = plans.attach(report(0.6), {})
 check("③ 미선택 → outcomes []", rep["coaching_outcomes"], [])

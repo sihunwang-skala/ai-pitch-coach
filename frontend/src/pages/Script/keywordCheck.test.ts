@@ -5,6 +5,7 @@ import {
   NO_SUGGESTION_TEXT,
   caretAfter,
   findPlaceSlideNo,
+  isIncluded,
   keywordSentence,
   keywordQuestion,
   suggestionHasKeyword,
@@ -27,7 +28,7 @@ function slide(slideNo: number, title: string | null, sourceText: string | null)
 }
 
 function keyword(text: string): ScriptKeyword {
-  return { id: 1, text, slideNos: [] };
+  return { id: 1, text, slideNos: [], coachingSlideNo: null };
 }
 
 function answer(suggestion: CoachSuggestion | null): CoachAnswer {
@@ -47,6 +48,13 @@ const SUGGESTION: CoachSuggestion = {
   after: null,
   seconds: 5,
 };
+
+describe('isIncluded', () => {
+  it('들어 있음은 slideNos로만 셈 — 사전 코칭 장(coachingSlideNo)이 있어도 글이 없으면 빠진 키워드 (백엔드 #378)', () => {
+    expect(isIncluded({ ...keyword('전 구간 데이터 암호화'), coachingSlideNo: 11 })).toBe(false);
+    expect(isIncluded({ ...keyword('무중단 전환'), slideNos: [7], coachingSlideNo: 7 })).toBe(true);
+  });
+});
 
 describe('keywordQuestion', () => {
   it('키워드를 넣어 장과 문장을 함께 묻는 질문', () => {
