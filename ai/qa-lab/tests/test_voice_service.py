@@ -542,3 +542,25 @@ def test_an_evaluator_who_cuts_in_for_the_first_time_says_who_they_are_and_what_
     intro_said = f"{BY_KEY[who].name}입니다." in tts.said
     first_asker = next(t for t in s.raw[:1])
     assert intro_said or BY_KEY[who].name in first_asker                                           # introduced (here), or already announced as the first asker
+
+def test_an_answer_is_cut_in_on_at_most_twice_in_a_row(voice, monkeypatch):
+    c, stt, tts = voice; calls = []
+    async def decide(self, partial, elapsed): calls.append(partial); return Decision(True, "같은 말이 반복됨", "repetition", "t")
+    from qa_lab.core.engine import QAEngine
+    monkeypatch.setattr(QAEngine, "should_interject", decide)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        for round_ in range(2):                                             # two answers in a row are cut in on
+            s.send("START_ANSWER")
+            for _ in range(5): ws.send_bytes(LOUD)
+            got = s.until_done(); assert any(e["type"] == "AGENT_INTERJECTED" for e in got), round_
+        assert len(calls) == 2
+        s.send("START_ANSWER")                                              # the third is not
+        for _ in range(5): ws.send_bytes(LOUD)
+        s.until(lambda e: e["type"] == "USER_SPEAKING")
+        assert len(calls) == 2                                              # the interruption rule was not even asked
+        s.send("FINISH_ANSWER"); got = s.until_done()
+        assert not any(e["type"] == "AGENT_INTERJECTED" for e in got)
+        s.send("START_ANSWER")                                              # an answer given through to the button starts the count again
+        for _ in range(5): ws.send_bytes(LOUD)
+        s.until(lambda e: e["type"] == "USER_SPEAKING"); assert len(calls) == 3
