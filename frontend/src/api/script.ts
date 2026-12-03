@@ -1,7 +1,13 @@
 // src/api/script.ts — 발표 스크립트 불러오기·저장·AI로 고치기 API 함수 (모양은 types/api.ts의 '발표 스크립트')
 // ※ 백엔드에 아직 없는 API. 지금은 가짜 데이터 모드(VITE_USE_MOCK=true)에서만 동작
-import { mockGetScript, mockRewriteScriptSlide, mockUpdateScriptSlide } from '@/mocks/script';
+import {
+  mockGetScript,
+  mockImportScript,
+  mockRewriteScriptSlide,
+  mockUpdateScriptSlide,
+} from '@/mocks/script';
 import type {
+  ScriptImportResult,
   ScriptRewriteMode,
   ScriptRewriteRequest,
   ScriptRewriteResult,
@@ -44,5 +50,16 @@ export function rewriteScriptSlide(
   return api<ScriptRewriteResult>(`/api/proposals/${proposalId}/script/slides/${slideNo}/rewrite`, {
     method: 'POST',
     body: JSON.stringify(body),
+  });
+}
+
+// 발표 대본 파일의 글을 장마다 나눠 스크립트에 넣음 (파일은 저장하지 않음)
+export function importScript(proposalId: number, file: File): Promise<ScriptImportResult> {
+  if (USE_MOCK) return mockImportScript(proposalId, file);
+  const body = new FormData();
+  body.append('file', file);
+  return api<ScriptImportResult>(`/api/proposals/${proposalId}/script/import`, {
+    method: 'POST',
+    body,
   });
 }

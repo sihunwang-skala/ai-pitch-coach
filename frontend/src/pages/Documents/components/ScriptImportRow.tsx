@@ -1,0 +1,143 @@
+// pages/Documents/components/ScriptImportRow.tsx — '1. 자료 올리기'의 마지막 줄 '발표 대본 (선택)' (12/3 멘토링 뒤 추가)
+// 대본 파일(txt·docx·pdf)의 글을 장마다 나눠 발표 스크립트에 넣음. 파일 자체는 저장하지 않아서 다시 열면 빈 칸으로 보임
+// 장 수를 알아야 나눌 수 있어서 발표 자료를 올린 뒤에만 누를 수 있음
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { Link } from 'react-router';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import { paths } from '@/paths';
+import { useImportScriptMutation } from '@/queries/script';
+import type { ScriptImportResult } from '@/types/api';
+import { MAX_DOCUMENT_MB, checkDocumentSize } from '../documentRows';
+import { describeImport } from '../scriptImport';
+import styles from './cards.module.css';
+import { UploadIcon } from './icons';
+
+const ACCEPT = '.txt,.md,.docx,.pdf';
+
+interface ScriptImportRowProps {
+  proposalId: number;
+  hasSlides: boolean; // 발표 자료를 올렸는지
+  disabled: boolean; // 다른 자료를 올리거나 지우는 중
+}
+
+export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImportRowProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [sizeError, setSizeError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ fileName: string; result: ScriptImportResult } | null>(null);
+  const importScript = useImportScriptMutation(proposalId);
+  const isDisabled = disabled || !hasSlides || importScript.isPending;
+
+  function upload(file: File) {
+    setSizeError(null);
+    const tooBig = checkDocumentSize(file.size);
+    if (tooBig !== null) {
+      setSizeError(tooBig);
+      return;
+    }
+    importScript.mutate(file, {
+      onSuccess: (result) => setDone({ fileName: file.name, result }),
+    });
+  }
+
+  function handleChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file !== undefined) upload(file);
+  }
+
+  function handleDrop(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    setIsDragOver(false);
+    const file = event.dataTransfer.files[0];
+    if (!isDisabled && file !== undefined) upload(file);
+  }
+
+  const errorMessage = sizeError ?? importScript.error?.message ?? null;
+  const hint = hasSlides
+    ? '올리면 발표 스크립트에 장마다 나눠 넣어요. “[슬라이드 3]”이나 “3장” 표시가 있으면 그 장에 넣어요'
+    : '발표 자료를 먼저 올려 주세요. 장 수에 맞춰 나눠 넣어요';
+
+  return (
+    <li className={`${styles.row} ${done === null ? styles.emptyRow : ''}`}>
+      {done === null ? (
+        <button
+          type="button"
+          className={`${styles.slot} ${isDragOver ? styles.dragOver : ''}`}
+          aria-label="발표 대본 올리기"
+          aria-busy={importScript.isPending}
+          disabled={isDisabled}
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            if (!isDisabled) setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={handleDrop}
+        >
+          <svg className={styles.dashFrame} aria-hidden="true">
+            <rect />
+          </svg>
+          <span className={styles.fileType} aria-hidden="true">
+            대본
+          </span>
+          <span className={styles.names}>
+            <strong className={styles.name}>발표 대본 (선택)</strong>
+            <span className={styles.sub}>{hint}</span>
+            <span className={styles.formats}>
+              텍스트(.txt) · Word(.docx) · PDF · {MAX_DOCUMENT_MB}MB까지
+            </span>
+          </span>
+          {importScript.isPending ? (
+            <span className={styles.slotBusy}>넣는 중…</span>
+          ) : (
+            <span className={styles.slotIcon} aria-hidden="true">
+              <UploadIcon />
+            </span>
+          )}
+        </button>
+      ) : (
+        <div className={styles.line}>
+          <span className={styles.fileType} aria-hidden="true">
+            대본
+          </span>
+          <span className={styles.names}>
+            <strong className={styles.name}>발표 대본 (선택)</strong>
+            <span className={styles.sub}>{describeImport(done.result)}</span>
+          </span>
+          <div className={styles.file}>
+            <span className={styles.fileName}>{done.fileName}</span>
+            <span className={`${shared.chip} ${shared.good} ${styles.chip}`}>
+              {done.result.filledCount}장에 넣음
+            </span>
+          </div>
+          <Link className={styles.scriptLink} to={paths.script(proposalId)}>
+            스크립트에서 보기
+          </Link>
+          <button
+            type="button"
+            className={styles.scriptLink}
+            disabled={isDisabled}
+            onClick={() => inputRef.current?.click()}
+          >
+            다시 올리기
+          </button>
+        </div>
+      )}
+      <input
+        ref={inputRef}
+        className={styles.fileInput}
+        type="file"
+        accept={ACCEPT}
+        aria-label="발표 대본 파일 고르기"
+        tabIndex={-1}
+        onChange={handleChange}
+      />
+      {errorMessage !== null && (
+        <p className={shared.error} role="alert">
+          {errorMessage}
+        </p>
+      )}
+    </li>
+  );
+}

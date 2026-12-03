@@ -4,7 +4,8 @@
 // 피그마의 '빠진 키워드 넣을 위치 추천'은 AI 코치에게 넣을 장과 문장을 물음. 추천이 없으면 키워드 글자만 넣음 (keywordCheck.ts)
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { PageHero } from '@/components';
+import { Menu, MenuItem, PageHero } from '@/components';
+import { queryKeys } from '@/api/queryKeys';
 import { CoachChat } from '@/components/CoachChat/CoachChat';
 import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -13,9 +14,11 @@ import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
 import {
+  useDraftBlankSlidesMutation,
   useRewriteSlideMutation,
   useSaveSlideScriptMutation,
   useScriptQuery,
+  type DraftProgress,
 } from '@/queries/script';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,7 +26,7 @@ import {
   useAskCoachMutation,
   useInsertSuggestionMutation,
 } from '@/queries/coach';
-import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode } from '@/types/api';
+import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode, ScriptView } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
@@ -31,13 +34,14 @@ import { getInsertBlockReason } from './insertGuard';
 import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
 import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
-import { buildExportText, downloadText } from './scriptExport';
+import { buildExportText, downloadText, printAsPdf } from './scriptExport';
 import { PendingSaves } from './pendingSaves';
 import {
   findSlide,
   getNextSlideNo,
   getRewriteNotice,
   isAllBlank,
+  isBlankSlide,
   type RewriteOutcome,
 } from './scriptSlides';
 import styles from './ScriptPage.module.css';
@@ -99,7 +103,14 @@ function Script({ proposalId }: { proposalId: number }) {
   const [selectedNo, setSelectedNo] = useState<number | null>(null);
 
   // AI로 고치는 중 (고치기 전에 하는 저장까지). 이 동안은 다른 장으로 못 가게 막음 — 답이 안 보이는 장에 들어가지 않게
+  // 빈 장 AI 초안 쓰기 중에도 켬 (그동안 글을 고치면 초안이 덮어씀)
   const [isRewriting, setIsRewriting] = useState(false);
+
+  // 빈 장 AI 초안 쓰기 (12/3) — 진행(몇 장 중 몇 장째), 실패 문구, 끝날 때마다 늘려 입력 칸을 새 글로 다시 그림
+  const [draftProgress, setDraftProgress] = useState<DraftProgress | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftRound, setDraftRound] = useState(0);
+  const draftBlank = useDraftBlankSlidesMutation(proposalId, setDraftProgress);
 
   function handleSelect(slideNo: number) {
     if (isRewriting) return;
@@ -228,9 +239,33 @@ function Script({ proposalId }: { proposalId: number }) {
     if (nextNo !== null) handleSelect(nextNo);
   }
 
-  function handleExport() {
-    const text = buildExportText(slides);
-    downloadText('발표 스크립트.txt', text);
+  // 빈 장마다 AI가 장표·제안서·RFP를 읽고 초안을 씀. 쓰던 글을 먼저 저장하고, 저장된 최신 글로 빈 장을 다시 셈
+  const blankCount = slides.filter(isBlankSlide).length;
+  async function handleDraftBlank() {
+    if (isRewriting || isInsertBusy || blankCount === 0) return;
+    setDraftError(null);
+    setIsRewriting(true);
+    try {
+      if (!(await pendingSaves.settle())) {
+        setDraftError('쓰던 스크립트를 저장하지 못해서 초안을 쓰지 않았어요. 다시 시도해 주세요.');
+        return;
+      }
+      const latest =
+        queryClient.getQueryData<ScriptView>(queryKeys.script(proposalId))?.slides ?? slides;
+      await draftBlank.mutateAsync(latest.filter(isBlankSlide).map((slide) => slide.slideNo));
+    } catch (cause) {
+      // 앞 장들은 이미 저장됨. 서버 문구(하루 한도 등)를 그대로
+      setDraftError(cause instanceof Error ? cause.message : 'AI 초안을 쓰지 못했어요.');
+    } finally {
+      setIsRewriting(false);
+      setDraftProgress(null);
+      setDraftRound((round) => round + 1);
+    }
+  }
+
+  const exportTitle = '발표 스크립트';
+  function handleExportText() {
+    downloadText(`${exportTitle}.txt`, buildExportText(slides));
   }
 
   return (
@@ -240,23 +275,48 @@ function Script({ proposalId }: { proposalId: number }) {
       subtitle={HERO.subtitle}
       actionsAtBottom
       actions={
-        <button
-          type="button"
-          className={styles.exportButton}
-          disabled={slides.length === 0}
-          onClick={handleExport}
-        >
-          스크립트 내보내기
-        </button>
+        <div className={styles.heroActions}>
+          <button
+            type="button"
+            className={styles.exportButton}
+            disabled={blankCount === 0 || isRewriting || isInsertBusy}
+            onClick={() => void handleDraftBlank()}
+          >
+            {draftProgress === null
+              ? `빈 장 AI 초안 쓰기${blankCount > 0 ? ` (${blankCount}장)` : ''}`
+              : `AI 초안 쓰는 중… ${draftProgress.done}/${draftProgress.total}장`}
+          </button>
+          <Menu label="스크립트 내보내기" triggerClassName={styles.exportButton}>
+            <MenuItem
+              disabled={slides.length === 0}
+              onClick={() => printAsPdf(exportTitle, slides)}
+            >
+              PDF로 저장
+            </MenuItem>
+            <MenuItem disabled={slides.length === 0} onClick={handleExportText}>
+              글 파일(.txt)로 저장
+            </MenuItem>
+          </Menu>
+        </div>
       }
     >
-      {/* 처음 글은 pptx 발표자 노트에서만 가져옴. 노트가 없는 자료(노트 없는 pptx · pdf)면 모든 장이 비어서 안내함
-          ※ 장표를 읽고 AI가 쓰는 초안은 엔진 API가 아직 없음 — 생기면 이 안내는 필요 없어짐 */}
-      {isAllBlank(slides) && (
+      {/* 처음 글은 pptx 발표자 노트. 노트가 없는 자료(노트 없는 pptx · pdf)면 모든 장이 비어서 AI 초안·대본 올리기를 알려 줌 */}
+      {isAllBlank(slides) && draftProgress === null && (
         <p className={`${shared.text} ${styles.notice}`} role="status">
-          올린 발표 자료에 발표자 노트가 없어서 스크립트가 비어 있어요. 지금은 PPT의 발표자 노트를
-          초안으로 가져와요. 노트가 있는 PPT를 다시 올리면 노트를 초안으로 가져와요. 장마다 말할
-          내용을 직접 써도 돼요.
+          올린 발표 자료에 발표자 노트가 없어서 스크립트가 비어 있어요. 위의 ‘빈 장 AI 초안 쓰기’를
+          누르면 AI가 장표와 제안서를 읽고 장마다 초안을 써 드려요. 발표 대본 파일이 있으면 자료
+          올리기에서 ‘발표 대본’으로 올려도 돼요.
+        </p>
+      )}
+      {draftProgress !== null && (
+        <p className={`${shared.text} ${styles.notice}`} role="status">
+          AI가 빈 장의 초안을 쓰는 중이에요 ({draftProgress.done}/{draftProgress.total}장). 다 쓸
+          때까지 글을 고칠 수 없어요.
+        </p>
+      )}
+      {draftError !== null && (
+        <p className={`${shared.error} ${styles.notice}`} role="alert">
+          {draftError}
         </p>
       )}
       {current === undefined ? (
@@ -271,7 +331,7 @@ function Script({ proposalId }: { proposalId: number }) {
             onImageError={handleImageError}
           />
           <EditorCard
-            key={current.slideNo}
+            key={`${current.slideNo}-${draftRound}`}
             slide={current}
             total={slides.length}
             isSaving={saveSlide.isPending}

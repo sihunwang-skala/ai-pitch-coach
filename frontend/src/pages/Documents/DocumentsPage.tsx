@@ -24,6 +24,7 @@ import { DocumentsSkeleton } from './components/DocumentsSkeleton';
 import { KeywordsCard } from './components/KeywordsCard';
 import { NextStepCard } from './components/NextStepCard';
 import { ReplaceSlidesDialog } from './components/ReplaceSlidesDialog';
+import { ScriptImportRow } from './components/ScriptImportRow';
 import { UploadCard, type RowError } from './components/UploadCard';
 import { checkDocumentSize } from './documentRows';
 import { hasSuggestion, withAdded, withRemoved, withSuggestions } from './keywordList';
@@ -31,7 +32,7 @@ import styles from './DocumentsPage.module.css';
 
 // 위 제목 줄 부제 — 진짜 화면과 받는 중(회색 자리) 화면이 같이 씀
 const SUBTITLE =
-  '제안서와 발표 자료(PPT)를 올리면, PPT 발표자 노트로 발표 스크립트 초안을 만들어 드려요.';
+  '제안서와 발표 자료(PPT)를 올리면 발표 스크립트 초안을 만들어 드려요. 발표 대본이 있으면 같이 올려 주세요.';
 
 export function DocumentsPage() {
   const proposalId = parseId(useParams().proposalId);
@@ -155,6 +156,13 @@ function Documents({ proposalId }: { proposalId: number }) {
             rowError={rowError}
             onUpload={handleUpload}
             onDelete={handleDelete}
+            extraRow={
+              <ScriptImportRow
+                proposalId={proposalId}
+                hasSlides={documents.some((document) => document.type === 'SLIDES')}
+                disabled={upload.isPending || remove.isPending}
+              />
+            }
           />
           <KeywordsCard
             keywords={keywords}
