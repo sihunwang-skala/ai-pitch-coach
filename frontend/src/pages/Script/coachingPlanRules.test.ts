@@ -52,6 +52,25 @@ describe('slideMessages — 이 장에 들어간 메시지', () => {
     }
   });
 
+  it('#378 전 응답(coachingSlideNo 칸 없음)은 예전처럼 slideNos의 장에 뜸 (#380 지원 님 리뷰)', () => {
+    const old: ScriptKeyword[] = [
+      { id: 21, text: '하루 380통 감소', slideNos: [4], messageId: 'M2' },
+      { id: 22, text: '두 장에 걸친 메시지', slideNos: [5, 6], messageId: 'M3' },
+      { id: 23, text: '대본에 없는 메시지', slideNos: [], messageId: 'M5' },
+    ];
+    expect(slideMessages(old, 4)).toEqual([{ messageId: 'M2', text: '하루 380통 감소' }]);
+    expect(slideMessages(old, 5)).toEqual([{ messageId: 'M3', text: '두 장에 걸친 메시지' }]);
+    expect(slideMessages(old, 6)).toEqual([{ messageId: 'M3', text: '두 장에 걸친 메시지' }]);
+    for (const slideNo of [1, 2, 3, 7]) expect(slideMessages(old, slideNo)).toEqual([]);
+  });
+
+  it('coachingSlideNo가 null이면 slideNos에 장이 있어도 숨김 — 칸 없음(undefined)과 다름', () => {
+    const hidden: ScriptKeyword[] = [
+      { id: 24, text: '하루 380통 감소', slideNos: [4], coachingSlideNo: null, messageId: 'M2' },
+    ];
+    expect(slideMessages(hidden, 4)).toEqual([]);
+  });
+
   it('엔진 ID가 없으면(null·칸 없음) 그 키워드의 사전 코칭은 받지 않음 (#330 은주 님)', () => {
     expect(slideMessages(KEYWORDS, 9)).toEqual([]);
   });
