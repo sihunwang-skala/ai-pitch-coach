@@ -81,4 +81,19 @@ got = observe_pause(w9, stt)
 assert (got["status"], got["value"]) == ("OBSERVED", 0.6), got
 # 같은 대사인데 숫자만 다르게 받아 적힌 자리는 여전히 다른 대사(위 9.5%·1/2 사례와 같은 규칙)
 assert observe_pause(plans[0], [dict(w, word=w["word"].replace("95", "85")) for w in words(.6)])["status"] == "UNAVAILABLE"
+# #376 지원 님 리뷰 1: 경계가 한 받아쓰기 조각 안("보관합니다. 이")이면 보류 — 짧은 '이'를 앞 대사 오차로 흡수하지 않음
+keep = {"kind": "PAUSE", "anchor_text": "이번 분기에는 상담 기록을 모두 보관합니다. 이 기록은 다음 분기 분석에 사용합니다."}
+split = [dict(word="이번 분기에는 상담 기록을 모두", start=1.0, end=2.4), dict(word="보관합니다. 이", start=2.4, end=3.2),
+         dict(word="기록은 다음 분기 분석에 사용합니다.", start=3.8, end=5.5)]
+assert observe_pause(keep, split)["status"] == "UNAVAILABLE"
+clean = [dict(word="이번 분기에는 상담 기록을 모두", start=1.0, end=2.4), dict(word="보관합니다.", start=2.4, end=3.2),
+         dict(word="이 기록은 다음 분기 분석에 사용합니다.", start=3.8, end=5.5)]
+assert observe_pause(keep, clean)["status"] == "OBSERVED"
+# #376 지원 님 리뷰 2: 부호가 다른 수치는 다른 대사("-5%" ≠ "+5%")
+sign = {"kind": "PAUSE", "anchor_text": "지난 분기 대비 영업 이익률은 -5%입니다. 다음은 비용입니다."}
+def said_rate(v):
+    return [dict(word=f"지난 분기 대비 영업 이익률은 {v}입니다.", start=1.0, end=3.0), dict(word="다음은 비용입니다.", start=3.6, end=4.5)]
+assert observe_pause(sign, said_rate("+5%"))["status"] == "UNAVAILABLE"
+assert observe_pause(sign, said_rate("5%"))["status"] == "UNAVAILABLE"
+assert observe_pause(sign, said_rate("-5%"))["status"] == "OBSERVED"
 print("근거 있는 PAUSE 후보와 같은 문장 경계의 3상태 관측 통과")

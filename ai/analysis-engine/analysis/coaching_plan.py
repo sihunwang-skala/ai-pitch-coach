@@ -91,7 +91,7 @@ def normalized(text):
 # 숫자는 유사도와 따로 정확히 같아야 함(_NUMS) — "1/2"를 "12"로, "95%"를 "9.5%"로 말한 자리는 같은 대사로 보지 않음
 MATCH_MIN = 0.85
 MAX_SPAN = 1.4  # 한 대사에 맞춰 볼 받아쓰기 길이 상한(대사 글자 수의 배수)
-_NUMS = re.compile(r"\d[\d,./]*%?")
+_NUMS = re.compile(r"[-+−]?\d[\d,./]*%?")  # 부호도 값의 일부("-5%" ≠ "+5%", #376 지원 님 리뷰 2)
 
 
 def _word_parts(words):
@@ -138,6 +138,21 @@ def locate_line(line, parts):
     return "many" if best is None else best[1]
 
 
+def _clean_boundary(parts, i1, j1, j2, lines):
+    """두 대사(lines)를 붙인 글을 받아쓰기 단어 i1..j2에 맞췄을 때, 뒤 대사 첫 글자가 단어 j1+1의 첫 글자에 놓이나."""
+    from difflib import SequenceMatcher
+    window = "".join(p for p, _ in parts[i1:j2 + 1])
+    edge = sum(len(p) for p, _ in parts[i1:j1 + 1])  # 받아쓰기에서 뒤 단어가 시작하는 자리
+    target = "".join(lines)
+    pivot = len(lines[0])  # 대사에서 뒤 대사가 시작하는 자리
+    blocks = SequenceMatcher(None, window, target, autojunk=False).get_matching_blocks()
+    at = next((a + pivot - b for a, b, n in blocks if b <= pivot < b + n), None)
+    if at is None:  # 뒤 대사 첫 글자가 받아쓰기와 안 맞음 → 그다음 맞는 글자로
+        nxt = next(((a, b) for a, b, n in blocks if n and b > pivot), None)
+        at = None if nxt is None else nxt[0] - (nxt[1] - pivot)
+    return at == edge
+
+
 def observe_pause(plan, words):
     """선택 구간의 양쪽 대사가 유일하게 정렬되고 그 경계의 단어 시각이 있을 때만 판정한다.
 
@@ -162,6 +177,11 @@ def observe_pause(plan, words):
     best = _unique(pairs, lambda c: (c[1], c[3]))
     if best is None:
         return unavailable("이 구간에서 두 대사의 위치를 하나로 확인하기 어려워요.")
+    # 경계가 한 받아쓰기 조각 안에 있으면("보관합니다. 이") 문장 사이 시각을 알 수 없음 — 비슷한 정도만 보면 짧은 '이'를 앞 대사의
+    # 오차로 흡수해 '이' 뒤 간격을 쉼으로 잘못 잰다(#376 지원 님 리뷰 1). 두 대사를 붙인 글을 받아쓰기 구간에 맞춰 보고, 뒤 대사의
+    # 첫 글자가 놓인 자리가 뒤 대사 첫 단어의 시작과 같을 때만 잰다
+    if not _clean_boundary(parts, best[1], best[2], best[3], lines):
+        return unavailable("선택 대사의 시작이나 끝이 전사 단어와 일치하지 않아요.")
     left, right = parts[best[2]][1], parts[best[2] + 1][1]
     a, b = left.get("end"), right.get("start")
     if not all(isinstance(t, (float, int)) and math.isfinite(t) for t in (a, b)) or b < a:
