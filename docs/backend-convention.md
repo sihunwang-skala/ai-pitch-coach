@@ -246,9 +246,11 @@ public enum ErrorCode {
 
 ## 10. DB 스키마 바꾸기
 
-- 표·칸은 지금처럼 `ddl-auto: update`가 엔티티를 보고 만들고 더합니다.
-- `update`가 **못 하는 것**만 Flyway 마이그레이션(`src/main/resources/db/migration/V{번호}__{설명}.sql`)으로 씁니다. 서버가 뜰 때 Hibernate보다 먼저, 파일마다 한 번만 돕니다.
-  - 대표 예: **enum에 값을 더할 때.** Hibernate가 `@Enumerated(STRING)` 칸에 만든 허용 값 CHECK 제약(`표_칸_check`)을 `update`는 고치지 않아서, 이미 있는 DB에 새 값이 안 들어갑니다 → 그 제약을 새 값까지 넣어 바꾸는 파일을 추가 (예: `V1__attempt_fail_reason_add_video_values.sql`, `V2__attempt_video_source_add_engine.sql`)
-  - 표가 아직 없는 새 DB에서도 돌기 때문에 `to_regclass('표')`로 표가 있을 때만 바꿉니다. 새 DB는 Hibernate가 새 값까지 든 제약으로 만듭니다.
+- 표·칼럼·인덱스·제약이 바뀌면 엔티티와 같은 변경에 Flyway SQL(`backend/src/main/resources/db/migration/V{번호}__{설명}.sql`)을 포함합니다. Flyway가 먼저 적용되고 Hibernate는 `validate`로 매핑을 검사합니다. enum에 값을 더할 때는 PostgreSQL CHECK 제약도 함께 변경합니다.
+- V5는 제안 삭제 후 정리 작업을 저장하는 `proposal_cleanup_task` 테이블을 만듭니다. V6는 빈 DB에 기존 Hibernate 관리 업무 테이블을 생성하고 기존 테이블은 보존합니다. **운영에는 V5와 V6를 이 순서로 적용합니다.**
+  1. [제안 삭제 후 정리 작업 PR #256](https://github.com/Skala4FinalG3-1/Skala4FinalG3-1/pull/256)을 먼저 `develop`에 병합합니다. 그다음 V6 변경을 병합하고 후보 이미지 안에 `V5__proposal_cleanup_task.sql`과 `V6__create_presentation_tables.sql`이 모두 포함됐는지 확인합니다. V6만 먼저 적용하면 후속 배포의 V5는 이미 적용된 버전보다 낮아집니다.
+  2. 운영과 같은 PostgreSQL 버전에 격리된 스키마 복제본을 준비합니다. 업무 스키마와 현재 Flyway 이력·체크섬을 포함합니다.
+  3. 복제본에서 후보 이미지를 `SPRING_JPA_HIBERNATE_DDL_AUTO=validate`로 시작합니다. V5와 V6의 성공 이력, `proposal_cleanup_task`의 테이블·인덱스, 재시작을 확인합니다. 빈 DB에 같은 이미지로 만든 구조와 칼럼·PK·FK·UNIQUE·CHECK·인덱스를 대조하고 차이가 있으면 새 마이그레이션에서 보정합니다.
+  4. 대조가 끝나면 운영 매니페스트의 기존 `update` 재정의를 제거하고 검증한 이미지를 배포합니다. 이전 이미지는 자체 기본값을 사용하고, 새 이미지는 Hibernate 스키마 검증을 사용합니다.
 - 이미 머지된 마이그레이션 파일은 고치지 않습니다(Flyway가 체크섬으로 막음). 바꿀 게 있으면 다음 번호로 새 파일.
 - 마이그레이션은 Testcontainers 시험(임시 PostgreSQL, Docker 필요)으로 옛 DB·새 DB·다시 켜기를 확인합니다 (`AttemptFailReasonMigrationTest`).
