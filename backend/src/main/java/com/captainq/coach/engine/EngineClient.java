@@ -558,16 +558,19 @@ public class EngineClient {
 
     /**
      * 받아쓰기 세션 지우기 (DELETE /api/live/sessions/{live_id}, 엔진 #269) — 제안을 지울 때 엔진 메모리의 녹화 중 전사를 치움.
-     * 지웠거나 이미 없으면(엔진은 200 deleted=false, 혹시 404여도) true. 연결 실패·5xx·그 밖의 거절이면 false → 정리 작업이 다시 시도
+     * 200에 deleted(true 지움 · false 이미 없음)가 오면 true. 그 밖(404·5xx·연결 실패·deleted 없는 응답)은 false → 정리 작업이 다시 시도.
+     * 404는 "세션이 없음"이 아님: #269는 없는 세션에도 200 deleted=false를 줌 → 404는 이 API가 없는 옛 엔진(롤백·배포 전)이라 지운 게 아님 (#256 지원 님 리뷰)
      */
     public boolean deleteLiveSession(String liveId) {
         try {
-            engineRestClient.delete()
+            Map<?, ?> response = engineRestClient.delete()
                     .uri("/api/live/sessions/{liveId}", liveId)
                     .retrieve()
-                    .toBodilessEntity();
-            return true;
-        } catch (HttpClientErrorException.NotFound e) {
+                    .body(Map.class);
+            if (response == null || !(response.get("deleted") instanceof Boolean)) {
+                log.warn("엔진 받아쓰기 세션 지우기 응답에 deleted가 없음: liveId={}", liveId);
+                return false;
+            }
             return true;
         } catch (RestClientException e) {
             log.warn("엔진 받아쓰기 세션을 지우지 못함: liveId={} error={}", liveId, e.getClass().getSimpleName());

@@ -353,15 +353,21 @@ class EngineClientTest {
     // ── 실시간 받아쓰기 (Q&A 연동) ──
 
     @Test
-    void 받아쓰기_세션_지우기는_지웠거나_없으면_true_엔진_오류면_false() { // 제안 삭제의 정리 작업이 false면 다시 시도
+    void 받아쓰기_세션_지우기는_200_deleted만_성공이고_404_5xx는_실패() { // 제안 삭제의 정리 작업이 false면 다시 시도
+        server.expect(requestTo("http://engine/api/live/sessions/a0")).andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("{\"live_id\": \"a0\", \"deleted\": true}", MediaType.APPLICATION_JSON));
         server.expect(requestTo("http://engine/api/live/sessions/a1")).andExpect(method(HttpMethod.DELETE))
-                .andRespond(withSuccess("{\"live_id\": \"a1\", \"deleted\": false}", MediaType.APPLICATION_JSON));
-        server.expect(requestTo("http://engine/api/live/sessions/a2")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+                .andRespond(withSuccess("{\"live_id\": \"a1\", \"deleted\": false}", MediaType.APPLICATION_JSON)); // 이미 없음
+        server.expect(requestTo("http://engine/api/live/sessions/a2")).andRespond(withStatus(HttpStatus.NOT_FOUND)); // 옛 엔진
         server.expect(requestTo("http://engine/api/live/sessions/a3")).andRespond(withServerError());
+        server.expect(requestTo("http://engine/api/live/sessions/a4"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON)); // deleted가 없으면 지웠는지 모름
 
+        assertThat(engineClient.deleteLiveSession("a0")).isTrue();
         assertThat(engineClient.deleteLiveSession("a1")).isTrue();
-        assertThat(engineClient.deleteLiveSession("a2")).isTrue();
+        assertThat(engineClient.deleteLiveSession("a2")).isFalse();
         assertThat(engineClient.deleteLiveSession("a3")).isFalse();
+        assertThat(engineClient.deleteLiveSession("a4")).isFalse();
     }
 
     @Test
