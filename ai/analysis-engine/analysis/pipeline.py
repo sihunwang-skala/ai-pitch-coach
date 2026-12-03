@@ -165,10 +165,12 @@ def pick_slide_marks(timeline, video_marks, estimated):
     입력: timeline (분석 요청), video_marks (slide_video.detect 결과, source="video"), estimated (script.slide_marks: [{"n","t"}] 또는 None)
     출력: (slide_info에 넘길 timeline, 경고 문장 또는 None). video_marks는 고치지 않고 복사본을 고친다
       ① 표시가 없으면 timeline 그대로
-      ② 표시가 0초 하나뿐이고 쪽도 못 알아봤으면(PPT가 안 찍힌 영상) 쓸 수 있는 대본 추정(시각 있음)이 있을 때만 대본 추정으로
+      ② 표시가 0초 하나뿐이고 쪽도 못 알아봤고 실측 끝(end)도 없으면(PPT가 안 찍힌 영상) 쓸 수 있는 대본 추정(시각 있음)이 있을 때만
+         대본 추정으로. 실측 끝이 있으면 그 구간을 지키고 그 안의 대사로만 장 번호를 본다 (#348 지원)
       ③ 실제 전환이 잡혔으면 쪽을 못 알아봐도 영상 구간 경계·slide_id(다시 돌아간 장)는 그대로 둔다 (#348 지원)
       ④ 못 알아본 구간은 그 구간 안(m.t − SCRIPT_PAGE_SLACK ≤ 첫 대사 < 다음 표시)에서 말하기 시작한 대본 장으로만 채운다
          → 장을 넘기고 몇 초 뒤에 말을 시작해도 앞 장 번호로 채우지 않음 (#348 은주·지원)
+         전환 직전 1초 안의 대사는 앞·뒤 구간 어느 쪽 것인지 정할 수 있을 때만 한 번 쓴다 (_script_page_in)
          구간 끝은 다음 표시와 그 구간의 실측 끝(m.end, PPT가 사라진 시각) 중 이른 쪽 — slide_info와 같은 끝 (#348 지원)
       ⑤ 같은 slide_id(다시 돌아간 장)는 쪽이 갈리지 않게: 영상이 알아본 쪽이 있으면 그것을, 없으면 앞선 방문의 추정을 따르고,
          앞선 추정과 이번 대본 추정이 다르면 채우지 않는다 (#348 지원)
@@ -179,7 +181,8 @@ def pick_slide_marks(timeline, video_marks, estimated):
         return timeline, None
     known = sorted((e for e in estimated or [] if e.get("t") is not None), key=lambda e: e["t"])
     marks = [dict(m) for m in video_marks]
-    if len(marks) == 1 and marks[0].get("page") is None and known:
+    # 실측 끝(end)이 있으면 영상이 "여기까지 PPT가 보였다"를 잰 것이라 표시 하나여도 버리지 않는다 (#348 지원)
+    if len(marks) == 1 and marks[0].get("page") is None and marks[0].get("end") is None and known:
         return timeline, "영상에서 발표 자료의 쪽을 알아보지 못해 장 구분은 대본으로 추정했습니다"
     # 같은 slide_id(영상에서 같은 장으로 본 구간)의 쪽: 영상이 직접 알아본 쪽이 있으면 그것이 기준 (어느 방문이든)
     confirmed = {m["slide_id"]: m["page"] for m in reversed(marks)
@@ -192,8 +195,7 @@ def pick_slide_marks(timeline, video_marks, estimated):
         end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
         if m.get("end") is not None:
             end = min(end, m["end"])
-        inside = [e for e in known if m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < end]
-        page = inside[0]["n"] if inside else None
+        page = _script_page_in(marks, i, end, known)
         sid = m.get("slide_id")
         if sid in confirmed:
             page = confirmed[sid]  # 영상이 알아본 쪽이 대본 추정보다 먼저 — 같은 장의 방문끼리 쪽이 갈리지 않게 (#348 지원)
@@ -207,6 +209,32 @@ def pick_slide_marks(timeline, video_marks, estimated):
             if sid is not None:
                 guessed.setdefault(sid, page)
     return {**timeline, "slides": marks}, None
+
+
+def _script_page_in(marks, i, end, known):
+    """i번째 영상 구간 안에서 말하기 시작한 첫 대본 장 번호. 없거나 어느 구간 것인지 정할 수 없으면 None.
+
+    전환 직전 SCRIPT_PAGE_SLACK초 안의 대사는 앞·뒤 두 구간의 후보가 된다 (#348 지원). 그런 대사는 한 번만 쓴다:
+      - 옆 구간의 쪽을 알고 그 쪽이 이 대사의 장과 같으면 → 옆 구간 것 (건너뜀)
+      - 옆 구간의 쪽을 알고 다르면 → 이 구간 것
+      - 옆 구간의 쪽을 모르면 → 정할 수 없음 (None, 뒤의 대사도 보지 않음)
+    """
+    m = marks[i]
+    next_t = marks[i + 1]["t"] if i + 1 < len(marks) else None
+    for e in known:
+        if not m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < end:
+            continue
+        if e["t"] < m["t"] and i > 0:  # 앞 구간과 겹치는 대사
+            other = marks[i - 1].get("page")
+        elif next_t is not None and e["t"] >= next_t - SCRIPT_PAGE_SLACK:  # 뒤 구간과 겹치는 대사
+            other = marks[i + 1].get("page")
+        else:
+            return e["n"]
+        if other is None:
+            return None
+        if other != e["n"]:
+            return e["n"]
+    return None
 
 
 def slide_info(timeline, duration, messages, findings, project, words=None):

@@ -120,6 +120,40 @@ class PickSlideMarksTest(unittest.TestCase):
         used, _ = pipeline.pick_slide_marks({}, marks, estimated)
         self.assertEqual(pages(used), [1, 2, None])
 
+    def test_single_mark_with_measured_end_is_kept(self):
+        # 지원 님 재현: 영상 60초, 표시 t=0·end=28·쪽 미상, 대본 대사 2초·35초 → 0~28초 한 구간을 지키고 그 안의 대사(1장)만 씀
+        marks = [{**mark(0.0, 1, None, 1), "end": 28.0}]
+        used, warning = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 2.0}, {"n": 2, "t": 35.0}])
+        self.assertIsNone(warning)
+        self.assertEqual(pages(used), [1])
+        slides = pipeline.slide_info(used, 60, None, [], None)
+        self.assertEqual([(s["start"], s["end"]) for s in slides], [(0.0, 28.0)])
+
+    def test_single_mark_with_measured_end_and_no_line_inside_stays_unknown(self):
+        marks = [{**mark(0.0, 1, None, 1), "end": 28.0}]
+        used, warning = pipeline.pick_slide_marks({}, marks, [{"n": 2, "t": 35.0}])
+        self.assertIsNone(warning)
+        self.assertEqual(pages(used), [None])
+
+    def test_line_just_before_a_transition_is_not_given_to_both_segments(self):
+        # 지원 님 재현: 10~20초·20~40초 둘 다 쪽 미상, 3장 첫 대사 19.5초 → 어느 구간 것인지 정할 수 없어 둘 다 비움 (예전 3장 → ?)
+        marks = [mark(0.0, 1, 1, 1), mark(10.0, 2, None, 2), mark(20.0, 3, None, 3)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.0}, {"n": 3, "t": 19.5}])
+        self.assertEqual(pages(used), [1, None, None])
+
+    def test_line_just_before_a_transition_goes_to_the_next_segment_when_decidable(self):
+        # 앞 구간이 자기 대사(2장)로 채워졌으면 전환 직전 대사(3장)는 뒤 구간 것
+        marks = [mark(0.0, 1, 1, 1), mark(10.0, 2, None, 2), mark(20.0, 3, None, 3)]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 11.0}, {"n": 3, "t": 19.5}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, 3])
+
+    def test_line_just_before_a_known_next_page_is_not_used_for_the_segment_before(self):
+        # 뒤 구간의 쪽을 영상이 알아봤고 그 쪽이 이 대사의 장과 같으면 앞 구간에 붙이지 않음
+        marks = [mark(0.0, 1, 1, 1), mark(10.0, 2, None, 2), mark(20.0, 3, 3, 3)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.0}, {"n": 3, "t": 19.5}])
+        self.assertEqual(pages(used), [1, None, 3])
+
     def test_known_pages_untouched_and_input_not_mutated(self):
         marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
         estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 26.0}]
