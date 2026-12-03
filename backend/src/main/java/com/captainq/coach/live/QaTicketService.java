@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 마지막으로 분석이 끝난 회차의 발표를 골라 Q&A POST /api/talk/{talk_id}/ticket을 대신 부름 (서버 토큰은 백엔드에만).
  * 발표(talk_id): 녹화로 한 회차면 실시간 받아쓰기 세션 번호(liveId), 영상을 올린 회차면 "attempt-{회차 id}".
  * Q&A가 발표를 모르면(409 unknown_talk — 다시 켜짐·6시간 지남·올린 영상이라 처음부터 없음) 리포트로 다시 만듦:
- * start(RFP·제안서) → 문서 재료 → end(리포트 전사) → 리포트 재료 → 접속권 다시. 엔진·Q&A 호출이라 트랜잭션 밖
+ * start(RFP·제안서) → 문서 재료 → end(리포트 전사) → 리포트 재료(질문 재료·발표 미흡 지적) → 접속권 다시. 엔진·Q&A 호출이라 트랜잭션 밖
  */
 @Slf4j
 @Component
@@ -75,6 +75,12 @@ public class QaTicketService {
             qaTalkClient.sendEnd(source.talkId(), reportTranscript(source.reportJson()), 0, 0, 1);
         } catch (RuntimeException e) {
             log.warn("접속권 전에 최종 전사를 보내지 못함: attemptId={} error={}", source.attemptId(), e.getClass().getSimpleName());
+        }
+        // 분석 뒤 보낸 발표 미흡 지적이 최종 전사보다 먼저 가서 문장을 못 찾았을 수 있음 → 한 번 더 (Q&A가 이미 받은 지적은 거름, #300)
+        try {
+            liveQaRelay.sendFindings(source.talkId(), source.reportJson());
+        } catch (RuntimeException e) {
+            log.warn("접속권 전에 발표 미흡 지적을 보내지 못함: attemptId={} error={}", source.attemptId(), e.getClass().getSimpleName());
         }
     }
 

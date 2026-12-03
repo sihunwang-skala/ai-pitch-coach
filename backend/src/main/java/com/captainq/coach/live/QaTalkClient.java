@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,8 @@ import java.util.Optional;
 
 /**
  * 꼬리질문(Q&A) 서버로 발표 글을 넘김 (ai/qa-lab/docs/QA_SERVICE_API.md, 12/1 시훈 님).
- * 순서: /api/talk/start(반드시 먼저) → /api/talk/chunk(발표 중) → /api/talk/end(녹화 끝), 질문 재료 /api/qa_materials(시작 뒤 아무 때나).
+ * 순서: /api/talk/start(반드시 먼저) → /api/talk/chunk(발표 중) → /api/talk/end(녹화 끝), 질문 재료 /api/qa_materials(시작 뒤 아무 때나),
+ * 발표 미흡 지적 /api/talk/delivery(분석이 끝난 뒤).
  * talk_id = 엔진 받아쓰기 세션 번호(liveId). Q&A는 같은 요청을 다시 받으면 무시해서, 실패하면 같은 내용 그대로 다시 보냄.
  * 보내기가 실패해도 녹화·분석은 계속: 예외를 던지지 않고 결과만 돌려줌 (Q&A는 부가 기능). 글 내용은 로그에 안 남김 (보안 가이드 7절)
  */
@@ -35,6 +37,7 @@ public class QaTalkClient {
     // Q&A 서버의 글 길이 한도 (QA_SERVICE_API.md, talks.py LIMITS). 넘으면 413이라 미리 자름
     static final int MAX_DOC_CHARS = 200_000;
     static final int MAX_MESSAGES = 20;
+    static final int MAX_FINDINGS = 500; // 발표 미흡 지적 수 한도 (talks.py LIMITS rows)
 
     private final RestClient restClient; // baseUrl이 비어 있으면 null (보내지 않음)
     private final JsonMapper jsonMapper;
@@ -121,6 +124,25 @@ public class QaTalkClient {
         body.put("talk_id", talkId);
         body.put("qa_materials", qaMaterials);
         return post("/api/qa_materials", talkId, body, attempts);
+    }
+
+    /**
+     * 발표평가의 미흡한 순간 (POST /api/talk/delivery, #300 시훈 님). 엔진 리포트 findings[] 그대로 — 지적마다 그때 말하던 문장(quote)이
+     * 붙어 옴(엔진 #309). Q&A가 말 관련 개선 지적만 골라 그 순간의 핵심을 묻는 질문·꼬리질문으로 만들고, 나머지(시선·몸짓 등)는 ignored로 셈.
+     * 같은 지적은 Q&A가 걸러서 다시 보내도 됨. Q&A 한도(MAX_FINDINGS)를 넘으면 422라 앞에서부터 자름
+     */
+    public QaResult sendDelivery(String talkId, JsonNode findings, int attempts) {
+        List<JsonNode> rows = new ArrayList<>();
+        for (JsonNode finding : findings) {
+            if (rows.size() >= MAX_FINDINGS) {
+                break;
+            }
+            rows.add(finding);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("talk_id", talkId);
+        body.put("findings", rows);
+        return post("/api/talk/delivery", talkId, body, attempts);
     }
 
     /**

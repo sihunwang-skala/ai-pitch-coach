@@ -171,7 +171,8 @@ public class LiveQaRelay {
         }
     }
 
-    // 분석이 끝남: 리포트의 질문 재료(qa_materials, 형식 1.8)를 같은 발표로 Q&A에 보냄. 실시간 받아쓰기 없이 올린 영상이면 안 보냄
+    // 분석이 끝남: 리포트의 질문 재료(qa_materials, 형식 1.8)와 구간 지적(findings)을 같은 발표로 Q&A에 보냄.
+    // 실시간 받아쓰기 없이 올린 영상이면 안 보냄 (그 발표는 질의응답을 시작할 때 QaTicketService가 리포트로 만들며 보냄)
     public void sendQaMaterials(Long attemptId, String reportJson) {
         if (!qaTalkClient.isEnabled()) {
             return;
@@ -207,12 +208,32 @@ public class LiveQaRelay {
         return result;
     }
 
-    // 리포트의 질문 재료를 Q&A로 (분석이 끝난 뒤·Q&A 발표를 다시 만들 때)
+    // 리포트의 질문 재료와 발표 미흡한 순간을 Q&A로 (분석이 끝난 뒤·Q&A 발표를 다시 만들 때). 둘 다 Q&A가 같은 것은 걸러서 다시 보내도 됨
     void sendReportMaterials(String talkId, String reportJson) {
-        JsonNode materials = jsonMapper.readTree(reportJson).path("qa_materials");
+        JsonNode report = jsonMapper.readTree(reportJson);
+        JsonNode materials = report.path("qa_materials");
         if (materials.isArray() && !materials.isEmpty()) {
             qaTalkClient.sendQaMaterials(talkId, materials, MATERIALS_ATTEMPTS);
         }
+        sendFindings(talkId, report);
+    }
+
+    /**
+     * 리포트의 구간 지적(findings[])을 Q&A로 → 말이 흔들린 순간을 묻는 질문·꼬리질문 (#300 시훈 님, 엔진 #309가 quote를 붙임).
+     * Q&A는 그 문장을 발표 글에서 찾아서, 발표 글이 먼저 가 있어야 함 — 분석은 녹화 끝(end)보다 늦게 끝나고, 다시 만들 때는 end 뒤에 부름.
+     * 그래도 끝(end)보다 먼저 와서 문장을 못 찾은 지적은 Q&A가 기억하지 않아서, 접속권 줄 때 한 번 더 보냄 (QaTicketService)
+     */
+    void sendFindings(String talkId, String reportJson) {
+        sendFindings(talkId, jsonMapper.readTree(reportJson));
+    }
+
+    private void sendFindings(String talkId, JsonNode report) {
+        JsonNode findings = report.path("findings");
+        if (!findings.isArray() || findings.isEmpty()) {
+            return;
+        }
+        QaResult result = qaTalkClient.sendDelivery(talkId, findings, MATERIALS_ATTEMPTS);
+        log.info("발표 미흡 지적을 Q&A로 보냄: talkId={} findings={} result={}", talkId, findings.size(), result);
     }
 
     // 녹화 중 세션의 Q&A 시작: startTalk가 되면 세션에 표시 (그 뒤 조각 글을 보냄). 실패해도 녹화는 계속 (로그만)

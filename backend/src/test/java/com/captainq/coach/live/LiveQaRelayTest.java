@@ -15,7 +15,9 @@ import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.proposal.Proposal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -322,11 +324,41 @@ class LiveQaRelayTest {
     }
 
     @Test
+    void 분석이_끝나면_리포트의_구간_지적도_그대로_Q_A로_보냄() { // 말이 흔들린 순간 → 질문·꼬리질문 (#300 시훈 님, quote는 엔진 #309)
+        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
+        String report = "{\"qa_materials\": [], \"findings\": [{\"code\": \"SLOW_SPEECH\", \"type\": \"improve\","
+                + " \"start\": 12.0, \"end\": 22.0, \"slide\": 3, \"quote\": \"기본 단계에 35퍼센트를 배정하고\"},"
+                + " {\"code\": \"GAZE_AWAY\", \"type\": \"improve\", \"start\": 30.0, \"end\": 34.0}]}";
+
+        relay.sendQaMaterials(5L, report);
+
+        ArgumentCaptor<JsonNode> findings = ArgumentCaptor.forClass(JsonNode.class);
+        verify(qaTalkClient).sendDelivery(eq("abc123"), findings.capture(), anyInt());
+        // 고르지 않고 그대로 (어떤 지적을 질문으로 쓸지는 Q&A가 정함 — 시선 등은 Q&A가 ignored로 셈)
+        assertThat(findings.getValue()).hasSize(2);
+        assertThat(findings.getValue().get(0).path("quote").asString()).isEqualTo("기본 단계에 35퍼센트를 배정하고");
+        verify(qaTalkClient, never()).sendQaMaterials(anyString(), any(), anyInt()); // 질문 재료가 비면 안 보냄 (예전 그대로)
+    }
+
+    @Test
+    void 구간_지적이_없거나_목록이_아니면_보내지_않음() {
+        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
+
+        relay.sendQaMaterials(5L, "{\"qa_materials\": [{\"key\": \"rfp-1\"}], \"findings\": []}");
+        relay.sendQaMaterials(5L, "{\"qa_materials\": [{\"key\": \"rfp-1\"}], \"findings\": {\"code\": \"X\"}}");
+        relay.sendQaMaterials(5L, "{\"qa_materials\": [{\"key\": \"rfp-1\"}]}"); // 예전 리포트
+
+        verify(qaTalkClient, never()).sendDelivery(anyString(), any(), anyInt());
+        verify(qaTalkClient, times(3)).sendQaMaterials(eq("abc123"), any(), anyInt());
+    }
+
+    @Test
     void 리포트가_깨져_있어도_질문_재료_보내기는_예외를_던지지_않음() { // 리포트 저장은 이미 끝남
         when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
 
         relay.sendQaMaterials(5L, "{깨진");
 
         verify(qaTalkClient, never()).sendQaMaterials(anyString(), any(), anyInt());
+        verify(qaTalkClient, never()).sendDelivery(anyString(), any(), anyInt());
     }
 }
