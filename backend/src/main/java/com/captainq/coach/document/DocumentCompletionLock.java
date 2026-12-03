@@ -2,7 +2,8 @@ package com.captainq.coach.document;
 
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.stereotype.Component;
 
@@ -11,14 +12,15 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.concurrent.Semaphore;
 
+@Slf4j
 @Component
 class DocumentCompletionLock {
     // Dedicated physical sessions: holding a lock cannot starve the application's transaction pool.
     private final DataSource sessions;
     private final Semaphore slots = new Semaphore(4);
 
-    DocumentCompletionLock(DataSourceProperties properties) {
-        sessions = properties.initializeDataSourceBuilder().type(DriverManagerDataSource.class).build();
+    DocumentCompletionLock(JdbcConnectionDetails details) {
+        sessions = new DriverManagerDataSource(details.getJdbcUrl(), details.getUsername(), details.getPassword());
     }
 
     interface Lease extends AutoCloseable {
@@ -53,7 +55,7 @@ class DocumentCompletionLock {
         try {
             if (connection != null) connection.close(); // PostgreSQL releases session locks on disconnect.
         } catch (SQLException e) {
-            throw new IllegalStateException("문서 처리 연결을 닫지 못했습니다", e);
+            log.warn("문서 처리 전용 DB 연결을 닫지 못했습니다: SQLState={}", e.getSQLState());
         } finally {
             slots.release();
         }

@@ -80,7 +80,7 @@ class DocumentCompleteRaceTest {
 
     @Test
     void independentBackendSessionsExcludeTheSameUploadAndReleaseOnClose() {
-        var properties = app.getBean(org.springframework.boot.jdbc.autoconfigure.DataSourceProperties.class);
+        var properties = app.getBean(org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails.class);
         var first = new DocumentCompletionLock(properties);
         var second = new DocumentCompletionLock(properties);
         try (var held = first.acquire("shared-upload")) {
@@ -93,6 +93,23 @@ class DocumentCompleteRaceTest {
         try (var retried = second.acquire("shared-upload")) {
             assertThat(retried).isNotNull();
         }
+    }
+
+    @Test
+    void 다른_서버가_완료하는_자료는_잠금이_풀리면_같은_문서를_반환한다() {
+        Long id = proposalRepository.save(Proposal.builder().title("완료 재시도").build()).getId();
+        String key = documentStorage.newUploadKey(id, DocumentType.RFP, "자료.pdf");
+        objectStorage.put(key, PDF, "application/pdf");
+        var request = new DocumentCompleteRequest(DocumentType.RFP, "자료.pdf", key);
+        var lock = app.getBean(DocumentCompletionLock.class);
+        try (var held = lock.acquire(documentStorage.verifiedKeyOf(key))) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> documentUploader.completeUpload(id, request))
+                    .isInstanceOfSatisfying(com.captainq.coach.global.exception.BusinessException.class, e ->
+                            assertThat(e.getErrorCode()).isEqualTo(com.captainq.coach.global.exception.ErrorCode.DOCUMENT_PROCESSING_BUSY));
+        }
+        var saved = documentUploader.completeUpload(id, request);
+        assertThat(documentUploader.completeUpload(id, request).id()).isEqualTo(saved.id());
+        assertThat(documentRepository.findAllByProposalId(id)).hasSize(1);
     }
 
     @AfterAll
