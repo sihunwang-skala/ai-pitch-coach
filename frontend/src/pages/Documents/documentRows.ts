@@ -17,11 +17,11 @@ export interface UploadRowMeta {
 
 // 올릴 수 있는 파일 크기(MB, 1MB = 1024 × 1024 바이트) — 종류마다 다름 (12/3 인서 님)
 // 백엔드 DocumentStorage.MAX_TEXT_DOCUMENT_BYTES · MAX_SLIDES_BYTES와 같음. 바꾸면 같이 바꾸기
-// RFP·제안서 80MB: 엔진 글 뽑기가 80MB 넘는 파일을 거절해서 그 값과 같게 둠 (엔진 한도를 올리면 같이 올리기)
+// RFP·제안서 300MB: 엔진 글 뽑기 한도(320MB)보다 작게 (엔진 #295 배포 뒤 80→300). 엔진 한도는 늘 이보다 커야 함
 // 서버도 업로드 주소를 줄 때 막지만, 보내기 전에 화면에서 먼저 알려 줌 (파일은 S3로 바로 가서 인그레스 한도와는 상관없음)
 export const MAX_DOCUMENT_MB: Record<DocumentType, number> = {
-  PROPOSAL_DOC: 80,
-  RFP: 80,
+  PROPOSAL_DOC: 300,
+  RFP: 300,
   SLIDES: 300,
 };
 

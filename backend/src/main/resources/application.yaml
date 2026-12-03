@@ -10,7 +10,7 @@ spring:
   servlet:
     multipart:
       # 백엔드로 바로 받는 multipart 한도: 예전 문서 올리기(Swagger 시험용)·분석 시작의 timeline.
-      # 화면의 문서(80MB·300MB)·영상(1GB)은 S3로 바로 올라가서 이 한도와 상관없음. 배포 인그레스(proposals)도 50m이라 같이 둠
+      # 화면의 문서(300MB)·영상(1GB)은 S3로 바로 올라가서 이 한도와 상관없음. 배포 인그레스(proposals)도 50m이라 같이 둠
       max-file-size: 50MB
       max-request-size: 50MB
   flyway: # 스키마 변경은 db/migration에서 관리하고 Hibernate 기동 전에 적용

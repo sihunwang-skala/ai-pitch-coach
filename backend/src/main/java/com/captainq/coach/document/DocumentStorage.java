@@ -45,11 +45,11 @@ public class DocumentStorage {
 
     // 올릴 수 있는 크기 — 종류마다 다름 (12/3 인서 님). 문구는 ErrorCode.TEXT_DOCUMENT_TOO_LARGE · SLIDES_TOO_LARGE,
     // 화면은 documentRows.ts의 MAX_DOCUMENT_MB와 같음. 바꾸면 셋을 같이 바꾸기.
-    // RFP·제안서 80MiB: 엔진 글 뽑기(/api/extract, server.py extract_text)가 80 * 1024 * 1024 바이트를 넘으면 거절해서 그 값과 똑같이 둠.
-    //   엔진 한도를 올리면 여기도 같이 올리기 (안 맞으면 엔진이 400 → 백엔드는 빈 글로 넣어서 숫자 대조·질문에 글이 빠짐)
+    // RFP·제안서 300MiB: 엔진 글 뽑기(/api/extract, server.py EXTRACT_MAX_MB 기본 320MB)보다 작게 (엔진 #295 배포 뒤 80→300, 12/3).
+    //   엔진 한도는 늘 이 값보다 커야 함 (작으면 엔진이 400 → 백엔드는 빈 글로 넣어서 숫자 대조·질문에 글이 빠짐)
     // 발표 자료 300MiB: 엔진은 임시 파일로 받아 크기 한도가 없음
     // 이만큼 크면 메모리에 통째로 올리지 않음: 읽을 때는 readToTempFile로 임시 파일에 받아 파일 그대로 씀
-    public static final long MAX_TEXT_DOCUMENT_BYTES = 80L * 1024 * 1024;
+    public static final long MAX_TEXT_DOCUMENT_BYTES = 300L * 1024 * 1024;
     public static final long MAX_SLIDES_BYTES = 300L * 1024 * 1024;
 
     // 그 종류의 올릴 수 있는 크기

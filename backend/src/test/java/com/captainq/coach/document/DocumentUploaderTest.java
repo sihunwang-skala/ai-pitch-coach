@@ -156,23 +156,25 @@ class DocumentUploaderTest {
     }
 
     @Test
-    void 크기_한도는_종류마다_다름_RFP_제안서_80MB_엔진과_같음_발표_자료_300MB() {
-        assertThat(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES).isEqualTo(80L * 1024 * 1024); // 엔진 server.py extract_text와 같은 값
+    void 크기_한도는_RFP_제안서_발표_자료_모두_300MB_엔진_글_뽑기_320MB보다_작음() {
+        assertThat(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES).isEqualTo(300L * 1024 * 1024);
+        assertThat(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES).isLessThan(320L * 1024 * 1024); // 엔진 server.py EXTRACT_MAX_MB 기본값
         assertThat(DocumentStorage.MAX_SLIDES_BYTES).isEqualTo(300L * 1024 * 1024);
-        long between = DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1; // RFP·제안서는 안 되고 발표 자료는 되는 크기
+        long overOldLimit = 80L * 1024 * 1024 + 1; // 예전 RFP·제안서 한도(80MB)를 넘는 크기도 이제 됨
         when(documentStorage.newUploadKey(any(), any(), any())).thenReturn(KEY);
         when(documentStorage.createUploadUrl(eq(KEY), anyLong())).thenReturn(
                 new PresignedUpload("https://s3/put", Map.of(), Instant.now()));
 
-        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.SLIDES, "발표.pptx", between));
-        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.RFP, "공고문.pdf",
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.RFP, "공고문.pdf", overOldLimit));
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.PROPOSAL_DOC, "제안서.docx",
                 DocumentStorage.MAX_TEXT_DOCUMENT_BYTES)); // 딱 한도까지는 됨
 
-        verify(documentStorage).createUploadUrl(KEY, between);
+        verify(documentStorage).createUploadUrl(KEY, overOldLimit);
+        verify(documentStorage).createUploadUrl(KEY, DocumentStorage.MAX_TEXT_DOCUMENT_BYTES);
     }
 
     @Test
-    void 업로드_완료_RFP는_80MB를_넘으면_종류에_맞는_문구로_거절() {
+    void 업로드_완료_RFP는_300MB를_넘으면_종류에_맞는_문구로_거절() {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
         when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
 
@@ -278,11 +280,11 @@ class DocumentUploaderTest {
     }
 
     @Test
-    void 업로드_완료_발표_자료는_80MB를_넘어도_되고_300MB를_넘으면_거절() {
+    void 업로드_완료_발표_자료는_300MB까지_되고_넘으면_거절() {
         String key = "proposals/staging/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
         String verified = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001/original.pptx";
         uploaded(key, verified, "발표.pptx", DocumentType.SLIDES);
-        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_SLIDES_BYTES));
         uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key));
         verify(documentService).completeUpload(eq(7L), eq(DocumentType.SLIDES), eq("발표.pptx"), eq(verified), any());
 
