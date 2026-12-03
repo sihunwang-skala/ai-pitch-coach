@@ -170,3 +170,9 @@ def test_a_registered_reference_answer_is_the_yardstick_and_is_never_shown_witho
     assert "[정답지]" not in u0 and R.REF_SYS not in s0                          # no reference: the grader works from the documents as before
     assert "[정답지]\n정답은 이것입니다" in u1 and R.REF_SYS in s1
     assert "모르겠다" in R.REF_SYS and "확인할 수 없다" in R.REF_SYS           # an answer that only says 'I do not know' is not the same as naming the limit
+
+def test_the_report_names_all_six_evaluators_even_when_only_some_asked():
+    built = R.build(R.items_of([{"question": "Q?", "answer": "답", "next": "", "evaluator": "tech", "source": "live"}]))
+    assert [r["key"] for r in built["roster"]] == ["business", "tech", "security", "price", "people", "external"]
+    assert {r["key"]: r["asked"] for r in built["roster"]}["tech"] == 1 and sum(r["asked"] for r in built["roster"]) == 1
+    assert all(r["name"] and r["looks_at"] and r["voice"] for r in built["roster"]) and [c["key"] for c in built["evaluators"]] == ["tech"]
