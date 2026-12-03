@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 꼬리질문(Q&A) 서버로 발표 글을 넘김 (ai/qa-lab/docs/QA_SERVICE_API.md, 12/1 시훈 님).
@@ -157,11 +158,17 @@ public class QaTalkClient {
      * 404 no_report(끝난 연습 없음) → NO_REPORT · 409 unknown_talk(Q&A가 발표를 모름) → UNKNOWN_TALK
      */
     public QaReply fetchReport(String talkId) {
+        return fetchReport(talkId, null);
+    }
+
+    public QaReply fetchReport(String talkId, Integer practice) {
         if (restClient == null) {
             return QaReply.of(QaResult.DISABLED);
         }
         try {
-            JsonNode body = restClient.get().uri("/api/talk/{talkId}/report", talkId).retrieve().body(JsonNode.class);
+            JsonNode body = restClient.get().uri(builder -> builder.path("/api/talk/{talkId}/report")
+                    .queryParamIfPresent("practice", Optional.ofNullable(practice)).build(talkId))
+                    .retrieve().body(JsonNode.class);
             return body == null ? QaReply.of(QaResult.FAILED) : new QaReply(QaResult.OK, body);
         } catch (HttpClientErrorException e) {
             String code = errorCode(e);

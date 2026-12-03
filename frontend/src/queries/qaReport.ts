@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getQaReport, nextQaRound } from '@/api/qa';
 import { queryKeys } from '@/api/queryKeys';
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 import type { QaComingBack, QaNextRoundRequest, QaReportResponse } from '@/types/api';
 
 // 채점 중(GRADING)이면 이 간격으로 다시 받음 — Q&A 서버 안내 1~2초 (채점은 보통 4~9초)
@@ -11,16 +12,26 @@ export const QA_GRADING_POLL_MS = 1500;
 // 제안 홈에서 질의응답 리포트를 받아 둘 때, 받은 결과를 다시 받지 않는 시간
 const QA_SYNC_STALE_MS = 60_000;
 
+function reportKey(proposalId: number, target?: QaReportTarget) {
+  return target
+    ? queryKeys.qaPracticeReport(proposalId, target.talkId, target.practice)
+    : queryKeys.qaReport(proposalId);
+}
+
 // 마지막 연습의 리포트 (받기 전에는 data가 undefined). 탭을 열 때마다 새로 받음 (연습을 막 끝내고 왔을 수 있어서)
 // enabled: 리포트 틀(RehearsalLayout)은 질의응답 리포트 탭일 때만 받음 (같은 캐시를 화면과 나눠 씀)
 // staleTime: 받은 결과를 이만큼은 새로 받지 않음 (기본 0 — 탭을 열 때마다 새로). 홈에서 부를 때만 줌
 export function useQaReportQuery(
   proposalId: number,
-  { enabled = true, staleTime = 0 }: { enabled?: boolean; staleTime?: number } = {},
+  {
+    enabled = true,
+    target,
+    staleTime = 0,
+  }: { enabled?: boolean; target?: QaReportTarget; staleTime?: number } = {},
 ) {
   return useQuery({
-    queryKey: queryKeys.qaReport(proposalId),
-    queryFn: () => getQaReport(proposalId),
+    queryKey: reportKey(proposalId, target),
+    queryFn: () => getQaReport(proposalId, target),
     enabled,
     staleTime,
     refetchInterval: (query) =>

@@ -17,6 +17,8 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     // 한 제안의 회차는 많아도 수십 개라 한 번에 읽고 메모리에서 거르는 쪽이 쿼리를 늘리지 않음
     List<Attempt> findAllByProposalIdOrderByAttemptNoAsc(Long proposalId);
 
+    boolean existsByIdAndProposalIdAndStatus(Long id, Long proposalId, AttemptStatus status);
+
     // 이미 가져온 엔진 리포트인지 (같은 리포트를 두 번 가져오지 않게)
     boolean existsByEngineReportId(String engineReportId);
 
