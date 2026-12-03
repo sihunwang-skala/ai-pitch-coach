@@ -13,6 +13,7 @@ TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
 DEFAULT_LLM = "openai:gpt-6-luna"
 TICKET_S = 120
+MAX_TICKETS = 5            # unused tickets per talk
 GRADE_WAIT_S = 3.0           # a new practice waits this long for the last one's judgement, then starts anyway
 KEEP_REPORTS = 20
 LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "openai:gpt-5.4-mini")
@@ -27,9 +28,10 @@ class Talk:
         self.ledger = Ledger(None); self.practices = 0; self.practiced_at: dict[int, str] = {}; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
-        self.tasks: set = set(); self.used = time.monotonic()
+        self.tasks: set = set(); self.used = time.monotonic(); self.deleted = False
 
     def run(self, coro):
+        if self.deleted: coro.close(); return None                      # a deleted talk starts nothing new (no grading, no model call)
         async def guarded():
             try: await coro
             except asyncio.CancelledError: raise
@@ -39,6 +41,7 @@ class Talk:
     # ---------- the report of one practice, and what comes back next time ----------
     def finish_practice(self, turns: list, typed: list = ()):
         """The voice practice ended. Its report is made in the background; practices nobody spoke in are not counted."""
+        if self.deleted: return
         self.answers += turns
         if not any(t.get("question") for t in turns): return
         self.practices += 1; p = self.practices
@@ -107,7 +110,7 @@ class Talk:
         s["errors"] = [": ".join(e.split(": ")[:2]) for e in s["errors"]]      # stage and error kind only: provider messages stay in the server
         ended = self.end_hash is not None
         ready = ended and (self.lq.done or len(self.lq.askable()) >= READY_N)          # the screen may now tell the person to start
-        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, **s, **more}
+        return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, "proposal_missing": self.lq.proposal_missing, **s, **more}
 
     def close(self):
         for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
@@ -137,7 +140,7 @@ class TalkStore:
         tid = str(body.get("talk_id") or "")
         if not TALK_ID.fullmatch(tid): return _no(422, "bad_talk_id", "talk_id는 영문·숫자·-·_ 64자 이내예요")
         rfp, proposal = body.get("rfp_text") or "", body.get("proposal_text") or ""
-        if not isinstance(rfp, str) or not isinstance(proposal, str) or not proposal.strip(): return _no(422, "no_proposal", "proposal_text가 필요해요 (rfp_text는 없어도 돼요)")
+        if not isinstance(rfp, str) or not isinstance(proposal, str): return _no(422, "bad_text", "rfp_text와 proposal_text는 글이어야 해요")          # both may be empty: without a proposal the talk itself stands in for it
         if len(rfp) > LIMITS["rfp_text"] or len(proposal) > LIMITS["proposal_text"]: return _no(413, "too_long", "문서가 너무 길어요")
         llm = str(body.get("llm") or DEFAULT_LLM); helper = str(body.get("helper") or "same")
         if llm not in LLMS or helper not in ("same", *LLMS): return _no(422, "bad_model", f"llm은 {', '.join(LLMS)} 중 하나, helper는 same 또는 같은 목록이에요")
@@ -152,7 +155,7 @@ class TalkStore:
             return (200, old.status(duplicate=True)) if old.docs_hash == docs else _no(409, "talk_exists", "같은 talk_id가 다른 자료로 이미 시작됐어요")
         if len(self.talks) >= self.max_talks: return _no(429, "too_many_talks", "동시에 처리할 수 있는 발표 수를 넘었어요")
         if self.caller is None and not os.environ.get("OPENAI_API_KEY"): return _no(503, "no_model_key", "서버에 OpenAI 키가 없어요")
-        passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + f"[제안서: proposal]\n{proposal}"
+        passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + (f"[제안서: proposal]\n{proposal}" if proposal.strip() else "")
         got = from_materials_text(passage)
         crit = got[3] if got else []
         check = llm if helper == "same" else helper
@@ -237,8 +240,8 @@ class TalkStore:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
         now = time.monotonic()
-        for k, (_, until) in list(self.tickets.items()):
-            if until < now: del self.tickets[k]
+        self.tickets = {k: v for k, v in self.tickets.items() if v[1] >= now}
+        if sum(v[0] == talk_id for v in self.tickets.values()) >= MAX_TICKETS: return _no(429, "too_many_tickets", "아직 쓰지 않은 접속권이 너무 많아요. 잠시 뒤 다시 받아 주세요")
         value = secrets.token_urlsafe(32); self.tickets[value] = (talk_id, now + TICKET_S)
         return 200, {"ok": True, "talk_id": talk_id, "ticket": value, "expires_in": TICKET_S}
 
@@ -285,4 +288,7 @@ class TalkStore:
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)
         if t is None: return _no(409, "unknown_talk", "없는 발표예요")
-        t.close(); return 200, {"ok": True, "talk_id": talk_id}
+        t.deleted = True; t.close()
+        self.tickets = {k: v for k, v in self.tickets.items() if v[0] != talk_id}          # its unused tickets stop working
+        if t.voice is not None: asyncio.ensure_future(t.voice.close())              # a practice still running is stopped with it
+        return 200, {"ok": True, "talk_id": talk_id}

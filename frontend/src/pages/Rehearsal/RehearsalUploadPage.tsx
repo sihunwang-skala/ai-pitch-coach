@@ -18,6 +18,7 @@ import {
 } from '@/queries/attempts';
 import type { AttemptSummary, VideoSource } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
+import skeleton from '@/styles/skeleton.module.css';
 import { parseId } from '@/utils/params';
 import {
   describeAttempt,
@@ -33,6 +34,7 @@ import shared from './shared.module.css';
 import styles from './RehearsalUploadPage.module.css';
 
 const ALLOWED_TYPES = ['video/mp4', 'video/quicktime']; // mp4 · mov
+const HISTORY_BONE_WIDTHS = ['44%', '36%', '40%']; // 지난 리허설 회색 줄의 설명 글 길이
 
 // 파일의 종류. 윈도우 일부 브라우저는 .mov의 file.type이 빈 글자로 와서, 그때는 확장자로 정함
 function getVideoType(file: File): string {
@@ -75,7 +77,7 @@ function Upload({ proposalId }: { proposalId: number }) {
   const submit = useSubmitRehearsalMutation(proposalId);
   const restart = useRestartAnalysisMutation(proposalId); // 영상은 올렸는데 분석 시작이 실패했을 때 시작만 다시
   const videoSecRef = useRef<number | null>(null); // 마지막으로 올린 영상 길이 — 다시 시작할 때 분석 중 창에 씀
-  const { data: attempts } = useAttemptsQuery(proposalId); // 회차 목록 (받기 전에는 undefined)
+  const { data: attempts, isPending: isAttemptsPending } = useAttemptsQuery(proposalId); // 회차 목록 (받기 전에는 undefined)
   const [uploadRatio, setUploadRatio] = useState(0); // 영상이 올라간 비율 0~1
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간, source는 창을 닫은 뒤 종 알림에 넘길 올린 방식)
   const [analyzing, setAnalyzing] = useState<{
@@ -333,10 +335,28 @@ function Upload({ proposalId }: { proposalId: number }) {
         <section className={styles.history}>
           <header className={styles.historyHead}>
             <h2 className={styles.historyTitle}>지난 리허설</h2>
-            <span className={shared.text}>{history.length}회</span>
+            {isAttemptsPending ? (
+              <span className={`${skeleton.bone} ${styles.boneCount}`} aria-hidden="true" />
+            ) : (
+              <span className={shared.text}>{history.length}회</span>
+            )}
           </header>
 
-          {history.length === 0 ? (
+          {/* 받는 중: 회차 줄 자리를 회색으로 ('아직 리허설이 없어요'가 잠깐 보이지 않게) */}
+          {isAttemptsPending ? (
+            <ul className={styles.list} role="status" aria-label="지난 리허설을 불러오고 있어요">
+              {HISTORY_BONE_WIDTHS.map((width, key) => (
+                <li key={key} className={styles.item} aria-hidden="true">
+                  <span className={`${skeleton.bone} ${styles.boneNo}`} />
+                  <span className={styles.when}>
+                    <span className={`${skeleton.bone} ${styles.boneWhen}`} style={{ width }} />
+                  </span>
+                  <span className={`${skeleton.bone} ${styles.boneChip}`} />
+                  <span className={`${skeleton.bone} ${styles.boneButton}`} />
+                </li>
+              ))}
+            </ul>
+          ) : history.length === 0 ? (
             <p className={shared.text}>아직 리허설이 없어요. 첫 영상을 올려 보세요.</p>
           ) : (
             <ul className={styles.list}>

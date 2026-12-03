@@ -43,7 +43,7 @@ const FEATURES = [
 ] as const;
 
 const REPORT_POINTS = [
-  '발표 리포트 · 발표 점수(5점), 키워드, 시간, 전달 지표',
+  '발표 리포트 · 100점 만점 발표 점수, 키워드, 시간, 전달 지표',
   '질의응답 리포트 · 질문별 답변 확인',
   '회차 비교 · 회차마다 달라진 점',
 ];
@@ -132,12 +132,12 @@ export function LandingPage() {
           <div className={styles.splitText}>
             <p className={styles.kicker}>리포트</p>
             <h2 className={`${styles.sectionTitle} ${styles.left}`}>
-              5점 만점 점수와 함께,
+              100점 만점 점수와 함께,
               <br />
               먼저 고칠 곳을 알려 줘요
             </h2>
             <p className={`${styles.sectionText} ${styles.left}`}>
-              발표 점수를 5점 만점으로 보여 주고, 항목마다 무엇이 부족했는지 알려 줘요. 회차를
+              발표 점수를 100점 만점으로 보여 주고, 항목마다 무엇이 부족했는지 알려 줘요. 회차를
               거듭하며 점수와 항목이 어떻게 나아졌는지도 비교해요.
             </p>
             <ul className={styles.checks}>

@@ -1,6 +1,6 @@
 // pages/Rehearsal/useLiveVision.ts — 실시간 발표 중 카메라 화면에서 얼굴·자세·손을 감지해 모으는 훅 (MediaPipe)
 // 녹화 상태(useRecorder)를 따라감: 녹화 중에만 0.1초마다 감지하고, 일시정지 동안은 쉼
-// 발표를 끝낼 때 finish()로 모은 장면을 받아 timeline.frames에 넣음
+// 발표를 끝낼 때 finish()로 모은 장면을 받아 timeline.frames에 넣음. 녹화 중에는 frames()로 지금까지 장면을 읽음(실시간 지표)
 // 모델을 못 올렸거나 감지가 실패하면 장면이 비고, 녹화·올리기는 그대로 됨
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { MotionDetector } from '@/lib/vision/detect';
@@ -15,7 +15,7 @@ import type { RecorderState } from './useRecorder';
 export function useLiveVision(
   videoRef: RefObject<HTMLVideoElement | null>,
   recorderState: RecorderState,
-): { finish: () => TimelineFrame[] } {
+): { finish: () => TimelineFrame[]; frames: () => readonly TimelineFrame[] } {
   const detectorRef = useRef<MotionDetector | null>(null);
   const framesRef = useRef<TimelineFrame[]>([]);
   const recordedMsRef = useRef(0); // 지난 녹화 구간들의 길이 합 (일시정지 전까지)
@@ -56,6 +56,7 @@ export function useLiveVision(
   }, [recorderState, videoRef]);
 
   const finish = useCallback(() => framesRef.current, []);
+  const frames = useCallback((): readonly TimelineFrame[] => framesRef.current, []);
 
-  return { finish };
+  return { finish, frames };
 }

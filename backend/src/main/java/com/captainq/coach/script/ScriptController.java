@@ -1,8 +1,7 @@
 package com.captainq.coach.script;
 
-import com.captainq.coach.global.exception.BusinessException;
-import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.script.dto.ScriptSlideResponse;
+import com.captainq.coach.script.dto.ScriptRewriteRequest;
+import com.captainq.coach.script.dto.ScriptRewriteResponse;
 import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
 import com.captainq.coach.script.dto.ScriptView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -25,6 +24,7 @@ public class ScriptController {
 
     private final ScriptLoader scriptLoader;
     private final ScriptService scriptService;
+    private final ScriptRewriteService scriptRewriteService;
 
     // 처음 열면 올려 둔 발표 자료를 읽어 장마다 줄을 만듦 (발표자 노트가 처음 글). 발표 자료가 없으면 slides가 빈 리스트.
     // 발표 자료가 바뀌었으면 있던 줄을 지우고 다시 만듦.
@@ -42,10 +42,11 @@ public class ScriptController {
         return scriptService.updateSlide(proposalId, slideNo, request);
     }
 
-    // 장별로 글을 고쳐 주는 엔진 API가 아직 없어서 항상 503 SCRIPT_REWRITE_UNAVAILABLE. 주소만 먼저 열어 둠 (화면이 404 대신 안내 문장을 받게)
-    @Operation(summary = "AI로 한 장 고치기 (아직 쓸 수 없음 — 항상 503)")
+    // 저장된 그 장 글을 엔진이 고쳐 돌려줌 (저장 안 함). 하루 한도는 코치와 따로 셈 (SCRIPT_REWRITE_DAILY_LIMIT)
+    @Operation(summary = "AI로 한 장 고치기 (다시 쓰기 · 더 짧게 · 말투 바꾸기) — 고친 장을 돌려주고 저장은 안 함")
     @PostMapping("/slides/{slideNo}/rewrite")
-    public ScriptSlideResponse rewriteSlide(@PathVariable Long proposalId, @PathVariable int slideNo) {
-        throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+    public ScriptRewriteResponse rewriteSlide(@PathVariable Long proposalId, @PathVariable int slideNo,
+                                            @Valid @RequestBody ScriptRewriteRequest request) {
+        return scriptRewriteService.rewrite(proposalId, slideNo, request.mode());
     }
 }

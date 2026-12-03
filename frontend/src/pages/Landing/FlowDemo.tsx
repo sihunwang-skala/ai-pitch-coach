@@ -220,7 +220,7 @@ function SceneReport() {
           </li>
           <li className={styles.kpi}>
             <span>발표 점수</span>
-            <strong>3.9 / 5</strong>
+            <strong>73점</strong>
           </li>
         </ul>
         <div className={styles.sceneSide}>

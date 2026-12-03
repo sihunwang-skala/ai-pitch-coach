@@ -1,10 +1,18 @@
 // pages/Script/components/EditorCard.tsx — 가운데 카드 (피그마 article.card.editor)
 // 위: 제목 + 'AI 초안' 칩 / 큰 장표 / 스크립트 입력 칸 + AI로 고치기 / 아래: 키워드 칩 · 저장 상태 · 다음 장
 // 장을 바꾸면 ScriptPage가 key를 바꿔 이 카드를 새로 만듦 → 쓰던 글(state)이 그 장의 글로 다시 시작됨
-import { useRef, useState, type ChangeEvent } from 'react';
+// 저장: 글을 멈추고 AUTOSAVE_DELAY_MS 뒤 · 입력 칸에서 나갈 때 · 카드가 사라질 때(장을 바꾸거나 화면을 떠남). 저장 버튼은 따로 없음
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
-import { REWRITE_TOOLS, getSaveText, getSlideHeading } from '../scriptSlides';
+import {
+  AUTOSAVE_DELAY_MS,
+  REWRITE_TOOLS,
+  getSaveText,
+  getSlideHeading,
+  shouldSave,
+  type RewriteOutcome,
+} from '../scriptSlides';
 import styles from './cards.module.css';
 import { SlideImage } from './SlideImage';
 
@@ -17,8 +25,8 @@ interface EditorCardProps {
   errorMessage: string | null; // 저장·AI로 고치기에 실패했을 때 서버가 준 문장
   hasNext: boolean; // 다음 장이 있는지 (마지막 장이면 false)
   onSave: (text: string) => void;
-  // 지금 쓴 글(draft)을 넘김 → 저장 안 된 글이면 먼저 저장하고 고침. 고친 글을 돌려주고, 실패하면 null
-  onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<string | null>;
+  // 지금 쓴 글(draft)을 넘김 → 저장 안 된 글이면 먼저 저장하고 고침. 고친 글(+안내)을 돌려주고, 실패하면 null
+  onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<RewriteOutcome | null>;
   onNext: () => void;
   onImageError: () => void; // 장표 그림을 못 불러옴 (주소 만료 등)
 }
@@ -39,6 +47,8 @@ export function EditorCard({
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
   const [undoText, setUndoText] = useState<string | null>(null);
+  // AI로 고친 글에 붙은 안내 (잘림 · 거의 안 줄어듦). 글을 손보거나 되돌리면 없앰
+  const [notice, setNotice] = useState<string | null>(null);
   // 저장된 글이 이 칸 밖에서 바뀌면(AI 코치의 [스크립트에 넣기]) 따라감 — 손대지 않은 글일 때만
   // 쓰던 글이 있으면 그대로 둠 (ScriptPage가 넣기 전에 쓰던 글을 먼저 저장해서, 보통은 손대지 않은 상태로 옴)
   const [savedText, setSavedText] = useState(slide.text);
@@ -51,25 +61,59 @@ export function EditorCard({
   }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // 바로 전에 저장하러 보낸 글 — 멈춰서 보낸 저장이 가는 중에 칸에서 나가도 같은 글을 또 보내지 않게
+  // 실패했으면 무시하고 다시 보냄 (칸에서 나가면 다시 시도되던 예전 동작 그대로)
+  const lastSent = useRef<string | null>(null);
+  function save(text: string) {
+    if (!shouldSave(text, slide.text, isSaveFailed ? null : lastSent.current)) return;
+    lastSent.current = text;
+    onSave(text);
+  }
+
+  // 타이머·카드가 사라질 때는 그때의 최신 글과 저장 함수를 써야 해서 ref에 둠 (그림을 그린 뒤 바꿈)
+  const flushRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    flushRef.current = () => {
+      if (!isRewriting) save(draft); // 고치는 중에는 ScriptPage가 저장까지 맡음
+    };
+  });
+
+  // 글을 멈추면 잠깐 뒤 저장. 그 사이 또 쓰면 타이머를 새로 셈
+  useEffect(() => {
+    const timer = setTimeout(() => flushRef.current(), AUTOSAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [draft]);
+
+  // 카드가 사라질 때 아직 안 보낸 글이 있으면 보냄 (뒤로 가기처럼 칸에서 나가지 않고 떠나는 경우)
+  useEffect(() => {
+    const flush = flushRef;
+    return () => flush.current();
+  }, []);
+
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setDraft(event.target.value);
     setUndoText(null); // 고친 글을 손보기 시작하면 되돌리기는 없앰
+    setNotice(null);
   }
 
-  // 입력 칸에서 나갈 때 (다른 곳을 누르거나 Tab) 저장 — 저장 버튼이 따로 없음
+  // 입력 칸에서 나갈 때 (다른 곳을 누르거나 Tab) 기다리지 않고 바로 저장
+  // AI 코치의 [스크립트에 넣기]를 누를 때도 여기서 저장이 시작됨 → ScriptPage가 끝나기를 기다렸다 넣음
   function handleBlur() {
     if (isRewriting) return; // 고치는 중에는 ScriptPage가 저장까지 맡음
-    if (draft !== slide.text) onSave(draft);
+    save(draft);
   }
 
-  // 'AI로 고치기' 버튼을 눌렀을 때 — 고친 글은 입력 칸에만 넣고, 저장은 평소처럼 칸에서 나갈 때
+  // 'AI로 고치기' 버튼을 눌렀을 때 — 고친 글은 입력 칸에만 넣고, 저장은 평소처럼 (멈춘 뒤 · 칸에서 나갈 때)
   async function handleRewrite(mode: ScriptRewriteMode) {
     const before = draft;
-    const text = await onRewrite(mode, before);
-    if (text === null || text === before) return; // 실패했거나 바뀐 것이 없음
+    setNotice(null);
+    const result = await onRewrite(mode, before);
+    if (result === null) return; // 실패 (문구는 errorMessage)
+    setNotice(result.notice);
+    if (result.text === before) return; // 바뀐 것이 없음
     setUndoText(before);
-    setDraft(text);
-    textareaRef.current?.focus(); // 칸에 들어가 있어야 나갈 때 저장됨
+    setDraft(result.text);
+    textareaRef.current?.focus(); // 이어서 손보기 쉽게 (멈춘 뒤 · 칸에서 나갈 때 저장)
   }
 
   // '되돌리기' — 고치기 전의 글로 돌리고 그 글을 저장 (고친 글이 이미 저장됐을 수 있어서 늘 저장)
@@ -77,6 +121,8 @@ export function EditorCard({
     if (undoText === null) return;
     setDraft(undoText);
     setUndoText(null);
+    lastSent.current = undoText;
+    setNotice(null);
     onSave(undoText);
   }
 
@@ -117,7 +163,10 @@ export function EditorCard({
           <h3 className={styles.scriptTitle}>발표 스크립트</h3>
           <span className={styles.scriptSub}>{slide.slideNo}장에서 말할 내용</span>
           <div className={styles.tools}>
-            <span className={styles.toolsLabel}>✦ AI로 고치기</span>
+            {/* 고치는 동안(보통 10초 안팎) 이름 자리에 받는 중이라고 보여 줌 */}
+            <span className={styles.toolsLabel} role="status">
+              {isRewriting ? '✦ AI가 고치는 중…' : '✦ AI로 고치기'}
+            </span>
             {REWRITE_TOOLS.map((tool) => (
               <button
                 key={tool.mode}
@@ -152,6 +201,12 @@ export function EditorCard({
           aria-label={`${slide.slideNo}장에서 말할 내용`}
         />
       </section>
+
+      {notice !== null && errorMessage === null && (
+        <p className={shared.text} role="status">
+          {notice}
+        </p>
+      )}
 
       {errorMessage !== null && (
         <p className={shared.error} role="alert">
