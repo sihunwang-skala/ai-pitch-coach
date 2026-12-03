@@ -25,7 +25,28 @@ from .registry import numbers_with_context, expand_ids, quote_prob
 
 SOURCES = ("제안서", "슬라이드", "스크립트", "발화")
 COL_KEY = {"제안서": "proposal", "슬라이드": "slides", "스크립트": "script", "발화": "speech"}
-STATUS_SCORE = {"충족": 1.0, "부분": 0.5, "누락": 0.0}
+STATUS_SCORE = {"충족": 1.0, "부분": 0.5, "누락": 0.0, "확인 필요": 0.0}
+JUDGED = ("충족", "부분", "누락")  # LLM이 고를 수 있는 판정. "확인 필요"는 코드만 붙인다(아래 _needs_check)
+# 부정·조건 확인 (12/3 지원 님, 구현기록 217): 낱말이 겹친 조각을 근거로 "충족"이라 했는데 그 조각이 "개인정보 암호화 의무를 지키지 않는다"였다.
+# 근거 조각에 요구사항에 없는 부정 표현(않·못·아니·미흡·위반·불가·제외)이나 범위를 좁히는 조건·예외(~경우에만·~때만·단,·예외·제외하고)가 있으면 충족·부분 대신 "확인 필요"
+# (점수 0, 배점 지도에 따로 표시). 요구사항 자체에 같은 표현이 있으면("외부로 전송하지 않을 것") 그대로 둔다.
+# 평범한 "~면"(바뀌면 바로 반영)은 동작 설명이라 조건으로 안 본다(한빛시 시험에서 2건 오탐). 한계: 낱말 목록으로 본다 —
+# 긍정 뜻의 부정어는 확인 필요로 뜰 수 있다(틀린 충족보다 한 번 더 보는 쪽)
+NEGATION = re.compile(r"지\s*(않|못)|하지\s*않|않(는|았|습|음|다|고)|못\s*(하|했|합)|아니(다|며|고|라|ㅂ|오)|아닌|미흡|미준수|위반|불가|제외(한|하|됨|되)")
+CONDITION = re.compile(r"경우에만|경우에\s*한|때에?만|에\s*한해|한하여|(?<![가-힣])단[,\s]|예외|조건부|제외하고|를\s*빼고")
+
+# 요구사항 쪽 금지 표현("…하지 말 것", "금지") — 이런 요구사항에는 "…하지 않습니다"가 오히려 충족 근거다
+REQ_NEGATIVE = re.compile(r"말\s*(것|아야)|금지|불허|해서는\s*안")
+
+
+def _needs_check(req_text, frag):
+    """근거 조각에 요구사항에 없는 부정·조건이 있으면 그 이유 글, 없으면 None."""
+    req, frag = req_text or "", frag or ""
+    if NEGATION.search(frag) and not (NEGATION.search(req) or REQ_NEGATIVE.search(req)):
+        return "근거 문장에 부정 표현이 있음: " + NEGATION.search(frag).group(0)
+    if CONDITION.search(frag) and not CONDITION.search(req):
+        return "근거 문장에 조건·예외가 있음: " + CONDITION.search(frag).group(0).strip()
+    return None
 # 칸마다 후보 수 [설계값]: 핵심메시지 3절 "3~5개"의 아래쪽 — 4칸 × 3개 × 조각 ≤220자 ≈ 2,700자로 8B 모델 한 번에 충분히 짧게
 TOP_K = 3
 # LLM 없이 판정할 때 낱말 비율 기준 [설계값]: 요구사항 조각의 절반 이상이 한 조각에 있으면 충족, 1/4 이상이면 부분.
@@ -46,7 +67,7 @@ COVER_SYSTEM = """너는 제안 평가 보조다. RFP 요구사항(또는 평가
 출처마다 한 줄씩 답한다. cand는 근거 조각 번호(누락이면 0), quote는 그 조각에서 고치지 말고 그대로 복사한 구절(10~60자, 누락이면 빈 문자열).
 후보에 없는 내용을 지어내지 마라. 한국어로 답한다."""
 COVER_SCHEMA = {"type": "object", "properties": {"cells": {"type": "array", "items": {"type": "object", "properties": {
-    "source": {"type": "string", "enum": list(SOURCES)}, "status": {"type": "string", "enum": list(STATUS_SCORE)},
+    "source": {"type": "string", "enum": list(SOURCES)}, "status": {"type": "string", "enum": list(JUDGED)},
     "cand": {"type": "integer"}, "quote": {"type": "string"}}, "required": ["source", "status", "cand", "quote"]}}},
     "required": ["cells"]}
 
@@ -315,7 +336,7 @@ def _ask(row, cands, warn):
     return got
 
 
-def _cell(src, cs, status, cand, quote, method, sents=None, words=None):
+def _cell(src, cs, status, cand, quote, method, sents=None, words=None, req_text=""):
     """칸 하나: 인용 확인 → 위치·확신값 붙이기. 인용이 후보에 없으면 "누락"으로 내리고 rejected에 이유."""
     cell = {"status": status, "quote": "", "method": method, "rejected": "", "cand": None}
     if status in ("충족", "부분"):
@@ -332,6 +353,9 @@ def _cell(src, cs, status, cand, quote, method, sents=None, words=None):
                 cell[key] = c[key]
         if src == "발화" and words:
             cell["prob"] = quote_prob(quote, c["t"], sents, words)
+        why = _needs_check(req_text, c["text"])  # 부정·조건이 있는 조각이면 판정 보류(구현기록 217)
+        if why:
+            cell.update(status="확인 필요", judged=status, check_reason=why)
     return cell
 
 
@@ -355,6 +379,9 @@ def _code_cell(src, row, cs):
         for key in ("line", "page", "slide", "t"):
             if cs[j].get(key) is not None:
                 cell[key] = cs[j][key]
+        why = _needs_check(row.get("text", ""), cs[j]["text"])  # 낱말이 겹쳐도 부정·조건이 있으면 확인 필요(구현기록 217)
+        if why:
+            cell.update(status="확인 필요", judged=status, check_reason=why)
     return cell
 
 
@@ -410,7 +437,8 @@ def matrix(rows, cols, use_llm=True, warn=None, sents=None, words=None, weights=
                 continue
             if k in got:
                 st, cand, q = got[k].get(src, ("누락", 0, ""))
-                cells[COL_KEY[src]] = _cell(src, cs, st if st in STATUS_SCORE else "누락", cand, q, "llm", sents, words)
+                cells[COL_KEY[src]] = _cell(src, cs, st if st in JUDGED else "누락", cand, q, "llm", sents, words,
+                                                req_text=row.get("text", ""))
                 used.add("llm")
             else:
                 cells[COL_KEY[src]] = _code_cell(src, row, cs)
@@ -714,6 +742,8 @@ def _map_cell(mine, key):
         return None
     cover = sum(STATUS_SCORE[c["status"]] for _, c in got) / len(got)
     status = "충족" if cover >= MAP_FULL else "부분" if cover > 0 else "누락"
+    if status == "누락" and any(c["status"] == "확인 필요" for _, c in got):
+        status = "확인 필요"  # 근거 후보는 있는데 부정·조건 때문에 판정을 보류함 — 없음과 구분(구현기록 217)
     ref = None
     hits = [(r, c) for r, c in got if c["status"] != "누락"]
     if hits:
@@ -730,11 +760,14 @@ def _map_text(name, points, cells, flag, ps, ts, pre):
     nm = dict(MAP_COLS)
     missing = [nm[k] for k, _ in MAP_COLS if cells.get(k) and cells[k]["status"] == "누락"]
     partial = [nm[k] for k, _ in MAP_COLS if cells.get(k) and cells[k]["status"] == "부분"]
+    unsure = [nm[k] for k, _ in MAP_COLS if cells.get(k) and cells[k]["status"] == "확인 필요"]
     parts = []
     if missing:
         parts.append(f"{'·'.join(missing)}에 없음")
     if flag:
         parts.append(f"배점의 {ps:.0%}인데 {'예상 ' if pre else ''}발표 시간의 {ts:.0%}")
+    if unsure:
+        parts.append(f"{'·'.join(unsure)}는 부정·조건 문장이라 확인 필요")
     if not parts and partial:
         parts.append(f"{'·'.join(partial)}에 일부만 있음")
     if not parts:
