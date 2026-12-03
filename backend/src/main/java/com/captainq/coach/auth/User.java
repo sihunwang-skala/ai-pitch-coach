@@ -51,4 +51,13 @@ public class User extends BaseTimeEntity {
     public static User social(String email, String name, boolean emailVerified) {
         return new User(email, name, null, emailVerified);
     }
+
+    // 계정 설정 (AccountService)
+    public void changeName(String name) {
+        this.name = name;
+    }
+
+    public void changePassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
 }

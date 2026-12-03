@@ -71,7 +71,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login", "/api/auth/logout").permitAll()
                         .requestMatchers("/api/auth/oauth2/**").permitAll()
                         .requestMatchers("/api/health").permitAll()
-                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/me/**").authenticated() // 계정 설정(이름·비밀번호·탈퇴)도
                         .requestMatchers("/api/**").access((authentication, context) -> new AuthorizationDecision(
                                 !properties.required() || isLoggedIn(authentication.get())))
                         .anyRequest().permitAll())

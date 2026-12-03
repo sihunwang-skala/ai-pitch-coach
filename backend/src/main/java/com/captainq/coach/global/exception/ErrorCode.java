@@ -58,6 +58,10 @@ public enum ErrorCode {
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
     FORBIDDEN_ORIGIN(HttpStatus.FORBIDDEN, "허용되지 않은 곳에서 온 요청이에요"), // CSRF 막기 (OriginCheckFilter)
     SIGNUP_DISABLED(HttpStatus.FORBIDDEN, "지금은 새로 가입할 수 없어요"), // 운영에서 가입을 꺼 둠 (auth.signup-enabled)
+    // 계정 설정 (QA 피드백 16번). 비밀번호 확인 실패는 401이 아니라 400 — 프론트가 401을 '로그인이 끝남'으로 읽지 않게
+    PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호가 맞지 않아요"),
+    PASSWORD_NOT_SET(HttpStatus.CONFLICT, "구글로 가입한 계정은 비밀번호를 바꿀 수 없어요"),
+    ACCOUNT_ANALYZING(HttpStatus.CONFLICT, "분석 중인 회차가 있어 지금 탈퇴할 수 없어요. 분석이 끝난 뒤 다시 시도해 주세요"),
     INVALID_INPUT(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "잠시 후 다시 시도해 주세요"),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "회차를 찾을 수 없어요"),
