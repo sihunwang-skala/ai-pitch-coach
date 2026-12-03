@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -393,12 +394,35 @@ class AccountSettingsIntegrationTest {
         throw new AssertionError("뒤 요청이 사용자 줄 잠금을 기다리지 않음");
     }
 
-    private void assertPasswordChangeKept(String email, long userId, String expectedName,
+    // 비밀번호 바꾸기를 실제 API(PUT /api/auth/me/password)로 보내고, 응답이 이 기기에 다시 준 쿠키를 보관
+    private Runnable changePasswordViaApi(Cookie cookie, AtomicReference<Cookie> renewed) {
+        return () -> {
+            try {
+                MvcResult result = mvc.perform(put("/api/auth/me/password").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"currentPassword\":\"abcd1234\",\"newPassword\":\"efgh5678\"}"))
+                        .andExpect(status().isNoContent())
+                        .andReturn();
+                renewed.set(result.getResponse().getCookie("captainq_auth"));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+    }
+
+    private void assertPasswordChangeKept(String email, long userId, String expectedName, Cookie renewed,
                                           Cookie... oldCookies) throws Exception {
         assertThat(jdbc.queryForObject("select token_version from users where id = ?", Integer.class, userId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select name from users where id = ?", String.class, userId)).isEqualTo(expectedName);
         String hash = jdbc.queryForObject("select password_hash from users where id = ?", String.class, userId);
         assertThat(passwordEncoder.matches("efgh5678", hash)).isTrue();
+
+        // 비밀번호를 바꾼 기기는 응답으로 받은 쿠키 그대로 (다시 로그인하지 않고) 이어짐
+        assertThat(renewed).isNotNull();
+        assertThat(renewed.getMaxAge()).isPositive();
+        mvc.perform(get("/api/auth/me").cookie(renewed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.name").value(expectedName));
 
         for (Cookie old : oldCookies) {
             assertCleared(mvc.perform(get("/api/proposals").cookie(old)).andExpect(status().isUnauthorized()).andReturn());
@@ -420,10 +444,10 @@ class AccountSettingsIntegrationTest {
         long userId = userRepository.findByEmail(email).orElseThrow().getId();
 
         // 이름 바꾸기가 예전 줄을 읽은 채 멈춘 사이 비밀번호 바꾸기가 와도 먼저 커밋하지 못하고, 뒤에서 이름이 바뀐 줄 위에 씀
-        overlap(() -> accountService.updateName(userId, "겹친 이름"),
-                () -> accountService.changePassword(userId, "abcd1234", "efgh5678"));
+        AtomicReference<Cookie> renewed = new AtomicReference<>();
+        overlap(() -> accountService.updateName(userId, "겹친 이름"), changePasswordViaApi(phone, renewed));
 
-        assertPasswordChangeKept(email, userId, "겹친 이름", phone, laptop);
+        assertPasswordChangeKept(email, userId, "겹친 이름", renewed.get(), phone, laptop);
     }
 
     @Test
@@ -434,9 +458,9 @@ class AccountSettingsIntegrationTest {
         long userId = userRepository.findByEmail(email).orElseThrow().getId();
 
         // 이름 바꾸기가 마지막에 커밋하는 순서 — 예전 비밀번호·쿠키 판으로 덮어쓰면 끝난 쿠키가 되살아남
-        overlap(() -> accountService.changePassword(userId, "abcd1234", "efgh5678"),
-                () -> accountService.updateName(userId, "나중 이름"));
+        AtomicReference<Cookie> renewed = new AtomicReference<>();
+        overlap(changePasswordViaApi(phone, renewed), () -> accountService.updateName(userId, "나중 이름"));
 
-        assertPasswordChangeKept(email, userId, "나중 이름", phone, laptop);
+        assertPasswordChangeKept(email, userId, "나중 이름", renewed.get(), phone, laptop);
     }
 }
