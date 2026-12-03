@@ -1,5 +1,5 @@
 """The team-server API: token, one store per talk_id, resends, and nothing from the demo server. No model calls."""
-import json, subprocess, sys, time
+import asyncio, json, subprocess, sys, time
 import pytest
 from fastapi.testclient import TestClient
 from qa_lab.core import live_questions as LQ
@@ -199,3 +199,17 @@ def test_the_requests_of_pr_157_including_its_grown_resend(client):
     wait(client, "a1", lambda s: s["stage"] == "발표 듣는 중"); time.sleep(0.2)
     assert client.app.state.talks.talks["a1"].lq.said == ["배송 이야기를 시작합니다.", "기사는 서른 명입니다."]
     assert send("/api/talk/end", {"talk_id": "a1", "text": "배송 이야기를 시작합니다. 기사는 서른 명입니다.", "failed_chunks": 0, "skipped_chunks": 0}).json()["missing_pieces"] == 0
+
+def test_unused_tickets_per_talk_are_limited_and_a_deleted_talks_tickets_stop_working(client):
+    post(client, "/api/talk/start", start("tk"))
+    got = [post(client, "/api/talk/tk/ticket", {}).status_code for _ in range(7)]
+    assert got[:5] == [200] * 5 and got[5:] == [429, 429]
+    store = client.app.state.talks; assert len(store.tickets) == 5
+    assert client.delete("/api/talk/tk", headers=H).status_code == 200 and not store.tickets
+
+def test_a_deleted_talk_schedules_no_grading_when_its_connection_closes_late(client):
+    post(client, "/api/talk/start", start("dl")); talk = client.app.state.talks.talks["dl"]
+    assert client.delete("/api/talk/dl", headers=H).status_code == 200
+    talk.finish_practice([{"question": "근거는 무엇입니까?", "answer": "측정했습니다."}])      # what the closing socket does
+    assert talk.practices == 0 and talk.grading is None and not talk.tasks
+    assert talk.run(asyncio.sleep(0)) is None                          # nothing new starts on a deleted talk
