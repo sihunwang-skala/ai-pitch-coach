@@ -16,7 +16,8 @@ import type {
 const PAUSE_M1: Plan = {
   kind: 'PAUSE',
   instruction: '"6개월 안에"와 "전환하겠습니다" 사이에서 한 박자 쉬기',
-  anchorText: '6개월 안에 전환',
+  // 엔진은 대본의 이웃한 두 줄을 그대로 줌 — 끊어 읽기 표시·무대 지시가 남아 있을 수 있음
+  anchorText: '6개월 안에 / 전환하겠습니다.\n[일정표 가리키기] 기존 업무는 // 멈추지 않습니다.',
 };
 
 const PAUSE_M3: Plan = {

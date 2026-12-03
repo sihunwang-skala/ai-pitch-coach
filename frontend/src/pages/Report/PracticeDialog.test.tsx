@@ -63,10 +63,13 @@ function render(practices: PracticeView[] | null, report: ReportWithScenes = REP
 }
 
 describe('PracticeDialog', () => {
-  it('처음: 완료 0/3, 대사 기본값은 메시지 글, 녹음 시작, 음성만 안내', () => {
+  it('처음: 완료 0/3, 대사 기본값은 고른 쉼 목표의 대본 두 줄, 녹음 시작, 음성만 안내', () => {
     const html = render([]);
     expect(html).toContain('완료 0/3');
-    expect(html).toMatch(/<textarea[^>]*>6개월 안에 전환<\/textarea>/);
+    // 끊어 읽기 표시·무대 지시는 빼고 줄바꿈은 둠 (12/4 은주 님)
+    expect(html).toMatch(
+      /<textarea[^>]*>6개월 안에 전환하겠습니다\.\n기존 업무는 멈추지 않습니다\.<\/textarea>/,
+    );
     expect(html).toContain('음성 녹음 시작 (최대 60초)');
     expect(html).toContain('음성만 녹음해 손짓·시선은 확인하지 않아요');
     expect(html).not.toContain('번째 녹음 결과');
@@ -110,6 +113,13 @@ describe('PracticeDialog', () => {
     const html = render([practice(1, { status: 'ANALYZING', result: null })]);
     expect(html).toContain('이번 녹음을 확인하는 중이에요…');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>● 음성 녹음 시작/);
+  });
+});
+
+describe('읽을 대사의 처음 값', () => {
+  it('고른 목표가 없는 회차(2회차)는 메시지 글', () => {
+    const html = render([], withMockScenes<ReportWithScenes>(MOCK_REPORT, 2));
+    expect(html).toMatch(/<textarea[^>]*>6개월 안에 전환<\/textarea>/);
   });
 });
 
