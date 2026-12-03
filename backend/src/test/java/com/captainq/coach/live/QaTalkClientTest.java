@@ -84,9 +84,11 @@ class QaTalkClientTest {
     }
 
     @Test
-    void 제안서_글이_없으면_보내지_않음() { // Q&A 필수 칸
-        assertThat(client.start("abc123", "RFP", " ", List.of(), null, 1)).isEqualTo(QaResult.NO_PROPOSAL);
-        assertThat(requests).isEmpty();
+    void 제안서_글이_없어도_빈_글로_시작을_보냄() { // Q&A가 RFP·발표 전사로 질문을 만듦 (#272)
+        assertThat(client.start("abc123", "RFP", null, List.of(), null, 1)).isEqualTo(QaResult.OK);
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.getFirst()).contains("\"proposal_text\":\"\"");
     }
 
     @Test

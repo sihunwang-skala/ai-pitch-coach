@@ -94,16 +94,6 @@ class QaTicketServiceTest {
     }
 
     @Test
-    void 제안서가_없어_Q_A가_시작을_안_받으면_제안서를_올리라고_안내() {
-        when(qaTalkClient.requestTicket("abc123")).thenReturn(new QaTicket(QaResult.UNKNOWN_TALK, null, null));
-        when(liveQaRelay.startTalk(7L, "abc123")).thenReturn(QaResult.NO_PROPOSAL);
-
-        assertThatThrownBy(() -> service.issue(7L))
-                .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.QA_NEEDS_PROPOSAL);
-    }
-
-    @Test
     void 분석이_끝난_회차가_없으면_409() {
         when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.empty());
 

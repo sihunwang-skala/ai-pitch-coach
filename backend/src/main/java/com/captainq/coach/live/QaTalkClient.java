@@ -71,20 +71,18 @@ public class QaTalkClient {
     }
 
     /**
-     * 발표 시작 (조각보다 먼저). proposal_text는 필수 — 없으면 보내지 않고 NO_PROPOSAL.
+     * 발표 시작 (조각보다 먼저). 제안서 글이 없으면 빈 글로 보냄 — Q&A가 RFP와 발표 전사로 질문을 만듦 (#272, proposal_missing).
+     * 발표 자료 글을 제안서 자리에 넣지 않음: Q&A가 그 글을 제안서로 알고 "제안서에는 ~"처럼 물을 수 있어서.
      * 같은 자료로 다시 보내면 Q&A가 "이미 시작함"으로 받아 줘서, 실패하면 같은 내용으로 다시 보냄
      * reviewState: 지난 연습들의 다시 출제 기록 (Q&A가 리포트·next_round 때 준 것 그대로, #188). 없으면 안 보냄.
      * Q&A는 이 칸을 같은 자료 확인(docs hash)에 넣지 않아서 다시 보내도 "다른 자료"로 거절되지 않음
      */
     public QaResult start(String talkId, String rfpText, String proposalText, List<String> messages, JsonNode reviewState,
                           int attempts) {
-        if (proposalText == null || proposalText.isBlank()) {
-            return QaResult.NO_PROPOSAL;
-        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("talk_id", talkId);
         body.put("rfp_text", cut(rfpText == null ? "" : rfpText));
-        body.put("proposal_text", cut(proposalText));
+        body.put("proposal_text", cut(proposalText == null ? "" : proposalText));
         if (llm != null) {
             body.put("llm", llm);
         }
@@ -338,8 +336,8 @@ public class QaTalkClient {
     }
 
     // OK: 받음 · UNKNOWN_TALK: 시작을 모름(Q&A가 다시 켜짐 → start부터 다시) · REJECTED: 형식·모순으로 거절(다시 보내도 같음)
-    // NO_PROPOSAL: 제안서 글이 없어 시작 안 함 · NO_REPORT: 끝난 연습이 없어 리포트 없음 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
+    // NO_REPORT: 끝난 연습이 없어 리포트 없음 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
     public enum QaResult {
-        OK, UNKNOWN_TALK, REJECTED, NO_PROPOSAL, NO_REPORT, FAILED, DISABLED
+        OK, UNKNOWN_TALK, REJECTED, NO_REPORT, FAILED, DISABLED
     }
 }

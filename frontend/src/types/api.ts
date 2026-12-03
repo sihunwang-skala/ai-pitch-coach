@@ -48,10 +48,10 @@ export interface CompareItemScore {
 
 // 그 회차에 묶인 질의응답 연습의 숫자 (비율은 화면이 계산)
 export interface CompareQa {
-  questionCount: number; // 받은 질문(= 전체 답변) 수
+  questionCount: number; // 물은 질문 수 (처음 질문 + 꼬리질문 + 끼어들기, 답이 없던 질문도 셈 — 백엔드 CompareView와 같음)
   followupReceived: number; // 받은 꼬리질문 수
   followupHandled: number; // 받아낸 꼬리질문 수 (판정이 '맞음'인 꼬리질문)
-  unanswered: number; // 답 못한 답변 수
+  unanswered: number; // 답 못한 답변 수 (답 못함 · 답변 없음 · 받아쓰기 실패. 시간이 없어 묻지 못한 질문은 뺌)
 }
 
 export interface CompareRound {
