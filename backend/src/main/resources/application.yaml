@@ -9,7 +9,7 @@ spring:
       maximum-pool-size: 5    # team-wide RDS limit is 50 connections
   servlet:
     multipart:
-      # 백엔드로 바로 받는 multipart 한도: 예전 문서 올리기(Swagger 시험용)·질의응답 음성·timeline.
+      # 백엔드로 바로 받는 multipart 한도: 예전 문서 올리기(Swagger 시험용)·분석 시작의 timeline.
       # 화면의 문서(300MB)·영상(3GB)은 S3로 바로 올라가서 이 한도와 상관없음. 배포 인그레스(proposals)도 50m이라 같이 둠
       max-file-size: 50MB
       max-request-size: 50MB
