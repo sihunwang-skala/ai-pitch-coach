@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { getDoneText } from '../qaDone';
-import styles from './QaDoneDialog.module.css';
+import styles from '@/styles/dialog.module.css';
 
 interface QaDoneDialogProps {
   proposalId: number;

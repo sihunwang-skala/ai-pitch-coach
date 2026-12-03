@@ -2,7 +2,7 @@
 // 잘못 눌러 연습이 끝나지 않게 한 번 더 물음. 모양은 연습을 끝냈을 때 창(QaDoneDialog)과 같음
 import { useEffect, useRef } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import styles from './QaDoneDialog.module.css';
+import styles from '@/styles/dialog.module.css';
 
 interface QaEndConfirmDialogProps {
   onConfirm: () => void; // 끝내기

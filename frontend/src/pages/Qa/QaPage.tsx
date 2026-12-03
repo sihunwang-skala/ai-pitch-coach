@@ -339,19 +339,19 @@ function Qa({ proposalId }: { proposalId: number }) {
                   </ul>
                 </div>
 
+                {phase === 'idle' && IS_QA_AVAILABLE && (
+                  <label className={styles.voiceConsent}>
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      onChange={(e) => setConsent(e.target.checked)}
+                    />
+                    이번 연습에서 음성, 전사와 제안 자료를 OpenAI에 보내 질문·평가를 생성하는 데
+                    동의해요. 외부 서비스의 보관 기간은 이 화면에서 확인할 수 없어요.
+                  </label>
+                )}
                 {/* 아래 줄 — 가운데: 시작 전에는 연습 시작하기(▶), 시작한 뒤에는 답변 끝내기(■) / 오른쪽 끝: 연습 끝내기 */}
                 <div className={styles.buttons}>
-                  {phase === 'idle' && IS_QA_AVAILABLE && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={consent}
-                        onChange={(e) => setConsent(e.target.checked)}
-                      />
-                      이번 연습에서 음성, 전사와 제안 자료를 OpenAI에 보내 질문·평가를 생성하는 데
-                      동의해요. 외부 서비스의 보관 기간은 이 화면에서 확인할 수 없어요.
-                    </label>
-                  )}
                   <p className={styles.notice} role="status">
                     {phase === 'idle' &&
                       !IS_QA_AVAILABLE &&

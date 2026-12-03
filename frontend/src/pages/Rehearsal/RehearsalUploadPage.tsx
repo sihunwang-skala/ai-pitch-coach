@@ -31,7 +31,7 @@ import {
   sortNewestFirst,
   STATUS_CHIP,
 } from './attemptHistory';
-import dialogStyles from '@/pages/Qa/components/QaDoneDialog.module.css';
+import dialogStyles from '@/styles/dialog.module.css';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
@@ -96,6 +96,16 @@ function Upload({ proposalId }: { proposalId: number }) {
   });
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  useEffect(() => {
+    if (location.state?.savedRecording === true) {
+      const nextState = { ...location.state };
+      delete nextState.savedRecording;
+      void navigate(
+        { pathname: location.pathname, search: location.search, hash: location.hash },
+        { replace: true, state: nextState },
+      );
+    }
+  }, [location, navigate]);
   const [isDragging, setIsDragging] = useState(false); // 파일을 칸 위로 끌고 온 동안 true
   const [fileError, setFileError] = useState<string | null>(null);
   const submit = useSubmitRehearsalMutation(proposalId);
