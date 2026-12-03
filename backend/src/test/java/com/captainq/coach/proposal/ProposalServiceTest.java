@@ -177,6 +177,7 @@ class ProposalServiceTest {
         assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
 
         verify(proposalCleanup, never()).schedule(any());
+        verify(proposalCleanup, never()).scheduleLater(any());
     }
 
     @Test
@@ -269,6 +270,21 @@ class ProposalServiceTest {
 
         assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("attempt-3");
         assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).isEmpty();
+    }
+
+    @Test
+    void 제안을_지우면_업로드_중이던_영상의_늦은_폴더_정리를_따로_남긴다() { // #256 지원 님 승인 코멘트
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Video pending = video("videos/3/12/original.webm", null);
+        when(videoRepository.findAllByAttemptProposalId(7L)).thenReturn(List.of(pending));
+        List<ProposalCleanupTask> late = List.of(ProposalCleanupTask.notBefore(7L, ProposalCleanupKind.OBJECT_FOLDER,
+                "videos/3/", LocalDateTime.now().plusHours(3)));
+        when(proposalCleanup.lateVideoFolderTasks(7L, List.of(pending))).thenReturn(late);
+
+        service.deleteProposal(7L);
+
+        verify(proposalCleanup).scheduleLater(late); // 바로 하는 정리(schedule)와 따로
     }
 
     @Test

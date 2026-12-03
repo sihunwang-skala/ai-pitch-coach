@@ -8,13 +8,19 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.CommonPrefix;
 import software.amazon.awssdk.services.s3.model.S3Error;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
-import java.time.Duration;
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 
+import java.time.Duration;
+import java.time.Instant;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -75,6 +81,38 @@ class S3ObjectStorageTest {
                 .isInstanceOf(StorageDeleteException.class)
                 .hasMessage("DeleteObject:SlowDown");
         assertThatCode(() -> storage.delete("videos/3/12/original.mp4")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void 하위_폴더_이름을_쪽을_넘겨_가며_모음() { // 구분자 "/"로 받은 commonPrefixes (#290 지운 회차 영상 폴더 정리)
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(
+                ListObjectsV2Response.builder().commonPrefixes(CommonPrefix.builder().prefix("videos/12/").build())
+                        .isTruncated(true).nextContinuationToken("next").build(),
+                ListObjectsV2Response.builder().commonPrefixes(CommonPrefix.builder().prefix("videos/engine-archive/").build())
+                        .isTruncated(false).build());
+
+        assertThat(storage.listFolders("videos/")).containsExactly("12", "engine-archive");
+    }
+
+    @Test
+    void 폴더_안_가장_늦게_쓰인_시각() {
+        Instant early = Instant.parse("2026-12-01T00:00:00Z");
+        Instant late = Instant.parse("2026-12-02T00:00:00Z");
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(ListObjectsV2Response.builder()
+                .contents(S3Object.builder().key("videos/12/5/original.mp4").lastModified(late).build(),
+                        S3Object.builder().key("videos/12/5/timeline.json").lastModified(early).build())
+                .isTruncated(false).build());
+
+        assertThat(storage.latestModified("videos/12/")).contains(late);
+    }
+
+    @Test
+    void 목록을_못_받으면_저장소_장애() {
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenThrow(s3Error("AccessDenied"));
+
+        assertThatThrownBy(() -> storage.listFolders("videos/"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.STORAGE_UNAVAILABLE);
     }
 
     private static S3Exception s3Error(String code) {
