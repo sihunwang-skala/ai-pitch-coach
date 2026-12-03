@@ -607,7 +607,7 @@ def same_filler(t0, t1, f, margin=0.3):
     return t0 <= f.get("end", f["t"]) + margin and t1 >= f["t"] - margin
 
 
-def filler_sounds(audio, voiced, fillers, win=10.0):
+def filler_sounds(audio, voiced, fillers, win=10.0, everywhere=False):
     """받아 적기가 지운 "음·어"를 소리로 찾는다(받아 적기에 군말이 이미 보인 10초 구간에서만).
 
     왜: Whisper는 "음·어"를 상당수 지운다(B 슬라이드 2에서 8회 이상 넣었는데 1~5회만 적힘, 실영상테스트 2절).
@@ -618,7 +618,7 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
     출력: [{t, end, word: "(음·어 소리)", source: "sound"}] — 받아 적은 군말과 0.3초 안에 겹치는 것은 뺀다
     """
     gate = {int(f["t"] // win) for f in fillers}
-    if not gate:
+    if not gate and not everywhere:
         return []
     cfg = FILLER_SOUND
     f0, _, _ = librosa.pyin(audio, fmin=70, fmax=400, sr=SR, frame_length=1024, hop_length=160)
@@ -653,7 +653,7 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
         # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
         # 예전엔 시작 시각 t0만 봐서, 받아 적기의 단어 시각이 늦게 찍힌 "음"(22.28초)보다 0.43초 일찍 시작한 같은 소리(21.85초)를
         # 다른 군말로 한 번 더 셌다(군말 12개를 넣은 시험 녹음). 분당 군말 → 전달력 점수에 이어지므로 따로 PR로 영향을 잼
-        if int(t0 // win) in gate and not any(same_filler(t0, t1, f) for f in fillers):
+        if (everywhere or int(t0 // win) in gate) and not any(same_filler(t0, t1, f) for f in fillers):
             out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
     return out
 
@@ -839,7 +839,11 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         # ── 3) 군말: 받아 적은 "음·어" + 대본에 없는 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어" → 분당 횟수 (구현기록 41)
         fl = [w for w in words if fill(w)]
         said = [{"t": w["start"], "end": w["end"], "word": w["word"], "source": "words"} for w in fl]
-        events["fillers"] = sorted(said + filler_sounds(audio, voiced, said), key=lambda f: f["t"])
+        # 기준표 segments.filler_sound_all(1.2, 결정기록 50·구현기록 222): 소리로 찾는 "음·어"를 모든 구간에서. 예전엔 받아 적은 군말이 있는
+        # 10초 구간만 열어서, Whisper가 음·어를 다 지운 B판(군말 8회+ 넣음) 3편이 군말 0~6회·전달력 5.0이었다.
+        # 모든 구간: A(정상) 1.6~2.8 / B 4.0~6.8회/분으로 3명 모두 갈림. 대신 A에도 분당 2회 안팎 오탐 → 기준값(x5 3.0)으로 흡수
+        everywhere = bool(seg.get("filler_sound_all"))
+        events["fillers"] = sorted(said + filler_sounds(audio, voiced, said, everywhere=everywhere), key=lambda f: f["t"])
         # 분당 횟수의 분모 = 첫 말 ~ 마지막 말 구간(speech_window: 앞 1초·뒤 1.5초 여유). 예전엔 녹화 전체 길이라
         # 앞뒤 대기가 길수록 군말·멈춤이 적게 계산됐다 — 녹화 300초 중 말한 구간 120초·군말 10회면 2.0회/분(5.0점), 이제 약 4.8회/분(구현기록 218)
         sw = speech_window(words, dur)
@@ -855,6 +859,15 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         if long_sil is not None:
             events["long_silences"] = long_sil
         m["hesitation_per_min"] = len(hes) / minutes
+        # 쉼 비율(기준표 1.2, 결정기록 50·구현기록 222) = 말한 구간 안에서 단어 사이 0.5초 이상 빈 시간의 합 ÷ 말한 구간 길이.
+        # 왜: 긴 침묵·잦은 끊김은 군말·멈춤 개수로는 덜 드러났다. A 0.09~0.11 / B 0.14~0.18로 3명 모두 갈림(11/5 9편).
+        # 0.5초 [설계값]: 문장 사이 보통 숨(0.3~0.5초)은 빼고 "쉰 것"만. 단어 시각 기준이라 Whisper가 침묵을 앞 단어에 붙이면 적게 잡힘
+        spoken = [w for w in words if re.sub(r"[^가-힣A-Za-z0-9]", "", w["word"])]
+        if len(spoken) >= 2:
+            gaps = sum(b["start"] - a["end"] for a, b in zip(spoken, spoken[1:]) if b["start"] - a["end"] >= 0.5)
+            m["pause_ratio"] = gaps / max(spoken[-1]["end"] - spoken[0]["start"], 1.0)
+        else:
+            m["pause_ratio"] = None
 
         # ── 5) 명료도 = 군말 뺀 단어의 평균 인식 확신도(대용 지표, 근거 없음 — 평가기준_근거조사.md)
         # 사람이 고친 SRT 자막을 쓰면 인식 신뢰도가 없으므로 명료도는 측정 불가
@@ -878,7 +891,7 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         m["trailing_drop_db"] = float(np.mean([d["drop"] for d in drops])) if drops else None
     else:
         for k in ("spm", "fast_ratio", "filler_per_min", "hesitation_per_min", "clarity",
-                  "quiet_ratio", "trailing_drop_db"):
+                  "quiet_ratio", "trailing_drop_db", "pause_ratio"):
             m[k] = None
 
     # ── 8) 억양 변화: 목소리 높이를 반음으로 바꾼 표준편차 (반음이라 남녀 목소리 높이 차이가 없어진다)
