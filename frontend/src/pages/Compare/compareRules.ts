@@ -405,6 +405,20 @@ export function canCompareQa(rounds: CompareRound[]): boolean {
   return rounds.filter((round) => round.qa !== null).length >= QA_COMPARE_MIN_ROUNDS;
 }
 
+// 질의응답 지표를 비교할 수 없을 때 카드에 보여 줄 안내. 비교할 수 있으면 null (#316 승민 님·은주 님)
+// - 질의응답은 리허설 회차마다 마지막 연습 하나로 붙음 → 기준은 "질의응답 횟수"가 아니라 "질의응답을 한 회차 수"
+// - 그런 회차가 2개 이상이어도 지금 고른 두 회차 중 하나에 없으면 그 회차를 알려 줌 (예전엔 카드가 말없이 사라짐)
+export function qaUnavailableMessage(rounds: CompareRound[], pair: ComparePair): string | null {
+  if (!canCompareQa(rounds)) {
+    return '질의응답은 회차마다 마지막 연습으로 비교해요. 리허설 두 회차 이상에서 질의응답을 해야 비교할 수 있어요';
+  }
+  const missing = [pair.from, pair.to]
+    .filter((round) => round.qa === null)
+    .map((round) => `${round.attemptNo}회차`);
+  if (missing.length === 0) return null;
+  return `${missing.join('와 ')}는 질의응답을 하지 않았어요. 질의응답을 한 두 회차를 고르면 비교할 수 있어요`;
+}
+
 // 두 회차 모두 질의응답 연습이 묶여 있을 때만 (하나라도 없으면 null → 카드를 숨김)
 export function qaCompare(pair: ComparePair, targets: CompareTargets): QaCompare | null {
   const fromQa = pair.from.qa;

@@ -6,6 +6,7 @@ import {
   activeQuick,
   bestRound,
   canCompareQa,
+  qaUnavailableMessage,
   fillerCompare,
   formatMinSec,
   gazeCompare,
@@ -211,6 +212,18 @@ describe('질의응답 지표', () => {
     expect(canCompareQa(onlyOne)).toBe(false);
     expect(canCompareQa(rounds.map((round) => ({ ...round, qa: null })))).toBe(false);
     expect(canCompareQa([first, { ...second, qa: null }, third])).toBe(true);
+  });
+
+  it('비교할 수 없을 때 안내 — 회차 기준 문구, 고른 회차에 질의응답이 없으면 그 회차 (#316 승민 님·은주 님)', () => {
+    const onlyOne = [first, { ...second, qa: null }, { ...third, qa: null }];
+    expect(qaUnavailableMessage(onlyOne, { from: first, to: onlyOne[2] })).toContain(
+      '리허설 두 회차 이상에서 질의응답을 해야',
+    );
+    const noSecond = { ...second, qa: null };
+    expect(qaUnavailableMessage([first, noSecond, third], { from: noSecond, to: third })).toBe(
+      `${second.attemptNo}회차는 질의응답을 하지 않았어요. 질의응답을 한 두 회차를 고르면 비교할 수 있어요`,
+    );
+    expect(qaUnavailableMessage(rounds, { from: first, to: third })).toBeNull();
   });
 
   it('한 회차라도 질의응답 연습이 없으면 비교하지 않음', () => {

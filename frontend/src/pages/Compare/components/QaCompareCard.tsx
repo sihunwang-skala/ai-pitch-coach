@@ -30,14 +30,14 @@ export function QaCompareCard({ fromNo, toNo, qa }: QaCompareCardProps) {
   );
 }
 
-// 질의응답을 한 회차가 2개 미만일 때 — 지표 대신 비교할 수 없다는 안내만
-export function QaCompareUnavailable() {
+// 질의응답 지표를 비교할 수 없을 때 — 지표 대신 안내만 (문구는 compareRules.qaUnavailableMessage)
+export function QaCompareUnavailable({ message }: { message: string }) {
   return (
     <section className={card.card}>
       <header className={card.head}>
         <h2 className={card.title}>질의응답 지표 비교</h2>
       </header>
-      <p className={styles.empty}>질의응답을 2번 이상 해야 비교할 수 있어요</p>
+      <p className={styles.empty}>{message}</p>
     </section>
   );
 }
