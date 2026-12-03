@@ -26,7 +26,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -38,22 +37,13 @@ public final class DocumentWorker {
     private static final int MIB = 1024 * 1024;
     private static final int MAX_RESULT_BYTES = 8 * MIB;
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final Semaphore SLOT = new Semaphore(1);
-    private static final ThreadLocal<Boolean> ADMITTED = new ThreadLocal<>();
+    static final DocumentWorkQueue QUEUE = new DocumentWorkQueue();
 
     private DocumentWorker() {}
 
     /** Claim the worker before staging a private input file, also for synchronous uploads and script reads. */
     public static <T> T admitted(Supplier<T> action) {
-        if (Boolean.TRUE.equals(ADMITTED.get())) return action.get();
-        if (!SLOT.tryAcquire()) throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
-        ADMITTED.set(true);
-        try {
-            return action.get();
-        } finally {
-            ADMITTED.remove();
-            SLOT.release();
-        }
+        return QUEUE.foreground(action);
     }
 
     public static Integer count(String name, Path input) {
@@ -76,12 +66,16 @@ public final class DocumentWorker {
                 int count = result(dir, Integer.class);
                 if (count < 1 || count > Math.min(props.maxPages(), MAX_PAGES)) throw new IOException("page count");
                 for (int page = 1; page <= count; page++) {
+                    QUEUE.yieldToForeground();
                     Path jpeg = dir.resolve(page + ".jpg");
                     checkFile(jpeg, MAX_RESULT_BYTES);
                     sink.accept(page, Files.readAllBytes(jpeg));
                 }
                 return count;
             });
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
+            throw new SlidePreviewRenderer.SlidePreviewException("장표 그림을 변환하지 못함");
         } catch (SlidePreviewRenderer.SlidePreviewException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -127,6 +121,7 @@ public final class DocumentWorker {
                         .redirectError(ProcessBuilder.Redirect.DISCARD).start();
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
                 while (!child.waitFor(500, TimeUnit.MILLISECONDS)) {
+                    QUEUE.yieldToForeground();
                     if (System.nanoTime() > deadline) throw new IOException("document deadline");
                     checkWorkDir(dir);
                 }

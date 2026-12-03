@@ -1,6 +1,7 @@
 package com.captainq.coach.document;
 
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -67,19 +68,7 @@ public class SlidePreviewQueue {
                 if (recent.contains(key) || !pending.add(key)) return;
             }
             try {
-                executor.execute(() -> {
-                    try {
-                        DocumentWorker.admitted(() -> { build(source.get()); return null; });
-                        synchronized (recent) {
-                            recent.add(key);
-                            if (recent.size() > 256) recent.removeFirst();
-                        }
-                    } catch (BusinessException busy) {
-                        // A foreground conversion owns the single slot. A later preview request can retry.
-                    } finally {
-                        pending.remove(key);
-                    }
-                });
+                executor.execute(() -> process(key, source.get()));
             } catch (RejectedExecutionException full) {
                 pending.remove(key);
             }
@@ -88,9 +77,33 @@ public class SlidePreviewQueue {
         }
     }
 
-    private void build(SlidePreviewSource source) {
+    private void process(String key, SlidePreviewSource source) {
+        try {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                AtomicInteger uploaded = new AtomicInteger();
+                boolean saved = false;
+                try {
+                    saved = DocumentWorker.QUEUE.background(() -> build(source, uploaded));
+                    synchronized (recent) {
+                        recent.add(key);
+                        if (recent.size() > 256) recent.removeFirst();
+                    }
+                    return;
+                } catch (BusinessException e) {
+                    if (e.getErrorCode() != ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
+                    // Retry once here, then allow a later request.
+                } finally {
+                    // The conversion slot and private input file have been released before any S3 cleanup.
+                    if (!saved) deleteImages(source.preview(), uploaded.get());
+                }
+            }
+        } finally {
+            pending.remove(key);
+        }
+    }
+
+    private boolean build(SlidePreviewSource source, AtomicInteger uploaded) {
         SlidePreview preview = source.preview();
-        AtomicInteger uploaded = new AtomicInteger(); // 올린 그림 수 (실패하면 여기까지 지움)
         try (DocumentTempFile content = documentStorage.readToTempFile(source.storageKey())) { // 300MB까지라 임시 파일로
             int pages = renderer.render(source.fileName(), content.path(), source.pageCount(), (pageNo, jpeg) -> {
                 objectStorage.put(preview.key(pageNo), jpeg, SlidePreview.CONTENT_TYPE);
@@ -98,15 +111,18 @@ public class SlidePreviewQueue {
             });
             // 바꾸는 사이에 자료를 다시 올렸거나 지웠으면 저장하지 않음 → 이 그림은 주인이 없으니 지움
             if (!documentService.saveSlidePreview(preview.documentId(), preview.version(), pages)) {
-                deleteImages(preview, uploaded.get());
-                return;
+                return false;
             }
             log.info("장표 그림을 만듦: documentId={} version={} pages={}", preview.documentId(), preview.version(), pages);
+            return true;
         } catch (RuntimeException e) {
+            if (e instanceof BusinessException failure && failure.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) {
+                throw failure;
+            }
             // 그림은 덤이라 실패해도 경고만. 파일 이름·내용은 로그에 남기지 않음
             log.warn("장표 그림을 만들지 못함 (화면은 제목만 보여 줌): documentId={} version={} 이유={}",
                     preview.documentId(), preview.version(), e.getMessage());
-            deleteImages(preview, uploaded.get());
+            return false;
         }
     }
 

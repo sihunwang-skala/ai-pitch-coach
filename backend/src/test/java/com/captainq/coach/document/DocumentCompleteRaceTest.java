@@ -3,6 +3,11 @@ package com.captainq.coach.document;
 import com.captainq.coach.BackendApplication;
 import com.captainq.coach.document.dto.DocumentCompleteRequest;
 import com.captainq.coach.document.dto.DocumentResponse;
+import com.captainq.coach.document.dto.DocumentUploadRequest;
+import com.captainq.coach.script.ScriptImporter;
+import com.captainq.coach.script.ScriptLoader;
+import com.captainq.coach.script.dto.ScriptSlideResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
@@ -105,6 +110,25 @@ class DocumentCompleteRaceTest {
                 assertThat(file.path()).hasBinaryContent(PDF); // 커밋 뒤에도 원본이 읽힘
             }
         }
+    }
+
+    @Test
+    void 제안요청서_제안서_발표자료_업로드후_대본이_두_장에_저장된다() {
+        Long proposalId = proposalRepository.save(Proposal.builder().title("네 문서 흐름").build()).getId();
+        for (DocumentType type : List.of(DocumentType.RFP, DocumentType.PROPOSAL_DOC, DocumentType.SLIDES)) {
+            String name = type.name() + ".pdf";
+            var upload = documentUploader.requestUpload(proposalId, new DocumentUploadRequest(type, name, (long) PDF.length));
+            objectStorage.put(upload.uploadKey(), PDF, "application/pdf");
+            var saved = documentUploader.completeUpload(proposalId, new DocumentCompleteRequest(type, name, upload.uploadKey()));
+            assertThat(saved.pageCount()).isEqualTo(2);
+        }
+        var file = new MockMultipartFile("file", "발표대본.txt", "text/plain",
+                "[1장] 첫 번째 설명\n[2장] 두 번째 설명".getBytes(StandardCharsets.UTF_8));
+        var imported = app.getBean(ScriptImporter.class).importScript(proposalId, file);
+        assertThat(imported.filledCount()).isEqualTo(2);
+        var script = app.getBean(ScriptLoader.class).getScript(proposalId);
+        assertThat(script.slides()).extracting(ScriptSlideResponse::text).containsExactly("첫 번째 설명", "두 번째 설명");
+        assertThat(documentRepository.findAllByProposalId(proposalId)).hasSize(3);
     }
 
     private static DocumentResponse completeTogether(CyclicBarrier start, Long proposalId,
