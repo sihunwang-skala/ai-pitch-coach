@@ -201,7 +201,7 @@ function PracticeRecorder({
     [audioUrl],
   );
 
-  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·엔진 바쁨)
+  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
   const retryId =
     outcome?.kind === 'uploadFailed' || outcome?.kind === 'busy' ? outcome.practiceId : null;
 
@@ -334,13 +334,6 @@ function OutcomeNotice({
       return (
         <p className={shared.error} role="alert">
           이번 녹음은 확인하지 못했어요. 다시 녹음해 주세요. 완료 횟수에는 들어가지 않아요.
-        </p>
-      );
-    case 'uploadFailed':
-    case 'busy':
-      return (
-        <p className={shared.error} role="alert">
-          {outcome.message} 같은 녹음으로 다시 시도할 수 있어요.
         </p>
       );
     default:
