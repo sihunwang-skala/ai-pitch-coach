@@ -49,6 +49,7 @@ interface SetupOptions {
   myQuestions?: string[];
   ticket?: () => Promise<string>;
   connectTimeoutMs?: number;
+  endAckTimeoutMs?: number;
   warmup?: boolean;
 }
 
@@ -98,6 +99,7 @@ function setup(options: SetupOptions = {}) {
     },
     closeAudio: () => log.push('audio close'),
     connectTimeoutMs: options.connectTimeoutMs,
+    endAckTimeoutMs: options.endAckTimeoutMs,
   };
   const transport = createVoiceTransport(deps, { warmup: options.warmup });
   const events: QaServerEvent[] = [];
@@ -361,18 +363,49 @@ describe('연습 도중의 오류와 정리', () => {
     expect(qa.events).toEqual([{ type: 'ERROR', message: '접속권이 없거나 만료됐어요' }]);
   });
 
-  it('연습 끝: END_SESSION을 보낸 뒤 닫으면 소켓·마이크·소리를 정리하고 더는 신호를 넘기지 않음', async () => {
+  it('연습 끝: 마지막 소리를 보내고 마이크를 즉시 닫으며 종료 접수를 받은 뒤 소켓을 닫음', async () => {
     const qa = setup();
     await qa.connected();
     qa.socket.open();
+    qa.transport.send('START_ANSWER');
     qa.transport.send('END_SESSION');
-    qa.transport.close();
-    expect(qa.socket.commands().at(-1)).toEqual({ cmd: 'END_SESSION' });
+    qa.transport.send('END_SESSION');
+    expect(qa.socket.commands().filter((cmd) => cmd.cmd === 'END_SESSION')).toEqual([
+      { cmd: 'END_SESSION', report_ack: true },
+    ]);
+    expect(qa.socket.sent.at(-2)).toBeInstanceOf(ArrayBuffer);
+    expect(qa.log).toContain('mic close');
+    expect(qa.socket.closed).toBe(false);
+    qa.socket.event({ type: 'AGENT_SPEAKING', state: 'done' });
+    qa.socket.audio(10);
+    const ack = { type: 'SESSION_ENDING', talk_id: 'talk-1', practice: 2 };
+    qa.socket.event(ack);
     expect(qa.socket.closed).toBe(true);
     expect(qa.log).toEqual(expect.arrayContaining(['mic close', 'player stop', 'audio close']));
     qa.socket.event({ type: 'AGENT_THINKING' });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(qa.events).toEqual([]);
+    expect(qa.events).toEqual([ack]);
+    expect(qa.log).not.toContain('play 10');
+  });
+
+  it('구 서버나 끊긴 연결에서 접수가 없으면 현재 회차라고 추측하지 않고 연결을 정리함', async () => {
+    const qa = setup({ endAckTimeoutMs: 15 });
+    await qa.connected();
+    qa.socket.open();
+    qa.transport.send('END_SESSION');
+    qa.socket.event({ type: 'SESSION_ENDING', talk_id: 'old', practice: -1 });
+    await vi.waitFor(() => expect(qa.socket.closed).toBe(true));
+    expect(qa.events).toEqual([{ type: 'ERROR', message: QA_MESSAGES.endUnconfirmed }]);
+  });
+
+  it('답변이 없어 리포트가 없는 종료도 정상 접수로 처리함', async () => {
+    const qa = setup();
+    await qa.connected();
+    qa.socket.open();
+    qa.transport.send('END_SESSION');
+    qa.socket.event({ type: 'SESSION_ENDING', talk_id: 'talk-1', practice: null });
+    expect(qa.events).toEqual([{ type: 'SESSION_ENDING', talk_id: 'talk-1', practice: null }]);
+    expect(qa.socket.closed).toBe(true);
   });
 
   it('연결 전에 닫으면 접속권을 나중에 받아도 연결하지 않음', async () => {

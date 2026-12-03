@@ -22,6 +22,7 @@ import type { QaCommand, QaServerEvent } from '@/types/qa';
 const VOICE_OUT_RATE = 24000; // AI 목소리 샘플레이트
 const MIC_CHUNK_BYTES = 3200; // 마이크를 보내는 단위: 100ms (16kHz PCM16). 서버는 한 번에 64,000바이트까지 받음
 const CONNECT_TIMEOUT_MS = 10000; // 이 안에 연결이 안 열리면 실패로 봄
+const END_ACK_TIMEOUT_MS = 10000;
 const MAX_MY_QUESTIONS = 20; // 서버가 받는 '내가 추가한 질문' 최대 개수
 
 // 통로가 정한 오류 문장. 백엔드가 답한 오류(ApiError)는 그 문장을 그대로 씀
@@ -30,6 +31,8 @@ export const QA_MESSAGES = {
   mic: '마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용한 뒤 다시 시작해 주세요',
   connect: '질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요',
   dropped: '음성 서버와 연결이 끊겼어요',
+  endUnconfirmed:
+    '이번 연습의 종료 접수를 확인하지 못했어요. 제안 홈에서 최근 리포트를 확인해 주세요.',
 } as const;
 
 // 연결하는 도중에 통로가 정한 문장으로 멈출 때 (그 밖의 오류는 '연결할 수 없어요'로 바꿈 — 브라우저 문장이 보이지 않게)
@@ -59,6 +62,7 @@ export interface VoiceDeps {
   player: VoicePlayer;
   closeAudio: () => void;
   connectTimeoutMs?: number;
+  endAckTimeoutMs?: number;
 }
 
 // start.warmup: 첫 연습이면 true → START에 warmup: true를 붙여 본 질문 전에 연습 질문을 받음
@@ -75,6 +79,8 @@ export function createVoiceTransport(
   let isClosed = false; // 닫았거나 오류로 끝남 → 더는 신호를 넘기지 않음
   let hasError = false; // 오류를 이미 알림 (연결이 끊겨도 두 번 알리지 않게)
   let openTimer: ReturnType<typeof setTimeout> | null = null;
+  let endTimer: ReturnType<typeof setTimeout> | null = null;
+  let capturing = false;
   let startPending = false; // 연결되기 전에 START를 받음 → 열리면 (연결하면서 받은 내 질문과 함께) 보냄
   const waiting: string[] = []; // 연결되기 전에 받은 그 밖의 명령
   let events = Promise.resolve(); // 신호를 받은 순서대로 넘기는 줄 ('다 읽음'은 재생이 끝날 때까지 기다림)
@@ -83,6 +89,7 @@ export function createVoiceTransport(
     if (isClosed) return;
     isClosed = true;
     if (openTimer !== null) clearTimeout(openTimer);
+    if (endTimer !== null) clearTimeout(endTimer);
     mic?.close();
     mic = null;
     deps.player.stop();
@@ -118,14 +125,30 @@ export function createVoiceTransport(
   }
 
   function receive(event: QaServerEvent) {
-    if (event.type === 'AGENT_INTERJECTED') mic?.setSending(false); // 끼어들면 바로 마이크를 멈춤
+    if (event.type === 'SESSION_ENDING') {
+      if (endTimer === null) return;
+      try {
+        listener(event);
+      } finally {
+        shutdown();
+      }
+      return;
+    }
+    if (endTimer !== null) {
+      if (event.type === 'ERROR') fail(event.message);
+      return;
+    }
+    if (event.type === 'AGENT_INTERJECTED') {
+      capturing = false;
+      mic?.setSending(false);
+    }
     if (event.type === 'ERROR') hasError = true; // 서버가 오류를 알리고 끊음 → '끊겼어요'를 또 알리지 않게
     events = events
       .then(async () => {
         if (event.type === 'AGENT_SPEAKING' && event.state === 'done') {
           await deps.player.whenDrained();
         }
-        if (isClosed) return;
+        if (isClosed || endTimer !== null) return;
         listener(event);
         if (event.type === 'ERROR') shutdown();
       })
@@ -159,7 +182,7 @@ export function createVoiceTransport(
       if (isClosed) return;
       hasHeard = true;
       if (typeof message.data !== 'string') {
-        deps.player.enqueue(message.data as ArrayBuffer);
+        if (endTimer === null) deps.player.enqueue(message.data as ArrayBuffer);
         return;
       }
       const event = parseQaServerEvent(message.data);
@@ -169,7 +192,14 @@ export function createVoiceTransport(
       if (openTimer !== null) clearTimeout(openTimer);
       isOpen = false;
       // 서버에서 아무것도 받기 전에 닫히면(열리지 않음·접속권 거절) '연결할 수 없어요', 연습 도중이면 '끊겼어요'
-      if (!hasError) fail(hasHeard ? QA_MESSAGES.dropped : QA_MESSAGES.connect);
+      if (!hasError)
+        fail(
+          endTimer !== null
+            ? QA_MESSAGES.endUnconfirmed
+            : hasHeard
+              ? QA_MESSAGES.dropped
+              : QA_MESSAGES.connect,
+        );
     };
   }
 
@@ -208,7 +238,7 @@ export function createVoiceTransport(
       listener = next;
     },
     send: (command: QaCommand) => {
-      if (isClosed) return;
+      if (isClosed || endTimer !== null) return;
       if (command === 'START') {
         if (isOpen) sendText(startCommand());
         else startPending = true;
@@ -216,11 +246,24 @@ export function createVoiceTransport(
       }
       if (command === 'START_ANSWER') {
         sendText({ cmd: command });
+        capturing = true;
         mic?.setSending(true);
         return;
       }
-      if (command === 'FINISH_ANSWER') mic?.flush(); // 남은 마지막 소리를 먼저 보냄
+      if (capturing) mic?.flush(); // 종료를 누른 경우도 마지막 100ms 미만의 소리를 먼저 보냄
+      capturing = false;
       mic?.setSending(false);
+      if (command === 'END_SESSION') {
+        mic?.close();
+        mic = null;
+        deps.player.stop();
+        endTimer = setTimeout(
+          () => fail(QA_MESSAGES.endUnconfirmed),
+          deps.endAckTimeoutMs ?? END_ACK_TIMEOUT_MS,
+        );
+        sendText({ cmd: command, report_ack: true });
+        return;
+      }
       sendText({ cmd: command });
     },
     close: () => {

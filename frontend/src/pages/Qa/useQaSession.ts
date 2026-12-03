@@ -28,8 +28,11 @@ export function useQaSession(options: QaTransportOptions) {
 
   // 화면을 떠나면 연결을 끊음
   useEffect(() => {
-    return () => transportRef.current?.close();
-  }, []);
+    return () => {
+      transportRef.current?.close();
+      transportRef.current = null;
+    };
+  }, [options.proposalId]);
 
   const isAnswering = state.phase === 'answering';
   useEffect(() => {
@@ -80,9 +83,10 @@ export function useQaSession(options: QaTransportOptions) {
     transportRef.current = transport;
     setIsConnected(false);
     transport.onEvent((event) => {
+      if (transportRef.current !== transport) return;
       setIsConnected(true);
       // 오류가 오면 통로도 닫음 — 화면만 끝나고 연결이 남으면 마이크 소리가 계속 나갈 수 있음 (승민 님 #80 리뷰)
-      if (event.type === 'ERROR') {
+      if (event.type === 'ERROR' || event.type === 'SESSION_ENDING') {
         transport.close();
         transportRef.current = null;
       }
@@ -110,11 +114,17 @@ export function useQaSession(options: QaTransportOptions) {
   }, []);
 
   const end = useCallback(() => {
-    transportRef.current?.send('END_SESSION');
-    transportRef.current?.close();
-    transportRef.current = null;
-    dispatch({ type: 'LOCAL_END' });
-  }, []);
+    const transport = transportRef.current;
+    if (!transport || state.phase === 'ending' || state.phase === 'ended') return;
+    if (state.kind === null) {
+      transport.close();
+      transportRef.current = null;
+      dispatch({ type: 'LOCAL_END' });
+      return;
+    }
+    dispatch({ type: 'LOCAL_END_PENDING' });
+    transport.send('END_SESSION');
+  }, [state.kind, state.phase]);
 
   return { state, answerSec, sessionSec, start, begin, finishAnswer, end };
 }

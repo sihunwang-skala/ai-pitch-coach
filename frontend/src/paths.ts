@@ -31,7 +31,13 @@ export const paths = {
   // 리포트 탭 (발표 리포트 · 질의응답 리포트 · 회차 비교)
   report: (proposalId: number, attemptId: number) =>
     `/proposals/${proposalId}/attempts/${attemptId}/report`,
-  qaReport: (proposalId: number) => `/proposals/${proposalId}/qa-report`,
+  qaReport: (proposalId: number, target?: { talkId: string; practice: number }) => {
+    const path = `/proposals/${proposalId}/qa-report`;
+    if (!target) return path;
+    return (
+      path + '?' + new URLSearchParams({ talkId: target.talkId, practice: String(target.practice) })
+    );
+  },
   compare: (proposalId: number) => `/proposals/${proposalId}/compare`,
 
   // 예전 이름 — 제안 카드가 쓰고 있어서 남겨 둠. 제안을 열면 제안 홈으로 감

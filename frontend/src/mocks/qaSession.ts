@@ -40,6 +40,7 @@ export function createMockQaTransport({ warmup = false }: { warmup?: boolean } =
   let step = 0; // PATTERN에서 지금 몇 번째인지
   let warmupLeft = 0; // 남은 연습 질문 수 (START에서 정함)
   let isWarmup = false; // 지금 질문이 연습 질문인지
+  let hasReportAnswer = false;
   // 평가위원: 새 질문마다 다음 위원으로, 꼬리질문은 같은 위원이 이어서 물음
   const EVALUATOR_KEYS = ['security', 'tech', 'business', 'price', 'people', 'external'];
   let evaluatorIndex = -1;
@@ -128,6 +129,7 @@ export function createMockQaTransport({ warmup = false }: { warmup?: boolean } =
       else ask(PATTERN[0] ?? NORMAL, false);
     }
     if (command === 'START_ANSWER') {
+      if (!isWarmup) hasReportAnswer = true;
       let seconds = 0;
       partialTimer = setInterval(() => {
         seconds += 1;
@@ -151,7 +153,14 @@ export function createMockQaTransport({ warmup = false }: { warmup?: boolean } =
       }, 300);
       timers.add(timer);
     }
-    if (command === 'END_SESSION') close();
+    if (command === 'END_SESSION') {
+      close();
+      listener({
+        type: 'SESSION_ENDING',
+        talk_id: 'mock-talk',
+        practice: hasReportAnswer ? 2 : null,
+      });
+    }
   }
 
   function close() {

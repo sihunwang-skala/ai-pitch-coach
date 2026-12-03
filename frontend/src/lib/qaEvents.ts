@@ -33,6 +33,18 @@ export function parseQaServerEvent(raw: string): QaServerEvent | null {
   if (!isRecord(data)) return null;
 
   switch (data.type) {
+    case 'SESSION_ENDING':
+      if (typeof data.talk_id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(data.talk_id))
+        return null;
+      if (
+        data.practice === null ||
+        (typeof data.practice === 'number' &&
+          Number.isSafeInteger(data.practice) &&
+          data.practice > 0)
+      ) {
+        return { type: 'SESSION_ENDING', talk_id: data.talk_id, practice: data.practice };
+      }
+      return null;
     case 'QUESTION_STARTED':
       return toQuestionStarted(data);
     case 'AGENT_THINKING':
