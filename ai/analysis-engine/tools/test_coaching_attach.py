@@ -186,6 +186,17 @@ for said, want in (("전체의 12입니다.", ("UNAVAILABLE", None)), ("전체�
     check(f"#358 재리뷰2 대본 '1 / 2' · 발화 '{said}'", got, want)
 check("#358 재리뷰2 끊어 읽기 표시는 그대로 지움", plans.coaching_plan.normalized("반복 문의를 / 밤낮없이 //"), "반복문의를밤낮없이")
 
+# 12/4 W9 배포 시험(사용자 결정 A): 받아쓰기 오류("한비씨·안에")가 있어도 후보 → 리포트 관측까지 0.6초 OBSERVED (고치기 전 UNAVAILABLE)
+W9_SCRIPT = ("그래서 모든 처리는 한빛시 전산실 안의 서버에서 하고, / 외부 AI 서비스로는 개인정보를 한 글자도 보내지 않습니다.\n\n"
+             "상담 기록은 개인정보를 가린 뒤에만 학습과 개선에 씁니다.")
+w9_words = [{"start": 113.97, "end": 115.2, "word": "그래서 모든 처리는 한비씨"}, {"start": 115.2, "end": 116.9, "word": "전산실 안에 서버에서 하고,"},
+            {"start": 117.0, "end": 118.6, "word": "외부 AI 서비스로는 개인정보를"}, {"start": 118.6, "end": 120.1, "word": "한 글자도 보내지 않습니다."},
+            {"start": 120.7, "end": 122.4, "word": "상담 기록은 개인정보를 가린 뒤에만"}, {"start": 122.4, "end": 123.9, "word": "학습과 개선에 씁니다."}]
+_, got = e2e(HB_MSG, W9_SCRIPT, HB_SRC, w9_words, 113.97, 123.95)
+check("W9 받아쓰기 오류(한비씨·안에) → 0.6초 OBSERVED", got, ("OBSERVED", 0.6))
+_, got = e2e(HB_MSG, W9_SCRIPT, HB_SRC, w9_words + [dict(w, start=w["start"] + 10, end=w["end"] + 10) for w in w9_words], 113.97, 123.95)
+check("W9 같은 두 대사를 10초 뒤(찾는 범위 안) 또 말함 → UNAVAILABLE", got, ("UNAVAILABLE", None))
+
 # ③ 미선택·옛 회차
 rep = plans.attach(report(0.6), {})
 check("③ 미선택 → outcomes []", rep["coaching_outcomes"], [])

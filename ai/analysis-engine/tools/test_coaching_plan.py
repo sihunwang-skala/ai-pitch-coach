@@ -25,7 +25,6 @@ for gap, expected in [(0, "NOT_OBSERVED"), (.2, "NOT_OBSERVED"), (.5, "OBSERVED"
     item = observe_pause(plans[0], words(gap))
     assert (item["status"], item["value"], item["unit"]) == (expected, gap, "s"), item
 for clip in [[], words(.6)[:2], [dict(word=line, start=1, end=6)],
-             [dict(w, word="오답" + w["word"]) if i == 0 else w for i,w in enumerate(words(.6))],
              words(.6) + [dict(w,start=w["start"]+10,end=w["end"]+10) for w in words(.6)],
              [dict(w,word=w["word"].replace("95", "9.5")) for w in words(.6)],
              [dict(w,word=w["word"].replace("미달", "초과")) for w in words(.6)]]:
@@ -65,4 +64,36 @@ assert last and last[0]["anchor_text"].startswith("다음은 보안입니다."),
 assert not pause_candidates("정답률 95%에 못 미치는 항목은 확대하지 않습니다.",
                             "시범 기간에 정답률이 90%에 미치지 못하면 그 항목은 확대하지 않습니다.\n\n다음은 효과입니다.",
                             "정답률이 95%에 못 미치는 항목은 확대하지 않는다")
+# 12/4 W9 배포 시험(사용자 결정 A): 받아쓰기 오류가 있어도 같은 대사로 보고 쉼을 잰다(유사도 MATCH_MIN 이상, 숫자는 정확히)
+# 앞 단어에 잡음이 붙은 경우("오답정답률") — 예전엔 글자 그대로만 찾아 보류
+noisy = [dict(w, word="오답" + w["word"]) if i == 0 else w for i, w in enumerate(words(.6))]
+assert observe_pause(plans[0], noisy)["status"] == "OBSERVED"
+# 실제 W9 4장: 대본 "한빛시 … 안의", 받아쓰기 "한비씨 … 안에" — 고치기 전 코드면 UNAVAILABLE
+from analysis.coaching_plan import pause_candidates as _pc
+w9 = _pc("모든 처리는 한빛시 전산실 안에서 합니다.",
+         "그래서 모든 처리는 한빛시 전산실 안의 서버에서 하고, / 외부 AI 서비스로는 개인정보를 한 글자도 보내지 않습니다.\n\n"
+         "상담 기록은 개인정보를 가린 뒤에만 학습과 개선에 씁니다.",
+         "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다")[0]
+stt = [dict(word="그래서 모든 처리는 한비씨", start=113.97, end=115.2), dict(word="전산실 안에 서버에서 하고,", start=115.2, end=116.9),
+       dict(word="외부 AI 서비스로는 개인정보를", start=117.0, end=118.6), dict(word="한 글자도 보내지 않습니다.", start=118.6, end=120.1),
+       dict(word="상담 기록은 개인정보를 가린 뒤에만", start=120.7, end=122.4), dict(word="학습과 개선에 씁니다.", start=122.4, end=123.9)]
+got = observe_pause(w9, stt)
+assert (got["status"], got["value"]) == ("OBSERVED", 0.6), got
+# 같은 대사인데 숫자만 다르게 받아 적힌 자리는 여전히 다른 대사(위 9.5%·1/2 사례와 같은 규칙)
+assert observe_pause(plans[0], [dict(w, word=w["word"].replace("95", "85")) for w in words(.6)])["status"] == "UNAVAILABLE"
+# #376 지원 님 리뷰 1: 경계가 한 받아쓰기 조각 안("보관합니다. 이")이면 보류 — 짧은 '이'를 앞 대사 오차로 흡수하지 않음
+keep = {"kind": "PAUSE", "anchor_text": "이번 분기에는 상담 기록을 모두 보관합니다. 이 기록은 다음 분기 분석에 사용합니다."}
+split = [dict(word="이번 분기에는 상담 기록을 모두", start=1.0, end=2.4), dict(word="보관합니다. 이", start=2.4, end=3.2),
+         dict(word="기록은 다음 분기 분석에 사용합니다.", start=3.8, end=5.5)]
+assert observe_pause(keep, split)["status"] == "UNAVAILABLE"
+clean = [dict(word="이번 분기에는 상담 기록을 모두", start=1.0, end=2.4), dict(word="보관합니다.", start=2.4, end=3.2),
+         dict(word="이 기록은 다음 분기 분석에 사용합니다.", start=3.8, end=5.5)]
+assert observe_pause(keep, clean)["status"] == "OBSERVED"
+# #376 지원 님 리뷰 2: 부호가 다른 수치는 다른 대사("-5%" ≠ "+5%")
+sign = {"kind": "PAUSE", "anchor_text": "지난 분기 대비 영업 이익률은 -5%입니다. 다음은 비용입니다."}
+def said_rate(v):
+    return [dict(word=f"지난 분기 대비 영업 이익률은 {v}입니다.", start=1.0, end=3.0), dict(word="다음은 비용입니다.", start=3.6, end=4.5)]
+assert observe_pause(sign, said_rate("+5%"))["status"] == "UNAVAILABLE"
+assert observe_pause(sign, said_rate("5%"))["status"] == "UNAVAILABLE"
+assert observe_pause(sign, said_rate("-5%"))["status"] == "OBSERVED"
 print("근거 있는 PAUSE 후보와 같은 문장 경계의 3상태 관측 통과")

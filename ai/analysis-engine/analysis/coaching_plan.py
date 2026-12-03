@@ -85,8 +85,79 @@ def normalized(text):
     return re.sub(r"\s+|[!?。]|(?<!\d)\.|\.(?!\d)|(?<!\d),|,(?!\d)", "", text).casefold()
 
 
+# [설계값] 받아 적은 말과 대사를 같은 자리로 볼 글자 유사도(difflib ratio). 받아쓰기는 고유명사·조사를 자주 틀려서
+# ("한빛시 … 안의" → "한비씨 … 안에", 12/4 W9 배포 시험) 글자 그대로만 찾으면 실제 녹화에서 쉼 관측이 늘 보류됐다(사용자 결정 A).
+# 0.85: 그 W9 문장(약 50자)은 0.9 이상, 핵심 낱말 하나가 바뀐 짧은 문장("미달→초과", 13자)은 0.85 미만으로 갈림.
+# 숫자는 유사도와 따로 정확히 같아야 함(_NUMS) — "1/2"를 "12"로, "95%"를 "9.5%"로 말한 자리는 같은 대사로 보지 않음
+MATCH_MIN = 0.85
+MAX_SPAN = 1.4  # 한 대사에 맞춰 볼 받아쓰기 길이 상한(대사 글자 수의 배수)
+_NUMS = re.compile(r"[-+−]?\d[\d,./]*%?")  # 부호도 값의 일부("-5%" ≠ "+5%", #376 지원 님 리뷰 2)
+
+
+def _word_parts(words):
+    """받아 적은 단어 → (정규화한 글자, 단어) 목록. 글자가 없는 단어(문장부호만)는 뺀다."""
+    return [(part, w) for w in words or [] if (part := normalized(w.get("word") or ""))]
+
+
+def line_spans(line, parts):
+    """대사 하나와 비슷한 받아쓰기 구간 후보 [(유사도, 첫 단어, 끝 단어)] — 단어 경계에서만 자르고, 숫자는 정확히 같아야 함."""
+    from difflib import SequenceMatcher
+    want_nums = _NUMS.findall(line)
+    out = []
+    for i in range(len(parts)):
+        text = ""
+        for j in range(i, len(parts)):
+            text += parts[j][0]
+            if len(text) > MAX_SPAN * len(line):
+                break
+            if len(text) < len(line) / MAX_SPAN or _NUMS.findall(text) != want_nums:
+                continue
+            ratio = SequenceMatcher(None, text, line, autojunk=False).ratio()
+            if ratio >= MATCH_MIN:
+                out.append((ratio, i, j))
+    return out
+
+
+def _unique(candidates, span):
+    """가장 비슷한 후보 하나. 그것과 겹치지 않는 다른 자리도 기준을 넘으면(같은 대사를 두 번 말함) None."""
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda c: (c[0], -c[1]))
+    lo, hi = span(best)
+    if any(span(c)[0] > hi or span(c)[1] < lo for c in candidates):
+        return None
+    return best
+
+
+def locate_line(line, parts):
+    """대사 하나의 자리(첫 단어 번호) — 못 찾으면 None, 두 군데면 "many"."""
+    found = line_spans(line, parts)
+    if not found:
+        return None
+    best = _unique(found, lambda c: (c[1], c[2]))
+    return "many" if best is None else best[1]
+
+
+def _clean_boundary(parts, i1, j1, j2, lines):
+    """두 대사(lines)를 붙인 글을 받아쓰기 단어 i1..j2에 맞췄을 때, 뒤 대사 첫 글자가 단어 j1+1의 첫 글자에 놓이나."""
+    from difflib import SequenceMatcher
+    window = "".join(p for p, _ in parts[i1:j2 + 1])
+    edge = sum(len(p) for p, _ in parts[i1:j1 + 1])  # 받아쓰기에서 뒤 단어가 시작하는 자리
+    target = "".join(lines)
+    pivot = len(lines[0])  # 대사에서 뒤 대사가 시작하는 자리
+    blocks = SequenceMatcher(None, window, target, autojunk=False).get_matching_blocks()
+    at = next((a + pivot - b for a, b, n in blocks if b <= pivot < b + n), None)
+    if at is None:  # 뒤 대사 첫 글자가 받아쓰기와 안 맞음 → 그다음 맞는 글자로
+        nxt = next(((a, b) for a, b, n in blocks if n and b > pivot), None)
+        at = None if nxt is None else nxt[0] - (nxt[1] - pivot)
+    return at == edge
+
+
 def observe_pause(plan, words):
-    """선택 구간의 양쪽 대사가 유일하게 정렬되고 그 경계의 단어 시각이 있을 때만 판정한다."""
+    """선택 구간의 양쪽 대사가 유일하게 정렬되고 그 경계의 단어 시각이 있을 때만 판정한다.
+
+    정렬은 글자 그대로가 아니라 MATCH_MIN 이상 비슷하면 같은 자리로 본다(받아쓰기 오류 허용, 숫자는 정확히). 두 대사는 붙어 있어야
+    하고(앞 대사 끝 단어 바로 다음 단어에서 뒤 대사가 시작), 경계가 한 받아쓰기 단어 안에 있으면 잴 수 없다(두 대사 모두 기준 미달)."""
     if plan is None:
         return None
 
@@ -96,31 +167,24 @@ def observe_pause(plan, words):
     lines = [normalized(m[0]) for m in sentences(plan.get("anchor_text"))]  # 대사 사이 빈 줄은 조각으로 세지 않음
     if plan.get("kind") != "PAUSE" or len(lines) != 2 or not all(lines):
         return unavailable("선택한 쉼의 두 대사를 확인할 수 없어요.")
-    # 경계가 한 STT 단어 안에 있으면 실제 쉼을 잴 수 없다.
-    spans = []
-    parts = []
-    offset = 0
-    for word in words or []:
-        part = normalized(word["word"])
-        if part:
-            spans.append((offset, word))
-            parts.append(part)
-            offset += len(part)
-    speech = "".join(parts)
-    target = "".join(lines)
-    start = speech.find(target)
-    if start < 0 or speech.find(target, start + 1) >= 0:
+    parts = _word_parts(words)
+    first, second = line_spans(lines[0], parts), line_spans(lines[1], parts)
+    pairs = [(r1 + r2, i1, j1, j2) for r1, i1, j1 in first for r2, i2, j2 in second if i2 == j1 + 1]
+    if not pairs:
+        if first and second:
+            return unavailable("선택 대사의 시작이나 끝이 전사 단어와 일치하지 않아요.")
         return unavailable("이 구간에서 두 대사의 위치를 하나로 확인하기 어려워요.")
-    edges = {offset for offset, _ in spans} | {len(speech)}
-    if start not in edges or start + len(target) not in edges:
+    best = _unique(pairs, lambda c: (c[1], c[3]))
+    if best is None:
+        return unavailable("이 구간에서 두 대사의 위치를 하나로 확인하기 어려워요.")
+    # 경계가 한 받아쓰기 조각 안에 있으면("보관합니다. 이") 문장 사이 시각을 알 수 없음 — 비슷한 정도만 보면 짧은 '이'를 앞 대사의
+    # 오차로 흡수해 '이' 뒤 간격을 쉼으로 잘못 잰다(#376 지원 님 리뷰 1). 두 대사를 붙인 글을 받아쓰기 구간에 맞춰 보고, 뒤 대사의
+    # 첫 글자가 놓인 자리가 뒤 대사 첫 단어의 시작과 같을 때만 잰다
+    if not _clean_boundary(parts, best[1], best[2], best[3], lines):
         return unavailable("선택 대사의 시작이나 끝이 전사 단어와 일치하지 않아요.")
-    pivot = start + len(lines[0])
-    for (_, left), (right_offset, right) in zip(spans, spans[1:]):
-        if right_offset == pivot:
-            a, b = left.get("end"), right.get("start")
-            if not all(isinstance(t, (float, int)) and math.isfinite(t) for t in (a, b)) or b < a:
-                break
-            sec = round(b - a, 6)
-            return dict(status="OBSERVED" if .5 <= sec <= 1.0 else "NOT_OBSERVED",
-                        value=sec, unit="s", reason=None)
-    return unavailable("선택 위치의 단어 사이 시각을 잴 수 없어요.")
+    left, right = parts[best[2]][1], parts[best[2] + 1][1]
+    a, b = left.get("end"), right.get("start")
+    if not all(isinstance(t, (float, int)) and math.isfinite(t) for t in (a, b)) or b < a:
+        return unavailable("선택 위치의 단어 사이 시각을 잴 수 없어요.")
+    sec = round(b - a, 6)
+    return dict(status="OBSERVED" if .5 <= sec <= 1.0 else "NOT_OBSERVED", value=sec, unit="s", reason=None)
