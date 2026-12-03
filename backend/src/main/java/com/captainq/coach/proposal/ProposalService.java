@@ -79,7 +79,7 @@ public class ProposalService {
         return ProposalProgress.of(slidesUploaded, latestDone);
     }
 
-    // 새 제안 생성 후 id 반환. 주인 = 로그인한 사용자 (로그인 강제 전 로그인 없이 만들면 주인 없음 → 다음에 켤 때 user1에게)
+    // 새 제안 생성 후 id 반환. 주인 = 로그인한 사용자 (로그인 강제 전 로그인 없이 만들면 소유자 확인 전까지 격리)
     @Transactional
     public Long createProposal(ProposalCreateRequest request){
         Proposal proposal = request.toEntity();

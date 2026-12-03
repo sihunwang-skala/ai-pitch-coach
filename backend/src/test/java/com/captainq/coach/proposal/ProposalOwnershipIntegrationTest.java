@@ -185,6 +185,22 @@ class ProposalOwnershipIntegrationTest {
         return ((Number) JsonPath.read(result.getResponse().getContentAsString(), "$.attemptId")).longValue();
     }
 
+    @Test
+    void 제안의_소유자는_바꿀_수_없다() {
+        Proposal proposal = Proposal.builder().title("개인 제안").build();
+        proposal.assignOwner(1L);
+        org.assertj.core.api.Assertions.assertThatIllegalStateException()
+                .isThrownBy(() -> proposal.assignOwner(2L));
+        assertThat(proposal.getOwnerId()).isEqualTo(1L);
+    }
+
+    @Test
+    void 해석할_수_없는_제안_ID는_서비스_호출_전에_거절한다() throws Exception {
+        mvc.perform(get("/api/proposals/invalid").cookie(login(1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
     // 승민 님 #204 리뷰: 지원 님 완료 기준(조회·수정·삭제·분석 시작·서명 URL 발급)을 두 계정으로
     @Test
     void 남의_제안에_문서_업로드_주소_분석_시작_질의응답_접속권은_404() throws Exception {
