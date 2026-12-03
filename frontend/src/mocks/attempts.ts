@@ -648,4 +648,5 @@ export const MOCK_REPORT: ReportView = {
     },
   },
   slideTimeline: mockSlideTimeline(),
+  scenes: null, // 장면 칸은 W-F2가 회차마다 채움 (W3 C5)
 };

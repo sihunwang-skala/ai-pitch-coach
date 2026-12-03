@@ -258,6 +258,19 @@ export interface ReportItem {
   unmeasured: string[]; // 이 항목에서 못 잰 지표 이름 (예 ['몸 흔들림']). 다 쟀으면 [] → 카드 '일부만 측정'
   comment: string | null; // AI 코치 한마디. 없으면 null
   tip: string | null; // AI 코치 다음 연습 팁. 없으면 null
+  checks?: StructureCheck[] | null; // 확인 항목 (W3 C5). structure 항목만 채우고 나머지·옛 리포트는 null. 예전 서버는 칸이 없음
+}
+
+// 유형별 확인 항목 (structure 항목만) — 공통 S1~, 설득형 R1·R2, 청중 참여형 P1·P2. pass가 null이면 판단 보류 (P2 등)
+export interface StructureCheck {
+  id: string;
+  label: string;
+  pass: boolean | null;
+  quote: string; // 인용. 없으면 ''
+  rejected: string; // 인정 안 한 이유. 없으면 ''
+  waitAfterSec?: number | null; // P1만: 질문 끝 → 다음 발표자 말까지 초. 바로 이어 말했으면 0, 못 쟀으면 null. P1이 아니면 칸 없음
+  delivered: number | null; // S1(메시지 전달)만
+  total: number | null;
 }
 
 // 잰 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖
@@ -420,6 +433,90 @@ export interface ReportView {
   alerts: ReportAlert[];
   evidence: ReportEvidence;
   slideTimeline: ReportSlideTimeline | null; // 장 구분 없이 분석했으면 null
+  context?: string[]; // 그 회차에 쓴 상황 (예 ['request']). 옛 리포트면 [] (W3 C5). 예전 서버는 칸이 없음
+  scenes?: ReportScenes | null; // 장면 칸이 없는 옛 리포트면 null (W3 C5). 예전 서버는 칸이 없음
+}
+
+// ── 리포트 장면 (W3 C5·C9). 백엔드 attempt/dto/ReportScenes.java와 같은 모양 ──
+
+// C9 사전 코칭에서 고른 행동
+export type CoachingPlanKind = 'PAUSE' | 'VOLUME' | 'PITCH' | 'SLOWER' | 'GESTURE';
+
+export type Plan = { kind: CoachingPlanKind; instruction: string; anchorText: string };
+
+export type Observation = {
+  status: 'OBSERVED' | 'NOT_OBSERVED' | 'UNAVAILABLE';
+  value: number | boolean | null;
+  unit: string | null;
+  reason: string | null;
+};
+
+// 엔진 scene_cards — 겹치지 않는 장면 최대 3장
+export interface SceneCard {
+  id: string;
+  messageId: string | null;
+  t0: number;
+  t1: number;
+  observation: string;
+  nextAction: string;
+  basis: unknown; // 카드 종류마다 모양이 다른 JSON
+  evidenceLevel: '측정' | '관찰';
+  confidenceBadge: string;
+}
+
+// 엔진 emphasis — 메시지·숫자 문장 하나의 전달 단서. 단서 수(cuesExpected 등)는 내부 진단용이라 화면에 안 씀
+export interface EmphasisRow {
+  messageId: string | null; // 숫자만 있고 메시지와 안 맞는 문장은 null
+  messageText: string | null;
+  t0: number;
+  t1: number;
+  cues: {
+    loud: boolean | null;
+    pauseAfter: boolean | null;
+    pitch: boolean | null;
+    gesture: boolean | null;
+  };
+  selectedPlan: Plan | null; // 같은 메시지 행이 여럿이면 가장 앞 문장에만
+  planObservation: Observation | null;
+  cuesExpected: number | null;
+  cuesMeasurable: number | null;
+  cuesObserved: number | null;
+  observed: string;
+  loudDbDelta: number | null;
+  pauseAfter: number | null;
+  pitchDelta: number | null;
+  fillersBefore: number;
+  rateRatio: number | null;
+  pauseBefore: number | null;
+  labels: string[]; // 수치 전달 · 요청 · 도입 · 마무리. 옛 리포트는 []
+}
+
+// 고른 목표의 결과, 메시지마다 하나 — 메시지 정렬에 실패해도 남음 (시각만 null)
+export interface CoachingOutcome {
+  messageId: string;
+  selectedPlan: Plan;
+  planObservation: Observation;
+  t0: number | null;
+  t1: number | null;
+}
+
+export interface CaptureCheck {
+  badge: string;
+  items: Array<{
+    kind: string;
+    ok: boolean | null;
+    value: unknown;
+    message: string;
+    informational: boolean; // 참고값이라 배지 판정에 안 씀
+  }>;
+}
+
+export interface ReportScenes {
+  coachingOutcomes: CoachingOutcome[]; // 옛 리포트는 []
+  cards: SceneCard[];
+  emphasis: EmphasisRow[];
+  captureCheck: CaptureCheck | null;
+  resolved: Array<{ id: string; messageId: string; resolved: boolean }>; // 지난 회차 장면이 이번에 고쳐졌는지
 }
 
 // ─────────────────────────────────────────────────────────────
