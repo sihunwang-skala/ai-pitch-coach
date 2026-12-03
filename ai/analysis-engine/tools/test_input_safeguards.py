@@ -3,6 +3,8 @@ import asyncio
 import io
 import json
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,23 @@ from analysis import audio, document_limits, document_worker, hwp, messages, tim
 
 
 class InputSafeguardsTest(unittest.TestCase):
+    def test_document_worker_timeout_keeps_document_retryable(self):
+        path = Path("source.pdf")
+        with patch.object(server.subprocess, "Popen") as start, patch.object(server.os, "killpg") as kill:
+            proc = start.return_value
+            proc.wait.return_value = -signal.SIGXCPU
+            with self.assertRaises(HTTPException) as exhausted:
+                server._run_document_worker("extract", path)
+            self.assertEqual(504, exhausted.exception.status_code)
+            self.assertFalse(exhausted.exception.headers)
+            kill.assert_not_called()
+
+            proc.wait.side_effect = [subprocess.TimeoutExpired("document", 60), 0]
+            with self.assertRaises(HTTPException) as timed_out:
+                server._run_document_worker("extract", path)
+            self.assertEqual(504, timed_out.exception.status_code)
+            kill.assert_called_once_with(proc.pid, signal.SIGKILL)
+
     def test_frame_and_slide_clocks(self):
         rows = [{"t": i / 10} for i in range(12)]
         self.assertEqual(timeline.normalize({"frames": rows}, 2), {"frames": rows})

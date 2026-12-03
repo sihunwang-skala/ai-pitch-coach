@@ -151,6 +151,19 @@ class EngineProjectLinkerTest {
     }
 
     @Test
+    void 제안서_추출_시간초과는_빈_본문을_저장하지_않고_재시도를_요청한다() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
+        when(documentService.findLatestVersion(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(3));
+        when(documentService.findLatestFile(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(rfpV3));
+        when(engineClient.extractText(rfpV3)).thenThrow(new BusinessException(ErrorCode.ENGINE_TIMEOUT));
+        assertThatThrownBy(() -> linker.ensureProject(7L)).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+        verify(engineClient, never()).updateProjectText(anyString(), any(), anyString());
+        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), any());
+    }
+
+    @Test
     void 발표_자료를_보낸_뒤_받아_둔_임시_파일을_지움(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         Path temp = java.nio.file.Files.write(dir.resolve("document-1.pptx"), new byte[]{1});
         DocumentFile file = new DocumentFile("발표자료.pptx", 2, temp);

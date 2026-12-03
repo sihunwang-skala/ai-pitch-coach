@@ -1910,7 +1910,9 @@ def _run_document_worker(kind, path):
         except ProcessLookupError:
             pass
         proc.wait()
-        raise HTTPException(400, "문서 처리 시간 한도를 넘습니다")
+        raise HTTPException(504, "문서를 읽는 시간이 초과됐습니다")
+    if status == -signal.SIGXCPU:
+        raise HTTPException(504, "문서를 읽는 시간이 초과됐습니다")
     if status > 0:
         raise HTTPException(503, "문서 처리 워커에서 오류가 발생했습니다")
     if status < 0 or not output.is_file() or output.stat().st_size > MAX_RESULT_BYTES:

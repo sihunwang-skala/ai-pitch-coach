@@ -131,6 +131,14 @@ class EngineClientTest {
     }
 
     @Test
+    void 본문_추출_시간초과는_즉시_반복하지_않고_다시_시도할_수_있게_돌려준다() {
+        server.expect(requestTo("http://engine/api/extract")).andRespond(withStatus(HttpStatus.GATEWAY_TIMEOUT));
+        assertThatThrownBy(() -> engineClient.extractText(rfp)).isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+        server.verify();
+    }
+
+    @Test
     void 두번째_접수도_바쁘면_중단한다() {
         String url = "http://engine/api/projects/p1/slides?replace_script=true";
         server.expect(org.springframework.test.web.client.ExpectedCount.twice(), requestTo(url))

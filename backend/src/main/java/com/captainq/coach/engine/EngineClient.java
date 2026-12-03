@@ -300,6 +300,9 @@ public class EngineClient {
         for (int attempt = 1; ; attempt++) {
             try {
                 return request.get();
+            } catch (HttpServerErrorException.GatewayTimeout timeout) {
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT,
+                        "문서를 읽는 시간이 초과됐어요. 잠시 뒤 같은 자료로 다시 시도해 주세요.");
             } catch (HttpServerErrorException.ServiceUnavailable busy) {
                 HttpHeaders headers = busy.getResponseHeaders();
                 String delay = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
