@@ -15,6 +15,8 @@ GOOD = "근거가 없으면 추측하지 않고 상담사에게 연결하겠습�
     ("안 합니다", "합니다"), ("영하 3도", "영상 3도"),
     ("6분기", "6분"), ("30초", "30 초과"), ("오전 10시", "오후 10시"),
     ("삼십 그램", "삼십 킬로그램"), ("4 큐비트", "4 큐디트"),
+    ("나흘", "사흘"), ("사흘", "3개월"), ("사흘째", "3일간"),
+    ("닷새이내", "5일이상"), ("이틀간은", "3일간은"),
 ])
 def test_a_change_cannot_rewrite_quantities_limits_or_polarity(heard, proposed):
     assert not F.safe_change(heard, proposed)
@@ -23,18 +25,26 @@ def test_a_change_cannot_rewrite_quantities_limits_or_polarity(heard, proposed):
     ("삼십 초", "30초"), ("세 명", "3명"), ("1,200 통", "1200통"),
     ("90퍼센트", "90%"), ("점검률 90%", "정답률 90%"),
     ("40퍼센트포인트", "40%p"), ("삼백", "300"),
+    ("사흘", "3일"), ("3일", "사흘"), ("이틀간은", "2일간은"),
+    ("사흘째입니다", "3일째입니다"), ("닷새이내", "5일이내"),
 ])
 def test_equivalent_notation_and_term_repair_remain_available(heard, proposed):
     assert F.safe_change(heard, proposed)
 
+def test_day_counts_are_not_extracted_from_compound_words():
+    assert F._facts("초하루의 하루살이") == []
+    assert F._facts("(하루), 여드레 이후, 열흘간") == [("1", "", "일"), ("8", "", "일"), ("10", "", "일")]
+
+
 def test_report_grades_the_original_claim_and_only_the_safe_vocabulary_repair():
-    raw = "한빛씨 상담 응답은 30초 안에 하고 삼백 통을 처리합니다. 연장은 불가능합니다."
+    raw = "한빛씨 상담 응답은 30초 안에 하고 삼백 통을 처리합니다. 기록은 나흘간 보관하고 연장은 불가능합니다."
     items = R.items_of([{"question": "상담 운영 계획은?", "answer": raw}])
     async def repair(system, user):
         return {"changes": [
             {"from": "한빛씨", "to": "한빛시"},
             {"from": "초 안에", "to": "분 안에"},  # the number is outside the edited span
             {"from": "삼백", "to": "삼천"},
+            {"from": "나흘", "to": "사흘"},
             {"from": "불가능", "to": "가능"},
         ]}
     seen = []

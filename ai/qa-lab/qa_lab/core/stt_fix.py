@@ -18,12 +18,21 @@ JSON만: {"changes":[{"from":"","to":""}],"uncertain":["복원하지 못한 구�
 
 _UNIT = (r"(?:퍼센트\s?포인트|퍼센트|%[pP]?|프로|개월|시간|차시|가지|개소|밀리초|분기|"
          r"(?:킬로|밀리|센티)?(?:미터|그램|리터)|"
-         r"초(?!과)|분|시|년|달|월|일|주|회|번|건|통|명|개|곳|점|장|대|배|원|도|톤|미터|"
+         r"초(?!과)|분|시|년|달|월|일째|일|주|회|번|건|통|명|개|곳|점|장|대|배|원|도|톤|미터|"
          r"[℃℉°]|[A-Za-z]+(?:/[A-Za-z]+)?)")
 _DIGITS = r"[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_NATIVE_DAYS = {
+    "하루": "1", "이틀": "2", "사흘": "3", "나흘": "4", "닷새": "5",
+    "엿새": "6", "이레": "7", "여드레": "8", "아흐레": "9", "열흘": "10", "보름": "15",
+}
+# Day words already carry their unit. Allow attached particles but skip compounds such as 하루살이.
+_DAY_END = (r"(?=(?:간|동안)?(?:까지|부터|마다|만큼|만에|에서|으로|에는|"
+            r"이라도|이라고|입니다|이다|이면|이고|이며|이나|이상|이하|이내|미만|초과|"
+            r"후|전|은|는|이|가|에|을|를|로|과|와|도|만|씩)?(?!\w))")
 _FACT = re.compile(
     rf"(?:(?P<number>{_DIGITS})\s*(?P<scale>천만|백만|십만|[조억만천백십])?"
     rf"|(?<![가-힣\d])(?P<spoken>{NATIVE_COUNT}|{SINO_COUNT})(?=\s*{_UNIT}))\s*(?P<unit>{_UNIT}|[가-힣]+)?"
+    rf"|(?<!\w)(?P<days>{'|'.join(_NATIVE_DAYS)})(?P<day_ordinal>째)?{_DAY_END}"
     # A bare magnitude (삼백 → 삼천) must also survive an edit.
     r"|(?<![가-힣])(?P<bare>[일이삼사오육칠팔구]*[십백천만억조][일이삼사오육칠팔구십백천만억조]*)(?![가-힣])"
     r"|(?P<marker>이상|이하|이내|미만|초과|최소|최대|오전|오후|영하|마다|제곱|[<>≤≥~∼²³]|"
@@ -53,6 +62,9 @@ def _facts(text: str) -> list[str | tuple[str, str, str]]:
     for m in _FACT.finditer(" ".join(text.split())):
         if m["marker"]:
             facts.append(m["marker"])
+            continue
+        if m["days"]:
+            facts.append((_NATIVE_DAYS[m["days"]], "", "일째" if m["day_ordinal"] else "일"))
             continue
         value = (m["number"].replace(",", "").replace("−", "-") if m["number"]
                  else written_count(m["spoken"] or m["bare"]))
