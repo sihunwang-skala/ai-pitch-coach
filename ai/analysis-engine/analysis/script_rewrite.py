@@ -55,6 +55,18 @@ SYSTEM = """너는 발표 스크립트를 다듬는 코치다. 발표자가 쓴 
 한국어로, JSON으로만 답한다."""
 
 
+def _whole_lines(lines, limit):
+    """줄 목록에서 limit 글자 안에 통째로 들어가는 앞쪽 줄들 → (줄들, 빠진 줄이 있나). 줄 중간에서 자르지 않는다."""
+    out, used = [], 0
+    for line in lines:
+        need = len(line) + (1 if out else 0)
+        if used + need > limit:
+            return out, True
+        out.append(line)
+        used += need
+    return out, False
+
+
 def materials(project, slide_no, text, room):
     """이 장을 고칠 때 넣는 근거 글(room 토큰 안) → (글, 줄였나).
 
@@ -80,10 +92,16 @@ def materials(project, slide_no, text, room):
     if rows:
         listed = set(rows)
         slide = "\n".join(x for x in slide.splitlines() if x not in listed)
-    if slide or title:
-        put("[이 장의 슬라이드 글]\n" + (f"제목: {title}\n" if title else "") + slide[:SLIDE_CHARS])
+    # 글자 수로 자르면 "95%"가 "9"로 잘려 틀린 9%가 근거로 통과했다(#344 지원 님 리뷰) → 줄 단위로 다 들어가는 줄만, 빠진 줄이 있으면 trimmed
+    slide_lines, cut = _whole_lines(slide.splitlines(), SLIDE_CHARS)
+    trimmed = trimmed or cut
+    if slide_lines or title:
+        put("[이 장의 슬라이드 글]\n" + (f"제목: {title}\n" if title else "") + "\n".join(slide_lines))
     if rows:
-        put("[이 장의 표] (머리글: 값)\n" + "\n".join(rows)[:TABLE_CHARS])
+        table_rows, cut = _whole_lines(rows, TABLE_CHARS)
+        trimmed = trimmed or cut
+        if table_rows:
+            put("[이 장의 표] (머리글: 값)\n" + "\n".join(table_rows))
     msgs = [m for m in pr.get("messages") or [] if str(m.get("text") or "").strip()]
     if msgs:
         put("[발표 자료] 꼭 전달할 메시지:\n" + "\n".join(f"- {m['text']}" for m in msgs))

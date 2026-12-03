@@ -256,6 +256,28 @@ with _tf.TemporaryDirectory() as d:
     long_ = dict(pr, slides_text="[슬라이드 1]\n" + "가" * 700 + "\n" + pr["slides_text"].split("\n", 2)[2])
     mat3, _ = SR.materials(long_, 1, "", 4000)
     check("W-E6 본문이 600자를 넘어도 표는 빠지지 않음", "기준: 3분 이내" in mat3, True)
+    # #344 지원 님 리뷰: 1200자 경계에서 "95%"·"확대하지 않는다"가 중간에서 잘리면 안 됨 — 줄째 빼고 trimmed
+    for cut_at, tail in (("9", "항목: 정답률 · 기준: 95% 이상"), ("확대하", "항목: 정답률 · 미달 시 조치: 확대하지 않는다")):
+        end = tail.index(cut_at) + len(cut_at)       # 예전 방식이면 tail의 이 글자까지만 들어감
+        need = SR.TABLE_CHARS - 1 - end              # 앞 줄들 길이(줄바꿈 포함) = 1200 − (줄바꿈 1) − end
+        filler = ["가" * 99] * (need // 100)
+        rest = need - len("\n".join(filler)) - (1 if filler else 0)
+        if rest > 0:
+            filler.append("다" * rest)
+        lines = filler + [tail]
+        check(f"리뷰 '{cut_at}' 경계 맞춤(예전 방식이면 '{cut_at}'에서 잘림)", "\n".join(lines)[:SR.TABLE_CHARS].endswith(cut_at), True)
+        orig_lines = SR.M.table_lines
+        SR.M.table_lines = lambda t, _l=lines: list(_l)
+        try:
+            mat, trimmed = SR.materials({"slides_text": "[슬라이드 1]\n본문", "slide_tables": {"1": [{}]}}, 1, "", 20000)
+        finally:
+            SR.M.table_lines = orig_lines
+        check(f"리뷰 '{cut_at}': 그 줄은 통째로 빠지고 trimmed", (tail in mat, cut_at in mat.splitlines()[-1], trimmed), (False, False, True))
+        check(f"리뷰 '{cut_at}': 틀린 9%가 근거로 통과하지 않음", SR._bad_numbers("정답률은 9%입니다.", mat, 1), ["9%"])
+    # 슬라이드 본문: 앞 줄 5×99 + 84자 + 줄바꿈 → 예전 600자 자르기면 마지막 줄이 "정답률 기준은 9"에서 잘림
+    long_slide = {"slides_text": "[슬라이드 1]\n" + "\n".join(["가" * 99] * 5) + "\n" + "나" * 84 + "\n정답률 기준은 95% 이상입니다"}
+    mat, trimmed = SR.materials(long_slide, 1, "", 20000)
+    check("리뷰 슬라이드 본문 600자도 줄 단위·trimmed", ("정답률 기준은 9" in mat, trimmed), (False, True))
     tc.put(f"/api/projects/{pid}", json={"slides_text": "[슬라이드 1]\n직접 고친 글"})
     check("W-E6 발표 자료 글을 직접 바꾸면 slide_tables 지움", "slide_tables" in server.load_project(pid), False)
 server.PROJECTS, server.ENGINE_TOKEN = orig
