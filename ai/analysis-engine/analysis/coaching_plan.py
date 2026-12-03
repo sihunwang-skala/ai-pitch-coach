@@ -53,7 +53,8 @@ def pause_candidates(message_text, script_quote, source_quote):
     source_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(source_quote)}
     message_numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(message_text)}
     matches = sentences(script_quote)  # 빈 줄 조각은 빼고 이웃한 대사끼리 (W9 12/4)
-    shared = [len(terms(m[0]) & common) for m in matches]
+    # 낱말은 말하는 부분으로만 센다 — 무대 지시("[한빛시 전산실 화면 가리키기]") 안 낱말로 메시지 문장이 되지 않게(#358 재리뷰 1)
+    shared = [len(terms(STAGE.sub("", m[0])) & common) for m in matches]
     # ① 예전 규칙: 이웃한 두 대사가 모두 공통 낱말을 가짐(메시지가 두 문장에 걸친 경우) ② 메시지 문장(겹친 낱말이 많은 대사부터,
     #    같으면 앞 대사부터)과 다음 대사, 마지막이면 앞 대사
     pairs = [(i, i + 1) for i in range(len(matches) - 1) if shared[i] and shared[i + 1]]
@@ -63,7 +64,7 @@ def pause_candidates(message_text, script_quote, source_quote):
         if a < 0 or b >= len(matches):
             continue
         anchor = script_quote[matches[a].start():matches[b].end()].strip()
-        numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(anchor)}
+        numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(STAGE.sub("", anchor))}  # 숫자도 말하는 부분으로만
         if not numbers.issubset(source_numbers):
             continue
         if message_numbers and numbers and not numbers.intersection(message_numbers):
@@ -78,7 +79,9 @@ def normalized(text):
     # 대본의 무대 지시("[손 들기]")·끊어 읽기 표시("/", "//")와 숫자 밖 쉼표는 말하지 않는 글자라 뺀다 — 남아 있으면 받아 적은 단어와
     # 정렬되지 않아 쉼 관측이 늘 보류됨(12/4 W9 한빛시 대본, 사용자 결정 B). 숫자 안 쉼표("1,200")는 남김
     # 슬래시는 끊어 읽기 표시만 뺀다. 숫자 사이("1/2", "12/4")는 수치라 남김 — 지우면 "1/2"와 "12"가 같은 발화로 정렬됨(#358 지원 님 리뷰 3)
-    text = re.sub(r"(?<!\d)/|/(?!\d)", "", STAGE.sub("", text))
+    # "1 / 2"처럼 띄어 쓴 분수도 "1/2"로 붙여 같은 값으로 본다(띄어 쓴 슬래시를 끊어 읽기로 보고 지우면 "12"와 같아짐, #358 재리뷰 2)
+    text = re.sub(r"(\d)\s*/\s*(?=\d)", r"\1/", STAGE.sub("", text))
+    text = re.sub(r"(?<!\d)/|/(?!\d)", "", text)
     return re.sub(r"\s+|[!?。]|(?<!\d)\.|\.(?!\d)|(?<!\d),|,(?!\d)", "", text).casefold()
 
 

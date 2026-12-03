@@ -173,6 +173,19 @@ for said, want in (("전체의 12입니다.", ("UNAVAILABLE", None)), ("전체�
                   {"start": 12.7, "end": 14.0, "word": "다음은 일정입니다."}], 10.0, 12.0)
     check(f"#358 리뷰3 대본 1/2 · 발화 '{said}'", got, want)
 
+# #358 재리뷰 1: 무대 지시 안 낱말("한빛시·전산실")만으로는 메시지 문장이 아님 → 후보 0
+check("#358 재리뷰1 무대 지시 안 낱말만 겹침 → 후보 없음",
+      plans.coaching_plan.pause_candidates(HB_MSG, "[한빛시 전산실 화면 가리키기] 다음 장을 보세요. 이제 일정을 안내합니다.", HB_SRC), [])
+# #358 재리뷰 2: 띄어 쓴 분수 "1 / 2"도 "1/2"와 같은 값, "12"와는 다른 값
+HALF_SP = "시범 대상은 전체의 1 / 2입니다. 다음은 일정입니다."
+for said, want in (("전체의 12입니다.", ("UNAVAILABLE", None)), ("전체의 1/2입니다.", ("OBSERVED", 0.7)),
+                   ("전체의 1 / 2입니다.", ("OBSERVED", 0.7))):
+    _, got = e2e("시범 대상은 전체의 1 / 2입니다.", HALF_SP, "시범 대상은 전체의 1 / 2이다",
+                 [{"start": 10.0, "end": 11.0, "word": "시범 대상은"}, {"start": 11.0, "end": 12.0, "word": said},
+                  {"start": 12.7, "end": 14.0, "word": "다음은 일정입니다."}], 10.0, 12.0)
+    check(f"#358 재리뷰2 대본 '1 / 2' · 발화 '{said}'", got, want)
+check("#358 재리뷰2 끊어 읽기 표시는 그대로 지움", plans.coaching_plan.normalized("반복 문의를 / 밤낮없이 //"), "반복문의를밤낮없이")
+
 # ③ 미선택·옛 회차
 rep = plans.attach(report(0.6), {})
 check("③ 미선택 → outcomes []", rep["coaching_outcomes"], [])
