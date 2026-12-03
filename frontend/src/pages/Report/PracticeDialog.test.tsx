@@ -139,4 +139,17 @@ describe('originalSegment — 원래 장면', () => {
       t1: null,
     });
   });
+
+  it('만들기 10번이면 녹음 칸 대신 잠금 문구, 끝난 결과가 없으면 아래 결과 말은 뺌 (#359)', () => {
+    const failed = Array.from({ length: 10 }, (_, i) =>
+      practice(i + 1, { status: 'FAILED', result: null }),
+    );
+    const html = render(failed);
+    expect(html).toContain(
+      '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요.',
+    );
+    expect(html).not.toContain('아래에서 결과를 다시 볼 수 있어요');
+    expect(html).not.toContain('음성 녹음 시작');
+    expect(html).not.toContain('다시 녹음');
+  });
 });
