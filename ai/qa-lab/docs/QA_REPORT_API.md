@@ -16,6 +16,7 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
 ## 백엔드
 ### 1. 리포트 가져오기 `GET /api/talk/{talk_id}/report?practice=N`
 `practice`를 빼면 마지막 연습입니다. 끝난 연습이 없으면 404 `no_report`, 발표가 없으면 409 `unknown_talk`.
+`END_SESSION`에 `report_ack: true`를 보낸 화면은 `SESSION_ENDING`으로 받은 발표 건과 회차 번호를 지정해 조회합니다. 부모 발표 건의 이전 회차도 계속 따로 조회할 수 있습니다. `practice: null`이면 이번 연습은 리포트가 없습니다. 최종 전사 대기 중에는 이미 해당 회차가 `grading`으로 등록되어 있습니다.
 `status`가 `grading`이면 1~2초 뒤 다시 부릅니다(시험에서 4~9초). `failed`면 만들지 못한 것입니다.
 
 ```jsonc

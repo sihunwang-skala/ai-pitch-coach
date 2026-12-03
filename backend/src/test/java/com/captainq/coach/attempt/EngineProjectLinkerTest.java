@@ -4,6 +4,7 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.engine.EngineClient.ProjectSync;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,7 +72,7 @@ class EngineProjectLinkerTest {
     @Test
     void 이미_연결돼_있으면_제목과_제한_시간만_맞춤() { // 제안 정보를 고쳤어도 다음 분석 때 엔진에 반영됨
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).createProject(anyString(), org.mockito.ArgumentMatchers.any());
@@ -79,7 +81,7 @@ class EngineProjectLinkerTest {
     @Test
     void 엔진에서_발표_건이_사라졌으면_새로_만들어_바꿔_연결함() { // 엔진 데이터 초기화 등
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(false);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.MISSING);
         when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
         when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
 
@@ -129,7 +131,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_이미_보낸_버전이면_다시_보내지_않음() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(2);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
@@ -139,10 +141,77 @@ class EngineProjectLinkerTest {
         verify(documentService, never()).findLatestFile(any(), any()); // 같은 버전이면 파일을 읽지도 않음
     }
 
+    private void givenOldParserForV2() {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.NEEDS_SLIDE_REEXTRACTION);
+        when(proposal.getEngineSlidesVersion()).thenReturn(2);
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
+    }
+
+    @Test
+    void 이미_보낸_파일은_엔진이_구_파서로_읽은_경우에만_다시_꺼냄() {
+        givenOldParserForV2();
+        when(engineClient.updateProject("p1", "신사업 제안", 15))
+                .thenReturn(ProjectSync.NEEDS_SLIDE_REEXTRACTION, ProjectSync.LINKED);
+        linker.ensureProject(7L);
+        linker.ensureProject(7L);
+
+        verify(documentService).findLatestFile(7L, DocumentType.SLIDES);
+        verify(engineClient).reextractSlides("p1", slidesV2);
+        verify(engineClient, never()).uploadSlides(anyString(), any());
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), any());
+    }
+
+    @Test
+    void 재추출_요청_일시_실패면_다음_회차에서_재시도() {
+        givenOldParserForV2();
+        doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).doNothing()
+                .when(engineClient).reextractSlides("p1", slidesV2);
+        linker.ensureProject(7L);
+        linker.ensureProject(7L);
+
+        verify(engineClient, times(2)).reextractSlides("p1", slidesV2);
+        verify(engineClient, never()).clearSlides(anyString());
+    }
+
+    @Test
+    void 같은_파일을_재추출하지_못해도_편집한_대본을_지우지_않음() {
+        givenOldParserForV2();
+        doThrow(new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE))
+                .when(engineClient).reextractSlides("p1", slidesV2);
+
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
+        verify(engineClient, never()).clearSlides(anyString());
+    }
+
+    @Test
+    void 버전을_조회한_뒤_자료가_교체됐으면_읽은_파일로_새_업로드() {
+        givenOldParserForV2();
+        DocumentFile replacement = new DocumentFile("새자료.pdf", 3, new byte[]{3});
+        when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(replacement));
+        linker.ensureProject(7L);
+
+        verify(engineClient).uploadSlides("p1", replacement);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2, 3);
+        verify(engineClient, never()).reextractSlides(anyString(), any());
+    }
+
+    @Test
+    void 재추출_필요해도_자료가_삭제됐으면_비우기만_함() {
+        givenOldParserForV2();
+        when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.empty());
+        linker.ensureProject(7L);
+
+        verify(engineClient).clearSlides("p1");
+        verify(documentService, never()).findLatestFile(7L, DocumentType.SLIDES);
+        verify(attemptService).saveEngineSlidesVersion(7L, "p1", 2, null);
+    }
+
     @Test
     void 발표_자료_새_버전을_올렸으면_다시_보냄() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(1); // 예전에 v1을 보냄
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
@@ -155,7 +224,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_발표_건을_새로_만들었으면_예전에_보낸_버전과_상관없이_보냄() { // 엔진 데이터 초기화 등
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(false);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.MISSING);
         when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
         when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
         when(proposal.getEngineSlidesVersion()).thenReturn(2); // 예전 발표 건(p1)에 보낸 버전 — 새 발표 건에는 없음
@@ -169,7 +238,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_보내기가_실패해도_분석은_계속하고_버전을_남기지_않음() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(null);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
@@ -183,7 +252,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_파일을_못_읽어도_분석은_계속하고_버전을_남기지_않음() { // DB 줄은 있는데 파일이 사라짐 (재배포 등)
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(null);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES))
@@ -197,7 +266,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_파일을_엔진이_못_읽으면_발표_건의_발표_자료를_비우고_그_버전을_기록함() { // 망가진 파일·글꼴이 깨진 PDF (#100)
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(1); // 예전에 v1을 보냄 → 엔진에 남아 있음
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
@@ -211,7 +280,7 @@ class EngineProjectLinkerTest {
     @Test
     void 발표_자료_비우기도_실패하면_버전을_남기지_않음() { // 다음 분석 때 다시 시도
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(1);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
@@ -229,7 +298,7 @@ class EngineProjectLinkerTest {
     @Test
     void 문서_글_RFP를_처음_보내면_글을_뽑아_발표_건에_넣고_버전을_남김() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineRfpVersion()).thenReturn(null);
         when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
         when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
@@ -244,7 +313,7 @@ class EngineProjectLinkerTest {
     void 문서_글_제안서는_제안서_칸으로_보냄() {
         DocumentFile proposalDoc = new DocumentFile("제안서.docx", 1, new byte[]{8});
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineProposalDocVersion()).thenReturn(null);
         when(documentService.findLatestVersion(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(1));
         when(documentService.findLatestFile(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(proposalDoc));
@@ -258,7 +327,7 @@ class EngineProjectLinkerTest {
     @Test
     void 문서_글_이미_보낸_버전이면_파일도_안_읽고_안_보냄() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineRfpVersion()).thenReturn(3);
         when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
 
@@ -270,7 +339,7 @@ class EngineProjectLinkerTest {
     @Test
     void 문서_글_파일에서_글을_못_읽으면_빈_글로_덮고_그_버전을_기록함() { // 스캔 PDF·깨진 파일 (엔진 400, #98 리뷰 1번)
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineRfpVersion()).thenReturn(2); // 예전에 v2 글을 보냄 → 엔진에 남아 있음
         when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
         when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
@@ -284,7 +353,7 @@ class EngineProjectLinkerTest {
     @Test
     void 문서_글_엔진에_연결이_안_되면_분석은_계속하고_넣지도_기록하지도_않음() { // 다음 분석 때 다시 시도
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineRfpVersion()).thenReturn(null);
         when(documentService.findLatestVersion(7L, DocumentType.RFP)).thenReturn(Optional.of(3));
         when(documentService.findLatestFile(7L, DocumentType.RFP)).thenReturn(Optional.of(rfpV3));
@@ -298,7 +367,7 @@ class EngineProjectLinkerTest {
     @Test
     void 문서_글_발표_건을_새로_만들었으면_기록된_RFP_버전과_상관없이_다시_보냄() { // #98 리뷰 3번
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(false);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.MISSING);
         when(engineClient.createProject("신사업 제안", 15)).thenReturn("p2");
         when(attemptService.replaceEngineProjectId(7L, "p1", "p2")).thenReturn("p2");
         when(proposal.getEngineRfpVersion()).thenReturn(3); // 예전 발표 건(p1)에 보낸 버전 — 새 발표 건(p2)에는 없음
@@ -315,7 +384,7 @@ class EngineProjectLinkerTest {
     @Test
     void 분석마다_저장된_메시지를_엔진에_보냄() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         List<KeyMessage> messages = List.of(KeyMessage.added(proposal, 0, "보안 인증 확보", KeyMessageSource.USER, null, null));
         when(keyMessageService.findForEngine(7L)).thenReturn(messages);
 
@@ -327,7 +396,7 @@ class EngineProjectLinkerTest {
     @Test
     void 메시지가_없어도_빈_목록을_보내_엔진에_남은_메시지를_지움() { // 자동 추출이 엔진에 저장해 둔 것·예전 목록
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(keyMessageService.findForEngine(7L)).thenReturn(List.of());
 
         linker.ensureProject(7L);
@@ -338,7 +407,7 @@ class EngineProjectLinkerTest {
     @Test
     void 메시지를_못_보내도_분석은_계속함() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
                 .when(engineClient).updateProjectMessages(anyString(), any());
 
@@ -350,7 +419,7 @@ class EngineProjectLinkerTest {
     @Test
     void 고친_스크립트가_있으면_발표_자료를_보낸_다음에_엔진에_보냄() { // 자료를 올리면 엔진이 노트로 스크립트를 덮어서 순서가 중요
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(2));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV2));
         when(scriptService.findForEngine(7L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하십니까."));
@@ -365,7 +434,7 @@ class EngineProjectLinkerTest {
     @Test
     void 보낼_스크립트가_없으면_엔진_스크립트를_그대로_둠() { // 화면을 안 열었거나 옛 자료의 스크립트 → 엔진의 노트 스크립트 유지
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
 
         linker.ensureProject(7L);
 
@@ -375,7 +444,7 @@ class EngineProjectLinkerTest {
     @Test
     void 스크립트를_못_보내도_분석은_계속함() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(scriptService.findForEngine(7L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하십니까."));
         doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE))
                 .when(engineClient).updateProjectScript(anyString(), anyString());
@@ -389,7 +458,7 @@ class EngineProjectLinkerTest {
     @Test
     void 지운_발표_자료가_엔진에_남아_있으면_비우고_기록을_지움() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(0); // 지울 때 표시됨 (예전에 보냄)
 
         linker.ensureProject(7L);
@@ -400,7 +469,7 @@ class EngineProjectLinkerTest {
     @Test
     void 보낸_적_없는_발표_자료는_지워도_엔진을_건드리지_않음() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
 
         linker.ensureProject(7L);
         verify(engineClient, never()).clearSlides(anyString());
@@ -411,7 +480,7 @@ class EngineProjectLinkerTest {
     void 지운_뒤_다시_올린_발표_자료_v1은_예전에_v1을_보냈어도_다시_보냄() { // 다시 올리면 버전이 1부터라 0 표시로 구분
         DocumentFile slidesV1 = new DocumentFile("새발표자료.pptx", 1, new byte[]{2});
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(0);
         when(documentService.findLatestVersion(7L, DocumentType.SLIDES)).thenReturn(Optional.of(1));
         when(documentService.findLatestFile(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slidesV1));
@@ -424,7 +493,7 @@ class EngineProjectLinkerTest {
     @Test
     void 지운_RFP가_엔진에_남아_있으면_빈_글로_덮고_기록을_지움() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineRfpVersion()).thenReturn(0);
 
         linker.ensureProject(7L);
@@ -435,7 +504,7 @@ class EngineProjectLinkerTest {
     @Test
     void 지운_발표_자료_비우기가_실패하면_기록을_남겨_다음_분석_때_다시() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
-        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(true);
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(proposal.getEngineSlidesVersion()).thenReturn(0);
         org.mockito.Mockito.doThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE)).when(engineClient).clearSlides("p1");
 

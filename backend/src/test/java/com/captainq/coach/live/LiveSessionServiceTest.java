@@ -95,10 +95,23 @@ class LiveSessionServiceTest {
         Long proposalId = saveProposal();
         service.open(proposalId, "live-3");
 
-        service.linkAttempt(proposalId, "live-3", 99L);
-        service.linkAttempt(saveProposal(), "live-3", 100L); // 다른 제안이 같은 번호를 넣어도 무시
+        assertThat(service.linkAttempt(proposalId, "live-3", 99L)).isTrue();
+        assertThat(service.linkAttempt(saveProposal(), "live-3", 100L)).isFalse(); // 다른 제안이 같은 번호를 넣어도 무시
 
         assertThat(service.findLiveIdForAttempt(99L)).contains("live-3");
+        assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
+    }
+
+    @Test
+    void 이미_다른_회차에_이어진_세션은_다시_잇지_않음() { // 보안 점검 #34 — 한 받아쓰기가 두 회차 리포트에 들어가지 않게
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-6");
+
+        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue();
+        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue(); // 같은 회차를 다시 시작하면 그대로
+        assertThat(service.linkAttempt(proposalId, "live-6", 100L)).isFalse();
+
+        assertThat(service.findLiveIdForAttempt(99L)).contains("live-6");
         assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
     }
 
@@ -128,7 +141,29 @@ class LiveSessionServiceTest {
         LiveSessionService.QaTalkSource latest = service.findLatestDoneTalk(proposalId).orElseThrow();
         assertThat(latest.talkId()).isEqualTo("attempt-" + uploaded); // 실시간 받아쓰기 없이 올린 영상
         assertThat(latest.reportJson()).isEqualTo("{\"n\": 2}");
-        assertThat(service.findLatestDoneTalk(saveProposal())).isEmpty(); // 끝난 회차가 없음
+        Long other = saveProposal();
+        assertThat(service.ownsDoneTalk(proposalId, "live-5")).isTrue();
+        assertThat(service.ownsDoneTalk(other, "live-5")).isFalse();
+        assertThat(service.ownsDoneTalk(proposalId, "attempt-" + uploaded)).isTrue();
+        assertThat(service.ownsDoneTalk(other, "attempt-" + uploaded)).isFalse();
+        assertThat(service.ownsDoneTalk(proposalId, "attempt-" + recorded)).isFalse();
+        assertThat(service.findLatestDoneTalk(other)).isEmpty(); // 끝난 회차가 없음
+    }
+
+    @Test
+    void 지난_연습을_나중에_보관해도_최근에_끝난_리포트를_복원() {
+        Long proposalId = saveProposal();
+        QaReportStore store = app.getBean(QaReportStore.class);
+        String recent = "{\"practice\":2,\"practiced_at\":\"2026-12-02T01:00:00+00:00\"}";
+        String older = "{\"practice\":1,\"practiced_at\":\"2026-12-01T01:00:00+00:00\"}";
+        store.saveReport(proposalId, "new", 2, recent);
+        store.saveReport(proposalId, "old", 1, older);
+        assertThat(store.findLatestReport(proposalId)).contains(recent);
+        assertThat(store.findReport(proposalId, "old", 1)).contains(older);
+
+        Long legacy = saveProposal();
+        store.saveReport(legacy, "legacy", 1, "{\"practice\":1}");
+        assertThat(store.findLatestReport(legacy)).contains("{\"practice\":1}");
     }
 
     private static Long saveProposal() {

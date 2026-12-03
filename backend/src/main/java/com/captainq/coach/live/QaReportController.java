@@ -44,6 +44,13 @@ public class QaReportController {
         return qaReportService.getSaved(proposalId, reportId);
     }
 
+    @Operation(summary = "종료한 특정 질의응답 연습의 리포트")
+    @GetMapping("/talks/{talkId}/practices/{practice}")
+    public QaReportResponse getPractice(@PathVariable Long proposalId, @PathVariable String talkId,
+                                        @PathVariable int practice) {
+        return qaReportService.getPractice(proposalId, talkId, practice);
+    }
+
     @Operation(summary = "다음 연습에 질문 넣기·빼기 (리포트의 + 버튼, '내 질문'과 달리 다음 한 번만)")
     @PostMapping("/next-round")
     public QaReportView.ComingBack nextRound(@PathVariable Long proposalId,

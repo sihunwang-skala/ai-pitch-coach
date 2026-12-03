@@ -21,6 +21,7 @@ export interface QuestionStartedEvent {
 
 export type QaServerEvent =
   | QuestionStartedEvent
+  | { type: 'SESSION_ENDING'; talk_id: string; practice: number | null }
   | { type: 'AGENT_THINKING' } // AI가 다음 질문을 준비하는 중
   // AI가 말하는 중. started → synth_done(목소리를 다 만듦) → done(다 읽음), 중간에 끊기면 interrupted
   // 'done'은 음성 서버가 소리 길이로 계산해 보냄 → 통로(qaVoiceTransport)가 화면 재생이 끝날 때까지 기다렸다 넘김

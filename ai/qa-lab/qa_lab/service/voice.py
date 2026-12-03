@@ -123,6 +123,9 @@ class VoiceSession:
         self.talk = talk; self.evaluator: str | None = None; self.e = eng; self.hint = speech_hint(talk.passage); self.vocab = doc_words(talk.passage); self.stt = stt; self.tts = tts; self._event = send_event; self._audio = send_audio
         self.state = "ready"; self.silent_s = 0.0; self.silence_n = 0; self.carry = ""; self.carry_s = 0.0; self.warm_on = False; self.warm_i = 0; self.warm_cur = ""; self.warm_seq: tuple = (); self.typed: list[str] = []; self.turns: list[dict] = []; self.cache: dict[str, asyncio.Task] = {}; self.speaking: asyncio.Task | None = None
         self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self.reactions = Reactions(); self.reacted = False; self._reset_audio()
+        self.practice: int | None = None
+        self.finalizer: asyncio.Task | None = None
+        self.answer_question = ""
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -144,6 +147,7 @@ class VoiceSession:
             await self._first_real()
         elif cmd == "START_ANSWER" and self.state in ("asking", "waiting"):
             self._reset_audio(); self.state = "listening"; self.answer_t0 = time.monotonic(); self.open_answer = True
+            self.answer_question = self.e.cur.text if self.e.cur and not self.warm_on else ""
             self.e.start_answer(self.e.cur); self._drop_twins_and_ahead()
         elif cmd == "FINISH_ANSWER" and self.state == "listening":
             self.state = "deciding"; await self._finish(time.monotonic())
@@ -479,19 +483,39 @@ class VoiceSession:
         if len(tail) >= int(0.3 * IN_RATE) * 2 and rms(tail) >= VOICED_RMS / 2: self.pieces.append(self._bg(self._hear(tail)))
         self.cut = len(self.buf)                                       # sent once: never transcribed a second time
 
-    async def keep_unfinished(self, limit: float = END_STT_S):
-        """The practice ends (time is up, the screen left) while an answer is open: record what was said. No next question is made.
-        `unfinished` is True when the person had not pressed the button yet."""
-        if self.warm_on or not self.open_answer or self.state not in ("listening", "deciding"): return          # a practice answer is never kept
-        speaking_still = self.state == "listening"; self.state = "ending"; self.open_answer = False
-        if speaking_still: self._cut_tail(bytes(self.buf[self.cut:]))
-        if not self.pieces: return
-        done, late = await asyncio.wait(self.pieces, timeout=limit)
-        heard = [p.result() for p in self.pieces if p in done and not p.cancelled() and not p.exception()]
-        text = heal_spacing(" ".join(x for x in heard if x).strip(), self.vocab)
-        missing = bool(late) or len(heard) < len(self.pieces)
-        if text or missing:
-            self.turns.append({"question": self.e.cur.text, "answer": text, "unfinished": speaking_still, "stt_failed": missing, "next": "", **self._meta()})
+    def begin_ending(self) -> asyncio.Task | None:
+        """END_SESSION, disconnect and replacement share one receipt and one save task."""
+        if self.finalizer is not None or self.talk.deleted:
+            return self.finalizer
+        open_real = self.open_answer and bool(self.answer_question) and not self.warm_on
+        unfinished = self.state != "deciding"
+        if open_real and self.state == "listening":
+            self._cut_tail(bytes(self.buf[self.cut:]))
+        pieces = list(self.pieces) if open_real and self.state in ("listening", "deciding") else []
+        carry = self.carry if open_real else ""
+        self.state = "ending"; self.open_answer = False
+        if self.turns or pieces or carry:
+            self.practice = self.talk.reserve_report()
+        self.finalizer = self.talk.run(self._save_practice(pieces, carry, unfinished))
+        return self.finalizer
+
+    async def _save_practice(self, pieces, carry: str, unfinished: bool):
+        try:
+            if pieces or carry:
+                done, late = await asyncio.wait(pieces, timeout=END_STT_S) if pieces else (set(), set())
+                heard = [p.result() for p in pieces if p in done and not p.cancelled() and not p.exception()]
+                text = heal_spacing(" ".join(x for x in [carry, *heard] if x).strip(), self.vocab)
+                self.turns.append({"question": self.answer_question, "answer": text, "unfinished": unfinished,
+                                   "stt_failed": bool(late) or len(heard) < len(pieces), "next": "", **self._meta()})
+            self.talk.finish_practice(self.report(), self.typed, self.practice)
+        except Exception:
+            if self.practice is not None and not self.talk.deleted:
+                self.talk.reports[self.practice] = {"status": "failed"}
+            raise
+        finally:
+            if self.talk.voice is self:
+                self.talk.voice = None
+            await self.close()
 
     def report(self) -> list[dict]:
         return [{k: v for k, v in t.items() if k != "pressed"} for t in self.turns]
