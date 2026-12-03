@@ -12,6 +12,7 @@ import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoStatus;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -50,17 +51,20 @@ public class ProposalCleanup {
     private final DocumentStorage documentStorage;
     private final QaTalkClient qaTalkClient;
     private final EngineClient engineClient;
+    private final boolean deployed;
     private final Duration uploadUrlTtl; // 업로드 주소(presigned PUT) 유효 시간 (storage.upload-url-ttl, 15분)
     private final TransactionTemplate newTransaction;
 
     public ProposalCleanup(ProposalCleanupTaskRepository repository, ObjectStorage objectStorage,
                            DocumentStorage documentStorage, QaTalkClient qaTalkClient, EngineClient engineClient,
-                           StorageProperties storageProperties, PlatformTransactionManager transactionManager) {
+                           StorageProperties storageProperties, PlatformTransactionManager transactionManager,
+                           @Value("${auth.production:${storage.s3.enabled:false}}") boolean deployed) {
         this.repository = repository;
         this.objectStorage = objectStorage;
         this.documentStorage = documentStorage;
         this.qaTalkClient = qaTalkClient;
         this.engineClient = engineClient;
+        this.deployed = deployed;
         this.uploadUrlTtl = storageProperties.uploadUrlTtl();
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -202,10 +206,10 @@ public class ProposalCleanup {
                 case OBJECT_FOLDER -> objectStorage.deleteAll(task.getTarget());
                 case DOCUMENT_KEY -> documentStorage.deleteOrThrow(task.getTarget());
                 case QA_TALK -> {
-                    // 끝: OK(지움·이미 없음 unknown_talk), DISABLED(Q&A 주소가 없는 서버 = 이 서버로 Q&A 발표를 만든 적 없음)
-                    // 실패로 남김: FAILED(연결 실패·5xx), REJECTED(403 토큰 거절 등 — 고친 뒤 다시 하면 지워지게, #256 지원 님 리뷰)
                     QaResult result = qaTalkClient.deleteTalk(task.getTarget());
-                    if (result != QaResult.OK && result != QaResult.DISABLED) {
+                    // 로컬 시연은 Q&A 서버 없이 쓸 수 있다. 배포에서는 주소 누락 시 삭제 확인을 보류한다.
+                    boolean localDisabled = !deployed && result == QaResult.DISABLED;
+                    if (result != QaResult.OK && !localDisabled) {
                         return "QA:" + result;
                     }
                 }

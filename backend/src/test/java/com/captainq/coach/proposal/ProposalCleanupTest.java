@@ -41,10 +41,14 @@ class ProposalCleanupTest {
     private final DocumentStorage documentStorage = mock(DocumentStorage.class);
     private final QaTalkClient qaTalkClient = mock(QaTalkClient.class);
     private final EngineClient engineClient = mock(EngineClient.class);
-    private final ProposalCleanup cleanup = new ProposalCleanup(repository, objectStorage, documentStorage, qaTalkClient,
-            engineClient, new StorageProperties(new StorageProperties.S3(false, "bucket", "ap-northeast-2"), "unused",
-                    Duration.ofMinutes(15), Duration.ofHours(1)),
-            mock(PlatformTransactionManager.class));
+    private final ProposalCleanup cleanup = cleanupFor(false);
+
+    private ProposalCleanup cleanupFor(boolean deployed) {
+        return new ProposalCleanup(repository, objectStorage, documentStorage, qaTalkClient, engineClient,
+                new StorageProperties(new StorageProperties.S3(false, "bucket", "ap-northeast-2"), "unused",
+                        Duration.ofMinutes(15), Duration.ofHours(1)),
+                mock(PlatformTransactionManager.class), deployed);
+    }
 
     @Test
     void 목록_보기_권한이_없어_폴더를_못_지우면_작업이_남고_횟수와_오류_종류를_기록() {
@@ -116,13 +120,35 @@ class ProposalCleanupTest {
     }
 
     @Test
-    void Q와A_주소가_없는_서버면_보낼_곳이_없어_끝() {
+    void 로컬_시연에서_Q와A_주소가_없으면_완료_처리한다() {
         ProposalCleanupTask task = saved(9L, ProposalCleanupKind.QA_TALK, "live-1");
         when(qaTalkClient.deleteTalk("live-1")).thenReturn(QaResult.DISABLED);
 
         cleanup.schedule(List.of(task));
 
+        verify(repository).recordCompletion(org.mockito.ArgumentMatchers.eq(9L), any(LocalDateTime.class));
         verify(repository).deleteById(9L);
+    }
+
+    @Test
+    void 배포에서_Q와A_주소가_복구된_후에만_삭제_완료를_기록한다() {
+        ProposalCleanup deployed = cleanupFor(true);
+        ProposalCleanupTask task = saved(12L, ProposalCleanupKind.QA_TALK, "live-12");
+        when(qaTalkClient.deleteTalk("live-12")).thenReturn(QaResult.DISABLED, QaResult.OK);
+
+        deployed.schedule(List.of(task));
+
+        assertThat(task.getLastError()).isEqualTo("QA:DISABLED");
+        assertThat(task.getAttempts()).isEqualTo(1);
+        assertThat(task.getNextAttemptAt()).isAfter(LocalDateTime.now());
+        verify(repository, never()).recordCompletion(anyLong(), any(LocalDateTime.class));
+        verify(repository, never()).deleteById(12L);
+
+        when(repository.findDueIds(any(LocalDateTime.class), any(Pageable.class))).thenReturn(List.of(12L));
+        deployed.retryDue();
+
+        verify(repository).recordCompletion(org.mockito.ArgumentMatchers.eq(12L), any(LocalDateTime.class));
+        verify(repository).deleteById(12L);
     }
 
     @Test
