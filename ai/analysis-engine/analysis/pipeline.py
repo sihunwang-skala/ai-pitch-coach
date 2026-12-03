@@ -793,7 +793,9 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None)
     if not checks:  # 체크가 하나도 없으면 비율을 낼 수 없다(예전엔 0으로 나누기, 구현기록 45)
         return None
     rule = {c["id"]: llm._marker_check(c, sents) for c in checks if c.get("method") == "rule"}
-    ask = [c for c in checks if c.get("method") != "rule" and c["id"] not in cached]
+    # method "hold": 이 녹화로는 확인할 근거가 없는 체크(W-E7 P2 — 혼자 찍은 연습엔 청중 반응이 없음). LLM에 묻지 않고 늘 보류(pass None)
+    rule |= {c["id"]: hold_check(c) for c in checks if c.get("method") == "hold"}
+    ask = [c for c in checks if c.get("method") not in ("rule", "hold") and c["id"] not in cached]
     got = {}
     if ask:
         log(f"구성·메시지 확인 중 ({llm.LLM_MODEL}, {llm.VOTES}회 다수결)")
@@ -803,7 +805,39 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None)
             warnings.append(f"구성·메시지 확인 실패, 측정 불가로 둠: {e}")
             return None
     res = [rule.get(c["id"]) or got.get(c["id"]) or cached[c["id"]] for c in checks]
-    return {"checks": res, "rate": sum(x["pass"] for x in res) / len(res)}
+    for c, r in zip(checks, res):
+        if c.get("wait_after"):  # P1: 질문 끝 → 발표자의 다음 말까지 초(C5 wait_after_sec)
+            r["wait_after_sec"] = wait_after(r.get("t") if r.get("pass") else None, sents)
+    rate = pass_rate(res)
+    return {"checks": res, "rate": rate} if rate is not None else None
+
+
+def hold_check(c):
+    """확인할 근거가 없는 체크의 결과 — 판단 보류(pass None). 통과 비율 분모에서 빠진다(pass_rate)."""
+    return {"id": c["id"], "label": c["label"], "method": "hold", "pass": None, "quote": "", "t": None,
+            "rejected": "", "reason": c.get("hold_reason", "판단 보류")}
+
+
+def pass_rate(checks):
+    """구성 체크 통과 비율. 판단 보류(pass None)는 분모에서 뺀다(W-E7 F16: 미측정 항목은 분모 제외). 셀 체크가 없으면 None."""
+    judged = [x for x in checks if x["pass"] is not None]
+    return sum(bool(x["pass"]) for x in judged) / len(judged) if judged else None
+
+
+def wait_after(t, sents):
+    """질문 문장(시작 t) 끝부터 발표자의 다음 문장 시작까지 초(소수 1자리). W-E7 P1, 작업문서 C5.
+
+    바로 이어 말했으면 0.0도 그대로 남긴다. 질문이 마지막 문장(영상이 끝남)·다음 문장과 겹침·문장을 못 찾음이면 None.
+    기다린 시간을 참여 효과로 바꾸지 않는다(F16) — 관측값만.
+    한계: 받아 적기 문장 단위라, 질문과 다음 말이 한 문장으로 묶이면(마침표·물음표 없이 이어짐) 그 문장 끝부터 잰다
+    """
+    if t is None:
+        return None
+    i = next((k for k, s in enumerate(sents) if abs(s["start"] - t) < 1e-6), None)
+    if i is None or i + 1 >= len(sents):
+        return None
+    gap = sents[i + 1]["start"] - sents[i]["end"]
+    return round(gap, 1) if gap >= 0 else None
 
 
 def merge_messages(structure, messages, rubric, warnings):
@@ -825,7 +859,8 @@ def merge_messages(structure, messages, rubric, warnings):
     s1 = {"id": "S1", "label": "꼭 전달할 메시지 전달", "method": "messages", "pass": got == n, "share": round(got / n, 3),
           "delivered": got, "total": n, "quote": "", "rejected": ""}
     checks = [s1] + [c for c in structure["checks"] if c["id"] != "S1"]  # 기준표 순서대로 S1이 맨 앞
-    rate = (sum(1 for c in checks if c["id"] != "S1" and c["pass"]) + s1["share"]) / len(checks)
+    judged = [c for c in checks if c["id"] == "S1" or c["pass"] is not None]  # 판단 보류(P2 등)는 분모에서 뺌(W-E7)
+    rate = (sum(1 for c in judged if c["id"] != "S1" and c["pass"]) + s1["share"]) / len(judged)
     return {**structure, "checks": checks, "rate": rate}
 
 
@@ -842,6 +877,9 @@ def attach_structure(items, structure):
     for c in structure["checks"]:
         if c.get("method") == "messages":  # S1 자리 = 메시지 전달 비율(merge_messages)
             it["evidence"].append(f"{c['id']} {c['label']}: {c['delivered']}/{c['total']}")
+            continue
+        if c["pass"] is None:  # 판단 보류(W-E7 P2) — 감점 아님
+            it["evidence"].append(f"{c['id']} {c['label']}: 판단 보류 — {c.get('reason', '')}")
             continue
         mark = "통과" if c["pass"] else ("인정 안 함: " + c["rejected"] if c["rejected"] else "미통과")
         it["evidence"].append(f"{c['id']} {c['label']}: {mark}" + (f" — \"{c['quote']}\"" if c["pass"] else ""))
