@@ -1,13 +1,19 @@
 // pages/Script/draftBlank.ts — '빈 장 AI 초안 쓰기'의 순서·멈춤 규칙 (화면 없이 계산만, #306 은주 님·승민 님 리뷰)
-// 빈 장마다 AI '이 장 다시 쓰기'(REWRITE)를 한 장씩 부르고 저장. 한 장이 실패해도(근거 없는 숫자·표시 빠짐 등) 다음 장으로 넘어가고,
-// 다시 눌러도 소용없는 실패(하루 한도 · AI 연결 안 됨 · 로그인 끊김)면 거기서 멈춤
+// 빈 장마다 AI '이 장 다시 쓰기'(REWRITE)를 한 장씩 부르고 저장. 그 장의 글 문제(근거 없는 숫자·표시 빠짐 등)면 다음 장으로 넘어가고,
+// 그 밖의 실패(하루 한도 · 엔진 시간 초과·연결 실패 · 로그인 끊김 · 저장 실패 등)면 거기서 멈춤
 import { ApiError } from '@/api/client';
 
 // 한 번에 쓰는 최대 장 수 — 장마다 팀 하루 한도(script-rewrite 100번)를 한 번씩 써서, 한 사람이 한 번에 다 쓰지 않게
 export const MAX_DRAFT_SLIDES = 20;
 
-// 이 코드면 뒤 장도 똑같이 실패하니 멈춤
-const STOP_CODES = new Set(['SCRIPT_REWRITE_DAILY_LIMIT', 'SCRIPT_REWRITE_UNAVAILABLE']);
+// 그 장의 글 문제라 다음 장은 될 수 있는 코드 → 건너뛰고 계속. 그 밖(엔진 시간 초과·연결 실패·한도·네트워크 오류 등)은 전부 멈춤
+// 멈출 코드를 고르면 빠뜨린 코드(예: ENGINE_TIMEOUT — 장마다 2분 기다리고 한도도 안 돌려줌)에서 계속 돌아서, 건너뛸 코드를 고름 (#306 승민 님)
+const SKIP_CODES = new Set([
+  'SCRIPT_REWRITE_UNVERIFIED_NUMBER',
+  'SCRIPT_REWRITE_MISSING_MARKS',
+  'SCRIPT_REWRITE_REJECTED',
+  'SCRIPT_REWRITE_TOO_LONG',
+]);
 
 export interface DraftFailure {
   slideNo: number;
@@ -27,12 +33,7 @@ export interface DraftSteps {
 }
 
 function shouldStop(cause: unknown): boolean {
-  return (
-    cause instanceof ApiError &&
-    (cause.status === 401 ||
-      cause.status === 429 ||
-      (cause.code !== null && STOP_CODES.has(cause.code)))
-  );
+  return !(cause instanceof ApiError && cause.code !== null && SKIP_CODES.has(cause.code));
 }
 
 function messageOf(cause: unknown): string {

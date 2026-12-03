@@ -36,6 +36,26 @@ describe('runDraft', () => {
   });
 });
 
+describe('runDraft — 멈춤 (#306 승민 님)', () => {
+  it('엔진 시간 초과(504)면 첫 장에서 멈춤', async () => {
+    const s = steps({ 1: new ApiError(504, 'ENGINE_TIMEOUT', '분석 엔진이 응답하지 않아요') });
+    const result = await runDraft([1, 2, 3], s);
+    expect(result.stopped).toBe('분석 엔진이 응답하지 않아요');
+    expect(result.failed).toEqual([]);
+    expect(s.draft).toHaveBeenCalledTimes(1);
+  });
+
+  it('엔진 연결 실패·네트워크 오류도 멈춤', async () => {
+    const unavailable = await runDraft(
+      [1, 2],
+      steps({ 1: new ApiError(502, 'ENGINE_UNAVAILABLE', '연결 안 됨') }),
+    );
+    expect(unavailable.stopped).toBe('연결 안 됨');
+    const network = await runDraft([1, 2], steps({ 1: new TypeError('Failed to fetch') }));
+    expect(network.stopped).toBe('Failed to fetch');
+  });
+});
+
 describe('describeDraft', () => {
   it('다 썼으면 null', () => {
     expect(describeDraft({ written: [1, 2], failed: [], stopped: null }, 0)).toBeNull();
