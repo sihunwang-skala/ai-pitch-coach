@@ -8,6 +8,7 @@ import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xslf.usermodel.XSLFTextBox;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
 import java.awt.Rectangle;
@@ -15,6 +16,8 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +33,9 @@ class SlidePreviewRendererTest {
     private static final String SOFFICE = "soffice";
 
     private final SlidePreviewRenderer renderer = renderer(SOFFICE, Duration.ofSeconds(120));
+
+    @TempDir
+    Path tempDir; // 그리는 쪽은 파일 그대로 엶 (저장소에서 임시 파일로 받은 것처럼)
 
     @Test
     void PDF는_쪽마다_가로_1280_JPEG() throws IOException {
@@ -60,7 +66,7 @@ class SlidePreviewRendererTest {
 
     @Test
     void 쪽_수가_센_장_수와_다르면_만들지_않음() throws IOException { // 장 번호와 그림이 어긋나면 안 됨
-        byte[] pdf = pdf(3, PDRectangle.A4);
+        Path pdf = pdf(3, PDRectangle.A4);
         List<byte[]> images = new ArrayList<>();
 
         assertThatThrownBy(() -> renderer.render("발표.pdf", pdf, 4, (pageNo, jpeg) -> images.add(jpeg)))
@@ -70,18 +76,18 @@ class SlidePreviewRendererTest {
 
     @Test
     void 못_여는_파일과_장이_너무_많은_파일은_실패() throws IOException {
-        assertThatThrownBy(() -> renderer.render("깨짐.pdf", "PDF 아님".getBytes(), null, (pageNo, jpeg) -> { }))
+        assertThatThrownBy(() -> renderer.render("깨짐.pdf", file("PDF 아님".getBytes()), null, (pageNo, jpeg) -> { }))
                 .isInstanceOf(SlidePreviewException.class);
-        byte[] big = pdf(201, PDRectangle.A4);
+        Path big = pdf(201, PDRectangle.A4);
         assertThatThrownBy(() -> renderer.render("큼.pdf", big, null, (pageNo, jpeg) -> { }))
                 .isInstanceOf(SlidePreviewException.class);
-        assertThatThrownBy(() -> renderer.render("문서.docx", new byte[]{1}, null, (pageNo, jpeg) -> { }))
+        assertThatThrownBy(() -> renderer.render("문서.docx", file(new byte[]{1}), null, (pageNo, jpeg) -> { }))
                 .isInstanceOf(SlidePreviewException.class);
     }
 
     @Test
     void 그림을_받는_쪽이_실패하면_SlidePreviewException으로() throws IOException { // 저장소에 올리다 실패
-        byte[] pdf = pdf(2, PDRectangle.A4);
+        Path pdf = pdf(2, PDRectangle.A4);
 
         assertThatThrownBy(() -> renderer.render("발표.pdf", pdf, 2, (pageNo, jpeg) -> {
             throw new IllegalStateException("저장소 장애");
@@ -91,7 +97,7 @@ class SlidePreviewRendererTest {
     @Test
     void LibreOffice가_없으면_pptx는_실패() throws IOException {
         SlidePreviewRenderer noOffice = renderer("soffice-없는-명령", Duration.ofSeconds(5));
-        byte[] pptx = pptx(2, 0);
+        Path pptx = pptx(2, 0);
 
         assertThatThrownBy(() -> noOffice.render("발표.pptx", pptx, 2, (pageNo, jpeg) -> { }))
                 .isInstanceOf(SlidePreviewException.class);
@@ -115,7 +121,7 @@ class SlidePreviewRendererTest {
     void LibreOffice가_시간을_넘기면_끝내고_실패() throws IOException {
         assumeTrue(hasLibreOffice(), "LibreOffice(soffice)가 없어서 건너뜀");
         SlidePreviewRenderer hasty = renderer(SOFFICE, Duration.ofMillis(1));
-        byte[] pptx = pptx(2, 0);
+        Path pptx = pptx(2, 0);
 
         assertThatThrownBy(() -> hasty.render("발표.pptx", pptx, 2, (pageNo, jpeg) -> { }))
                 .isInstanceOf(SlidePreviewException.class)
@@ -139,18 +145,22 @@ class SlidePreviewRendererTest {
         }
     }
 
-    private byte[] pdf(int pages, PDRectangle size) throws IOException {
+    private Path file(byte[] content) throws IOException {
+        return Files.write(Files.createTempFile(tempDir, "document-", ".tmp"), content);
+    }
+
+    private Path pdf(int pages, PDRectangle size) throws IOException {
         try (PDDocument pdf = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (int i = 0; i < pages; i++) {
                 pdf.addPage(new PDPage(size));
             }
             pdf.save(out);
-            return out.toByteArray();
+            return file(out.toByteArray());
         }
     }
 
     // 16:9 슬라이드 slides장 중 앞에서 hidden장을 숨긴 pptx (장마다 한글 글 상자 하나)
-    private byte[] pptx(int slides, int hidden) throws IOException {
+    private Path pptx(int slides, int hidden) throws IOException {
         try (XMLSlideShow show = new XMLSlideShow(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             show.setPageSize(new java.awt.Dimension(960, 540));
             for (int i = 0; i < slides; i++) {
@@ -161,7 +171,7 @@ class SlidePreviewRendererTest {
                 box.setText((i + 1) + "번째 장 · 한글 글꼴 확인");
             }
             show.write(out);
-            return out.toByteArray();
+            return file(out.toByteArray());
         }
     }
 }

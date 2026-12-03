@@ -1,12 +1,15 @@
 """업로드 영상의 화면 전환을 찾고 OCR과 발표 자료로 장 번호를 식별한다."""
 import base64
 import json
+import math
 import os
 import signal
 import re
 import subprocess
 import sys
 import tempfile
+import zlib
+from collections import Counter
 from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
@@ -14,6 +17,11 @@ from unicodedata import normalize
 
 import numpy as np
 from scipy import ndimage
+
+if __package__:
+    from . import slide_reference
+else:  # OCR 워커는 이 파일을 직접 실행한다.
+    import slide_reference
 
 
 # 픽셀 비교용 축소 영상만 10fps로 읽는다. OCR은 원본 해상도의 전환 후보에서만 한다.
@@ -91,6 +99,31 @@ def sample_layout(media, duration):
             gray = np.median([frame.mean(axis=2) for frame in frames], axis=0)
             y, x = agreed
             return bezel_edges(gray, y, x), bezel_edges(gray.T, x, y)
+    return projected_bounds(frames)
+
+
+def projected_bounds(frames):
+    """명암이 섞인 투사 화면은 서로 겹치지 않는 두 표본 묶음에서 고정된 경계를 찾는다."""
+    if len(frames) < 4:
+        return None
+    # 장표마다 다른 지도·사진·글자는 사라지고 같은 위치의 투사면은 남는다.
+    composites = [np.median(group, axis=0) for group in (frames[::2], frames[1::2])]
+    for level in (170, 190, 150):
+        boxes = [monitor_bounds(composite, level) for composite in composites]
+        if consensus_bounds(boxes) is None:
+            continue
+        # 각 후보는 가장자리 2px를 안으로 줄였다. 여기서는 두 표본의 전체 투사 영역을 포함한다.
+        bounds = tuple(slice(min(a.start, b.start) - 2, max(a.stop, b.stop) + 2)
+                       for a, b in zip(*boxes))
+        gray = np.asarray(frames).mean(axis=3)
+        # 카메라의 전체 노출 변화와 고정된 흰 벽·창문은 화면 변화의 근거로 쓰지 않는다.
+        gray -= np.median(gray, axis=(1, 2), keepdims=True)
+        lower, upper = np.percentile(gray, (15, 85), axis=0)
+        changed = upper - lower > 32
+        inside = changed[bounds]
+        outside_rate = (changed.sum() - inside.sum()) / (changed.size - inside.size)
+        if inside.mean() > max(0.1, outside_rate):
+            return bounds
     return None
 
 
@@ -267,38 +300,134 @@ def changed_numbers(before, after):
             and re.findall(r"\d+", before) != re.findall(r"\d+", after))
 
 
+def _page_grams(text):
+    compact = _compact_text(text)
+    return {compact[i:i + 4] for i in range(len(compact) - 3)}
+
+
+def _text_scores(observed, pages, weights):
+    # 반복되는 제목·바닥글은 장을 식별할 근거가 약하다. OCR에만 있는 글자도 분모에 포함한다.
+    total = sum(weights.get(gram, 1.0) for gram in observed)
+    scores = {}
+    if total:
+        for number, expected in pages.items():
+            hits = [weights[gram] for gram in observed & expected if weights[gram] > 0]
+            if len(hits) >= 4:
+                scores[number] = sum(hits) / total
+    return scores
+
+
+def _visual_image(packed):
+    width, height = slide_reference.SIZE
+    pixels = width * height
+    if not isinstance(packed, str) or len(packed) > pixels * 2:
+        return None
+    try:
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(base64.b64decode(packed, validate=True), pixels + 1)
+    except (ValueError, zlib.error):
+        return None
+    if not decoder.eof or len(raw) != pixels:
+        return None
+    return np.frombuffer(raw, dtype=np.uint8).reshape(height, width)
+
+
+def _visual_features(image):
+    # 작은 글자 대신 화면 배치와 넓은 명암 경계를 본다. 각각 정규화해 프로젝터 노출 차이를 줄인다.
+    small = ndimage.zoom(image, (20 / image.shape[0], 32 / image.shape[1]), order=1)
+    shade = small - small.mean()
+    detail = small - ndimage.gaussian_filter(small, 1.7)
+    return np.r_[shade.ravel() / max(1.0, np.linalg.norm(shade)),
+                 detail.ravel() / max(1.0, np.linalg.norm(detail))]
+
+
+def _visual_scores(sample, numbers, references):
+    image = _visual_image(sample)
+    if image is None or image.std() < 3:
+        return {}
+    smooth = ndimage.gaussian_filter(image.astype(np.float32), 1.5)
+    height, width = image.shape
+    # 실제 화면의 베젤·레터박스를 포함할 수 있다. 여러 안쪽 영역과 원본 PDF 전체를 비교한다.
+    variants = []
+    for x in (0, 7, 14):
+        for y in (0, 4, 8):
+            for dx in ((-3, 0, 3) if x else (0,)):
+                for dy in ((-2, 0, 2) if y else (0,)):
+                    crop = smooth[y + dy:height - y + dy, x + dx:width - x + dx]
+                    variants.append(_visual_features(crop))
+    scores = np.einsum("vf,pf->vp", variants, references).max(axis=0) / 2
+    return dict(zip(numbers, scores))
+
+
+def _winner(scores, minimum, margin):
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    if not ranked or scores[ranked[0]] < minimum:
+        return None
+    if len(ranked) > 1 and scores[ranked[0]] - scores[ranked[1]] < margin:
+        return None
+    return ranked[0]
+
+
+def _identify_page(text, visual):
+    # 두 근거가 명시적으로 충돌하면 재방문 추정으로도 장 번호를 복구하지 않는다.
+    text_page = _winner(text, 0.28, 0.075)
+    if not visual:
+        return text_page, False
+    visual_page = _winner(visual, 0.68, 0.075)
+    if visual_page is not None:
+        if text_page not in (None, visual_page):
+            return None, True
+        return visual_page, False
+    # 같은 도면에 표제만 다른 경우에는 배치가 일치하는 후보 사이에서만 글자를 판별한다.
+    best = max(visual.values())
+    if best >= 0.68:
+        nearby = {n: text.get(n, 0.0) for n, score in visual.items() if best - score < 0.075}
+        if text_page is not None and text_page not in nearby and text[text_page] - max(nearby.values()) >= 0.28:
+            return None, True
+        return _winner(nearby, 0.20, 0.075), False
+    return text_page, False
+
+
 def match_pages(marks, deck):
-    # OCR에서 빠진 본문과 카메라에 잡힌 여분의 글자를 모두 허용한다.
-    pages = [(page["n"], text_pairs(page["text"])) for page in deck]
+    pages = {page["n"]: _page_grams(page["text"]) for page in deck}
+    counts = Counter(gram for page in pages.values() for gram in page)
+    weights = {gram: math.log2((len(pages) + 1) / (count + 1)) if len(pages) > 1 else 1.0
+               for gram, count in counts.items()}
+    reference_features = {}
+    for page in deck:
+        image = _visual_image(page.get("visual_ref"))
+        if image is not None:
+            smooth = ndimage.gaussian_filter(image.astype(np.float32), 1.5)
+            reference_features[page["n"]] = _visual_features(smooth)
+    references = np.array(list(reference_features.values()))
     texts = [mark.pop("ocr_text", "") for mark in marks]
-    readings = [text_pairs(text) for text in texts]
-    for mark, observed in zip(marks, readings):
-        scores = []
-        for number, expected in pages:
-            shared = len(observed & expected)
-            if shared >= 6:
-                score = shared / min(len(observed), len(expected))
-                scores.append((score, number))
-        scores.sort(reverse=True)
-        # 공통 머리글처럼 두 장이 비슷하면 실제 장 번호를 확정하지 않는다.
-        if scores and scores[0][0] >= 0.4 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.12):
-            mark["page"] = scores[0][1]
-    group_visits(marks, readings, texts)
+    conflicts = set()
+    for i, (mark, text) in enumerate(zip(marks, texts)):
+        sample = mark.pop("visual_sample", None)
+        visual = (_visual_scores(sample, reference_features, references)
+                  if pages and len(reference_features) == len(pages) else {})
+        page, conflict = _identify_page(_text_scores(_page_grams(text), pages, weights), visual)
+        if conflict:
+            conflicts.add(i)
+        if page is not None:
+            mark["page"] = page
+    group_visits(marks, [text_pairs(text) for text in texts], texts, conflicts)
     return marks
 
 
-def group_visits(marks, readings, texts):
+def group_visits(marks, readings, texts, conflicts=()):
     # 자료에서 확인된 장 번호를 우선한다. 자료가 없으면 화면 배치와 본문이 함께 맞아야 합친다.
     thumbnails = []
     layouts = []
-    for mark in marks:
+    for i, mark in enumerate(marks):
         packed = mark.pop("chart_thumbnail", None)
         thumbnails.append(unpack_thumbnail(packed) if packed else None)
         values = np.asarray(mark.pop("layout", []), dtype=float)
         if values.size:
             values -= values.mean()
         norm = np.linalg.norm(values)
-        layouts.append(values / norm if norm else None)
+        # 충돌한 장을 다른 방문에 합치거나 다음 방문의 대조 근거로 쓰지 않는다.
+        layouts.append(values / norm if norm and i not in conflicts else None)
     groups = {}
     for i in sorted(range(len(marks)), key=lambda i: marks[i].get("page") is None):
         page = marks[i].get("page")
@@ -348,6 +477,8 @@ def detect(media, duration, deck=(), *, retain_ocr=False):
         args = [str(python), str(script), str(media), str(duration), str(output)]
         if deck:
             args.append("--match-pages")
+            if any(page.get("visual_ref") for page in deck):
+                args.append("--visual-pages")
             if retain_ocr:
                 args.append("--retain-ocr")
         run_worker(args, timeout)
@@ -389,7 +520,7 @@ def run_worker(args, timeout):
             raise ValueError(details[-1] if details else f"PaddleOCR 종료 코드 {process.returncode}")
 
 
-def detect_frames(media, duration, match_deck=False, *, retain_ocr=False):
+def detect_frames(media, duration, match_deck=False, *, retain_ocr=False, visual_pages=False):
     bounds = sample_layout(media, duration)
 
     # [J1] 기존 전환 판정에 쓰는 OCR을 재사용한다. 원문 줄과 인식값은 장별 숫자 대조에만 전달한다.
@@ -451,6 +582,8 @@ def detect_frames(media, duration, match_deck=False, *, retain_ocr=False):
                     reference = frame
                     marks[-1]["layout"] = layout_signature(raw_slide)
                     reference_thumbnail = chart_thumbnail(raw_slide)
+                    if visual_pages:
+                        marks[-1]["visual_sample"] = slide_reference.encode_frame(raw_slide)
                 window.append((i / 10, frame))
                 if i % STEP == 0:
                     changed = compare(reference, frame)
@@ -490,6 +623,8 @@ def detect_frames(media, duration, match_deck=False, *, retain_ocr=False):
                                 if browsing and change_start is not None and change_start < onset:
                                     marks[-1]["end"] = change_start
                                 marks.append({"n": len(marks) + 1, "t": onset, **reading, "layout": layout_signature(raw_slide)})
+                                if visual_pages:
+                                    marks[-1]["visual_sample"] = slide_reference.encode_frame(raw_slide)
                                 if not bounds or len(text_pairs(text)) <= 12:
                                     marks[-1]["chart_thumbnail"] = thumbnail
                                 before_transition = reference
@@ -540,5 +675,6 @@ if __name__ == "__main__":
         bounds = sample_layout(media, duration)
         readings = [{"t": t, "lines": ocr(media, t, bounds, with_lines=True)[1]} for t in map(float, flags[1:])]
     else:
-        readings = detect_frames(media, duration, "--match-pages" in flags, retain_ocr="--retain-ocr" in flags)
+        readings = detect_frames(media, duration, "--match-pages" in flags, retain_ocr="--retain-ocr" in flags,
+                                 visual_pages="--visual-pages" in flags)
     Path(result_path).write_text(json.dumps(readings))

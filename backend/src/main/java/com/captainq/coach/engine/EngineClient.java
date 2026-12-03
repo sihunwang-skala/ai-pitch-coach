@@ -20,7 +20,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -215,7 +215,7 @@ public class EngineClient {
     private void sendSlides(String engineProjectId, DocumentFile file, String option) {
         String fileName = "slides" + extensionOf(file.fileName());
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
-        form.add("file", new ByteArrayResource(file.content()) {
+        form.add("file", new FileSystemResource(file.path()) { // 임시 파일에서 조금씩 읽어 보냄 (300MB까지라 메모리에 올리지 않음)
             @Override
             public String getFilename() { // multipart에 파일 이름이 있어야 엔진이 파일 칸으로 받음
                 return fileName;
@@ -266,7 +266,7 @@ public class EngineClient {
     public String extractText(DocumentFile file) {
         String fileName = "document" + extensionOf(file.fileName());
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
-        form.add("file", new ByteArrayResource(file.content()) {
+        form.add("file", new FileSystemResource(file.path()) { // 임시 파일에서 조금씩 읽어 보냄
             @Override
             public String getFilename() {
                 return fileName;
