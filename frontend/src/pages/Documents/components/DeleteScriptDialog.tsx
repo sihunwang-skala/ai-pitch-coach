@@ -27,6 +27,7 @@ export function DeleteScriptDialog({ onConfirm, onClose }: DeleteScriptDialogPro
       <h2 id="delete-script-title" className={styles.title}>
         발표 대본을 지울까요?
       </h2>
+      <p className={styles.text}>모든 장의 스크립트 글도 비워져요.</p>
       <footer className={styles.footer}>
         <button type="button" className={styles.cancel} onClick={onClose}>
           취소

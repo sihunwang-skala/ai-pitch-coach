@@ -103,7 +103,7 @@ public class Proposal extends BaseTimeEntity {
         this.scriptImportedAt = importedAt;
     }
 
-    // 발표 대본 기록을 지움 (대본 지우기 · 발표 자료가 바뀌어 스크립트를 다시 만듦)
+    // 발표 대본 기록을 지움 (대본 지우기에서만 — 발표 자료가 바뀌어 스크립트를 다시 만들어도 남김)
     public void clearScriptImport() {
         this.scriptFileName = null;
         this.scriptImportedAt = null;

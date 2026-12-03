@@ -144,8 +144,7 @@ public class ScriptService {
         }
         scriptSlideRepository.deleteAllByProposalId(proposalId);
         scriptSlideRepository.flush(); // 지우기를 먼저 DB에 보냄 (새 줄 넣기와 순서가 섞이지 않게)
-        // 올렸던 대본 글도 같이 사라져서 대본 기록도 지움 (남기면 자료 올리기·제안 홈이 없는 대본을 올렸다고 보여 줌)
-        proposal.clearScriptImport();
+        // 대본 기록(파일 이름·올린 때)은 남김 — 지우는 것은 사용자가 ✕를 눌렀을 때만 (12/4 인서 님)
         if (source == null) {
             return;
         }
@@ -186,7 +185,7 @@ public class ScriptService {
      */
     @Transactional
     public int importTexts(Long proposalId, String fileName, Map<Integer, String> texts) {
-        // 제안을 잠금 — 스크립트를 다시 만드는 일(replaceSlides)과 차례로 (그쪽이 대본 기록을 지움)
+        // 제안을 잠금 — 스크립트를 다시 만드는 일(replaceSlides)·대본 지우기(clearImport)와 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         proposal.recordScriptImport(fileName, LocalDateTime.now());

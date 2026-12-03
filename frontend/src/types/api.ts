@@ -634,7 +634,7 @@ export interface ScriptRewriteRequest {
 // 발표 대본 올리기 (자료 올리기의 '발표 대본 (선택)', 12/3)
 // POST /api/proposals/{proposalId}/script/import  multipart file(txt·md·docx·pdf) → 응답 ScriptImportResult
 //   대본 파일은 저장하지 않고 글만 장마다 나눠 스크립트에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로)
-//   파일 이름과 올린 때는 남김 → ScriptView.importedFile (다시 올리면 덮어씀, 발표 자료가 바뀌면 지워짐)
+//   파일 이름과 올린 때는 남김 → ScriptView.importedFile (다시 올리면 덮어씀, 발표 자료가 바뀌어도 남음)
 //   실패: 409 SCRIPT_IMPORT_NO_SLIDES(발표 자료 없음) · 400 SCRIPT_IMPORT_UNSUPPORTED · SCRIPT_IMPORT_EMPTY · DOCUMENT_BROKEN
 // DELETE /api/proposals/{proposalId}/script/import  → 204. 대본 기록을 지우고 모든 장의 스크립트 글을 비움 (되돌릴 수 없음)
 export interface ScriptImportResult {

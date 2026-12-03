@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 발표 대본 올리기 기록 (V13)을 진짜 Postgres에서: 올리면 파일 이름·올린 때가 남고(스크립트 importedFile · 제안 홈 · 내 제안 카드),
- * 다시 올리면 덮어쓰고, 지우면(DELETE …/script/import) 기록과 모든 장의 글이 비고, 발표 자료가 바뀌어 스크립트를 다시 만들면 기록도 지워짐.
+ * 다시 올리면 덮어쓰고, 지우면(DELETE …/script/import) 기록과 모든 장의 글이 비고, 발표 자료가 바뀌어 스크립트를 다시 만들어도 기록은 남음.
  * 남의 제안은 404. 엔진은 부르지 않음. Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -131,7 +131,7 @@ class ScriptImportIntegrationTest {
     }
 
     @Test
-    void 발표_자료가_바뀌어_스크립트를_다시_만들면_대본_기록도_지워짐() throws Exception {
+    void 발표_자료가_바뀌어_스크립트를_다시_만들어도_대본_기록은_남음() throws Exception {
         Cookie owner = login(4);
         long id = proposalWithSlides(owner, "자료 바뀜");
         importScript(owner, id, "대본.txt", "[슬라이드 1]\n대본 글");
@@ -141,8 +141,8 @@ class ScriptImportIntegrationTest {
 
         mvc.perform(get(scriptPath(id)).cookie(owner))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.importedFile").isEmpty());
-        assertScriptImported(owner, id, false);
+                .andExpect(jsonPath("$.importedFile.fileName").value("대본.txt"));
+        assertScriptImported(owner, id, true);
     }
 
     // 발표 자료(2장, 그림은 만들지 않은 것으로 끝냄)와 그 자료로 만든 스크립트 줄 2개가 있는 제안
