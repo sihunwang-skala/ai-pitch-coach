@@ -403,6 +403,8 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   for (const result of results) {
     const scene = scenes.cards.find((card) => card.messageId === result.messageId);
     const status = result.observation?.status;
+    // 몸·시선 근거 장면은 목표에 붙어 있어도 여기서 넣지 않고 ②의 뒤쪽 차례로 — 거기서 목표를 붙임 (F11, #327 지원 님)
+    if (scene !== undefined && BODY_SCENES.has(scene.id)) continue;
     if (scene !== undefined) push(sceneCard(scene, report, result), sceneKey(scene));
     else if (status === 'OBSERVED' || status === 'UNAVAILABLE') observedOnly.push(result);
     else push(planCard(result, report), null);

@@ -1,6 +1,7 @@
 // pages/Report/components/CoachingCards.tsx — 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2, 작업 명세 F3)
 // 12/3 인서 님 참고 화면 그대로: 흰 카드 머리(제목 · 다시 연습하기) + 얇은 세로선으로 나눈 세 칸
-//   칸 = 아이콘 · 분류(핵심 문장·발표 톤·군말 …) · 시각 / 굵은 행동 제목 / 회색 한 문장 / (고른 목표 결과) / 구간 듣기 >
+//   칸 = 아이콘 · 분류(핵심 문장·발표 톤·군말 …) · 시각 / 굵은 행동 제목 / 회색 한 문장 / (고른 목표 결과)
+//        / 엔진이 본 것 · 확실도(작은 회색 글씨) / 구간 듣기 >
 //   가장 먼저 고칠 첫 칸만 왼쪽에 굵은 청록 선. '다시 연습하기'는 첫 칸 문장을 다시 말하기(W-F4)로 엶
 // 메시지 ID(M1)·엔진 용어(측정/관찰)·단서 개수는 쓰지 않음. 제목·분류는 장면 종류별 규칙(coachingRules), LLM 안 씀
 import { useId, type ReactNode } from 'react';
@@ -75,6 +76,10 @@ function FixColumn({
   onSeek: (sec: number) => void;
 }) {
   const { t0 } = card;
+  const evidence =
+    card.source === 'summary'
+      ? ''
+      : [card.what, card.confidence].filter((part) => part !== null && part !== '').join(' · ');
   return (
     <li className={`${styles.column} ${isFirst ? styles.first : ''}`}>
       <p className={styles.meta}>
@@ -85,6 +90,8 @@ function FixColumn({
       <h3 className={styles.headline}>{card.headline}</h3>
       <p className={styles.description}>{card.description}</p>
       {card.planNote !== null && <p className={styles.note}>{card.planNote}</p>}
+      {/* 엔진이 본 것 · 확실도 — 행동 제목의 근거 (#327 지원 님). 요약 규칙 칸은 설명이 곧 근거라 없음 */}
+      {evidence !== '' && <p className={styles.evidence}>{evidence}</p>}
       {t0 !== null && canSeek && (
         <button type="button" className={styles.listen} onClick={() => onSeek(t0)}>
           구간 듣기 <span aria-hidden="true">›</span>
