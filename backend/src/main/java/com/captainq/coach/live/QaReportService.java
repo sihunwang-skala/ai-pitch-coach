@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -94,9 +95,17 @@ public class QaReportService {
      */
     public List<QaReportHistoryItem> history(Long proposalId) {
         liveSessionService.checkProposal(proposalId);
-        return qaReportStore.findRecentReports(proposalId).stream()
-                .map(report -> new QaReportHistoryItem(report.getId(), report.getPractice(), practicedAt(report)))
-                .toList();
+        List<QaReport> recent = qaReportStore.findRecentReports(proposalId); // 최근 것부터, 최대 30개
+        // 몇 회차인지: 전체 연습 수에서 거꾸로 셈 (목록이 30개로 잘려도 맨 위가 전체 수와 같게)
+        long total = qaReportStore.countReports(proposalId);
+        List<QaReportHistoryItem> items = new ArrayList<>();
+        for (int i = 0; i < recent.size(); i++) {
+            QaReport report = recent.get(i);
+            int round = (int) Math.max(total - i, recent.size() - i);
+            items.add(new QaReportHistoryItem(report.getId(), report.getPractice(), practicedAt(report), round,
+                    report.getTalkId()));
+        }
+        return items;
     }
 
     // 고른 지난 연습의 리포트 (저장해 둔 것 그대로). 다른 제안의 번호면 없는 것처럼 404
