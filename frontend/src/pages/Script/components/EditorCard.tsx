@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
+import { caretAfter } from '../keywordCheck';
 import {
   AUTOSAVE_DELAY_MS,
   REWRITE_TOOLS,
@@ -16,12 +17,21 @@ import {
 import styles from './cards.module.css';
 import { SlideImage } from './SlideImage';
 
+// 키워드 반영 카드에서 방금 이 장에 넣은 문장 (ScriptPage가 넣은 장일 때만 넘김)
+export interface InsertedText {
+  slideNo: number;
+  text: string; // 넣은 문장
+  polish: boolean; // 틀 문장이라 '다듬어 주세요'를 보여 줄지
+  id: number; // 넣을 때마다 새 값 → 다시 커서를 옮김
+}
+
 interface EditorCardProps {
   slide: ScriptSlide; // 지금 쓰는 장 (저장된 값)
   total: number; // 전체 장 수
   isSaving: boolean;
   isSaveFailed: boolean; // 이 장의 마지막 저장이 실패했는지
   isRewriting: boolean; // AI가 고치는 중이면 입력 칸과 버튼을 잠깐 막음
+  isInserting: boolean; // 키워드·코치 문장을 넣는 중이면 'AI로 고치기'를 끔 (넣기 전 글을 고쳐 넣은 문장을 덮지 않게, #257 은주 님 1)
   errorMessage: string | null; // 저장·AI로 고치기에 실패했을 때 서버가 준 문장
   hasNext: boolean; // 다음 장이 있는지 (마지막 장이면 false)
   onSave: (text: string) => void;
@@ -29,6 +39,7 @@ interface EditorCardProps {
   onRewrite: (mode: ScriptRewriteMode, draft: string) => Promise<RewriteOutcome | null>;
   onNext: () => void;
   onImageError: () => void; // 장표 그림을 못 불러옴 (주소 만료 등)
+  inserted: InsertedText | null; // 방금 이 장에 넣은 문장. 넣은 문장 끝에 커서를 둠
 }
 
 export function EditorCard({
@@ -37,12 +48,14 @@ export function EditorCard({
   isSaving,
   isSaveFailed,
   isRewriting,
+  isInserting,
   errorMessage,
   hasNext,
   onSave,
   onRewrite,
   onNext,
   onImageError,
+  inserted,
 }: EditorCardProps) {
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
@@ -60,6 +73,21 @@ export function EditorCard({
     }
   }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // 키워드 반영 카드에서 넣으면 입력 칸에 들어가 넣은 문장 끝에 커서를 둠 → 바로 이어서 다듬을 수 있게
+  // 넣은 글은 이 카드가 그 장의 글로 따라간 뒤(그림을 그린 뒤)라 칸의 지금 글에서 자리를 셈
+  const insertedId = inserted?.id ?? null;
+  const insertedText = inserted?.text ?? '';
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (insertedId === null || textarea === null) return;
+    const caret = caretAfter(textarea.value, insertedText);
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+  }, [insertedId, insertedText]);
+  // '다듬어 주세요' 한 줄 — 틀 문장을 넣었을 때만. 글을 고치기 시작하면 숨김
+  const [polishedId, setPolishedId] = useState<number | null>(null);
+  const showPolish = inserted !== null && inserted.polish && polishedId !== inserted.id;
 
   // 바로 전에 저장하러 보낸 글 — 멈춰서 보낸 저장이 가는 중에 칸에서 나가도 같은 글을 또 보내지 않게
   // 실패했으면 무시하고 다시 보냄 (칸에서 나가면 다시 시도되던 예전 동작 그대로)
@@ -93,6 +121,7 @@ export function EditorCard({
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setDraft(event.target.value);
     setUndoText(null); // 고친 글을 손보기 시작하면 되돌리기는 없앰
+    if (inserted !== null) setPolishedId(inserted.id); // 다듬기 시작했으니 안내를 숨김
     setNotice(null);
   }
 
@@ -172,7 +201,7 @@ export function EditorCard({
                 key={tool.mode}
                 type="button"
                 className={styles.tool}
-                disabled={isRewriting}
+                disabled={isRewriting || isInserting}
                 onClick={() => handleRewrite(tool.mode)}
               >
                 {tool.label}
@@ -182,7 +211,7 @@ export function EditorCard({
               <button
                 type="button"
                 className={styles.tool}
-                disabled={isRewriting}
+                disabled={isRewriting || isInserting}
                 onMouseDown={(event) => event.preventDefault()} // 입력 칸에서 나가지 않게 (나가면 고친 글이 먼저 저장됨)
                 onClick={handleUndo}
               >
@@ -200,6 +229,11 @@ export function EditorCard({
           onBlur={handleBlur}
           aria-label={`${slide.slideNo}장에서 말할 내용`}
         />
+        {showPolish && (
+          <p className={styles.polishHint} role="status">
+            넣은 문장을 발표에 맞게 다듬어 주세요
+          </p>
+        )}
       </section>
 
       {notice !== null && errorMessage === null && (

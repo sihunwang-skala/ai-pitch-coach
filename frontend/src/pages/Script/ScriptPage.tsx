@@ -1,7 +1,7 @@
 // pages/Script/ScriptPage.tsx — 발표 스크립트 (피그마 v4 · 발표 스크립트)
 // 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 + AI 코치(늘 열려 있음) / 아래: 발표 리허설로 가는 버튼
 // AI 코치는 다른 화면의 오른쪽 아래 창과 같은 기능 (components/CoachChat) — 여기서는 카드로 늘 열려 있음
-// ※ 피그마의 '빠진 키워드 넣을 위치 추천'은 API 모양이 아직 없어서 꺼 둠
+// 피그마의 '빠진 키워드 넣을 위치 추천'은 AI 코치에게 넣을 장과 문장을 물음. 추천이 없으면 키워드 글자만 넣음 (keywordCheck.ts)
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
@@ -17,10 +17,18 @@ import {
   useSaveSlideScriptMutation,
   useScriptQuery,
 } from '@/queries/script';
-import type { ScriptRewriteMode } from '@/types/api';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import {
+  insertSuggestionKey,
+  useAskCoachMutation,
+  useInsertSuggestionMutation,
+} from '@/queries/coach';
+import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode } from '@/types/api';
 import { parseId } from '@/utils/params';
-import { EditorCard } from './components/EditorCard';
+import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
+import { getInsertBlockReason } from './insertGuard';
+import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
 import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
@@ -71,6 +79,21 @@ function Script({ proposalId }: { proposalId: number }) {
   // 겹쳐 보내면 늦게 보낸 글보다 먼저 보낸 글이 나중에 저장될 수 있음
   const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const rewrite = useRewriteSlideMutation(proposalId);
+  // 빠진 키워드 넣기 — AI 코치에게 넣을 장과 문장을 묻고(오른쪽 코치 카드와 같은 근거 회차), 넣는 길은 코치의 [스크립트에 넣기]와 같음
+  // (최신 글을 받아 after 뒤 또는 장 끝에 넣고 저장). 하루 한도는 AI 코치 질문과 같이 셈
+  const askKeyword = useAskCoachMutation(proposalId, coachBasis?.attemptId ?? null);
+  const [keywordAdvice, setKeywordAdvice] = useState<KeywordAdvice | null>(null); // 마지막으로 물은 키워드의 추천
+  const insertKeyword = useInsertSuggestionMutation(proposalId);
+  // 방금 키워드 카드에서 넣은 문장 — 그 장 입력 칸이 커서를 넣은 문장 끝에 둠. polish면 '다듬어 주세요' 한 줄도 (EditorCard)
+  // id: 같은 문장을 또 넣어도 다시 커서를 옮기게. 다른 장으로 가면 지움
+  const [inserted, setInserted] = useState<InsertedText | null>(null);
+  const [isInsertingKeyword, setIsInsertingKeyword] = useState(false); // 넣기 전 저장을 기다리는 중
+  // 넣기(코치 · 키워드)가 겹치지 않게 (#257 은주 님 2) — 가는 중인 넣기 수(화면을 다시 그릴 때)와,
+  // 코치 넣기가 저장을 기다리는 동안(handleBeforeCoachInsert)을 ref로. 막을 때는 queryClient에서 바로 셈
+  const queryClient = useQueryClient();
+  const runningInserts = useIsMutating({ mutationKey: insertSuggestionKey(proposalId) });
+  const coachPreparing = useRef(false);
+  const [keywordError, setKeywordError] = useState<string | null>(null); // 넣기 전 저장이 실패했을 때 문구
 
   // 지금 쓰는 장의 번호. null = 아직 안 골랐음 → 아래에서 첫 장을 보여 줌
   const [selectedNo, setSelectedNo] = useState<number | null>(null);
@@ -83,6 +106,7 @@ function Script({ proposalId }: { proposalId: number }) {
     // 앞 장의 저장이 아직 가는 중이면 그대로 둠 → 코치가 넣을 때 끝나기를 기다림 (#195 승민 님 1)
     // 이미 실패한 저장만 치움: 장을 옮기면 쓰던 글은 버려져서, 그 실패가 코치의 넣기를 계속 막을 이유가 없음
     pendingSaves.leave();
+    setInserted(null);
     setSelectedNo(slideNo);
   }
 
@@ -118,12 +142,63 @@ function Script({ proposalId }: { proposalId: number }) {
 
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
   // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장과 앞 장들의 가는 중인 저장이 모두 끝나기를 기다림
+  // 다른 넣기(코치 · 키워드)가 가는 중이면 막음 — 둘 다 "최신 글 받기 → 저장"이라 늦게 끝난 쪽이 앞 문장을 덮음 (#257 은주 님 2)
+  // 키워드 넣기도 이 함수를 거침 (자기 자신은 isInsertingKeyword로 따로 막음)
   async function handleBeforeCoachInsert() {
-    if (isRewriting) throw new Error('AI가 스크립트를 고치는 중이에요. 끝난 뒤에 넣어 주세요.');
-    if (!(await pendingSaves.settle())) {
-      throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
+    const isInserting =
+      coachPreparing.current ||
+      queryClient.isMutating({ mutationKey: insertSuggestionKey(proposalId) }) > 0;
+    const blocked = getInsertBlockReason(isRewriting, isInserting);
+    if (blocked !== null) throw new Error(blocked);
+    coachPreparing.current = true;
+    try {
+      if (!(await pendingSaves.settle())) {
+        throw new Error('쓰던 스크립트를 저장하지 못해서 넣지 않았어요. 다시 시도해 주세요.');
+      }
+    } finally {
+      coachPreparing.current = false; // 바로 뒤에 넣기(mutation)가 시작돼서 그때부터는 runningInserts가 셈
     }
   }
+
+  // '키워드 반영' 카드의 [넣을 문장 추천] — 한 번에 한 키워드만. 실패하면 그 문구와 함께 키워드 글자만 넣는 길을 남김
+  function handleAskKeyword(keyword: ScriptKeyword) {
+    if (askKeyword.isPending) return;
+    setKeywordError(null);
+    setKeywordAdvice({ keywordId: keyword.id, status: 'asking' });
+    askKeyword.mutate(keywordQuestion(keyword.text), {
+      onSuccess: (answer) => setKeywordAdvice(toAdvice(keyword.id, answer)),
+      onError: (cause) =>
+        setKeywordAdvice({ keywordId: keyword.id, status: 'none', message: cause.message }),
+    });
+  }
+
+  // '키워드 반영' 카드의 [넣기] · [N장에 넣기] — 추천 문장(없으면 키워드 글자)을 넣고 저장 (AI 코치의 [스크립트에 넣기]와 같은 길)
+  // 버튼을 누르면 입력 칸에서 나가면서 쓰던 글의 저장이 먼저 시작됨 → 가는 중인 저장이 모두 끝난 뒤 서버의 최신 글에 넣음
+  // polish: 틀 문장(키워드만 넣기)이라 넣은 뒤 다듬어 달라고 알림. 코치 추천 문장은 이미 문장이라 커서만 옮김
+  async function handleInsertKeyword(suggestion: CoachSuggestion, polish: boolean) {
+    if (isInsertingKeyword || insertKeyword.isPending) return;
+    setKeywordError(null);
+    insertKeyword.reset();
+    setIsInsertingKeyword(true);
+    try {
+      await handleBeforeCoachInsert();
+    } catch (cause) {
+      setKeywordError(cause instanceof Error ? cause.message : '키워드를 넣지 못했어요.');
+      return;
+    } finally {
+      setIsInsertingKeyword(false);
+    }
+    insertKeyword.mutate(suggestion, {
+      onSuccess: () => {
+        setKeywordAdvice(null);
+        handleSelect(suggestion.slideNo); // 넣은 장을 보여 줌
+        setInserted({ slideNo: suggestion.slideNo, text: suggestion.text, polish, id: Date.now() });
+      },
+    });
+  }
+
+  // 넣는 중 (키워드 넣기 준비 · 코치나 키워드 넣기가 가는 중) — 'AI로 고치기'와 키워드 넣기 버튼을 끔 (#257 은주 님 1)
+  const isInsertBusy = isInsertingKeyword || runningInserts > 0;
 
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
   // 실패하면 null (문구는 아래 errorMessage가 보여 줌). 잘렸거나 거의 안 줄었으면 안내(notice)를 같이 줌
@@ -131,7 +206,7 @@ function Script({ proposalId }: { proposalId: number }) {
     mode: ScriptRewriteMode,
     draft: string,
   ): Promise<RewriteOutcome | null> {
-    if (current === undefined || isRewriting) return null;
+    if (current === undefined || isRewriting || isInsertBusy) return null; // 넣는 중에 고치면 넣은 문장이 덮임
     const slideNo = current.slideNo;
     setIsRewriting(true);
     try {
@@ -202,15 +277,26 @@ function Script({ proposalId }: { proposalId: number }) {
             isSaving={saveSlide.isPending}
             isSaveFailed={saveError !== null}
             isRewriting={isRewriting}
+            isInserting={isInsertBusy}
             errorMessage={saveError?.message ?? rewriteError?.message ?? null}
             hasNext={nextNo !== null}
             onSave={handleSave}
             onRewrite={handleRewrite}
             onNext={handleNext}
             onImageError={handleImageError}
+            inserted={inserted?.slideNo === current.slideNo ? inserted : null}
           />
           <div className={styles.side}>
-            <KeywordCheckCard keywords={keywords} />
+            <KeywordCheckCard
+              keywords={keywords}
+              slides={slides}
+              currentNo={current.slideNo}
+              advice={keywordAdvice}
+              isBusy={isInsertBusy || isRewriting}
+              errorMessage={keywordError ?? insertKeyword.error?.message ?? null}
+              onAsk={handleAskKeyword}
+              onInsert={(suggestion, polish) => void handleInsertKeyword(suggestion, polish)}
+            />
             {/* AI 코치 카드 자리 — 가운데 카드 높이에 맞춰 남는 만큼. 회차 목록을 받은 뒤에 그림 (근거 회차가 바뀌면 대화가 새로 시작돼서) */}
             <div className={styles.coach}>
               {!attempts.isPending && (
