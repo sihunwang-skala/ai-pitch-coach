@@ -21,6 +21,8 @@ async def _guard(coro, fail, talk_id):
 
 AUTH_WAIT_S = 10.0
 IDLE_S = 10 * 60           # nothing at all from the screen for this long: the practice is over
+MAX_PRACTICE_S = 60 * 60   # absolute wall-clock limit, including time spent processing commands
+MAX_ANSWER_STARTS = 60     # includes interrupted answers and microphone warmups
 MAX_FRAME = 64_000         # 2 s of 16 kHz PCM16
 
 def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> FastAPI:
@@ -113,26 +115,32 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
             if not talks.can_open_voice(talk):
                 return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
             session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
-            while True:
-                m = await asyncio.wait_for(ws.receive(), IDLE_S)
-                if m.get("type") == "websocket.disconnect" or talk.deleted: break
-                try: d = json.loads(m["text"]) if m.get("text") else None
-                except ValueError: d = None
-                if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
-                    # A replacement may have finalized THIS socket before its queued END was read.
-                    if session.state == "closed" and session.finalizer is None: break
-                    session.begin_ending()
-                    if d.get("report_ack") is True:
-                        await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
-                    break
-                if session.state in ("ending", "closed"): break
-                talk.used = __import__("time").monotonic()
-                if m.get("bytes") is not None:
-                    if len(m["bytes"]) <= MAX_FRAME: await session.audio(m["bytes"])
-                    continue
-                if not isinstance(d, dict): continue
-                if d.get("cmd") == "FINISH_ANSWER": session._bg(_guard(session.command(d), fail, talk.id))      # audio and END_SESSION keep being read
-                else: await _guard(session.command(d), fail, talk.id)
+            answer_starts = 0
+            async with asyncio.timeout(MAX_PRACTICE_S):
+                while True:
+                    m = await asyncio.wait_for(ws.receive(), IDLE_S)
+                    if m.get("type") == "websocket.disconnect" or talk.deleted: break
+                    try: d = json.loads(m["text"]) if m.get("text") else None
+                    except ValueError: d = None
+                    if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
+                        # A replacement may have finalized THIS socket before its queued END was read.
+                        if session.state == "closed" and session.finalizer is None: break
+                        session.begin_ending()
+                        if d.get("report_ack") is True:
+                            await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
+                        break
+                    if session.state in ("ending", "closed"): break
+                    talk.used = __import__("time").monotonic()
+                    if m.get("bytes") is not None:
+                        if len(m["bytes"]) <= MAX_FRAME: await session.audio(m["bytes"])
+                        continue
+                    if not isinstance(d, dict): continue
+                    if d.get("cmd") == "START_ANSWER" and session.state in ("asking", "waiting"):
+                        if answer_starts >= MAX_ANSWER_STARTS:
+                            return await fail("한 번의 연습에서 답변할 수 있는 횟수를 모두 사용했어요")
+                        answer_starts += 1
+                    if d.get("cmd") == "FINISH_ANSWER": session._bg(_guard(session.command(d), fail, talk.id))      # audio and END_SESSION keep being read
+                    else: await _guard(session.command(d), fail, talk.id)
         except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError): pass
         finally:
             if session is not None:

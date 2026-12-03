@@ -68,6 +68,36 @@ class Screen:
 
 def ticket(c): return c.post("/api/talk/a1/ticket", headers=H).json()["ticket"]
 
+def test_active_socket_expires_at_absolute_deadline(voice, monkeypatch):
+    c, _, _ = voice
+    monkeypatch.setattr("qa_lab.service.app.MAX_PRACTICE_S", 0.15)
+    monkeypatch.setattr("qa_lab.service.app.IDLE_S", 1.0)
+    with c.websocket_connect("/ws/voice") as ws:
+        Screen(ws).send("AUTH", ticket=ticket(c))
+        for _ in range(8):
+            ws.send_bytes(SILENT[:640])
+            time.sleep(0.01)
+        started = time.monotonic()
+        assert ws.receive()["type"] == "websocket.close"
+        assert time.monotonic() - started < 0.8
+
+
+def test_answer_budget_stops_before_another_transcription(voice, monkeypatch):
+    c, stt, _ = voice
+    monkeypatch.setattr("qa_lab.service.app.MAX_ANSWER_STARTS", 1)
+    with c.websocket_connect("/ws/voice") as ws:
+        screen = Screen(ws)
+        screen.send("AUTH", ticket=ticket(c))
+        screen.send("START")
+        screen.until_done()
+        screen.answer()
+        screen.until_done()
+        calls = stt.calls
+        screen.send("START_ANSWER")
+        screen.until(lambda event: event["type"] == "ERROR")
+        assert stt.calls == calls
+
+
 def end_receipt(s):
     s.send("END_SESSION", report_ack=True)
     return s.until(lambda e: e["type"] == "SESSION_ENDING")[-1]
