@@ -46,13 +46,13 @@ public class AttemptCoachingPlan extends BaseTimeEntity {
     private String revision;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
-    private CoachingPlanKind kind;
+    @Column(length = 10)
+    private CoachingPlanKind kind;          // 행동을 안 골랐으면 null (근거만 고정)
 
-    @Column(nullable = false, columnDefinition = "text")
+    @Column(columnDefinition = "text")
     private String instruction;
 
-    @Column(nullable = false, columnDefinition = "text")
+    @Column(columnDefinition = "text")
     private String anchorText;
 
     private Integer slideNo;
@@ -68,14 +68,15 @@ public class AttemptCoachingPlan extends BaseTimeEntity {
         this.messageId = plan.getMessageId();
         this.messageText = plan.getMessageText();
         this.revision = plan.getRevision();
-        this.kind = chosen.kind();
-        this.instruction = chosen.instruction();
-        this.anchorText = chosen.anchorText();
+        this.kind = chosen == null ? null : chosen.kind();
+        this.instruction = chosen == null ? null : chosen.instruction();
+        this.anchorText = chosen == null ? null : chosen.anchorText();
         this.slideNo = plan.getSlideNo();
         this.sourceQuote = plan.getSourceQuote();
         this.scriptQuote = plan.getScriptQuote();
     }
 
+    // chosen이 null이면 행동 없이 근거만 고정 (C9: 건너뛴 메시지도 C6 내용 대조에 씀)
     public static AttemptCoachingPlan frozen(Attempt attempt, MessageCoachingPlan plan, CoachingCandidate chosen) {
         return new AttemptCoachingPlan(attempt, plan, chosen);
     }

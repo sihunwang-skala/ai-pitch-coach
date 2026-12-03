@@ -3,6 +3,7 @@
 --   revision = 메시지 글·장 번호·그 장 대본·장표 글·자료 버전을 함께 나타냄. 바뀌면 후보를 새로 받고 고른 것은 지움 (다시 골라야 함)
 --   candidates_json = 그 판본에서 엔진이 준 후보 [{kind, instruction, anchorText}] — 저장할 때 이 안의 후보만 고를 수 있음
 -- attempt_coaching_plan: 회차를 만들 때 고정한 계획 (불변 스냅샷). 분석 요청 timeline.coaching_plans로 보냄
+--   행동을 고르지 않았어도 근거(source_quote)가 있는 메시지는 kind·instruction·anchor_text를 비워 고정 (C9: C6 다시 말하기의 원문 대조용)
 --   나중에 대본·선택을 바꿔도 지난 회차는 그때 값으로 분석·재분석됨
 -- 둘 다 제안·회차를 지우면 같이 지워짐 (ON DELETE CASCADE, live_session·qa_report와 같은 방식)
 CREATE TABLE IF NOT EXISTS message_coaching_plan (
@@ -27,9 +28,9 @@ CREATE TABLE IF NOT EXISTS attempt_coaching_plan (
     message_id varchar(20) NOT NULL,
     message_text varchar(300) NOT NULL,
     revision varchar(64) NOT NULL,
-    kind varchar(10) NOT NULL CHECK (kind IN ('PAUSE', 'VOLUME', 'PITCH', 'SLOWER', 'GESTURE')),
-    instruction text NOT NULL,
-    anchor_text text NOT NULL,
+    kind varchar(10) CHECK (kind IN ('PAUSE', 'VOLUME', 'PITCH', 'SLOWER', 'GESTURE')),
+    instruction text,
+    anchor_text text,
     slide_no integer,
     source_quote text,
     script_quote text,

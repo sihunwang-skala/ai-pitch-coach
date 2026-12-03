@@ -91,6 +91,16 @@ class CoachingPlanIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         String revision = JsonPath.read(view, "$.revision");
 
+        // 고르기 전에 만든 회차: 근거가 있어서 행동 없이(kind null) 고정 (C9 — C6 다시 말하기의 원문 대조용)
+        long beforeSelect = createAttempt(owner, id);
+        assertThat(jdbcTemplate.queryForList(
+                "select message_id, kind, source_quote from attempt_coaching_plan where attempt_id = ?", beforeSelect))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("message_id")).isEqualTo("M1");
+                    assertThat(row.get("kind")).isNull();
+                    assertThat(row.get("source_quote")).isEqualTo("전환 절차 장표 글");
+                });
+
         mvc.perform(put(planPath(id)).cookie(owner).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"revision\":\"" + revision + "\",\"kind\":\"PAUSE\"}"))
                 .andExpect(status().isOk())
@@ -100,11 +110,7 @@ class CoachingPlanIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("COACHING_PLAN_STALE"));
 
-        MvcResult attempt = mvc.perform(post("/api/proposals/" + id + "/attempts").cookie(owner)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"videoSource\":\"RECORDING\"}"))
-                .andExpect(status().isCreated())
-                .andReturn();
-        long attemptId = ((Number) JsonPath.read(attempt.getResponse().getContentAsString(), "$.attemptId")).longValue();
+        long attemptId = createAttempt(owner, id);
         assertThat(jdbcTemplate.queryForList(
                 "select message_id, kind, revision from attempt_coaching_plan where attempt_id = ?", attemptId))
                 .singleElement().satisfies(row -> {
@@ -151,6 +157,14 @@ class CoachingPlanIntegrationTest {
                         List.of(new EngineCoachingPlanSuggestion.Candidate("PAUSE", "한 박자 쉬기", "무중단 전환 절차를")),
                         "전환 절차 장표 글", "저희는 무중단 전환 절차를 준비했습니다")));
         return id;
+    }
+
+    private long createAttempt(Cookie owner, long proposalId) throws Exception {
+        MvcResult attempt = mvc.perform(post("/api/proposals/" + proposalId + "/attempts").cookie(owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"videoSource\":\"RECORDING\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return ((Number) JsonPath.read(attempt.getResponse().getContentAsString(), "$.attemptId")).longValue();
     }
 
     private static String planPath(long proposalId) {

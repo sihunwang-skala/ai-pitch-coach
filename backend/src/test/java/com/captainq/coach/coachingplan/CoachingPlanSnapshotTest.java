@@ -5,6 +5,7 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.QueryTimeoutException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -12,7 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -82,8 +85,62 @@ class CoachingPlanSnapshotTest {
     }
 
     @Test
-    void 고른_것이_없으면_아무것도_고정하지_않음() { // 미선택·건너뛰기 → 옛 회차처럼 coaching_plans []
-        when(planRepository.findAllByProposalIdAndSelectedKindIsNotNullOrderByMessageIdAsc(5L)).thenReturn(List.of());
+    void 고르지_않았어도_근거가_있으면_행동_없이_고정() { // #347 은주 님 — C6 다시 말하기가 원문 대조에 씀
+        MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, "M4", CONTEXT, "근거", "대사",
+                jsonMapper.writeValueAsString(List.of(PAUSE)));
+        when(planRepository.findAllByProposalIdOrderByMessageIdAsc(5L)).thenReturn(List.of(plan));
+        when(contextReader.read(5L, "M4", "무중단 전환")).thenReturn(Optional.of(CONTEXT));
+
+        snapshot.freeze(5L, attempt);
+
+        ArgumentCaptor<AttemptCoachingPlan> frozen = ArgumentCaptor.forClass(AttemptCoachingPlan.class);
+        verify(attemptPlanRepository).save(frozen.capture());
+        assertThat(frozen.getValue().getKind()).isNull();
+        assertThat(frozen.getValue().getInstruction()).isNull();
+        assertThat(frozen.getValue().getAnchorText()).isNull();
+        assertThat(frozen.getValue().getSourceQuote()).isEqualTo("근거");
+        assertThat(frozen.getValue().getRevision()).isEqualTo("r1");
+    }
+
+    @Test
+    void 행동도_근거도_없으면_고정하지_않음() {
+        MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, "M4", CONTEXT, null, "대사", "[]");
+        when(planRepository.findAllByProposalIdOrderByMessageIdAsc(5L)).thenReturn(List.of(plan));
+        when(contextReader.read(5L, "M4", "무중단 전환")).thenReturn(Optional.of(CONTEXT));
+
+        snapshot.freeze(5L, attempt);
+
+        verify(attemptPlanRepository, never()).save(any());
+    }
+
+    @Test
+    void 저장된_후보가_깨진_메시지는_건너뛰고_나머지는_고정하고_회차는_만듦() { // #347 인서 님
+        MessageCoachingPlan broken = MessageCoachingPlan.suggested(proposal, "M1", CONTEXT, "근거", "대사", "깨진 JSON");
+        broken.select(CoachingPlanKind.PAUSE);
+        MessageCoachingPlan fine = MessageCoachingPlan.suggested(proposal, "M4", CONTEXT, "근거", "대사",
+                jsonMapper.writeValueAsString(List.of(PAUSE)));
+        fine.select(CoachingPlanKind.PAUSE);
+        when(planRepository.findAllByProposalIdOrderByMessageIdAsc(5L)).thenReturn(List.of(broken, fine));
+        when(contextReader.read(eq(5L), any(), eq("무중단 전환"))).thenReturn(Optional.of(CONTEXT));
+
+        snapshot.freeze(5L, attempt);
+
+        ArgumentCaptor<AttemptCoachingPlan> frozen = ArgumentCaptor.forClass(AttemptCoachingPlan.class);
+        verify(attemptPlanRepository).save(frozen.capture());
+        assertThat(frozen.getValue().getMessageId()).isEqualTo("M4");
+    }
+
+    @Test
+    void DB_오류는_삼키지_않고_던짐() { // 트랜잭션이 이미 롤백 전용이라 숨기면 커밋 때 알 수 없는 오류가 됨
+        selected("M4", CONTEXT);
+        when(contextReader.read(5L, "M4", "무중단 전환")).thenThrow(new QueryTimeoutException("timeout"));
+
+        assertThatThrownBy(() -> snapshot.freeze(5L, attempt)).isInstanceOf(QueryTimeoutException.class);
+    }
+
+    @Test
+    void 고른_것이_없으면_아무것도_고정하지_않음() { // 사전 코칭을 연 메시지가 없음 → 옛 회차처럼 coaching_plans []
+        when(planRepository.findAllByProposalIdOrderByMessageIdAsc(5L)).thenReturn(List.of());
 
         snapshot.freeze(5L, attempt);
 
@@ -112,6 +169,20 @@ class CoachingPlanSnapshotTest {
     }
 
     @Test
+    void timeline에서_근거만_고정한_메시지는_kind가_null() {
+        MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, "M4", CONTEXT, "근거", "대사", "[]");
+        when(attemptPlanRepository.findAllByAttemptIdOrderByIdAsc(3L))
+                .thenReturn(List.of(AttemptCoachingPlan.frozen(attempt, plan, null)));
+
+        assertThat(snapshot.timelinePlans(3L)).singleElement().satisfies(each -> assertThat(each)
+                .containsEntry("message_id", "M4")
+                .containsEntry("kind", null)
+                .containsEntry("instruction", null)
+                .containsEntry("anchor_text", null)
+                .containsEntry("source_quote", "근거"));
+    }
+
+    @Test
     void timeline은_회차에_고정한_값만_읽어서_나중에_선택을_바꿔도_그대로() { // 대본 수정 뒤 기존 회차 보존
         when(attemptPlanRepository.findAllByAttemptIdOrderByIdAsc(3L)).thenReturn(List.of());
 
@@ -123,7 +194,7 @@ class CoachingPlanSnapshotTest {
         MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, messageId, context, "근거", "대사",
                 jsonMapper.writeValueAsString(List.of(PAUSE)));
         plan.select(CoachingPlanKind.PAUSE);
-        when(planRepository.findAllByProposalIdAndSelectedKindIsNotNullOrderByMessageIdAsc(5L)).thenReturn(List.of(plan));
+        when(planRepository.findAllByProposalIdOrderByMessageIdAsc(5L)).thenReturn(List.of(plan));
         return plan;
     }
 }

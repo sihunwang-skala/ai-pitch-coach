@@ -17,6 +17,6 @@ public interface MessageCoachingPlanRepository extends JpaRepository<MessageCoac
     @Query("select p from MessageCoachingPlan p where p.proposal.id = :proposalId and p.messageId = :messageId")
     Optional<MessageCoachingPlan> findForUpdate(Long proposalId, String messageId);
 
-    // 회차를 만들 때 스냅샷할 것 — 고른 것이 있는 메시지만
-    List<MessageCoachingPlan> findAllByProposalIdAndSelectedKindIsNotNullOrderByMessageIdAsc(Long proposalId);
+    // 회차를 만들 때 스냅샷할 후보 — 사전 코칭을 한 번이라도 연 메시지 전부 (고른 것 + 근거만 있는 것)
+    List<MessageCoachingPlan> findAllByProposalIdOrderByMessageIdAsc(Long proposalId);
 }
