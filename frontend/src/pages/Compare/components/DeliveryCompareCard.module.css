@@ -164,6 +164,11 @@
   color: var(--color-compare-alert);
 }
 
+/* 가까운 두 점이 막대 끝에 몰려 양옆으로 못 나눌 때 앞 회차 글자를 한 줄 위로 (compareRules.labelsOverlap) */
+.labelLift {
+  top: calc(var(--space-3) * -1);
+}
+
 /* 점 위 글자를 어디에 맞출지 */
 .labelCenter {
   transform: translateX(-50%);

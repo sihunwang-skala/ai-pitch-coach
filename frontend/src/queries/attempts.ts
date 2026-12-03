@@ -24,7 +24,9 @@ export interface SubmitRehearsalInput {
   video: Blob; // 녹화한 영상 또는 고른 파일
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
-  timeline: Blob; // 브라우저 감지 결과 JSON (lib/media의 createTimeline())
+  // 브라우저 감지 결과 JSON (lib/media의 createTimeline()). 영상 올리기와 감지를 같이 돌릴 때는 Promise —
+  // 영상을 다 올리고 완료를 알린 뒤 분석을 시작하기 직전에 기다림. 거절되면 회차를 지우고 그 오류를 던짐
+  timeline: Blob | Promise<Blob>;
   cleanupAttemptId?: number; // 이전 업로드 실패 때 취소 응답을 받지 못한 회차
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
@@ -202,14 +204,24 @@ export async function submitRehearsal(
     await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
     uploaded = true;
     // 여기부터는 영상이 저장소에 있을 수 있음 → 완료 확인·분석 시작이 실패해도 되도록 회차를 남김
+    // 4) 다 올렸다고 서버에 알리기 — 감지를 기다리지 않고 바로 (회차가 감지 내내 '올리는 중'으로 남지 않게, #320 승민 님).
+    //    결과는 감지가 끝난 뒤에 봄 (실패해서 '분석 다시 시작'을 하려면 timeline이 있어야 해서)
+    const completing = completeVideoUpload(upload.videoId).then(
+      () => null,
+      (error: unknown) => error,
+    );
     const restart: AnalysisRestart = {
       ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
-      timeline: input.timeline,
+      timeline: await input.timeline, // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
       checkUpload: false,
     };
-    await completeOrKeep(restart); // 4) 다 올렸다고 서버에 알리기
+    const completeError = await completing;
+    if (completeError !== null) {
+      if (!isTransient(completeError)) throw completeError;
+      throw new AnalysisStartError(completeError, { ...restart, checkUpload: true });
+    }
     // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
     return await startOrKeep(proposalId, restart);
   } catch (error) {
