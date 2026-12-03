@@ -53,7 +53,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const save = useSaveMyQuestionsMutation(proposalId); // 목록을 통째로 저장
   const questions = myQuestions.data ?? []; // 받기 전에는 빈 목록
   const isFull = questions.length >= MAX_QUESTIONS;
-  const { data: proposal } = useProposalQuery(proposalId);
+  const proposalQuery = useProposalQuery(proposalId);
+  const proposal = proposalQuery.data;
   const attempts = useAttemptsQuery(proposalId); // 끝낸 발표가 있는지 보려고 받음 (잠김 판단)
   const documents = useDocumentsQuery(proposalId); // 제안서를 올렸는지 보려고 받음
   // 제안서가 없을 때 안내. 목록을 받는 중이거나 못 받았으면 막지 않음 (서버 409 안내는 Q&A #272부터 안 오지만 안전망으로 남겨 둠)
@@ -119,7 +120,9 @@ function QaStart({ proposalId }: { proposalId: number }) {
   };
 
   // 회차 목록을 받는 동안에는 카드 자리를 회색으로 — 시작 전 화면이 잠깐 보였다가 잠김 화면으로 바뀌지 않게
-  if (attempts.isPending) {
+  // 문서 목록·제안도 기다림 (12/3 테스트 피드백): 안 기다리면 회색 없이 화면이 먼저 뜬 뒤 연습 시간(분)이 바뀌고
+  // 제안서 안내 줄이 늦게 끼어들어 화면이 흔들림
+  if (attempts.isPending || documents.isPending || proposalQuery.isPending) {
     return (
       <PageHero {...hero}>
         <QaStartSkeleton />
