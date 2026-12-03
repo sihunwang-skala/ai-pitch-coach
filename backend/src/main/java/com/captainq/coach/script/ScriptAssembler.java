@@ -33,8 +33,11 @@ public class ScriptAssembler {
                         countKeywords(slide, keyMessages)))
                 .toList();
         List<ScriptKeywordResponse> keywords = keyMessages.stream()
-                .map(message -> new ScriptKeywordResponse(message.getId(), message.getText(),
-                        findSlideNos(slides, message.getText()), null)) // 엔진 ID는 ScriptKeywordIds가 트랜잭션 밖에서 붙임
+                .map(message -> {
+                    List<Integer> slideNos = findSlideNos(slides, message.getText());
+                    return new ScriptKeywordResponse(message.getId(), message.getText(), slideNos,
+                            coachingSlideNo(slides, slideNos, message), null); // 엔진 ID는 ScriptKeywordIds가 트랜잭션 밖에서 붙임
+                })
                 .toList();
         int estimatedTotalSec = slideResponses.stream().mapToInt(ScriptSlideResponse::estimatedSec).sum();
         return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec, slidesKey);
@@ -61,6 +64,21 @@ public class ScriptAssembler {
                 .filter(slide -> includes(slide.getText(), keyword))
                 .map(ScriptSlide::getSlideNo)
                 .toList();
+    }
+
+    /**
+     * 사전 코칭을 붙일 장 — CoachingContextReader와 같은 규칙: 글이 있는 첫 장, 없으면 엔진이 메시지를 뽑을 때 정한 장이 지금 대본에 있을 때만.
+     * 엔진이 뽑은 메시지는 대본에 글자 그대로 없을 때가 많아서 slideNos만으로는 어느 장에도 안 붙음 (W9). slideNos(키워드 확인)는 그대로 둠
+     */
+    Integer coachingSlideNo(List<ScriptSlide> slides, List<Integer> slideNos, KeyMessage message) {
+        if (!slideNos.isEmpty()) {
+            return slideNos.getFirst();
+        }
+        return slides.stream()
+                .map(ScriptSlide::getSlideNo)
+                .filter(slideNo -> slideNo.equals(message.getSlide()))
+                .findFirst()
+                .orElse(null);
     }
 
     // 이 장의 글에 들어 있는 키워드 수

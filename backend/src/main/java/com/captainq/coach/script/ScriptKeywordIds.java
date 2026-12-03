@@ -26,7 +26,7 @@ public class ScriptKeywordIds {
         List<ScriptKeywordResponse> attached = new ArrayList<>();
         for (int i = 0; i < keywords.size(); i++) {
             ScriptKeywordResponse keyword = keywords.get(i);
-            attached.add(new ScriptKeywordResponse(keyword.id(), keyword.text(), keyword.slideNos(), ids.get(i)));
+            attached.add(new ScriptKeywordResponse(keyword.id(), keyword.text(), keyword.slideNos(), keyword.coachingSlideNo(), ids.get(i)));
         }
         return new ScriptView(view.slides(), attached, view.estimatedTotalSec(), view.limitSec(), view.slidesKey());
     }
