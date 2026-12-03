@@ -8,6 +8,8 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.live.LiveQaRelay;
+import com.captainq.coach.proposal.PresentationStrategy;
+import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
@@ -18,11 +20,13 @@ import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 우리 앱에서 올린 영상의 분석: 시작(엔진에 요청) → 상태 확인(엔진 진행 보고 결과 저장).
@@ -98,7 +102,13 @@ public class AttemptAnalysisService {
         // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
         // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
         timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
-        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건으로 채점됨
+        // 발표 유형을 엔진의 상황(context)으로 넣음 (W-B2, 계약 C1·C3). 브라우저가 보낸 context는 project_id처럼 덮어씀.
+        // 이 클래스는 트랜잭션이 없어 attempt.getProposal()의 지연 로딩 대신 제안을 다시 읽음
+        PresentationStrategy strategy = proposalRepository.findById(proposalId)
+                .map(Proposal::getPresentationStrategy).orElse(null);
+        ArrayNode context = timelineObject.putArray("context");
+        engineContext(strategy).forEach(context::add);
+        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건·같은 유형으로 채점됨 (회차별 기준 보존)
         String timelineJson = jsonMapper.writeValueAsString(timelineObject);
         objectStorage.put(timelineKey, timelineJson.getBytes(StandardCharsets.UTF_8), "application/json");
 
@@ -252,6 +262,21 @@ public class AttemptAnalysisService {
         } catch (JacksonException e) {
             throw new BusinessException(ErrorCode.UNSUPPORTED_SCHEMA);
         }
+    }
+
+    /**
+     * 발표 유형 → 엔진 timeline.context (계약 C1). 설득형 = ["request"](R1·R2), 청중 참여형 = ["engagement"](P1·P2),
+     * 기업 발표(예전 값)·안 고름 = [](공통 기준). 엔진은 모르는 값을 무시하므로 engagement는 엔진 W-E7 전에도 보내도 됨
+     */
+    static List<String> engineContext(PresentationStrategy strategy) {
+        if (strategy == null) {
+            return List.of();
+        }
+        return switch (strategy) {
+            case PERSUASIVE -> List.of("request");
+            case ENGAGEMENT -> List.of("engagement");
+            case CORPORATE -> List.of();
+        };
     }
 
     // 엔진 화면 목록에 보일 이름. 제안은 LAZY라 트랜잭션 밖에서 제목을 꺼내지 않고 따로 조회
