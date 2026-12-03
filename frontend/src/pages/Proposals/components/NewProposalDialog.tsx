@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { paths } from '@/paths';
 import { useCreateProposalMutation, useUpdateProposalMutation } from '@/queries/proposals';
-import { STRATEGIES, STRATEGY_META } from '@/constants/presentationStrategy';
+import { STRATEGY_META, strategyOptions } from '@/constants/presentationStrategy';
 import type {
   PresentationStrategy,
   ProposalCreateRequest,
@@ -255,14 +255,15 @@ export function NewProposalDialog({ onClose, editing }: NewProposalDialogProps) 
             }
           >
             <option value="">전략을 골라 주세요 (선택)</option>
-            {STRATEGIES.map((strategy) => (
+            {strategyOptions(initialForm.strategy).map((strategy) => (
               <option key={strategy} value={strategy}>
                 {STRATEGY_META[strategy].label} ({STRATEGY_META[strategy].examples})
               </option>
             ))}
           </select>
           <span className={styles.fieldHint}>
-            고른 전략에 맞춰 리허설 리포트의 종합 평가를 따로 보여 줘요.
+            전략마다 꼭 올려야 하는 자료가 달라요. 설득형은 제안서·RFP·PPT·발표 대본, 청중 참여형은
+            PPT·발표 대본이에요.
           </span>
         </label>
 

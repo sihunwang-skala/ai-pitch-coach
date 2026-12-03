@@ -20,9 +20,16 @@ interface ScriptImportRowProps {
   proposalId: number;
   hasSlides: boolean; // 발표 자료를 올렸는지
   disabled: boolean; // 다른 자료를 올리거나 지우는 중
+  required: boolean; // 제안 전략상 필수인지 (12/3: 설득형·청중 참여형은 필수)
 }
 
-export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImportRowProps) {
+export function ScriptImportRow({
+  proposalId,
+  hasSlides,
+  disabled,
+  required,
+}: ScriptImportRowProps) {
+  const label = `발표 대본 (${required ? '필수' : '선택'})`;
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [sizeError, setSizeError] = useState<string | null>(null);
@@ -92,7 +99,7 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
         <button
           type="button"
           className={`${styles.slot} ${isDragOver ? styles.dragOver : ''}`}
-          aria-label="발표 대본 올리기"
+          aria-label={`${label} 올리기`}
           aria-busy={importScript.isPending || isChecking}
           disabled={isDisabled}
           onClick={() => inputRef.current?.click()}
@@ -110,7 +117,7 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
             대본
           </span>
           <span className={styles.names}>
-            <strong className={styles.name}>발표 대본 (선택)</strong>
+            <strong className={styles.name}>{label}</strong>
             <span className={styles.sub}>{hint}</span>
             <span className={styles.formats}>
               텍스트(.txt) · Word(.docx) · PDF · {SCRIPT_MAX_MB}MB까지
@@ -130,7 +137,7 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
             대본
           </span>
           <span className={styles.names}>
-            <strong className={styles.name}>발표 대본 (선택)</strong>
+            <strong className={styles.name}>{label}</strong>
             <span className={styles.sub}>{describeImport(done.result)}</span>
           </span>
           <div className={styles.file}>

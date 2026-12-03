@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentResponse, ExtractStatus } from '@/types/api';
 import {
+  isScriptRequired,
+  uploadRows,
   MAX_DOCUMENT_MB,
   checkDocumentSize,
   getDocumentNotice,
@@ -118,5 +120,57 @@ describe('getDocumentNotice', () => {
   it('제안서를 올렸으면(읽는 중 포함) 막지 않음', () => {
     expect(getProposalNotice([doc('PROPOSAL_DOC', 'DONE')])).toBeNull();
     expect(getDocumentNotice([doc('PROPOSAL_DOC', 'PENDING'), slides], 'script')).toBeNull();
+  });
+});
+
+describe('전략별 필수 자료 (12/3)', () => {
+  function doc(type: DocumentResponse['type']): DocumentResponse {
+    return { id: 1, type, fileName: 'a.pdf', version: 1, pageCount: 3, extractStatus: 'DONE' };
+  }
+  const ALL = [doc('PROPOSAL_DOC'), doc('RFP'), doc('SLIDES')];
+
+  it('설득형: 리허설·질의응답엔 제안서·RFP·발표 자료·발표 대본 모두', () => {
+    expect(
+      getMissingDocuments([], 'rehearsal', { strategy: 'PERSUASIVE', hasScript: false }),
+    ).toEqual(['제안서', 'RFP', '발표 자료', '발표 대본']);
+    expect(getDocumentNotice(ALL, 'qa', { strategy: 'PERSUASIVE', hasScript: false })).toBe(
+      '발표 대본을 올려야 질의응답 연습을 할 수 있어요',
+    );
+    expect(getDocumentNotice(ALL, 'qa', { strategy: 'PERSUASIVE', hasScript: true })).toBeNull();
+  });
+
+  it('설득형: 스크립트 화면은 대본 없이 열림', () => {
+    expect(
+      getMissingDocuments(ALL, 'script', { strategy: 'PERSUASIVE', hasScript: false }),
+    ).toEqual([]);
+  });
+
+  it('청중 참여형: 발표 자료·발표 대본만, 제안서·RFP는 없어도 됨', () => {
+    const slidesOnly = [doc('SLIDES')];
+    expect(
+      getMissingDocuments(slidesOnly, 'rehearsal', { strategy: 'ENGAGEMENT', hasScript: true }),
+    ).toEqual([]);
+    expect(getDocumentNotice([], 'rehearsal', { strategy: 'ENGAGEMENT', hasScript: false })).toBe(
+      '발표 자료와 발표 대본을 올려야 발표 리허설을 할 수 있어요',
+    );
+  });
+
+  it('전략이 없으면 예전 규칙 (제안서 필수, 대본 안 봄)', () => {
+    expect(getMissingDocuments([doc('SLIDES')], 'qa')).toEqual(['제안서']);
+  });
+
+  it('줄 이름에 전략별 (필수)·(선택)', () => {
+    expect(uploadRows('ENGAGEMENT').map((row) => row.label)).toEqual([
+      '제안서 (선택)',
+      'RFP (선택)',
+      '발표 자료 (필수)',
+    ]);
+    expect(uploadRows('PERSUASIVE').map((row) => row.label)).toEqual([
+      '제안서 (필수)',
+      'RFP (필수)',
+      '발표 자료 (필수)',
+    ]);
+    expect(isScriptRequired('PERSUASIVE')).toBe(true);
+    expect(isScriptRequired(null)).toBe(false);
   });
 });

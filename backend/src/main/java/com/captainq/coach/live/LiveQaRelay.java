@@ -9,6 +9,9 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageService;
+import com.captainq.coach.proposal.PresentationStrategy;
+import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.ScriptService;
 import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.live.dto.LiveSessionResponse;
@@ -58,6 +61,8 @@ public class LiveQaRelay {
     private final KeyMessageService keyMessageService;
     private final JsonMapper jsonMapper;
     private final QaReportService qaReportService; // 새 발표에 넘길 다시 출제 기록 (#188)
+    private final ProposalRepository proposalRepository; // 제안 전략 (청중 참여형은 제안서 대신 발표 대본으로)
+    private final ScriptService scriptService;
 
     Executor background = BACKGROUND; // 시험에서는 바로 실행으로 바꿈
     Sleeper sleeper = Thread::sleep;  // 시험에서는 기다리지 않게 바꿈
@@ -187,6 +192,23 @@ public class LiveQaRelay {
     // ── Q&A 발표 만들기 (QaTicketService도 씀) ──
 
     /**
+     * Q&A에 넘길 제안서 글. 청중 참여형 발표(강의·교육)는 제안서가 필수가 아니라서(12/3 인서 님), 제안서 글이 없으면 발표 대본(스크립트)을
+     * 대신 넘김 — Q&A는 proposal_text가 없으면 시작을 안 받아서(QA_NEEDS_PROPOSAL). 그 밖의 전략은 그대로(제안서 필수)
+     */
+    String proposalTextFor(Long proposalId, String proposalText) {
+        if (proposalText != null && !proposalText.isBlank()) {
+            return proposalText;
+        }
+        boolean engagement = proposalRepository.findById(proposalId)
+                .map(proposal -> proposal.getPresentationStrategy() == PresentationStrategy.ENGAGEMENT)
+                .orElse(false);
+        if (!engagement) {
+            return proposalText;
+        }
+        return scriptService.findForEngine(proposalId).filter(script -> !script.isBlank()).orElse(proposalText);
+    }
+
+    /**
      * Q&A에 발표 시작을 알림: 엔진 발표 건을 최신 자료로 맞춘 뒤 RFP·제안서 글과 꼭 전달할 메시지로 /api/talk/start,
      * 성공하면 문서끼리 질문 재료(엔진 #150)도 보냄. Q&A가 다시 켜져 발표를 잊었을 때도 이걸로 다시 만듦 (#157 지원 님 2) —
      * 같은 재료는 Q&A가 key로 걸러서 여러 번 보내도 됨. 제안서 글이 없으면 NO_PROPOSAL(Q&A 필수 칸)
@@ -197,8 +219,8 @@ public class LiveQaRelay {
         EngineProjectTexts texts = engineClient.fetchProjectTexts(engineProjectId);
         List<String> messages = keyMessageService.findForEngine(proposalId).stream().map(KeyMessage::getText).toList();
         JsonNode reviewState = qaReportService.reviewStateFor(proposalId).orElse(null);
-        QaResult result = qaTalkClient.start(talkId, texts.rfpText(), texts.proposalText(), messages, reviewState,
-                START_ATTEMPTS);
+        QaResult result = qaTalkClient.start(talkId, texts.rfpText(), proposalTextFor(proposalId, texts.proposalText()),
+                messages, reviewState, START_ATTEMPTS);
         if (result == QaResult.NO_PROPOSAL) {
             log.info("제안서 글이 없어 Q&A를 시작하지 않음: talkId={}", talkId);
         }

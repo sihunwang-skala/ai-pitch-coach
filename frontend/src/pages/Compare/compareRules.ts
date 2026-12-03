@@ -84,12 +84,21 @@ function sameScoreStandard(from: CompareRound, to: CompareRound): boolean {
 
 export function sameTotalBasis(from: CompareRound, to: CompareRound): boolean {
   const items = from.totalItems;
-  return sameScoreStandard(from, to) && Boolean(items?.length) && items.length === to.totalItems?.length
-    && items.every((item, index) => item === to.totalItems[index]);
+  return (
+    sameScoreStandard(from, to) &&
+    Boolean(items?.length) &&
+    items.length === to.totalItems?.length &&
+    items.every((item, index) => item === to.totalItems[index])
+  );
 }
 
 export function scoreDelta(pair: ComparePair): DeltaChip | null {
-  if (pair.from.total100 === null || pair.to.total100 === null || !sameTotalBasis(pair.from, pair.to)) return null;
+  if (
+    pair.from.total100 === null ||
+    pair.to.total100 === null ||
+    !sameTotalBasis(pair.from, pair.to)
+  )
+    return null;
   return deltaChip(pair.to.total100 - pair.from.total100, '점', true);
 }
 
@@ -106,7 +115,8 @@ export function itemScoreRows(pair: ComparePair): ItemScoreRow[] {
   const comparable = sameScoreStandard(pair.from, pair.to);
   return pair.to.items.map((item) => {
     const from = pair.from.items.find((other) => other.key === item.key)?.score100 ?? null;
-    const diff = !comparable || from === null || item.score100 === null ? null : item.score100 - from;
+    const diff =
+      !comparable || from === null || item.score100 === null ? null : item.score100 - from;
     return {
       key: item.key,
       label: item.label,

@@ -2,7 +2,12 @@
 // (피그마 자료 올리기) 제안서 · RFP · 발표 자료 세 줄. RFP는 예상 질문의 재료라 선택으로 둠
 // 제안서는 필수 (12/2 인서 님 화면 기획 결정). Q&A 서버는 #272부터 제안서 없이도 시작하지만, 화면은 필수로 둠
 // 발표 리허설과 스크립트 초안도 제안서가 있어야 시작함 (12/2 인서 님) — 판단은 getDocumentNotice
-import type { DocumentResponse, DocumentType, ExtractStatus } from '@/types/api';
+import type {
+  DocumentResponse,
+  DocumentType,
+  ExtractStatus,
+  PresentationStrategy,
+} from '@/types/api';
 
 export interface UploadRowMeta {
   key: string;
@@ -60,6 +65,27 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
   },
 ];
 
+// 전략에 맞춰 줄 이름 뒤에 (필수)·(선택)을 붙임 (12/3 인서 님). 기준은 리허설 단계의 필수 자료(가장 많음)
+// 전략을 안 골랐으면 예전 이름 그대로 (제안서 (필수) · RFP (선택) · 발표 자료)
+export function uploadRows(strategy: PresentationStrategy | null): UploadRowMeta[] {
+  if (strategy !== 'PERSUASIVE' && strategy !== 'ENGAGEMENT') return UPLOAD_ROWS;
+  const required = requiredDocuments(strategy, 'rehearsal');
+  const isRequired: Record<DocumentType, boolean> = {
+    PROPOSAL_DOC: required.proposal,
+    RFP: required.rfp,
+    SLIDES: required.slides,
+  };
+  return UPLOAD_ROWS.map((row) => ({
+    ...row,
+    label: `${row.label.replace(/ \((필수|선택)\)$/, '')} (${isRequired[row.type] ? '필수' : '선택'})`,
+  }));
+}
+
+// 발표 대본 줄이 필수인지 (전략을 안 골랐으면 선택)
+export function isScriptRequired(strategy: PresentationStrategy | null): boolean {
+  return requiredDocuments(strategy, 'rehearsal').script;
+}
+
 // 올리기 전에 크기 확인. 너무 크면 줄 아래에 보여 줄 문장, 괜찮으면 null (문장은 서버 오류 문구와 같음)
 export function checkDocumentSize(type: DocumentType, sizeBytes: number): string | null {
   const maxMb = MAX_DOCUMENT_MB[type];
@@ -103,6 +129,42 @@ export function countUploaded(documents: DocumentResponse[]): number {
 // 자료가 있어야 하는 단계 — 질의응답 연습 · 발표 리허설 · 스크립트 초안 (12/2 인서 님: 제안서는 셋 다 필수)
 export type DocumentNeed = 'qa' | 'rehearsal' | 'script';
 
+// 필수 자료를 정하는 데 쓰는 값 — 제안 전략과, 발표 대본(스크립트에 글이 있는 장)이 있는지
+// 발표 대본은 파일로 저장하지 않아서(대본 올리기는 스크립트에 글만 넣음) "스크립트에 글이 있는 장이 있음"으로 봄
+export interface RequirementContext {
+  strategy: PresentationStrategy | null;
+  hasScript: boolean;
+}
+
+// 전략을 안 고른 예전 제안 — 예전 규칙 그대로 (제안서 필수, 스크립트 초안에만 발표 자료)
+export const LEGACY_REQUIREMENT: RequirementContext = { strategy: null, hasScript: true };
+
+export interface RequiredDocuments {
+  proposal: boolean; // 제안서
+  rfp: boolean; // RFP
+  slides: boolean; // 발표 자료(PPT)
+  script: boolean; // 발표 대본
+}
+
+// 전략 · 단계별 필수 자료 (12/3 인서 님)
+// - 1. 공격적·설득형: 제안서 · RFP · PPT · 발표 대본 모두 필수
+// - 2. 청중 참여형: PPT · 발표 대본만 필수
+// - 전략을 안 고름(예전 제안)·기업 발표(빠진 전략, 예전에 고른 제안): 예전 규칙
+// 발표 대본은 스크립트 화면에서 쓰는 것이라, 스크립트 화면은 대본 없이도 열림 (리허설·질의응답부터 필요)
+export function requiredDocuments(
+  strategy: PresentationStrategy | null,
+  need: DocumentNeed,
+): RequiredDocuments {
+  const beforeScript = need === 'script';
+  if (strategy === 'PERSUASIVE') {
+    return { proposal: true, rfp: true, slides: true, script: !beforeScript };
+  }
+  if (strategy === 'ENGAGEMENT') {
+    return { proposal: false, rfp: false, slides: true, script: !beforeScript };
+  }
+  return { proposal: true, rfp: false, slides: beforeScript, script: false };
+}
+
 // 안내 문장의 끝 (무엇을 할 수 있는지)
 const NEED_ENDINGS: Record<DocumentNeed, string> = {
   qa: '질의응답 연습을 할 수 있어요',
@@ -110,37 +172,69 @@ const NEED_ENDINGS: Record<DocumentNeed, string> = {
   script: '스크립트 초안을 만들 수 있어요',
 };
 
-// 그 단계에 빠진 자료의 이름 (제안서 → 발표 자료 순서). 다 있으면 빈 목록
-export function getMissingDocuments(documents: DocumentResponse[], need: DocumentNeed): string[] {
-  const proposal = findDocument(documents, 'PROPOSAL_DOC');
+// 올렸고 읽기에 실패하지 않은 문서인지. 읽기에 실패한 문서(FAILED)는 글이 없어서 안 올린 것과 같음
+function isReady(documents: DocumentResponse[], type: DocumentType): boolean {
+  const document = findDocument(documents, type);
+  return document !== undefined && document.extractStatus !== 'FAILED';
+}
+
+// 그 단계에 빠진 자료의 이름 (제안서 → RFP → 발표 자료 → 발표 대본 순서). 다 있으면 빈 목록
+export function getMissingDocuments(
+  documents: DocumentResponse[],
+  need: DocumentNeed,
+  context: RequirementContext = LEGACY_REQUIREMENT,
+): string[] {
+  const required = requiredDocuments(context.strategy, need);
   const missing: string[] = [];
-  if (proposal === undefined || proposal.extractStatus === 'FAILED') missing.push('제안서');
-  if (need === 'script' && findDocument(documents, 'SLIDES') === undefined)
-    missing.push('발표 자료');
+  if (required.proposal && !isReady(documents, 'PROPOSAL_DOC')) missing.push('제안서');
+  if (required.rfp && !isReady(documents, 'RFP')) missing.push('RFP');
+  if (required.slides && findDocument(documents, 'SLIDES') === undefined) missing.push('발표 자료');
+  if (required.script && !context.hasScript) missing.push('발표 대본');
   return missing;
 }
 
+// 끝 글자에 받침이 있는지 (한글이 아니면 없음으로: RFP를 · RFP와)
+function hasFinalConsonant(word: string): boolean {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  return code >= 0 && code <= 11171 && code % 28 !== 0;
+}
+
+// 빠진 자료 이름 + 목적격 조사 — 둘이면 '제안서와 발표 자료를', 셋 이상이면 '제안서, RFP, 발표 대본을'
+export function joinWithParticle(items: string[]): string {
+  const last = items[items.length - 1];
+  const particle = hasFinalConsonant(last) ? '을' : '를';
+  if (items.length === 2) {
+    const [first] = items;
+    return `${first}${hasFinalConsonant(first) ? '과' : '와'} ${last}${particle}`;
+  }
+  return `${items.join(', ')}${particle}`;
+}
+
 // 그 단계에 필요한 자료가 빠졌으면 무엇이 빠졌는지 알려 주는 안내 문장, 다 있으면 null
-// - 제안서: 셋 다 필요. 읽기에 실패한 제안서(FAILED)는 글이 없어서 안 올린 것과 같음. 읽는 중(PENDING)은 곧 끝나서 막지 않음
-//   (읽는 중이면 질의응답 시작 전 화면이 getProposalReadingNotice로 따로 알려 줌)
-// - 발표 자료: 스크립트 초안에만 필요 (장표를 읽어 초안을 씀)
+// 읽는 중(PENDING)인 제안서는 곧 끝나서 막지 않음 (읽는 중이면 질의응답 시작 전 화면이 getProposalReadingNotice로 따로 알려 줌)
 export function getDocumentNotice(
   documents: DocumentResponse[],
   need: DocumentNeed,
+  context: RequirementContext = LEGACY_REQUIREMENT,
 ): string | null {
-  const missing = getMissingDocuments(documents, need);
+  const missing = getMissingDocuments(documents, need, context);
   if (missing.length === 0) return null;
-  const isProposalFailed = findDocument(documents, 'PROPOSAL_DOC')?.extractStatus === 'FAILED';
+  const isProposalFailed =
+    missing.includes('제안서') &&
+    findDocument(documents, 'PROPOSAL_DOC')?.extractStatus === 'FAILED';
   const ending = NEED_ENDINGS[need];
   if (isProposalFailed && missing.length === 1)
     return `제안서를 읽지 못했어요. 다시 올려야 ${ending}`;
-  const text = `${missing.join('와 ')}를 올려야 ${ending}`;
+  const text = `${joinWithParticle(missing)} 올려야 ${ending}`;
   return isProposalFailed ? `제안서를 읽지 못했어요. ${text}` : text;
 }
 
-// 질의응답 연습에 쓸 제안서가 없을 때 안내 (자료 올리기 · 질의응답 연습 시작 전 · 연습 화면에서 같이 씀)
-export function getProposalNotice(documents: DocumentResponse[]): string | null {
-  return getDocumentNotice(documents, 'qa');
+// 질의응답 연습에 빠진 자료 안내 (질의응답 연습 시작 전 · 연습 화면에서 같이 씀)
+export function getProposalNotice(
+  documents: DocumentResponse[],
+  context: RequirementContext = LEGACY_REQUIREMENT,
+): string | null {
+  return getDocumentNotice(documents, 'qa', context);
 }
 
 // 제안서를 읽는 중(PENDING)일 때 알려 줄 문장, 아니면 null. 막지는 않음 — '다시 올려 주세요'로 오해하지 않게 따로 보여 줌 (#255 시훈 님)

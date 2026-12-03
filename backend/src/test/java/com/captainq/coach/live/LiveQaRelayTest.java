@@ -14,6 +14,9 @@ import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.proposal.Proposal;
 import org.junit.jupiter.api.BeforeEach;
+import com.captainq.coach.proposal.PresentationStrategy;
+import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.ScriptService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -50,8 +53,10 @@ class LiveQaRelayTest {
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class);
     private final QaReportService qaReportService = mock(QaReportService.class); // 기본: 다시 출제 기록 없음(빈 Optional)
+    private final ProposalRepository proposalRepository = mock(ProposalRepository.class); // 기본: 제안 없음 → 전략 없음
+    private final ScriptService scriptService = mock(ScriptService.class);
     private final LiveQaRelay relay = new LiveQaRelay(engineClient, liveSessionService, qaTalkClient,
-            engineProjectLinker, keyMessageService, JSON, qaReportService);
+            engineProjectLinker, keyMessageService, JSON, qaReportService, proposalRepository, scriptService);
     private final List<Long> waits = new ArrayList<>();
 
     private static EngineLiveText text(String text, Double nextSince) {
@@ -360,5 +365,39 @@ class LiveQaRelayTest {
 
         verify(qaTalkClient, never()).sendQaMaterials(anyString(), any(), anyInt());
         verify(qaTalkClient, never()).sendDelivery(anyString(), any(), anyInt());
+    }
+
+    // ── 청중 참여형은 제안서 대신 발표 대본으로 Q&A 시작 (12/3) ──
+
+    private static Proposal proposalWith(PresentationStrategy strategy) {
+        return Proposal.builder().title("t").presentationStrategy(strategy).build();
+    }
+
+    @Test
+    void 제안서_글이_있으면_그대로() {
+        assertThat(relay.proposalTextFor(1L, "제안서 본문")).isEqualTo("제안서 본문");
+    }
+
+    @Test
+    void 청중_참여형이고_제안서_글이_없으면_발표_대본을_넘김() {
+        when(proposalRepository.findById(1L)).thenReturn(Optional.of(proposalWith(PresentationStrategy.ENGAGEMENT)));
+        when(scriptService.findForEngine(1L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하세요"));
+
+        assertThat(relay.proposalTextFor(1L, "")).isEqualTo("[슬라이드 1]\n안녕하세요");
+    }
+
+    @Test
+    void 설득형이면_제안서가_없어도_대본으로_바꾸지_않음() {
+        when(proposalRepository.findById(1L)).thenReturn(Optional.of(proposalWith(PresentationStrategy.PERSUASIVE)));
+
+        assertThat(relay.proposalTextFor(1L, null)).isNull();
+    }
+
+    @Test
+    void 청중_참여형인데_대본도_비었으면_그대로_빈_글() {
+        when(proposalRepository.findById(1L)).thenReturn(Optional.of(proposalWith(PresentationStrategy.ENGAGEMENT)));
+        when(scriptService.findForEngine(1L)).thenReturn(Optional.of(""));
+
+        assertThat(relay.proposalTextFor(1L, "")).isEmpty();
     }
 }

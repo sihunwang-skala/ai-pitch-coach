@@ -12,6 +12,7 @@ import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { IS_QA_AVAILABLE } from '@/lib/qaTransport';
 import { QA_MESSAGES } from '@/lib/qaVoiceTransport';
 import { getProposalNotice } from '@/pages/Documents/documentRows';
+import { useRequirementContext } from '@/pages/Documents/useRequirementContext';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useCountdown } from '@/pages/Rehearsal/useCountdown';
@@ -161,8 +162,9 @@ function QaTip() {
 function QaGate({ proposalId }: { proposalId: number }) {
   const attempts = useAttemptsQuery(proposalId);
   const documents = useDocumentsQuery(proposalId);
+  const requirement = useRequirementContext(proposalId); // 제안 전략마다 필수 자료가 다름 (12/3)
   // 회차 목록·문서 목록을 받는 동안: 연습 화면 자리를 회색으로 (피그마 '질의응답 연습 · 연결 중 (회색)')
-  if (attempts.isPending || documents.isPending) {
+  if (attempts.isPending || documents.isPending || requirement.isPending) {
     return (
       <QaFrame proposalId={proposalId}>
         <div className={styles.page}>
@@ -175,7 +177,10 @@ function QaGate({ proposalId }: { proposalId: number }) {
   // 잠겨 있는데 주소로 바로 들어왔으면 시작 전 화면으로 돌려보냄 (거기서 잠김 화면을 보여 줌)
   if (isQaLocked(attempts.data)) return <Navigate to={paths.qa(proposalId)} replace />;
   // 문서 목록을 못 받았으면 막지 않음 (그래도 제안서가 없으면 서버 409로 알게 됨)
-  if (documents.data !== undefined && getProposalNotice(documents.data) !== null) {
+  if (
+    documents.data !== undefined &&
+    getProposalNotice(documents.data, requirement.context) !== null
+  ) {
     return <Navigate to={paths.qa(proposalId)} replace />;
   }
   return <Qa key={proposalId} proposalId={proposalId} />;

@@ -30,6 +30,7 @@ interface UploadCardProps {
   onUpload: (type: DocumentType, file: File) => void;
   onDelete: (document: DocumentResponse) => void;
   extraRow?: ReactNode; // 목록 끝에 붙는 줄 (발표 대본 올리기 — 문서 종류가 아니라 개수에는 안 셈)
+  rows?: UploadRowMeta[]; // 줄 정보 — 제안 전략에 맞춰 (필수)·(선택)을 붙인 것 (documentRows.uploadRows)
 }
 
 export function UploadCard({
@@ -40,17 +41,18 @@ export function UploadCard({
   onUpload,
   onDelete,
   extraRow,
+  rows = UPLOAD_ROWS,
 }: UploadCardProps) {
   return (
     <section className={styles.card}>
       <header className={styles.head}>
         <h2 className={styles.title}>1. 자료 올리기</h2>
         <span className={styles.count}>
-          {UPLOAD_ROWS.length}개 중 {countUploaded(documents)}개 올림
+          {rows.length}개 중 {countUploaded(documents)}개 올림
         </span>
       </header>
       <ul className={styles.rows}>
-        {UPLOAD_ROWS.map((row) => {
+        {rows.map((row) => {
           const document = findDocument(documents, row.type);
           const errorMessage =
             rowError !== null && rowError.type === row.type ? rowError.message : null;
