@@ -39,15 +39,19 @@ class Talk:
         t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
 
     # ---------- the report of one practice, and what comes back next time ----------
-    def finish_practice(self, turns: list, typed: list = ()):
-        """The voice practice ended. Its report is made in the background; practices nobody spoke in are not counted."""
-        if self.deleted: return
-        self.answers += turns
-        if not any(t.get("question") for t in turns): return
+    def reserve_report(self) -> int:
+        """Publish the practice to report readers before waiting for its final speech-to-text."""
         self.practices += 1; p = self.practices
         self.ledger.d["practice"] = max(self.ledger.practice, p)
         self.reports[p] = {"status": "grading"}; self.practiced_at[p] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         for old in sorted(self.reports)[:-KEEP_REPORTS]: del self.reports[old]
+        return p
+
+    def finish_practice(self, turns: list, typed: list = (), practice: int | None = None):
+        if self.deleted: return
+        self.answers += turns
+        if not any(t.get("question") for t in turns): return
+        p = practice if practice is not None else self.reserve_report()
         mine = [q for q in typed if q not in {t.get("question") for t in turns}]
         before = self.grading
         self.grading = self.run(self._make_report(p, [{**t} for t in turns], mine, before))
