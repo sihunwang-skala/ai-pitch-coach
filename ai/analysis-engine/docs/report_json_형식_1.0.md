@@ -231,3 +231,39 @@ API에서는 똑같이 받는다.
 | selected_plan / plan_observation | C9 선택 행동과 관측. 선택 기록이 없으면 둘 다 null |
 
 `context`는 회차별 상황 목록이다. 참여형의 `engagement` 연결(W-E7·W-B2)은 요청 라벨을 만들지 않는다.
+
+### 선택한 행동의 결과 (C9, W-E8 연동)
+
+`coaching_outcomes[]`에는 **회차를 만들 때 선택한** 메시지별 행동과 관측 결과가 한 건씩 들어간다. 백엔드는 `ReportView.scenes.coachingOutcomes[]`로 전달하고 화면은 `messageId`로 연결한다. 선택을 건너뛴 메시지는 목록에서 빠진다. 옛 리포트에 목록이 없으면 빈 목록으로 읽는다.
+
+| 엔진 필드 | 리포트에서 읽는 방법 |
+| --- | --- |
+| `message_id` | 해당 회차에 고정한 메시지 ID |
+| `selected_plan` | 선택한 `kind`, 안내 문구 `instruction`, 대본 인용 `anchor_text` |
+| `plan_observation` | `status`는 `OBSERVED`, `NOT_OBSERVED`, `UNAVAILABLE` 중 하나. `value`, `unit`, `reason`은 관측 결과에 따라 null일 수 있다. |
+| `t0`, `t1` | 원본 영상에서 메시지 구간의 시작·끝(초). 구간을 찾지 못하면 둘 다 null이며 영상 이동을 제공하지 않는다. |
+
+아래는 쉼을 선택한 메시지가 1차 녹화에서 발견되지 않은 경우다. 화면에는 고른 행동과 보류 이유를 보여 준다. 영상 시각이 있는 `emphasis` 행은 추가하지 않는다.
+
+```json
+{
+  "coaching_outcomes": [
+    {
+      "message_id": "M1",
+      "selected_plan": {
+        "kind": "PAUSE",
+        "instruction": "두 문장 사이에서 잠깐 쉬어 보세요.",
+        "anchor_text": "정답률 기준은 95% 이상입니다. 미달 항목은 확대하지 않습니다."
+      },
+      "plan_observation": {
+        "status": "UNAVAILABLE",
+        "value": null,
+        "unit": null,
+        "reason": "이 회차에서 이 메시지를 말한 구간을 찾지 못했어요."
+      },
+      "t0": null,
+      "t1": null
+    }
+  ]
+}
+```
