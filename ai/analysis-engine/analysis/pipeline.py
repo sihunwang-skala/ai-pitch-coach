@@ -41,7 +41,7 @@ RUBRIC_PATH = ROOT / "rubric.json"
 # report.json 모양(칸 구성)의 버전. 칸을 더하거나 바꿀 때마다 올리고 팀에 알린다 (rubric_version은 기준표 버전이라 다름)
 # rubric_version은 기준값이 그대로여도 점수 계산 코드가 바뀌면 올린다 — 팀은 같은 rubric_version끼리만 비교한다 (0.6, 결정기록 21 / 0.7 고개 숙임, 구현기록 63)
 # 1.0 (2026-11-08): findings에 code·value·baseline·slide·tip, 맨 위에 schemaVersion·status·error·attemptId
-SCHEMA_VERSION = "1.8"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
+SCHEMA_VERSION = "1.9"  # 1.1: findings[].events(정확한 시각) 추가 (구현기록 46) / 1.2: habits(말버릇)·impressions(청중 인상) 추가, 둘 다 점수에 안 씀 (구현기록 74·78)
 # 1.3 (11/19): total_items(총점에 들어간 항목) 추가, items.{id}.focus는 항목 점수가 없거나 만점이면 null (구현기록 86)
 # 1.4 (11/27): total_100(총점을 100점으로, (총점−1)÷4×100)·total_basis({used, of} 몇 개 항목으로 낸 총점)·items.{id}.score_100 추가. 다른 칸 그대로 (구현기록 100)
 
