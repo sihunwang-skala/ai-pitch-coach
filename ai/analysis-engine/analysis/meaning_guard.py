@@ -23,9 +23,10 @@ from . import crosscheck, llm
 
 # ── 낱말 목록 [설계값: W8 E12 사례 14개 + 한빛시 자료의 조건 문장] ─────────────────────────────
 _BOUND_AFTER = [  # 숫자 바로 뒤(몇 글자 안)에 오는 경계 → 기호
-    (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이상|넘게|부터)"), "이상"),
+    (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이상|부터)"), "이상"),
     (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이하|이내|까지|안으로|안에)"), "이하"),
     (re.compile(r"^\s*(?:에|을|를|이|가)?\s*(미만|못\s*미치|미치지\s*못|미달|안\s*되)"), "미만"),
+    # "넘게·넘는"은 그 값을 포함하지 않음(초과) — "95% 이상" ↔ "95% 넘게"는 정확히 95%일 때 뜻이 다름(#328 지원 님 리뷰 2)
     (re.compile(r"^\s*(?:을|를|이|가|은|는)?\s*(초과|넘(?:는|으면|을|어|게)?)"), "초과"),
 ]
 _BOUND_WORDS = re.compile(r"이상|이하|미만|초과|이내|못\s*미치|미치지\s*못|미달")
@@ -64,6 +65,28 @@ def _next_word(sent, end):
     return m.group(1) if m else None
 
 
+_PARTICLE = re.compile(r"(으로|에서|은|는|이|가|을|를|의|에|도|과|와|로)$")
+
+
+def _metric(sent, a):
+    """숫자 바로 앞의 지표 낱말(조사 뗌). 예 "정확도는 90%" → "정확도". 없으면 None."""
+    toks = re.findall(r"[가-힣A-Za-z]{2,}", sent[:a])
+    if not toks:
+        return None
+    t = _PARTICLE.sub("", toks[-1])
+    return t if len(t) >= 2 else None
+
+
+def _metric_in(hit, a, metrics):
+    """새 글에서 위치 a의 숫자 앞에 가장 가까이 나온 원문 지표 낱말."""
+    best, at = None, -1
+    for m in metrics:
+        i = hit.rfind(m, 0, a)
+        if i > at:
+            best, at = m, i
+    return best
+
+
 def _is_neg(sent):
     return bool(_NEG.search(_NOT_NEG.sub(" ", sent)))
 
@@ -87,7 +110,8 @@ def fact(sent):
     """문장 하나의 사실: 숫자(값·단위·원문·경계·뒤 낱말)·부정·기준/실적·범위. 지킬 것이 없으면 None."""
     nums = []
     for v, u, frag, a, b in crosscheck._scan(sent):
-        nums.append({"v": v, "u": u, "frag": frag, "bound": _bound(sent, b), "noun": _next_word(sent, b)})
+        nums.append({"v": v, "u": u, "frag": frag, "bound": _bound(sent, b), "noun": _next_word(sent, b),
+                     "a": a, "metric": _metric(sent, a)})
     neg, scope = _is_neg(sent), _scope(sent)
     has_bound = bool(_BOUND_WORDS.search(sent))
     if not nums and not has_bound and not (neg and scope):
@@ -156,9 +180,17 @@ def compare(source, said):
         if hit is None:
             missing.append(f["sent"])
             continue
-        hit_nums = [{"v": v, "u": u, "frag": frag, "bound": _bound(hit, b)} for v, u, frag, a, b in crosscheck._scan(hit)]
+        hit_nums = [{"v": v, "u": u, "frag": frag, "bound": _bound(hit, b), "a": a} for v, u, frag, a, b in crosscheck._scan(hit)]
+        # 지표 짝(#328 지원 님 리뷰 1): 한 문장에 지표가 둘 이상이면, 같은 값이 새 글에서도 같은 지표 뒤에 있어야 함.
+        # "정확도는 90%이고 응답률은 95%" → "정확도는 95%이고 응답률은 90%"는 값은 다 있지만 짝이 바뀜. 지표 하나뿐인 문장은 안 봄(의역 허용)
+        metrics = {n["metric"] for n in f["nums"] if n["metric"]}
+        paired = len(f["nums"]) >= 2 and len(metrics) >= 2
+        seen = {}  # 같은 값·단위가 한 문장에 여러 번이면 나온 순서대로 짝(첫 번째에만 몰지 않게)
         for n in f["nums"]:
             same = [m for m in hit_nums if m["u"] == n["u"] and abs(m["v"] - n["v"]) < 1e-9]
+            k = seen.get((n["v"], n["u"]), 0)
+            seen[(n["v"], n["u"])] = k + 1
+            same = same[k:] or same[-1:]
             if not same:
                 other = [m for m in hit_nums if m["u"] == n["u"]]
                 if other:
@@ -167,6 +199,10 @@ def compare(source, said):
                     missing.append(_piece(n))
                 continue
             m = same[0]
+            if paired and n["metric"]:
+                now = _metric_in(hit, m["a"], metrics)
+                if now and now != n["metric"]:
+                    changed.append(f"{n['metric']} {n['frag']} → {now} {m['frag']}")
             if n["bound"] and not m["bound"]:
                 missing.append(_piece(n))
             elif n["bound"] and m["bound"] != n["bound"]:
