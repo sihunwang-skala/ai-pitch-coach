@@ -39,6 +39,8 @@ export const paths = {
       path + '?' + new URLSearchParams({ talkId: target.talkId, practice: String(target.practice) })
     );
   },
+  qaSavedReport: (proposalId: number, reportId: number) =>
+    `/proposals/${proposalId}/qa-report?report=${reportId}`,
   compare: (proposalId: number) => `/proposals/${proposalId}/compare`,
 
   // 예전 이름 — 제안 카드가 쓰고 있어서 남겨 둠. 제안을 열면 제안 홈으로 감

@@ -28,7 +28,7 @@ import styles from './QaReport.module.css';
 interface QaReportViewProps {
   proposalId: number;
   report: QaReport;
-  readOnly?: boolean;
+  readOnly?: boolean; // 지난 연습 — [+]·다음 연습에 넣기를 끔 (다음 연습 질문은 마지막 연습에서만 고름)
 }
 
 export function QaReportView({ proposalId, report, readOnly = false }: QaReportViewProps) {
@@ -109,14 +109,16 @@ export function QaReportView({ proposalId, report, readOnly = false }: QaReportV
           onAdd={addToNextRound}
         />
         {readOnly && (
-          <Link
-            to={paths.qaReport(proposalId)}
-            onClick={() =>
-              queryClient.removeQueries({ queryKey: queryKeys.qaReport(proposalId), exact: true })
-            }
-          >
-            최신 리포트에서 다음 연습 질문 고르기
-          </Link>
+          <p className={styles.readOnlyNote}>
+            <Link
+              to={paths.qaReport(proposalId)}
+              onClick={() =>
+                queryClient.removeQueries({ queryKey: queryKeys.qaReport(proposalId), exact: true })
+              }
+            >
+              최신 리포트에서 다음 연습 질문 고르기
+            </Link>
+          </p>
         )}
       </section>
       {toast !== null && <Toast message={toast} />}

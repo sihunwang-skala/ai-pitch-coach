@@ -16,6 +16,11 @@ export const queryKeys = {
   qaReport: (proposalId: number) => ['qaReport', proposalId] as const,
   qaPracticeReport: (proposalId: number, talkId: string, practice: number) =>
     ['qaPracticeReport', proposalId, talkId, practice] as const,
+  // 저장해 둔 연습 목록 — 마지막 연습의 상태·끝난 시각을 넣어서 새 연습이 끝나면 다시 받음
+  qaReportHistory: (proposalId: number, latestKey: string | null) =>
+    ['qaReportHistory', proposalId, latestKey] as const,
+  qaSavedReport: (proposalId: number, reportId: number) =>
+    ['qaSavedReport', proposalId, reportId] as const,
   coachOpener: (proposalId: number, attemptId: number | null) =>
     ['coachOpener', proposalId, attemptId] as const,
   rubric: (version: string) => ['rubric', version] as const,

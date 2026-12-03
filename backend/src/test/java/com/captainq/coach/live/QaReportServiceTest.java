@@ -214,4 +214,35 @@ class QaReportServiceTest {
         assertThat(service.reviewStateFor(7L)).get()
                 .extracting(state -> state.path("practice").asInt()).isEqualTo(1);
     }
+
+    // ── 지난 연습 고르기 (수정사항 #10 · #31) ──
+
+    @Test
+    void 연습_목록은_리포트의_끝난_시각을_한국_시간으로_없으면_저장한_시각으로() {
+        QaReport withTime = new QaReport(null, "abc123", 2, "{\"practiced_at\": \"2026-12-02T07:21:03+00:00\"}");
+        org.springframework.test.util.ReflectionTestUtils.setField(withTime, "id", 11L);
+        QaReport old = new QaReport(null, "abc123", 1, "{\"practice\": 1}"); // #196 전에 저장한 리포트
+        org.springframework.test.util.ReflectionTestUtils.setField(old, "id", 10L);
+        org.springframework.test.util.ReflectionTestUtils.setField(old, "createdAt", java.time.LocalDateTime.of(2026, 12, 1, 18, 0));
+        when(qaReportStore.findRecentReports(7L)).thenReturn(List.of(withTime, old));
+
+        assertThat(service.history(7L)).containsExactly(
+                new com.captainq.coach.live.dto.QaReportHistoryItem(11L, 2, java.time.LocalDateTime.of(2026, 12, 2, 16, 21, 3)),
+                new com.captainq.coach.live.dto.QaReportHistoryItem(10L, 1, java.time.LocalDateTime.of(2026, 12, 1, 18, 0)));
+    }
+
+    @Test
+    void 고른_지난_연습은_저장한_리포트를_그대로_돌려줌_다른_제안의_번호면_404() {
+        when(qaReportStore.findReport(7L, 11L)).thenReturn(Optional.of(READY));
+        when(qaReportStore.findReport(7L, 99L)).thenReturn(Optional.empty());
+
+        QaReportResponse saved = service.getSaved(7L, 11L);
+
+        assertThat(saved.status()).isEqualTo(QaReportResponse.Status.READY);
+        assertThat(saved.report().practice()).isEqualTo(2);
+        assertThatThrownBy(() -> service.getSaved(7L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.QA_REPORT_NOT_FOUND);
+        verify(qaTalkClient, never()).fetchReport(anyString()); // 지난 연습은 Q&A 서버에 묻지 않음
+    }
 }

@@ -5,9 +5,19 @@
 // 처음 부를 때 Q&A가 발표를 모르면 백엔드가 리포트로 발표를 만들어서 몇 초 걸릴 수 있음 (화면은 그동안 START를 들고 기다림)
 import { api } from '@/api/client';
 import type { QaReportTarget } from '@/lib/qaReportTarget';
-import { mockGetQaReport, mockNextQaRound } from '@/mocks/qaReport';
+import {
+  mockGetQaReport,
+  mockGetQaReportHistory,
+  mockGetSavedQaReport,
+  mockNextQaRound,
+} from '@/mocks/qaReport';
 import { mockGetQaReportStatus } from '@/mocks/qaSession';
-import type { QaComingBack, QaNextRoundRequest, QaReportResponse } from '@/types/api';
+import type {
+  QaComingBack,
+  QaNextRoundRequest,
+  QaReportHistoryItem,
+  QaReportResponse,
+} from '@/types/api';
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
@@ -32,6 +42,18 @@ export function getQaReport(
     ? `/talks/${encodeURIComponent(target.talkId)}/practices/${target.practice}`
     : '';
   return api<QaReportResponse>(`/api/proposals/${proposalId}/qa/report${suffix}`);
+}
+
+// 리포트 탭의 연습 고르기: 저장해 둔 연습 리포트들 (최근 것부터)
+export function getQaReportHistory(proposalId: number): Promise<QaReportHistoryItem[]> {
+  if (USE_MOCK) return mockGetQaReportHistory(proposalId);
+  return api<QaReportHistoryItem[]>(`/api/proposals/${proposalId}/qa/report/history`);
+}
+
+// 고른 지난 연습의 리포트 (저장해 둔 것, 늘 READY). 404 QA_REPORT_NOT_FOUND: 다른 제안의 번호이거나 없는 번호
+export function getSavedQaReport(proposalId: number, reportId: number): Promise<QaReportResponse> {
+  if (USE_MOCK) return mockGetSavedQaReport(proposalId, reportId);
+  return api<QaReportResponse>(`/api/proposals/${proposalId}/qa/report/saved/${reportId}`);
 }
 
 // 리포트의 + 버튼: 다음 연습에 질문 넣기·빼기 → 바뀐 '다음에 나오는 질문'

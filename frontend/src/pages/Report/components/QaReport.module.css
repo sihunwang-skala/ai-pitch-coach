@@ -791,3 +791,12 @@ button.chip:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 지난 연습 리포트: 다음 연습 질문 고르기 대신 안내 한 줄 (#31) */
+.readOnlyNote {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}

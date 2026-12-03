@@ -12,7 +12,7 @@ import { parseQaReportTarget, type QaReportTarget } from '@/lib/qaReportTarget';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
-import { useQaReportQuery } from '@/queries/qaReport';
+import { useQaReportQuery, useSavedQaReportQuery } from '@/queries/qaReport';
 import { parseId } from '@/utils/params';
 import { QaReportLoading, QaReportSkeleton } from './components/QaReportLoading';
 import { QaReportView } from './components/QaReportView';
@@ -20,9 +20,32 @@ import styles from './components/QaReport.module.css';
 
 export function QaReportPage() {
   const proposalId = parseId(useParams().proposalId);
-  const target = parseQaReportTarget(useLocation().search);
+  const { search } = useLocation();
+  const target = parseQaReportTarget(search);
   if (proposalId === null || target === null) return <NotFoundPage />;
-  return <QaReport proposalId={proposalId} target={target} />;
+  if (target !== undefined) return <QaReport proposalId={proposalId} target={target} />;
+  const pickedId = parseId(new URLSearchParams(search).get('report') ?? undefined);
+  if (pickedId !== null) return <SavedQaReport proposalId={proposalId} reportId={pickedId} />;
+  return <QaReport proposalId={proposalId} />;
+}
+
+// 고른 지난 연습: 저장해 둔 리포트를 그대로. 다음 연습 질문 고르기는 마지막 연습에서만 (서버가 지금 발표에만 넣음)
+function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId: number }) {
+  const navigate = useNavigate();
+  const { data, isError } = useSavedQaReportQuery(proposalId, reportId);
+  if (isError) {
+    return (
+      <Empty
+        title="그 연습의 리포트를 찾을 수 없어요"
+        text="마지막 연습 리포트를 볼 수 있어요."
+        action={{ label: '마지막 연습 보기', onClick: () => navigate(paths.qaReport(proposalId)) }}
+      />
+    );
+  }
+  if (data?.report == null) return <Loading />;
+  return (
+    <QaReportView key={`saved-${reportId}`} proposalId={proposalId} report={data.report} readOnly />
+  );
 }
 
 function QaReport({ proposalId, target }: { proposalId: number; target?: QaReportTarget }) {

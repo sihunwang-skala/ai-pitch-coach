@@ -6,9 +6,11 @@ import type {
   QaItemKind,
   QaQuestionSet,
   QaReport,
+  QaReportHistoryItem,
   QaReportSummary,
   QaVerdict,
 } from '@/types/api';
+import { formatMonthDay, formatTime } from '@/utils/date';
 
 // 요약 칸 순서 (Q&A 서버 안내: 맞음, 부분 맞음, 틀림, 모름. 피그마는 그 앞에 '전체 질문')
 export const VERDICT_ORDER: QaVerdict[] = ['맞음', '부분 맞음', '틀림', '모름'];
@@ -257,4 +259,10 @@ export function kindLabel(kind: QaItemKind): string {
 // 판정 칩을 눌러 펼칠 내용이 있나 (잘한 점 · 아쉬운 점 · 예시 답)
 export function hasFeedback(item: QaAnswerItem): boolean {
   return [item.good, item.improve, item.betterAnswer].some((text) => (text ?? '').trim() !== '');
+}
+
+// 목록 한 줄 글 — 예 '12.02 16:21 연습 · 마지막', '12.01 18:00 연습'
+export function practiceOptionText(item: QaReportHistoryItem, isLatest: boolean): string {
+  const when = `${formatMonthDay(item.practicedAt)} ${formatTime(item.practicedAt)} 연습`;
+  return isLatest ? `${when} · 마지막` : when;
 }

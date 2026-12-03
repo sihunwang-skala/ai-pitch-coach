@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import { getQaReport } from '@/api/qa';
+import { getQaReport, getQaReportHistory, getSavedQaReport } from '@/api/qa';
 import { queryKeys } from '@/api/queryKeys';
+import { paths } from '@/paths';
 import { parseQaReportTarget } from './qaReportTarget';
 
 vi.mock('@/api/client', () => ({ api: vi.fn() }));
@@ -45,5 +46,20 @@ describe('종료한 연습 리포트', () => {
     expect(cache.getQueryData(queryKeys.qaPracticeReport(21, 'abc', 2))).toBeUndefined();
     expect(cache.getQueryData(queryKeys.qaPracticeReport(21, 'def', 1))).toBeUndefined();
     expect(cache.getQueryData(queryKeys.qaPracticeReport(22, 'abc', 1))).toBeUndefined();
+  });
+
+  it('날짜 목록과 저장 리포트의 주소·캐시는 종료 접수 리포트와 구분한다', async () => {
+    const exact = { talkId: 'attempt-25', practice: 2 };
+    expect(paths.qaReport(21, exact)).toBe('/proposals/21/qa-report?talkId=attempt-25&practice=2');
+    expect(paths.qaSavedReport(21, 2)).toBe('/proposals/21/qa-report?report=2');
+
+    await getQaReportHistory(21);
+    await getSavedQaReport(21, 2);
+    expect(api).toHaveBeenNthCalledWith(1, '/api/proposals/21/qa/report/history');
+    expect(api).toHaveBeenNthCalledWith(2, '/api/proposals/21/qa/report/saved/2');
+
+    const cache = new QueryClient();
+    cache.setQueryData(queryKeys.qaSavedReport(21, 2), { status: 'READY' });
+    expect(cache.getQueryData(queryKeys.qaPracticeReport(21, exact.talkId, 2))).toBeUndefined();
   });
 });
