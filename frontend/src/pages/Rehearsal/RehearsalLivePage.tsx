@@ -27,7 +27,12 @@ import { LiveConfirmDialog } from './components/LiveConfirmDialog';
 import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
 import { RoundAction } from './components/RoundAction';
-import { getLiveControls, isTakeAtRisk, shouldConfirmRetake } from './liveControls';
+import {
+  getLiveControls,
+  isTakeAtRisk,
+  shouldConfirmRetake,
+  shouldWarnBeforeUnload,
+} from './liveControls';
 import { getNextAttemptNo } from './nextAttemptNo';
 import {
   forgetPendingCleanup,
@@ -142,6 +147,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   };
   const controls = getLiveControls(controlInput);
   const isAtRisk = isTakeAtRisk(controlInput);
+  const warnOnUnload = shouldWarnBeforeUnload(controlInput);
 
   // 녹화 중이거나 끝낸 녹화본을 아직 올리지 않았는데 다른 화면으로 가려 하면 한 번 물음
   // (모드 줄의 영상 올리기, 헤더 메뉴, 제안 바꾸기, 브라우저 뒤로가기 모두)
@@ -150,16 +156,16 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       isAtRisk && currentLocation.pathname !== nextLocation.pathname,
   );
 
-  // 새로고침·탭 닫기는 브라우저가 묻는 창으로
+  // 새로고침·탭 닫기는 브라우저가 묻는 창으로 — 올리는 중에도 물음 (서버가 영상 저장을 확인할 때까지)
   useEffect(() => {
-    if (!isAtRisk) return;
+    if (!warnOnUnload) return;
     function handleBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = ''; // 예전 브라우저는 이 값이 있어야 물음
     }
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isAtRisk]);
+  }, [warnOnUnload]);
 
   function keepTake(take: { input: SubmitRehearsalInput; videoSec: number } | null) {
     recording.current = take;

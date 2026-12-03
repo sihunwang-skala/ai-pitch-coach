@@ -1,5 +1,5 @@
 // pages/Rehearsal/liveControls.ts — 실시간 발표 아래 버튼 줄 규칙
-// 녹화 상태마다 어떤 버튼을 보일지(getLiveControls), 화면을 떠나면 녹화가 사라지는지(isTakeAtRisk)
+// 녹화 상태마다 어떤 버튼을 보일지(getLiveControls), 화면을 떠나면 녹화가 사라지는지(isTakeAtRisk·shouldWarnBeforeUnload)
 import type { RecorderState } from './useRecorder';
 
 export interface LiveControlInput {
@@ -37,12 +37,24 @@ export function getLiveControls(input: LiveControlInput): LiveControls {
   }
 }
 
-// 지금 화면을 떠나면 녹화가 사라지는지 — 그렇다면 다른 화면으로 가기 전에 한 번 물음
+// 메모리에만 있는 녹화가 있는지 — 녹화 중·마무리 중이거나, 끝낸 녹화본을 아직 넘기지 못함
+// (녹화본은 서버가 영상 저장을 확인하고 분석을 시작해야 놓음 — 올리는 중에도 들고 있음)
+function holdsUnsavedTake(input: LiveControlInput): boolean {
+  if (input.recorderState === 'recording' || input.recorderState === 'paused') return true;
+  if (input.recorderState !== 'stopped') return false;
+  return input.isFinishing || input.hasTake;
+}
+
+// 앱 안에서 다른 화면으로 가면 녹화가 사라지는지 — 그렇다면 가기 전에 한 번 물음
 // 올리는 중에는 묻지 않음 (이미 보내고 있어서 '버리고 나갈까요?'가 맞지 않음)
 export function isTakeAtRisk(input: LiveControlInput): boolean {
-  if (input.recorderState === 'recording' || input.recorderState === 'paused') return true;
-  if (input.recorderState !== 'stopped' || input.isSending) return false;
-  return input.isFinishing || input.hasTake;
+  return !input.isSending && holdsUnsavedTake(input);
+}
+
+// 새로고침·탭 닫기 때 브라우저가 물을지 — 올리는 중에도 물음
+// 탭이 닫히면 전송이 끊기고 메모리의 녹화본도 사라져 '녹화본 다시 올리기'로 되살릴 수 없음
+export function shouldWarnBeforeUnload(input: LiveControlInput): boolean {
+  return holdsUnsavedTake(input);
 }
 
 // '다시 찍기'를 누르면 한 번 물을지 — 버릴 녹화(녹화 중이거나 끝낸 녹화본)가 있을 때만

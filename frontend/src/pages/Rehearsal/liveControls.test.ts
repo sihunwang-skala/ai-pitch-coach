@@ -1,9 +1,10 @@
-// 실시간 발표 버튼 줄 규칙 — 상태마다 보일 버튼(getLiveControls), 나갈 때 물을지(isTakeAtRisk)
+// 실시간 발표 버튼 줄 규칙 — 상태마다 보일 버튼(getLiveControls), 나갈 때 물을지(isTakeAtRisk·shouldWarnBeforeUnload)
 import { describe, expect, it } from 'vitest';
 import {
   getLiveControls,
   isTakeAtRisk,
   shouldConfirmRetake,
+  shouldWarnBeforeUnload,
   type LiveControlInput,
 } from './liveControls';
 
@@ -101,5 +102,44 @@ describe('isTakeAtRisk', () => {
       false,
     );
     expect(isTakeAtRisk(input({ recorderState: 'stopped' }))).toBe(false);
+  });
+});
+
+describe('shouldWarnBeforeUnload', () => {
+  it('녹화 중·일시정지면 물음', () => {
+    expect(shouldWarnBeforeUnload(input({ recorderState: 'recording' }))).toBe(true);
+    expect(shouldWarnBeforeUnload(input({ recorderState: 'paused' }))).toBe(true);
+  });
+
+  it('시작 전·세는 중에는 묻지 않음', () => {
+    expect(shouldWarnBeforeUnload(BASE)).toBe(false);
+    expect(shouldWarnBeforeUnload(input({ isCounting: true }))).toBe(false);
+  });
+
+  it('올리는 중에도 녹화본을 들고 있으면 물음 (앱 안 이동은 묻지 않음)', () => {
+    const sending = input({ recorderState: 'stopped', hasTake: true, isSending: true });
+    expect(shouldWarnBeforeUnload(sending)).toBe(true);
+    expect(isTakeAtRisk(sending)).toBe(false);
+  });
+
+  it('마무리 중·올리기 실패·분석 다시 시작 대기에도 물음', () => {
+    expect(shouldWarnBeforeUnload(input({ recorderState: 'stopped', isFinishing: true }))).toBe(
+      true,
+    );
+    expect(
+      shouldWarnBeforeUnload(
+        input({ recorderState: 'stopped', hasTake: true, uploadFailed: true }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldWarnBeforeUnload(input({ recorderState: 'stopped', hasTake: true, canRestart: true })),
+    ).toBe(true);
+  });
+
+  it('서버가 저장을 확인해 녹화본을 놓았으면 묻지 않음', () => {
+    expect(shouldWarnBeforeUnload(input({ recorderState: 'stopped' }))).toBe(false);
+    expect(shouldWarnBeforeUnload(input({ recorderState: 'stopped', finishFailed: true }))).toBe(
+      false,
+    );
   });
 });
