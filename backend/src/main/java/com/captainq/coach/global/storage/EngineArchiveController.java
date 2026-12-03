@@ -4,6 +4,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import io.swagger.v3.oas.annotations.Hidden;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -26,6 +27,7 @@ import java.util.regex.Pattern;
  * 로그인 필터 밖이라 토큰 하나로만 막음 → 토큰 확인 → 이름을 정해진 두 칸(videos/engine-archive/…, …/qa/…)으로 좁힘 → 크기 한도.
  * 받은 주소는 로그에 남기지 않음 (보안 가이드: presigned URL)
  */
+@Slf4j
 @Hidden
 @RestController
 @RequestMapping("/internal/engine-archive/{id}/{name}")
@@ -75,8 +77,11 @@ class EngineArchiveController {
     // 토큰이 맞고 이름이 정해진 모양일 때만 저장소 키. 토큰이 비어 있으면(설정 안 함) 다 막음
     private String key(String supplied, String id, String name) {
         String expected = properties.token();
-        if (expected == null || expected.isBlank() || supplied == null || !MessageDigest.isEqual(
+        boolean configured = expected != null && !expected.isBlank();
+        if (!configured || supplied == null || !MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
+            // 엔진은 403도 잠깐 실패로만 봐서, 엔진·백엔드의 ENGINE_ARCHIVE_TOKEN이 어긋나면 여기 로그로만 알 수 있음 (토큰 값은 안 찍음)
+            log.warn("엔진 보관함 토큰이 맞지 않아 막음: backendTokenSet={} tokenSent={}", configured, supplied != null);
             throw new BusinessException(ErrorCode.ENGINE_ARCHIVE_FORBIDDEN);
         }
         if (!ID.matcher(id).matches()) {

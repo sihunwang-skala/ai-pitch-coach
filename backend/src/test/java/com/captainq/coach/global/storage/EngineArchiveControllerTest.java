@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -70,6 +71,20 @@ class EngineArchiveControllerTest {
     }
 
     @Test
+    void 토큰이_다르면_지우기도_403이고_저장소를_안_부름() throws Exception { // key()를 안 거치고 지우는 실수를 잡으려고 (#293 인서 님 리뷰)
+        mvc.perform(delete(BASE + "media.mp4").header(EngineArchiveProperties.TOKEN_HEADER, "wrong"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void 올리기에_크기가_없으면_400() throws Exception {
+        mvc.perform(post(BASE + "media.mp4").header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(storage);
+    }
+
+    @Test
     void 백엔드에_토큰을_안_넣었으면_빈_토큰으로도_못_들어옴() throws Exception {
         mvc("").perform(get(BASE + "media.mp4").header(EngineArchiveProperties.TOKEN_HEADER, ""))
                 .andExpect(status().isForbidden());
@@ -96,15 +111,15 @@ class EngineArchiveControllerTest {
     @Test
     void 크기가_0이거나_한도를_넘으면_413() throws Exception {
         mvc.perform(post(BASE + "media.mp4").param("size", "0").header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
-                .andExpect(status().isPayloadTooLarge());
+                .andExpect(status().is(413));
         mvc.perform(post(BASE + "media.mp4").param("size", String.valueOf(EngineArchiveController.MAX_MEDIA_BYTES + 1))
                         .header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
-                .andExpect(status().isPayloadTooLarge());
+                .andExpect(status().is(413));
         mvc.perform(post(BASE + ANSWER).param("size", String.valueOf(EngineArchiveController.MAX_ANSWER_BYTES + 1))
                         .header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
-                .andExpect(status().isPayloadTooLarge())
+                .andExpect(status().is(413))
                 .andExpect(jsonPath("$.code").value("ENGINE_ARCHIVE_TOO_LARGE"));
-        verify(storage, never()).createUploadUrl(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong());
+        verify(storage, never()).createUploadUrl(anyString(), anyString(), anyLong());
     }
 
     @Test
