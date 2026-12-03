@@ -186,6 +186,25 @@ try:
         check("② 대사 300자 초과 400", post(12, line="가" * 301).status_code, 400)
         check("② practice_id 모양 400", post("../x").status_code, 400)
 
+        # #350 연결: 받기 일시 실패·주소 만료는 503(다시), 녹음 자체 문제는 400(확정)
+        def fail_with(exc):
+            def f(url, dest):
+                raise exc
+            return f
+        for i, (name, exc, code) in enumerate((("주소 만료", server.MediaUrlExpired("만료"), 503),
+                                              ("네트워크·S3 오류", RuntimeError("영상 받기 실패: HTTP 500 (주소)"), 503),
+                                              ("크기 초과", RuntimeError("영상이 3584MB를 넘음"), 400),
+                                              ("빈 파일", RuntimeError("받은 영상이 비어 있음 (주소)"), 400))):
+            server._download = fail_with(exc)
+            r = post(f"dl{i}", words=said(good))
+            check(f"#350 받기 {name} → {code}", (r.status_code, r.headers.get("retry-after") if code == 503 else None),
+                  (code, "5" if code == 503 else None))
+        server._download = lambda url, dest: dest.write_bytes(b"x")
+        real_load = A.load_audio
+        A.load_audio = lambda p: (_ for _ in ()).throw(RuntimeError("ffmpeg 실패"))
+        check("#350 못 읽는 음원 → 400", post("bad-audio", words=said(good)).status_code, 400)
+        A.load_audio = real_load
+
         # ⑨ 분석 중
         assert server.lock.acquire(blocking=False)
         try:

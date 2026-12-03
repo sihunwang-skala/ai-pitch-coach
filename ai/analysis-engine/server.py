@@ -1116,8 +1116,9 @@ PRACTICE_LINE_MAX = 300  # 읽을 대사 상한 = 백엔드 practice.line varcha
 
 
 @app.post("/api/reports/{sid}/practice", tags=["리포트"], summary="이 문장 다시 말하기 — 부분 연습 음성 한 건 분석(W-E3)",
-          responses={400: {"description": "입력 오류·주소 오류·60초 초과"}, 404: {"description": "리포트 또는 메시지 없음"},
-                     503: {"description": "엔진이 분석 중 — Retry-After 30초 뒤 같은 practice_id로 다시"}})
+          responses={400: {"description": "입력 오류·주소 오류·60초 초과·크기 초과·빈 파일·못 읽는 음원(확정 실패)"},
+                     404: {"description": "리포트 또는 메시지 없음"},
+                     503: {"description": "엔진이 분석 중(Retry-After 30) 또는 녹음 받기 일시 실패·주소 만료(Retry-After 5) — 새 주소·같은 practice_id로 다시"}})
 def practice_clip(sid: str, body: dict = Body(..., examples=[{
         "audio_url": "https://skala-gj-finalproj-g3-1.s3.ap-northeast-2.amazonaws.com/practices/12/123.webm?X-Amz-…",
         "message_id": "M1", "line": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
@@ -1162,13 +1163,22 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
             return json.loads(out.read_text())
         with tempfile.TemporaryDirectory() as d:
             clip = Path(d) / f"clip{ext}"
+            # 받기 실패는 둘로 나눈다(#350 승민 님 W-B5 연결): 같은 녹음으로 다시 하면 되는 실패(주소 만료·네트워크·S3 일시 오류)는
+            # 503 — 백엔드가 UPLOADING으로 되돌리고 새 받기 주소로 다시 부른다. 녹음 자체 문제(크기 초과·빈 파일·못 읽는 음원)는 400(확정 실패).
+            # 예전엔 모두 400이라 주소가 만료되기만 해도 연습이 FAILED로 끝났고, 망가진 음원은 500이라 다시 시도로 돌았다
             try:
                 _download(url, clip)
             except MediaUrlExpired as e:
-                raise HTTPException(400, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300])
+                raise HTTPException(503, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300], headers={"Retry-After": "5"})
             except RuntimeError as e:
-                raise HTTPException(400, str(e)[:300])
-            audio = A.load_audio(clip)
+                msg = str(e)
+                if "넘음" in msg or "비어 있음" in msg:
+                    raise HTTPException(400, msg[:300])
+                raise HTTPException(503, f"녹음을 받지 못함 — 잠시 뒤 다시 ({msg})"[:300], headers={"Retry-After": "5"})
+            try:
+                audio = A.load_audio(clip)
+            except Exception as e:  # ffmpeg가 못 읽는 음원 — 같은 파일로 다시 해도 같음
+                raise HTTPException(400, f"녹음 파일을 읽지 못함 ({type(e).__name__})")
         dur = len(audio) / A.SR
         if dur > practice.MAX_SEC + 0.5:  # 0.5초: 녹음기가 60초에서 멈출 때 생기는 여유
             raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음({dur:.1f}초)")
