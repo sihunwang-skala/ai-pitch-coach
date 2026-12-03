@@ -21,7 +21,7 @@ permissions:
 # 실행 중인 배포를 중간에 취소하지 않는다.
 concurrency:
   group: build-app-images-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-frontend:
