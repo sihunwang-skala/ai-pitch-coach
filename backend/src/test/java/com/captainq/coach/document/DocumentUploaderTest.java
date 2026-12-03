@@ -144,9 +144,42 @@ class DocumentUploaderTest {
                 new DocumentUploadRequest(DocumentType.SLIDES, "발표.hwp", 1000L)))
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_INVALID_FORMAT);
         assertThatThrownBy(() -> uploader.requestUpload(7L,
-                new DocumentUploadRequest(DocumentType.RFP, "큰.pdf", DocumentStorage.MAX_SIZE_BYTES + 1)))
-                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+                new DocumentUploadRequest(DocumentType.RFP, "큰.pdf", DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.PROPOSAL_DOC, "큰.docx", DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.SLIDES, "큰.pptx", DocumentStorage.MAX_SLIDES_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.SLIDES_TOO_LARGE);
         verify(documentStorage, never()).createUploadUrl(any(), anyLong());
+    }
+
+    @Test
+    void 크기_한도는_종류마다_다름_RFP_제안서_80MB_엔진과_같음_발표_자료_300MB() {
+        assertThat(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES).isEqualTo(80L * 1024 * 1024); // 엔진 server.py extract_text와 같은 값
+        assertThat(DocumentStorage.MAX_SLIDES_BYTES).isEqualTo(300L * 1024 * 1024);
+        long between = DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1; // RFP·제안서는 안 되고 발표 자료는 되는 크기
+        when(documentStorage.newUploadKey(any(), any(), any())).thenReturn(KEY);
+        when(documentStorage.createUploadUrl(eq(KEY), anyLong())).thenReturn(
+                new PresignedUpload("https://s3/put", Map.of(), Instant.now()));
+
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.SLIDES, "발표.pptx", between));
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.RFP, "공고문.pdf",
+                DocumentStorage.MAX_TEXT_DOCUMENT_BYTES)); // 딱 한도까지는 됨
+
+        verify(documentStorage).createUploadUrl(KEY, between);
+    }
+
+    @Test
+    void 업로드_완료_RFP는_80MB를_넘으면_종류에_맞는_문구로_거절() {
+        uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
+
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        verify(documentStorage).delete(KEY);
     }
 
     private static final String VERIFIED = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001/original.pdf";
@@ -226,10 +259,10 @@ class DocumentUploaderTest {
     @Test
     void 업로드_완료_너무_크거나_못_여는_파일은_저장소에서_지우고_거절() throws IOException {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
-        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_SIZE_BYTES + 1));
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
         assertThatThrownBy(() -> uploader.completeUpload(7L,
                 new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
-                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
 
         when(documentStorage.findSize(KEY)).thenReturn(Optional.of(1000L));
         when(documentPageCounter.count(eq("공고문.pdf"), withContent((byte) 1)))
@@ -242,6 +275,21 @@ class DocumentUploaderTest {
         verify(documentStorage, never()).putVerified(any(), any());
         verify(documentService, never()).completeUpload(anyLong(), any(), any(), any(), any());
         assertTempFilesDeleted(); // 못 여는 파일이어도 임시 파일은 지움
+    }
+
+    @Test
+    void 업로드_완료_발표_자료는_80MB를_넘어도_되고_300MB를_넘으면_거절() {
+        String key = "proposals/staging/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
+        String verified = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001/original.pptx";
+        uploaded(key, verified, "발표.pptx", DocumentType.SLIDES);
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key));
+        verify(documentService).completeUpload(eq(7L), eq(DocumentType.SLIDES), eq("발표.pptx"), eq(verified), any());
+
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_SLIDES_BYTES + 1));
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key)))
+                .extracting("errorCode").isEqualTo(ErrorCode.SLIDES_TOO_LARGE);
     }
 
     @Test

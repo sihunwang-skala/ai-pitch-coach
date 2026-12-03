@@ -59,9 +59,7 @@ public class DocumentUploader {
     public DocumentUploadResponse requestUpload(Long proposalId, DocumentUploadRequest request) {
         documentService.requireProposal(proposalId);
         DocumentService.validateFileName(request.type(), request.fileName());
-        if (request.sizeBytes() > DocumentStorage.MAX_SIZE_BYTES) {
-            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
-        }
+        DocumentStorage.requireSize(request.type(), request.sizeBytes()); // RFP·제안서 80MB, 발표 자료 300MB
         String key = documentStorage.newUploadKey(proposalId, request.type(), request.fileName());
         PresignedUpload upload = documentStorage.createUploadUrl(key, request.sizeBytes());
         return new DocumentUploadResponse(key, upload.url(), upload.headers(),
@@ -91,7 +89,7 @@ public class DocumentUploader {
 
         Integer pageCount;
         try {
-            pageCount = verifyAndCount(fileName, uploadKey, verifiedKey);
+            pageCount = verifyAndCount(type, fileName, uploadKey, verifiedKey);
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.DOCUMENT_NOT_FOUND
                     || e.getErrorCode() == ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE) {
@@ -108,16 +106,17 @@ public class DocumentUploader {
         return response;
     }
 
-    private Integer verifyAndCount(String fileName, String uploadKey, String verifiedKey) {
+    private Integer verifyAndCount(DocumentType type, String fileName, String uploadKey, String verifiedKey) {
         // 이전 시도가 원본을 저장한 뒤 DB 커밋에 실패했어도 동일한 파일을 기준으로 복구한다.
         if (documentStorage.findSize(verifiedKey).isPresent()) {
             return countStored(fileName, verifiedKey);
         }
         long size = documentStorage.findSize(uploadKey)
                 .orElseThrow(() -> new BusinessException(ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE));
-        if (size > DocumentStorage.MAX_SIZE_BYTES) { // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않음
+        // S3는 서명한 크기를 지키지만 로컬 가짜 저장소는 막지 않고, 다른 종류로 받은 주소를 쓸 수도 있어서 종류별로 다시 봄
+        if (size > DocumentStorage.maxSizeBytes(type)) {
             documentStorage.delete(uploadKey);
-            throw new BusinessException(ErrorCode.DOCUMENT_TOO_LARGE);
+            DocumentStorage.requireSize(type, size);
         }
         // 센 파일과 최종 키에 저장하는 파일이 같아야 해서, 한 번 받은 임시 파일로 세고 그 파일을 그대로 저장함
         try (DocumentTempFile content = documentStorage.readToTempFile(uploadKey)) {
