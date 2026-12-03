@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,8 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     List<Attempt> findAllByProposalIdOrderByAttemptNoAsc(Long proposalId);
 
     boolean existsByIdAndProposalIdAndStatus(Long id, Long proposalId, AttemptStatus status);
+
+    boolean existsByIdAndProposalIdAndStatusIn(Long id, Long proposalId, Collection<AttemptStatus> statuses);
 
     // 이미 가져온 엔진 리포트인지 (같은 리포트를 두 번 가져오지 않게)
     boolean existsByEngineReportId(String engineReportId);

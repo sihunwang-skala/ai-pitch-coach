@@ -35,6 +35,11 @@ final class HomeTodoPlanner {
             todos.add(new HomeTodo("첫 리허설 하기", "한 번 발표해 보면 무엇을 고칠지 알려 드려요.",
                     "리허설 시작", HomeTodoTarget.REHEARSAL));
         }
+        // 첫 리허설을 분석하는 동안에도 질의응답은 열려 있음 (12/3 인서 님: 분석 중에 할 일이 비어 보였음)
+        if (latest == null && analyzing && !qaPracticed) {
+            todos.add(new HomeTodo("질의응답 연습", "리포트를 만드는 동안 예상 질문에 먼저 답해 봐요.",
+                    "질의응답 연습하러 가기", HomeTodoTarget.QA));
+        }
         if (latest != null) {
             if (latest.firstMissedMessage() != null) {
                 todos.add(new HomeTodo("‘" + shorten(latest.firstMissedMessage()) + "’ 꼭 말하기",

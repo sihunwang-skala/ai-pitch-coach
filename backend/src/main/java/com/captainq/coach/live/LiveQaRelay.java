@@ -172,13 +172,15 @@ public class LiveQaRelay {
     }
 
     // 분석이 끝남: 리포트의 질문 재료(qa_materials, 형식 1.8)와 구간 지적(findings)을 같은 발표로 Q&A에 보냄.
-    // 실시간 받아쓰기 없이 올린 영상이면 안 보냄 (그 발표는 질의응답을 시작할 때 QaTicketService가 리포트로 만들며 보냄)
+    // 올린 영상이면 "attempt-{id}"로 보냄 — 발표가 아직 없으면(질의응답 전) Q&A가 거절하고, 질의응답을 시작할 때 QaTicketService가 리포트로 만들며 보냄
     public void sendQaMaterials(Long attemptId, String reportJson) {
         if (!qaTalkClient.isEnabled()) {
             return;
         }
         try {
-            liveSessionService.findLiveIdForAttempt(attemptId).ifPresent(liveId -> sendReportMaterials(liveId, reportJson));
+            // 녹화 회차는 받아쓰기 세션, 올린 영상은 "attempt-{id}" — 분석 중에 대본으로 만든 발표(#323)에도 리포트 재료가 가게.
+            // 발표가 아직 없으면 Q&A가 unknown_talk로 한 번 거절할 뿐이고, 같은 재료는 Q&A가 key로 거름 (#323 승민 님)
+            sendReportMaterials(liveSessionService.talkIdFor(attemptId), reportJson);
         } catch (RuntimeException e) { // 리포트 저장은 이미 끝남 — 여기서 실패해도 분석 결과에 영향 없게
             log.warn("질문 재료를 Q&A로 보내지 못함: attemptId={} error={}", attemptId, e.getClass().getSimpleName());
         }

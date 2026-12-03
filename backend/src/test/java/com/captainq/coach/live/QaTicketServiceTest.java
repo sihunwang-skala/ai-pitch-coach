@@ -5,6 +5,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.live.QaTalkClient.QaTicket;
 import com.captainq.coach.live.dto.QaTicketResponse;
+import com.captainq.coach.script.ScriptService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 // 질의응답 음성 접속권: 마지막으로 분석이 끝난 회차의 발표로 Q&A 접속권을 받고, Q&A가 발표를 모르면 리포트로 다시 만듦
@@ -33,8 +35,9 @@ class QaTicketServiceTest {
     private final LiveSessionService liveSessionService = mock(LiveSessionService.class);
     private final LiveQaRelay liveQaRelay = mock(LiveQaRelay.class);
     private final QaTalkClient qaTalkClient = mock(QaTalkClient.class);
+    private final ScriptService scriptService = mock(ScriptService.class);
     private final QaTicketService service = new QaTicketService(liveSessionService, liveQaRelay, qaTalkClient,
-            JsonMapper.builder().build());
+            JsonMapper.builder().build(), scriptService);
 
     @BeforeEach
     void setUp() {
@@ -94,12 +97,54 @@ class QaTicketServiceTest {
     }
 
     @Test
-    void 분석이_끝난_회차가_없으면_409() {
+    void 분석이_끝난_회차도_분석_중인_회차도_없으면_409() {
         when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.issue(7L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.QA_TALK_NOT_READY);
+    }
+
+    // ── 첫 리허설을 분석하는 중 (12/3) ──
+
+    @Test
+    void 분석_중인_실시간_발표는_녹화_때_만든_Q_A_발표로_접속권만() {
+        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.empty());
+        when(liveSessionService.findLatestAnalyzingTalk(7L))
+                .thenReturn(Optional.of(new LiveSessionService.QaTalkSource(9L, "live-9", null)));
+        when(qaTalkClient.requestTicket("live-9")).thenReturn(new QaTicket(QaResult.OK, "tk", 60));
+
+        assertThat(service.issue(7L).ticket()).isEqualTo("tk");
+        verify(liveQaRelay, never()).startTalk(any(), any());
+    }
+
+    @Test
+    void 분석_중인_올린_영상은_발표_대본으로_Q_A_발표를_만들고_접속권() {
+        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.empty());
+        when(liveSessionService.findLatestAnalyzingTalk(7L))
+                .thenReturn(Optional.of(new LiveSessionService.QaTalkSource(9L, "attempt-9", null)));
+        when(qaTalkClient.requestTicket("attempt-9"))
+                .thenReturn(new QaTicket(QaResult.UNKNOWN_TALK, null, null))
+                .thenReturn(new QaTicket(QaResult.OK, "tk", 60));
+        when(scriptService.findForEngine(7L)).thenReturn(Optional.of("[슬라이드 1]\n안녕하세요"));
+        when(liveQaRelay.startTalk(7L, "attempt-9")).thenReturn(QaResult.OK);
+        when(qaTalkClient.sendEnd("attempt-9", "[슬라이드 1]\n안녕하세요", 0, 0, 2)).thenReturn(QaResult.OK);
+
+        assertThat(service.issue(7L).ticket()).isEqualTo("tk");
+    }
+
+    @Test
+    void 분석_중인데_발표_대본도_없으면_409() {
+        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.empty());
+        when(liveSessionService.findLatestAnalyzingTalk(7L))
+                .thenReturn(Optional.of(new LiveSessionService.QaTalkSource(9L, "attempt-9", null)));
+        when(qaTalkClient.requestTicket("attempt-9")).thenReturn(new QaTicket(QaResult.UNKNOWN_TALK, null, null));
+        when(scriptService.findForEngine(7L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.issue(7L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.QA_TALK_NOT_READY);
+        verify(liveQaRelay, never()).startTalk(any(), any());
     }
 
     @Test

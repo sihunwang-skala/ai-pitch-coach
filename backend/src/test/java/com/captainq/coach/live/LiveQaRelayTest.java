@@ -324,21 +324,22 @@ class LiveQaRelayTest {
     // ── 분석 뒤 리포트 재료 ──
 
     @Test
-    void 분석이_끝나면_받아쓰기_세션이_있는_회차만_리포트_질문_재료를_보냄() {
-        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
-        when(liveSessionService.findLiveIdForAttempt(6L)).thenReturn(Optional.empty());
+    void 분석이_끝나면_녹화_회차는_받아쓰기_세션으로_올린_영상은_attempt_발표로_리포트_질문_재료를_보냄() {
+        // 올린 영상도 보냄 — 분석 중에 대본으로 만든 발표(#323)에도 재료가 가게. 발표가 없으면 Q&A가 거절할 뿐 (#323 승민 님)
+        when(liveSessionService.talkIdFor(5L)).thenReturn("abc123");
+        when(liveSessionService.talkIdFor(6L)).thenReturn("attempt-6");
         String report = "{\"qa_materials\": [{\"key\": \"rfp-1\"}]}";
 
         relay.sendQaMaterials(5L, report);
         relay.sendQaMaterials(6L, report);
 
         verify(qaTalkClient).sendQaMaterials(eq("abc123"), any(), anyInt());
-        verify(qaTalkClient, times(1)).sendQaMaterials(anyString(), any(), anyInt());
+        verify(qaTalkClient).sendQaMaterials(eq("attempt-6"), any(), anyInt());
     }
 
     @Test
     void 분석이_끝나면_리포트의_구간_지적도_그대로_Q_A로_보냄() { // 말이 흔들린 순간 → 질문·꼬리질문 (#300 시훈 님, quote는 엔진 #309)
-        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
+        when(liveSessionService.talkIdFor(5L)).thenReturn("abc123");
         String report = "{\"qa_materials\": [], \"findings\": [{\"code\": \"SLOW_SPEECH\", \"type\": \"improve\","
                 + " \"start\": 12.0, \"end\": 22.0, \"slide\": 3, \"quote\": \"기본 단계에 35퍼센트를 배정하고\"},"
                 + " {\"code\": \"GAZE_AWAY\", \"type\": \"improve\", \"start\": 30.0, \"end\": 34.0}]}";
@@ -355,7 +356,7 @@ class LiveQaRelayTest {
 
     @Test
     void 구간_지적이_없거나_목록이_아니면_보내지_않음() {
-        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
+        when(liveSessionService.talkIdFor(5L)).thenReturn("abc123");
 
         relay.sendQaMaterials(5L, "{\"qa_materials\": [{\"key\": \"rfp-1\"}], \"findings\": []}");
         relay.sendQaMaterials(5L, "{\"qa_materials\": [{\"key\": \"rfp-1\"}], \"findings\": {\"code\": \"X\"}}");
@@ -367,7 +368,7 @@ class LiveQaRelayTest {
 
     @Test
     void 리포트가_깨져_있어도_질문_재료_보내기는_예외를_던지지_않음() { // 리포트 저장은 이미 끝남
-        when(liveSessionService.findLiveIdForAttempt(5L)).thenReturn(Optional.of("abc123"));
+        when(liveSessionService.talkIdFor(5L)).thenReturn("abc123");
 
         relay.sendQaMaterials(5L, "{깨진");
 

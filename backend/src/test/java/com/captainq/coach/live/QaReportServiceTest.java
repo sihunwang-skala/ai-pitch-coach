@@ -49,7 +49,7 @@ class QaReportServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(liveSessionService.findLatestDoneTalk(7L))
+        when(liveSessionService.findCurrentTalk(7L))
                 .thenReturn(Optional.of(new LiveSessionService.QaTalkSource(3L, "abc123", "{}")));
     }
 
@@ -114,7 +114,7 @@ class QaReportServiceTest {
     @Test
     void 이전_발표를_열어도_현재_발표의_다시_출제_목록을_덮지_않음() {
         when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
-        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.of(
+        when(liveSessionService.findCurrentTalk(7L)).thenReturn(Optional.of(
                 new LiveSessionService.QaTalkSource(4L, "other", "{}")));
         when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(new QaReply(QaResult.OK, JSON.readTree(READY)));
 

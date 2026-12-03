@@ -7,8 +7,9 @@ export interface NavItem {
   label: string;
   to: string;
   // 아직 쓸 수 없는 메뉴면 그 이유 (예: 발표를 한 번도 안 했을 때의 질의응답 연습). 자물쇠가 붙고, 마우스를 올리면 이 글이 뜸
-  // 잠겨 있어도 누를 수는 있음 — 들어가면 그 화면이 잠김 안내를 보여 줌
   lockedHint?: string;
+  // 잠겼을 때 누르면 부름 — 있으면 그 화면으로 가지 않음 (예: 질의응답 연습은 화면 대신 아래 안내, 12/3). 없으면 들어가서 그 화면이 안내
+  onLockedClick?: () => void;
 }
 
 interface TopNavProps {
@@ -31,6 +32,11 @@ export function TopNav({ current, items }: TopNavProps) {
             className={`${styles.item} ${isCurrent ? styles.current : ''} ${isLocked ? styles.locked : ''}`}
             aria-current={isCurrent ? 'page' : undefined}
             aria-describedby={isLocked ? hintId : undefined}
+            onClick={(event) => {
+              if (!isLocked || item.onLockedClick === undefined) return;
+              event.preventDefault();
+              item.onLockedClick();
+            }}
           >
             {isLocked && (
               // 자물쇠 (14px)

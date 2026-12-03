@@ -135,8 +135,9 @@ public class LiveSessionService {
                 return false;
             }
         }
-        return attemptId != null &&
-                attemptRepository.existsByIdAndProposalIdAndStatus(attemptId, proposalId, AttemptStatus.DONE);
+        // 분석 중인 회차도 받음 — 리포트를 만드는 동안 한 질의응답 연습의 리포트를 바로 열 수 있게 (#323 승민 님)
+        return attemptId != null && attemptRepository.existsByIdAndProposalIdAndStatusIn(attemptId, proposalId,
+                List.of(AttemptStatus.DONE, AttemptStatus.ANALYZING));
     }
 
     /**
@@ -152,6 +153,30 @@ public class LiveSessionService {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * 분석 중인 가장 최근 회차 (질의응답을 리포트보다 먼저 시작할 때, 12/3). 없으면 빈 Optional.
+     * 실시간 발표였으면 talkId가 그 받아쓰기 세션(녹화하면서 Q&A가 이미 발표를 받음), 영상을 올렸으면 "attempt-{회차 id}"
+     */
+    public Optional<QaTalkSource> findLatestAnalyzingTalk(Long proposalId) {
+        List<Attempt> attempts = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId);
+        for (int i = attempts.size() - 1; i >= 0; i--) {
+            Attempt attempt = attempts.get(i);
+            if (attempt.getStatus() == AttemptStatus.ANALYZING) {
+                return Optional.of(new QaTalkSource(attempt.getId(), talkIdFor(attempt.getId()), null));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 질의응답이 지금 쓰는 발표: 분석이 끝난 마지막 회차, 없으면 분석 중인 마지막 회차 (QaTicketService와 같은 순서).
+     * 질의응답 리포트·다음 연습에 넣기가 이걸로 봄 — 분석 중에 한 연습도 바로 리포트가 보이게 (#323 승민 님)
+     */
+    public Optional<QaTalkSource> findCurrentTalk(Long proposalId) {
+        Optional<QaTalkSource> done = findLatestDoneTalk(proposalId);
+        return done.isPresent() ? done : findLatestAnalyzingTalk(proposalId);
     }
 
     private LiveSession getSession(Long proposalId, String liveId, boolean forUpdate) {

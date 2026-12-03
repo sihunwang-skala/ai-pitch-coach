@@ -88,7 +88,7 @@ public enum ErrorCode {
     LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),
     // 질의응답 음성 접속권 (Q&A 서버)
     QA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요"),
-    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "분석이 끝난 회차가 있어야 질의응답을 시작할 수 있어요"),
+    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "발표 리허설을 한 번 하고, 분석이 끝나거나 발표 대본이 있어야 질의응답을 시작할 수 있어요"),
     // #272부터 Q&A가 제안서 없이도 시작해서 백엔드는 안 던짐. 화면 안내(qa.ts·연습 화면)가 이 이름을 봐서 남겨 둠
     QA_NEEDS_PROPOSAL(HttpStatus.CONFLICT, "질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요"),
     QA_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "그 질의응답 연습의 리포트를 찾을 수 없어요"),
