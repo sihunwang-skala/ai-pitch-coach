@@ -423,6 +423,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     if len(raw_frames) != len(frames):
         warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
     timer.stop("motion")
+    deck = deck_messages.parse_slides_text((project or {}).get("slides_text") or "", (project or {}).get("slide_titles"))
+    empty_pages = [str(s["n"]) for s in deck if not s["text"]]
+    if empty_pages:
+        warnings.append("발표 자료에서 본문 글자를 읽지 못한 장: " + ", ".join(empty_pages))
     # ── ⑥ 스크립트: 대본 줄을 말했나, 태그 동작을 제때 했나
     log("대본 태그 판정 중")
     timer.start("script")
@@ -523,7 +527,6 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         log("영상 슬라이드 전환 확인 중")
         timer.start("slide_video")
         try:
-            deck = deck_messages.parse_slides_text((project or {}).get("slides_text"))
             video_marks = slide_video.detect(media, dur, deck, retain_ocr=slide_check.enabled())
             for mark in video_marks:
                 mark["source"] = "video"
@@ -625,7 +628,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 메시지 품질 경고(규칙 코드, 점수 밖 "확인해 보세요", 핵심메시지 S9·구현기록 156). 발표 건이 없으면 None
     from . import msgquality
     report["message_quality"] = msgquality.for_messages(
-        msgs_in, (project or {}).get("slides_text", ""), (project or {}).get("script_text", "")) if project else None
+        msgs_in, project.get("slides_text", ""), project.get("script_text", ""), project.get("slide_titles")) if project else None
     # 말버릇(점수에는 안 씀). 형태소 분석은 이때만 따로 띄운다 — 약 1초 (구현기록 74)
     timer.start("habits")
     report["habits"] = habits.find(words, timeline.get("script", ""), dur)

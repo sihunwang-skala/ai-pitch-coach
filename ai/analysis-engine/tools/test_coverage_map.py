@@ -186,6 +186,24 @@ try:
         check("trust False → 경고", any("가중 없음" in w for w in um["warnings"]), True)
         check("trust False → text에 배점 없음", any("점)" in i["text"] for i in um["items"]), False)
 
+        # OCR로 장을 확인하지 못하면 구간 순서를 장 번호로 쓸 수 없다.
+        deck = {"slides_text": "[슬라이드 1]\n정보 보안 계획\n\n[슬라이드 2]\n운영 지원 전략",
+                "slide_titles": "보안 계획\n운영 전략"}
+        items = [{"id": "S", "name": "보안 계획"}, {"id": "O", "name": "운영 전략"}]
+        visits = [{"n": 1, "dur": 5, "source": "video"}, {"n": 2, "dur": 60, "source": "video"},
+                  {"n": 3, "dur": 7, "source": "video"}]
+        check("미확인 구간만 있으면 배점별 시간 보류", coverage.item_time(items, [], deck, [], visits),
+              ({}, 0, 0, None))
+        speech = [{"text": "정보 보안 계획", "start": 1, "end": 6}]
+        check("미확인 구간은 실제 전사가 있으면 문장으로 추정", coverage.item_time(items, [], deck, speech, visits),
+              ({"S": 5}, 5, 5, "문장"))
+        visits[0]["page"] = visits[2]["page"] = 2
+        check("재방문 2회 합산, 미확인 60초는 연결률 분모에 포함", coverage.item_time(items, [], deck, [], visits),
+              ({"O": 12}, 12, 72, "슬라이드"))
+        manual = [{"n": 1, "dur": 60}, {"n": 2, "dur": 25}]
+        check("사용자가 넘긴 장 번호 유지", coverage.item_time(items, [], deck, [], manual),
+              ({"S": 60, "O": 25}, 85, 85, "슬라이드"))
+
         # ── ⑩ 제안서 맨 위 안내 줄이 붙어도 칸 상태 그대로 ─────────────────
         print("⑩ 예시 세트 안내 줄")
         p_h = c.post("/api/projects", json={"title": "안내 줄", "rfp_text": RFP, "script_text": SCRIPT,

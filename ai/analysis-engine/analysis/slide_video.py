@@ -10,6 +10,7 @@ import tempfile
 from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
+from unicodedata import normalize
 
 import numpy as np
 from scipy import ndimage
@@ -189,7 +190,7 @@ def ocr(media, t, bounds=None, *, with_lines=False):
         raise ValueError("슬라이드 후보 프레임을 읽지 못했습니다")
     result = next(iter(korean_ocr().predict(image)))
     texts = result["rec_texts"]
-    compact = re.sub(r"[^가-힣a-z0-9]", "", "".join(texts).lower())
+    compact = _compact_text("".join(texts))
     if not with_lines:
         return compact
     lines = [{"text": text, "confidence": float(score)} for text, score in zip(texts, result["rec_scores"])]
@@ -210,8 +211,12 @@ def same_text_or_build(before, after, modest_monitor_change=False):
     return len(after) >= 0.9 * len(before) and retained >= 0.9
 
 
+def _compact_text(text):
+    return re.sub(r"[^가-힣a-z0-9]", "", normalize("NFC", text).lower())
+
+
 def text_pairs(text):
-    text = re.sub(r"[^가-힣a-z0-9]", "", text.lower())
+    text = _compact_text(text)
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
