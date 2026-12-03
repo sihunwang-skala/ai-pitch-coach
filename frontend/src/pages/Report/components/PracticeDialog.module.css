@@ -44,12 +44,6 @@
   font-weight: var(--font-weight-medium);
 }
 
-.messageId {
-  margin-right: var(--space-2);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
 .note {
   margin-top: var(--space-3);
   font-size: var(--font-md);

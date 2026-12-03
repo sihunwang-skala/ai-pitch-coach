@@ -111,7 +111,11 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
       }),
     );
     expect(result.cards).toHaveLength(3);
-    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-b', 'scene-c']);
+    expect(result.cards.map((item) => item.key)).toEqual([
+      'scene-a-10',
+      'scene-b-50',
+      'scene-c-90',
+    ]);
     expect(result.cards[0]).toMatchObject({
       source: 'scene',
       messageId: 'M2',
@@ -123,6 +127,46 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     });
   });
 
+  it('제목은 그 시각의 장 번호 · 사람 말로 바꾼 장면 종류, 확실도는 높음·보통 — 메시지 ID·엔진 용어는 안 씀 (12/3 인서 님)', () => {
+    const slideTimeline = {
+      ...MOCK_REPORT.slideTimeline!,
+      slides: [
+        { ...MOCK_REPORT.slideTimeline!.slides[0], page: 7, startSec: 150, endSec: 170 },
+        { ...MOCK_REPORT.slideTimeline!.slides[0], page: 8, startSec: 170, endSec: 200 },
+      ],
+    };
+    const result = coachingCards(
+      report({
+        slideTimeline,
+        scenes: scenes({
+          cards: [
+            { ...card('filler_before_message', 'M1', 161), confidenceBadge: '중' },
+            { ...card('quiet_message', 'M2', 175), confidenceBadge: '상' },
+            card('new_kind', null, 400),
+          ],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => [item.title, item.confidence])).toEqual([
+      ['7장 · 핵심 문장 앞 군말', '확실도 보통'],
+      ['8장 · 작아진 목소리', '확실도 높음'],
+      ['전달', '확실도 높음'],
+    ]);
+    const text = JSON.stringify(result.cards.map((item) => [item.title, item.what, item.next]));
+    expect(text).not.toMatch(/M\d/);
+  });
+
+  it('같은 종류 장면이 두 장이어도 key가 겹치지 않음', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('quiet_message', 'M1', 10), card('quiet_message', 'M2', 40)],
+        }),
+      }),
+    );
+    expect(new Set(result.cards.map((item) => item.key)).size).toBe(2);
+  });
+
   it('고른 목표와 연결된 장면을 먼저 — 그 장면에 목표와 관측을 붙임', () => {
     const result = coachingCards(
       report({
@@ -132,7 +176,7 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
         }),
       }),
     );
-    expect(result.cards.map((item) => item.key)).toEqual(['scene-b', 'scene-a']);
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-b-50', 'scene-a-10']);
     expect(result.cards[0].plan).toEqual(PAUSE);
     expect(result.cards[0].observation).toEqual(OBSERVED);
     expect(result.cards[1].plan).toBeNull();
@@ -167,9 +211,10 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
       t1: null,
       // 메시지 글은 리포트의 메시지 목록에서
       messageText: '6개월 안에 전환',
-      next: PAUSE.instruction,
+      title: '고른 목표 판단 보류',
+      next: null, // 고른 행동은 목표 상자에만
     });
-    expect(result.cards.map((item) => item.key)).toEqual(['plan-M1', 'scene-a', 'scene-b']);
+    expect(result.cards.map((item) => item.key)).toEqual(['plan-M1', 'scene-a-10', 'scene-b-50']);
   });
 
   it('장면 없이 목표대로 한(OBSERVED) 선택 결과는 엔진 장면 뒤로 — 고칠 장면을 밀어내지 않음 (#327 은주 님)', () => {
@@ -188,7 +233,7 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
         }),
       }),
     );
-    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-b', 'plan-M1']);
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a-50', 'scene-b-90', 'plan-M1']);
   });
 
   it('메시지가 같으면 한 번만 — 장면 두 장·emphasis와 outcome이 같은 메시지여도', () => {
@@ -207,7 +252,7 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
       }),
     );
     // M3는 목표대로 해서(OBSERVED) 장면 뒤로, 그래도 한 장만
-    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'plan-M3']);
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a-10', 'plan-M3']);
     expect(result.cards[1].t0).toBe(70);
   });
 
@@ -216,7 +261,7 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     const result = coachingCards(
       report({ scenes: scenes({ cards: [card('a', null, 10), same, card('c', null, 30)] }) }),
     );
-    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-c']);
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a-10', 'scene-c-30']);
   });
 
   it('옛 리포트(scenes 없음)는 기존 요약 규칙(deliveryVerdict)을 3장 안에서', () => {

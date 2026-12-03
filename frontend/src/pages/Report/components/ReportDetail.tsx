@@ -8,8 +8,8 @@ import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { checkRows, contextLabel, messageRows } from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
-import { PlanBox, SpanButton } from './CoachingCards';
-import { EvidenceCards } from './EvidenceCards';
+import { PlanBox } from './CoachingCards';
+import { EvidenceCards, SeekButton } from './EvidenceCards';
 import { ItemScores } from './ItemScores';
 import { ScoreSummary } from './ScoreSummary';
 import styles from './ReportDetail.module.css';
@@ -81,9 +81,7 @@ function StrategyChecks({ report }: { report: ReportWithScenes }) {
             <li key={`${index}-${row.id}`} className={styles.item}>
               <p className={styles.itemHead}>
                 <span className={`${shared.chip} ${shared[row.tone]}`}>{row.status}</span>
-                <span className={styles.itemLabel}>
-                  {row.id} · {row.label}
-                </span>
+                <span className={styles.itemLabel}>{row.label}</span>
               </p>
               {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
               {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
@@ -116,15 +114,12 @@ function MessageList({
       <ul className={styles.list}>
         {rows.map((row) => (
           <li key={row.messageId} className={styles.item}>
-            <p className={styles.itemHead}>
-              <span className={styles.messageId}>{row.messageId}</span>
-              <span className={styles.itemLabel}>{row.text ?? '메시지 글을 찾지 못했어요'}</span>
-            </p>
+            <p className={styles.itemLabel}>“{row.text ?? '메시지 글을 찾지 못했어요'}”</p>
             <p className={styles.sub}>
               {row.t0 === null ? (
                 row.hold
               ) : (
-                <SpanButton t0={row.t0} t1={null} canSeek={canSeek} onSeek={onSeek} />
+                <SeekButton sec={row.t0} label="장면 보기" canSeek={canSeek} onSeek={onSeek} />
               )}
             </p>
             {row.observed !== null && <p className={styles.sub}>{row.observed}</p>}
