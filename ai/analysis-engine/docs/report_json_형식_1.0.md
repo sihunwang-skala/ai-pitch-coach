@@ -216,3 +216,54 @@ API에서는 똑같이 받는다.
 
 - ~~4절 1번 군말, 2번 용어~~ → 11/8 완료. 군말은 받아 적은 것 + 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어"(구현기록 41, `events.fillers[].source`가 `words`/`sound`), 용어는 전사문을 고치지 않고 판정할 때 영어를 한글 소리로 비교(구현기록 40)
 - 실패 리포트의 `error.code`는 지금 파이썬 예외 이름(`RuntimeError` 등)이다. 정해 둔 코드는 `MediaUrlExpired`(영상 주소 만료, 새 주소로 다시 요청), `VideoTooLong`·`VideoLengthUnknown`(영상 길이, 다시 요청해도 같음) 세 개. 정해진 목록이 필요하면 말해 달라.
+
+## 형식 1.9 · 메시지 구간 관측
+
+`emphasis[]`는 회차에 저장된 메시지마다 기존 시각·단서에 아래 값을 더한다. 숫자 발언만 있는 행의 `message_id`와 `message_text`는 null이다. 기존 `cue_count`·`aligned`의 의미와 점수는 유지한다. 과거에 저장한 장면은 새 필드가 없을 수 있다.
+
+| 필드 | 의미 |
+| --- | --- |
+| message_text | 이 회차의 messages.checks에 저장된 메시지 원문 |
+| cues_expected / cues_measurable / cues_observed | 후보 4개 / null이 아닌 후보 수 / 참인 후보 수. 내부 진단용 |
+| rate_ratio | 구간 음절/초를 겹치지 않는 10초 창의 중앙값으로 나눈 값. 군말 음절과 1초 이상 쉼을 제외. 20음절 미만·비교 불가면 null |
+| pause_before | 직전 단어 끝에서 문장 시작까지의 간격(초). 앞 단어가 없으면 null |
+| labels | 메시지 숫자, request 발화의 R1 요청 표현, 평가 시작 30초와 종료 60초를 기준으로 수치 전달·요청·도입·마무리를 이 순서로 부여 |
+| selected_plan / plan_observation | C9 선택 행동과 관측. 선택 기록이 없으면 둘 다 null |
+
+`context`는 회차별 상황 목록이다. 참여형의 `engagement` 연결(W-E7·W-B2)은 요청 라벨을 만들지 않는다.
+
+### 선택한 행동의 결과 (C9, W-E8 연동)
+
+`coaching_outcomes[]`에는 **회차를 만들 때 선택한** 메시지별 행동과 관측 결과가 한 건씩 들어간다. 백엔드는 `ReportView.scenes.coachingOutcomes[]`로 전달하고 화면은 `messageId`로 연결한다. 선택을 건너뛴 메시지는 목록에서 빠진다. 옛 리포트에 목록이 없으면 빈 목록으로 읽는다.
+
+| 엔진 필드 | 리포트에서 읽는 방법 |
+| --- | --- |
+| `message_id` | 해당 회차에 고정한 메시지 ID |
+| `selected_plan` | 선택한 `kind`, 안내 문구 `instruction`, 대본 인용 `anchor_text` |
+| `plan_observation` | `status`는 `OBSERVED`, `NOT_OBSERVED`, `UNAVAILABLE` 중 하나. `value`, `unit`, `reason`은 관측 결과에 따라 null일 수 있다. |
+| `t0`, `t1` | 원본 영상에서 메시지 구간의 시작·끝(초). 구간을 찾지 못하면 둘 다 null이며 영상 이동을 제공하지 않는다. |
+
+아래는 쉼을 선택한 메시지가 1차 녹화에서 발견되지 않은 경우다. 화면에는 고른 행동과 보류 이유를 보여 준다. 영상 시각이 있는 `emphasis` 행은 추가하지 않는다.
+
+```json
+{
+  "coaching_outcomes": [
+    {
+      "message_id": "M1",
+      "selected_plan": {
+        "kind": "PAUSE",
+        "instruction": "두 문장 사이에서 잠깐 쉬어 보세요.",
+        "anchor_text": "정답률 기준은 95% 이상입니다. 미달 항목은 확대하지 않습니다."
+      },
+      "plan_observation": {
+        "status": "UNAVAILABLE",
+        "value": null,
+        "unit": null,
+        "reason": "이 회차에서 이 메시지를 말한 구간을 찾지 못했어요."
+      },
+      "t0": null,
+      "t1": null
+    }
+  ]
+}
+```

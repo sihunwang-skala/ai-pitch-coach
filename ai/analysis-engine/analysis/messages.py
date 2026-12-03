@@ -234,11 +234,49 @@ def _pptx_title(slide, slide_height, cover):
     return " ".join(text for _, _, text in leaders)
 
 
+def _take_pptx_tables(slide):
+    """표를 꺼내 XML에서 분리한다. 이후 본문 수집이 표 셀을 중복해서 읽지 않는다."""
+    tables = []
+    for graphic in slide.findall(".//{*}graphicData"):
+        for table in graphic.findall("./{*}tbl"):
+            rows = [["\n".join(_paragraphs(cell)) for cell in row.findall("./{*}tc")]
+                    for row in table.findall("./{*}tr")]
+            if rows:
+                tables.append({"header": rows[0], "rows": rows[1:]})
+            graphic.remove(table)
+    return tables
+
+
+def _table_text(table):
+    """기존 slides_text 소비자가 각 수치의 머리글과 원문 조건을 함께 볼 수 있게 한다."""
+    headers = [" ".join(cell.split()) for cell in table["header"]]
+    used = set()
+    for row in table["rows"]:
+        parts = []
+        for col, cell in enumerate(row):
+            value = " ".join(cell.split())
+            if value:
+                header = headers[col] if col < len(headers) else ""
+                parts.append(f"{header}: {value}" if header else value)
+                used.add(col)
+        if parts:
+            yield " · ".join(parts)
+    # 값이 한 번도 없는 열이나 머리글만 있는 표도 원문의 글을 보존한다.
+    unused = [header for i, header in enumerate(headers) if header and i not in used]
+    if unused:
+        yield " · ".join(unused)
+
+
+def table_lines(table):
+    """표 하나 → "머리글: 값 · …" 줄 목록(지원 님 W-J4 _table_text와 같은 줄). 대본 다시 쓰기 재료(W-E6)가 씀."""
+    return list(_table_text(table))
+
+
 def pptx_slides(path):
     """pptx를 풀어 슬라이드별 글자와 발표자 노트를 꺼낸다 (python-pptx 없이 XML에서 a:t).
 
     입력: pptx 파일 경로
-    출력: [{n: 발표 순서 번호(1부터), text: 슬라이드 글자, notes: 노트 글자(없으면 ""), hidden: 숨긴 슬라이드면 True}]
+    출력: [{n, text: 슬라이드 본문과 머리글·값을 연결한 표 원문, tables: 머리글·데이터 행, notes: 노트 글자, hidden}]
     - 순서: ppt/presentation.xml의 슬라이드 목록(sldIdLst) 순서. 파일 이름(slide3.xml) 순서는 슬라이드를 옮기면
       발표 순서와 달라진다 (구현기록 34의 의심 6번, 38에서 고침). 목록을 못 읽으면 파일 이름 순서
     - 숨긴 슬라이드: 슬라이드 XML 맨 앞 <p:sld … show="0"> 이면 hidden. n은 숨긴 것도 세는 PowerPoint 번호
@@ -265,7 +303,11 @@ def pptx_slides(path):
         cover = True
         for i, part in enumerate(order, 1):
             slide = ET.fromstring(z.read(part))
-            entry = {"n": i, "text": "\n".join(_paragraphs(slide)), "notes": "",
+            tables = _take_pptx_tables(slide)
+            paragraphs = _paragraphs(slide)
+            for table in tables:
+                paragraphs.extend(_table_text(table))
+            entry = {"n": i, "text": "\n".join(paragraphs), "tables": tables, "notes": "",
                      "hidden": slide.get("show") in ("0", "false")}
             title = _pptx_title(slide, slide_height, cover)
             if not entry["hidden"]:
@@ -453,6 +495,62 @@ def slide_titles(slides):
             title = ""
         titles.append(title[:40])
     return titles
+
+
+# ── 메시지 ID 고정 (W-E1, 작업문서 F4 · 12/3 찐최종본) ─────────────────────────────
+# 왜: 예전에는 저장할 때마다 순서대로 M1, M2…를 다시 매겼다. 메시지 하나를 지우거나 순서를 바꾸면 같은 ID가 다른 메시지를
+#     가리켜, 지난 회차와 맞추는 resolved_cards(scenes.py)·goals(goals.py)·부분 연습(C6)·사전 코칭 선택(C9)이 엉뚱한 메시지에 붙었다.
+# 방법: 지금 저장된 메시지와 글(llm.norm: 띄어쓰기·문장부호 무시)이 같으면 그 ID를 그대로 쓰고, 새 글이면 번호를 1 올려 새 ID.
+#      번호는 발표 건의 message_id_seq에 남겨, 지운 번호는 다시 쓰지 않는다(지운 뒤 같은 글을 다시 넣어도 새 번호 — 지난 회차의
+#      그 ID 기록과 섞이지 않게). 같은 글이 두 번 오면 앞의 것만 기존 ID, 뒤의 것은 새 ID(ID가 겹치지 않게)
+def _id_no(mid):
+    """'M12' → 12, 모양이 다르면 0."""
+    m = re.fullmatch(r"M(\d+)", str(mid or ""))
+    return int(m.group(1)) if m else 0
+
+
+_ID_RANGE = re.compile(r"(\d)\s*[~\-–]\s*(?=\d)")  # 범위 "10 - 20"·"10–20" → "10~20" (부호와 구별하려고 먼저 바꿈)
+_ID_NUM = re.compile(r"([-+−]?)\s*(\d+(?:\.\d+)?(?:~\d+(?:\.\d+)?)?)\s*(%|퍼센트|프로)?")  # 부호·숫자·소수·범위·%
+
+
+def _id_key(text):
+    """같은 메시지인지 볼 비교 키 = 띄어쓰기·문장부호를 뺀 글(llm.norm) + 숫자 모양(부호·소수점·범위·%).
+
+    llm.norm만 쓰면 소수점·범위 기호·부호·%까지 지워 "9.5%"↔"95%", "10~20건"↔"1020건"(#325 지원 님 리뷰 1),
+    "-5%"↔"5%", "95%"↔"95"(재리뷰)가 같은 메시지가 돼 다른 수치에 지난 코칭이 붙었다.
+    같게 보는 것: 띄어쓰기·문장 끝 부호, 천 단위 쉼표("1,200"="1200"), 범위의 물결·붙임표, "퍼센트"·"프로"="%"
+    """
+    t = re.sub(r"(?<=\d),(?=\d{3})", "", str(text or ""))
+    t = _ID_RANGE.sub(r"\1~", t)
+    t = re.sub(r"(?<=\d)\s*(퍼센트|프로)", "%", t)  # "95퍼센트" = "95%" (글 비교도 같게)
+    nums = [("-" if sign in "-−" and sign else "+" if sign == "+" else "") + n + ("%" if pct else "")
+            for sign, n, pct in _ID_NUM.findall(t)]
+    return llm.norm(t) + "|" + "|".join(nums)
+
+
+def assign_ids(prev, items, seq=None):
+    """새 메시지 목록에 고정 ID를 붙인다.
+
+    입력: prev 지금 저장된 메시지 [{id, text, …}], items 새로 저장할 메시지 [{text, …}](자르기·개수 제한은 부르는 쪽이 먼저),
+         seq 지금까지 쓴 가장 큰 번호(발표 건의 message_id_seq, 없으면 prev의 가장 큰 번호)
+    출력: (ID를 붙인 새 목록, 새 seq). items의 다른 칸(source·why·slide 등)은 그대로 두고 id만 덮어쓴다
+    """
+    prev = prev or []
+    top = max([_id_no(m.get("id")) for m in prev] + [int(seq or 0)])
+    free = {}  # 글 → 아직 안 쓴 기존 ID (앞에서부터)
+    for m in prev:
+        if _id_no(m.get("id")):
+            free.setdefault(_id_key(m.get("text")), []).append(m["id"])
+    out = []
+    for m in items:
+        same = free.get(_id_key(m.get("text")))
+        if same:
+            mid = same.pop(0)
+        else:
+            top += 1
+            mid = f"M{top}"
+        out.append({**m, "id": mid})
+    return out, top
 
 
 # ── 긴 발표 나눠 뽑기 (구현기록 127, 핵심메시지 S0) ─────────────────────────────

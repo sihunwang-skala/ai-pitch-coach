@@ -1,0 +1,42 @@
+/* components/Skeleton/SkeletonCard.module.css — 회색 자리 흰 카드 (진짜 v4 카드와 같은 바탕·모서리·그림자) */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.title {
+  width: 132px;
+  height: var(--space-4-5);
+}
+
+.chip {
+  width: 64px;
+  height: var(--space-5);
+}
+
+.block {
+  width: 100%;
+  border-radius: var(--radius-lg);
+}
+
+.line {
+  height: var(--space-3);
+}
+
+.bar {
+  display: inline-block;
+  height: var(--space-3);
+}

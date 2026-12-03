@@ -74,6 +74,8 @@ export function useSaveSlideScriptMutation(proposalId: number) {
     onMutate: () => queryClient.cancelQueries({ queryKey: queryKeys.script(proposalId) }),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.script(proposalId), saved);
+      // 대본이 바뀌면 그 장 메시지의 사전 코칭 판본도 바뀜 (서버가 고른 것을 지움) → 다시 받아 옛 선택이 남아 보이지 않게 (#347 리뷰)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.coachingPlans(proposalId) });
     },
   });
 }
@@ -97,7 +99,11 @@ export function useImportScriptMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (file: File) => importScript(proposalId, file),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) }),
+    onSettled: () => {
+      // 대본이 통째로 바뀌니 사전 코칭도 다시 받음 (판본이 바뀜)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.coachingPlans(proposalId) });
+      return queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) });
+    },
   });
 }
 
@@ -125,5 +131,8 @@ export function useDraftBlankSlidesMutation(
         },
         onProgress: (done, total) => onProgress({ done, total }),
       }),
+    // 장마다가 아니라 다 끝난 뒤 한 번만 사전 코칭을 다시 받음 (멈췄어도 저장된 장이 있을 수 있어서 onSettled)
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.coachingPlans(proposalId) }),
   });
 }

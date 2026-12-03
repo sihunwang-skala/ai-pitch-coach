@@ -10,7 +10,8 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router';
-import { Loading, PageHero, Tabs, type TabItem } from '@/components';
+import { PageHero, Tabs, type TabItem } from '@/components';
+import { CompareSkeleton } from '@/pages/Compare/components/CompareSkeleton';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
@@ -243,7 +244,9 @@ export function RehearsalLayout() {
           )}
         </div>
       </div>
-      {isWaitingAttempts ? <Loading /> : <Outlet />}
+      {/* 회차 비교 탭이 회차 목록을 기다리는 동안 도는 표시 대신 회차 비교 회색 자리 (isWaitingAttempts는 회차 비교에서만 참,
+          발표·질의응답 리포트의 받는 중은 각 화면이 그림 — #349 지원 님) */}
+      {isWaitingAttempts ? <CompareSkeleton /> : <Outlet />}
       {isExportOpen && canExport && (
         <ExportDialog
           proposalId={proposalId}
