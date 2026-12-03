@@ -3,7 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { paths } from '@/paths';
 import { useCreateProposalMutation, useUpdateProposalMutation } from '@/queries/proposals';
-import type { ProposalCreateRequest, ProposalDetailResponse } from '@/types/api';
+import { STRATEGIES, STRATEGY_META } from '@/constants/presentationStrategy';
+import type {
+  PresentationStrategy,
+  ProposalCreateRequest,
+  ProposalDetailResponse,
+} from '@/types/api';
 import { countDaysUntil, formatDday } from '@/utils/date';
 import { DeleteProposalDialog } from './DeleteProposalDialog';
 import styles from './NewProposalDialog.module.css';
@@ -25,6 +30,7 @@ interface FormState {
   proposalDueDate: string;
   presentationMinutes: number;
   qaMinutes: number;
+  strategy: PresentationStrategy | ''; // 제안 전략. 안 골랐으면 ''
 }
 
 const INITIAL_FORM: FormState = {
@@ -34,6 +40,7 @@ const INITIAL_FORM: FormState = {
   proposalDueDate: '',
   presentationMinutes: 20,
   qaMinutes: 10,
+  strategy: '',
 };
 
 // 고칠 제안의 값 → 입력 칸 (없는 값은 새 제안의 처음 값)
@@ -45,6 +52,7 @@ function toForm(detail: ProposalDetailResponse): FormState {
     proposalDueDate: detail.proposalDueDate ?? '',
     qaMinutes: detail.qaMinutes ?? INITIAL_FORM.qaMinutes,
     presentationMinutes: detail.presentationMinutes ?? INITIAL_FORM.presentationMinutes,
+    strategy: detail.presentationStrategy ?? '',
   };
 }
 
@@ -62,6 +70,7 @@ function toRequest(form: FormState): ProposalCreateRequest {
     proposalDueDate: form.proposalDueDate || null,
     presentationMinutes: form.presentationMinutes,
     qaMinutes: form.qaMinutes,
+    presentationStrategy: form.strategy === '' ? null : form.strategy,
   };
 }
 
@@ -93,7 +102,8 @@ export function NewProposalDialog({ onClose, editing }: NewProposalDialogProps) 
     form.presentationDate !== initialForm.presentationDate ||
     form.proposalDueDate !== initialForm.proposalDueDate ||
     form.presentationMinutes !== initialForm.presentationMinutes ||
-    form.qaMinutes !== initialForm.qaMinutes;
+    form.qaMinutes !== initialForm.qaMinutes ||
+    form.strategy !== initialForm.strategy;
 
   function change<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -234,6 +244,27 @@ export function NewProposalDialog({ onClose, editing }: NewProposalDialogProps) 
             </select>
           </label>
         </div>
+
+        <label className={styles.field}>
+          <span className={styles.label}>제안 전략</span>
+          <select
+            className={styles.input}
+            value={form.strategy}
+            onChange={(event) =>
+              change('strategy', event.target.value as PresentationStrategy | '')
+            }
+          >
+            <option value="">전략을 골라 주세요 (선택)</option>
+            {STRATEGIES.map((strategy) => (
+              <option key={strategy} value={strategy}>
+                {STRATEGY_META[strategy].label} ({STRATEGY_META[strategy].examples})
+              </option>
+            ))}
+          </select>
+          <span className={styles.fieldHint}>
+            고른 전략에 맞춰 리허설 리포트의 종합 평가를 따로 보여 줘요.
+          </span>
+        </label>
 
         <p className={styles.help}>
           발표 날짜는 메인의 D-day와 ‘내 제안’ 정렬에 써요. 나중에 바꿀 수 있어요.

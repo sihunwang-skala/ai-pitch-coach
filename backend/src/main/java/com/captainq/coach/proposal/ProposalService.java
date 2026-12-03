@@ -99,7 +99,8 @@ public class ProposalService {
                 request.proposalDueDate(),
                 request.presentationDate(),
                 request.presentationMinutes(),
-                request.qaMinutes());
+                request.qaMinutes(),
+                request.presentationStrategy());
     }
 
     // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 줄을 먼저 지우고(FK), 파일·엔진·Q&A 쪽은 커밋 뒤에 지움(파일·Q&A는 실패하면 다시). 없는 제안이면 404

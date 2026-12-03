@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal.dto;
 
+import com.captainq.coach.proposal.PresentationStrategy;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalStatus;
 
@@ -15,6 +16,7 @@ public record ProposalDetailResponse(
         LocalDate presentationDate,
         Integer presentationMinutes,
         Integer qaMinutes,
+        PresentationStrategy presentationStrategy, // 제안 전략. 안 골랐으면 null
         int currentStep,
         ProposalStatus status,
         String engineProjectId,
@@ -30,6 +32,7 @@ public record ProposalDetailResponse(
                 proposal.getPresentationDate(),
                 proposal.getPresentationMinutes(),
                 proposal.getQaMinutes(),
+                proposal.getPresentationStrategy(),
                 proposal.getCurrentStep(),
                 proposal.getStatus(),
                 proposal.getEngineProjectId(),
