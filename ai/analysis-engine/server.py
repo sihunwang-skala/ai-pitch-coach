@@ -3,7 +3,9 @@
 실행: .venv/bin/uvicorn server:app --port 8000   →  http://localhost:8000
 """
 import asyncio
-from contextlib import asynccontextmanager
+from collections import deque
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 import hmac
 import json
 import logging
@@ -12,6 +14,8 @@ import os
 import queue
 import re
 import shutil
+import signal
+import sys
 import subprocess
 import tempfile
 import media_archive as archive
@@ -19,8 +23,6 @@ import threading
 import time
 import traceback
 import uuid
-from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -29,16 +31,18 @@ import httpx
 import numpy as np
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pypdf.errors import PyPdfError
+from starlette.formparsers import MultiPartException
 
 from analysis import audio as A
-from analysis import clock
+from analysis import clock, timeline as timeline_schema
 from analysis.clock import KST, kst
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts, plans, practice, slide_reference
+from analysis import messages as M, plans, practice
+from analysis.document_limits import MAX_RESULT_BYTES
+from analysis.document_worker import pdf_text, pdf_text_pages  # offline evaluation tools
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -84,6 +88,8 @@ import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않�
 
 @asynccontextmanager
 async def lifespan(app):
+    if not ENGINE_TOKEN and not local_without_token():
+        raise RuntimeError("ENGINE_TOKEN must be configured before starting the analysis engine")
     # 첫 정리를 끝낸 뒤 복구 작업이 분석 잠금을 잡도록 한다.
     purge_old_media()
     _resume_unfinished()
@@ -176,7 +182,7 @@ def _media_seconds(media, stop_after=None, timeout=300):
     프로세스가 0이 아닌 상태로 끝나면(깨진 파일) 또는 timeout초가 지나면 중간까지 읽은 값을 쓰지 않고 None"""
     import subprocess
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(media)],
+        r = subprocess.run(["ffprobe", "-v", "error", *A.MEDIA_INPUT_OPTIONS, "-show_entries", "format=duration", "-of", "csv=p=0", str(media)],
                            capture_output=True, text=True, timeout=60)
         out = r.stdout.strip()
         if r.returncode == 0 and out and out != "N/A" and float(out) > 0:
@@ -184,7 +190,7 @@ def _media_seconds(media, stop_after=None, timeout=300):
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     try:
-        proc = subprocess.Popen(["ffprobe", "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
+        proc = subprocess.Popen(["ffprobe", "-v", "error", *A.MEDIA_INPUT_OPTIONS, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0",
                                  str(media)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     except OSError:
         return None
@@ -219,14 +225,15 @@ def _media_seconds(media, stop_after=None, timeout=300):
 def _check_length(media):
     """MAX_VIDEO_MIN을 넘으면 VideoTooLong, 길이를 못 재면 VideoLengthUnknown. 0이면 확인하지 않는다."""
     if MAX_VIDEO_MIN <= 0:
-        return
+        return None
     limit = MAX_VIDEO_MIN * 60
     sec = _media_seconds(media, stop_after=limit)
     if sec is None:
         raise VideoLengthUnknown("영상 길이를 확인하지 못함 — 파일이 깨졌거나 읽을 수 없는 형식(mp4로 다시 올려 주세요)")
     if sec > limit:
         # 패킷을 흘려 읽을 때는 상한을 넘는 순간 멈춰 실제 길이를 모르므로 "넘음"만 적는다
-        raise VideoTooLong(f"영상이 {MAX_VIDEO_MIN:g}분을 넘음 — {MAX_VIDEO_MIN:g}분 이하로 올려 주세요")
+        raise VideoTooLong(f"영상이 {limit / 60:g}분을 넘음 — {limit / 60:g}분 이하로 올려 주세요")
+    return sec
 
 
 class MediaUrlExpired(RuntimeError):
@@ -250,10 +257,11 @@ def _url_expired(url):
         return False
 
 
-def _download(url, dest):
+def _download(url, dest, max_mb=None):
     """주소에서 영상을 받아 dest에 쓴다. 넘겨주기(redirect)는 따라가지 않는다(허용 호스트 밖으로 새지 않게).
     오류 문구에 주소의 ?뒤가 들어가지 않게 직접 만든다."""
-    limit = MEDIA_MAX_MB * 1024 * 1024
+    max_mb = MEDIA_MAX_MB if max_mb is None else max_mb
+    limit = max_mb * 1024 * 1024
     got = 0
     if _url_expired(url):
         raise MediaUrlExpired(f"영상 주소 만료(대기 중) ({_safe_url(url)})")
@@ -270,12 +278,12 @@ def _download(url, dest):
             except ValueError:
                 declared = 0
             if declared > limit:
-                raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                raise MediaRejected(f"영상이 {max_mb}MB를 넘음")
             with dest.open("wb") as f:
                 for chunk in r.iter_bytes(1024 * 1024):
                     got += len(chunk)
                     if got > limit:
-                        raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                        raise MediaRejected(f"영상이 {max_mb}MB를 넘음")
                     f.write(chunk)
     except httpx.HTTPError as e:
         dest.unlink(missing_ok=True)
@@ -323,12 +331,12 @@ def _run(sid, media, timeline, title, url=None):
             _download(url, media)
         # 길이 확인은 lock 밖·받아 적기 전에: 긴 영상이 앞 작업을 기다리게 하거나 GPU·LLM을 쓰기 전에 끝낸다
         job.update(step="영상 길이 확인 중")
-        _check_length(media)
+        duration = _check_length(media)
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
             prev = previous(sid, timeline.get("project_id"), title, job["created"])
-            rep = analyze(media, timeline, title, log=lambda s: job.update(step=s), stage=lambda s: job.update(stage=s),
+            rep = analyze(media, timeline, title, video_seconds=duration, log=lambda s: job.update(step=s), stage=lambda s: job.update(stage=s),
                           words=json.loads(srt.read_text()) if srt.exists() else None, project=project, prev=prev,
                           live=json.loads(live_f.read_text()) if live_f.exists() and not srt.exists() else None)
         rep["id"] = sid
@@ -707,10 +715,14 @@ def _delete_media(d, why, research=True):
 
 
 # 백엔드는 엔진 내부 API를 호출할 때 같은 토큰을 X-Engine-Token에 넣는다.
-ENGINE_TOKEN = os.environ.get("ENGINE_TOKEN") or None
+ENGINE_TOKEN = (os.environ.get("ENGINE_TOKEN") or "").strip() or None
 # GET만: k8s probe(startup·readiness·liveness)는 httpGet = GET. 처음엔 HEAD도 넣었는데 /api/rubric은 GET 라우트만 있어
 # HEAD는 토큰과 상관없이 405 → 예외에 둘 이유가 없어 뺌(#113 리뷰, 구현기록 120)
 TOKEN_FREE = {("GET", "/api/rubric")}
+
+
+def local_without_token():
+    return os.environ.get("ENGINE_LOCAL_NO_AUTH") == "1" and "KUBERNETES_SERVICE_HOST" not in os.environ
 
 
 def _needs_token(request: Request) -> bool:
@@ -720,11 +732,134 @@ def _needs_token(request: Request) -> bool:
     return (request.method, path) not in TOKEN_FREE
 
 
+DOCUMENT_WAIT_SECONDS = 50
+DOCUMENT_WORKER_SECONDS = 60
+DOCUMENT_RECEIVE_SECONDS = 180
+_document_wait_remaining = ContextVar("document_wait_remaining", default=None)
+
+
+@contextmanager
+def _document_wait():
+    # Capacity and project-lock waits share one budget. Receiving a large file has its own clock.
+    budget = _document_wait_remaining.get()
+    started = time.monotonic()
+    try:
+        yield DOCUMENT_WAIT_SECONDS if budget is None else budget
+    finally:
+        if budget is not None:
+            _document_wait_remaining.set(max(0, budget - (time.monotonic() - started)))
+
+
+def _document_busy(detail="다른 문서를 처리 중입니다"):
+    return HTTPException(503, detail, headers={"Retry-After": "5"})
+
+
+class DocumentSlots:
+    """Reserve before waiting. Each release hands its slot directly to the oldest waiter."""
+
+    def __init__(self, active, waiting):
+        self.capacity = active
+        self.max_waiting = waiting
+        self.active = set()
+        self.waiting = deque()
+        self.lock = threading.Lock()
+
+    def reserve(self):
+        with self.lock:
+            if len(self.active) == self.capacity and len(self.waiting) == self.max_waiting:
+                return None
+            ticket = threading.Event()
+            if len(self.active) < self.capacity:
+                self.active.add(ticket)
+                ticket.set()
+            else:
+                self.waiting.append(ticket)
+            return ticket
+
+    def release(self, ticket):
+        with self.lock:
+            if ticket in self.active:
+                self.active.remove(ticket)
+                if self.waiting:
+                    oldest = self.waiting.popleft()
+                    self.active.add(oldest)
+                    oldest.set()
+            else:
+                self.waiting.remove(ticket)
+                ticket.set()  # wake a cancelled request's background wait
+
+
+class DocumentIntake:
+    """Bound multipart spooling before FastAPI constructs UploadFile objects."""
+
+    def __init__(self, app):
+        self.app = app
+        self.slots = DocumentSlots(active=2, waiting=2)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if (scope["type"] != "http" or scope["method"] != "POST" or
+                not (path == "/api/extract" or re.fullmatch(r"/api/projects/[^/]+/slides", path))):
+            return await self.app(scope, receive, send)
+        limit = EXTRACT_MAX_MB * 1024 * 1024 + 64 * 1024  # multipart headers/boundary
+        detail = f"{EXTRACT_MAX_MB}MB 넘는 파일은 받지 않음"
+        size = dict(scope["headers"]).get(b"content-length")
+        if size and (len(size) > 20 or not size.isdigit() or int(size) > limit):
+            return await JSONResponse({"detail": detail}, 400)(scope, receive, send)
+        received = 0
+
+        async def bounded_receive():
+            nonlocal received
+            try:
+                message = await asyncio.wait_for(receive(), timeout=min(30, receive_deadline - time.monotonic()))
+            except asyncio.TimeoutError as exc:
+                # Starlette closes partial files on stream errors. Spring can retry interrupted transfers.
+                raise _document_busy("문서 수신 시간 한도를 넘습니다") from exc
+            if message["type"] == "http.disconnect":
+                raise _document_busy("문서 수신 중 연결이 끊겼습니다")
+            received += len(message.get("body", b""))
+            if received > limit:
+                # Starlette closes all multipart spools when this exception is raised.
+                raise MultiPartException(detail)
+            return message
+
+        async def busy_response():
+            error = _document_busy()
+            await JSONResponse({"detail": error.detail}, error.status_code,
+                               headers=error.headers)(scope, receive, send)
+
+        ticket = self.slots.reserve()
+        if ticket is None:
+            return await busy_response()
+        token = _document_wait_remaining.set(DOCUMENT_WAIT_SECONDS)
+        try:
+            if not ticket.is_set():
+                # Only the two queued requests can wait here. Never read a queued body.
+                with _document_wait() as remaining:
+                    try:
+                        granted = await asyncio.wait_for(asyncio.to_thread(ticket.wait, remaining), remaining)
+                    except asyncio.TimeoutError:
+                        granted = False
+                if not granted:
+                    return await busy_response()
+            receive_deadline = time.monotonic() + DOCUMENT_RECEIVE_SECONDS
+            await self.app(scope, bounded_receive, send)
+        finally:
+            _document_wait_remaining.reset(token)
+            self.slots.release(ticket)
+
+
+app.add_middleware(DocumentIntake)
+_document_slot = DocumentSlots(active=1, waiting=1)
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    if ENGINE_TOKEN and _needs_token(request):
+    if _needs_token(request):
+        if not ENGINE_TOKEN and not local_without_token():
+            return JSONResponse({"detail": "엔진 인증 설정 필요"}, 503)
         given = request.headers.get("x-engine-token", "")
-        if not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
+        if ENGINE_TOKEN and not hmac.compare_digest(given.encode(), ENGINE_TOKEN.encode()):
             return JSONResponse({"detail": "엔진 토큰 필요"}, 401)
     # 다른 사이트가 이 서버로 요청을 보내지 못하게, 바꾸는 요청은 같은 출처만 받는다
     origin = request.headers.get("origin")
@@ -747,7 +882,11 @@ def rubric():
 async def analyze_upload(request: Request):
     # timeline(10Hz 감지 결과)은 파일이 아닌 글자 칸이라 Starlette 기본 한도 1MB에 걸린다.
     # 4분 넘는 영상이면 넘으므로 한도를 올린다 (구현기록 26)
-    form = await request.form(max_part_size=64 * 1024 * 1024)
+    async with request.form(max_part_size=64 * 1024 * 1024, max_files=2, max_fields=12) as form:
+        return await _accept_analysis(form)
+
+
+async def _accept_analysis(form):
     file = form.get("file")
     url = str(form.get("video_url") or "").strip() or None  # S3 presigned GET 등. 있으면 파일 대신 이 주소에서 받는다
     if url:
@@ -758,7 +897,11 @@ async def analyze_upload(request: Request):
     elif not hasattr(file, "file"):
         raise HTTPException(400, "영상 파일이 없음")
     title = str(form.get("title") or "").strip() or "제목 없음"
-    timeline = json.loads(str(form.get("timeline") or "{}"))
+    try:
+        timeline = json.loads(str(form.get("timeline") or "{}"))
+        timeline = timeline_schema.normalize(timeline)
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(400, f"timeline 입력 오류: {str(exc)[:120]}") from exc
     if form.get("attempt_id"):  # 백엔드의 연습 ID. 리포트의 attemptId로 그대로 돌려준다 (팀 요청 3절)
         timeline["attempt_id"] = str(form.get("attempt_id"))[:100]
     # 연구 모드 원자료(구현기록 75): 브라우저가 gzip JSON 파일로 보낸다. 열어 보지 않고 세션 폴더에 그대로 둔다(리포트에 안 넣음)
@@ -903,18 +1046,31 @@ def job(sid: str):
 @app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
          description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step·stage만) / FAILED(실패, error). 성공 행에는 attemptId도")
 def reports():
+    return _report_rows()
+
+
+@app.get("/api/projects/{pid}/reports", tags=["리포트"], summary="발표 건의 리포트 목록")
+def project_reports(pid: str):
+    return _report_rows(pid)
+
+
+def _report_rows(pid=None):
     out = []
     for d in sorted(DATA.iterdir()):
         if not d.is_dir():
+            continue
+        if pid is not None and _list_meta(d).get("project_id") not in (None, pid):
             continue
         saved = _saved_result(d)
         active = jobs.get(d.name)
         if saved is not None:
             _, row = saved
+            if pid is not None and row.get("project_id") != pid:
+                continue
             if row["status"] == "DONE":
                 row["split"] = _list_meta(d).get("split")
             out.append(row)
-        elif active and active["status"] == "running":
+        elif pid is None and active and active["status"] == "running":
             out.append({"id": d.name, "status": "RUNNING", "running": True, "step": active["step"],
                         "stage": active.get("stage")})
     return out
@@ -928,6 +1084,14 @@ def report(sid: str):
     if saved is None:
         raise HTTPException(404)
     return saved[0]
+
+
+@app.get("/api/projects/{pid}/reports/{sid}", tags=["리포트"], summary="해당 발표 건의 리포트 조회")
+def project_report(pid: str, sid: str):
+    result = report(sid)
+    if result.get("project_id") != pid or result.get("id") != sid:
+        raise HTTPException(404)
+    return result
 
 
 def _times(r):
@@ -955,11 +1119,11 @@ def _sweep_live(now=None):
 @app.post("/api/live/sessions", tags=["분석"], summary="실시간 받아 적기 세션 열기",
           description="녹화를 시작할 때 부른다. 돌려준 live_id를 /api/live/transcribe에 붙이면 받아 적은 단어가 쌓이고, "
                       "분석을 올릴 때 timeline.live_caption.live_id로 넘기면 최종 분석이 그 단어를 다시 쓴다")
-def live_session():
+def live_session(request_id: uuid.UUID | None = None):
     now = time.time()
     _sweep_live(now)
-    lid = uuid.uuid4().hex[:12]
-    live_sessions[lid] = {"words": [], "covered": [], "t": now}
+    lid = str(request_id) if request_id is not None else uuid.uuid4().hex[:12]
+    live_sessions.setdefault(lid, {"words": [], "covered": [], "t": now})
     return {"live_id": lid}
 
 
@@ -967,8 +1131,13 @@ def live_session():
 async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = ""):
     """리허설 중 실시간 자막: 브라우저가 자른 16kHz 모노 PCM16 구간(0.2~34초)을 받아 단어 시각을 돌려준다.
     음성은 파일로 저장하지 않는다. live_id가 있으면 단어와 받아 적은 구간을 세션에 쌓는다. (방식 출처: Cue의 /api/live/transcriptions)"""
-    body = await request.body()
-    if len(body) < 6400 or len(body) > 34 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
+    pcm_limit = 34 * 32000
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) > pcm_limit - len(body):
+            raise HTTPException(400, "0.2~34초 PCM16 음성만 받음")
+        body.extend(chunk)
+    if len(body) < 6400 or len(body) % 2 or not 0 <= offset <= 3600:
         raise HTTPException(400, "0.2~34초 PCM16 음성만 받음")  # 조각 30초 + 앞 조각과 겹친 2.5초 (구현기록 56)
     audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
     _sweep_live()
@@ -1121,11 +1290,21 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
 def _probe_audio(path):
     """소리 흐름이 있는 음원으로 해석되나(ffprobe, 파일을 쓰지 않음). ffprobe 자체를 못 돌리면(서버 문제) True — 변환 단계가 503으로 가린다."""
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type",
-                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["ffprobe", "-v", "error", *A.MEDIA_INPUT_OPTIONS, "-select_streams", "a:0",
+                            "-show_entries", "stream=codec_type:format=duration", "-of", "json", str(path)],
+                           capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
-        return True
-    return r.returncode == 0 and "audio" in r.stdout
+        return True  # the independent bounded decoder can still process a legitimate recording
+    if r.returncode:
+        return False
+    probe = json.loads(r.stdout)
+    if not any(stream.get("codec_type") == "audio" for stream in probe.get("streams", [])):
+        return False
+    duration = probe.get("format", {}).get("duration")
+    if duration not in (None, "N/A") and float(duration) > practice.MAX_SEC + 0.5:
+        raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음")
+    return True
+
 
 
 PRACTICE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
@@ -1162,29 +1341,34 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
     if not url:
         raise HTTPException(400, "audio_url이 없음")
     rp = DATA / sid / "report.json"
-    if not rp.exists():
-        raise HTTPException(404, "리포트 없음")
-    report = json.loads(rp.read_text())
-    if practice.message_check(report, mid) is None:
-        raise HTTPException(404, "그 회차 리포트에 없는 메시지")
     out = DATA / sid / "practice" / f"{pid}.json"
-    if out.exists():  # 같은 연습 다시 부름(응답 유실·재시도) → 저장된 결과
-        return json.loads(out.read_text())
+    with project_lock(sid):
+        if not rp.is_file():
+            raise HTTPException(404, "리포트 없음")
+        report = json.loads(rp.read_text())
+        if practice.message_check(report, mid) is None:
+            raise HTTPException(404, "그 회차 리포트에 없는 메시지")
+        if out.exists():
+            return json.loads(out.read_text())
     ext = _check_media_url(url, PRACTICE_PREFIX)
     busy = any(j.get("status") == "running" and j.get("stage") not in (None, "QUEUED") for j in jobs.values())
     if busy or not lock.acquire(blocking=False):
         raise HTTPException(503, "엔진이 리허설 분석 중이라 지금은 다시 말하기를 확인하지 못합니다. 잠시 뒤 다시 시도해 주세요",
                             headers={"Retry-After": "30"})
     try:
-        if out.exists():  # lock을 기다리는 사이 같은 연습이 끝났으면
-            return json.loads(out.read_text())
-        with tempfile.TemporaryDirectory() as d:
+        with project_lock(sid):
+            if not rp.is_file():
+                raise HTTPException(404, "회차가 삭제됨")
+            if out.exists():
+                return json.loads(out.read_text())
+        MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=MEDIA_TMP) as d:
             clip = Path(d) / f"clip{ext}"
             # 받기 실패는 둘로 나눈다(#350 승민 님 W-B5 연결): 같은 녹음으로 다시 하면 되는 실패(주소 만료·네트워크·S3 일시 오류)는
             # 503 — 백엔드가 UPLOADING으로 되돌리고 새 받기 주소로 다시 부른다. 녹음 자체 문제(크기 초과·빈 파일·못 읽는 음원)는 400(확정 실패).
             # 예전엔 모두 400이라 주소가 만료되기만 해도 연습이 FAILED로 끝났고, 망가진 음원은 500이라 다시 시도로 돌았다
             try:
-                _download(url, clip)
+                _download(url, clip, max_mb=10)
             except MediaUrlExpired as e:
                 raise HTTPException(503, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300], headers={"Retry-After": "5"})
             except MediaRejected as e:  # 크기 초과·빈 파일 — 문구가 아니라 형식으로 나눔(#353 승민 님)
@@ -1197,7 +1381,9 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
             if not _probe_audio(clip):
                 raise HTTPException(400, "녹음 파일을 읽지 못함 (해석할 수 없는 음원)")
             try:
-                audio = A.load_audio(clip)
+                audio = A.load_audio(clip, max_seconds=practice.MAX_SEC + 0.5)
+            except A.AudioTooLong as e:
+                raise HTTPException(400, str(e))
             except Exception as e:
                 raise HTTPException(503, f"녹음을 읽는 중 서버 오류 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
         dur = len(audio) / A.SR
@@ -1208,10 +1394,13 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
             tl = json.loads((DATA / sid / "timeline.json").read_text())
         except (OSError, ValueError):
             tl = {}
-        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid))
+        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid), practice.plan_of(tl, mid))
         result.update(practice_id=pid, idempotency_key=str(b.get("idempotency_key") or "")[:200])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        _write_result(out, result)
+        with project_lock(sid):
+            if not rp.is_file():
+                raise HTTPException(404, "회차가 삭제됨")
+            out.parent.mkdir(exist_ok=True)
+            _write_result(out, result)
         return result
     finally:
         lock.release()
@@ -1390,13 +1579,18 @@ def delete_media(sid: str):
 @app.delete("/api/reports/{sid}", tags=["리포트"], summary="회차 전체 지우기")
 def delete_session(sid: str):
     """리허설 하나를 통째로 지운다 (영상, 리포트, 채점)."""
-    d = _sid_dir(sid)
-    if jobs.get(sid, {}).get("status") == "running":
-        raise HTTPException(409, "분석 중에는 지울 수 없음")
-    if archive.archived(d):
-        _delete_media(d, "회차 삭제")
-    shutil.rmtree(d)
-    jobs.pop(sid, None)
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", sid):
+        raise HTTPException(404)
+    with project_lock(sid):
+        d = DATA / sid
+        if jobs.get(sid, {}).get("status") == "running":
+            raise HTTPException(409, "분석 중에는 지울 수 없음")
+        if d.is_dir():
+            name = archive.archived(d)
+            if name:
+                archive.request("DELETE", d, name)
+            shutil.rmtree(d)
+        jobs.pop(sid, None)
     return {"ok": True}
 
 
@@ -1538,7 +1732,11 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     refresh_only=true는 같은 원본을 새 추출기로 한 번 다시 읽는다. 이미 처리했으면 204, 저장된 대본은 보존한다.
     보정 중 원본을 판독할 수 없으면 오래된 본문·제목을 비우고 400을 돌려준다. 일시적인 처리 실패는 다음 회차에 재시도한다.
     """
-    with project_lock(pid):
+    lock = project_lock(pid)
+    with _document_wait() as remaining:
+        if not lock.acquire(timeout=remaining):
+            raise _document_busy()
+    try:
         pr = get_project(pid)
         if refresh_only and not needs_slide_refresh(pr):
             return Response(status_code=204)
@@ -1550,25 +1748,15 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
                 pr.update(slides_text="", slide_titles="", slide_extractor_version=SLIDE_EXTRACTOR_VERSION)
                 save_project(pr)
             raise
+    finally:
+        lock.release()
 
 
 def _extract_project_slides(pr, file, replace_script, refresh_only):
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
     if suffix not in (".pptx", ".pdf"):
         raise HTTPException(400, "pptx 또는 pdf만 받음")
-    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
-        shutil.copyfileobj(file.file, tmp)
-        tmp.flush()
-        # 망가진 파일은 예전엔 500 → 백엔드가 "엔진 연결 실패"로 보고 분석 때마다 다시 보냄. 사용자 파일 문제이니 400 (PR #100 리뷰, 구현기록 107)
-        # zip이 아닌 pptx(BadZipFile), 슬라이드 XML이 빠진 pptx(KeyError), 잘린·암호 pdf(pypdf 오류) 등 읽기 중 나는 오류를 모두 400으로
-        try:
-            if suffix == ".pptx":
-                slides, hidden = M.visible_pptx_slides(tmp.name)
-            else:
-                slides, hidden = M.load_slides(tmp.name), 0
-        except (BadZipFile, ParseError, PyPdfError, UnicodeError, KeyError) as e:
-            raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
-        refs = slide_reference.pdf_references(tmp.name, len(slides)) if suffix == ".pdf" else []
+    slides, hidden, refs = _parse_upload("slides", file)
     # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
     pages_without_text = [s["n"] for s in slides if not s["text"].strip()]
     if len(pages_without_text) == len(slides) and not any(s.get("notes") for s in slides):
@@ -1703,9 +1891,10 @@ def coaching_plan_suggest(pid: str, body: dict = Body(..., examples=[{
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
 def delete_project(pid: str):
+    if not re.fullmatch(r"[0-9a-f]{8}", pid):
+        raise HTTPException(404)
     with project_lock(pid):
-        get_project(pid)
-        (PROJECTS / f"{pid}.json").unlink()
+        (PROJECTS / f"{pid}.json").unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -1738,35 +1927,55 @@ def make_strategy(pid: str):
     return {"ok": True}
 
 
-def pdf_text(reader):
-    """PDF 글자 뽑기. 띄어쓰기를 제어 문자(\\x01)로 넣은 PDF는 pypdf가 그 문자를 버려 띄어쓰기가 사라진다
-    (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다.
-    글을 못 뽑은 쪽은 건너뛴다 (pdf_text_pages)."""
-    return pdf_text_pages(reader)[0]
-
-
-def pdf_text_pages(reader):
-    """pdf_text와 같고, 글을 못 뽑아 건너뛴 쪽 번호(1부터)도 같이 돌려준다 → (글, [쪽 번호]).
-    한 쪽이 실패해도 나머지 쪽은 살린다 (12/3 배포: 156쪽 제안서의 83·105쪽에서 pypdf LimitReachedError
-    "Reached maximum number of tokens per stream" → 예전엔 파일 전체가 400이 되어 제안서 글이 비고 질의응답이 막혔다).
-    다 실패하면 빈 글 → /api/extract의 "글자를 거의 찾지 못함" 검사가 그대로 400을 준다"""
-    pdf_fonts.restore_korean_cmaps(reader)
-    pieces, failed = [], []
-    for number, page in enumerate(reader.pages, start=1):
+def _run_document_worker(kind, path):
+    output = path.parent / "result.json"
+    proc = subprocess.Popen([sys.executable, "-m", "analysis.document_worker", kind, str(path), str(output)],
+                            cwd=ROOT, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        status = proc.wait(timeout=DOCUMENT_WORKER_SECONDS)
+    except subprocess.TimeoutExpired:
         try:
-            pieces.append(pdf_fonts.extract_page_text(page))
-        except Exception as e:  # pypdf는 망가진 쪽마다 여러 예외를 던진다 (한도·파싱·글꼴)
-            failed.append(number)
-            pieces.append("")
-            # 쪽마다는 debug, 끝에 요약 한 줄만 warning (많이 실패하면 로그가 쪽 수만큼 쌓여서, #307 승민 님)
-            logging.getLogger(__name__).debug("PDF %d쪽 글 뽑기 실패, 건너뜀: %s", number, type(e).__name__)
-    if failed:
-        logging.getLogger(__name__).warning("PDF %d쪽 중 %d쪽을 건너뜀: %s", len(reader.pages), len(failed), failed)
-    return "\n\n".join(pieces).strip(), failed
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        raise HTTPException(504, "문서를 읽는 시간이 초과됐습니다")
+    if status == -signal.SIGXCPU:
+        raise HTTPException(400, "문서 처리 CPU 한도를 초과했습니다")
+    if status > 0:
+        raise HTTPException(503, "문서 처리 워커에서 오류가 발생했습니다")
+    if status < 0 or not output.is_file() or output.stat().st_size > MAX_RESULT_BYTES:
+        raise HTTPException(400, "문서 처리 자원 한도를 넘습니다")
+    return json.loads(output.read_bytes())
 
 
-PDF_SKIP_LIMIT = 0.5  # /api/extract: 글을 못 읽은 쪽이 절반을 넘으면 400 (그 아래는 그 쪽만 건너뛰고 skipped_pages로 알림)
-# 10%였다가 50%로 (#307 승민 님): 백엔드는 400을 받으면 빈 글로 넣어서, 9쪽 중 1쪽만 실패해도 8쪽 글을 다 버리게 됨 → 일부라도 주는 쪽이 나음
+def _parse_upload(kind, file):
+    src = file.file
+    src.seek(0, 2)
+    if src.tell() > EXTRACT_MAX_MB * 1024 * 1024:
+        raise HTTPException(400, f"{EXTRACT_MAX_MB}MB 넘는 파일은 받지 않음")
+    src.seek(0)
+    MEDIA_TMP.mkdir(parents=True, exist_ok=True)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".pptx", ".doc", ".docx", ".hwp", ".hwpx", ".txt", ".md"}:
+        suffix = ".txt"  # legacy plain-text uploads without a recognized suffix
+    ticket = _document_slot.reserve()
+    if ticket is None:
+        raise _document_busy()
+    try:
+        with _document_wait() as remaining:
+            if not ticket.wait(remaining):
+                raise _document_busy()
+        with tempfile.TemporaryDirectory(dir=MEDIA_TMP) as tmp:
+            path = Path(tmp) / ("source" + suffix)
+            with path.open("wb") as dest:
+                shutil.copyfileobj(src, dest, 256 * 1024)
+            reply = _run_document_worker(kind, path)
+            if "error" in reply:
+                raise HTTPException(reply["status"], reply["error"])
+            return reply["result"]
+    finally:
+        _document_slot.release(ticket)
 
 
 @app.post("/api/extract")
@@ -1781,62 +1990,4 @@ def extract_text(file: UploadFile = File(...)):
       표는 행마다 " | "). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.
     DOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
-    # async가 아닌 def: PDF·hwp·docx 해석은 동기 코드라 async 안에서 돌면 큰 파일을 읽는 동안 이벤트 루프가 멈춰 진행률 조회·health까지
-    # 기다린다(#295 승민·인서 님 리뷰 P2). def면 FastAPI가 스레드풀에서 돌린다. 안에서 await할 것이 없다(file.file만 씀).
-    # 크기는 받은 임시 파일에서 재고, 통째로 메모리에 읽지 않는다(320MB까지 받게 되어서, 12/3). Starlette가 1MB 넘는 올림 파일은
-    # 디스크 임시 파일에 두므로 hwp·hwpx·docx·pdf는 그 파일을 그대로 읽는다. 글 파일(txt·md)만 바이트로 읽는다
-    src = file.file
-    src.seek(0, 2)
-    size = src.tell()
-    src.seek(0)
-    name = (file.filename or "").lower()
-    if size > EXTRACT_MAX_MB * 1024 * 1024:
-        raise HTTPException(400, f"{EXTRACT_MAX_MB}MB 넘는 파일은 받지 않음")
-    head = src.read(8)
-    src.seek(0)
-    if name.endswith(".doc"):
-        raise HTTPException(400, "예전 워드(doc) 파일은 읽지 못함. PDF나 docx로 저장해서 올려 주세요")
-    if name.endswith((".hwp", ".hwpx")):
-        # 한글 파일(구현기록 189). 확장자와 속이 달라도(hwpx를 .hwp로 저장 등) 앞 바이트로 형식을 고른다 — zip이면 hwpx
-        from analysis import hwp as H
-        try:
-            text = H.hwpx_text(src) if head[:2] == b"PK" else H.hwp_text(src)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        if len(text) < 20:
-            raise HTTPException(400, "한글 파일에서 글자를 거의 찾지 못함 (본문이 그림이거나 비어 있음)")
-        return {"text": text, "pages": None, "chars": len(text)}
-    if name.endswith(".docx"):
-        try:
-            text = M.docx_text(src)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        if len(text) < 20:
-            raise HTTPException(400, "docx에서 글자를 거의 찾지 못함 (본문이 그림이거나 비어 있음)")
-        return {"text": text, "pages": None, "chars": len(text)}
-    if name.endswith(".pdf"):
-        from pypdf import PdfReader
-        try:
-            reader = PdfReader(src)
-            (text, skipped), pages = pdf_text_pages(reader), len(reader.pages)
-        except Exception as e:
-            raise HTTPException(400, f"PDF를 읽지 못함: {e}")
-        # 못 읽은 쪽이 많으면 반쪽짜리 글로 조용히 넘어가지 않게 예전처럼 거절 (12/3)
-        if len(skipped) > PDF_SKIP_LIMIT * pages:
-            raise HTTPException(400, f"{pages}쪽 PDF 중 {len(skipped)}쪽에서 글을 읽지 못함. 원본에서 PDF를 다시 만들거나 docx로 올려 주세요")
-        if len(text) < 20 * max(1, pages):
-            raise HTTPException(400, f"{pages}쪽 PDF에서 글자를 거의 찾지 못함 (스캔한 이미지 PDF일 수 있음)")
-        ok = len(re.findall(r"[가-힣A-Za-z0-9.,%()\-:/·]", text)) / max(1, len(re.sub(r"\s", "", text)))
-        if ok < 0.7:
-            raise HTTPException(400, f"PDF 글자가 깨져서 나옴 (정상 글자 {ok:.0%}). 글꼴 정보가 없는 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 글을 복사해 붙여 넣으세요")
-        # 정상 글자처럼 보여도 엉뚱한 한글 몇 개로 몰린 글(예: "한한한 연연연")은 깨진 글꼴 PDF (구현기록 106)
-        bad = M.hangul_garbled(text)
-        if bad:
-            raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. 원본(한글·워드)에서 PDF를 다시 만들거나 docx로 올려 주세요")
-        return {"text": text, "pages": pages, "chars": len(text), "skipped_pages": skipped}
-    data = src.read()
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("cp949", errors="replace")  # 한글 윈도우 텍스트 파일
-    return {"text": text, "pages": None, "chars": len(text)}
+    return _parse_upload("extract", file)

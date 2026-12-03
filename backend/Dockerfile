@@ -21,7 +21,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        libreoffice-impress fonts-nanum fonts-liberation2 fonts-crosextra-carlito \
+        util-linux libreoffice-impress fonts-nanum fonts-liberation2 fonts-crosextra-carlito \
     && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --gid 10001 appuser \

@@ -1,5 +1,7 @@
 package com.captainq.coach.proposal;
 
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -31,7 +33,7 @@ public class ProposalAccessInterceptor implements HandlerInterceptor {
         try {
             proposalAccess.check(Long.valueOf(value));
         } catch (NumberFormatException e) {
-            return true; // 숫자가 아니면 컨트롤러가 400 (GlobalExceptionHandler)
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
         return true;
     }

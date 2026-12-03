@@ -1,6 +1,8 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.document.DocumentWorker;
+import java.nio.file.Path;
 import com.captainq.coach.global.exception.ErrorCode;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -25,7 +27,11 @@ import java.util.stream.Collectors;
 @Component
 public class ScriptFileReader {
 
-    public String read(String fileName, byte[] content) {
+    public String read(String fileName, Path source) {
+        return DocumentWorker.script(fileName, source);
+    }
+
+    public String parse(String fileName, byte[] content) {
         String lowerName = fileName == null ? "" : fileName.toLowerCase();
         try {
             if (lowerName.endsWith(".txt") || lowerName.endsWith(".md")) {
@@ -40,6 +46,7 @@ public class ScriptFileReader {
             }
             if (lowerName.endsWith(".pdf")) {
                 try (PDDocument document = Loader.loadPDF(content)) {
+                    if (document.getNumberOfPages() > DocumentWorker.MAX_PAGES) throw new IOException("page count");
                     return new PDFTextStripper().getText(document);
                 }
             }

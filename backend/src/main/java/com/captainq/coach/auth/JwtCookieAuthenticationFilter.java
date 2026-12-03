@@ -27,6 +27,7 @@ public class JwtCookieAuthenticationFilter extends OncePerRequestFilter {
 
     private final AuthTokenService tokenService;
     private final UserRepository userRepository;
+    private final AuthService authService;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -36,6 +37,10 @@ public class JwtCookieAuthenticationFilter extends OncePerRequestFilter {
                 .ifPresent(session -> {
                     if (!isCurrent(session)) {
                         request.setAttribute(REVOKED_COOKIE, Boolean.TRUE);
+                        return;
+                    }
+                    // 시연 계정 운영 제한 (develop) — 막힌 계정은 로그인 안 한 것으로만 봄
+                    if (!authService.canUseSession(session.principal().userId())) {
                         return;
                     }
                     var authentication = UsernamePasswordAuthenticationToken.authenticated(

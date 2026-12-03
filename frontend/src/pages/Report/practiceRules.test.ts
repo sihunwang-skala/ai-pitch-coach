@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import type { PracticeResult, PracticeView } from '@/types/api';
+import { MOCK_REPORT } from '@/mocks/attempts';
+import type { Plan, ReportWithScenes } from './sceneTypes';
 import {
   MAX_RECORD_SEC,
   audioContentType,
@@ -17,6 +19,7 @@ import {
   latestDone,
   pauseText,
   pickRecorderMime,
+  practiceLine,
   rateText,
   shouldAutoStop,
   submitPractice,
@@ -411,5 +414,80 @@ describe('결과 비교표 문장', () => {
     expect(rateText(RESULT)).toBe('원래 6.1 → 이번 5.2 음절/초');
     expect(rateText({ ...RESULT, original: null })).toBe('이번 5.2 음절/초');
     expect(rateText({ ...RESULT, rateSps: null, original: null })).toBe('재지 못했어요');
+  });
+});
+
+describe('practiceLine — 읽을 대사의 처음 값 (12/4 은주 님)', () => {
+  const PAUSE: Plan = {
+    kind: 'PAUSE',
+    instruction: '첫 문장을 마친 뒤 0.5~1초 쉬고 다음 문장을 이어 말해 보세요.',
+    anchorText:
+      '구축은 6개월 안에 / 끝냅니다.\r\n\n[화면 가리키기] 기존 업무는 // 멈추지 않습니다.',
+  };
+
+  function reportWith(
+    emphasisPlan: Plan | null,
+    outcomePlan: Plan | null = null,
+    messageId = 'M1',
+  ): ReportWithScenes {
+    const row = {
+      messageId,
+      sentenceIdx: 0,
+      t0: 10,
+      t1: 14,
+      selectedPlan: emphasisPlan,
+      planObservation: null,
+    };
+    const outcome = {
+      messageId,
+      selectedPlan: outcomePlan,
+      planObservation: null,
+      t0: null,
+      t1: null,
+    };
+    return {
+      ...MOCK_REPORT,
+      scenes: {
+        emphasis: [row],
+        coachingOutcomes: outcomePlan === null ? [] : [outcome],
+      },
+    } as unknown as ReportWithScenes;
+  }
+
+  it('쉼 목표면 대본 두 줄 — 끊어 읽기 표시·무대 지시·빈 줄을 빼고 줄바꿈은 둠', () => {
+    expect(practiceLine(reportWith(PAUSE), 'M1', '6개월 안에 끝냅니다')).toBe(
+      '구축은 6개월 안에 끝냅니다.\n기존 업무는 멈추지 않습니다.',
+    );
+  });
+
+  it('숫자 사이 슬래시는 남기고 띄어 쓴 분수는 붙임 (#379 은주 님)', () => {
+    const fraction: Plan = {
+      ...PAUSE,
+      anchorText: '시범 대상은 전체의 1 / 2입니다. / 다음은 일정입니다.\n12/4까지 // 끝냅니다.',
+    };
+    expect(practiceLine(reportWith(fraction), 'M1', '메시지')).toBe(
+      '시범 대상은 전체의 1/2입니다. 다음은 일정입니다.\n12/4까지 끝냅니다.',
+    );
+  });
+
+  it('emphasis에 없으면 coachingOutcomes의 쉼 목표', () => {
+    expect(practiceLine(reportWith(null, PAUSE), 'M1', '메시지')).toBe(
+      '구축은 6개월 안에 끝냅니다.\n기존 업무는 멈추지 않습니다.',
+    );
+  });
+
+  it('쉼이 아닌 목표·다른 메시지의 목표·장면 없음은 메시지 글', () => {
+    const volume: Plan = { ...PAUSE, kind: 'VOLUME' };
+    expect(practiceLine(reportWith(volume), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(reportWith(PAUSE, null, 'M2'), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(MOCK_REPORT as ReportWithScenes, 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(MOCK_REPORT as ReportWithScenes, 'M1', null)).toBe('');
+  });
+
+  it('빼고 나니 비었거나 300자를 넘으면 메시지 글', () => {
+    const empty: Plan = { ...PAUSE, anchorText: '[손 들기] // \n /' };
+    const long: Plan = { ...PAUSE, anchorText: `${'가'.repeat(200)}.\n${'나'.repeat(120)}.` };
+    expect(practiceLine(reportWith(empty), 'M1', '메시지')).toBe('메시지');
+    expect(practiceLine(reportWith(long), 'M1', '메시지')).toBe('메시지');
   });
 });

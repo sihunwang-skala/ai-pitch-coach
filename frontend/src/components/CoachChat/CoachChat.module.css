@@ -466,3 +466,8 @@
     display: none;
   }
 }
+
+/* 창이 띄운 안내(토스트)를 감싼 칸 — 상자 없이 안내만 그대로 (창 밖 누르기에서 창 안으로 보려고 감쌈) */
+.toastSlot {
+  display: contents;
+}

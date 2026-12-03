@@ -37,6 +37,12 @@ public class QaQuestionService {
         // 제안을 잠그고 읽음 — 질문을 빠르게 두 번 저장해서 두 요청이 동시에 "지우고 넣기"를 하면 질문이 두 벌 남을 수 있음 → 한쪽씩 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        // 저장할 때마다 모든 행에 새 ID가 생긴다. 방금 읽은 순서와 ID가 바뀌면 해당 편집은 오래된 판이다.
+        List<Long> currentIds = qaQuestionRepository.findAllByProposalIdOrderByOrderNoAsc(proposalId)
+                .stream().map(QaQuestion::getId).toList();
+        if (!currentIds.equals(request.expectedIds())) {
+            throw new BusinessException(ErrorCode.QA_QUESTIONS_CHANGED);
+        }
         qaQuestionRepository.deleteAllByProposalId(proposalId);
 
         // 보낸 순서대로 새 질문을 만들어 한 목록에 모은 뒤 한 번에 저장 (순서 번호가 필요해서 인덱스 for)

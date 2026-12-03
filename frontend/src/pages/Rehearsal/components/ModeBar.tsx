@@ -13,6 +13,13 @@ interface ModeBarProps {
 export function ModeBar({ proposalId, mode, attemptLabel, attemptNo }: ModeBarProps) {
   const navigate = useNavigate();
 
+  // 지금 보고 있는 쪽을 다시 누르면 아무것도 하지 않음
+  // (실시간 발표 중에 '실시간 발표'를 누르면 장치 확인으로 돌아가 녹화가 사라졌음)
+  function go(target: ModeBarProps['mode']) {
+    if (target === mode) return;
+    navigate(target === 'live' ? paths.rehearsal(proposalId) : paths.rehearsalUpload(proposalId));
+  }
+
   return (
     <div className={styles.bar}>
       <div className={styles.tabs} role="tablist" aria-label="리허설 방식">
@@ -22,7 +29,7 @@ export function ModeBar({ proposalId, mode, attemptLabel, attemptNo }: ModeBarPr
           role="tab"
           aria-selected={mode === 'live'}
           className={`${styles.tab} ${styles.live}`}
-          onClick={() => navigate(paths.rehearsal(proposalId))}
+          onClick={() => go('live')}
         >
           실시간 발표
         </button>
@@ -31,7 +38,7 @@ export function ModeBar({ proposalId, mode, attemptLabel, attemptNo }: ModeBarPr
           role="tab"
           aria-selected={mode === 'upload'}
           className={styles.tab}
-          onClick={() => navigate(paths.rehearsalUpload(proposalId))}
+          onClick={() => go('upload')}
         >
           영상 올리기
         </button>

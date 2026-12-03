@@ -32,7 +32,8 @@ class FakeTTS:
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
 
 @pytest.fixture
-def voice(monkeypatch):
+def voice(monkeypatch, tmp_path):
+    monkeypatch.setenv("QA_VOICE_USAGE_DB", str(tmp_path / "usage.db"))
     monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
     monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 1e9)          # these tests send whole answers at once; the pacing limit has its own test
     stt, tts = FakeSTT(), FakeTTS()
@@ -67,6 +68,72 @@ class Screen:
         self.send("FINISH_ANSWER")
 
 def ticket(c): return c.post("/api/talk/a1/ticket", headers=H).json()["ticket"]
+
+def test_active_socket_expires_at_absolute_deadline(voice, monkeypatch):
+    c, _, _ = voice
+    monkeypatch.setattr("qa_lab.service.app.MAX_PRACTICE_S", 0.15)
+    monkeypatch.setattr("qa_lab.service.app.IDLE_S", 1.0)
+    with c.websocket_connect("/ws/voice") as ws:
+        Screen(ws).send("AUTH", ticket=ticket(c))
+        for _ in range(8):
+            ws.send_bytes(SILENT[:640])
+            time.sleep(0.01)
+        started = time.monotonic()
+        assert ws.receive()["type"] == "websocket.close"
+        assert time.monotonic() - started < 0.8
+
+
+def test_answer_budget_stops_before_another_transcription(voice, monkeypatch):
+    c, stt, _ = voice
+    monkeypatch.setattr("qa_lab.service.app.MAX_ANSWER_STARTS", 1)
+    with c.websocket_connect("/ws/voice") as ws:
+        screen = Screen(ws)
+        screen.send("AUTH", ticket=ticket(c))
+        screen.send("START")
+        screen.until_done()
+        screen.answer()
+        screen.until_done()
+        calls = stt.calls
+        screen.send("START_ANSWER")
+        screen.until(lambda event: event["type"] == "ERROR")
+        assert stt.calls == calls
+
+
+def test_daily_audio_limit_survives_new_voice_ticket(voice):
+    c, stt, _ = voice
+    c.app.state.talks.voice_usage.limit = len(LOUD)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws)
+        s.send("AUTH", ticket=ticket(c))
+        s.send("START")
+        s.until_done()
+        s.answer(seconds=1)
+        s.until_done()
+        end_receipt(s)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws)
+        s.send("AUTH", ticket=ticket(c))
+        s.send("START")
+        s.until_done()
+        s.send("START_ANSWER")
+        calls = stt.calls
+        ws.send_bytes(LOUD)
+        assert "오늘" in s.until(lambda e: e["type"] == "ERROR")[-1]["message"]
+        assert stt.calls == calls
+
+
+def test_daily_usage_persists_and_racing_charges_share_one_limit(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from qa_lab.service.talks import DailyVoiceUsage
+
+    monkeypatch.setenv("QA_VOICE_USAGE_DB", str(tmp_path / "usage.db"))
+    assert DailyVoiceUsage(1).admit("1", 16000)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: DailyVoiceUsage(1).admit("1", 16000), range(2)))
+    assert sorted(results) == [False, True]
+    assert not DailyVoiceUsage(1).admit("1", 2)
+    assert DailyVoiceUsage(1).admit("2", 32000)
+
 
 def end_receipt(s):
     s.send("END_SESSION", report_ack=True)
@@ -564,3 +631,35 @@ def test_an_answer_is_cut_in_on_at_most_twice_in_a_row(voice, monkeypatch):
         s.send("START_ANSWER")                                              # an answer given through to the button starts the count again
         for _ in range(5): ws.send_bytes(LOUD)
         s.until(lambda e: e["type"] == "USER_SPEAKING"); assert len(calls) == 3
+
+def test_audio_credit_expires_after_idle_and_transcription_is_fair(monkeypatch):
+    from types import SimpleNamespace
+    from qa_lab.service import voice as protocol
+
+    async def check():
+        release = asyncio.Event()
+        class BlockingSTT:
+            def __init__(self):
+                self.calls = 0
+            async def transcribe(self, pcm, hint):
+                self.calls += 1
+                await release.wait()
+                return "문장"
+        talk = SimpleNamespace(passage="연습")
+        stt = BlockingSTT()
+        first = protocol.VoiceSession(talk, None, stt, None, None, None)
+        second = protocol.VoiceSession(talk, None, stt, None, None, None)
+        first.state = "listening"
+        first.pace_at -= 600
+        await first.audio(SILENT * 4)
+        assert not first.buf
+        jobs = [asyncio.create_task(first._hear(LOUD)) for _ in range(4)]
+        await asyncio.sleep(0)
+        assert stt.calls == protocol.STT_PER_SESSION
+        jobs.append(asyncio.create_task(second._hear(LOUD)))
+        await asyncio.sleep(0)
+        assert stt.calls == protocol.STT_PER_SESSION + 1
+        release.set()
+        await asyncio.gather(*jobs)
+
+    asyncio.run(check())

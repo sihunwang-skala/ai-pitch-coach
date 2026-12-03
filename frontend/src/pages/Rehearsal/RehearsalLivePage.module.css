@@ -125,9 +125,25 @@
   justify-content: flex-end;
 }
 
-.footnote {
-  font-size: var(--font-md);
-  color: var(--color-text-sub);
+/* 녹화를 시작한 뒤의 버튼 줄 — 질의응답 연습 화면처럼 가운데 동그란 버튼, 오른쪽 끝에 작은 버튼 */
+.controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.controlsMain {
+  display: flex;
+  grid-column: 2;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.controlsEnd {
+  display: flex;
+  grid-column: 3;
+  justify-content: flex-end;
 }
 
 /* 태블릿 이하 — 지표 카드를 카메라 아래로 */

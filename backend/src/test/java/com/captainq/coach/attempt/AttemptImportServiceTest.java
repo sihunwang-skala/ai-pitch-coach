@@ -54,7 +54,7 @@ class AttemptImportServiceTest {
     @Test
     void 연결된_프로젝트의_리포트만_후보에_포함한다() {
         when(proposal.getEngineProjectId()).thenReturn("ours");
-        when(engine.fetchReports()).thenReturn(List.of(row("a", "ours"), row("b", "other"), row("c", null)));
+        when(engine.fetchReports("ours")).thenReturn(List.of(row("a", "ours"), row("b", "other"), row("c", null)));
         assertThat(service.getImportCandidates(1L)).extracting(ImportCandidateResponse::engineReportId)
                 .containsExactly("a");
     }
@@ -63,18 +63,27 @@ class AttemptImportServiceTest {
     @ValueSource(strings = {"{}", "{\"project_id\":\"other\"}"})
     void 발표_건이_없거나_다른_리포트는_거절한다(String json) {
         when(proposal.getEngineProjectId()).thenReturn("ours");
-        when(engine.fetchReport("report")).thenReturn(json);
+        when(engine.fetchProjectReport("ours", "report")).thenReturn(json);
         assertImportRejected(ErrorCode.REPORT_PROJECT_MISMATCH);
         verifyNoInteractions(attempts);
     }
 
     @Test
     void 같은_발표_건의_리포트를_저장한다() {
-        String json = "{\"project_id\":\"ours\"}";
+        String json = "{\"project_id\":\"ours\",\"id\":\"report\"}";
         when(proposal.getEngineProjectId()).thenReturn("ours");
-        when(engine.fetchReport("report")).thenReturn(json);
+        when(engine.fetchProjectReport("ours", "report")).thenReturn(json);
         service.importFromEngine(1L, request);
         verify(attempts).saveImported(eq(1L), eq("report"), any(), eq(json));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"project_id\":\"ours\"}", "{\"project_id\":\"ours\",\"id\":\"other\"}"})
+    void 요청한_ID와_다르면_저장하지_않는다(String json) {
+        when(proposal.getEngineProjectId()).thenReturn("ours");
+        when(engine.fetchProjectReport("ours", "report")).thenReturn(json);
+        assertImportRejected(ErrorCode.REPORT_ID_MISMATCH);
+        verifyNoInteractions(attempts);
     }
 
     private void assertImportRejected(ErrorCode expected) {

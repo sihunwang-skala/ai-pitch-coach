@@ -11,6 +11,13 @@ import java.util.Optional;
 
 public interface LiveSessionRepository extends JpaRepository<LiveSession, Long> {
 
+    // Serialize reservations across all proposals owned by one account, including on multiple app instances.
+    @Query(value = "select id from users where id = :owner for update", nativeQuery = true)
+    Long lockOwner(@Param("owner") Long owner);
+
+    long countByProposalOwnerIdAndExternalAiConsentedAtAfter(Long owner, java.time.LocalDateTime since);
+    long countByProposalOwnerIdAndEndedAtIsNullAndExternalAiConsentedAtAfter(Long owner, java.time.LocalDateTime since);
+
     Optional<LiveSession> findByEngineLiveId(String engineLiveId);
 
     // 조각을 저장할 때 줄을 잠금: 조각 요청이 겹쳐도 대기 단어를 하나씩 이어 붙이게

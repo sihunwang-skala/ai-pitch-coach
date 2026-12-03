@@ -126,7 +126,18 @@ class ProposalDeleteIntegrationTest {
         assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
         assertThat(objectStorage.findSize("proposals/" + other + "/RFP/v1.pdf")).contains(1L);
         assertThat(proposalRepository.findById(other)).isPresent();
-        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty(); // 다 지워서 정리 작업도 안 남음
+        assertThat(otherPending(id)).isEmpty();
+        var staging = cleanupTaskRepository.findAllByProposalId(id).getFirst();
+        String lateKey = staging.getTarget() + "RFP/late.pdf";
+        objectStorage.put(lateKey, new byte[]{5}, "application/pdf");
+        jdbcTemplate.update("update proposal_cleanup_task set next_attempt_at = ? where id = ?",
+                LocalDateTime.now().minusMinutes(1), staging.getId());
+        proposalCleanup.retryDue();
+        assertThat(objectStorage.findSize(lateKey)).isEmpty();
+        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from proposal_cleanup_receipt where task_id=? and completed_at>=created_at",
+                Long.class, staging.getId())).isOne();
         verify(engineClient).deleteLiveSession("live-del-1"); // 엔진 받아쓰기 세션도 지움
     }
 
@@ -139,7 +150,7 @@ class ProposalDeleteIntegrationTest {
 
         mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
 
-        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        List<ProposalCleanupTask> left = otherPending(id);
         assertThat(left).singleElement().satisfies(task -> {
             assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.ENGINE_LIVE_SESSION);
             assertThat(task.getTarget()).isEqualTo("live-del-2");
@@ -150,7 +161,7 @@ class ProposalDeleteIntegrationTest {
         when(engineClient.deleteLiveSession("live-del-2")).thenReturn(true); // 엔진이 다시 됨
         proposalCleanup.run(left.getFirst().getId());
 
-        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
+        assertThat(otherPending(id)).isEmpty();
     }
 
     @Test
@@ -164,7 +175,7 @@ class ProposalDeleteIntegrationTest {
         mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent()); // 요청은 성공
 
         assertThat(proposalRepository.findById(id)).isEmpty();
-        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        List<ProposalCleanupTask> left = otherPending(id);
         assertThat(left).singleElement().satisfies(task -> {
             assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
             assertThat(task.getTarget()).isEqualTo("slides/" + id + "/");
@@ -176,7 +187,7 @@ class ProposalDeleteIntegrationTest {
         reset(objectStorage); // 저장소가 다시 됨
         proposalCleanup.run(left.getFirst().getId());
 
-        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty();
+        assertThat(otherPending(id)).isEmpty();
         assertThat(objectStorage.findSize("slides/" + id + "/5-v1/1.jpg")).isEmpty();
     }
 
@@ -196,7 +207,7 @@ class ProposalDeleteIntegrationTest {
         mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
 
         String folder = "videos/" + attemptId + "/";
-        List<ProposalCleanupTask> left = cleanupTaskRepository.findAllByProposalId(id);
+        List<ProposalCleanupTask> left = otherPending(id);
         assertThat(left).singleElement().satisfies(task -> { // 처음 정리는 다 끝났고 늦은 작업만 남음
             assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
             assertThat(task.getTarget()).isEqualTo(folder);
@@ -209,14 +220,24 @@ class ProposalDeleteIntegrationTest {
 
         proposalCleanup.retryDue(); // 아직 시각 전이라 안 함
         assertThat(objectStorage.findSize(folder + "1/original.webm")).isPresent();
-        assertThat(cleanupTaskRepository.findAllByProposalId(id)).hasSize(1);
+        assertThat(otherPending(id)).hasSize(1);
 
         jdbcTemplate.update("update proposal_cleanup_task set next_attempt_at = ? where id = ?", // 시각이 지남
                 LocalDateTime.now().minusMinutes(1), left.getFirst().getId());
         proposalCleanup.retryDue();
 
         assertThat(objectStorage.findSize(folder + "1/original.webm")).isEmpty();
-        assertThat(cleanupTaskRepository.findAllByProposalId(id)).isEmpty(); // 한 번 지우면 끝
+        assertThat(otherPending(id)).isEmpty(); // 한 번 지우면 끝
+    }
+
+    private List<ProposalCleanupTask> otherPending(long proposalId) {
+        String staging = "proposals/staging/" + proposalId + "/";
+        List<ProposalCleanupTask> pending = cleanupTaskRepository.findAllByProposalId(proposalId);
+        assertThat(pending).filteredOn(t -> staging.equals(t.getTarget())).singleElement().satisfies(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getNextAttemptAt()).isAfter(LocalDateTime.now().plusHours(2));
+        });
+        return pending.stream().filter(t -> !staging.equals(t.getTarget())).toList();
     }
 
     private Cookie login(int n) throws Exception {

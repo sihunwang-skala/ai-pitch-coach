@@ -50,7 +50,7 @@ export class LiveCapture {
     if (!this.recording || this.closed) return;
     const start = this.recordedFrames / this.context.sampleRate;
     this.recordedFrames += samples.length;
-    this.chunker.push(samples, start);
+    if (this.sender !== null) this.chunker.push(samples, start);
     this.meter.push(samples, start);
   }
 
@@ -70,9 +70,9 @@ export class LiveCapture {
   }
 
   // 녹화 시작·이어서 하기(true), 일시정지(false). 처음 시작할 때 받아쓰기 세션을 엶
-  setRecording(recording: boolean, api: LiveCaptionApi): void {
+  setRecording(recording: boolean, api?: LiveCaptionApi): void {
     if (this.closed) return;
-    if (recording && this.sender === null) this.sender = new LiveCaptionSender(api);
+    if (recording && api && this.sender === null) this.sender = new LiveCaptionSender(api);
     if (recording) void this.context.resume();
     this.recording = recording;
   }

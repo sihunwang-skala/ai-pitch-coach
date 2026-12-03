@@ -242,7 +242,7 @@ public class DocumentService {
         return documentRepository.findByProposalIdAndType(proposalId, type)
                 .map(document -> {
                     DocumentTempFile content = documentStorage.readToTempFile(document.getStorageKey());
-                    return new DocumentFile(document.getFileName(), document.getVersion(), content.path());
+                    return new DocumentFile(document.getFileName(), document.getVersion(), content);
                 });
     }
 

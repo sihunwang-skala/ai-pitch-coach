@@ -7,6 +7,17 @@ import java.util.Optional;
 
 public interface VideoRepository extends JpaRepository<Video, Long> {
 
+    interface SavedRecording {
+        Long getAttemptId();
+        Long getVideoId();
+    }
+
+    @org.springframework.data.jpa.repository.Query("select v.attempt.id as attemptId, v.id as videoId from Video v "
+            + "where v.attempt.proposal.id = :proposalId and v.attempt.status = com.captainq.coach.attempt.AttemptStatus.UPLOADING "
+            + "and v.status = com.captainq.coach.video.VideoStatus.UPLOADED "
+            + "order by case when v.timelineKey is null then 0 else 1 end, v.id")
+    List<SavedRecording> savedRecordings(@org.springframework.data.repository.query.Param("proposalId") Long proposalId);
+
     // 회차 하나의 영상 전체 (회차 취소 때 같이 지우려고)
     List<Video> findAllByAttemptId(Long attemptId);
 

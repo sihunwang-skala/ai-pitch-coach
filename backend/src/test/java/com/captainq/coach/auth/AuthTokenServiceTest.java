@@ -19,7 +19,7 @@ class AuthTokenServiceTest {
 
     static AuthProperties props(String secret, Duration ttl) {
         AuthProperties.Client off = new AuthProperties.Client("", "");
-        return new AuthProperties("http://localhost:5173", secret, ttl, true, true, "",
+        return new AuthProperties("http://localhost:5173", secret, ttl, true, true,
                 new AuthProperties.Cookie("captainq_auth", true),
                 new AuthProperties.OAuth2("http://localhost:5173", off));
     }

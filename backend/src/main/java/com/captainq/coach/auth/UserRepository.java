@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Long> {
@@ -20,4 +21,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") long id);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = :id AND (lower(u.email) IN (:reserved)
+                  OR NOT EXISTS (SELECT 1 FROM retired_demo_account r WHERE r.user_id = u.id))
+            )
+            """, nativeQuery = true)
+    boolean canAccessProduction(@Param("id") long id, @Param("reserved") Collection<String> reservedEmails);
 }

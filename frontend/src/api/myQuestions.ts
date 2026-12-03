@@ -15,9 +15,8 @@ export function getMyQuestions(proposalId: number): Promise<MyQuestion[]> {
 // 목록 전체를 questions로 바꾸고, 저장된 목록을 돌려받음 (빈 배열을 보내면 모두 지움)
 export function updateMyQuestions(
   proposalId: number,
-  questions: { text: string }[],
+  body: MyQuestionsUpdateRequest,
 ): Promise<MyQuestion[]> {
-  const body: MyQuestionsUpdateRequest = { questions };
   if (USE_MOCK) return mockUpdateMyQuestions(proposalId, body);
   return api<MyQuestion[]>(`/api/proposals/${proposalId}/qa-questions`, {
     method: 'PUT',

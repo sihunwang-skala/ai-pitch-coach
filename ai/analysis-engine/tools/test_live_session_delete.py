@@ -17,6 +17,13 @@ import server  # noqa: E402
 
 def main():
     c = TestClient(server.app)
+    from uuid import uuid4
+    key = str(uuid4())
+    response = c.post("/api/live/sessions", params={"request_id": key})
+    assert response.json() == {"live_id": key}
+    server.live_sessions[key]["words"].append({"word": "보존"})
+    assert c.post("/api/live/sessions", params={"request_id": key}).json() == response.json()
+    assert server.live_sessions[key]["words"] == [{"word": "보존"}]
     lid = c.post("/api/live/sessions").json()["live_id"]
     server.live_sessions[lid]["words"] = [{"word": "안녕하십니까", "start": 0.0, "end": 1.0}]
     server.live_sessions[lid]["covered"] = [[0.0, 1.0]]

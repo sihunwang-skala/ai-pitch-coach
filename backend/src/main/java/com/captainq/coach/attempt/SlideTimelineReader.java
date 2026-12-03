@@ -24,26 +24,33 @@ final class SlideTimelineReader {
 
     static SlideTimeline read(JsonNode report) {
         JsonNode slides = report.path("slides");
-        if (!slides.isArray() || slides.isEmpty()) {
+        if (!slides.isArray() || slides.isEmpty() || slides.size() > TimelineLimits.MAX_SLIDES) {
             return null; // 장 구분 없이 분석한 리포트
         }
         List<Double> perSecondSpm = perSecond(report.path("series").path("spm"));
         List<SlideSpan> spans = new ArrayList<>();
         boolean estimated = false;
+        int barsLeft = TimelineLimits.MAX_SECONDS / BAR_SEC + TimelineLimits.MAX_SLIDES;
+        Double duration = second(report.path("duration"));
         int order = 0;
         for (JsonNode slide : slides) {
             order++;
-            Double start = number(slide.path("start"));
-            Double end = number(slide.path("end"));
+            Double start = second(slide.path("start"));
+            Double end = second(slide.path("end"));
+            if (end != null && duration != null) {
+                end = Math.min(end, duration);
+            }
+            List<Integer> bars = start == null || end == null ? List.of() : speedBars(perSecondSpm, start, end, barsLeft);
+            barsLeft -= bars.size();
             JsonNode spm = slide.path("spm");
             spans.add(new SlideSpan(order, page(slide), blankToNull(text(slide.path("title"))), start, end,
-                    number(slide.path("dur")), slide.path("improve").asInt(0),
+                    second(slide.path("dur")), slide.path("improve").asInt(0),
                     spm.isNumber() ? Integer.valueOf(spm.asInt()) : null,
                     slide.path("skipped").asBoolean(false),
-                    start == null || end == null ? List.of() : speedBars(perSecondSpm, start, end)));
+                    bars));
             estimated |= slide.path("estimated").asBoolean(false);
         }
-        return new SlideTimeline(number(report.path("duration")), FAST_SPM, BAR_SEC, estimated, spans);
+        return new SlideTimeline(duration, FAST_SPM, BAR_SEC, estimated, spans);
     }
 
     /**
@@ -51,9 +58,16 @@ final class SlideTimelineReader {
      * perSecondSpm.get(i) = i초~i+1초의 말 속도 (말이 없으면 null)
      */
     static List<Integer> speedBars(List<Double> perSecondSpm, double start, double end) {
+        return speedBars(perSecondSpm, start, end, TimelineLimits.MAX_SECONDS / BAR_SEC + 1);
+    }
+
+    private static List<Integer> speedBars(List<Double> perSecondSpm, double start, double end, int limit) {
+        if (!TimelineLimits.validSecond(start) || !TimelineLimits.validSecond(end) || start >= end) {
+            return List.of();
+        }
         List<Integer> bars = new ArrayList<>();
         // 칸 시작 초: start를 내림한 초부터 BAR_SEC씩, end 전까지 (12.4~31.0 → 12, 17, 22, 27)
-        for (int barStart = (int) Math.floor(start); barStart < end; barStart += BAR_SEC) {
+        for (int barStart = (int) Math.floor(start); barStart < end && bars.size() < limit; barStart += BAR_SEC) {
             double sum = 0;
             int count = 0;
             // 이 칸의 초: barStart ~ barStart+BAR_SEC-1. 단 장 끝(end)과 1초 값 목록 길이를 넘지 않게
@@ -79,12 +93,12 @@ final class SlideTimelineReader {
      * 영상에서 찾은 장이 아니거나 시각으로 못 찾으면 엔진 값 그대로
      */
     static Integer pageAt(JsonNode slides, Integer engineSlide, Double startSec) {
-        if (startSec == null) {
+        if (startSec == null || !TimelineLimits.validSecond(startSec) || !slides.isArray() || slides.size() > TimelineLimits.MAX_SLIDES) {
             return engineSlide;
         }
         for (JsonNode slide : slides) {
-            Double start = number(slide.path("start"));
-            Double end = number(slide.path("end"));
+            Double start = second(slide.path("start"));
+            Double end = second(slide.path("end"));
             if (start != null && end != null && start <= startSec && startSec < end) {
                 return "video".equals(text(slide.path("source"))) ? page(slide) : engineSlide;
             }
@@ -104,13 +118,21 @@ final class SlideTimelineReader {
     private static List<Double> perSecond(JsonNode array) {
         List<Double> values = new ArrayList<>();
         for (JsonNode value : array) {
+            if (values.size() >= TimelineLimits.MAX_SECONDS + 1) {
+                break;
+            }
             values.add(number(value));
         }
         return values;
     }
 
+    private static Double second(JsonNode node) {
+        Double value = number(node);
+        return value != null && TimelineLimits.validSecond(value) ? value : null;
+    }
+
     private static Double number(JsonNode node) {
-        return node.isNumber() ? node.asDouble() : null;
+        return node.isNumber() && Double.isFinite(node.asDouble()) ? node.asDouble() : null;
     }
 
     private static String text(JsonNode node) {

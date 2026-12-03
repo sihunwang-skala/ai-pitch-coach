@@ -24,15 +24,20 @@ export interface SlideMessage {
   text: string;
 }
 
-// 이 장에 들어간 메시지 (스크립트 키워드의 slideNos 기준) — 이 메시지들만 사전 코칭을 받아 옴
+// 이 장에 띄울 메시지 (스크립트 키워드의 coachingSlideNo 기준, 백엔드 #378) — 이 메시지들만 사전 코칭을 받아 옴
+// slideNos(글자 그대로 들어간 장)는 엔진 메시지가 대본에 그대로 없으면 비어서 쓰지 않음. 키워드 확인 칸은 계속 slideNos를 씀
+// coachingSlideNo가 없는(undefined) 예전 응답은 예전처럼 slideNos로 — #378보다 화면이 먼저 나가거나 백엔드만 되돌려도
+// 보이던 카드가 사라지지 않게 (#380 지원 님 리뷰). null은 서버가 '띄울 장 없음'이라고 정한 것이라 숨김
 // 메시지 ID는 백엔드가 실어 준 엔진 고정 ID(keyword.messageId)만 씀. 엔진 W-E1부터 지운 번호를 다시 쓰지 않아서
 // 목록 순서로 만들면 다른 메시지의 코칭이 열림 (#330 은주 님). ID가 없는 옛 키워드는 사전 코칭을 보여 주지 않음
 export function slideMessages(keywords: ScriptKeyword[], slideNo: number): SlideMessage[] {
   return keywords.flatMap((keyword) => {
     const messageId = keyword.messageId ?? null;
-    return messageId !== null && keyword.slideNos.includes(slideNo)
-      ? [{ messageId, text: keyword.text }]
-      : [];
+    const onSlide =
+      keyword.coachingSlideNo === undefined
+        ? keyword.slideNos.includes(slideNo)
+        : keyword.coachingSlideNo === slideNo;
+    return messageId !== null && onSlide ? [{ messageId, text: keyword.text }] : [];
   });
 }
 

@@ -22,6 +22,8 @@ const STAGES_WHILE_POLLING: AnalysisStage[] = ['QUEUED', 'TRANSCRIBING', 'MEASUR
 const POLLS_UNTIL_DONE = STAGES_WHILE_POLLING.length + 1; // 상태를 몇 번 물으면 끝나는지 (5초 간격이면 약 20초)
 
 interface MockAttempt {
+  proposalId?: number;
+  savedVideoId?: number;
   status: AttemptStatusResponse;
   polls: number;
   videoSource: VideoSource; // 회차 목록에 그대로 나옴
@@ -56,7 +58,10 @@ function findAttempt(attemptId: number): MockAttempt {
   return restored;
 }
 
-export function mockCreateAttempt(videoSource: VideoSource): Promise<AttemptStatusResponse> {
+export function mockCreateAttempt(
+  videoSource: VideoSource,
+  proposalId?: number,
+): Promise<AttemptStatusResponse> {
   const attemptId = nextAttemptId++;
   const status: AttemptStatusResponse = {
     attemptId,
@@ -65,12 +70,22 @@ export function mockCreateAttempt(videoSource: VideoSource): Promise<AttemptStat
     failReason: null,
     stage: null,
   };
-  attempts.set(attemptId, { status, polls: 0, videoSource, rehearsedAt: nowLocal() });
+  attempts.set(attemptId, { status, proposalId, polls: 0, videoSource, rehearsedAt: nowLocal() });
   return delay({ ...status });
+}
+
+export function mockSaveRecording(
+  attemptId: number,
+  videoId: number,
+): Promise<AttemptStatusResponse> {
+  const attempt = findAttempt(attemptId);
+  attempt.savedVideoId = videoId;
+  return delay({ ...attempt.status });
 }
 
 export function mockStartAnalysis(attemptId: number): Promise<AttemptStatusResponse> {
   const attempt = findAttempt(attemptId);
+  delete attempt.savedVideoId;
   attempt.status = { ...attempt.status, status: 'ANALYZING', stage: null };
   attempt.polls = 0;
   return delay({ ...attempt.status });
@@ -129,12 +144,14 @@ const MOCK_FINISHED_ATTEMPTS: AttemptSummary[] = [
 ];
 
 // 1~3번 제안은 예시 회차(끝난 발표 3개)가 있고, 그 밖(4번 · 새로 만든 제안)은 없음 → 질의응답 연습 잠김 화면을 볼 수 있음
-// 이 모드에서 새로 만든 회차는 제안을 가리지 않고 모든 제안에 보임 (연습용이라 제안별로 나누지 않음)
+// 새로 만든 회차는 해당 제안의 목록에서만 보인다.
 export function mockGetAttempts(proposalId: number): Promise<AttemptSummary[]> {
   const finished = proposalId <= 3 ? MOCK_FINISHED_ATTEMPTS : [];
   const created: AttemptSummary[] = [...attempts.values()]
+    .filter((attempt) => attempt.proposalId === undefined || attempt.proposalId === proposalId)
     .filter(({ status }) => status.attemptNo > MOCK_FINISHED_ATTEMPTS.length) // 예시 1~3회차와 겹치지 않게
-    .map(({ status, videoSource, rehearsedAt }) => ({
+    .map(({ status, videoSource, rehearsedAt, savedVideoId }) => ({
+      savedVideoId,
       attemptId: status.attemptId,
       attemptNo: status.attemptNo,
       status: status.status,

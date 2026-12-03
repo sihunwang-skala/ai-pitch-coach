@@ -53,8 +53,12 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
                                                    UserRepository userRepository,
                                                    AuthProperties properties, ClientRegistrationRepository registrations,
+                                                   DemoAccountPolicy demoPolicy,
                                                    @Value("${auth.allowed-origins:}") List<String> extraOrigins,
                                                    @Value("${storage.s3.enabled:false}") boolean deployed) {
+        if ((deployed || demoPolicy.deployed()) && !properties.required()) {
+            throw new IllegalStateException("운영 백엔드는 AUTH_REQUIRED=true가 필요합니다");
+        }
         List<String> allowedOrigins = new ArrayList<>(extraOrigins);
         allowedOrigins.add(properties.frontUrl());
         if (!deployed) { // 로컬 개발: Vite 화면 두 개(5173·5174)와 Swagger(8080). 배포는 FRONT_URL·AUTH_ALLOWED_ORIGINS만
@@ -80,7 +84,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(unauthorized(tokenService))
                         .accessDeniedHandler((request, response, denied) -> writeUnauthorized(request, response, tokenService)))
                 .addFilterBefore(new OriginCheckFilter(allowedOrigins), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository, authService), UsernamePasswordAuthenticationFilter.class)
                 .oauth2Login(oauth -> oauth
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestResolver(onlyConfigured(registrations))
