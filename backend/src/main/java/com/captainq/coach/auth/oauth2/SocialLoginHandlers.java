@@ -37,7 +37,7 @@ public class SocialLoginHandlers {
                 SocialProfile profile = SocialProfiles.from(token.getAuthorizedClientRegistrationId(),
                         token.getPrincipal().getAttributes());
                 User user = authService.loginWithSocial(profile);
-                tokenService.writeCookie(response, user.getId(), profile.provider());
+                tokenService.writeCookie(response, user, profile.provider());
                 response.sendRedirect(properties.frontUrl() + "/auth/callback");
             } catch (RuntimeException e) {
                 log.warn("간편 로그인 실패 ({}): {}", token.getAuthorizedClientRegistrationId(), e.getMessage());

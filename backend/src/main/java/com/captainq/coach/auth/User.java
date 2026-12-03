@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 
 // 사용자 (표는 V4__users.sql). 한 이메일에 계정 하나, 간편 로그인은 UserSocialAccount로 연결
 @Entity
@@ -37,6 +38,11 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean emailVerified;
 
+    // 로그인 쿠키의 판 (V14). 쿠키의 ver와 다르면 로그인 안 한 것으로 봄 — 비밀번호를 바꾸면 +1이라 다른 기기의 쿠키가 끝남 (#371 리뷰)
+    @ColumnDefault("0") // V14와 같게 (예전 ddl-auto: update로 만든 DB도 같은 모양)
+    @Column(nullable = false)
+    private int tokenVersion;
+
     private User(String email, String name, String passwordHash, boolean emailVerified) {
         this.email = email;
         this.name = name;
@@ -57,7 +63,9 @@ public class User extends BaseTimeEntity {
         this.name = name;
     }
 
+    // 비밀번호를 바꾸면 그전에 발급한 로그인 쿠키를 모두 끝냄 (바꾼 기기에는 컨트롤러가 새 판으로 다시 줌)
     public void changePassword(String passwordHash) {
         this.passwordHash = passwordHash;
+        this.tokenVersion++;
     }
 }

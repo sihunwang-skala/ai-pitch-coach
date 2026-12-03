@@ -78,9 +78,11 @@ class AccountServiceTest {
         assertThatThrownBy(() -> service.changePassword(7L, "wrong1234", "new12345"))
                 .extracting("errorCode").isEqualTo(ErrorCode.PASSWORD_MISMATCH);
         assertThat(user.getPasswordHash()).isEqualTo("hash");
+        assertThat(user.getTokenVersion()).isZero();
 
-        service.changePassword(7L, "right1234", "new12345");
+        assertThat(service.changePassword(7L, "right1234", "new12345")).isSameAs(user);
         assertThat(user.getPasswordHash()).isEqualTo("new-hash");
+        assertThat(user.getTokenVersion()).isEqualTo(1); // 그전의 로그인 쿠키는 모두 끝남
     }
 
     @Test

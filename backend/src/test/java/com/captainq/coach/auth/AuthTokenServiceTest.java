@@ -1,7 +1,14 @@
 package com.captainq.coach.auth;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -22,15 +29,39 @@ class AuthTokenServiceTest {
     @Test
     void 발급한_토큰을_다시_읽음() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
-        String token = service.issue(42, AuthProvider.GOOGLE);
-        assertThat(service.parse(token)).contains(new AuthPrincipal(42, AuthProvider.GOOGLE));
+        String token = service.issue(42, AuthProvider.GOOGLE, 3);
+        assertThat(service.parse(token)).contains(new AuthTokenService.Session(new AuthPrincipal(42, AuthProvider.GOOGLE), 3));
+    }
+
+    // 판(ver)을 넣기 전에 발급한 쿠키 = 판 0 (배포 때 로그인이 끊기지 않게)
+    @Test
+    void ver가_없는_옛_토큰은_판_0() {
+        AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
+        assertThat(service.parse(legacyToken(SECRET, 42)))
+                .contains(new AuthTokenService.Session(new AuthPrincipal(42, AuthProvider.EMAIL), 0));
+    }
+
+    // 이 PR 전의 AuthTokenService.issue와 같은 모양 (ver 없음)
+    static String legacyToken(String secret, long userId) {
+        var key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer("captainq")
+                .subject(Long.toString(userId))
+                .claim("provider", AuthProvider.EMAIL.name())
+                .issuedAt(now)
+                .expiresAt(now.plus(Duration.ofDays(7)))
+                .build();
+        return NimbusJwtEncoder.withSecretKey(key).build()
+                .encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
     }
 
     @Test
     void 다른_비밀값이나_고친_토큰은_무시() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
         AuthTokenService other = new AuthTokenService(props(SECRET + "x", Duration.ofDays(7)), false);
-        String token = service.issue(1, AuthProvider.EMAIL);
+        String token = service.issue(1, AuthProvider.EMAIL, 0);
         assertThat(other.parse(token)).isEmpty();
         assertThat(service.parse(token.substring(0, token.length() - 2) + "aa")).isEmpty();
         assertThat(service.parse("not-a-jwt")).isEmpty();
@@ -39,7 +70,7 @@ class AuthTokenServiceTest {
     @Test
     void 만료된_토큰은_무시() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
-        String expired = service.issue(1, AuthProvider.EMAIL, Instant.now().minus(Duration.ofDays(8)));
+        String expired = service.issue(1, AuthProvider.EMAIL, 0, Instant.now().minus(Duration.ofDays(8)));
         assertThat(service.parse(expired)).isEmpty();
     }
 
@@ -58,6 +89,6 @@ class AuthTokenServiceTest {
     @Test
     void 비밀값이_없으면_임시_키() {
         AuthTokenService service = new AuthTokenService(props("", Duration.ofDays(7)), false);
-        assertThat(service.parse(service.issue(7, AuthProvider.GOOGLE))).isPresent();
+        assertThat(service.parse(service.issue(7, AuthProvider.GOOGLE, 0))).isPresent();
     }
 }

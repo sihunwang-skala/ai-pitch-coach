@@ -42,7 +42,7 @@ public class AuthController {
     @PostMapping("/signup")
     public ResponseEntity<AuthUserResponse> signup(@Valid @RequestBody SignupRequest request, HttpServletResponse response) {
         User user = authService.signup(request);
-        tokenService.writeCookie(response, user.getId(), AuthProvider.EMAIL);
+        tokenService.writeCookie(response, user, AuthProvider.EMAIL);
         return ResponseEntity.status(HttpStatus.CREATED).body(AuthUserResponse.of(user, AuthProvider.EMAIL));
     }
 
@@ -50,7 +50,7 @@ public class AuthController {
     @PostMapping("/login")
     public AuthUserResponse login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
         User user = authService.login(request);
-        tokenService.writeCookie(response, user.getId(), AuthProvider.EMAIL);
+        tokenService.writeCookie(response, user, AuthProvider.EMAIL);
         return AuthUserResponse.of(user, AuthProvider.EMAIL);
     }
 
@@ -83,14 +83,14 @@ public class AuthController {
 
     // 비밀번호 바꾸기 (이메일로 가입한 계정만). 지금 비밀번호가 틀리면 400 PASSWORD_MISMATCH,
     // 비밀번호가 없는 계정(구글)은 409 PASSWORD_NOT_SET, 새 비밀번호 규칙(가입과 같음)에 안 맞으면 400 INVALID_INPUT
+    // 바꾸면 다른 기기의 로그인은 끝나고(쿠키 판 +1), 이 기기에는 새 판으로 쿠키를 다시 줘서 로그인이 이어짐 (#371 리뷰)
     @PutMapping("/me/password")
     public ResponseEntity<Void> changePassword(@AuthenticationPrincipal AuthPrincipal principal,
                                                @Valid @RequestBody ChangePasswordRequest request,
                                                HttpServletResponse response) {
-        clearCookieIfGone(response, () -> {
-            accountService.changePassword(principal.userId(), request.currentPassword(), request.newPassword());
-            return null;
-        });
+        User user = clearCookieIfGone(response, () ->
+                accountService.changePassword(principal.userId(), request.currentPassword(), request.newPassword()));
+        tokenService.writeCookie(response, user, principal.provider());
         return ResponseEntity.noContent().build();
     }
 

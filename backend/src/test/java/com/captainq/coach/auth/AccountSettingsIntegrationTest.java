@@ -38,12 +38,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.jpa.show-sql=false",
         "analysis.poll-interval-ms=3600000",
-        "auth.jwt-secret=integration-test-secret-integration-test-secret",
+        "auth.jwt-secret=" + AccountSettingsIntegrationTest.SECRET,
         "auth.required=true",
         "auth.signup-enabled=true",
 })
 @AutoConfigureMockMvc
 class AccountSettingsIntegrationTest {
+
+    static final String SECRET = "integration-test-secret-integration-test-secret";
 
     @Container
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
@@ -81,6 +83,14 @@ class AccountSettingsIntegrationTest {
                         .content("""
                                 {"name":"처음 이름","email":"%s","password":"%s","agreedToTerms":true}""".formatted(email, password)))
                 .andExpect(status().isCreated())
+                .andReturn();
+        return result.getResponse().getCookie("captainq_auth");
+    }
+
+    private Cookie login(String email, String password) throws Exception {
+        MvcResult result = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, password)))
+                .andExpect(status().isOk())
                 .andReturn();
         return result.getResponse().getCookie("captainq_auth");
     }
@@ -219,7 +229,7 @@ class AccountSettingsIntegrationTest {
     void 구글_계정은_비밀번호를_못_바꾸고_비밀번호_없이_탈퇴() throws Exception {
         String email = uniqueEmail();
         User google = authService.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g-" + email, email, true, "구글"));
-        Cookie cookie = new Cookie("captainq_auth", tokenService.issue(google.getId(), AuthProvider.GOOGLE));
+        Cookie cookie = new Cookie("captainq_auth", tokenService.issue(google.getId(), AuthProvider.GOOGLE, google.getTokenVersion()));
 
         mvc.perform(patch("/api/auth/me").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"바꾼 구글\"}"))
@@ -236,5 +246,78 @@ class AccountSettingsIntegrationTest {
         assertThat(userRepository.findById(google.getId())).isEmpty();
         assertThat(socialAccountRepository.findByProviderAndProviderId(AuthProvider.GOOGLE, "g-" + email)).isEmpty();
         assertThat(proposalRepository.existsById(proposalId)).isFalse();
+    }
+
+    // ── 다른 기기의 로그인도 서버에서 끝남 (#371 리뷰) ──
+
+    private static void assertCleared(MvcResult result) {
+        Cookie cleared = result.getResponse().getCookie("captainq_auth");
+        assertThat(cleared).isNotNull();
+        assertThat(cleared.getMaxAge()).isZero();
+    }
+
+    @Test
+    void 한_기기에서_탈퇴하면_다른_기기의_쿠키도_보호_API에서_거절() throws Exception {
+        String email = uniqueEmail();
+        Cookie phone = signup(email, "abcd1234");
+        Cookie laptop = login(email, "abcd1234");
+        mvc.perform(get("/api/proposals").cookie(laptop)).andExpect(status().isOk());
+
+        mvc.perform(delete("/api/auth/me").cookie(phone).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"abcd1234\"}"))
+                .andExpect(status().isNoContent());
+
+        MvcResult rejected = mvc.perform(get("/api/proposals").cookie(laptop))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andReturn();
+        assertCleared(rejected);
+        assertCleared(mvc.perform(get("/api/auth/me").cookie(laptop)).andExpect(status().isUnauthorized()).andReturn());
+        mvc.perform(post("/api/proposals").cookie(laptop).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"탈퇴 뒤\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 비밀번호를_바꾸면_다른_기기는_끝나고_바꾼_기기는_새_쿠키로_이어짐() throws Exception {
+        String email = uniqueEmail();
+        Cookie phone = signup(email, "abcd1234");
+        Cookie laptop = login(email, "abcd1234");
+
+        MvcResult changed = mvc.perform(put("/api/auth/me/password").cookie(phone).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"abcd1234\",\"newPassword\":\"efgh5678\"}"))
+                .andExpect(status().isNoContent())
+                .andReturn();
+        Cookie renewed = changed.getResponse().getCookie("captainq_auth");
+        assertThat(renewed).isNotNull();
+        assertThat(renewed.getMaxAge()).isPositive();
+        assertThat(renewed.getValue()).isNotEqualTo(phone.getValue());
+
+        assertCleared(mvc.perform(get("/api/proposals").cookie(laptop)).andExpect(status().isUnauthorized()).andReturn());
+        mvc.perform(get("/api/proposals").cookie(phone)).andExpect(status().isUnauthorized()); // 바꾸기 전 쿠키 값
+        mvc.perform(get("/api/proposals").cookie(renewed)).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").cookie(renewed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email));
+
+        // 다른 기기는 새 비밀번호로 다시 로그인하면 됨
+        mvc.perform(get("/api/proposals").cookie(login(email, "efgh5678"))).andExpect(status().isOk());
+        mvc.perform(get("/api/proposals").cookie(renewed)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 판을_넣기_전에_발급한_쿠키는_통과하고_비밀번호를_바꾸면_끝남() throws Exception {
+        String email = uniqueEmail();
+        Cookie fresh = signup(email, "abcd1234");
+        long userId = userRepository.findByEmail(email).orElseThrow().getId();
+        Cookie legacy = new Cookie("captainq_auth", AuthTokenServiceTest.legacyToken(SECRET, userId));
+
+        mvc.perform(get("/api/proposals").cookie(legacy)).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").cookie(legacy)).andExpect(status().isOk());
+
+        mvc.perform(put("/api/auth/me/password").cookie(fresh).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"abcd1234\",\"newPassword\":\"efgh5678\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/proposals").cookie(legacy)).andExpect(status().isUnauthorized());
     }
 }

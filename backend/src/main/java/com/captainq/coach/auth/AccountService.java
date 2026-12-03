@@ -36,8 +36,9 @@ public class AccountService {
     }
 
     // 비밀번호가 없는 계정(구글로만 가입)은 409 PASSWORD_NOT_SET, 지금 비밀번호가 틀리면 400 PASSWORD_MISMATCH
+    // 바꾸면 쿠키 판(tokenVersion)이 올라 그전의 로그인 쿠키가 모두 끝남. 돌려준 사용자로 컨트롤러가 이 기기의 쿠키를 다시 줌
     @Transactional
-    public void changePassword(long userId, String currentPassword, String newPassword) {
+    public User changePassword(long userId, String currentPassword, String newPassword) {
         User user = findUser(userId);
         if (user.getPasswordHash() == null) {
             throw new BusinessException(ErrorCode.PASSWORD_NOT_SET);
@@ -46,6 +47,7 @@ public class AccountService {
             throw new BusinessException(ErrorCode.PASSWORD_MISMATCH);
         }
         user.changePassword(passwordEncoder.encode(newPassword));
+        return user;
     }
 
     /**
@@ -53,7 +55,7 @@ public class AccountService {
      * 내 제안을 하나씩 제안 삭제(ProposalService.deleteProposal)와 똑같이 지움 — 회차·문서·영상·스크립트·질문·메시지·리포트 줄,
      * 저장소 파일·Q&A 발표·엔진 받아쓰기 세션은 정리 작업(ProposalCleanup)으로 커밋 뒤에, 엔진 리포트·발표 건은 커밋 뒤 한 번.
      * 분석 중인 회차가 하나라도 있으면 아무것도 지우지 않고 409 ACCOUNT_ANALYZING (한 트랜잭션이라 앞서 지운 제안도 되돌림).
-     * 마지막에 간편 로그인 연결과 사용자 줄을 지움
+     * 마지막에 간편 로그인 연결과 사용자 줄을 지움 — 사용자가 없으면 필터가 다른 기기의 쿠키도 거절 (JwtCookieAuthenticationFilter)
      */
     @Transactional
     public void withdraw(long userId, String password) {

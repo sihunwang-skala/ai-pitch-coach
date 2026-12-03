@@ -51,6 +51,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
+                                                   UserRepository userRepository,
                                                    AuthProperties properties, ClientRegistrationRepository registrations,
                                                    @Value("${auth.allowed-origins:}") List<String> extraOrigins,
                                                    @Value("${storage.s3.enabled:false}") boolean deployed) {
@@ -76,10 +77,10 @@ public class SecurityConfig {
                                 !properties.required() || isLoggedIn(authentication.get())))
                         .anyRequest().permitAll())
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint(unauthorized())
-                        .accessDeniedHandler((request, response, denied) -> writeUnauthorized(response)))
+                        .authenticationEntryPoint(unauthorized(tokenService))
+                        .accessDeniedHandler((request, response, denied) -> writeUnauthorized(request, response, tokenService)))
                 .addFilterBefore(new OriginCheckFilter(allowedOrigins), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository), UsernamePasswordAuthenticationFilter.class)
                 .oauth2Login(oauth -> oauth
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestResolver(onlyConfigured(registrations))
@@ -120,11 +121,16 @@ public class SecurityConfig {
         return authentication != null && authentication.getPrincipal() instanceof AuthPrincipal;
     }
 
-    private static AuthenticationEntryPoint unauthorized() {
-        return (request, response, exception) -> writeUnauthorized(response);
+    private static AuthenticationEntryPoint unauthorized(AuthTokenService tokenService) {
+        return (request, response, exception) -> writeUnauthorized(request, response, tokenService);
     }
 
-    private static void writeUnauthorized(HttpServletResponse response) throws java.io.IOException {
+    // 탈퇴·비밀번호 변경으로 끝난 쿠키였으면 지움 (/me가 없는 계정의 쿠키를 지우던 것과 같은 규칙)
+    private static void writeUnauthorized(HttpServletRequest request, HttpServletResponse response,
+                                          AuthTokenService tokenService) throws java.io.IOException {
+        if (Boolean.TRUE.equals(request.getAttribute(JwtCookieAuthenticationFilter.REVOKED_COOKIE))) {
+            tokenService.clearCookie(response);
+        }
         ErrorCode code = ErrorCode.UNAUTHORIZED;
         response.setStatus(code.getStatus().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
