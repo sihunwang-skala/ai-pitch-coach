@@ -72,6 +72,7 @@ export function mockCreateProposal(body: ProposalCreateRequest): Promise<Proposa
     proposalDueDate: body.proposalDueDate,
     presentationMinutes: body.presentationMinutes,
     qaMinutes: body.qaMinutes,
+    presentationStrategy: body.presentationStrategy,
   });
   return Promise.resolve({ id });
 }
@@ -79,10 +80,15 @@ export function mockCreateProposal(body: ProposalCreateRequest): Promise<Proposa
 // 목록(ProposalSummary)에는 없고 상세에만 있는 칸. 없는 제안은 아래 기본값으로 봄
 type MockExtra = Pick<
   ProposalCreateRequest,
-  'proposalDueDate' | 'presentationMinutes' | 'qaMinutes'
+  'proposalDueDate' | 'presentationMinutes' | 'qaMinutes' | 'presentationStrategy'
 >;
 const MOCK_EXTRAS = new Map<number, MockExtra>();
-const DEFAULT_EXTRA: MockExtra = { proposalDueDate: null, presentationMinutes: 20, qaMinutes: 10 };
+const DEFAULT_EXTRA: MockExtra = {
+  proposalDueDate: null,
+  presentationMinutes: 20,
+  qaMinutes: 10,
+  presentationStrategy: null,
+};
 
 // 제안 상세 흉내 — 없는 번호면 실패
 export function mockGetProposal(id: number): Promise<ProposalDetailResponse> {
@@ -118,6 +124,7 @@ export function mockUpdateProposal(id: number, body: ProposalCreateRequest): Pro
     proposalDueDate: body.proposalDueDate,
     presentationMinutes: body.presentationMinutes,
     qaMinutes: body.qaMinutes,
+    presentationStrategy: body.presentationStrategy,
   });
   return Promise.resolve();
 }

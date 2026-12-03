@@ -249,3 +249,9 @@
     flex: 1;
   }
 }
+
+/* 입력 칸 아래 작은 설명 (제안 전략) */
+.fieldHint {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}

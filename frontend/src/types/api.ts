@@ -445,6 +445,9 @@ export interface UserResponse {
 // POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
 // GET   /api/proposals/{id}  응답 ProposalDetailResponse
 // PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
+// 제안 전략 (발표 종류) — 공격적·설득형 / 청중 참여형 / 기업 발표. 이름은 constants/presentationStrategy.ts
+export type PresentationStrategy = 'PERSUASIVE' | 'ENGAGEMENT' | 'CORPORATE';
+
 export interface ProposalCreateRequest {
   title: string; // 필수, 255자까지
   clientName: string | null;
@@ -452,6 +455,7 @@ export interface ProposalCreateRequest {
   presentationDate: string | null; // 발표 날짜 — D-day와 내 제안 정렬에 씀
   presentationMinutes: number | null; // 발표 시간(분), 1 이상
   qaMinutes: number | null; // 질의응답 시간(분), 1 이상
+  presentationStrategy: PresentationStrategy | null; // 제안 전략. 안 골랐으면 null (예전 제안도 null)
 }
 
 export interface ProposalCreateResponse {

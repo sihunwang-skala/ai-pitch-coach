@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal.dto;
 
+import com.captainq.coach.proposal.PresentationStrategy;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -15,6 +16,7 @@ public record ProposalUpdateRequest(
         LocalDate proposalDueDate,
         LocalDate presentationDate,
         @Positive(message = "시간은 1분 이상이어야 해요") Integer presentationMinutes,
-        @Positive(message = "시간은 1분 이상이어야 해요") Integer qaMinutes
+        @Positive(message = "시간은 1분 이상이어야 해요") Integer qaMinutes,
+        PresentationStrategy presentationStrategy // 제안 전략. null이면 '안 고름'으로 바꿈 (폼 값 전체를 보내는 PATCH라서)
 ) {}
 

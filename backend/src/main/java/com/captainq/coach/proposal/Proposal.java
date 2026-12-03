@@ -45,6 +45,11 @@ public class Proposal extends BaseTimeEntity {
 
     private Integer qaMinutes;
 
+    // 제안 전략 (발표 종류). 안 골랐으면 null
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private PresentationStrategy presentationStrategy;
+
     private int currentStep;
 
     @Enumerated(EnumType.STRING)
@@ -69,13 +74,15 @@ public class Proposal extends BaseTimeEntity {
 
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,
-                     LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes){
+                     LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes,
+                     PresentationStrategy presentationStrategy){
         this.title = title;
         this.clientName = clientName;
         this.proposalDueDate = proposalDueDate;
         this.presentationDate = presentationDate;
         this.presentationMinutes = presentationMinutes;
         this.qaMinutes = qaMinutes;
+        this.presentationStrategy = presentationStrategy;
         this.currentStep = 1;
         this.status = ProposalStatus.IN_PROGRESS;
     }
@@ -91,12 +98,14 @@ public class Proposal extends BaseTimeEntity {
 
     // 설정 폼 값으로 기본 정보 수정 (setter 대신 의미 있는 메서드 하나로)
     public void update(String title, String clientName, LocalDate proposalDueDate,
-                       LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes) {
+                       LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes,
+                       PresentationStrategy presentationStrategy) {
         this.title = title;
         this.clientName = clientName;
         this.proposalDueDate = proposalDueDate;
         this.presentationDate = presentationDate;
         this.presentationMinutes = presentationMinutes;
         this.qaMinutes = qaMinutes;
+        this.presentationStrategy = presentationStrategy;
     }
 }

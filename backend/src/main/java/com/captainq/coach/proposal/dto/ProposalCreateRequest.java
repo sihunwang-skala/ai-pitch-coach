@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal.dto;
 
+import com.captainq.coach.proposal.PresentationStrategy;
 import com.captainq.coach.proposal.Proposal;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
@@ -14,7 +15,8 @@ public record ProposalCreateRequest(@NotBlank(message = "제안 이름을 입력
                                     LocalDate proposalDueDate,
                                     LocalDate presentationDate,
                                     @Positive(message = "시간은 1분 이상이어야 해요") Integer presentationMinutes,
-                                    @Positive(message = "시간은 1분 이상이어야 해요") Integer qaMinutes
+                                    @Positive(message = "시간은 1분 이상이어야 해요") Integer qaMinutes,
+                                    PresentationStrategy presentationStrategy // 제안 전략. 안 골랐으면 null
 ) {
     public Proposal toEntity() {
         return Proposal.builder()
@@ -24,6 +26,7 @@ public record ProposalCreateRequest(@NotBlank(message = "제안 이름을 입력
                 .presentationDate(presentationDate)
                 .presentationMinutes(presentationMinutes)
                 .qaMinutes(qaMinutes)
+                .presentationStrategy(presentationStrategy)
                 .build();
     }
 }
