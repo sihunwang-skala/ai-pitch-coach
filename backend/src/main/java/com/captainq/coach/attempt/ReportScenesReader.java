@@ -65,17 +65,23 @@ final class ReportScenesReader {
         return result;
     }
 
-    // 고른 목표의 결과. 같은 메시지가 두 번 오면 앞의 것만 (W-B4: 같은 messageId의 관측을 중복 표시하지 않음)
+    /**
+     * 고른 목표의 결과. 메시지 ID·고른 목표(kind)·관측(status)이 다 있는 행만 — 화면 타입 CoachingOutcome에 null이 없음 (#343 리뷰).
+     * 정렬에 실패한 정상 행(UNAVAILABLE + reason, 시각 null)은 남김. 같은 메시지가 두 번 오면 앞의 정상 행만
+     * (W-B4: 같은 messageId의 관측을 중복 표시하지 않음). 불완전한 행은 중복 판단 전에 빼서 뒤의 정상 행을 버리지 않음
+     */
     private static List<CoachingOutcome> coachingOutcomes(JsonNode outcomes) {
         List<CoachingOutcome> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (JsonNode outcome : outcomes) {
             String messageId = text(outcome.path("message_id"));
-            if (messageId != null && !seen.add(messageId)) {
+            Plan plan = plan(outcome.path("selected_plan"));
+            Observation observation = observation(outcome.path("plan_observation"));
+            if (messageId == null || plan == null || plan.kind() == null
+                    || observation == null || observation.status() == null || !seen.add(messageId)) {
                 continue;
             }
-            result.add(new CoachingOutcome(messageId, plan(outcome.path("selected_plan")),
-                    observation(outcome.path("plan_observation")),
+            result.add(new CoachingOutcome(messageId, plan, observation,
                     number(outcome.path("t0")), number(outcome.path("t1"))));
         }
         return result;
@@ -122,6 +128,7 @@ final class ReportScenesReader {
     }
 
     // 고른 목표를 실을 행 번호: 메시지가 없는 행은 그대로, 같은 메시지 행 중에서는 t0가 가장 작은 행 하나
+    // (t0가 같거나 둘 다 없으면 앞 행 — #343 리뷰: 동률이면 두 행 모두 목표를 싣던 것)
     private static Set<Integer> planHolders(List<JsonNode> rows) {
         Set<Integer> holders = new HashSet<>();
         for (int i = 0; i < rows.size(); i++) {
@@ -132,8 +139,10 @@ final class ReportScenesReader {
             }
             int earliest = i;
             for (int j = 0; j < rows.size(); j++) {
+                double candidate = t0(rows.get(j));
+                double current = t0(rows.get(earliest));
                 if (messageId.equals(text(rows.get(j).path("message_id")))
-                        && t0(rows.get(j)) < t0(rows.get(earliest))) {
+                        && (candidate < current || (candidate == current && j < earliest))) {
                     earliest = j;
                 }
             }

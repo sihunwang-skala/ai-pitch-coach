@@ -216,6 +216,44 @@ class ReportScenesTest {
     }
 
     @Test
+    void 불완전한_결과_행은_빼고_같은_메시지의_정상_행을_남김() { // #343 지원 님 — 불완전한 행 → 정상 행 순서
+        String report = """
+                {"coaching_outcomes": [
+                   {"message_id": "M1"},
+                   {"message_id": "M1", "selected_plan": %1$s, "plan_observation": %2$s, "t0": 70.0, "t1": 74.0},
+                   {"selected_plan": %1$s, "plan_observation": %2$s},
+                   {"message_id": "M2", "selected_plan": %1$s, "plan_observation": "깨진 값"},
+                   {"message_id": "M3", "selected_plan": %1$s,
+                    "plan_observation": {"status": "UNAVAILABLE", "value": null, "unit": null, "reason": "정렬 실패"},
+                    "t0": null, "t1": null}
+                 ]}
+                """.formatted(PAUSE_PLAN, OBSERVED);
+
+        List<CoachingOutcome> outcomes = view(report).scenes().coachingOutcomes();
+
+        // 메시지 ID·고른 목표·관측이 다 있는 행만 (#343 인서 님 — 화면 타입에 null이 없음). 정렬 실패 행은 시각만 null로 남김
+        assertThat(outcomes).extracting(CoachingOutcome::messageId, CoachingOutcome::t0)
+                .containsExactly(tuple("M1", 70.0), tuple("M3", null));
+        assertThat(outcomes.getFirst().planObservation().status()).isEqualTo("OBSERVED");
+        assertThat(outcomes.get(1).planObservation().reason()).isEqualTo("정렬 실패");
+    }
+
+    @Test
+    void 같은_메시지의_두_행이_시작_시각이_같거나_없으면_앞_행에만_목표를_실음() { // #343 인서 님
+        String report = """
+                {"emphasis": [
+                   {"message_id": "M3", "t0": 70.0, "selected_plan": %1$s, "plan_observation": %2$s},
+                   {"message_id": "M3", "t0": 70.0, "selected_plan": %1$s, "plan_observation": %2$s},
+                   {"message_id": "M4", "selected_plan": %1$s, "plan_observation": %2$s},
+                   {"message_id": "M4", "selected_plan": %1$s, "plan_observation": %2$s}
+                 ]}
+                """.formatted(PAUSE_PLAN, OBSERVED);
+
+        assertThat(view(report).scenes().emphasis()).extracting(Emphasis::messageId, row -> row.selectedPlan() != null)
+                .containsExactly(tuple("M3", true), tuple("M3", false), tuple("M4", true), tuple("M4", false));
+    }
+
+    @Test
     void 구성_항목에만_확인_항목을_싣고_P1의_0초도_그대로() {
         ReportView view = view(REPORT_1_9);
         Item structure = item(view, "structure");
