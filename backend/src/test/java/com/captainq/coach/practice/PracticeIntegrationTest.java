@@ -249,7 +249,7 @@ class PracticeIntegrationTest {
             create("M1", "audio/webm", AUDIO.length).andExpect(status().isCreated());
         }
 
-        create("M1", "audio/webm", AUDIO.length).andExpect(status().isTooManyRequests())
+        create("M1", "audio/webm", AUDIO.length).andExpect(status().isConflict()) // 이 회차에선 시간이 지나도 안 풀림 → 409 (#359 리뷰)
                 .andExpect(jsonPath("$.code").value("PRACTICE_TRY_LIMIT"));
         create("M2", "audio/webm", AUDIO.length).andExpect(status().isCreated()); // 다른 메시지는 따로 셈
         assertThat(jdbcTemplate.queryForObject(
