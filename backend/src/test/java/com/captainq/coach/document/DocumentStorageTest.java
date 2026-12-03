@@ -245,7 +245,7 @@ class DocumentStorageTest {
     void 읽기_저장소가_안_되면_DOCUMENT_READ_FAILED() {
         ObjectStorage objectStorage = mock(ObjectStorage.class);
         doThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE))
-                .when(objectStorage).download(eq("proposals/7/RFP/v1.pdf"), any());
+                .when(objectStorage).download(eq("proposals/7/RFP/v1.pdf"), any(), eq(DocumentStorage.MAX_SLIDES_BYTES));
         DocumentStorage storage = new DocumentStorage(objectStorage, legacyDir().toString());
 
         assertThatThrownBy(() -> storage.readToTempFile("proposals/7/RFP/v1.pdf"))

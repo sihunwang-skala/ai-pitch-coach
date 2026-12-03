@@ -26,10 +26,13 @@ public class LiveController {
 
     private final LiveQaRelay liveQaRelay;
 
+    public record OpenRequest(@jakarta.validation.constraints.NotNull java.util.UUID requestId, boolean externalAiConsent) {}
+
     @Operation(summary = "녹화 시작 — 받아쓰기 세션 열기 (liveId를 분석 올릴 때 timeline.live_caption.live_id에)")
     @PostMapping
-    public ResponseEntity<LiveSessionResponse> open(@PathVariable Long proposalId) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(liveQaRelay.open(proposalId));
+    public ResponseEntity<LiveSessionResponse> open(@PathVariable Long proposalId, @Valid @RequestBody OpenRequest request) {
+        ExternalAiConsent.require(request.externalAiConsent());
+        return ResponseEntity.status(HttpStatus.CREATED).body(liveQaRelay.open(proposalId, request.requestId()));
     }
 
     // 본문 = 16kHz 모노 PCM16 그대로 (0.2~34초). 조각은 하나씩 차례로 보내야 겹친 곳을 바르게 이어 붙임

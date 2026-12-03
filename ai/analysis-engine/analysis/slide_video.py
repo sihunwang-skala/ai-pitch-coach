@@ -20,8 +20,10 @@ from scipy import ndimage
 
 if __package__:
     from . import slide_reference
+    from .media_limits import MEDIA_INPUT_OPTIONS
 else:  # OCR 워커는 이 파일을 직접 실행한다.
     import slide_reference
+    from media_limits import MEDIA_INPUT_OPTIONS
 
 
 # 픽셀 비교용 축소 영상만 10fps로 읽는다. OCR은 원본 해상도의 전환 후보에서만 한다.
@@ -79,7 +81,7 @@ def sample_layout(media, duration):
     times = np.unique(np.round(np.linspace(0, max(0.0, duration - 0.5), 7), 1))
     for t in times:
         result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-map", "0:v:0",
+            ["ffmpeg", "-v", "error", *MEDIA_INPUT_OPTIONS, "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-map", "0:v:0",
              "-frames:v", "1", "-vf", f"scale={WIDTH}:{HEIGHT}:flags=area",
              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
             capture_output=True, timeout=30, check=True,
@@ -210,9 +212,9 @@ def ocr(media, t, bounds=None, *, with_lines=False):
         y, x = bounds
         filters.append(f"crop=iw*{x.stop-x.start}/{WIDTH}:ih*{y.stop-y.start}/{HEIGHT}:"
                        f"iw*{x.start}/{WIDTH}:ih*{y.start}/{HEIGHT}")
-    filters.append("scale=w='min(960,2*iw)':h=-2")
+    filters.append("scale=w='min(960,2*iw)':h='min(960,2*ih)':force_original_aspect_ratio=decrease")
     frame = subprocess.run(
-        ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-frames:v", "1",
+        ["ffmpeg", "-v", "error", *MEDIA_INPUT_OPTIONS, "-threads", "1", "-filter_threads", "1", "-ss", str(t), "-i", str(media), "-frames:v", "1",
          "-an", "-vf", ",".join(filters), "-f", "image2pipe", "-c:v", "png", "-"],
         capture_output=True, timeout=30, check=True,
     )
@@ -540,7 +542,7 @@ def detect_frames(media, duration, match_deck=False, *, retain_ocr=False, visual
     away_start = None
     window = []
     pixels = WIDTH * HEIGHT * 3
-    cmd = ["ffmpeg", "-v", "error", "-threads", "4", "-filter_threads", "1", "-nostdin", "-i", str(media), "-map", "0:v:0", "-an",
+    cmd = ["ffmpeg", "-v", "error", *MEDIA_INPUT_OPTIONS, "-threads", "4", "-filter_threads", "1", "-nostdin", "-i", str(media), "-map", "0:v:0", "-an",
            "-vf", f"fps=10:start_time=0:round=up,scale={WIDTH}:{HEIGHT}:flags=area",
            "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:

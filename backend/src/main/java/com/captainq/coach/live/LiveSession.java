@@ -8,11 +8,14 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.Table;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 
@@ -24,6 +27,7 @@ import java.time.LocalDateTime;
  * 왜 DB에: 조각 요청이 서버 여러 대로 나뉘어 가도 넘긴 위치를 이어서 쓰려고. 전사 글은 저장하지 않음 (보안 가이드)
  */
 @Entity
+@Table(indexes = @Index(name = "idx_live_proposal_consented", columnList = "proposal_id, external_ai_consented_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class LiveSession extends BaseTimeEntity {
@@ -43,6 +47,15 @@ public class LiveSession extends BaseTimeEntity {
 
     private Long attemptId; // 녹화가 끝나 분석을 시작하면 그 회차 (리포트의 질문 재료를 같은 발표로 보내려고)
 
+    private LocalDateTime externalAiConsentedAt;
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    private boolean engineReady;
+
+    void markEngineReady() {
+        engineReady = true;
+    }
+
     private boolean qaStarted; // Q&A에 발표 시작(/api/talk/start)을 알렸는지 — 조각 글은 그 뒤에만 보냄 (Q&A 쪽 순서)
 
     private double nextSince; // Q&A로 넘긴 글의 끝(초). 엔진에 "이 뒤로 새로 확정된 문장"을 물을 때 씀
@@ -57,6 +70,7 @@ public class LiveSession extends BaseTimeEntity {
     private LiveSession(Proposal proposal, String engineLiveId) {
         this.proposal = proposal;
         this.engineLiveId = engineLiveId;
+        this.externalAiConsentedAt = LocalDateTime.now();
     }
 
     // 녹화 시작: 엔진 받아쓰기 세션을 연 뒤

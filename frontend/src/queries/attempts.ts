@@ -12,6 +12,7 @@ import {
   getAttempts,
   getAttemptStatus,
   startAnalysis,
+  saveRecording,
 } from '@/api/attempts';
 import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
@@ -20,6 +21,7 @@ import { queryClient } from '@/lib/queryClient';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
 
 export interface SubmitRehearsalInput {
+  externalAiConsent?: boolean;
   source: VideoSource; // 'RECORDING' = 실시간 발표로 녹화 / 'UPLOAD' = 파일 올리기
   video: Blob; // 녹화한 영상 또는 고른 파일
   fileName: string;
@@ -33,6 +35,7 @@ export interface SubmitRehearsalInput {
 
 // 분석 시작만 다시 할 때 필요한 것 — 영상은 이미 서버로 보내서 다시 올리지 않음
 export interface AnalysisRestart {
+  storeOnly?: boolean;
   attemptId: number;
   videoId: number;
   timeline: Blob;
@@ -102,6 +105,8 @@ function isUnknownOutcome(error: unknown): boolean {
 // 잠깐 안 닿은 것 — 같은 단계를 다시 하면 될 수 있음. 서버는 실패하면 잡아 둔 것을 풀어 둠
 // 엔진이 받았는데 답만 사라졌어도 같은 회차·영상이면 같은 멱등 키라 같은 작업을 돌려줌
 const TRANSIENT_CODES = new Set([
+  'DOCUMENT_PROCESSING_BUSY', // 문서가 준비되면 같은 회차에서 분석을 다시 접수
+  'MULTIPART_UPLOAD_BUSY', // 본문 접수 전 거절된 업로드
   'ENGINE_UNAVAILABLE', // 502
   'ENGINE_BUSY', // 503
   'ENGINE_TIMEOUT', // 504
@@ -165,6 +170,8 @@ async function startOrKeep(
 ): Promise<AttemptStatusResponse> {
   if (restart.checkUpload) await completeOrKeep(restart);
   try {
+    if (restart.storeOnly)
+      return await saveRecording(proposalId, restart.attemptId, restart.videoId, restart.timeline);
     return await startAnalysis(proposalId, restart.attemptId, restart.videoId, restart.timeline);
   } catch (error) {
     const kind = getRestartKind(error);
@@ -187,12 +194,15 @@ export async function submitRehearsal(
     }
   }
   // 1) 회차 만들기
-  const attempt = await createAttempt(proposalId, input.source).catch((error: unknown) => {
-    // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
-    if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
-    throw error;
-  });
+  const attempt = await createAttempt(proposalId, input.source, !input.externalAiConsent).catch(
+    (error: unknown) => {
+      // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
+      if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
+      throw error;
+    },
+  );
   let uploaded = false;
+  let uploadConfirmed = false;
   try {
     // 2) 업로드 주소 받기
     const upload = await requestVideoUpload({
@@ -211,10 +221,15 @@ export async function submitRehearsal(
       (error: unknown) => error,
     );
     const restart: AnalysisRestart = {
+      ...(!input.externalAiConsent && { storeOnly: true }),
       ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
-      timeline: await input.timeline, // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
+      timeline: input.externalAiConsent
+        ? await input.timeline
+        : await Promise.resolve(input.timeline).catch(
+            () => new Blob(['{"frames":[]}'], { type: 'application/json' }),
+          ), // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
       checkUpload: false,
     };
     const completeError = await completing;
@@ -222,10 +237,17 @@ export async function submitRehearsal(
       if (!isTransient(completeError)) throw completeError;
       throw new AnalysisStartError(completeError, { ...restart, checkUpload: true });
     }
+    uploadConfirmed = true;
     // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
     return await startOrKeep(proposalId, restart);
   } catch (error) {
-    if (error instanceof AnalysisStartError) throw error; // 영상이 서버에 있음 → 회차를 남김
+    if (error instanceof AnalysisStartError) throw error;
+    if (uploadConfirmed && !input.externalAiConsent) {
+      throw new Error(
+        '영상은 저장했지만 기기 지표를 저장하지 못했어요. 영상 올리기 화면에서 이 회차를 선택해 분석할 수 있어요.',
+        { cause: error },
+      );
+    }
     if (
       input.source === 'RECORDING' &&
       ((!uploaded &&
@@ -252,6 +274,7 @@ export async function restartAnalysis(
     if (restart.recording && isIncompleteUpload(error)) {
       return failRecordingUpload(proposalId, restart.attemptId, error);
     }
+    if (restart.storeOnly) throw error;
     await cancelAttempt(proposalId, restart.attemptId).catch(() => undefined);
     throw error;
   }

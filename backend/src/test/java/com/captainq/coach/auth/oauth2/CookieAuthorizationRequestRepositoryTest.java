@@ -15,7 +15,7 @@ class CookieAuthorizationRequestRepositoryTest {
 
     private static AuthProperties props(String secret) {
         AuthProperties.Client off = new AuthProperties.Client("", "");
-        return new AuthProperties("http://localhost:5173", secret, Duration.ofDays(7), true, true, "",
+        return new AuthProperties("http://localhost:5173", secret, Duration.ofDays(7), true, true,
                 new AuthProperties.Cookie("captainq_auth", true),
                 new AuthProperties.OAuth2("http://localhost:5173", off));
     }

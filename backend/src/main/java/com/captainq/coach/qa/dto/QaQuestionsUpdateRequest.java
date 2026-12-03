@@ -13,6 +13,9 @@ import java.util.List;
  * 질문 하나를 더하거나 고치거나 지울 때도 프론트가 바뀐 목록 전체를 보냄
  */
 public record QaQuestionsUpdateRequest(
+        @NotNull(message = "최신 질문 목록을 다시 불러와 주세요")
+        @Size(max = 20)
+        List<@NotNull Long> expectedIds,
         @NotNull(message = "질문 목록이 없어요")
         @Size(max = 20, message = "질문은 20개까지 추가할 수 있어요")
         List<@NotNull(message = "빈 질문이 섞여 있어요") @Valid Item> questions

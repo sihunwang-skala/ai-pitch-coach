@@ -132,7 +132,7 @@ class SlidePreviewRendererTest {
         return new SlidePreviewRenderer(new SlidePreviewProperties(soffice, timeout, 1280, 0.8f, 200));
     }
 
-    private static boolean hasLibreOffice() {
+    static boolean hasLibreOffice() {
         try {
             Process process = new ProcessBuilder(SOFFICE, "--version")
                     .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();

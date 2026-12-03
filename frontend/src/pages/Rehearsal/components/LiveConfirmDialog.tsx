@@ -1,7 +1,7 @@
 // pages/Rehearsal/components/LiveConfirmDialog.tsx — 실시간 발표에서 녹화를 버리기 전에 한 번 묻는 창
 // (다시 찍기 · 녹화 중에 다른 화면으로 나가기). 모양은 질의응답 '정말 끝낼까요?' 창(QaEndConfirmDialog)과 같음
 import { useEffect, useId, useRef } from 'react';
-import dialogStyles from '@/pages/Qa/components/QaDoneDialog.module.css';
+import dialogStyles from '@/styles/dialog.module.css';
 import shared from '../shared.module.css';
 
 interface LiveConfirmDialogProps {

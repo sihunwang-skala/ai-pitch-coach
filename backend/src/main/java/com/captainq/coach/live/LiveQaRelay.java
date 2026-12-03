@@ -69,12 +69,14 @@ public class LiveQaRelay {
      * 녹화 시작: 엔진 받아쓰기 세션을 열고 저장. 화면은 받은 liveId로 조각을 보내고, 분석 올릴 때 timeline.live_caption.live_id에 넣음.
      * 그 직후 뒤에서 Q&A 시작을 알림 (조각보다 먼저여야 함 — 시작 전 조각의 글은 넘긴 위치가 그대로라 시작 뒤 조각에서 같이 감)
      */
-    public LiveSessionResponse open(Long proposalId) {
-        liveSessionService.checkProposal(proposalId);
-        String liveId = engineClient.openLiveSession();
-        liveSessionService.open(proposalId, liveId);
-        if (qaTalkClient.isEnabled()) {
-            background.execute(() -> startQaNow(proposalId, liveId));
+    public LiveSessionResponse open(Long proposalId, java.util.UUID requestId) {
+        var reservation = liveSessionService.reserve(proposalId, requestId);
+        String liveId = reservation.liveId();
+        if (!reservation.ready()) {
+            engineClient.openLiveSession(liveId);
+            if (liveSessionService.confirmEngine(proposalId, liveId) && qaTalkClient.isEnabled()) {
+                background.execute(() -> startQaNow(proposalId, liveId));
+            }
         }
         return new LiveSessionResponse(liveId);
     }
@@ -196,11 +198,12 @@ public class LiveQaRelay {
      * 지난 연습들의 다시 출제 기록(review_state)도 같이 넘김 → 새로 녹화해도·Q&A가 다시 켜져도 틀렸던 질문이 다시 나옴 (#188)
      */
     QaResult startTalk(Long proposalId, String talkId) {
+        long accountId = liveSessionService.accountId(proposalId);
         String engineProjectId = engineProjectLinker.ensureProject(proposalId);
         EngineProjectTexts texts = engineClient.fetchProjectTexts(engineProjectId);
         List<String> messages = keyMessageService.findForEngine(proposalId).stream().map(KeyMessage::getText).toList();
         JsonNode reviewState = qaReportService.reviewStateFor(proposalId).orElse(null);
-        QaResult result = qaTalkClient.start(talkId, texts.rfpText(), texts.proposalText(), messages, reviewState,
+        QaResult result = qaTalkClient.start(accountId, talkId, texts.rfpText(), texts.proposalText(), messages, reviewState,
                 START_ATTEMPTS);
         if (result != QaResult.OK) {
             return result;

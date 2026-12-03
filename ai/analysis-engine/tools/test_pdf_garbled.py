@@ -36,6 +36,7 @@ def main():
 
     from fastapi.testclient import TestClient
     import server
+    from analysis import document_worker
     c = TestClient(server.app)
     pdf_bytes = b"%PDF-1.4 fake"  # 읽기 함수를 바꿔 끼우므로 내용은 상관없음
 
@@ -44,17 +45,19 @@ def main():
         def __init__(self, *_):
             self.pages = [object()]
     import pypdf  # 엔드포인트가 함수 안에서 불러오므로 먼저 불러 둔 모듈의 PdfReader를 바꿔 끼움
-    orig_reader, orig_text = sys.modules["pypdf"].PdfReader, server.pdf_text_pages  # /api/extract는 pdf_text_pages를 씀 (#307)
+    real_worker = server._run_document_worker
+    server._run_document_worker = document_worker.process
+    orig_reader, orig_text = sys.modules["pypdf"].PdfReader, document_worker.pdf_text_pages  # /api/extract는 pdf_text_pages를 씀 (#307)
     try:
         sys.modules["pypdf"].PdfReader = FakeReader
-        server.pdf_text_pages = lambda reader: (GARBLED, [])
+        document_worker.pdf_text_pages = lambda reader: (GARBLED, [])
         r = c.post("/api/extract", files={"file": ("rfp.pdf", pdf_bytes, "application/pdf")})
         assert r.status_code == 400 and "엉뚱한 한글" in r.json()["detail"], (r.status_code, r.text)
-        server.pdf_text_pages = lambda reader: (NORMAL, [])
+        document_worker.pdf_text_pages = lambda reader: (NORMAL, [])
         r = c.post("/api/extract", files={"file": ("rfp.pdf", pdf_bytes, "application/pdf")})
         assert r.status_code == 200, r.text
     finally:
-        sys.modules["pypdf"].PdfReader, server.pdf_text_pages = orig_reader, orig_text
+        sys.modules["pypdf"].PdfReader, document_worker.pdf_text_pages = orig_reader, orig_text
     print("2 통과: /api/extract 깨진 글 400, 정상 글 200")
 
     # 3. 발표 자료 PDF 올리기 (임시 데이터 폴더 — 실제 data/ 안 건드림)
@@ -74,6 +77,7 @@ def main():
         print("3 통과: 발표 자료 PDF 깨진 글 400, 발표 건은 그대로")
         # 3-1. 망가진 파일은 500이 아니라 400 (PR #100 리뷰 질문 2, 구현기록 107). 진짜 읽기 함수로 (바꿔 끼우지 않음)
         M.load_slides = orig_load
+        server._run_document_worker = real_worker
         for name, data in [("broken.pptx", b"not a zip"), ("broken.pdf", b"%PDF-1.4 cut"), ("empty.pdf", b"")]:
             r = c.post(f"/api/projects/{pid}/slides", files={"file": (name, data, "application/octet-stream")})
             assert r.status_code == 400 and "읽지 못함" in r.json()["detail"], (name, r.status_code, r.text[:200])
@@ -82,6 +86,7 @@ def main():
     finally:
         M.load_slides = orig_load
         server.PROJECTS, server.DATA = orig_dirs
+        server._run_document_worker = real_worker
 
     # 4. 실제 파일 (있을 때만)
     import os

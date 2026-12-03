@@ -13,10 +13,11 @@ interface LiveSessionResponse {
 }
 
 // 녹화 시작: 받아쓰기 세션을 엶
-export async function openLiveSession(proposalId: number): Promise<string> {
+export async function openLiveSession(proposalId: number, requestId: string): Promise<string> {
   if (USE_MOCK) return mockOpenLiveSession();
   const res = await api<LiveSessionResponse>(`/api/proposals/${proposalId}/live`, {
     method: 'POST',
+    body: JSON.stringify({ requestId, externalAiConsent: true }),
   });
   return res.liveId;
 }

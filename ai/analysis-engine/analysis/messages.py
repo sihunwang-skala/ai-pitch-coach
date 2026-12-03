@@ -27,6 +27,7 @@ from pathlib import Path
 from unicodedata import normalize
 
 from . import crosscheck, llm, pdf_fonts
+from .document_limits import DocumentArchive, check_pages, check_chars
 
 # LLM 답 형식: 메시지마다 text(주장 한 문장), slide(번호), quote(근거 구절 그대로 복사), why(고른 이유)
 SCHEMA = {"type": "object", "properties": {"messages": {"type": "array", "items": {"type": "object", "properties": {
@@ -108,7 +109,7 @@ def docx_text(data):
     if not isinstance(data, (bytes, bytearray)):
         data.seek(0)
     try:
-        z = zipfile.ZipFile(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
+        z = DocumentArchive(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
     except zipfile.BadZipFile:
         raise ValueError("docx 파일이 아님 (예전 형식 .doc이면 워드에서 .docx나 PDF로 다시 저장해 주세요)")
     try:
@@ -283,7 +284,7 @@ def pptx_slides(path):
     - 노트: 슬라이드 관계 파일이 가리키는 notesSlide의 본문(placeholder type="body")만. 슬라이드 그림·번호 칸은 뺀다
     """
     out = []
-    with zipfile.ZipFile(path) as z:
+    with DocumentArchive(path) as z:
         names = set(z.namelist())
         order = []
         slide_height = None
@@ -300,6 +301,7 @@ def pptx_slides(path):
         if not order:
             order = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                            key=lambda n: int(re.findall(r"\d+", n)[0]))
+        check_pages(len(order))
         cover = True
         for i, part in enumerate(order, 1):
             slide = ET.fromstring(z.read(part))
@@ -374,8 +376,10 @@ def pdf_slides(path):
     """
     from pypdf import PdfReader
     reader = PdfReader(str(path))
+    check_pages(len(reader.pages))
     pdf_fonts.restore_korean_cmaps(reader)
     slides = []
+    chars = 0
     for number, page in enumerate(reader.pages, 1):
         # 제목 글꼴이 여러 실행 조각으로 나올 수 있다. 변환 행렬까지 적용한 실제
         # 크기·높이가 같은 조각끼리 모은 뒤, 추출한 본문의 한 줄과 일치할 때만 쓴다.
@@ -394,6 +398,8 @@ def pdf_slides(path):
             lines.setdefault((round(height, 1), round(y, 1)), []).append((x, pdf_fonts.clean_spacing(text)))
 
         text = pdf_fonts.extract_page_text(page, visitor_text=visit)
+        chars += len(text)
+        check_chars(chars)
         entry = {"n": number, "text": text}
         # 한 가지 크기만 쓰면 글꼴 크기로 제목을 구분할 근거가 없다.
         if len({size for size, _ in lines}) > 1:

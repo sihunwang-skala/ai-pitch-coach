@@ -12,6 +12,7 @@ set -u
 shopt -s nullglob  # test_*.mjs가 없어도(12/2 엔진 개발 화면 정리) 글자 그대로 돌리지 않게
 cd "$(dirname "$0")/.."
 PY="${PYTHON:-python3}"
+export ENGINE_LOCAL_NO_AUTH=1
 export LLM_PROVIDER=ollama OLLAMA_URL=http://127.0.0.1:9 PYTHONDONTWRITEBYTECODE=1
 SKIP=" test_live_reuse.py "
 fail=0
