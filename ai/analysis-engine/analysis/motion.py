@@ -369,13 +369,13 @@ def _posture_sway(pose, spans, step, sw, rules):
     return (float(np.mean(values) / sw) if values else None), events
 
 
-def analyze_motion(frames, rules, duration):
+def analyze_motion(frames, rules, duration, start=0.0):
     """영상 감지 결과(프레임 목록)로 몸·얼굴 지표, 1초 그래프, 사건 목록, 경고를 만든다.
 
     입력:
       frames = 0.1초마다 하나씩인 프레임 목록(형식은 파일 맨 위 설명)
       rules = rubric.json 전체(여기서는 motion_rules만 씀)
-      duration = 발표 길이(초)
+      duration = 녹화 길이(초), start = 발표 시작 시각(초, 녹화 앞 점검 대화를 뺀 뒤 — 그 앞 프레임은 세지 않음)
     출력: (지표, 그래프, 사건, 경고) 4개
       지표 m: gaze_front_ratio(청중 응시 비율 0~1), smile_ratio(미소 비율 0~1),
               posture_sway(몸 흔들림, 어깨너비 대비), gesture_ratio(손짓 중인 시간 비율 0~1),
@@ -406,12 +406,16 @@ def analyze_motion(frames, rules, duration):
     """
     r = rules["motion_rules"]
     m, series, events = {}, {}, {}
+    # start = 발표 시작 시각(pretalk). 그 앞 프레임(점검하며 화면을 본 시간)은 지표·사건에서 뺀다. 그래프 길이·시각은 원래 좌표 그대로
+    # (#236 재리뷰 7 P2, 구현기록 215)
+    start = max(0.0, float(start or 0.0))
+    if start > 0:
+        frames = [f for f in frames if f["t"] >= start - 1e-6]
     # ── 0) 감지 결과가 아예 없으면(카메라 없이 음성만) 모든 지표를 "측정 불가"로
     if not frames:
         return {k: None for k in ("gaze_front_ratio", "gesture_ratio", "gesture_size",
                                   "face_touch_per_min", "posture_sway", "smile_ratio")}, {}, {}, ["모션 데이터 없음"]
     warnings = []
-    minutes = max(duration, 1) / 60
 
     # ── 1) 얼굴: 시선(청중 응시 비율)과 미소 비율. 얼굴이 잡힌 프레임만 센다
     face = [f for f in frames if f.get("face")]

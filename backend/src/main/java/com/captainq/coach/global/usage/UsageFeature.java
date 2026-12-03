@@ -7,7 +7,8 @@ import com.captainq.coach.global.exception.ErrorCode;
 public enum UsageFeature {
     ANALYSIS(ErrorCode.ANALYSIS_DAILY_LIMIT),           // 영상 분석 (새로 접수한 것만)
     KEY_MESSAGE_AUTO(ErrorCode.KEY_MESSAGE_DAILY_LIMIT), // 메시지 자동 추출
-    COACH(ErrorCode.COACH_DAILY_LIMIT);                  // AI 코치 질문
+    COACH(ErrorCode.COACH_DAILY_LIMIT),                  // AI 코치 질문
+    SCRIPT_REWRITE(ErrorCode.SCRIPT_REWRITE_DAILY_LIMIT); // 스크립트 AI로 고치기 (버튼 한 번 = 1회, 코치처럼 엔진 실패면 돌려줌)
 
     private final ErrorCode limitError;
 

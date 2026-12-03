@@ -92,12 +92,21 @@ public class LiveSessionService {
         return new LiveEnd(alreadyEnded, session.getChunkCount(), session.getFailedCount(), session.getLastChunkEnd());
     }
 
-    // 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 다른 제안의 세션이면 무시 (화면이 잘못 넣은 번호)
+    /**
+     * 분석 시작 때 timeline의 live_id로 회차를 이어 둠. 이은 세션이면 true.
+     * 이 제안의 세션이 아니거나(화면이 잘못 넣은·남의 번호) 이미 다른 회차에 이어진 세션이면 잇지 않고 false →
+     * 부르는 쪽이 그 번호를 엔진에 보내지 않음 (엔진이 그 세션의 받아쓰기를 이 회차 리포트에 섞지 않게)
+     */
     @Transactional
-    public void linkAttempt(Long proposalId, String liveId, Long attemptId) {
-        liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
+    public boolean linkAttempt(Long proposalId, String liveId, Long attemptId) {
+        return liveSessionRepository.findByEngineLiveIdForUpdate(liveId)
                 .filter(session -> session.getProposal().getId().equals(proposalId))
-                .ifPresent(session -> session.linkAttempt(attemptId));
+                .filter(session -> session.getAttemptId() == null || session.getAttemptId().equals(attemptId))
+                .map(session -> {
+                    session.linkAttempt(attemptId);
+                    return true;
+                })
+                .orElse(false);
     }
 
     // 분석이 끝난 회차의 받아쓰기 세션 번호 (Q&A가 같은 발표로 묶는 번호). 실시간 받아쓰기 없이 올린 영상이면 빈 값
@@ -109,6 +118,25 @@ public class LiveSessionService {
     // 회차 비교도 이 번호로 그 회차에 묶인 질의응답 리포트를 찾음 (CompareService)
     public String talkIdFor(Long attemptId) {
         return findLiveIdForAttempt(attemptId).orElse("attempt-" + attemptId);
+    }
+
+    // 새 리허설이 끝난 뒤에도 기존 접속권으로 끝낸 연습은 원래 제안 안에서 조회할 수 있다.
+    public boolean ownsDoneTalk(Long proposalId, String talkId) {
+        Long attemptId = liveSessionRepository.findByEngineLiveId(talkId)
+                .filter(session -> proposalId.equals(session.getProposal().getId()))
+                .map(LiveSession::getAttemptId).orElse(null);
+        if (attemptId == null && talkId.startsWith("attempt-")) {
+            try {
+                attemptId = Long.parseLong(talkId.substring("attempt-".length()));
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            if (!talkId.equals("attempt-" + attemptId) || findLiveIdForAttempt(attemptId).isPresent()) {
+                return false;
+            }
+        }
+        return attemptId != null &&
+                attemptRepository.existsByIdAndProposalIdAndStatus(attemptId, proposalId, AttemptStatus.DONE);
     }
 
     /**

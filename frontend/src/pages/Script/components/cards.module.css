@@ -386,6 +386,52 @@
   color: var(--color-danger);
 }
 
+/* 빠진 키워드 아래 [N장에 넣기] — 글 폭만큼만 */
+.insertButton {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+}
+
+/* 키워드 틀 문장을 넣은 뒤 입력 칸 아래 한 줄 */
+.polishHint {
+  font-size: var(--font-sm);
+  color: var(--color-primary);
+}
+
+/* 코치가 추천한 'N장 · 문장' (또는 추천이 없을 때 안내) + 넣기 버튼 */
+.advice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.adviceText {
+  font-size: var(--font-sm);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.adviceSlide {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.adviceButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.adviceButtons > .insertButton {
+  margin-top: 0;
+}
+
+.adviceNote {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
 .softButton {
   padding: var(--button-sm-pad-y) var(--space-3);
   border: 0;

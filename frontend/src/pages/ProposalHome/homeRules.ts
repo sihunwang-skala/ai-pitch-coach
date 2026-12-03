@@ -53,6 +53,12 @@ export function countWord(count: number): string {
   return count >= 1 && count <= COUNT_WORDS.length ? `${COUNT_WORDS[count - 1]} 번` : `${count}번`;
 }
 
+// 질의응답 리포트를 받아 저장해 둬야 하는지 — 리허설을 했는데(질의응답을 할 수 있음) 아직 저장된 질의응답 리포트가 없을 때
+// (질의응답을 마치고 리포트를 안 열고 홈으로 왔으면 서버에 리포트가 없음 → 홈에서 한 번 받아 둠, useQaReportSync)
+export function needsQaSync(home: ProposalHomeView | undefined): boolean {
+  return home !== undefined && !home.qaPracticed && home.attempts.length > 0;
+}
+
 // 이어서 할 일 한 줄 (화면이 바로 쓰는 모양: 누르면 갈 주소까지)
 export interface HomeTodoItem {
   title: string;
@@ -157,7 +163,10 @@ export function homeGuides(proposalId: number): HomeGuide[] {
       path: paths.documents(proposalId),
     },
     {
-      lines: ['장표마다 스크립트 초안을 써 드려요.', '내 말투로 고치면 리허설 때 기준이 돼요.'],
+      lines: [
+        'PPT 발표자 노트를 장표마다 초안으로 가져와요.',
+        '내 말투로 고치면 리허설 때 기준이 돼요.',
+      ],
       action: '스크립트 보기',
       path: paths.script(proposalId),
     },

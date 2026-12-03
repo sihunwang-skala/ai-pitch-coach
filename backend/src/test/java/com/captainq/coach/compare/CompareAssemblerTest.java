@@ -37,13 +37,35 @@ class CompareAssemblerTest {
         CompareView view = assembler.assemble(List.of(first, last));
 
         assertThat(view.attempts()).extracting("attemptNo", "score")
-                .containsExactly(tuple(1, 3.3), tuple(2, 3.9));
+                .containsExactly(tuple(1, 58.0), tuple(2, 73.0)); // 100점 (3.3 → 58, 3.9 → 73)
         assertMetric(view, "SPEED", List.of("362", "328"), "−34", BadgeLevel.GOOD); // 느려졌지만 속도 점수가 올라서 GOOD
         assertMetric(view, "GAZE", List.of("55%", "68%"), "+13%p", BadgeLevel.GOOD);
         assertMetric(view, "FILLER", List.of("21회", "14회"), "−7", BadgeLevel.GOOD);
         assertMetric(view, "OMISSION", List.of("4곳", "2곳"), "−2", BadgeLevel.GOOD);
-        assertMetric(view, "SCORE", List.of("3.3", "3.9"), "+0.6", BadgeLevel.GOOD);
+        assertMetric(view, "SCORE", List.of("58점", "73점"), "+15점", BadgeLevel.GOOD);
         assertThat(view.coachingPoints()).containsExactly("메시지 3 전달하기", "군말 줄이기"); // 마지막 회차 것만
+    }
+
+    @Test
+    void 다른_채점_버전은_점수만_표시하고_차이는_내지_않음() {
+        Attempt first = attempt(1, 3.3, null, "1.0");
+        Attempt last = attempt(2, 3.9, null, "1.1+msg");
+
+        CompareView view = assembler.assemble(List.of(first, last));
+
+        assertThat(view.rounds()).extracting("rubricVersion").containsExactly("1.0", "1.1+msg");
+        assertMetric(view, "SCORE", List.of("58점", "73점"), null, null); // 100점(#246)
+    }
+
+    @Test
+    void 총점_항목이_다르면_같은_버전이어도_총점_차이를_내지_않음() {
+        Attempt first = attempt(1, 3.3, "{\"total_items\":[\"speech_rate\"]}");
+        Attempt last = attempt(2, 3.9, "{\"total_items\":[\"speech_rate\",\"delivery\"]}");
+
+        CompareView view = assembler.assemble(List.of(first, last));
+
+        assertThat(view.rounds().getLast().totalItems()).containsExactly("speech_rate", "delivery");
+        assertMetric(view, "SCORE", List.of("58점", "73점"), null, null); // 100점(#246)
     }
 
     @Test
@@ -57,7 +79,7 @@ class CompareAssemblerTest {
         assertMetric(view, "GAZE", List.of("70%", "60%"), "−10%p", BadgeLevel.BAD);
         assertMetric(view, "FILLER", List.of("10회", "15회"), "+5", BadgeLevel.BAD);
         assertMetric(view, "OMISSION", List.of("1곳", "1곳"), "0", null);
-        assertMetric(view, "SCORE", List.of("3.9", "3.5"), "−0.4", BadgeLevel.BAD);
+        assertMetric(view, "SCORE", List.of("73점", "63점"), "−10점", BadgeLevel.BAD);
     }
 
     @Test
@@ -67,7 +89,7 @@ class CompareAssemblerTest {
         CompareView view = assembler.assemble(List.of(only));
 
         assertMetric(view, "GAZE", List.of("55%"), null, null);
-        assertMetric(view, "SCORE", List.of("3.3"), null, null);
+        assertMetric(view, "SCORE", List.of("58점"), null, null);
     }
 
     @Test
@@ -79,7 +101,8 @@ class CompareAssemblerTest {
 
         assertMetric(view, "SPEED", List.of("-", "300"), null, null);
         assertMetric(view, "OMISSION", List.of("-", "-"), null, null);
-        assertMetric(view, "SCORE", List.of("3.0", "3.4"), "+0.4", BadgeLevel.GOOD);
+        // 깨진 리포트는 총점 항목을 알 수 없어 차이를 내지 않음 (지원 님 #280), 점수는 100점 (#246)
+        assertMetric(view, "SCORE", List.of("50점", "60점"), null, null);
         assertThat(view.coachingPoints()).isEmpty();
     }
 
@@ -224,10 +247,14 @@ class CompareAssemblerTest {
     }
 
     private Attempt attempt(int attemptNo, Double totalScore, String reportJson) {
+        return attempt(attemptNo, totalScore, reportJson, "0.6");
+    }
+
+    private Attempt attempt(int attemptNo, Double totalScore, String reportJson, String rubricVersion) {
         Attempt attempt = Attempt.uploaded(null, attemptNo);
         // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
         attempt.markAnalyzing("engine-" + attemptNo);
-        attempt.markDone("engine-" + attemptNo, "0.6", totalScore, null, reportJson);
+        attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null, reportJson);
         return attempt;
     }
 
@@ -243,6 +270,7 @@ class CompareAssemblerTest {
         }
         return """
                 {
+                  "total_items": ["speech_rate", "delivery"],
                   "metrics": {
                     "spm": {"value": %s, "label": "평균 발화 속도", "text": "x"},
                     "gaze_front_ratio": {"value": %s},

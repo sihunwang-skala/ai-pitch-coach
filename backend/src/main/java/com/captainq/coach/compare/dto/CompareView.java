@@ -24,7 +24,7 @@ public record CompareView(
             Long attemptId,
             int attemptNo,          // 1부터 시작
             LocalDateTime date,     // 실제로 연습한 시각 (한국 시간). 예 "2026-11-09T11:45:00"
-            Double score            // 발표 점수, 5점 만점 (예 3.9). 측정 못 했으면 null
+            Double score            // 발표 점수 100점 (예 73, 발표 리포트의 total100과 같은 값). 측정 못 했으면 null
     ) {}
 
     // 회차별 지표 표의 한 줄
@@ -42,6 +42,8 @@ public record CompareView(
             int attemptNo,
             LocalDateTime date,                 // attempts의 date와 같음
             Integer total100,                   // 발표 점수 100점 (발표 리포트의 total100과 같은 식). 총점이 없으면 null
+            String rubricVersion,               // 점수를 비교할 수 있는 채점 조건. 모르면 null
+            List<String> totalItems,            // 총점에 들어간 항목 id. 모르면 빈 목록
             List<CompareItemScore> items,       // 항목 점수, 회차마다 같은 순서 (발표 리포트와 같은 순서)
             Double durationSec,                 // 발표 시간(초)
             Integer fillerCount,                // 군말 횟수

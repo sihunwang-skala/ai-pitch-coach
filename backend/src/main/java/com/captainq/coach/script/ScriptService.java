@@ -11,6 +11,7 @@ import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.dto.ScriptSlideResponse;
 import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
 import com.captainq.coach.script.dto.ScriptView;
 import lombok.RequiredArgsConstructor;
@@ -141,6 +142,30 @@ public class ScriptService {
                 .map(content -> ScriptSlide.drafted(proposal, content, source))
                 .toList();
         scriptSlideRepository.saveAll(slides);
+    }
+
+    // 그 장에 저장된 글 (AI로 고치기가 엔진에 보냄). 없는 장이면 404
+    public String getSlideText(Long proposalId, int slideNo) {
+        return scriptSlideRepository.findByProposalIdAndSlideNo(proposalId, slideNo)
+                .map(ScriptSlide::getText)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_SLIDE_NOT_FOUND));
+    }
+
+    /**
+     * AI가 고친 글을 넣었을 때의 그 장 (저장하지 않음). 화면은 이 장의 text만 입력 칸에 넣고, 저장은 사용자가 고르면 PUT으로.
+     * 예상 시간·키워드 수는 고친 글로 다시 셈, aiDraft는 true(AI가 쓴 글). 그 사이 장이 사라졌으면 404
+     */
+    public ScriptSlideResponse previewRewritten(Long proposalId, int slideNo, String rewritten) {
+        List<KeyMessage> keyMessages = keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(proposalId);
+        ScriptSlideResponse slide = getScript(proposalId).slides().stream()
+                .filter(found -> found.slideNo() == slideNo)
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_SLIDE_NOT_FOUND));
+        int keywordCount = (int) keyMessages.stream()
+                .filter(message -> ScriptAssembler.includes(rewritten, message.getText()))
+                .count();
+        return new ScriptSlideResponse(slide.slideNo(), slide.title(), slide.sourceText(), slide.imageUrl(), rewritten, true,
+                scriptAssembler.estimateSec(rewritten), slide.recommendedSec(), keywordCount);
     }
 
     // 한 장의 글을 바꾸고, 바뀐 화면 전체를 돌려줌. 없는 장이면 404. 5000자 초과는 요청 DTO 검사에서 이미 400

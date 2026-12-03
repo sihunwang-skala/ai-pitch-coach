@@ -10,24 +10,29 @@ import styles from './QaDoneDialog.module.css';
 
 interface QaDoneDialogProps {
   proposalId: number;
+  reportPath: string | null;
   answeredCount: number; // 끝낸 답변 수
   isTimeUp: boolean; // 연습 시간이 다 돼서 끝났는지
   onClose: () => void; // 창을 닫았을 때 (Esc 포함)
 }
 
-export function QaDoneDialog({ proposalId, answeredCount, isTimeUp, onClose }: QaDoneDialogProps) {
+export function QaDoneDialog({
+  proposalId,
+  reportPath,
+  answeredCount,
+  isTimeUp,
+  onClose,
+}: QaDoneDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
-  const text = getDoneText(answeredCount, isTimeUp);
+  const text =
+    reportPath && answeredCount === 0
+      ? { title: '연습을 마쳤어요', description: '마지막 답변을 확인하는 중이에요.' }
+      : getDoneText(reportPath ? answeredCount : 0, isTimeUp);
 
   useEffect(() => {
     dialogRef.current?.showModal();
   }, []);
-
-  // '질의응답 리포트 보기'를 눌렀을 때
-  function handleGoReport() {
-    navigate(paths.qaReport(proposalId));
-  }
 
   // '다음 연습 시작'을 눌렀을 때: 시작 전 화면으로
   function handleGoNext() {
@@ -52,9 +57,11 @@ export function QaDoneDialog({ proposalId, answeredCount, isTimeUp, onClose }: Q
       </h2>
       <p className={styles.text}>{text.description}</p>
       <div className={shared.actions}>
-        <button type="button" className={shared.primary} onClick={handleGoReport}>
-          질의응답 리포트 보기
-        </button>
+        {reportPath && (
+          <button type="button" className={shared.primary} onClick={() => navigate(reportPath)}>
+            질의응답 리포트 보기
+          </button>
+        )}
         <button type="button" className={shared.outline} onClick={handleGoNext}>
           다음 연습 시작
         </button>

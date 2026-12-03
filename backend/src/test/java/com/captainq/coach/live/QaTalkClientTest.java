@@ -28,6 +28,7 @@ class QaTalkClientTest {
 
     private HttpServer server;
     private final List<String> requests = new CopyOnWriteArrayList<>(); // "경로 토큰 본문"
+    private final List<String> methods = new CopyOnWriteArrayList<>();
     private final AtomicInteger chunkCalls = new AtomicInteger();
     private QaTalkClient client;
 
@@ -56,6 +57,9 @@ class QaTalkClientTest {
                 reply(exchange, 409, "{\"ok\": false, \"code\": \"unknown_talk\"}"));
         server.createContext("/api/talk/abc123/next_round", exchange ->
                 reply(exchange, 200, "{\"ok\": true, \"coming_back\": {\"next\": []}, \"review_state\": {\"practice\": 2}}"));
+        server.createContext("/api/talk/abc123", exchange -> reply(exchange, 200, "{\"ok\": true, \"talk_id\": \"abc123\"}"));
+        server.createContext("/api/talk/gone", exchange ->
+                reply(exchange, 409, "{\"ok\": false, \"code\": \"unknown_talk\", \"error\": \"없는 발표예요\"}"));
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         client = new QaTalkClient(RestClient.builder(), new QaTalkProperties(baseUrl, "secret-token-1234", "", ""), JSON);
@@ -120,6 +124,8 @@ class QaTalkClientTest {
         assertThat(grading.result()).isEqualTo(QaResult.OK);
         assertThat(grading.body().path("status").asString()).isEqualTo("grading");
 
+        assertThat(client.fetchReport("abc123", 2).result()).isEqualTo(QaResult.OK);
+        assertThat(requests.get(1)).startsWith("/api/talk/abc123/report?practice=2 ");
         assertThat(client.fetchReport("none").result()).isEqualTo(QaResult.NO_REPORT);
         assertThat(client.fetchReport("lost").result()).isEqualTo(QaResult.UNKNOWN_TALK);
     }
@@ -142,9 +148,19 @@ class QaTalkClientTest {
         assertThat(disabled.sendChunk("abc123", "글", 0, 1, 1)).isEqualTo(QaResult.DISABLED);
     }
 
+    @Test
+    void 발표_지우기는_DELETE로_보내고_이미_없는_발표도_OK() { // 제안 삭제 때 Q&A 메모리에 남은 발표 글을 치움
+        assertThat(client.deleteTalk("abc123")).isEqualTo(QaResult.OK);
+        assertThat(client.deleteTalk("gone")).isEqualTo(QaResult.OK); // 지웠거나 Q&A가 다시 켜짐
+
+        assertThat(methods).containsExactly("DELETE", "DELETE");
+        assertThat(requests.getFirst()).startsWith("/api/talk/abc123 secret-token-1234 ");
+    }
+
     private void reply(HttpExchange exchange, int status, String body) throws IOException {
         String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        requests.add(exchange.getRequestURI().getPath() + " " + exchange.getRequestHeaders().getFirst("X-QA-Token") + " " + request);
+        methods.add(exchange.getRequestMethod());
+        requests.add(exchange.getRequestURI() + " " + exchange.getRequestHeaders().getFirst("X-QA-Token") + " " + request);
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);

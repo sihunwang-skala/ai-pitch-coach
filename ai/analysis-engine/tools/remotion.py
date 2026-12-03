@@ -29,16 +29,18 @@ def main():
         tl["script"] = Path(sys.argv[2]).read_text()
         (d / "timeline.json").write_text(json.dumps(tl))
     rubric = rubric_for(r.get("context", []), None)
-    mm, mser, mev, mwarn = motion.analyze_motion(tl.get("frames", []), rubric, r["duration"])
+    talk_start = (r.get("pre_talk") or {}).get("end") or 0.0
+    mm, mser, mev, mwarn = motion.analyze_motion(tl.get("frames", []), rubric, r["duration"], start=talk_start)
     r["events"].update(mev)
     cache = ROOT / "data" / "tune_cache" / f"{sid}.npz"
     media = next(d.glob("media.*"), None)
     if cache.exists() or media:
         if cache.exists():
             z = np.load(cache)
-            db, voiced = z["db"], z["voiced"]
+            db = z["db"]
+            voiced = A.voiced_from_db(db, start=talk_start) if talk_start > 0 else z["voiced"]
         else:
-            db, voiced = A.voiced_mask(A.load_audio(media))
+            db, voiced = A.voiced_mask(A.load_audio(media), start=talk_start)
         r["events"]["quiet"], raw_q = A.quiet_sentences(r["words"], db, voiced, rubric["segments"]["quiet_db"])
         # 멈춤 사건도 지금 기준표로 다시(구현기록 80): 예전엔 여기서 안 해서 기준표 0.8로 다시 채점해도 긴 침묵(LONG_SILENCE)이 안 나왔다.
         # 문장 중간 멈춤 판정은 11/8 뒤 바뀌지 않아 hesitations는 같은 값이 나온다(9개로 확인)

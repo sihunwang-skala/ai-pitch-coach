@@ -12,7 +12,8 @@ const STEPS = [
   { title: '자료 올리기', text: 'PPT와 예상 질문을 올리고, 꼭 말할 키워드를 직접 적어요.' },
   {
     title: '발표 스크립트 (선택)',
-    text: '장표를 읽어 장표별 스크립트 초안을 써 드려요. 내 말투로 고치면 돼요.',
+    // 초안은 PPT 발표자 노트에서 가져옴 — 장표를 읽고 AI가 쓰는 초안은 엔진 API가 아직 없음 (수정사항 #22)
+    text: 'PPT의 발표자 노트를 장표별 스크립트 초안으로 가져와요. 내 말투로 고치면 돼요.',
   },
   {
     title: '발표 리허설',
@@ -27,8 +28,8 @@ const STEPS = [
 const FEATURES = [
   {
     icon: 'doc',
-    title: 'PPT로 쓰는 스크립트 초안',
-    text: '장표 글자와 발표자 노트를 읽어 장표마다 말할 내용을 써 드려요. 예상 시간도 함께 보여줘요.',
+    title: 'PPT로 시작하는 스크립트',
+    text: '발표자 노트를 장표마다 초안으로 가져와요. 키워드가 들어갔는지 보면서 AI 코치와 같이 다듬어요.',
   },
   {
     icon: 'lines',
@@ -43,7 +44,7 @@ const FEATURES = [
 ] as const;
 
 const REPORT_POINTS = [
-  '발표 리포트 · 발표 점수(5점), 키워드, 시간, 전달 지표',
+  '발표 리포트 · 100점 만점 발표 점수, 키워드, 시간, 전달 지표',
   '질의응답 리포트 · 질문별 답변 확인',
   '회차 비교 · 회차마다 달라진 점',
 ];
@@ -75,7 +76,7 @@ export function LandingPage() {
           혼자서도 끝까지 연습하세요
         </h1>
         <p className={styles.heroText}>
-          PPT를 올리면 발표 스크립트 초안을 써 드리고,
+          PPT를 올리면 발표자 노트로 스크립트 초안을 만들고,
           <br />꼭 말해야 할 키워드를 빠뜨리지 않았는지 발표 영상에서 확인해 드려요.
         </p>
         <div className={styles.heroActions}>
@@ -132,12 +133,12 @@ export function LandingPage() {
           <div className={styles.splitText}>
             <p className={styles.kicker}>리포트</p>
             <h2 className={`${styles.sectionTitle} ${styles.left}`}>
-              5점 만점 점수와 함께,
+              100점 만점 점수와 함께,
               <br />
               먼저 고칠 곳을 알려 줘요
             </h2>
             <p className={`${styles.sectionText} ${styles.left}`}>
-              발표 점수를 5점 만점으로 보여 주고, 항목마다 무엇이 부족했는지 알려 줘요. 회차를
+              발표 점수를 100점 만점으로 보여 주고, 항목마다 무엇이 부족했는지 알려 줘요. 회차를
               거듭하며 점수와 항목이 어떻게 나아졌는지도 비교해요.
             </p>
             <ul className={styles.checks}>
@@ -157,7 +158,7 @@ export function LandingPage() {
               ‘보안 인증(ISMS-P)’ 키워드를 말하지 않았어요
             </strong>
             <p className={styles.cardText}>
-              11장을 28초 만에 넘겼어요. 스크립트 예상 시간은 45초였어요.
+              11장을 28초 만에 넘겼어요. 이 장에서 말이 가장 빨랐어요.
             </p>
             <div className={styles.insightActions}>
               <span className={styles.fakePrimary}>스크립트 11장 열기</span>
