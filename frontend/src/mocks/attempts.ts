@@ -58,7 +58,10 @@ function findAttempt(attemptId: number): MockAttempt {
   return restored;
 }
 
-export function mockCreateAttempt(videoSource: VideoSource, proposalId?: number): Promise<AttemptStatusResponse> {
+export function mockCreateAttempt(
+  videoSource: VideoSource,
+  proposalId?: number,
+): Promise<AttemptStatusResponse> {
   const attemptId = nextAttemptId++;
   const status: AttemptStatusResponse = {
     attemptId,
@@ -71,7 +74,10 @@ export function mockCreateAttempt(videoSource: VideoSource, proposalId?: number)
   return delay({ ...status });
 }
 
-export function mockSaveRecording(attemptId: number, videoId: number): Promise<AttemptStatusResponse> {
+export function mockSaveRecording(
+  attemptId: number,
+  videoId: number,
+): Promise<AttemptStatusResponse> {
   const attempt = findAttempt(attemptId);
   attempt.savedVideoId = videoId;
   return delay({ ...attempt.status });

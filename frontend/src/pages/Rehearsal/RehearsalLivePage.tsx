@@ -177,7 +177,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
         recording.current = null;
         submit.reset();
         if (input.externalAiConsent) setAnalyzing({ attemptId: attempt.attemptId, videoSec });
-        else navigate(paths.rehearsalUpload(proposalId));
+        else navigate(paths.rehearsalUpload(proposalId), { state: { savedRecording: true } });
       }
     } catch (error) {
       if (!(error instanceof RecordingUploadError) && getAnalysisRestart(error) === null) {
@@ -203,7 +203,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       if (mounted.current) {
         recording.current = null;
         restart.reset();
-        if (info.storeOnly) navigate(paths.rehearsalUpload(proposalId));
+        if (info.storeOnly)
+          navigate(paths.rehearsalUpload(proposalId), { state: { savedRecording: true } });
         else setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec });
       }
     } catch (error) {
@@ -235,7 +236,11 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
-        <ExternalAiChoice checked={externalAiConsent} onChange={setExternalAiConsent} disabled={hasStarted || isCounting} />
+        <ExternalAiChoice
+          checked={externalAiConsent}
+          onChange={setExternalAiConsent}
+          disabled={hasStarted || isCounting}
+        />
         <div className={styles.row}>
           <section className={styles.live}>
             <div className={styles.preview}>
@@ -315,7 +320,11 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                       disabled={restart.isPending}
                       onClick={() => restartInfo !== null && handleRestart(restartInfo)}
                     >
-                      {restartInfo?.storeOnly ? '저장 다시 시도' : restart.isPending ? '분석 준비 중…' : '분석 다시 시작'}
+                      {restartInfo?.storeOnly
+                        ? '저장 다시 시도'
+                        : restart.isPending
+                          ? '분석 준비 중…'
+                          : '분석 다시 시작'}
                     </button>
                   ) : (
                     <button
@@ -332,7 +341,9 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                         ? '마무리 중…'
                         : submit.isPending
                           ? uploadRatio >= 1
-                            ? (externalAiConsent ? '분석 준비 중…' : '저장 중…') // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                            ? externalAiConsent
+                              ? '분석 준비 중…'
+                              : '저장 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
                             : `올리는 중… ${Math.round(uploadRatio * 100)}%`
                           : failure instanceof RecordingUploadError
                             ? '녹화본 다시 올리기'
@@ -369,7 +380,6 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
 
           <LiveMetrics metrics={liveMetrics} isMeasuring={isRecording} />
         </div>
-
       </div>
 
       {analyzing !== null && (

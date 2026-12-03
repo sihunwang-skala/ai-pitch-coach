@@ -1,6 +1,6 @@
 // pages/Rehearsal/RehearsalUploadPage.tsx — 발표 리허설 · 영상 올리기 (찍어 둔 영상을 올려 분석, 피그마 v4 '영상 올리기')
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { MAX_VIDEO_BYTES, MAX_VIDEO_MIN } from '@/api/videos';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { startAnalysis } from '@/api/attempts';
@@ -31,6 +31,7 @@ import {
   sortNewestFirst,
   STATUS_CHIP,
 } from './attemptHistory';
+import dialogStyles from '@/pages/Qa/components/QaDoneDialog.module.css';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
@@ -75,9 +76,21 @@ export function RehearsalUploadPage() {
 
 function Upload({ proposalId }: { proposalId: number }) {
   const [externalAiConsent, setExternalAiConsent] = useState(false);
+  const location = useLocation();
+  const [confirmAttempt, setConfirmAttempt] = useState<AttemptSummary | null>(null);
+  const consentDialog = useRef<HTMLDialogElement>(null);
+  const cancelConsent = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirmAttempt) {
+      consentDialog.current?.showModal();
+      cancelConsent.current?.focus();
+    }
+  }, [confirmAttempt]);
+  const [showSaved, setShowSaved] = useState(location.state?.savedRecording === true);
   const client = useQueryClient();
   const savedAnalysis = useMutation({
-    mutationFn: (attempt: AttemptSummary) => startAnalysis(proposalId, attempt.attemptId, attempt.savedVideoId!, null),
+    mutationFn: (attempt: AttemptSummary) =>
+      startAnalysis(proposalId, attempt.attemptId, attempt.savedVideoId!, null),
     onSuccess: (_result, attempt) => handleShowAnalysis(attempt),
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }),
   });
@@ -108,7 +121,8 @@ function Upload({ proposalId }: { proposalId: number }) {
   useEffect(() => () => detectAbortRef.current?.abort('skip'), []);
 
   const history = sortNewestFirst(attempts ?? []); // 최근 회차가 위로
-  const isBusy = savedAnalysis.isPending || detecting !== null || submit.isPending || restart.isPending;
+  const isBusy =
+    savedAnalysis.isPending || detecting !== null || submit.isPending || restart.isPending;
   const isUploading = submit.isPending && uploadRatio < 1; // 영상을 올리는 중 (감지는 같이 돌 수 있음)
   // 둘 중 하나만 오류를 가짐 (새로 올리거나 다시 시작할 때 다른 쪽을 비움)
   const failure = restart.error ?? submit.error;
@@ -139,6 +153,7 @@ function Upload({ proposalId }: { proposalId: number }) {
 
   async function handleFile(file: File) {
     if (isBusy) return; // 올리거나 다시 시작하는 중에 끌어다 놓은 파일은 받지 않음 (요청이 겹치지 않게)
+    setShowSaved(false);
     const problem = validateVideo(file);
     setFileError(problem);
     if (problem !== null) return;
@@ -183,7 +198,6 @@ function Upload({ proposalId }: { proposalId: number }) {
     // 올리기가 먼저 실패하면 아무도 timeline을 기다리지 않음 → 거절돼도 처리 안 된 오류로 남지 않게
     timeline.catch(() => undefined);
     // 고른 파일을 바로 올리고, 성공하면 분석 중 창을 띄움
-    setExternalAiConsent(false);
     submit.mutate(
       {
         source: 'UPLOAD',
@@ -196,7 +210,10 @@ function Upload({ proposalId }: { proposalId: number }) {
       },
       {
         onSuccess: (attempt) => {
-          if (externalAiConsent) setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' });
+          setExternalAiConsent(false);
+          setShowSaved(!externalAiConsent);
+          if (externalAiConsent)
+            setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' });
         },
         // 올리기가 먼저 실패하면 감지도 그만둠
         onError: () => {
@@ -212,6 +229,8 @@ function Upload({ proposalId }: { proposalId: number }) {
     submit.reset(); // 다시 시작이 실패하면 그 오류만 보이게
     restart.mutate(info, {
       onSuccess: (attempt) => {
+        setExternalAiConsent(false);
+        setShowSaved(info.storeOnly === true);
         if (info.storeOnly) return;
         setAnalyzing({
           attemptId: attempt.attemptId,
@@ -318,8 +337,21 @@ function Upload({ proposalId }: { proposalId: number }) {
             </p>
           )}
 
-          <ExternalAiChoice checked={externalAiConsent} disabled={isBusy} onChange={setExternalAiConsent} />
-          {savedAnalysis.error && <p role="alert">{savedAnalysis.error.message}</p>}
+          {showSaved && (
+            <p role="status" className={shared.text}>
+              영상을 저장했어요. 아래 지난 리허설에서 외부 AI 분석을 시작할 수 있어요.
+            </p>
+          )}
+          <ExternalAiChoice
+            checked={externalAiConsent}
+            disabled={isBusy}
+            onChange={setExternalAiConsent}
+          />
+          {savedAnalysis.error && (
+            <p role="alert" className={shared.error}>
+              {savedAnalysis.error.message}
+            </p>
+          )}
           <div className={shared.actions}>
             {/* 영상은 다 올렸는데 감지가 오래 걸릴 때: 그만두고 바로 분석 (리포트에 시선·몸짓 지표는 빠짐) */}
             {!isUploading && detecting !== null && (
@@ -328,7 +360,7 @@ function Upload({ proposalId }: { proposalId: number }) {
                 className={shared.outline}
                 onClick={() => detectAbortRef.current?.abort('skip')}
               >
-                건너뛰고 바로 분석
+                {externalAiConsent ? '건너뛰고 바로 분석' : '건너뛰고 바로 저장'}
               </button>
             )}
             {restartInfo !== null && (
@@ -409,15 +441,23 @@ function Upload({ proposalId }: { proposalId: number }) {
                       </span>
                     )}
                   </span>
-                  <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
-                    {attempt.savedVideoId ? '저장 완료' : STATUS_CHIP[attempt.status].text}
+                  <span
+                    className={`${shared.chip} ${shared[attempt.status === 'UPLOADING' && attempt.savedVideoId ? 'neutral' : STATUS_CHIP[attempt.status].tone]}`}
+                  >
+                    {attempt.status === 'UPLOADING' && attempt.savedVideoId
+                      ? '저장 완료'
+                      : STATUS_CHIP[attempt.status].text}
                   </span>
                   {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 (실패 이유는 위 설명 글에) */}
                   {attempt.savedVideoId && attempt.status === 'UPLOADING' && (
-                    <button type="button" className={shared.outline} disabled={isBusy}
-                      onClick={() => {
-                        if (window.confirm(`${externalAiNotice} 기기 지표가 없는 영상은 일부 지표가 생략돼요. 이 회차를 분석할까요?`)) savedAnalysis.mutate(attempt);
-                      }}>외부 AI 분석 시작</button>
+                    <button
+                      type="button"
+                      className={`${shared.outline} ${shared.small}`}
+                      disabled={isBusy}
+                      onClick={() => setConfirmAttempt(attempt)}
+                    >
+                      외부 AI 분석 시작
+                    </button>
                   )}
                   {attempt.status === 'DONE' && (
                     <button
@@ -444,6 +484,40 @@ function Upload({ proposalId }: { proposalId: number }) {
         </section>
       </div>
 
+      {confirmAttempt !== null && (
+        <dialog
+          ref={consentDialog}
+          className={dialogStyles.dialog}
+          aria-labelledby="saved-analysis-title"
+          onClose={() => setConfirmAttempt(null)}
+        >
+          <h2 className={dialogStyles.title} id="saved-analysis-title">
+            이 회차의 외부 AI 분석을 시작할까요?
+          </h2>
+          <p className={dialogStyles.text}>{externalAiNotice}</p>
+          <p className={shared.text}>기기 지표가 없는 영상은 일부 지표가 생략돼요.</p>
+          <div className={shared.actions}>
+            <button
+              ref={cancelConsent}
+              type="button"
+              className={shared.outline}
+              onClick={() => consentDialog.current?.close()}
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              className={shared.primary}
+              onClick={() => {
+                consentDialog.current?.close();
+                savedAnalysis.mutate(confirmAttempt);
+              }}
+            >
+              분석 시작
+            </button>
+          </div>
+        </dialog>
+      )}
       {analyzing !== null && (
         <AnalysisDialog
           proposalId={proposalId}

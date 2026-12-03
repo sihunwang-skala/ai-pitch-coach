@@ -21,10 +21,15 @@ export function useSaveMyQuestionsMutation(proposalId: number) {
     mutationFn: (request: MyQuestionsUpdateRequest) => updateMyQuestions(proposalId, request),
     onMutate: () => getSessionRaw(),
     onSuccess: (saved, _request, session) => {
-      if (session === getSessionRaw()) queryClient.setQueryData(queryKeys.myQuestions(proposalId), saved);
+      if (session === getSessionRaw())
+        queryClient.setQueryData(queryKeys.myQuestions(proposalId), saved);
     },
     onError: (error, _request, session) => {
-      if (session === getSessionRaw() && error instanceof ApiError && error.code === 'QA_QUESTIONS_CHANGED') {
+      if (
+        session === getSessionRaw() &&
+        error instanceof ApiError &&
+        error.code === 'QA_QUESTIONS_CHANGED'
+      ) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.myQuestions(proposalId) });
       }
     },

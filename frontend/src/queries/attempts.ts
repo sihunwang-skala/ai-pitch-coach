@@ -170,7 +170,8 @@ async function startOrKeep(
 ): Promise<AttemptStatusResponse> {
   if (restart.checkUpload) await completeOrKeep(restart);
   try {
-    if (restart.storeOnly) return await saveRecording(proposalId, restart.attemptId, restart.videoId, restart.timeline);
+    if (restart.storeOnly)
+      return await saveRecording(proposalId, restart.attemptId, restart.videoId, restart.timeline);
     return await startAnalysis(proposalId, restart.attemptId, restart.videoId, restart.timeline);
   } catch (error) {
     const kind = getRestartKind(error);
@@ -193,11 +194,13 @@ export async function submitRehearsal(
     }
   }
   // 1) 회차 만들기
-  const attempt = await createAttempt(proposalId, input.source, !input.externalAiConsent).catch((error: unknown) => {
-    // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
-    if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
-    throw error;
-  });
+  const attempt = await createAttempt(proposalId, input.source, !input.externalAiConsent).catch(
+    (error: unknown) => {
+      // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
+      if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
+      throw error;
+    },
+  );
   let uploaded = false;
   let uploadConfirmed = false;
   try {
@@ -222,9 +225,11 @@ export async function submitRehearsal(
       ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
-      timeline: input.externalAiConsent ? await input.timeline : await Promise.resolve(input.timeline).catch(
-        () => new Blob(['{"frames":[]}'], { type: 'application/json' }),
-      ), // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
+      timeline: input.externalAiConsent
+        ? await input.timeline
+        : await Promise.resolve(input.timeline).catch(
+            () => new Blob(['{"frames":[]}'], { type: 'application/json' }),
+          ), // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
       checkUpload: false,
     };
     const completeError = await completing;

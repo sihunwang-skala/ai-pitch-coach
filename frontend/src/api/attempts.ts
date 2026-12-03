@@ -32,10 +32,13 @@ export function createAttempt(
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockCreateAttempt(videoSource, proposalId);
   const body: AttemptCreateRequest = { videoSource };
-  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts${storeOnly ? "?storeOnly=true" : ""}`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return api<AttemptStatusResponse>(
+    `/api/proposals/${proposalId}/attempts${storeOnly ? '?storeOnly=true' : ''}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 // 회차 목록 — 회차 번호순 (리포트의 회차 선택, 홈의 회차별 그래프)
@@ -63,14 +66,23 @@ export function startAnalysis(
   });
 }
 
-export function saveRecording(proposalId: number, attemptId: number, videoId: number, timeline: Blob) {
+export function saveRecording(
+  proposalId: number,
+  attemptId: number,
+  videoId: number,
+  timeline: Blob,
+) {
   if (USE_MOCK) return mockSaveRecording(attemptId, videoId);
   const form = new FormData();
   form.append('videoId', String(videoId));
   form.append('timeline', timeline, 'timeline.json');
-  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}/recording`, {
-    method: 'POST', body: form,
-  });
+  return api<AttemptStatusResponse>(
+    `/api/proposals/${proposalId}/attempts/${attemptId}/recording`,
+    {
+      method: 'POST',
+      body: form,
+    },
+  );
 }
 
 // 5단계: 상태 확인 — 분석 중 화면이 5초마다 부름. DONE이면 리포트로, FAILED면 failReason을 보여 줌

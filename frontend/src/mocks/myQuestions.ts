@@ -18,8 +18,13 @@ export function mockUpdateMyQuestions(
   body: MyQuestionsUpdateRequest,
 ): Promise<MyQuestion[]> {
   const current = byProposal[proposalId] ?? [];
-  if (current.length !== body.expectedIds.length || current.some((q, i) => q.id !== body.expectedIds[i])) {
-    return Promise.reject(new ApiError(409, 'QA_QUESTIONS_CHANGED', '최신 목록을 확인한 뒤 다시 저장해 주세요'));
+  if (
+    current.length !== body.expectedIds.length ||
+    current.some((q, i) => q.id !== body.expectedIds[i])
+  ) {
+    return Promise.reject(
+      new ApiError(409, 'QA_QUESTIONS_CHANGED', '최신 목록을 확인한 뒤 다시 저장해 주세요'),
+    );
   }
   const saved = body.questions.map((item) => {
     const question = { id: nextId, text: item.text.trim() };

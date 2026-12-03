@@ -6,9 +6,13 @@ describe('내 질문 동시 편집', () => {
     const proposalId = 7001;
     const initial = await mockGetMyQuestions(proposalId);
     const expectedIds = initial.map((q) => q.id);
-    const saved = await mockUpdateMyQuestions(proposalId, { expectedIds, questions: [{ text: '첫 질문' }] });
-    await expect(mockUpdateMyQuestions(proposalId, { expectedIds, questions: [] }))
-      .rejects.toMatchObject({ status: 409, code: 'QA_QUESTIONS_CHANGED' });
+    const saved = await mockUpdateMyQuestions(proposalId, {
+      expectedIds,
+      questions: [{ text: '첫 질문' }],
+    });
+    await expect(
+      mockUpdateMyQuestions(proposalId, { expectedIds, questions: [] }),
+    ).rejects.toMatchObject({ status: 409, code: 'QA_QUESTIONS_CHANGED' });
     expect(await mockGetMyQuestions(proposalId)).toEqual(saved);
   });
 });

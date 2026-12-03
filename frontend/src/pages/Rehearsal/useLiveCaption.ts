@@ -36,14 +36,23 @@ export function useLiveCaption(
   // 녹화를 시작·멈춤·이어 할 때 따라감
   useEffect(() => {
     if (recorderState !== 'recording' && recorderState !== 'paused') return;
-    captureRef.current?.setRecording(recorderState === 'recording', externalAiConsent ? {
-      open: () => openLiveSession(proposalId, requestId.current ??= crypto.randomUUID()),
-      send: async (liveId, offset, pcm) => {
-        const words = await sendLiveChunk(proposalId, liveId, offset, pcm);
-        captureRef.current?.addWords(offset, offset + pcm.byteLength / PCM_BYTES_PER_SEC, words);
-      },
-      end: (liveId, skipped) => endLiveSession(proposalId, liveId, skipped),
-    } : undefined);
+    captureRef.current?.setRecording(
+      recorderState === 'recording',
+      externalAiConsent
+        ? {
+            open: () => openLiveSession(proposalId, (requestId.current ??= crypto.randomUUID())),
+            send: async (liveId, offset, pcm) => {
+              const words = await sendLiveChunk(proposalId, liveId, offset, pcm);
+              captureRef.current?.addWords(
+                offset,
+                offset + pcm.byteLength / PCM_BYTES_PER_SEC,
+                words,
+              );
+            },
+            end: (liveId, skipped) => endLiveSession(proposalId, liveId, skipped),
+          }
+        : undefined,
+    );
   }, [recorderState, proposalId, externalAiConsent]);
 
   const finish = useCallback(async () => {

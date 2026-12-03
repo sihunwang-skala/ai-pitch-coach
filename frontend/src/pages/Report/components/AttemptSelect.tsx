@@ -18,6 +18,7 @@ const NOT_READY_TEXT: Record<Exclude<AttemptStatus, 'DONE'>, string> = {
 // 목록 한 줄 글 — 예 '3회차 · 10.26', '4회차 · 분석 중'
 function optionText(attempt: AttemptSummary): string {
   const head = `${attempt.attemptNo}회차`;
+  if (attempt.status === 'UPLOADING' && attempt.savedVideoId) return `${head} · 저장됨`;
   if (attempt.status !== 'DONE') return `${head} · ${NOT_READY_TEXT[attempt.status]}`;
   return attempt.rehearsedAt === null ? head : `${head} · ${formatMonthDay(attempt.rehearsedAt)}`;
 }

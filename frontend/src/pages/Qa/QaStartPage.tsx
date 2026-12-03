@@ -80,7 +80,10 @@ function QaStart({ proposalId }: { proposalId: number }) {
   function handleAdd() {
     const text = draft.trim();
     if (!canSave || text === '' || isFull || isEditing) return;
-    save.mutate({ expectedIds, questions: withAdded(questions, text) }, { onSuccess: () => setDraft('') });
+    save.mutate(
+      { expectedIds, questions: withAdded(questions, text) },
+      { onSuccess: () => setDraft('') },
+    );
   }
 
   // 새 질문 입력 칸의 글이 바뀔 때. 지난 저장 실패 문구가 남아 있으면 지움
@@ -100,7 +103,10 @@ function QaStart({ proposalId }: { proposalId: number }) {
     if (!canSave || !isEditing || editingId === null) return;
     const text = editText.trim();
     if (text === '') return;
-    save.mutate({ expectedIds, questions: withEdited(questions, editingId, text) }, { onSuccess: () => setEditingId(null) });
+    save.mutate(
+      { expectedIds, questions: withEdited(questions, editingId, text) },
+      { onSuccess: () => setEditingId(null) },
+    );
   }
 
   // 고치던 줄에서 '취소'를 눌렀을 때. 지난 저장 실패 문구도 같이 지움
@@ -212,7 +218,13 @@ function QaStart({ proposalId }: { proposalId: number }) {
             {myQuestions.isError && (
               <p className={shared.error} role="alert">
                 {myQuestions.error.message}{' '}
-                <button type="button" onClick={() => void myQuestions.refetch()}>다시 불러오기</button>
+                <button
+                  type="button"
+                  className={shared.outline}
+                  onClick={() => void myQuestions.refetch()}
+                >
+                  다시 불러오기
+                </button>
               </p>
             )}
             {save.isError && (
