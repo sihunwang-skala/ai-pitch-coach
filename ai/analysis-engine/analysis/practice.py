@@ -6,13 +6,12 @@
   ① content    — 그 회차에 백엔드가 고정한 원문 근거(timeline.coaching_plans[].source_quote) 대 실제 발언 (meaning_guard.compare)
   ② line_check — 사용자가 읽으려 한 대사 대 실제 발언. 대사를 "95% 달성"으로 바꾸고 그대로 읽으면 ①은 false, ②는 true
   ③ 쉼·속도    — 문장 경계의 쉼, 말 빠르기. 원래 회차의 같은 메시지 구간과 같은 의미 경계가 양쪽에 있을 때만 쉼을 비교(F15)
-                 메시지에 고른 쉼 목표가 있으면 원래 구간을 그 두 대사까지 넓힘(with_plan, #379)
 근거: 편집한 대사·메시지 글·지금 발표 건 문서로 정답을 바꾸지 않는다. 그 회차 스냅샷의 원문만 — 옛 회차에 근거가 없으면 보류(null)
 시각: 원래 영상과 새 녹음은 각자 0초에서 시작한다(섞지 않음)
 """
 import re
 
-from . import audio as A, coaching_plan, llm, meaning_guard
+from . import audio as A, llm, meaning_guard
 
 MAX_SEC = 60.0  # 부분 연습 녹음 최대 길이(F5). 백엔드·화면도 60초에서 멈춤
 PAUSE_MIN = 0.3  # 쉼 목록에 넣는 최소 간격(초) — W-J2 계약값(작업문서 W5)
@@ -130,52 +129,6 @@ def _check(r):
     return {"ok": r["ok"], "missing": r["missing"], "changed": r["changed"]}
 
 
-def selected_pause(report, message_id):
-    """그 회차에 이 메시지로 고른 쉼(PAUSE) 목표(report.coaching_outcomes[].selected_plan). 없거나 쉼이 아니면 None."""
-    for o in report.get("coaching_outcomes") or []:
-        if isinstance(o, dict) and o.get("message_id") == message_id:
-            plan = o.get("selected_plan")
-            return plan if isinstance(plan, dict) and plan.get("kind") == "PAUSE" else None
-    return None
-
-
-def with_plan(report, message_id, span):
-    """원래 구간을 고른 쉼 목표의 두 대사까지 넓힌다(#379 지원 님 리뷰).
-
-    왜: 화면은 쉼 목표가 있으면 그 두 대사를 기본 대사로 준다. 메시지 인용이 한 문장이면 원래 구간에 문장 경계가 없어서,
-        두 대사를 그대로 다시 읽어도 쉼 비교가 늘 NO_COMMON_BOUNDARY였다.
-    언제만: 두 대사(coaching_plan.normalized·sentences — observe_pause와 같은 나누기)가 원래 전사 전체에서 한 번만 나오고,
-            시작·끝이 전사 단어 경계와 맞고, 메시지 구간과 단어가 겹칠 때. 아니면 span 그대로(보류 쪽으로).
-    quote는 메시지 인용 그대로, t0·t1·words만 두 구간을 합친 범위로."""
-    plan = selected_pause(report, message_id)
-    if span is None or plan is None:
-        return span
-    lines = [coaching_plan.normalized(m[0]) for m in coaching_plan.sentences(plan.get("anchor_text"))]
-    lines = [line for line in lines if line]
-    if len(lines) != 2:
-        return span
-    words = report.get("words") or []
-    starts, speech = {}, ""
-    for i, w in enumerate(words):
-        part = coaching_plan.normalized(w.get("word") or "")
-        if part:
-            starts[len(speech)] = i
-            speech += part
-    target = "".join(lines)
-    at = speech.find(target)
-    end = at + len(target)
-    if at < 0 or speech.find(target, at + 1) >= 0 or at not in starts or (end not in starts and end != len(speech)):
-        return span
-    a = starts[at]
-    b = max(i for o, i in starts.items() if o < end)
-    index = {id(w): i for i, w in enumerate(words)}
-    s0, s1 = index.get(id(span["words"][0])), index.get(id(span["words"][-1]))
-    if s0 is None or s1 is None or a > s1 or b < s0:  # 메시지 구간과 떨어진 곳의 두 대사는 붙이지 않음
-        return span
-    merged = [w for w in words[min(a, s0):max(b, s1) + 1] if (w.get("word") or "").strip()]
-    return {**span, "t0": round(merged[0]["start"], 2), "t1": round(merged[-1]["end"], 2), "words": merged}
-
-
 def source_of(timeline, message_id):
     """그 회차에 백엔드가 고정한 원문 근거(timeline.coaching_plans[].source_quote, W-B8 스냅샷). 없으면 ""(→ content 보류).
 
@@ -198,7 +151,7 @@ def analyze(report, message_id, line, words, duration_sec, source=""):
     content = meaning_guard.compare(source or "", said)  # 근거 없음 → ok None
     line_check = meaning_guard.compare(line or "", said)
     m = measure_words(words)
-    span = with_plan(report, message_id, original_span(report, message_id))
+    span = original_span(report, message_id)
     original = None
     if span:
         om = measure_words(span["words"])
