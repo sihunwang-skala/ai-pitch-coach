@@ -266,7 +266,11 @@ class AttemptServiceTest {
 
         assertThatThrownBy(() -> service.claimAnalysis(5L))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ANALYSIS_USER_BUSY);
+                .satisfies(e -> {
+                    // 옛 화면도 회차를 지우지 않고 다시 시작하게 화면이 아는 코드로, 안내만 다르게 (#291 리뷰)
+                    assertThat(((BusinessException) e).getErrorCode()).isEqualTo(ErrorCode.ANALYSIS_QUEUE_FULL);
+                    assertThat(e.getMessage()).isEqualTo(AttemptService.USER_BUSY_MESSAGE);
+                });
         assertThat(uploading.isAnalysisClaimed(Duration.ofMinutes(5), LocalDateTime.now())).isFalse();
     }
 

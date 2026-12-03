@@ -76,7 +76,6 @@ function isTransient(error: unknown): boolean {
 // - 위의 잠깐 안 닿은 실패 → 시작만 다시
 // - 409 ANALYSIS_START_RETRY: 접수 확정이 늦음(잡아 둔 5분이 지남, 다른 요청이 넘겨받음) → 시작만 다시 (#153)
 // - 429 ANALYSIS_QUEUE_FULL: 분석이 밀려 있음 → 시작만 다시
-// - 429 ANALYSIS_USER_BUSY: 내 다른 영상이 분석 중(사용자별 1건, 보안 점검 #37) → 시작만 다시. 회차를 지우면 올린 영상을 다시 올려야 해서
 // - 409 VIDEO_NOT_UPLOADED: 서버가 업로드 완료를 아직 확인 못 함 → 업로드 완료 확인부터 다시 (#151 지원 님)
 // 그 밖(하루 한도 ANALYSIS_DAILY_LIMIT, ATTEMPT_INVALID_STATUS, 코드 없는 4xx 등)은 다시 해도 안 돼서 'none'
 // → 예전처럼 회차를 지움
@@ -88,7 +87,6 @@ function getRestartKind(error: unknown): RestartKind {
   switch (error.code) {
     case 'ANALYSIS_START_RETRY':
     case 'ANALYSIS_QUEUE_FULL':
-    case 'ANALYSIS_USER_BUSY':
       return 'start';
     case 'VIDEO_NOT_UPLOADED':
       return 'checkUpload';
