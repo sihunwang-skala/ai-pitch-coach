@@ -63,10 +63,10 @@ public class EngineClient {
     private final RestClient engineSlowRestClient;  // 오래 걸리는 호출 (응답 2분): 메시지 자동 추출, AI 코치, 문서 글 뽑기
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
-    public List<EngineReportRow> fetchReports() {
+    public List<EngineReportRow> fetchReports(String projectId) {
         try {
             List<EngineReportRow> rows = engineRestClient.get()
-                    .uri("/api/reports")
+                    .uri("/api/projects/{pid}/reports", projectId)
                     .retrieve()
                     .body(new ParameterizedTypeReference<List<EngineReportRow>>() {});
             return rows == null ? List.of() : rows;
@@ -526,16 +526,23 @@ public class EngineClient {
     // 리포트 전체 원본 — Attempt.reportJson에 그대로 저장할 문자열 (6절)
     // 엔진이 404면 "없는 리포트"(사용자가 고를 수 있는 문제)라 404로 구분하고, 그 밖의 실패(401·5xx·연결 실패·시간 초과)는 502
     public String fetchReport(String engineReportId) {
+        return readReport(engineRestClient.get().uri("/api/reports/{id}", engineReportId));
+    }
+
+    public String fetchProjectReport(String projectId, String reportId) {
+        return readReport(engineRestClient.get().uri("/api/projects/{pid}/reports/{id}", projectId, reportId));
+    }
+
+    private String readReport(RestClient.RequestHeadersSpec<?> requestSpec) {
         try {
-            return engineRestClient.get()
-                    .uri("/api/reports/{id}", engineReportId)
+            return requestSpec
                     .retrieve()
                     .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
                         throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
                     })
                     .body(String.class);
         } catch (RestClientException e) {
-            log.warn("엔진 리포트 원본 호출 실패: engineReportId={}", engineReportId, e); // 리포트 내용은 찍지 않음 (7절)
+            log.warn("엔진 리포트 원본 호출 실패", e); // 리포트 내용은 찍지 않음 (7절)
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

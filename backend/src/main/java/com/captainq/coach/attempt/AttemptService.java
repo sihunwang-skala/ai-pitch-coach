@@ -350,7 +350,6 @@ public class AttemptService {
     // 엔진에서 받아 검사까지 끝난 리포트를 새 회차로 저장 (AttemptImportService가 엔진 호출 뒤에 부름)
     // 엔진 호출은 이미 끝났으니, 이 트랜잭션은 DB 작업만 해서 짧게 끝남
     @Transactional
-    // engineReportId는 원본 JSON의 id가 아니라 요청으로 받은 값을 씀 — 원본에 id가 없어도 중복 검사가 뚫리지 않게
     public Long saveImported(Long proposalId, String engineReportId, EngineReportHeader header, String reportJson) {
         // 제안을 이 트랜잭션 안에서 다시 꺼냄 — 밖에서 꺼낸 엔티티는 JPA가 관리하지 않아 touch()가 저장되지 않음
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)

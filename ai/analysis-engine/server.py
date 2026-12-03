@@ -1038,18 +1038,31 @@ def job(sid: str):
 @app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
          description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step·stage만) / FAILED(실패, error). 성공 행에는 attemptId도")
 def reports():
+    return _report_rows()
+
+
+@app.get("/api/projects/{pid}/reports", tags=["리포트"], summary="발표 건의 리포트 목록")
+def project_reports(pid: str):
+    return _report_rows(pid)
+
+
+def _report_rows(pid=None):
     out = []
     for d in sorted(DATA.iterdir()):
         if not d.is_dir():
+            continue
+        if pid is not None and _list_meta(d).get("project_id") not in (None, pid):
             continue
         saved = _saved_result(d)
         active = jobs.get(d.name)
         if saved is not None:
             _, row = saved
+            if pid is not None and row.get("project_id") != pid:
+                continue
             if row["status"] == "DONE":
                 row["split"] = _list_meta(d).get("split")
             out.append(row)
-        elif active and active["status"] == "running":
+        elif pid is None and active and active["status"] == "running":
             out.append({"id": d.name, "status": "RUNNING", "running": True, "step": active["step"],
                         "stage": active.get("stage")})
     return out
@@ -1063,6 +1076,14 @@ def report(sid: str):
     if saved is None:
         raise HTTPException(404)
     return saved[0]
+
+
+@app.get("/api/projects/{pid}/reports/{sid}", tags=["리포트"], summary="해당 발표 건의 리포트 조회")
+def project_report(pid: str, sid: str):
+    result = report(sid)
+    if result.get("project_id") != pid or result.get("id") != sid:
+        raise HTTPException(404)
+    return result
 
 
 def _times(r):
