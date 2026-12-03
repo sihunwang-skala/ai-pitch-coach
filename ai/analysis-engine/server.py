@@ -37,7 +37,7 @@ from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목�
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts, plans, slide_reference
+from analysis import messages as M, pdf_fonts, plans, practice, slide_reference
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -54,6 +54,8 @@ RETENTION_CHECK_SECONDS = 3600
 # 팀 버킷의 정해진 경로만 받는다: <버킷>.s3[.<리전>].amazonaws.com/<접두어>… 또는 s3[.<리전>].amazonaws.com/<버킷>/<접두어>…
 MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "skala-gj-finalproj-g3-1")
 MEDIA_PREFIX = os.environ.get("MEDIA_PREFIX", "videos/")
+# 부분 연습 녹음 경로(W-E3, 작업문서 C6: practices/{attemptId}/{practiceId}.{webm|ogg|m4a|wav}). 엔진 읽기 권한은 지원 님 W-J6
+PRACTICE_PREFIX = os.environ.get("PRACTICE_PREFIX", "practices/")
 MEDIA_URL_HOSTS = [h.strip().lower() for h in os.environ.get("MEDIA_URL_HOSTS", "").split(",") if h.strip()]  # 로컬 시험용: 정확히 같은 호스트면 버킷 검사 생략
 MEDIA_URL_ALLOW_HTTP = os.environ.get("MEDIA_URL_ALLOW_HTTP") == "1"  # 로컬 시험용. 배포는 https만
 # 영상 크기 한도(MB). 3584 = 백엔드·화면 영상 한도 3GiB(3072MB, VideoService.MAX_SIZE_BYTES, #294) + 여유 512MB.
@@ -74,7 +76,7 @@ MAX_VIDEO_MIN = float(os.environ.get("MAX_VIDEO_MIN", "20"))
 # 받은 영상은 PVC가 아니라 임시 디스크(emptyDir)에 두고, 분석 성공·실패와 관계없이 지운다. 리포트·전사문·감지 결과는 PVC(DATA)
 MEDIA_TMP = Path(os.environ.get("MEDIA_TMP_DIR", "/tmp/engine-media"))
 logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx INFO 로그는 요청 주소 전체(서명 포함)를 찍는다
-MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".m4a", ".mp3", ".wav"}
+MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".m4a", ".mp3", ".wav", ".ogg"}  # .ogg: 부분 연습 녹음(W-E3)
 
 import api_docs as D  # noqa: E402  Swagger 문서용 (응답은 바꾸지 않음, 구현기록 42)
 
@@ -133,8 +135,10 @@ def _media_key(u):
     return None
 
 
-def _check_media_url(url):
-    """받을 수 있는 영상 주소인지 보고 확장자를 돌려준다. 안 되면 400."""
+def _check_media_url(url, prefix=None):
+    """받을 수 있는 영상 주소인지 보고 확장자를 돌려준다. 안 되면 400.
+    prefix: 버킷 안 허용 경로(기본 MEDIA_PREFIX "videos/"). 부분 연습 녹음은 PRACTICE_PREFIX "practices/"(W-E3, C6 S3 키)"""
+    prefix = prefix or MEDIA_PREFIX
     try:
         u = urlsplit(url)
         host = (u.hostname or "").lower()
@@ -144,8 +148,8 @@ def _check_media_url(url):
         raise HTTPException(400, "영상 주소는 https만 받음")
     if host not in MEDIA_URL_HOSTS:
         key = _media_key(u)
-        if key is None or not key.startswith(MEDIA_PREFIX) or ".." in key.split("/"):
-            raise HTTPException(400, f"팀 버킷({MEDIA_BUCKET}/{MEDIA_PREFIX}) 주소만 받음: {_safe_url(url)}")
+        if key is None or not key.startswith(prefix) or ".." in key.split("/"):
+            raise HTTPException(400, f"팀 버킷({MEDIA_BUCKET}/{prefix}) 주소만 받음: {_safe_url(url)}")
     ext = Path(unquote(u.path)).suffix.lower()
     return ext if ext in MEDIA_EXTS else ".mp4"
 
@@ -1107,6 +1111,81 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
 
+PRACTICE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+PRACTICE_LINE_MAX = 300  # 읽을 대사 상한 = 백엔드 practice.line varchar(300) (C6)
+
+
+@app.post("/api/reports/{sid}/practice", tags=["리포트"], summary="이 문장 다시 말하기 — 부분 연습 음성 한 건 분석(W-E3)",
+          responses={400: {"description": "입력 오류·주소 오류·60초 초과"}, 404: {"description": "리포트 또는 메시지 없음"},
+                     503: {"description": "엔진이 분석 중 — Retry-After 30초 뒤 같은 practice_id로 다시"}})
+def practice_clip(sid: str, body: dict = Body(..., examples=[{
+        "audio_url": "https://skala-gj-finalproj-g3-1.s3.ap-northeast-2.amazonaws.com/practices/12/123.webm?X-Amz-…",
+        "message_id": "M1", "line": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
+        "practice_id": "123", "idempotency_key": "practice-123"}])):
+    """짧은 음성(최대 60초)을 받아 적어 그 회차 같은 메시지와 비교한다(analysis/practice.py, 작업문서 C6).
+
+    요청: {audio_url(팀 버킷 practices/ 서명 주소), message_id, line(읽으려 한 대사 0~300자), practice_id, idempotency_key}
+    응답: {said_text, duration_sec, content{ok,missing,changed}, line_check{…}, pause_comparison{status, original_sec,
+           current_sec, delta_sec}, pauses[{after_text, sec}], rate_sps, gesture "NOT_MEASURED", original{quote,t0,t1,rate_sps,pauses}|null,
+           practice_id, idempotency_key}
+    규칙: 같은 practice_id는 저장된 결과(data/sessions/{sid}/practice/{practice_id}.json)를 그대로 — 받아 적기를 다시 하지 않음.
+          리포트·findings·총점은 바꾸지 않는다. 분석 lock이 바쁘면 503 + Retry-After 30(원래 회차는 그대로)"""
+    b = body if isinstance(body, dict) else {}
+    if not re.fullmatch(r"[\w-]+", sid):
+        raise HTTPException(404)
+    pid = str(b.get("practice_id") or "")
+    if not PRACTICE_ID.fullmatch(pid):
+        raise HTTPException(400, "practice_id는 영문·숫자·-·_ 1~64자")
+    mid = str(b.get("message_id") or "")
+    line = b.get("line") if b.get("line") is not None else ""
+    if not isinstance(line, str) or len(line) > PRACTICE_LINE_MAX:
+        raise HTTPException(400, f"line은 {PRACTICE_LINE_MAX}자 이하 글")
+    url = str(b.get("audio_url") or "").strip()
+    if not url:
+        raise HTTPException(400, "audio_url이 없음")
+    rp = DATA / sid / "report.json"
+    if not rp.exists():
+        raise HTTPException(404, "리포트 없음")
+    report = json.loads(rp.read_text())
+    if practice.message_check(report, mid) is None:
+        raise HTTPException(404, "그 회차 리포트에 없는 메시지")
+    out = DATA / sid / "practice" / f"{pid}.json"
+    if out.exists():  # 같은 연습 다시 부름(응답 유실·재시도) → 저장된 결과
+        return json.loads(out.read_text())
+    ext = _check_media_url(url, PRACTICE_PREFIX)
+    busy = any(j.get("status") == "running" and j.get("stage") not in (None, "QUEUED") for j in jobs.values())
+    if busy or not lock.acquire(blocking=False):
+        raise HTTPException(503, "엔진이 리허설 분석 중이라 지금은 다시 말하기를 확인하지 못합니다. 잠시 뒤 다시 시도해 주세요",
+                            headers={"Retry-After": "30"})
+    try:
+        if out.exists():  # lock을 기다리는 사이 같은 연습이 끝났으면
+            return json.loads(out.read_text())
+        with tempfile.TemporaryDirectory() as d:
+            clip = Path(d) / f"clip{ext}"
+            try:
+                _download(url, clip)
+            except MediaUrlExpired as e:
+                raise HTTPException(400, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300])
+            except RuntimeError as e:
+                raise HTTPException(400, str(e)[:300])
+            audio = A.load_audio(clip)
+        dur = len(audio) / A.SR
+        if dur > practice.MAX_SEC + 0.5:  # 0.5초: 녹음기가 60초에서 멈출 때 생기는 여유
+            raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음({dur:.1f}초)")
+        words = A.transcribe(audio)
+        try:  # 그 회차에 고정한 원문 근거(W-B8 스냅샷) — 없거나 못 읽으면 content 보류
+            tl = json.loads((DATA / sid / "timeline.json").read_text())
+        except (OSError, ValueError):
+            tl = {}
+        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid))
+        result.update(practice_id=pid, idempotency_key=str(b.get("idempotency_key") or "")[:200])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _write_result(out, result)
+        return result
+    finally:
+        lock.release()
+
+
 def _question(body):
     """코치 질문 칸 확인(두 엔드포인트 공통): 글이 아니거나 비었으면 400, MAX_QUESTION자 넘으면 400."""
     q = (body.get("question") if isinstance(body, dict) else None) or ""
@@ -1218,8 +1297,9 @@ def rewrite_script_slide(pid: str, body: dict = Body(..., examples=[{"slide_no":
     백엔드 흐름: POST /api/proposals/{id}/script/slides/{n}/rewrite → ensureProject로 자료를 맞춘 뒤 저장된 그 장 글을 이 주소로.
     요청: {"slide_no": 1부터, "text": 그 장의 지금 글(0~5000자, REWRITE만 빈 글 가능 — 슬라이드 글로 새로 씀), "mode": "REWRITE"|"SHORTER"|"TONE"}
     응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자 조각, "missing_marks": 빠진 [동작]·끊어 읽기 표시,
+          "changed_conditions": 숫자의 조건·뜻이 바뀌거나 조건 문장이 빠진 조각(W-E2·작업문서 C7, 없으면 [] — 백엔드가 비어 있지 않으면 거절),
           "shortened_ratio": SHORTER일 때 고친 글 ÷ 지금 글 길이(그 밖 null), "retried", "materials_trimmed", "model"}
-          (숫자·표시·덜 줄어듦은 한 번 다시 고친 뒤에도 남은 것)
+          (숫자·표시·뜻·덜 줄어듦은 한 번 다시 고친 뒤에도 남은 것)
     엔진 토큰·사용량 한도·lock은 /api/projects/{pid}/ask와 같다(ENGINE_TOKEN이 없으면 403, 한도는 백엔드가 셈)"""
     if not ENGINE_TOKEN:  # 유료 LLM을 백엔드(소유권·한도)를 거치지 않고 부르지 못하게(코치와 같은 이유, #125 리뷰)
         raise HTTPException(403, "AI로 고치기는 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
@@ -1333,8 +1413,11 @@ def _apply_project(pr, body):
             continue
         v = body[k]
         if k == "messages":
-            v = [{"id": f"M{i + 1}", "text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
-                  "why": m.get("why", "")} for i, m in enumerate(v or []) if str(m.get("text", "")).strip()][:10]
+            v = [{"text": str(m.get("text", ""))[:300], "source": m.get("source", "직접 입력"),
+                  "why": m.get("why", "")} for m in v or [] if str(m.get("text", "")).strip()][:10]
+            # ID 고정(W-E1, 작업문서 F4): 같은 글이면 지난 ID, 새 글이면 새 번호, 지운 번호는 다시 안 씀 — 순서대로 다시 매기면
+            # 지난 회차와 맞추는 resolved_cards·goals·부분 연습이 다른 메시지에 붙음. 보낸 id는 무시(엔진이 정함)
+            v, pr["message_id_seq"] = M.assign_ids(pr.get("messages"), v, pr.get("message_id_seq"))
         elif k in ("time_limit_min", "qa_time_limit_min"):
             v = float(v) if v not in (None, "") else None
             if v is not None and v <= 0:
@@ -1540,8 +1623,13 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
     if save:
         with project_lock(pid):
             current = get_project(pid)
-            current["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+            # 자동 추출로 저장할 때도 같은 ID 고정 규칙(W-E1) — 예전 메시지와 같은 글이면 그 ID를 이어 씀
+            current["messages"], current["message_id_seq"] = M.assign_ids(
+                current.get("messages"), [{k: v for k, v in m.items() if k != "id"} for m in r["messages"]],
+                current.get("message_id_seq"))
             save_project(current)
+            # 응답에도 저장한 ID를 그대로 — 응답과 다음 발표 건 조회의 ID가 같게(#325 지원 님 리뷰 2)
+            r["messages"] = [{**m, "id": c["id"]} for m, c in zip(r["messages"], current["messages"])]
     return r
 
 

@@ -11,7 +11,8 @@ import re
 
 import numpy as np
 
-CONTEXTS = ("request", "apology")  # 발표 상황: 결정·승인·예산 요청 / 사과·해명 (결정기록 5)
+# 발표 상황: 결정·승인·예산 요청 / 사과·해명 (결정기록 5) / 청중 참여(W-E7, 12/3 작업문서 C1 — 청중 참여형 유형이면 백엔드가 보냄)
+CONTEXTS = ("request", "apology", "engagement")
 
 
 def apply_context(rubric, context):
