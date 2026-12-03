@@ -103,6 +103,61 @@ class CoachingPlanServiceTest {
     }
 
     @Test
+    void 같은_판본이어도_저장된_후보가_비었으면_엔진에_다시_묻고_받은_후보로_바꿈() { // 엔진을 고쳐 배포한 뒤 (제안 #29)
+        MessageCoachingPlan saved = savedWithoutCandidates(CONTEXT);
+        engineSuggests(new Candidate("PAUSE", "한 박자 쉬기", "저희는 무중단 전환 절차를"));
+
+        CoachingPlanView view = service.get(5L, "M4");
+
+        assertThat(view.candidates()).extracting("kind").containsExactly(CoachingPlanKind.PAUSE);
+        assertThat(view.sourceQuote()).isEqualTo("무중단 전환 절차 (제안서 4.2)");
+        assertThat(saved.getCandidatesJson()).contains("PAUSE");
+        verify(engineClient).suggestCoachingPlan(eq("p1"), any());
+        verify(planRepository, never()).save(any()); // 있는 줄을 고침
+    }
+
+    @Test
+    void 다시_물어도_엔진이_비워서_주면_빈_후보_그대로() {
+        MessageCoachingPlan saved = savedWithoutCandidates(CONTEXT);
+        engineSuggests();
+
+        assertThat(service.get(5L, "M4").candidates()).isEmpty();
+        assertThat(saved.getCandidatesJson()).isEqualTo("[]");
+        verify(engineClient).suggestCoachingPlan(eq("p1"), any());
+    }
+
+    @Test
+    void 다시_물을_때_엔진이_안_되면_저장해_둔_것을_돌려줌() { // 전에 열리던 화면이 엔진 때문에 오류가 되지 않게
+        savedWithoutCandidates(CONTEXT);
+        when(engineClient.suggestCoachingPlan(eq("p1"), any()))
+                .thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        CoachingPlanView view = service.get(5L, "M4");
+
+        assertThat(view.revision()).isEqualTo("r1");
+        assertThat(view.sourceQuote()).isEqualTo("근거");
+        assertThat(view.candidates()).isEmpty();
+    }
+
+    @Test
+    void 다시_물을_때_엔진에_후보_주소가_없으면_저장해_둔_것을_돌려줌() {
+        savedWithoutCandidates(CONTEXT);
+        when(engineClient.suggestCoachingPlan(eq("p1"), any())).thenReturn(Optional.empty());
+
+        assertThat(service.get(5L, "M4").sourceQuote()).isEqualTo("근거");
+    }
+
+    @Test
+    void 장을_못_찾아_빈_후보로_저장한_메시지는_다시_묻지_않음() {
+        CoachingContext noSlide = new CoachingContext("무중단 전환", null, null, null, "r1");
+        when(contextReader.read(5L, "M4", "무중단 전환")).thenReturn(Optional.of(noSlide));
+        savedWithoutCandidates(noSlide);
+
+        assertThat(service.get(5L, "M4").candidates()).isEmpty();
+        verify(engineClient, never()).suggestCoachingPlan(anyString(), any());
+    }
+
+    @Test
     void 판본이_바뀌면_후보를_새로_받고_고른_것을_지움() { // 자료 판본 변경 시 재선택 (W-F6)
         MessageCoachingPlan saved = saved(new CoachingContext("무중단 전환", 7, "예전 대본", null, "r0"),
                 CoachingPlanKind.PAUSE);
@@ -249,6 +304,14 @@ class CoachingPlanServiceTest {
                 new CoachingCandidate(CoachingPlanKind.PAUSE, "한 박자 쉬기", "저희는 무중단 전환 절차를")));
         MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, "M4", context, "근거", "대사", candidates);
         plan.select(selected);
+        when(planRepository.findByProposalIdAndMessageId(5L, "M4")).thenReturn(Optional.of(plan));
+        when(planRepository.findForUpdate(5L, "M4")).thenReturn(Optional.of(plan));
+        return plan;
+    }
+
+    // 저장된 줄 — 엔진이 후보를 비워서 준 것 (근거 글은 있음, 연습 다시 말하기 스냅샷에 씀)
+    private MessageCoachingPlan savedWithoutCandidates(CoachingContext context) {
+        MessageCoachingPlan plan = MessageCoachingPlan.suggested(proposal, "M4", context, "근거", null, "[]");
         when(planRepository.findByProposalIdAndMessageId(5L, "M4")).thenReturn(Optional.of(plan));
         when(planRepository.findForUpdate(5L, "M4")).thenReturn(Optional.of(plan));
         return plan;

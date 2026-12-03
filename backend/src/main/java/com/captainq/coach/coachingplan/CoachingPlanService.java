@@ -22,7 +22,7 @@ import java.util.Set;
 
 /**
  * 문장별 사전 코칭 조회·선택 (W3 C9, W-B8). 리허설 전에 대본 화면에서 메시지마다 잴 수 있는 행동 하나를 고름.
- * 후보는 엔진이 그 메시지·장 대본·장표 글로 만들고(POST /api/projects/{pid}/coaching-plan/suggest), 판본(revision)마다 한 번만 받아 저장.
+ * 후보는 엔진이 그 메시지·장 대본·장표 글로 만들고(POST /api/projects/{pid}/coaching-plan/suggest), 판본(revision)마다 받아 저장 (빈 후보는 다음 조회 때 다시 물음).
  * 엔진 호출은 트랜잭션 밖, 저장은 CoachingPlanStore (EngineProjectLinker·AttemptService와 같은 나눔). 제안 소유는 ProposalAccessInterceptor가 확인
  */
 @Service
@@ -37,25 +37,40 @@ public class CoachingPlanService {
 
     /**
      * 지금 판본의 후보와 고른 것. 같은 판본을 저장해 뒀으면 그대로(엔진을 다시 안 부름), 판본이 바뀌었으면 후보를 새로 받고 고른 것을 지움.
+     * 단 저장된 후보가 비었으면 같은 판본이어도 엔진에 다시 물음 — 엔진을 고쳐 배포해도 예전 빈 후보가 남지 않게 (제안 #29).
+     * 다시 물을 때 엔진이 안 되면 저장해 둔 것을 돌려줌. 엔진 후보는 규칙 계산이라 다시 물어도 부담이 작음.
      * 장을 못 찾은 메시지는 근거가 없어 후보 [] (엔진을 안 부름). 엔진에 후보 주소가 아직 없으면(W-E8 전) 후보 []를 저장하지 않고 돌려줌
      */
     public CoachingPlanView get(Long proposalId, String messageId) {
         CoachingContext context = context(proposalId, messageId);
         Optional<CoachingPlanView> current = store.findCurrent(proposalId, messageId, context.revision());
-        if (current.isPresent()) {
+        if (current.isPresent() && (!current.get().candidates().isEmpty() || context.slideNo() == null)) {
             return current.get();
         }
         if (context.slideNo() == null) {
             return save(proposalId, messageId, context, null, null, List.of());
         }
-        Optional<EngineCoachingPlanSuggestion> suggestion = engineClient.suggestCoachingPlan(engineProjectId(proposalId),
-                new EngineCoachingPlanRequest(messageId, context.messageText(), context.slideNo(), context.revision(),
-                        context.scriptText(), context.sourceText()));
+        Optional<EngineCoachingPlanSuggestion> suggestion;
+        try {
+            suggestion = suggest(proposalId, messageId, context);
+        } catch (BusinessException e) { // ENGINE_BUSY·ENGINE_UNAVAILABLE — 처음 조회면 그대로 오류
+            if (current.isPresent()) {
+                return current.get();
+            }
+            throw e;
+        }
         if (suggestion.isEmpty()) {
-            return new CoachingPlanView(context.revision(), context.slideNo(), null, null, List.of(), null);
+            return current.orElseGet(() ->
+                    new CoachingPlanView(context.revision(), context.slideNo(), null, null, List.of(), null));
         }
         return save(proposalId, messageId, context, suggestion.get().sourceQuote(), suggestion.get().scriptQuote(),
                 usable(suggestion.get(), context.scriptText()));
+    }
+
+    private Optional<EngineCoachingPlanSuggestion> suggest(Long proposalId, String messageId, CoachingContext context) {
+        return engineClient.suggestCoachingPlan(engineProjectId(proposalId),
+                new EngineCoachingPlanRequest(messageId, context.messageText(), context.slideNo(), context.revision(),
+                        context.scriptText(), context.sourceText()));
     }
 
     // 선택 저장 (kind null = 해제). 지금 판본을 다시 계산해 고를 때 본 판본과 비교 — 자료·대본이 바뀌었으면 409

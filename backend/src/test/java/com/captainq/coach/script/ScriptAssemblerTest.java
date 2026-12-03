@@ -84,11 +84,30 @@ class ScriptAssemblerTest {
                 .containsExactly(tuple("전담 PM", List.of(2)), tuple("보안 인증", List.of()));
     }
 
+    @Test
+    void 사전_코칭_장은_글이_있는_첫_장이고_없으면_엔진이_정한_장() { // 엔진이 뽑은 메시지는 대본에 그대로 없을 때가 많음 (W9)
+        List<ScriptSlide> slides = List.of(slide(1, "가나다"), slide(2, "전담 PM이 책임집니다."), slide(4, "전담 PM 배치"));
+
+        ScriptView view = assembler.assemble(slides, List.of(message("전담 PM", 1), message("보안 인증 확보", 4),
+                message("없는 장", 9), message("장 모름", null)), null, slide -> null, null, null);
+
+        assertThat(view.keywords())
+                .extracting("text", "slideNos", "coachingSlideNo")
+                .containsExactly(tuple("전담 PM", List.of(2, 4), 2),  // 글이 있는 첫 장이 엔진이 정한 장보다 먼저
+                        tuple("보안 인증 확보", List.of(), 4),       // 키워드 확인은 그대로 "어느 장에도 없어요"
+                        tuple("없는 장", List.of(), null),          // 지금 대본에 없는 장 번호는 추측하지 않음
+                        tuple("장 모름", List.of(), null));
+    }
+
     private ScriptSlide slide(int slideNo, String text) {
         return ScriptSlide.drafted(proposal, new SlideContent(slideNo, "제목", null, text), new DocumentRef(1L, 1));
     }
 
     private KeyMessage message(String text) {
-        return KeyMessage.added(proposal, 0, text, KeyMessageSource.USER, null, null);
+        return message(text, null);
+    }
+
+    private KeyMessage message(String text, Integer slide) {
+        return KeyMessage.added(proposal, 0, text, KeyMessageSource.USER, null, slide);
     }
 }

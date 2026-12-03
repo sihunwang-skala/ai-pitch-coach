@@ -26,15 +26,15 @@ class ScriptKeywordIdsTest {
     void 키워드마다_엔진_메시지_ID를_붙이고_나머지_칸은_그대로() {
         ScriptSlideResponse slide = new ScriptSlideResponse(7, "전환", "", null, "무중단 전환", false, 2, null, 1);
         ScriptView view = new ScriptView(List.of(slide),
-                List.of(new ScriptKeywordResponse(11L, "보안 인증", List.of(), null),
-                        new ScriptKeywordResponse(13L, "무중단 전환", List.of(7), null)),
+                List.of(new ScriptKeywordResponse(11L, "보안 인증", List.of(), 3, null),
+                        new ScriptKeywordResponse(13L, "무중단 전환", List.of(7), 7, null)),
                 2, 600, "3-v1", new ScriptImportedFile("대본.docx", LocalDateTime.of(2026, 12, 4, 14, 20)));
         when(engineMessageIds.idsFor(5L, List.of("보안 인증", "무중단 전환"))).thenReturn(Arrays.asList(null, "M4"));
 
         ScriptView attached = scriptKeywordIds.attach(5L, view);
 
-        assertThat(attached.keywords()).extracting("id", "text", "slideNos", "messageId")
-                .containsExactly(tuple(11L, "보안 인증", List.of(), null), tuple(13L, "무중단 전환", List.of(7), "M4"));
+        assertThat(attached.keywords()).extracting("id", "text", "slideNos", "coachingSlideNo", "messageId")
+                .containsExactly(tuple(11L, "보안 인증", List.of(), 3, null), tuple(13L, "무중단 전환", List.of(7), 7, "M4"));
         assertThat(attached.slides()).containsExactly(slide);
         assertThat(attached.estimatedTotalSec()).isEqualTo(2);
         assertThat(attached.limitSec()).isEqualTo(600);
