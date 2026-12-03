@@ -4,6 +4,7 @@ import type { CSSProperties } from 'react';
 import {
   labelSide,
   labelsOverlap,
+  type DeltaChip,
   type FillerCompare,
   type GazeCompare,
   type KeywordCompare,
@@ -15,7 +16,7 @@ import styles from './DeliveryCompareCard.module.css';
 interface DeliveryCompareCardProps {
   fromNo: number;
   toNo: number;
-  time: TimeCompare | null; // 잰 값이 없는 지표는 null → 그 칸을 뺌
+  time: TimeCompare | null; // 두 회차 다 잰 값이 없는 지표는 null → 그 칸을 뺌 (한 회차만 없으면 그 회차는 '–')
   filler: FillerCompare | null;
   gaze: GazeCompare | null;
   keyword: KeywordCompare | null;
@@ -52,6 +53,14 @@ interface RoundNos {
   toNo: number;
 }
 
+const NO_VALUE = '–'; // 못 잰 회차의 값
+
+// 변화 칩: 두 회차 다 잰 때만
+function DeltaChipView({ delta }: { delta: DeltaChip | null }) {
+  if (delta === null) return null;
+  return <span className={`${card.chip} ${card[delta.tone]}`}>{delta.text}</span>;
+}
+
 // ── 발표 시간 ──
 
 const LABEL_CLASS = {
@@ -62,6 +71,7 @@ const LABEL_CLASS = {
 
 function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
   const { fromAt, toAt } = time;
+  const hasChips = time.delta !== null || time.status !== null;
   return (
     <div className={styles.time}>
       <div className={styles.timeTitles}>
@@ -70,29 +80,34 @@ function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
           <p className={styles.timeLimit}>제한 {time.limitMinutes}분</p>
         )}
       </div>
-      {fromAt !== null && toAt !== null ? (
+      {fromAt !== null || toAt !== null ? (
+        // 한 회차를 못 쟀으면 잰 회차의 점만 그림
         <div
           className={`${styles.rangeBar} ${time.toOver ? styles.over : ''}`}
-          style={{ '--from': fromAt, '--to': toAt } as CSSProperties}
+          style={{ '--from': fromAt ?? 0, '--to': toAt ?? 0 } as CSSProperties}
         >
           <div className={styles.zoneWithin} />
           <div className={styles.zoneOver} />
           <span className={styles.zoneWithinText}>{time.limitMinutes}분 이내</span>
           <span className={styles.zoneOverText}>제한 초과</span>
           <div className={styles.limitLine} />
-          <div className={styles.connector} />
-          <span className={styles.fromDot} />
-          <span className={styles.toDot} />
-          <span
-            className={`${styles.fromLabel} ${LABEL_CLASS[labelSide(fromAt, toAt)]} ${
-              labelsOverlap(fromAt, toAt) ? styles.labelLift : ''
-            }`}
-          >
-            {fromNo}회차 {time.fromText}
-          </span>
-          <span className={`${styles.toLabel} ${LABEL_CLASS[labelSide(toAt, fromAt)]}`}>
-            {toNo}회차 {time.toText}
-          </span>
+          {fromAt !== null && toAt !== null && <div className={styles.connector} />}
+          {fromAt !== null && <span className={styles.fromDot} />}
+          {toAt !== null && <span className={styles.toDot} />}
+          {fromAt !== null && (
+            <span
+              className={`${styles.fromLabel} ${LABEL_CLASS[labelSide(fromAt, toAt)]} ${
+                toAt !== null && labelsOverlap(fromAt, toAt) ? styles.labelLift : ''
+              }`}
+            >
+              {fromNo}회차 {time.fromText}
+            </span>
+          )}
+          {toAt !== null && (
+            <span className={`${styles.toLabel} ${LABEL_CLASS[labelSide(toAt, fromAt)]}`}>
+              {toNo}회차 {time.toText}
+            </span>
+          )}
         </div>
       ) : (
         // 제한 시간을 안 정했으면 막대 없이 값만
@@ -102,14 +117,16 @@ function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
           <span className={styles.bigTo}>{time.toText}</span>
         </p>
       )}
-      <div className={styles.timeChips}>
-        <span className={`${card.chip} ${card[time.delta.tone]}`}>{time.delta.text}</span>
-        {time.status !== null && (
-          <span className={`${card.chip} ${card.chipSmall} ${card[time.status.tone]}`}>
-            {time.status.text}
-          </span>
-        )}
-      </div>
+      {hasChips && (
+        <div className={styles.timeChips}>
+          <DeltaChipView delta={time.delta} />
+          {time.status !== null && (
+            <span className={`${card.chip} ${card.chipSmall} ${card[time.status.tone]}`}>
+              {time.status.text}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -121,12 +138,12 @@ function FillerTile({ filler, fromNo, toNo }: { filler: FillerCompare } & RoundN
     <div className={card.tile}>
       <div className={card.tileHead}>
         <h3 className={card.tileTitle}>군말</h3>
-        <span className={`${card.chip} ${card[filler.delta.tone]}`}>{filler.delta.text}</span>
+        <DeltaChipView delta={filler.delta} />
       </div>
       <p className={styles.big}>
-        <span className={styles.bigFrom}>{filler.from}회</span>
+        <span className={styles.bigFrom}>{filler.from ?? NO_VALUE}회</span>
         <span className={styles.bigArrow}>→</span>
-        <span className={styles.bigTo}>{filler.to}회</span>
+        <span className={styles.bigTo}>{filler.to ?? NO_VALUE}회</span>
       </p>
       {filler.words.length > 0 && (
         <>
@@ -141,14 +158,14 @@ function FillerTile({ filler, fromNo, toNo }: { filler: FillerCompare } & RoundN
                       className={styles.barFrom}
                       style={{ '--w': word.fromWidth / 100 } as CSSProperties}
                     />
-                    <span className={styles.countFrom}>{word.from}회</span>
+                    <span className={styles.countFrom}>{word.from ?? NO_VALUE}회</span>
                   </span>
                   <span className={styles.wordBar}>
                     <span
                       className={styles.barTo}
                       style={{ '--w': word.toWidth / 100 } as CSSProperties}
                     />
-                    <span className={styles.countTo}>{word.to}회</span>
+                    <span className={styles.countTo}>{word.to ?? NO_VALUE}회</span>
                   </span>
                 </span>
               </li>
@@ -175,7 +192,7 @@ function GazeTile({ gaze, fromNo, toNo }: { gaze: GazeCompare } & RoundNos) {
     <div className={card.tile}>
       <div className={card.tileHead}>
         <h3 className={card.tileTitle}>시선 유지</h3>
-        <span className={`${card.chip} ${card[gaze.delta.tone]}`}>{gaze.delta.text}</span>
+        <DeltaChipView delta={gaze.delta} />
       </div>
       <p className={styles.gazeHint}>발표 시간 중 화면(청중)을 본 비율</p>
       <div className={styles.donuts}>
@@ -184,9 +201,11 @@ function GazeTile({ gaze, fromNo, toNo }: { gaze: GazeCompare } & RoundNos) {
       </div>
       <p className={styles.goal}>
         {gaze.targetText}
-        <span className={`${card.chip} ${card.chipSmall} ${card[gaze.goal.tone]}`}>
-          {gaze.goal.text}
-        </span>
+        {gaze.goal !== null && (
+          <span className={`${card.chip} ${card.chipSmall} ${card[gaze.goal.tone]}`}>
+            {gaze.goal.text}
+          </span>
+        )}
       </p>
     </div>
   );
@@ -197,12 +216,12 @@ function Donut({
   label,
   current = false,
 }: {
-  percent: number;
+  percent: number | null; // 못 잰 회차는 null → 빈 고리와 '–'
   label: string;
   current?: boolean;
 }) {
   // 고리를 값만큼만 그림: 선을 "값 길이만큼 그리고 나머지는 비움"으로 끊어서 표현 (strokeDasharray)
-  const filled = (DONUT_LENGTH * percent) / 100;
+  const filled = (DONUT_LENGTH * (percent ?? 0)) / 100;
   const center = DONUT_SIZE / 2;
   return (
     <div className={`${styles.donut} ${current ? styles.donutCurrent : ''}`}>
@@ -221,17 +240,19 @@ function Donut({
             strokeWidth={DONUT_STROKE}
           />
           {/* 12시에서 시작해 시계 방향으로 차도록 -90도 돌림 */}
-          <circle
-            className={styles.donutValue}
-            cx={center}
-            cy={center}
-            r={DONUT_RADIUS}
-            strokeWidth={DONUT_STROKE}
-            strokeDasharray={`${filled} ${DONUT_LENGTH}`}
-            transform={`rotate(-90 ${center} ${center})`}
-          />
+          {percent !== null && (
+            <circle
+              className={styles.donutValue}
+              cx={center}
+              cy={center}
+              r={DONUT_RADIUS}
+              strokeWidth={DONUT_STROKE}
+              strokeDasharray={`${filled} ${DONUT_LENGTH}`}
+              transform={`rotate(-90 ${center} ${center})`}
+            />
+          )}
         </svg>
-        <span className={styles.donutText}>{percent}%</span>
+        <span className={styles.donutText}>{percent === null ? NO_VALUE : `${percent}%`}</span>
       </div>
       <span className={styles.donutLabel}>{label}</span>
     </div>
@@ -257,7 +278,7 @@ function KeywordTile({ keyword, fromNo, toNo }: { keyword: KeywordCompare } & Ro
     <div className={card.tile}>
       <div className={card.tileHead}>
         <h3 className={card.tileTitle}>핵심 키워드</h3>
-        <span className={`${card.chip} ${card[keyword.delta.tone]}`}>{keyword.delta.text}</span>
+        <DeltaChipView delta={keyword.delta} />
       </div>
       <div className={styles.keywordCols}>
         <span className={styles.keywordCol}>{fromNo}회차</span>
@@ -267,7 +288,10 @@ function KeywordTile({ keyword, fromNo, toNo }: { keyword: KeywordCompare } & Ro
       <ul className={styles.keywords}>
         {keyword.rows.map((row) => (
           // 뒤 회차에서도 빠뜨린 키워드는 빨갛게
-          <li key={row.text} className={`${styles.keyword} ${row.to ? '' : styles.keywordMissed}`}>
+          <li
+            key={row.text}
+            className={`${styles.keyword} ${row.to === false ? styles.keywordMissed : ''}`}
+          >
             <span className={styles.keywordText}>{row.text}</span>
             <Mark delivered={row.from} />
             <Mark delivered={row.to} />

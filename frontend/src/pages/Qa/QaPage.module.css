@@ -176,7 +176,6 @@
   color: var(--color-text-sub);
 }
 
-/* 아래 줄: 왼쪽 안내 글 · 가운데 큰 동그란 버튼 · 오른쪽 끝 작은 동그란 버튼. 양옆 칸의 너비가 같아서 가운데 버튼이 늘 한가운데 */
 .voiceConsent {
   display: flex;
   align-items: flex-start;
@@ -184,6 +183,7 @@
   color: var(--color-text-sub);
 }
 
+/* 아래 줄: 왼쪽 안내 글 · 가운데 큰 동그란 버튼 · 오른쪽 끝 작은 동그란 버튼. 양옆 칸의 너비가 같아서 가운데 버튼이 늘 한가운데 */
 .buttons {
   display: grid;
   grid-template-columns: 1fr auto 1fr;

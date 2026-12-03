@@ -8,6 +8,12 @@ import {
   checkText,
   completedOf,
   isLocked,
+  lockOf,
+  lockText,
+  currentLock,
+  strongerLock,
+  recordView,
+  retryOf,
   latestDone,
   pauseText,
   pickRecorderMime,
@@ -102,6 +108,27 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     expect(retry.put).toHaveBeenCalledTimes(1);
   });
 
+  it('다시 시도 중 주소 다시 받기가 실패해도 같은 연습 ID로 남아 다음 클릭은 만들지 않고 renew (#364 지원 님)', async () => {
+    const first = deps({
+      renew: vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    });
+    const outcome = await submitPractice(first, { ...INPUT, practiceId: 10 });
+    expect(outcome).toEqual({ kind: 'error', message: 'Failed to fetch', practiceId: 10 });
+    expect(first.create).not.toHaveBeenCalled();
+
+    const retry = retryOf(outcome);
+    expect(retry).toEqual({ practiceId: 10, uploaded: false });
+    const next = deps();
+    await submitPractice(next, {
+      ...INPUT,
+      practiceId: retry!.practiceId,
+      uploaded: retry!.uploaded,
+    });
+    expect(next.create).not.toHaveBeenCalled();
+    expect(next.renew).toHaveBeenCalledWith(10);
+    expect(next.put).toHaveBeenCalledTimes(1);
+  });
+
   it('서명 만료(403)면 주소를 다시 받아 한 번 더 올림', async () => {
     const put = vi
       .fn()
@@ -164,14 +191,36 @@ describe('submitPractice — 만들기 → 올리기 → 분석 접수', () => {
     const d = deps({
       analyze: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),
     });
-    expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      lock: 'done',
+      message: '세 번까지',
+    });
   });
 
   it('세 번 끝났으면(409 PRACTICE_LIMIT) limit', async () => {
     const d = deps({
       create: vi.fn(async () => Promise.reject(new ApiError(409, 'PRACTICE_LIMIT', '세 번까지'))),
     });
-    expect(await submitPractice(d, INPUT)).toEqual({ kind: 'limit', message: '세 번까지' });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      lock: 'done',
+      message: '세 번까지',
+    });
+  });
+
+  it('만들기 10번을 넘었으면(409 PRACTICE_TRY_LIMIT) limit — 다시 시도 없이 잠금 (#359)', async () => {
+    const d = deps({
+      create: vi.fn(async () =>
+        Promise.reject(new ApiError(409, 'PRACTICE_TRY_LIMIT', '이 회차에서 더 연습할 수 없어요')),
+      ),
+    });
+    expect(await submitPractice(d, INPUT)).toEqual({
+      kind: 'limit',
+      lock: 'tries',
+      message: '이 회차에서 더 연습할 수 없어요',
+    });
+    expect(d.put).not.toHaveBeenCalled();
   });
 
   it('대사가 비었거나 300자를 넘으면 보내지 않음', async () => {
@@ -204,6 +253,94 @@ describe('완료 n/3과 잠금', () => {
     expect(completedOf(three)).toBe(3);
     expect(isLocked(three)).toBe(true);
     expect(completedOf([])).toBe(0);
+  });
+
+  it('완료가 3번이 안 돼도 만든 번호가 10번이면 잠금 — 완료 3번을 먼저 봄 (#359)', () => {
+    const nine = Array.from({ length: 9 }, (_, i) => view({ tryNo: i + 1, status: 'FAILED' }));
+    expect(lockOf(nine)).toBeNull();
+    const ten = [...nine, view({ tryNo: 10, status: 'UPLOADING' })];
+    expect(lockOf(ten)).toBe('tries');
+    expect(isLocked(ten)).toBe(true);
+    const doneThree = [
+      view({ tryNo: 8, status: 'DONE', completedCount: 3 }),
+      view({ tryNo: 9, status: 'DONE', completedCount: 3 }),
+      view({ tryNo: 10, status: 'DONE', completedCount: 3 }),
+    ];
+    expect(lockOf(doneThree)).toBe('done');
+    expect(lockOf([])).toBeNull();
+  });
+
+  it('만들기 10번으로 잠겨도 녹음이 남은 다시 시도는 그 버튼만 — 완료 3번은 늘 잠금 (#364 지원 님)', () => {
+    const retry = { practiceId: 10, uploaded: false };
+    expect(recordView('tries', retry, true)).toBe('retryOnly');
+    expect(recordView('tries', retry, false)).toBe('lock'); // 다시 녹음 등으로 녹음이 비면 잠금
+    expect(recordView('tries', null, true)).toBe('lock');
+    expect(recordView('done', retry, true)).toBe('lock');
+    expect(recordView(null, null, false)).toBe('open');
+    expect(recordView(null, retry, true)).toBe('open');
+  });
+
+  it('같은 연습 ID로 다시 보낼 수 있는 결과 — 주소 다시 받기 실패도 포함 (#364 지원 님)', () => {
+    expect(retryOf({ kind: 'uploadFailed', practiceId: 10, message: '끊김' })).toEqual({
+      practiceId: 10,
+      uploaded: false,
+    });
+    expect(retryOf({ kind: 'busy', practiceId: 10, message: '바쁨' })).toEqual({
+      practiceId: 10,
+      uploaded: true,
+    });
+    expect(retryOf({ kind: 'error', practiceId: 10, message: '주소 실패' })).toEqual({
+      practiceId: 10,
+      uploaded: false,
+    });
+    expect(retryOf({ kind: 'error', practiceId: null, message: '만들기 실패' })).toBeNull();
+    expect(retryOf({ kind: 'limit', lock: 'tries', message: '더 못 함' })).toBeNull();
+    expect(retryOf(null)).toBeNull();
+  });
+
+  it('9번 목록 캐시 → 만들기 409 PRACTICE_TRY_LIMIT → 목록 다시 받기 실패여도 잠금, 전송 버튼 없음 (#364 지원 님 3)', async () => {
+    const nine = Array.from({ length: 9 }, (_, i) => view({ tryNo: i + 1, status: 'FAILED' }));
+    expect(currentLock(nine, null)).toBeNull();
+    const d = deps({
+      create: vi.fn(async () =>
+        Promise.reject(new ApiError(409, 'PRACTICE_TRY_LIMIT', '이 회차에서 더 연습할 수 없어요')),
+      ),
+    });
+    const outcome = await submitPractice(d, INPUT);
+    expect(outcome.kind === 'limit' && outcome.lock).toBe('tries');
+    const lock = currentLock(nine, outcome.kind === 'limit' ? outcome.lock : null); // 목록은 그대로 9번 (다시 받기 실패)
+    expect(lock).toBe('tries');
+    expect(recordView(lock, retryOf(outcome), true)).toBe('lock'); // 녹음·전송 칸 대신 잠금 문구
+  });
+
+  it('목록이든 한도 응답이든 완료 3번(done)이 먼저 (#365 지원 님 P3)', () => {
+    const three = [view({ tryNo: 3, status: 'DONE', completedCount: 3 })];
+    expect(currentLock(three, 'tries')).toBe('done');
+    expect(currentLock([], 'done')).toBe('done');
+    expect(currentLock([], null)).toBeNull();
+    // 역방향: 목록은 만들기 10번·완료 2번(tries)인데 서버가 분석 접수에 PRACTICE_LIMIT(done)을 줌 → done
+    const tenTwoDone = Array.from({ length: 10 }, (_, i) =>
+      view({ tryNo: i + 1, status: i < 2 ? 'DONE' : 'FAILED', completedCount: 2 }),
+    );
+    expect(lockOf(tenTwoDone)).toBe('tries');
+    expect(currentLock(tenTwoDone, 'done')).toBe('done');
+    expect(currentLock(tenTwoDone, null)).toBe('tries');
+  });
+
+  it('한도 응답 보관: done은 tries로 덮지 않음', () => {
+    expect(strongerLock(undefined, 'tries')).toBe('tries');
+    expect(strongerLock('tries', 'done')).toBe('done');
+    expect(strongerLock('done', 'tries')).toBe('done');
+  });
+
+  it('잠금 문구는 이유별로, 끝난 결과가 없으면 아래 결과 말을 뺌', () => {
+    expect(lockText('done', true)).toBe(
+      '이 문장은 3번 다 연습했어요. 아래에서 결과를 다시 볼 수 있어요.',
+    );
+    expect(lockText('tries', false)).toBe(
+      '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요.',
+    );
+    expect(lockText('tries', true)).toContain('아래에서 결과를 다시 볼 수 있어요.');
   });
 
   it('가장 최근 DONE을 결과로', () => {

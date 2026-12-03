@@ -22,6 +22,21 @@ export function pickProblems(alerts: ReportAlert[]): ReportAlert[] {
     .filter((alert) => alert.startSec !== null);
 }
 
+// 장 막대에서 고른 장 안의 문제 구간 (12/4 인서 님 — 전체 대신 그 장 것만)
+// 그 장의 시작~끝 안에서 시작한 구간만. 같은 장으로 돌아가면 칸이 따로라 시각으로 나눔. 말하지 않고 넘긴 장(시각 없음)은 없음
+// 구간에 장 번호가 붙어 있으면 그 번호도 맞아야 함 — 목록 제목('7장 · …')과 고른 장이 어긋나지 않게
+export function problemsInSlide(problems: ReportAlert[], slide: ReportSlideSpan): ReportAlert[] {
+  const { startSec, endSec, page } = slide;
+  if (startSec === null || endSec === null) return [];
+  return problems.filter(
+    (problem) =>
+      problem.startSec !== null &&
+      problem.startSec >= startSec &&
+      problem.startSec < endSec &&
+      (problem.slide === null || page === null || problem.slide === page),
+  );
+}
+
 // 점수 영역에 보여 줄 "얼마나 늘었나"
 export interface ScoreTrend {
   // 꺾은선에 찍힌 회차 수 → "3개 회차 비교". 실제 연습 횟수와 다를 수 있어서(기준표가 바뀌었거나 영상만 올린 회차는 빠짐)

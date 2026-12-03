@@ -139,4 +139,46 @@ describe('originalSegment — 원래 장면', () => {
       t1: null,
     });
   });
+
+  it('만들기 10번이면 녹음 칸 대신 잠금 문구, 끝난 결과가 없으면 아래 결과 말은 뺌 (#359)', () => {
+    const failed = Array.from({ length: 10 }, (_, i) =>
+      practice(i + 1, { status: 'FAILED', result: null }),
+    );
+    const html = render(failed);
+    expect(html).toContain(
+      '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요.',
+    );
+    expect(html).not.toContain('아래에서 결과를 다시 볼 수 있어요');
+    expect(html).not.toContain('음성 녹음 시작');
+    expect(html).not.toContain('다시 녹음');
+  });
+
+  it('한도 응답은 창 밖에 남아 같은 문장을 다시 열어도 잠금, 다른 문장은 그대로 (#365 지원 님)', () => {
+    // 9번 목록이 캐시된 채(다시 받기 실패) 만들기가 409 PRACTICE_TRY_LIMIT을 받아 캐시에 남은 상태
+    const client = new QueryClient();
+    const nine = Array.from({ length: 9 }, (_, i) =>
+      practice(i + 1, { status: 'FAILED', result: null }),
+    );
+    client.setQueryData(queryKeys.practices(1, ATTEMPT, 'M1'), nine);
+    client.setQueryData(queryKeys.practices(1, ATTEMPT, 'M2'), nine);
+    client.setQueryData(queryKeys.practiceLimit(1, ATTEMPT, 'M1'), 'tries');
+    const open = (messageId: string) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <PracticeDialog
+            proposalId={1}
+            report={REPORT}
+            messageId={messageId}
+            messageText="6개월 안에 전환"
+            onClose={() => undefined}
+          />
+        </QueryClientProvider>,
+      );
+    const reopened = open('M1'); // 창을 닫으면 언마운트돼서 새로 그린 것과 같음
+    expect(reopened).toContain('이 문장은 이 회차에서 더 연습할 수 없어요.');
+    expect(reopened).not.toContain('음성 녹음 시작');
+    const other = open('M2');
+    expect(other).not.toContain('더 연습할 수 없어요');
+    expect(other).toContain('음성 녹음 시작');
+  });
 });

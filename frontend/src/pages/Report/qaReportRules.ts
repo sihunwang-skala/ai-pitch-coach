@@ -99,7 +99,9 @@ export interface QaNextRow {
   state: QaPickState;
 }
 
-// 그 칸의 줄: 답하지 못한 질문 모두(처음엔 체크 안 됨) + 대화의 +로 고른 질문 (넣고 나면 고른 줄은 아래 '다시 나오는 질문'으로 감)
+// 그 칸의 줄: 답하지 못한 질문 모두(처음엔 체크 안 됨) + 대화의 +로 고르거나 넣은 질문
+// 넣은 질문은 이 화면에서 넣은 것 + 서버의 다음 질문에 '내가 추가한 질문'으로 있는 것 (리포트를 닫았다 열어도 줄이 남게)
+// 넣고 나도 고른 줄은 그 자리에 넣은 상태로 남음 — 사라지면 넣은 게 아니라 바뀐 것처럼 보였음 (아래 '다시 나오는 질문' 칸에도 같이 보임)
 export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
   const missed = report.unanswered.map((item) => {
     const state = pickState(report, picks, item.question);
@@ -111,10 +113,25 @@ export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
       state,
     };
   });
-  const chosen = picks.picked
+  const savedAdded = report.comingBack.next
+    .filter((item) => item.reason === ADDED_REASON)
+    .map((item) => item.question);
+  // 넣은 질문이 먼저 (넣기 전에도 고른 차례대로 앞에 있었음), 같은 질문은 한 번만 (띄어쓰기 차이는 같은 질문)
+  const chosen = [...picks.added, ...savedAdded, ...picks.picked]
+    .filter(
+      (question, index, all) =>
+        all.findIndex((item) => squash(item) === squash(question)) === index,
+    )
     .filter((question) => !isUnanswered(report, question))
-    .filter((question) => pickState(report, picks, question) === 'picked')
-    .map((question) => ({ question, sub: '고른 질문', reason: null, state: 'picked' as const }));
+    .map((question) => {
+      const state = pickState(report, picks, question);
+      return {
+        question,
+        sub: state === 'added' ? '고른 질문 · 다음 회차에 넣었어요' : '고른 질문',
+        reason: null,
+        state,
+      };
+    });
   return [...missed, ...chosen];
 }
 

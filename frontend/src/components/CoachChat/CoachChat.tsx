@@ -9,6 +9,7 @@
 // 답에 추천 문장이 있으면 [스크립트에 넣기] 칩으로 그 장 스크립트에 바로 넣음
 // 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트 화면에서만, onSeek)
 // 버튼을 누르면 창이 버튼 자리(오른쪽 아래)에서 커지며 열리고 버튼은 사라짐. 닫으면 줄어들며 닫힌 뒤 버튼이 다시 나타남
+// 창은 [닫기] · Esc 말고도 창 밖을 누르거나 다른 화면으로 가면 닫힘. 대화(turns)는 남아서 다시 열면 이어짐
 // 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach)
 // docked: 발표 스크립트 화면 오른쪽 칸에 늘 열려 있는 카드 (피그마 aside.card.coach). 버튼·닫기 없이 같은 대화 기능
 import {
@@ -20,6 +21,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useLocation } from 'react-router';
 import { MAX_COACH_QUESTION } from '@/api/coach';
 import { Toast } from '@/components/Toast/Toast';
 import { useToast } from '@/hooks/useToast';
@@ -33,7 +35,7 @@ import type { CoachAnswer, CoachRef, CoachSuggestion } from '@/types/api';
 import sendIcon from '@/assets/coach-send.svg';
 import sparkIcon from '@/assets/coach-spark.svg';
 import { formatClock } from '@/utils/duration';
-import { openerQuestion, refSourceLabel } from './coachRules';
+import { openerQuestion, refSourceLabel, shouldCloseOnPointerDown } from './coachRules';
 import styles from './CoachChat.module.css';
 
 const CLOSE_FALLBACK_MS = 400; // 닫는 움직임이 끝났다는 신호(animationend)가 안 오면 이 시간 뒤에 닫음 (닫는 움직임보다 김)
@@ -85,6 +87,8 @@ export function CoachChat({
   const inputRef = useRef<HTMLInputElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const toastRef = useRef<HTMLDivElement>(null);
   const nextIdRef = useRef(1);
   const [isPreparingInsert, setIsPreparingInsert] = useState(false); // 넣기 전 준비(onBeforeInsert)를 기다리는 중
   // 한 번이라도 열었는지 — 처음 화면을 열 때는 버튼에 포커스를 주지 않고, 버튼이 다시 나타나는 움직임도 열었다 닫은 뒤에만
@@ -93,11 +97,41 @@ export function CoachChat({
   const opener = useCoachOpenerQuery(proposalId, attemptId, hasOpened);
   const openerLine = opener.data ?? null;
 
+  // 다 닫힌 뒤 포커스를 버튼으로 돌려줄지 — [닫기] · Esc는 돌려주고, 창 밖을 누르거나 화면을 옮겨 닫으면
+  // 사용자가 누른 곳의 포커스를 뺏지 않게 돌려주지 않음
+  const [focusFabOnClose, setFocusFabOnClose] = useState(true);
+  const { pathname } = useLocation();
+  const [lastPathname, setLastPathname] = useState(pathname);
+
   const isOpen = phase !== 'closed';
 
-  function close() {
-    setPhase((current) => (current === 'open' ? 'closing' : current));
+  function close(returnFocus = true) {
+    if (phase !== 'open') return;
+    setFocusFabOnClose(returnFocus);
+    setPhase('closing');
   }
+
+  // 다른 화면으로 가면 닫음 (늘 열린 카드는 그대로). 그리는 중에 바로 맞춤 — 옮긴 화면에서 창이 한 번 더 보이지 않게
+  if (pathname !== lastPathname) {
+    setLastPathname(pathname);
+    if (!docked) close(false);
+  }
+
+  // 창 밖을 누르면 닫음 (늘 열린 카드는 그대로). 창이 띄운 안내(토스트)를 누른 것은 창 안으로 봄
+  // 열기 버튼은 창이 열려 있는 동안 그리지 않아서, 버튼을 눌러 닫혔다 바로 다시 열리는 일은 없음
+  // capture로 받음 — 화면 쪽에서 눌림 전파를 막아도 닫히게
+  useEffect(() => {
+    if (docked || phase !== 'open') return;
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target instanceof Node ? event.target : null;
+      if (shouldCloseOnPointerDown(target, panelRef.current, [toastRef.current])) {
+        setFocusFabOnClose(false);
+        setPhase('closing');
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, [docked, phase]);
 
   // 닫는 움직임이 끝나면 버튼으로. animationend가 안 오는 경우(움직임이 꺼진 환경 등)를 대비해 시간으로도 닫음
   useEffect(() => {
@@ -111,10 +145,10 @@ export function CoachChat({
     if (docked) return; // 늘 열린 카드는 화면을 열 때 포커스를 가져가지 않음
     if (phase === 'open') {
       inputRef.current?.focus();
-    } else if (phase === 'closed' && hasOpened) {
+    } else if (phase === 'closed' && hasOpened && focusFabOnClose) {
       fabRef.current?.focus();
     }
-  }, [docked, phase, hasOpened]);
+  }, [docked, phase, hasOpened, focusFabOnClose]);
 
   // 새 질문·답이 붙으면 맨 아래로
   useEffect(() => {
@@ -324,6 +358,7 @@ export function CoachChat({
   return (
     <>
       <section
+        ref={panelRef}
         className={`${styles.panel} ${phase === 'closing' ? styles.closing : ''}`}
         role="dialog"
         aria-labelledby={titleId}
@@ -339,7 +374,7 @@ export function CoachChat({
           <h2 id={titleId} className={styles.title}>
             AI 코치
           </h2>
-          <button type="button" className={styles.close} onClick={close}>
+          <button type="button" className={styles.close} onClick={() => close()}>
             닫기
           </button>
         </header>
@@ -347,8 +382,11 @@ export function CoachChat({
         {/* 피그마: 둥근 한 줄 칸 안에 "보내기" */}
         {form}
       </section>
-      {/* 창 밖에 그림 — 창은 여닫는 움직임(transform) 때문에 안에 두면 화면 아래가 아니라 창 기준으로 뜸 */}
-      {toast !== null && <Toast message={toast} />}
+      {/* 창 밖에 그림 — 창은 여닫는 움직임(transform) 때문에 안에 두면 화면 아래가 아니라 창 기준으로 뜸
+          감싼 칸은 상자를 만들지 않음(display: contents). 창 밖 누르기에서 이 안내는 창 안으로 보려고 둠 */}
+      <div ref={toastRef} className={styles.toastSlot}>
+        {toast !== null && <Toast message={toast} />}
+      </div>
     </>
   );
 }

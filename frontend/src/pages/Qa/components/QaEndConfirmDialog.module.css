@@ -1,0 +1,25 @@
+/* 연습 끝내기 확인 창 — 다른 확인 창(제안 삭제·발표 자료 바꾸기)과 같은 크기·여백. 버튼은 shared.module.css */
+.dialog {
+  width: min(var(--size-dialog-sm), calc(100% - var(--space-7)));
+  padding: var(--space-6) var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  margin-top: var(--space-4-5);
+}

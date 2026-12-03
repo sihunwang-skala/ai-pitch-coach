@@ -8,6 +8,7 @@ import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import {
   usePracticeAudioMutation,
+  usePracticeLimitQuery,
   usePracticesQuery,
   useSubmitPracticeMutation,
 } from '@/queries/practices';
@@ -20,9 +21,12 @@ import {
   checkText,
   completedOf,
   isAnalyzing,
-  isLocked,
+  currentLock,
   latestDone,
+  lockText,
   originalSegment,
+  recordView,
+  retryOf,
   pauseText,
   rateText,
   type OriginalSegment,
@@ -90,7 +94,9 @@ export function PracticeDialog({
 
       {original !== null && <OriginalScene original={original} videoId={report.header.videoId} />}
 
+      {/* 메시지가 바뀌면 녹음·결과(한도 응답 포함)를 새로 시작 */}
       <PracticeRecorder
+        key={`${attemptId}-${messageId}`}
         proposalId={proposalId}
         attemptId={attemptId}
         messageId={messageId}
@@ -186,7 +192,9 @@ function PracticeRecorder({
   const recorder = useAudioRecorder();
   const submit = useSubmitPracticeMutation(proposalId, attemptId);
   const [outcome, setOutcome] = useState<PracticeOutcome | null>(null);
-  const locked = isLocked(practices);
+  // 완료 3번 또는 만들기 10번이면 더 녹음하지 않음 (목록 또는 서버의 한도 응답으로 — 한도 응답은 창을 다시 열어도 남음)
+  const knownLimit = usePracticeLimitQuery(proposalId, attemptId, messageId);
+  const lock = currentLock(practices, knownLimit);
   const analyzing = isAnalyzing(practices) || submit.isPending;
 
   // 이번 녹음 다시 듣기 주소 — 녹음이 바뀌면 새로 만들고 지난 주소는 풀어 줌
@@ -201,10 +209,11 @@ function PracticeRecorder({
     [audioUrl],
   );
 
-  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
-  const retryId =
-    outcome?.kind === 'uploadFailed' || outcome?.kind === 'busy' ? outcome.practiceId : null;
-  const retryUploaded = outcome?.kind === 'busy'; // 이미 올렸으면 분석 접수만 다시
+  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·주소 다시 받기 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
+  const retry = retryOf(outcome);
+  const retryId = retry?.practiceId ?? null;
+  const retryUploaded = retry?.uploaded ?? false; // 이미 올렸으면 분석 접수만 다시
+  const view = recordView(lock, retry, recorder.audio !== null);
 
   function send(practiceId: number | null) {
     if (recorder.audio === null) return;
@@ -244,9 +253,9 @@ function PracticeRecorder({
         </span>
       </label>
 
-      {locked ? (
+      {view === 'lock' && lock !== null ? (
         <p className={styles.locked} role="status">
-          이 문장은 {MAX_PRACTICE_DONE}번 다 연습했어요. 아래에서 결과를 다시 볼 수 있어요.
+          {lockText(lock, latestDone(practices) !== null)}
         </p>
       ) : (
         <div className={styles.recordRow}>
@@ -264,14 +273,17 @@ function PracticeRecorder({
               >
                 {retryId === null ? '올리고 확인하기' : '같은 녹음으로 다시 시도'}
               </button>
-              <button
-                type="button"
-                className={styles.secondary}
-                disabled={analyzing}
-                onClick={recordAgain}
-              >
-                다시 녹음
-              </button>
+              {/* 만들기 10번으로 잠긴 뒤 다시 시도만 남은 때는 숨김 — 누르면 이 녹음을 다시 보낼 길이 없어짐 */}
+              {view === 'open' && (
+                <button
+                  type="button"
+                  className={styles.secondary}
+                  disabled={analyzing}
+                  onClick={recordAgain}
+                >
+                  다시 녹음
+                </button>
+              )}
             </>
           ) : (
             <button
@@ -330,6 +342,7 @@ function OutcomeNotice({
   switch (outcome.kind) {
     case 'analyzing':
     case 'done':
+    case 'limit': // 위 잠금 칸이 같은 말을 해서 두 번 쓰지 않음
       return null;
     case 'failed':
       return (

@@ -14,6 +14,7 @@ import type {
 import { MOCK_REPORT } from './attempts';
 
 const MAX_DONE = 3;
+const MAX_TRIES = 10; // 만들기 상한 (안 올림·실패 포함, #359)
 const POLLS_UNTIL_DONE = 2;
 
 interface MockPractice {
@@ -112,8 +113,17 @@ export function mockCreatePractice(
       new ApiError(409, 'PRACTICE_LIMIT', '이 문장은 세 번까지 다시 말해 볼 수 있어요'),
     );
   }
-  const practiceId = nextId++;
   const tryNo = sameMessage(attemptId, body.messageId).length + 1;
+  if (tryNo > MAX_TRIES) {
+    return Promise.reject(
+      new ApiError(
+        409,
+        'PRACTICE_TRY_LIMIT',
+        '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요',
+      ),
+    );
+  }
+  const practiceId = nextId++;
   const view: PracticeView = {
     practiceId,
     attemptId,

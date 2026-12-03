@@ -286,6 +286,13 @@
 }
 
 /* 키워드 줄들 — 높이를 넘으면 이 안에서만 스크롤 */
+/* 키워드 목록을 못 받았을 때: 실패 문구 옆 '다시 불러오기' */
+.keywordLoadFailed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .keywords {
   display: flex;
   flex-direction: column;

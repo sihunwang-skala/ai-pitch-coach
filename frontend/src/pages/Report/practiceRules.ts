@@ -1,6 +1,7 @@
 // pages/Report/practiceRules.ts — 이 문장 다시 말하기 규칙 (W-F4, 작업 명세 C6·F5)
 // 음성만 녹음(최대 60초) → 연습 만들기 → presigned 주소로 PUT → 분석 접수 → 목록 조회로 상태·완료 횟수 갱신
-// 같은 회차·메시지에 분석이 끝난(DONE) 연습은 3번까지. 업로드 실패·분석 실패는 횟수에 안 들어감
+// 같은 회차·메시지에 분석이 끝난(DONE) 연습은 3번까지. 업로드 실패·분석 실패는 완료 횟수에 안 들어감
+// 만들기는 안 올린 것·실패한 것까지 10번까지 (#359 — 넘으면 409 PRACTICE_TRY_LIMIT, 이 회차에선 다시 안 풀림)
 // 엔진이 바쁘거나(503) 업로드가 실패하면 같은 연습 ID로 다시 시도함
 import { ApiError } from '@/api/client';
 import type { ReportWithScenes } from './sceneTypes';
@@ -14,6 +15,7 @@ import type {
 } from '@/types/api';
 
 export const MAX_PRACTICE_DONE = 3;
+export const MAX_PRACTICE_TRIES = 10; // 백엔드 PracticeStore.MAX_TRIES와 같음
 export const MAX_RECORD_SEC = 60;
 export const MAX_LINE_LENGTH = 300;
 
@@ -61,13 +63,24 @@ export interface PracticeInput {
 
 export type PracticeOutcome =
   | { kind: 'invalid'; message: string }
-  | { kind: 'limit'; message: string }
+  | { kind: 'limit'; lock: PracticeLock; message: string } // lock = 서버가 알려 준 잠금 이유
   | { kind: 'error'; message: string; practiceId: number | null }
   | { kind: 'uploadFailed'; practiceId: number; message: string }
   | { kind: 'busy'; practiceId: number; message: string } // 올린 뒤 분석 접수가 실패 — 같은 연습 ID로 분석만 다시
   | { kind: 'analyzing'; practiceId: number }
   | { kind: 'done'; practiceId: number }
   | { kind: 'failed'; practiceId: number };
+
+// 더 연습할 수 없다는 서버 오류 → 잠금 이유. 완료 3번(PRACTICE_LIMIT) / 만들기 10번(PRACTICE_TRY_LIMIT). 둘 다 다시 시도해도 안 풀림
+const LIMIT_LOCKS = new Map<string, PracticeLock>([
+  ['PRACTICE_LIMIT', 'done'],
+  ['PRACTICE_TRY_LIMIT', 'tries'],
+]);
+
+function limitOf(error: unknown): PracticeLock | null {
+  if (!(error instanceof ApiError) || error.code === null) return null;
+  return LIMIT_LOCKS.get(error.code) ?? null;
+}
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message !== '' ? error.message : fallback;
@@ -124,8 +137,9 @@ export async function submitPractice(
       first = await deps.renew(practiceId);
     }
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'PRACTICE_LIMIT') {
-      return { kind: 'limit', message: error.message };
+    const lock = limitOf(error);
+    if (lock !== null) {
+      return { kind: 'limit', lock, message: messageOf(error, '더 연습할 수 없어요') };
     }
     return {
       kind: 'error',
@@ -157,8 +171,9 @@ async function analyzeStep(deps: PracticeDeps, practiceId: number): Promise<Prac
     if (view.status === 'FAILED') return { kind: 'failed', practiceId };
     return { kind: 'analyzing', practiceId };
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'PRACTICE_LIMIT') {
-      return { kind: 'limit', message: error.message };
+    const lock = limitOf(error);
+    if (lock !== null) {
+      return { kind: 'limit', lock, message: messageOf(error, '더 연습할 수 없어요') };
     }
     return { kind: 'busy', practiceId, message: messageOf(error, '분석을 시작하지 못했어요') };
   }
@@ -171,8 +186,79 @@ export function completedOf(practices: PracticeView[]): number {
   return Math.max(done, ...practices.map((practice) => practice.completedCount), 0);
 }
 
+// 더 연습할 수 없는 이유. 서버와 같은 순서로 완료 3번을 먼저 봄
+// tries = 만든 횟수가 10번 (연습 번호는 지우지 않아 빈틈없이 늘어서 가장 큰 번호 = 만든 수)
+export type PracticeLock = 'done' | 'tries';
+
+export function lockOf(practices: PracticeView[]): PracticeLock | null {
+  if (completedOf(practices) >= MAX_PRACTICE_DONE) return 'done';
+  const lastTry = Math.max(0, ...practices.map((practice) => practice.tryNo));
+  return lastTry >= MAX_PRACTICE_TRIES ? 'tries' : null;
+}
+
+// 지금 문장의 잠금 — 목록으로 안 보여도 서버가 한도 응답으로 확정했으면(known) 잠금 (#364 지원 님 3)
+// 예: 이 탭에 9번 목록이 캐시된 사이 다른 탭이 10번째를 만들고, 이 탭의 만들기가 409를 받은 뒤 목록 다시 받기도 실패한 때
+// 어느 쪽이든 완료 3번(done)이면 그 이유가 먼저 — 서버도 완료 3번을 먼저 봄 (#365 지원 님 P3)
+export function currentLock(
+  practices: PracticeView[],
+  known: PracticeLock | null,
+): PracticeLock | null {
+  const fromList = lockOf(practices);
+  if (fromList === 'done' || known === 'done') return 'done';
+  return fromList ?? known;
+}
+
+// 한도 응답을 보관할 때 — 완료 3번(done)은 만들기 10번(tries)으로 덮지 않음
+export function strongerLock(
+  known: PracticeLock | null | undefined,
+  next: PracticeLock,
+): PracticeLock {
+  return known === 'done' ? 'done' : next;
+}
+
 export function isLocked(practices: PracticeView[]): boolean {
-  return completedOf(practices) >= MAX_PRACTICE_DONE;
+  return lockOf(practices) !== null;
+}
+
+// 같은 연습 ID로 다시 보낼 수 있는 결과 — 새로 만들지 않아 횟수를 안 씀 (#364 지원 님)
+// 업로드 실패 · 이미 만든 연습의 주소 다시 받기 실패(error + practiceId)는 올리기부터, 엔진 바쁨(busy)은 분석 접수만
+export interface PracticeRetry {
+  practiceId: number;
+  uploaded: boolean;
+}
+
+export function retryOf(outcome: PracticeOutcome | null): PracticeRetry | null {
+  if (outcome === null) return null;
+  if (outcome.kind === 'uploadFailed') return { practiceId: outcome.practiceId, uploaded: false };
+  if (outcome.kind === 'busy') return { practiceId: outcome.practiceId, uploaded: true };
+  if (outcome.kind === 'error' && outcome.practiceId !== null) {
+    return { practiceId: outcome.practiceId, uploaded: false };
+  }
+  return null;
+}
+
+// 녹음 칸에 무엇을 보일지 — lock: 잠금 문구만 / retryOnly: '같은 녹음으로 다시 시도'만 / open: 평소대로
+// 만들기 10번으로 잠겨도 방금 만든 연습을 같은 녹음으로 다시 보내는 건 남김. 이때 '다시 녹음'은 숨김
+// (누르면 녹음과 다시 시도 정보가 비워져 바로 잠겨서 그 녹음을 다시 보낼 길이 없어짐, #364 지원 님)
+export type RecordView = 'lock' | 'retryOnly' | 'open';
+
+export function recordView(
+  lock: PracticeLock | null,
+  retry: PracticeRetry | null,
+  hasAudio: boolean,
+): RecordView {
+  if (lock === 'done') return 'lock';
+  if (lock === 'tries') return retry !== null && hasAudio ? 'retryOnly' : 'lock';
+  return 'open';
+}
+
+// 잠금 칸 문구. 만들기 10번은 끝난 결과가 없을 수도 있어서 그때는 '아래 결과' 말을 빼요
+export function lockText(lock: PracticeLock, hasResult: boolean): string {
+  const head =
+    lock === 'done'
+      ? `이 문장은 ${MAX_PRACTICE_DONE}번 다 연습했어요.`
+      : '이 문장은 이 회차에서 더 연습할 수 없어요. 새 리허설 회차에서 다시 연습해 주세요.';
+  return hasResult ? `${head} 아래에서 결과를 다시 볼 수 있어요.` : head;
 }
 
 export function latestDone(practices: PracticeView[]): PracticeView | null {
