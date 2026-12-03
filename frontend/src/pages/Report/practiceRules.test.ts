@@ -460,6 +460,16 @@ describe('practiceLine — 읽을 대사의 처음 값 (12/4 은주 님)', () =>
     );
   });
 
+  it('숫자 사이 슬래시는 남기고 띄어 쓴 분수는 붙임 (#379 은주 님)', () => {
+    const fraction: Plan = {
+      ...PAUSE,
+      anchorText: '시범 대상은 전체의 1 / 2입니다. / 다음은 일정입니다.\n12/4까지 // 끝냅니다.',
+    };
+    expect(practiceLine(reportWith(fraction), 'M1', '메시지')).toBe(
+      '시범 대상은 전체의 1/2입니다. 다음은 일정입니다.\n12/4까지 끝냅니다.',
+    );
+  });
+
   it('emphasis에 없으면 coachingOutcomes의 쉼 목표', () => {
     expect(practiceLine(reportWith(null, PAUSE), 'M1', '메시지')).toBe(
       '구축은 6개월 안에 끝냅니다.\n기존 업무는 멈추지 않습니다.',

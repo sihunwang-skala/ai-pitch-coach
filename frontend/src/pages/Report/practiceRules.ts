@@ -21,13 +21,16 @@ export const MAX_RECORD_SEC = 60;
 export const MAX_LINE_LENGTH = 300;
 
 // 대본에서 말하지 않는 글자 — 무대 지시("[손 들기]")와 끊어 읽기 표시("/", "//")
-// 엔진 analysis/coaching_plan.py의 STAGE·normalized와 같은 글자를 뺌
+// 엔진 analysis/coaching_plan.py의 STAGE·normalized와 같은 규칙 (#379 은주 님 리뷰)
+// 숫자 사이 슬래시("1/2", "12/4")는 수치라 남기고, 띄어 쓴 분수("1 / 2")는 "1/2"로 붙임
 const STAGE_MARK = /\[[^\]]*\]/g;
-const BREAK_MARK = /\/+/g;
+const NUMBER_SLASH = /(\d)\s*\/\s*(?=\d)/g;
+const BREAK_MARK = /(?<!\d)\/|\/(?!\d)/g;
 
 function spokenLine(text: string): string {
   return text
     .replace(STAGE_MARK, ' ')
+    .replace(NUMBER_SLASH, '$1/')
     .replace(BREAK_MARK, ' ')
     .replace(/[ \t]+/g, ' ')
     .trim();
