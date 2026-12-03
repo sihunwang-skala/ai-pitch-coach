@@ -37,7 +37,7 @@ from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목�
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts
+from analysis import messages as M, pdf_fonts, slide_reference
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -550,7 +550,7 @@ def _session_created(d, meta):
 
 
 # ── 발표 건 ─────────────────────────────────────────────────
-SLIDE_EXTRACTOR_VERSION = 1  # 기존 저장본은 이 값이 없다. 원본으로 다시 읽어야 하는 변경 때 올린다.
+SLIDE_EXTRACTOR_VERSION = 2  # 기존 PDF에도 다음 동기화에서 장별 비교 이미지를 만든다.
 _project_locks = [threading.Lock() for _ in range(64)]
 
 
@@ -565,7 +565,8 @@ def needs_slide_refresh(pr):
 
 
 def project_response(pr):
-    return {**pr, "slides_reextract_required": needs_slide_refresh(pr)}
+    public = {key: value for key, value in pr.items() if key != "slide_visual_refs"}
+    return {**public, "slides_reextract_required": needs_slide_refresh(pr)}
 
 
 def load_project(pid):
@@ -1306,6 +1307,8 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
 
 
 def _apply_project(pr, body):
+    if "slides_text" in body and body["slides_text"] != pr.get("slides_text"):
+        pr.pop("slide_visual_refs", None)
     for k in PROJECT_FIELDS:
         if k not in body:
             continue
@@ -1409,6 +1412,7 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
             return _extract_project_slides(pr, file, replace_script, refresh_only)
         except HTTPException as exc:
             if refresh_only and exc.status_code == 400:
+                pr.pop("slide_visual_refs", None)
                 pr.update(slides_text="", slide_titles="", slide_extractor_version=SLIDE_EXTRACTOR_VERSION)
                 save_project(pr)
             raise
@@ -1430,6 +1434,7 @@ def _extract_project_slides(pr, file, replace_script, refresh_only):
                 slides, hidden = M.load_slides(tmp.name), 0
         except (BadZipFile, ParseError, PyPdfError, UnicodeError, KeyError) as e:
             raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
+        refs = slide_reference.pdf_references(tmp.name, len(slides)) if suffix == ".pdf" else []
     # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
     pages_without_text = [s["n"] for s in slides if not s["text"].strip()]
     if len(pages_without_text) == len(slides) and not any(s.get("notes") for s in slides):
@@ -1437,6 +1442,10 @@ def _extract_project_slides(pr, file, replace_script, refresh_only):
     bad = M.hangul_garbled("\n".join(x["text"] for x in slides)) if suffix == ".pdf" else None
     if bad:
         raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. pptx로 올리거나 원본에서 PDF를 다시 만들어 주세요")
+    if refs:
+        pr["slide_visual_refs"] = refs
+    else:
+        pr.pop("slide_visual_refs", None)
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
     titles = M.slide_titles(slides)
     pr["slide_titles"] = "\n".join(titles)
