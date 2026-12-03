@@ -8,6 +8,7 @@ import {
   homeSummary,
   homeTitle,
   homeTodoItems,
+  needsQaSync,
   recentAttempts,
 } from './homeRules';
 
@@ -166,5 +167,12 @@ describe('homeSteps', () => {
     expect(homeTodoItems(one, 7, false)).toEqual([
       expect.objectContaining({ title: '리허설', action: '리허설 하기' }),
     ]);
+  });
+
+  it('리허설을 했는데 저장된 질의응답 리포트가 없을 때만 홈에서 리포트를 받아 둠', () => {
+    expect(needsQaSync(home({}))).toBe(true);
+    expect(needsQaSync(home({ qaPracticed: true }))).toBe(false);
+    expect(needsQaSync(home({ attempts: [] }))).toBe(false);
+    expect(needsQaSync(undefined)).toBe(false);
   });
 });

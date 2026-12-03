@@ -1,6 +1,7 @@
 package com.captainq.coach.compare;
 
 import com.captainq.coach.attempt.Attempt;
+import com.captainq.coach.attempt.ReportAssembler;
 import com.captainq.coach.compare.dto.CompareView;
 import com.captainq.coach.compare.dto.CompareView.CompareAttempt;
 import com.captainq.coach.compare.dto.CompareView.CompareMetric;
@@ -59,7 +60,7 @@ public class CompareAssembler {
 
         List<CompareAttempt> compareAttempts = attempts.stream()
                 .map(attempt -> new CompareAttempt(
-                        attempt.getId(), attempt.getAttemptNo(), rehearsedDate(attempt), attempt.getTotalScore()))
+                        attempt.getId(), attempt.getAttemptNo(), rehearsedDate(attempt), hundred(attempt)))
                 .toList();
 
         List<Double> speeds = numbers(reports, report -> metricValue(report, "spm"), 0);
@@ -67,7 +68,8 @@ public class CompareAssembler {
         List<Double> gazes = numbers(reports, report -> percent(metricValue(report, "gaze_front_ratio")), 0);
         List<Double> fillers = numbers(reports, report -> metricValue(report, "filler_count"), 0);
         List<Double> omissions = numbers(reports, this::omissionCount, 0);
-        List<Double> scores = attempts.stream().map(attempt -> round(attempt.getTotalScore(), 1)).toList();
+        // 발표 점수는 100점 (발표 리포트·내 제안 카드와 같은 ReportAssembler.toHundred)
+        List<Double> scores = attempts.stream().map(this::hundred).toList();
 
         List<CompareMetric> metrics = List.of(
                 // 말 속도는 빠를수록/느릴수록 좋은 게 아니라서, 엔진이 매긴 속도 점수가 올랐는지로 판단
@@ -75,7 +77,7 @@ public class CompareAssembler {
                 metric("GAZE", "시선 유지율", gazes, 0, "%", "%p", decideLevel(gazes, true)),
                 metric("FILLER", "군말", fillers, 0, "회", "", decideLevel(fillers, false)),
                 metric("OMISSION", "내용 누락", omissions, 0, "곳", "", decideLevel(omissions, false)),
-                metric("SCORE", "발표 점수", scores, 1, "", "", decideLevel(scores, true)));
+                metric("SCORE", "발표 점수", scores, 0, "점", "점", decideLevel(scores, true)));
 
         List<CompareRound> rounds = new ArrayList<>();
         for (int i = 0; i < attempts.size(); i++) {
@@ -86,6 +88,12 @@ public class CompareAssembler {
                     parseQaReport(attempt.getId(), qaJson)));
         }
         return new CompareView(compareAttempts, metrics, coachingPoints(reports.getLast()), rounds, targets);
+    }
+
+    // 발표 점수 100점. 점수가 없는 회차면 null
+    private Double hundred(Attempt attempt) {
+        Integer score = ReportAssembler.toHundred(attempt.getTotalScore());
+        return score == null ? null : score.doubleValue();
     }
 
     // 회차 날짜 = 실제로 연습한 시각. createdAt은 우리 DB에 저장된 시각이라 엔진에서 가져온 회차는 연습한 날과 다름.

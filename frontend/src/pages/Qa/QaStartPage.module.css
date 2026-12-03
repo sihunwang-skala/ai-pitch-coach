@@ -241,7 +241,17 @@
 /* 맨 아래 오른쪽: 연습하러 가기 */
 .cta {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+/* 제안서가 없을 때 버튼 왼쪽 안내 */
+.notice {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-warning);
 }
 
 .go {

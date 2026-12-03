@@ -70,40 +70,4 @@ with tempfile.TemporaryDirectory() as root, patch.object(server, "DATA", Path(ro
     assert signer.call_args.args[0] == "DELETE" and not list(Path(root).iterdir())
 
 # If a delete already holds the lock, answer persistence must wait on a worker.
-import asyncio
-import json
-import threading
-from contextlib import ExitStack
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
-async def check_answer_lock():
-    loop_thread = threading.get_ident()
-
-    class WorkerLock:
-        def __enter__(self):
-            assert threading.get_ident() != loop_thread, "event loop acquired the Q&A lock"
-
-        def __exit__(self, *args):
-            pass
-
-    with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
-        session = Path(root) / sid
-        session.mkdir()
-        (session / "session.json").write_text(json.dumps({
-            "questions": [{"i": 1, "q": "Q", "persona_name": "test"}], "turns": [], "project_id": "test"
-        }))
-        stack.enter_context(patch.object(server, "QA", Path(root)))
-        stack.enter_context(patch.object(server, "MEDIA_TMP", Path(root)))
-        stack.enter_context(patch.object(server, "qa_save_lock", WorkerLock()))
-        stack.enter_context(patch.object(archive, "TOKEN", "test"))
-        stack.enter_context(patch.object(archive, "save"))
-        stack.enter_context(patch.object(server.A, "load_audio", return_value=[0]))
-        stack.enter_context(patch.object(server.A, "transcribe", return_value=[]))
-        stack.enter_context(patch.object(server, "get_project", return_value={}))
-        stack.enter_context(patch.object(server.qa, "evaluate", return_value={}))
-        request = SimpleNamespace(body=AsyncMock(return_value=b"a" * 2048))
-        turn = await server.qa_answer(sid, request, qi=1)
-        assert json.loads((session / "session.json").read_text())["turns"] == [turn]
-
-asyncio.run(check_answer_lock())
+# (12/2) 엔진 자체 질의응답(/api/qa) 저장 잠금 확인은 그 주소를 지우며 뺌 — 질의응답은 ai/qa-lab

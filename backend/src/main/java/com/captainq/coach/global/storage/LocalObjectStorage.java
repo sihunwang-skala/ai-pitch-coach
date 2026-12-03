@@ -16,8 +16,10 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * 로컬 개발용 가짜 저장소 — S3 대신 내 컴퓨터 폴더(storage.local-dir)에 저장한다 (인프라: "로컬은 모킹").
@@ -113,6 +115,39 @@ public class LocalObjectStorage implements ObjectStorage {
             Files.deleteIfExists(resolve(key));
         } catch (IOException e) {
             log.warn("로컬 파일을 지우지 못함: key={}", key, e);
+        }
+    }
+
+    @Override
+    public void deleteOrThrow(String key) {
+        try {
+            Files.deleteIfExists(resolve(key));
+        } catch (IOException e) {
+            throw new StorageDeleteException("LocalDelete:" + e.getClass().getSimpleName());
+        }
+    }
+
+    // 폴더째 지움 (안의 파일 → 하위 폴더 → 그 폴더 순서). 없으면 할 일 없음
+    @Override
+    public void deleteAll(String prefix) {
+        if (!ObjectStorage.isFolderPrefix(prefix)) {
+            throw new StorageDeleteException("BAD_PREFIX");
+        }
+        Path folder;
+        try {
+            folder = resolve(prefix);
+        } catch (BusinessException e) { // 저장 폴더 밖을 가리킴
+            throw new StorageDeleteException("BAD_PREFIX");
+        }
+        if (folder.equals(baseDir) || !Files.isDirectory(folder)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(folder)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { // 깊은 것부터 지워야 폴더가 비어 있음
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            throw new StorageDeleteException("LocalDeleteAll:" + e.getClass().getSimpleName());
         }
     }
 

@@ -22,7 +22,8 @@ export function mockAskCoach(question: string): Promise<CoachAnswer> {
       suggestion: null,
     });
   }
-  if (question.includes('넣을 문장')) {
+  // 넣을 문장을 묻는 질문 (코치 창의 칩 · 스크립트 화면 키워드 반영 카드의 [넣을 문장 추천])
+  if (question.includes('넣을 문장') || question.includes('스크립트에 넣고 싶어요')) {
     return later({
       answerable: true,
       answer: '11장 보안 설명 끝에 인증 이야기를 한 문장 더하면 좋아요.',

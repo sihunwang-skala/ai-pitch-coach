@@ -1,0 +1,18 @@
+/* 자료가 빠졌을 때 안내 카드 — 가운데 정렬 (질의응답 잠김 카드와 같은 모양) */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-8);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  text-align: center;
+}
+
+.notice {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-warning);
+}

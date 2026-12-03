@@ -7,7 +7,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record DailyLimitProperties(
         int analysis,        // 영상 분석 접수
         int keyMessageAuto,  // 메시지 자동 추출
-        int coach            // AI 코치 질문
+        int coach,           // AI 코치 질문
+        int scriptRewrite    // 스크립트 AI로 고치기
 ) {
 
     public int limitOf(UsageFeature feature) {
@@ -15,6 +16,7 @@ public record DailyLimitProperties(
             case ANALYSIS -> analysis;
             case KEY_MESSAGE_AUTO -> keyMessageAuto;
             case COACH -> coach;
+            case SCRIPT_REWRITE -> scriptRewrite;
         };
     }
 }

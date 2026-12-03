@@ -55,7 +55,7 @@ cd ai/analysis-engine
   - 실패 리포트의 `error.code`: `VideoTooLong`·`VideoLengthUnknown`(영상 길이 상한 `MAX_VIDEO_MIN`), `MediaUrlExpired`(영상 주소 만료)
 - AI 코치: `POST /api/reports/{sid}/ask` `{"question": "…"}` → 리포트 근거로 답 하나(저장 안 함). `ENGINE_TOKEN`이 없으면 403
 - 녹화 중 받아 적기: `POST /api/live/sessions` → `POST /api/live/transcribe`(15~30초 조각, 앞 조각과 2.5초 겹침) → 분석 때 `timeline.live_caption.live_id`
-  - 받아 적은 글 꺼내기: `GET /api/live/sessions/{live_id}/transcript?since=&final=` → 겹침을 정리한 확정 문장 `sentences[{start, end, text}]`와 이어 붙인 `text`. 다음 호출은 응답의 `next_since`를 `since`로 넘긴다. 녹화가 끝나 마지막 조각까지 보냈으면 `final=true`로 남은 문장을 모두 받는다. `missing`(조각이 오지 않은 구간)·`quiet`(받았는데 단어가 없는 구간)·`received_until`로 빠진 곳을 본다. 세션은 분석 접수 뒤에도 남고 2시간 안 쓰이면 지워진다(404)
+  - 받아 적은 글 꺼내기: `GET /api/live/sessions/{live_id}/transcript?since=&final=` → 겹침을 정리한 확정 문장 `sentences[{start, end, text}]`와 이어 붙인 `text`. 다음 호출은 응답의 `next_since`를 `since`로 넘긴다. 녹화가 끝나 마지막 조각까지 보냈으면 `final=true`로 남은 문장을 모두 받는다. `missing`(조각이 오지 않은 구간)·`quiet`(받았는데 단어가 없는 구간)·`received_until`로 빠진 곳을 본다. 세션은 분석 접수 뒤에도 남고 2시간 안 쓰이면 지워진다(404, 세션 요청마다 청소). 제안·회차를 지울 때는 `DELETE /api/live/sessions/{live_id}`로 바로 지운다(없어도 200 `deleted:false`)
 - 발표 전 질문 재료: `GET /api/projects/{pid}/qa_materials` → RFP·제안서·슬라이드만으로 만든 꼬리 질문 재료(요건 경계·RFP와 다른 제안·산술·위험한 곳). 매번 계산하고 저장하지 않으며 LLM을 쓰지 않는다. 발표 말이 필요한 재료(숫자 차이·빠뜨린 메시지·용어 바뀜)는 리포트 `qa_materials`에만 있고, 리포트가 오면 같은 `key`끼리 합친다
 - 모든 API 칸 설명은 Swagger(`/docs`)와 `docs/openapi.json`, 리포트 칸은 `docs/report_json_형식_1.0.md`
 - 실행하면 `data/`(영상·리포트·발표 건)가 생긴다. 개인정보가 있어 Git에서 뺐다(`.gitignore`)
@@ -104,7 +104,7 @@ cd ai/analysis-engine
 | `server.py`, `api_docs.py` | FastAPI 서버(API·작업 줄), Swagger 설명 |
 | `analysis/` | 분석 엔진: `pipeline.py`(전체 순서), `audio.py`(받아 적기·말 지표), `motion.py`(몸 지표), `scoring.py`(점수·구간 지적), `llm.py`(LLM 판정·코칭) 등 |
 | `rubric.json` | 기준표(지표별 만점 기준·비중, 버전 0.9) |
-| `web/` | 엔진 테스트용 샘플·JS와 React에 복사하는 감지 원본. 브라우저 감지는 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
+| `web/` | 시험용 예시 자료(`web/samples/` 가상 한빛시 RFP·제안서·스크립트)와 React에 복사하는 감지 원본 `web/js/vision/`(Worker·MotionDetector·손짓 판정, 팀 앱과 같이 씀 — `tools/sync_vision_to_frontend.sh`) |
 | `tools/` | 다시 분석·비교·시험 도구 |
 | `samples/` | 예시 데이터(합성 음성 대본, 옛 형식 리포트) |
 | `docs/` | 팀과의 데이터 계약과 모델 비교 자료(아래) |
