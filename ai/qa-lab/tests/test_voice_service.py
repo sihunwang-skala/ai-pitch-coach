@@ -27,11 +27,13 @@ class FakeTTS:
     async def stream(self, text, voice=None):
         self.said.append(text)
         if self.fail: raise RuntimeError("tts down")
+        if getattr(self, "fail_first", 0) > 0: self.fail_first -= 1; raise RuntimeError("tts hiccup")
         yield bytes(2400); await asyncio.sleep(0.01); yield bytes(2400)
 
 @pytest.fixture
 def voice(monkeypatch):
     monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 1e9)          # these tests send whole answers at once; the pacing limit has its own test
     stt, tts = FakeSTT(), FakeTTS()
     app = create_app(TalkStore(caller=fake_caller), speech=lambda: (stt, tts), engine_llm=lambda talk: ScriptedLLM(text="그 근거는 무엇인가요?"))
     with TestClient(app) as c:
@@ -127,6 +129,24 @@ def test_no_voice_for_the_question_is_an_error_the_screen_can_show(voice):
     c, _, tts = voice; tts.fail = True
     with c.websocket_connect("/ws/voice") as ws:
         s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until(lambda e: e["type"] == "ERROR")
+
+def test_one_voice_hiccup_does_not_end_the_practice(voice):
+    c, _, tts = voice; tts.fail_first = 1
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); got = s.until_done()
+        assert not any(e["type"] == "ERROR" for e in got) and any(e["type"] == "QUESTION_STARTED" for e in got)
+
+def test_deleting_the_talk_stops_a_practice_that_is_running(voice):
+    c, _, _ = voice
+    store = c.app.state.talks if hasattr(c.app.state, "talks") else None
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        session = store.talks["a1"].voice; assert session is not None and session.state != "closed"
+        assert c.delete("/api/talk/a1", headers=H).status_code == 200
+        end = time.monotonic() + 3
+        while session.state != "closed" and time.monotonic() < end: time.sleep(0.02)
+        assert session.state == "closed"                       # the practice was stopped with its talk
+        assert c.delete("/api/talk/a1", headers=H).json()["code"] == "unknown_talk"          # already gone: the backend treats this as done
 
 def test_my_own_question_is_asked(voice):
     c, _, _ = voice
@@ -375,3 +395,13 @@ def test_real_speech_still_holds_the_silence_timer_back(voice):
         for _ in range(4): ws.send_bytes(LOUD); ws.send_bytes(bytes(16000))                  # 4 x (1 s of voice, 0.5 s quiet): never 7 s of quiet
         s.send("FINISH_ANSWER"); got = s.until_done()
         assert not any(e["type"] == "QUESTION_STARTED" and e.get("repeat") for e in got)
+
+
+def test_sound_arriving_faster_than_speech_is_dropped(voice, monkeypatch):
+    monkeypatch.setattr("qa_lab.service.voice.PACE_BURST_S", 3.0)
+    c, stt, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done(); s.send("START_ANSWER")
+        for _ in range(100): ws.send_bytes(bytes(3200))                      # 100 x 0.1 s = 10 s of sound, sent in an instant
+        time.sleep(0.3); session = c.app.state.talks.talks["a1"].voice
+        assert len(session.buf) / 2 / 16000 <= 3.6                           # about the 3 s head start (+ what real time allowed meanwhile), not 10 s

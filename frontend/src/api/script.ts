@@ -4,7 +4,7 @@ import { mockGetScript, mockRewriteScriptSlide, mockUpdateScriptSlide } from '@/
 import type {
   ScriptRewriteMode,
   ScriptRewriteRequest,
-  ScriptSlide,
+  ScriptRewriteResult,
   ScriptSlideUpdateRequest,
   ScriptView,
 } from '@/types/api';
@@ -38,10 +38,10 @@ export function rewriteScriptSlide(
   proposalId: number,
   slideNo: number,
   mode: ScriptRewriteMode,
-): Promise<ScriptSlide> {
+): Promise<ScriptRewriteResult> {
   const body: ScriptRewriteRequest = { mode: mode };
   if (USE_MOCK) return mockRewriteScriptSlide(proposalId, slideNo, body);
-  return api<ScriptSlide>(`/api/proposals/${proposalId}/script/slides/${slideNo}/rewrite`, {
+  return api<ScriptRewriteResult>(`/api/proposals/${proposalId}/script/slides/${slideNo}/rewrite`, {
     method: 'POST',
     body: JSON.stringify(body),
   });

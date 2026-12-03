@@ -2,7 +2,6 @@
 // 분석 중: 단계 줄 + 이용 팁 / 실패: 멈춘 단계와 이유, 다시 하기 버튼 (피그마 v3-B '분석 실패 모달') / 끝남: 발표 리포트로 이동
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Loading } from '@/components';
 import { paths } from '@/paths';
 import { isQaLocked } from '@/pages/Qa/qaLock';
 import {
@@ -10,13 +9,14 @@ import {
   useAttemptsQuery,
   useCancelAttemptMutation,
 } from '@/queries/attempts';
+import skeleton from '@/styles/skeleton.module.css';
 import type { AnalysisStage, VideoSource } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
 import { getFailedStage, toKnownStage } from '../analysisStage';
 import { describeFail } from '../attemptHistory';
 import { useFakeProgress } from '../useFakeProgress';
 import { AnalysisSteps, FailedSteps } from './AnalysisSteps';
-import { getAnalysisTips } from './analysisTips';
+import { getAnalysisTips, type QaAccess } from './analysisTips';
 import shared from '../shared.module.css';
 import styles from './AnalysisDialog.module.css';
 
@@ -43,9 +43,12 @@ export function AnalysisDialog({
   const { data, isError } = useAttemptStatusQuery(proposalId, attemptId);
   const percent = useFakeProgress(videoSec);
   const cancel = useCancelAttemptMutation(proposalId);
-  // 질의응답 팁은 연습을 열 수 있을 때만 — 회차 목록을 받기 전에는 모르니 빼 둠 (받으면 목록에 들어옴)
-  const { data: attempts } = useAttemptsQuery(proposalId);
-  const tips = getAnalysisTips(attempts !== undefined && !isQaLocked(attempts));
+  // 맨 처음 팁은 질의응답을 열 수 있는지에 따라 다름 — 회차 목록을 받기 전에는 모르니 빼 둠 (받으면 맨 앞에 들어옴)
+  const attemptsQuery = useAttemptsQuery(proposalId);
+  const attempts = attemptsQuery.data;
+  const qaAccess: QaAccess =
+    attempts === undefined ? 'unknown' : isQaLocked(attempts) ? 'locked' : 'open';
+  const tips = getAnalysisTips(qaAccess);
   const [tipTick, setTipTick] = useState(0); // 4초마다 1씩 늘어남
   const tipIndex = tipTick % tips.length; // 지금 보여 주는 팁 번호 (0부터). 팁 수가 바뀌어도 범위 안
   // 단계 값이 있으면 단계 줄(동그라미 + 선)을, 없으면(엔진이 아직 안 줌) 시간으로 어림한 막대를 보여 줌
@@ -60,12 +63,17 @@ export function AnalysisDialog({
   }, []);
 
   // 4초마다 다음 팁으로 넘김. 마지막 팁 다음에는 처음으로 돌아감
+  // 팁이 화면에 보이고(분석 중) 맨 처음 팁이 정해진 뒤에야 셈 — 그 전에 넘어가 버리면 맨 처음 팁을 건너뜀
+  // 회차 목록을 못 받았으면(isError) 맨 처음 팁 없이 그냥 돌림
+  const isTipShown = data !== undefined && data.status !== 'DONE' && data.status !== 'FAILED';
+  const isTipReady = isTipShown && (qaAccess !== 'unknown' || attemptsQuery.isError);
   useEffect(() => {
+    if (!isTipReady) return;
     const timer = setInterval(() => {
       setTipTick((tick) => tick + 1);
     }, TIP_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, []);
+  }, [isTipReady]);
 
   // 분석이 끝나면 발표 리포트로 넘어감 (못 넘어갔을 때를 대비해 아래에 '리포트 보기' 버튼도 둠)
   useEffect(() => {
@@ -128,7 +136,7 @@ export function AnalysisDialog({
             분석 상태를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.
           </p>
         ) : (
-          <Loading />
+          <AnalysisSkeleton />
         )
       ) : data.status === 'FAILED' ? (
         <FailedBody
@@ -294,5 +302,25 @@ function FailedBody({
         </button>
       </div>
     </>
+  );
+}
+
+// 회차 상태를 처음 받는 동안: 분석 중 본문(제목 · 안내 한 줄 · 진행 막대 · 이용 팁 · 아래 안내)을 같은 자리에 회색으로
+function AnalysisSkeleton() {
+  return (
+    <div className={styles.skeleton} role="status" aria-label="분석 상태를 불러오고 있어요">
+      <span className={`${skeleton.bone} ${styles.boneTitle}`} aria-hidden="true" />
+      <span className={`${skeleton.bone} ${styles.boneText}`} aria-hidden="true" />
+      <span className={`${skeleton.bone} ${styles.boneBar}`} aria-hidden="true" />
+      <div className={styles.tip} aria-hidden="true">
+        <span className={`${skeleton.bone} ${styles.boneTipIcon}`} />
+        <div className={styles.tipBody}>
+          <span className={`${skeleton.bone} ${styles.boneTipHead}`} />
+          <span className={`${skeleton.bone} ${styles.boneTipLine}`} />
+          <span className={`${skeleton.bone} ${styles.boneTipLine} ${styles.boneTipShort}`} />
+        </div>
+      </div>
+      <span className={`${skeleton.bone} ${styles.boneFootnote}`} aria-hidden="true" />
+    </div>
   );
 }

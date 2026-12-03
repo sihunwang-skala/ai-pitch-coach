@@ -8,7 +8,7 @@
 뜻은 같은데 낱말이 다른 문단은 놓친다. 큰 모델(Bedrock)을 쓰면 한도가 커서 대부분 전체가 들어간다.
 스캔 PDF(이미지)는 글자가 없어 고를 것도 없다 (구현기록 14).
 
-쓰는 곳: strategy.build(회사 정보·경쟁사·제안서), qa.make_questions·qa.evaluate(RFP·제안서·회사 정보)
+쓰는 곳: strategy.build(회사 정보·경쟁사·제안서). (예전 엔진 질의응답 qa.make_questions·evaluate는 12/2에 지움 — 질의응답은 ai/qa-lab)
 """
 import math
 import re

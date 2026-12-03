@@ -5,6 +5,7 @@
 // 제안 밖(내 제안)이면 창은 열리지만 이유 한 줄과 함께 입력칸을 꺼 둠
 // 질문 하나에 답 하나. 대화는 이 탭에서만 기억하고 서버에 저장하지 않음
 // 창을 처음 열면 코치가 먼저 한 줄을 걺(빠뜨린 메시지, 없으면 intro). 그 아래 칩으로 넣을 문장을 물을 수 있음
+// 예시 질문 칩은 묻기 전에만. 질문을 하나 하면 거둠
 // 답에 추천 문장이 있으면 [스크립트에 넣기] 칩으로 그 장 스크립트에 바로 넣음
 // 근거 인용을 누르면 영상이 그 시각부터 재생 (리포트 화면에서만, onSeek)
 // 버튼을 누르면 창이 버튼 자리(오른쪽 아래)에서 커지며 열리고 버튼은 사라짐. 닫으면 줄어들며 닫힌 뒤 버튼이 다시 나타남
@@ -177,23 +178,22 @@ export function CoachChat({
     });
   }
 
-  // 칩: 비어 있을 때와 마지막 답 아래에 (피그마). 답을 기다리는 동안은 숨김
-  // - 마지막 답에 추천 문장이 있으면 맨 앞에 [스크립트에 넣기]
-  // - 아직 묻지 않았고 코치가 먼저 말을 걸었으면 맨 앞에 그 메시지를 넣을 문장 묻기
-  // - 예시 질문은 리포트를 근거로 한 것이라 회차가 있을 때만. 이미 물은 질문은 뺌
+  // 칩: 아직 묻기 전에는 예시 질문, 답을 받은 뒤에는 (있으면) [스크립트에 넣기]만. 답을 기다리는 동안은 숨김
+  // - 마지막 답에 추천 문장이 있으면 [스크립트에 넣기]
+  // - 코치가 먼저 말을 걸었으면 맨 앞에 그 메시지를 넣을 문장 묻기
+  // - 예시 질문은 리포트를 근거로 한 것이라 회차가 있을 때만
   const lastTurn = turns.at(-1);
   const lastSuggestion = lastTurn?.answer?.suggestion ?? null;
   const insertTarget =
     lastTurn !== undefined && lastSuggestion !== null && !lastTurn.inserted
       ? { turnId: lastTurn.id, suggestion: lastSuggestion }
       : null;
-  const asked = new Set(turns.map((turn) => turn.question));
   const questions = [
     ...(openerLine !== null ? [openerQuestion(openerLine.messageText)] : []),
     ...(attemptId !== null ? COACH_SUGGESTIONS : []),
-  ].filter((question) => !asked.has(question));
-  // 늘 열린 카드는 좁아서, 묻기 시작한 뒤에는 예시 질문을 거둠 ([스크립트에 넣기]만 남김) — 대화가 보일 자리를 남기려고
-  const hideExamples = ask.isPending || isLocked || (docked && turns.length > 0);
+  ];
+  // 질문을 하나 하면(칩이든 직접 쓴 글이든) 예시 질문은 거둠 — 대화가 보일 자리를 남기려고 (팀 목록 'AI 코치: 질문 하나 하면 아래 추천 문구 숨기기')
+  const hideExamples = isLocked || turns.length > 0;
   const suggestions = hideExamples ? [] : questions;
   const showChips = !ask.isPending && (insertTarget !== null || suggestions.length > 0);
 

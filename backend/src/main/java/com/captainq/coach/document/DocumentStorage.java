@@ -4,6 +4,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.PresignedUpload;
+import com.captainq.coach.global.storage.StorageDeleteException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -161,6 +162,23 @@ public class DocumentStorage {
         deleteLegacy(storageKey); // 예전 폴더에 남은 같은 파일도 (로컬에서 예전에 올린 것)
     }
 
+    /**
+     * delete와 같지만 못 지우면 StorageDeleteException (제안 삭제의 정리 작업이 다시 시도하려고).
+     * 저장소 밖을 가리키는 키는 다시 해도 같아서 지운 것으로 봄
+     */
+    public void deleteOrThrow(String storageKey) {
+        try {
+            objectStorage.deleteOrThrow(storageKey);
+        } catch (BusinessException e) { // 로컬 저장소가 폴더 밖을 가리키는 키를 거절함
+            log.warn("저장소 밖을 가리키는 키라 지우지 않음");
+        }
+        try {
+            deleteLegacyOrThrow(storageKey);
+        } catch (IOException e) {
+            throw new StorageDeleteException("LegacyDelete:" + e.getClass().getSimpleName());
+        }
+    }
+
     // 예전 폴더의 파일 읽기. 키가 폴더 밖을 가리키거나 파일이 없으면 404 ("../"로 서버의 다른 파일을 엔진으로 내보내지 않게)
     private byte[] readLegacy(String storageKey) {
         Path path = legacyDir.resolve(storageKey).normalize();
@@ -176,15 +194,19 @@ public class DocumentStorage {
     }
 
     private void deleteLegacy(String storageKey) {
+        try {
+            deleteLegacyOrThrow(storageKey);
+        } catch (IOException e) {
+            log.warn("예전 폴더의 문서 파일을 지우지 못함", e);
+        }
+    }
+
+    private void deleteLegacyOrThrow(String storageKey) throws IOException {
         Path target = legacyDir.resolve(storageKey).normalize();
         if (!target.startsWith(legacyDir)) { // 키가 예전 폴더 밖을 가리키면 건드리지 않음
             return;
         }
-        try {
-            Files.deleteIfExists(target);
-        } catch (IOException e) {
-            log.warn("예전 폴더의 문서 파일을 지우지 못함", e);
-        }
+        Files.deleteIfExists(target);
     }
 
     // ".pdf"처럼 점 + 영문·숫자로만 된 확장자만 인정. 없거나 이상하면 빈 글자 (확장자 자리로 경로가 끼어드는 것 방지)
