@@ -105,9 +105,22 @@ class LiveQaRelayTest {
     }
 
     @Test
-    void Q_A_시작이_안_되면_표시하지_않고_문서_재료도_안_보냄() { // 제안서 글이 없음
+    void 제안서_글이_없어도_Q_A를_시작함() { // 화면이 제안서를 필수로 막지만, 읽는 중에 시작하거나 지운 뒤의 안전망 (#272)
+        when(engineClient.fetchProjectTexts("p1")).thenReturn(new EngineProjectTexts("RFP 글", null));
         when(engineClient.openLiveSession()).thenReturn("abc123");
-        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.NO_PROPOSAL);
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.OK);
+
+        relay.open(7L);
+
+        verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq(null), any(), any(), anyInt());
+        verify(liveSessionService).markQaStarted(7L, "abc123");
+        verify(engineClient, never()).fetchDocumentQaMaterials(any()); // 제안서가 없으면 문서끼리 재료가 안 나와서 부르지 않음
+    }
+
+    @Test
+    void Q_A_시작이_안_되면_표시하지_않고_문서_재료도_안_보냄() { // Q&A 서버가 안 닿음
+        when(engineClient.openLiveSession()).thenReturn("abc123");
+        when(qaTalkClient.start(anyString(), any(), any(), any(), any(), anyInt())).thenReturn(QaResult.FAILED);
 
         relay.open(7L);
 

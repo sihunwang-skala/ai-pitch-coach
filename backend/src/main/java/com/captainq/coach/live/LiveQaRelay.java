@@ -189,7 +189,8 @@ public class LiveQaRelay {
     /**
      * Q&A에 발표 시작을 알림: 엔진 발표 건을 최신 자료로 맞춘 뒤 RFP·제안서 글과 꼭 전달할 메시지로 /api/talk/start,
      * 성공하면 문서끼리 질문 재료(엔진 #150)도 보냄. Q&A가 다시 켜져 발표를 잊었을 때도 이걸로 다시 만듦 (#157 지원 님 2) —
-     * 같은 재료는 Q&A가 key로 걸러서 여러 번 보내도 됨. 제안서 글이 없으면 NO_PROPOSAL(Q&A 필수 칸)
+     * 같은 재료는 Q&A가 key로 걸러서 여러 번 보내도 됨. 제안서 글이 없어도 시작함 (#272 — 화면은 제안서를 필수로 막지만,
+     * 제안서를 읽는 중에 시작하거나 지운 뒤의 안전망. 이때 문서끼리 재료는 안 나옴)
      * 지난 연습들의 다시 출제 기록(review_state)도 같이 넘김 → 새로 녹화해도·Q&A가 다시 켜져도 틀렸던 질문이 다시 나옴 (#188)
      */
     QaResult startTalk(Long proposalId, String talkId) {
@@ -199,10 +200,13 @@ public class LiveQaRelay {
         JsonNode reviewState = qaReportService.reviewStateFor(proposalId).orElse(null);
         QaResult result = qaTalkClient.start(talkId, texts.rfpText(), texts.proposalText(), messages, reviewState,
                 START_ATTEMPTS);
-        if (result == QaResult.NO_PROPOSAL) {
-            log.info("제안서 글이 없어 Q&A를 시작하지 않음: talkId={}", talkId);
+        if (result != QaResult.OK) {
+            return result;
         }
-        if (result == QaResult.OK) {
+        // 문서끼리 질문 재료는 제안서가 있어야 나옴 → 제안서 글이 없으면 엔진을 부르지 않음 (#292 인서 님 리뷰)
+        if (texts.proposalText() == null || texts.proposalText().isBlank()) {
+            log.info("제안서 글 없이 Q&A를 시작함: talkId={}", talkId);
+        } else {
             sendDocumentMaterials(engineProjectId, talkId);
         }
         return result;
