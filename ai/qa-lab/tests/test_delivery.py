@@ -75,3 +75,9 @@ def test_an_endpoint_call_without_quotes_works_for_a_recording_sent_in_timed_pie
         while not c.get("/api/live_questions", params={"talk_id": "d2"}, headers=H).json()["done"]: assert time.monotonic() < end; time.sleep(0.05)
         f = {"code": "SLOW_SPEECH", "type": "improve", "start": 20.0, "end": 28.0, "slide": 2}                 # no quote
         assert c.post("/api/talk/delivery", json={"talk_id": "d2", "findings": [f]}, headers=H).json()["received"] == 1
+
+def test_a_quote_the_engine_heard_slightly_differently_is_matched_to_the_talk_sentence():
+    talk = "안녕하십니까. 기본 단계에 35퍼센트를 배정하고 특화 단계에 30퍼센트를 배정합니다. 프로젝트 단계는 십오 퍼센트입니다."
+    assert D.ground_quote("기본 단계에 35퍼센트를 배정하고 특화 단계에 30퍼센트를 배정합…", talk).startswith("기본 단계에 35퍼센트를")          # cut by the engine, still in the talk
+    assert D.ground_quote("기본 단계에 35%를 배정하고 특화 단계에 30%를 배정합니다.", talk) == "기본 단계에 35퍼센트를 배정하고 특화 단계에 30퍼센트를 배정합니다."
+    assert D.ground_quote("전혀 다른 보안 인증 체계를 설명하고 있습니다 정말로", talk) == "" and D.ground_quote("", talk) == "" and D.ground_quote("기본 단계 배정", "") == ""
