@@ -292,5 +292,21 @@ check("#379 두 줄이 메시지 구간과 떨어진 곳(40초 뒤)에만 있으
 check("#379 plan_of: PAUSE 스냅샷의 두 대사", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": "PAUSE", "anchor_text": ANCHOR}]}, "M7"), ANCHOR)
 check("#379 plan_of: 고른 목표 없음(kind null) → 빈 글", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": None, "anchor_text": None}]}, "M7"), "")
 
+# #381 지원 님 리뷰: 두 대사가 줄바꿈으로만 나뉘어 받아쓰기에 문장 끝 표시가 없어도, 고른 두 대사로 같은 경계를 양쪽에서 잼
+NL_ANCHOR = "한빛시 전산실에서 모든 업무 처리\n다음은 전환 일정입니다."
+NL_ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 10.0), _w("한빛시", 10.5, 10.9), _w("전산실에서", 10.9, 11.4),
+           _w("모든", 11.4, 11.7), _w("업무", 11.7, 12.0), _w("처리", 12.0, 12.5),
+           _w("다음은", 13.17, 13.6), _w("전환", 13.6, 14.0), _w("일정입니다.", 14.0, 14.8)]
+NL_REP = {"words": NL_ORIG, "messages": {"checks": [{"id": "M8", "text": "한빛시 전산실에서 모든 업무 처리", "pass": True,
+                                                     "quote": "한빛시 전산실에서 모든 업무 처리", "t": 10.5}]}}
+for end_word, label in (("처리", "양쪽 '처리'"), ("처리.", "이번에만 '처리.'")):
+    NL_CUR = [_w("한빛시", 0.2, 0.6), _w("전산실에서", 0.6, 1.1), _w("모든", 1.1, 1.4), _w("업무", 1.4, 1.7), _w(end_word, 1.7, 2.2),
+              _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+    got = P.analyze(NL_REP, "M8", "", NL_CUR, 5.0, "", NL_ANCHOR)["pause_comparison"]
+    check(f"#381 줄바꿈 두 대사({label}) → COMPARABLE +0.16",
+          (got["status"], got["original_sec"], got["current_sec"], got["delta_sec"]), ("COMPARABLE", 0.67, 0.83, 0.16))
+got = P.analyze(NL_REP, "M8", "", [_w("오늘", 0.2, 0.6), _w("날씨가", 0.6, 1.0), _w("좋습니다.", 1.0, 1.6)], 2.0, "", NL_ANCHOR)["pause_comparison"]
+check("#381 이번 녹음에 두 대사가 없으면 원래 쪽 초만 → NO_COMMON_BOUNDARY", (got["status"], got["original_sec"]), ("NO_COMMON_BOUNDARY", 0.67))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

@@ -95,6 +95,30 @@ def _with_plan(report, c, span, anchor):
     return {"quote": (span or {}).get("quote") or c.get("quote") or "", "t0": round(lo, 2), "t1": round(hi, 2), "words": words}
 
 
+def _plan_pause(report, message_id, anchor, cur_words):
+    """고른 쉼 두 대사(anchor)의 경계를 원래 녹화·이번 녹음 양쪽에서 coaching_plan.observe_pause로 재서 비교. 못 쓰면 None(→ 문장 끝 방식).
+
+    왜: 문장 끝 표시(마침표·'다')로 경계를 찾는 pause_comparison은 대본 두 줄이 줄바꿈으로만 나뉘면("…업무 처리" / "다음은…")
+        받아쓰기에 문장 끝이 없어 UNAVAILABLE·NO_COMMON_BOUNDARY였다(#381 지원 님 리뷰). 고른 두 대사로 자리를 찾으면 문장 끝 표시와
+        상관없이 같은 경계를 양쪽에서 잰다. 한쪽만 재지면 NO_COMMON_BOUNDARY(잰 쪽 초만), 둘 다 못 재면 None"""
+    if not anchor:
+        return None
+    c = message_check(report, message_id)
+    if not c or c.get("t") is None:
+        return None
+    plan = {"kind": "PAUSE", "anchor_text": anchor}
+    near = [w for w in report.get("words") or [] if c["t"] - PLAN_BEFORE <= w["start"] <= c["t"] + PLAN_AFTER]
+    orig = coaching_plan.observe_pause(plan, near)["value"]
+    cur = coaching_plan.observe_pause(plan, cur_words)["value"]
+    if orig is not None and cur is not None:
+        return {"status": "COMPARABLE", "original_sec": round(orig, 2), "current_sec": round(cur, 2),
+                "delta_sec": round(cur - orig, 2)}
+    if orig is None and cur is None:
+        return None
+    return {"status": "NO_COMMON_BOUNDARY", "original_sec": None if orig is None else round(orig, 2),
+            "current_sec": None if cur is None else round(cur, 2), "delta_sec": None}
+
+
 def original_span(report, message_id, anchor=""):
     """그 회차의 같은 메시지 구간: messages.checks의 quote·t로 찾는다. 출력 {quote, t0, t1, words} 또는 None.
 
@@ -256,7 +280,7 @@ def analyze(report, message_id, line, words, duration_sec, source="", anchor="")
         "duration_sec": round(float(duration_sec), 2),
         "content": _check(content),
         "line_check": _check(line_check),
-        "pause_comparison": pause_comparison(span["words"] if span else None, words),
+        "pause_comparison": _plan_pause(report, message_id, anchor, words) or pause_comparison(span["words"] if span else None, words),
         "pauses": m["pauses"],
         "rate_sps": m["rate_sps"],
         "gesture": "NOT_MEASURED",  # 음성만 녹음 — 손짓·시선은 확인하지 않음(F5)
