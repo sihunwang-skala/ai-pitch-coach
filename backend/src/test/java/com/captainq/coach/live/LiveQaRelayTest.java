@@ -112,6 +112,7 @@ class LiveQaRelayTest {
 
         verify(qaTalkClient).start(eq("abc123"), eq("RFP 글"), eq(null), any(), any(), anyInt());
         verify(liveSessionService).markQaStarted(7L, "abc123");
+        verify(engineClient, never()).fetchDocumentQaMaterials(any()); // 제안서가 없으면 문서끼리 재료가 안 나와서 부르지 않음
     }
 
     @Test

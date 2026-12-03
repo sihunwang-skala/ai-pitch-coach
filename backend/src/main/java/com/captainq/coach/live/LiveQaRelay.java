@@ -199,10 +199,13 @@ public class LiveQaRelay {
         JsonNode reviewState = qaReportService.reviewStateFor(proposalId).orElse(null);
         QaResult result = qaTalkClient.start(talkId, texts.rfpText(), texts.proposalText(), messages, reviewState,
                 START_ATTEMPTS);
-        if (texts.proposalText() == null || texts.proposalText().isBlank()) {
-            log.info("제안서 글 없이 Q&A를 시작함: talkId={} result={}", talkId, result);
+        if (result != QaResult.OK) {
+            return result;
         }
-        if (result == QaResult.OK) {
+        // 문서끼리 질문 재료는 제안서가 있어야 나옴 → 제안서 글이 없으면 엔진을 부르지 않음 (#292 인서 님 리뷰)
+        if (texts.proposalText() == null || texts.proposalText().isBlank()) {
+            log.info("제안서 글 없이 Q&A를 시작함: talkId={}", talkId);
+        } else {
             sendDocumentMaterials(engineProjectId, talkId);
         }
         return result;
