@@ -1,5 +1,5 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v3 '리포트 — 탭 1 발표 리포트')
-// 고칠 것 최대 세 장(W-F2) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 접힌 상세(유형별 기준 · 메시지별 결과 · 근거 카드 · 점수 · 항목별 점수) → 다음 연습 배너
+// 고칠 것(W-F2) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 접힌 상세(유형별 기준 · 메시지별 결과 · 근거 카드 · 항목별 점수) → 다음 연습 배너
 // 카드·상세의 '이 문장 다시 말하기'는 같은 messageId로 PracticeDialog를 엶
 // 제목·탭·회차 고르기·내보내기는 바깥 틀(RehearsalLayout)의 머리에 있음. 내보내기(PDF·그림·글자)는 ExportDialog
 import { useRef, useState, type RefObject } from 'react';
@@ -14,6 +14,7 @@ import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { PracticeDialog } from './components/PracticeDialog';
 import { ReportDetail } from './components/ReportDetail';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
+import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
 import { messageRows } from './coachingRules';
 import { pickProblems, printTitle } from './reportRules';
@@ -137,6 +138,8 @@ export function ReportSections({
         onSeek={onSeek}
         showPlayer={video !== null}
       />
+      {/* 점수 영역은 첫 화면에 (예전 발표 리포트와 같은 자리, 12/3 인서 님) */}
+      <ScoreSummary score={report.score} />
       <ReportDetail
         report={report}
         canSeek={canSeek}

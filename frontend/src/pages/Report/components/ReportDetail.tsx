@@ -3,15 +3,13 @@
 // ① 그 회차에 쓴 유형별 확인 항목(설득형 R1·R2 / 청중 참여형 P1·P2)
 // ② 메시지별 결과 — 시각(누르면 원음) 또는 보류 사유, 고른 목표, '이 문장 다시 말하기'
 // ③ 근거 카드 셋(빠뜨린 메시지 · 숫자 대조 · 내 말버릇) — 숫자 대조의 시각을 누르면 그 발언부터 재생
-// ④ 점수 영역 → ⑤ 항목별 점수(배점)
+// ④ 항목별 점수(배점). 점수 영역(이번 발표 점수 · 회차별 종합 점수)은 첫 화면에 둠 (12/3 인서 님)
 import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import { checkRows, contextLabel, messageRows } from '../coachingRules';
+import { checkRows, contextLabel, messageRows, observationText } from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
-import { PlanBox } from './CoachingCards';
 import { EvidenceCards, SeekButton } from './EvidenceCards';
 import { ItemScores } from './ItemScores';
-import { ScoreSummary } from './ScoreSummary';
 import styles from './ReportDetail.module.css';
 
 interface ReportDetailProps {
@@ -42,7 +40,7 @@ export function ReportDetail({
           aria-controls={panelId}
           onClick={() => setIsOpen((open) => !open)}
         >
-          <span>자세히 보기 · 기준 · 근거 · 점수</span>
+          <span>자세히 보기 · 기준 · 근거 · 항목별 점수</span>
           <span className={styles.toggleHint}>{isOpen ? '접기 ⌃' : '펼쳐 보기 ⌄'}</span>
         </button>
       </h2>
@@ -52,7 +50,6 @@ export function ReportDetail({
         <MessageList report={report} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
         <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
         <EvidenceCards evidence={report.evidence} canSeek={canSeek} onSeek={onSeek} />
-        <ScoreSummary score={report.score} />
         <ItemScores
           items={report.items}
           score={report.score}
@@ -139,5 +136,30 @@ function MessageList({
         ))}
       </ul>
     </section>
+  );
+}
+
+const RESULT_TONE = { OBSERVED: 'good', NOT_OBSERVED: 'warn', UNAVAILABLE: 'neutral' } as const;
+
+// 내가 고른 목표와 그 결과 칩
+function PlanBox({
+  instruction,
+  observation,
+}: {
+  instruction: string;
+  observation: ReturnType<typeof messageRows>[number]['observation'];
+}) {
+  return (
+    <div className={styles.plan}>
+      <p className={styles.planHead}>
+        <span className={styles.planLabel}>고른 목표</span>
+        {instruction}
+      </p>
+      {observation !== null && (
+        <span className={`${shared.chip} ${shared[RESULT_TONE[observation.status]]}`}>
+          {observationText(observation)}
+        </span>
+      )}
+    </div>
   );
 }
