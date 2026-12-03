@@ -16,20 +16,21 @@ export function ScoreChart({ attempts, onSelect }: ScoreChartProps) {
       {attempts.map((attempt, index) => {
         // 마지막 회차(가장 최근)만 진한 보라
         const isLatest = index === attempts.length - 1;
-        const scoreText = attempt.score.toFixed(1); // 4점도 '4.0'으로 자릿수를 맞춤
+        const scoreText = attempt.score?.toFixed(1) ?? '–';
+        const scoreLabel = attempt.score === null ? '점수 없음' : `${scoreText}점`;
 
         return (
           <button
             key={attempt.attemptId}
             type="button"
             className={styles.col}
-            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${scoreText}점)`}
+            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${scoreLabel})`}
             onClick={() => onSelect(attempt.attemptId)}
           >
             <span className={styles.score}>{scoreText}</span>
             <span
               className={isLatest ? `${styles.bar} ${styles.latest}` : styles.bar}
-              style={{ height: `${attempt.score * BAR_PX_PER_POINT}px` }}
+              style={{ height: `${(attempt.score ?? 0) * BAR_PX_PER_POINT}px` }}
             />
             <span className={styles.label}>{formatAttemptNo(attempt)}</span>
           </button>

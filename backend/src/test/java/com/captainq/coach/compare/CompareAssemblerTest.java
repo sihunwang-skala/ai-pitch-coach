@@ -47,6 +47,28 @@ class CompareAssemblerTest {
     }
 
     @Test
+    void 다른_채점_버전은_점수만_표시하고_차이는_내지_않음() {
+        Attempt first = attempt(1, 3.3, null, "1.0");
+        Attempt last = attempt(2, 3.9, null, "1.1+msg");
+
+        CompareView view = assembler.assemble(List.of(first, last));
+
+        assertThat(view.rounds()).extracting("rubricVersion").containsExactly("1.0", "1.1+msg");
+        assertMetric(view, "SCORE", List.of("3.3", "3.9"), null, null);
+    }
+
+    @Test
+    void 총점_항목이_다르면_같은_버전이어도_총점_차이를_내지_않음() {
+        Attempt first = attempt(1, 3.3, "{\"total_items\":[\"speech_rate\"]}");
+        Attempt last = attempt(2, 3.9, "{\"total_items\":[\"speech_rate\",\"delivery\"]}");
+
+        CompareView view = assembler.assemble(List.of(first, last));
+
+        assertThat(view.rounds().getLast().totalItems()).containsExactly("speech_rate", "delivery");
+        assertMetric(view, "SCORE", List.of("3.3", "3.9"), null, null);
+    }
+
+    @Test
     void 나빠지면_BAD_그대로면_판단하지_않음() {
         Attempt first = attempt(1, 3.9, report(330.0, 3.0, 0.70, 10, 1, List.of()));
         Attempt last = attempt(2, 3.5, report(330.0, 3.0, 0.60, 15, 1, List.of()));
@@ -79,7 +101,7 @@ class CompareAssemblerTest {
 
         assertMetric(view, "SPEED", List.of("-", "300"), null, null);
         assertMetric(view, "OMISSION", List.of("-", "-"), null, null);
-        assertMetric(view, "SCORE", List.of("3.0", "3.4"), "+0.4", BadgeLevel.GOOD);
+        assertMetric(view, "SCORE", List.of("3.0", "3.4"), null, null);
         assertThat(view.coachingPoints()).isEmpty();
     }
 
@@ -224,10 +246,14 @@ class CompareAssemblerTest {
     }
 
     private Attempt attempt(int attemptNo, Double totalScore, String reportJson) {
+        return attempt(attemptNo, totalScore, reportJson, "0.6");
+    }
+
+    private Attempt attempt(int attemptNo, Double totalScore, String reportJson, String rubricVersion) {
         Attempt attempt = Attempt.uploaded(null, attemptNo);
         // 상태 전이 가드 때문에 UPLOADING → ANALYZING → DONE 순서로만 만들 수 있음
         attempt.markAnalyzing("engine-" + attemptNo);
-        attempt.markDone("engine-" + attemptNo, "0.6", totalScore, null, reportJson);
+        attempt.markDone("engine-" + attemptNo, rubricVersion, totalScore, null, reportJson);
         return attempt;
     }
 
@@ -243,6 +269,7 @@ class CompareAssemblerTest {
         }
         return """
                 {
+                  "total_items": ["speech_rate", "delivery"],
                   "metrics": {
                     "spm": {"value": %s, "label": "평균 발화 속도", "text": "x"},
                     "gaze_front_ratio": {"value": %s},

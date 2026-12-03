@@ -23,7 +23,7 @@ export interface CompareAttempt {
   attemptId: number;
   attemptNo: number; // 1부터 시작
   date: string; // 날짜+시간, 예 '2026-11-09T11:45:00'
-  score: number; // 발표 점수 (5점 만점, 예 3.9), 점수 추이 막대에 사용
+  score: number | null; // 발표 점수 (5점 만점, 예 3.9), 측정 못 했으면 null
 }
 
 // 회차별 지표 표의 한 줄
@@ -59,6 +59,8 @@ export interface CompareRound {
   attemptNo: number; // 1부터 시작
   date: string; // 연습한 시각, 예 '2026-11-12T14:07:00'
   total100: number | null; // 발표 점수 100점 (발표 리포트의 ReportScore.total100과 같은 값)
+  rubricVersion: string | null; // 점수를 비교할 수 있는 채점 조건
+  totalItems: string[]; // 총점에 들어간 항목 id. 모르면 빈 목록
   items: CompareItemScore[]; // 회차마다 같은 순서
   durationSec: number | null; // 발표 시간(초)
   fillerCount: number | null; // 군말 횟수
