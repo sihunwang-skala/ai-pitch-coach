@@ -181,15 +181,15 @@ export function LandingPage() {
       <footer className={styles.footer}>
         <span className={styles.footerLogo}>
           <span className={styles.footerMark} aria-hidden="true">
-            <span className={styles.footerDot} />
+            <img className={styles.footerMarkImage} src={glassQ} alt="" />
           </span>
-          제안 준비 AI
+          원큐
         </span>
         <span className={styles.footerLinks}>
           <span>이용약관</span>
           <span>개인정보 처리방침</span>
           <span>문의</span>
-          <span>© 2026 제안 준비 AI</span>
+          <span>© 2026 원큐</span>
         </span>
       </footer>
     </div>

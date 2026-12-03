@@ -20,7 +20,7 @@
   gap: var(--space-4);
 }
 
-/* 로고 — 흰 네모 안에 짙은 초록 점 */
+/* 로고 — 짙은 초록 네모 안에 유리 Q (서비스명 '원큐', 탭 아이콘과 같은 모양) */
 .logo {
   display: flex;
   align-items: center;
@@ -39,14 +39,12 @@
   width: var(--size-logo);
   height: var(--size-logo);
   border-radius: var(--radius-md);
-  background: var(--color-surface);
+  background: var(--color-header);
 }
 
-.dot {
-  width: var(--space-3);
-  height: var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--color-header);
+.markImage {
+  width: 90%;
+  height: auto;
 }
 
 .logo:focus-visible {

@@ -1,6 +1,7 @@
 // components/Layout/Layout.tsx — 모든 화면을 감싸는 틀 (위에 고정된 짙은 초록 헤더 + 콘텐츠 영역)
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import glassQ from '@/assets/glass-q.png';
 import styles from './Layout.module.css';
 
 interface LayoutProps {
@@ -18,9 +19,9 @@ export function Layout({ children, homeTo, nav, actions, tabs }: LayoutProps) {
         <div className={styles.row}>
           <Link className={styles.logo} to={homeTo}>
             <span className={styles.mark} aria-hidden="true">
-              <span className={styles.dot} />
+              <img className={styles.markImage} src={glassQ} alt="" />
             </span>
-            제안 준비 AI
+            원큐
           </Link>
           <div className={styles.nav}>{nav}</div>
           <div className={styles.actions}>{actions}</div>

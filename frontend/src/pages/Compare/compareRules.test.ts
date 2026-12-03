@@ -151,8 +151,20 @@ describe('발표 시간', () => {
 
   it('제한 안이면 이내, 제한 시간이 없으면 자리·판정 없음', () => {
     expect(timeCompare(firstVsLast, 20)?.status).toEqual({ text: '20분 이내', tone: 'done' });
-    expect(timeCompare(firstVsLast, 20)?.delta.tone).toBe('same');
+    expect(timeCompare(firstVsLast, 20)?.delta?.tone).toBe('same');
     expect(timeCompare(firstVsLast, null)).toMatchObject({ fromAt: null, status: null });
+  });
+
+  it('한 회차만 못 쟀으면 칸은 남기고 그 회차는 – (점은 잰 회차만), 칩 없음', () => {
+    expect(timeCompare({ from: { ...first, durationSec: null }, to: third }, 15)).toMatchObject({
+      fromText: '–',
+      toText: '16:20',
+      fromAt: null,
+      delta: null,
+      status: null,
+    });
+    const none = { from: { ...first, durationSec: null }, to: { ...third, durationSec: null } };
+    expect(timeCompare(none, 15)).toBeNull();
   });
 });
 
@@ -175,13 +187,37 @@ describe('군말 · 시선 · 키워드', () => {
     expect(gazeCompare(firstVsLast, 0.8)?.goal).toEqual({ text: '목표까지 12%p', tone: 'bad' });
   });
 
+  it('시선: 한 회차만 못 쟀으면 칸은 남고 변화·목표 칩 없음, 둘 다 못 쟀으면 칸을 뺌', () => {
+    expect(gazeCompare({ from: { ...first, gazeRatio: null }, to: third }, 0.6)).toEqual({
+      from: null,
+      to: 68,
+      delta: null,
+      targetText: '목표 60% 이상',
+      goal: null,
+    });
+    const none = { from: { ...first, gazeRatio: null }, to: { ...third, gazeRatio: null } };
+    expect(gazeCompare(none, 0.6)).toBeNull();
+  });
+
+  it('군말: 한 회차만 못 쟀으면 그 회차는 null(–회), 변화 칩 없음', () => {
+    const filler = fillerCompare({ from: first, to: { ...third, fillerCount: null } });
+    expect(filler).toMatchObject({ from: 31, to: null, delta: null });
+    expect(filler?.words[0]).toMatchObject({ word: '어', from: 12, to: null, toWidth: 0 });
+  });
+
   it('키워드: 전달한 수와 빠뜨린 키워드', () => {
     const keyword = keywordCompare(firstVsLast);
     expect(keyword).toMatchObject({ fromText: '3/5', toText: '4/5' });
     expect(keyword?.delta).toEqual({ text: '+1개', tone: 'good' });
     expect(keyword?.missed).toEqual(['보안 인증(ISMS-P) 확보']);
-    expect(keywordCompare(previousVsLast)?.delta.text).toBe('변화 없음');
-    expect(keywordCompare({ from: { ...first, keywords: null }, to: third })).toBeNull();
+    expect(keywordCompare(previousVsLast)?.delta?.text).toBe('변화 없음');
+    expect(keywordCompare({ from: { ...first, keywords: null }, to: third })).toMatchObject({
+      fromText: '–',
+      toText: '4/5',
+      delta: null,
+    });
+    const none = { from: { ...first, keywords: null }, to: { ...third, keywords: null } };
+    expect(keywordCompare(none)).toBeNull();
   });
 
   it('빠뜨린 키워드 칩 글자', () => {
@@ -266,6 +302,13 @@ describe('pairSummary', () => {
   it('나빠진 것은 좋아진 항목에 넣지 않음', () => {
     expect(pairSummary({ from: third, to: first }, targets).improved).toEqual([]);
   });
+
+  it('한 회차라도 못 잰 지표는 요약에서 뺌', () => {
+    const missing = { ...first, durationSec: null, fillerCount: null, keywords: null };
+    const summary = pairSummary({ from: missing, to: third }, targets);
+    expect(summary.improved.map((row) => row.key)).toEqual(['FOLLOWUP', 'UNANSWERED', 'GAZE']);
+    expect(summary.offTarget).toEqual([]);
+  });
 });
 
 describe('singleTiles', () => {
@@ -305,6 +348,17 @@ describe('labelSide — 발표 시간 막대 글자 자리', () => {
   it('가까운데 왼쪽 끝이면 왼쪽 점 글자를 점 왼쪽으로 못 붙임', () => {
     expect(labelSide(5, 8)).toBe('start');
   });
+
+  it('멀어도 왼쪽 점이 왼쪽 끝이면 가운데 대신 점에서 시작 (칸 밖으로 안 나가게)', () => {
+    expect(labelSide(5, 60)).toBe('start');
+    expect(labelSide(20, 60)).toBe('center');
+  });
+
+  it('다른 회차를 못 쟀으면 점 하나 — 가운데, 양끝에서는 칸 안쪽으로', () => {
+    expect(labelSide(40, null)).toBe('center');
+    expect(labelSide(5, null)).toBe('start');
+    expect(labelSide(95, null)).toBe('end');
+  });
 });
 
 describe('labelsOverlap — 양끝에 몰린 두 점 (#320 승민 님)', () => {
@@ -317,8 +371,9 @@ describe('labelsOverlap — 양끝에 몰린 두 점 (#320 승민 님)', () => {
     expect(labelsOverlap(100, 100)).toBe(true);
   });
 
-  it('가운데에서 가까우면 양옆으로 나뉘어 안 겹침, 멀면 안 겹침', () => {
-    expect(labelsOverlap(44.8, 45.2)).toBe(false);
+  it('가운데에서 가까워도 올림 — 양옆으로 나눠도 글자가 점 쪽으로 들어와 겹침, 멀면 안 겹침', () => {
+    expect(labelsOverlap(44.8, 45.2)).toBe(true);
+    expect(labelsOverlap(40, 50)).toBe(true);
     expect(labelsOverlap(30, 70)).toBe(false);
   });
 });
