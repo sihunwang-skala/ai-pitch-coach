@@ -101,14 +101,8 @@ describe('발표 점수', () => {
     expect(bestRound([first, updated])).toBeNull();
     expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
     expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
-      [
-        { index: 0, score: 69 },
-        { index: 1, score: 74 },
-      ],
-      [
-        { index: 2, score: 78 },
-        { index: 3, score: 80 },
-      ],
+      [{ index: 0, score: 69 }, { index: 1, score: 74 }],
+      [{ index: 2, score: 78 }, { index: 3, score: 80 }],
     ]);
   });
 
