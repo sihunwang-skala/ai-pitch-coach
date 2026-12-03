@@ -241,7 +241,7 @@ SEGMENT_TIPS = {
     "MID_PAUSE": "이 부분 내용을 한 번 더 연습해서 문장 중간에 끊기지 않게 해 보세요",
     "LONG_SILENCE": "다음 문장의 첫마디를 미리 정해 두고, 숨 한 번 쉰 뒤 바로 이어 가 보세요",
     "GAZE_AWAY": "말하는 동안에는 청중 쪽을 보고, 대본은 슬라이드마다 첫 문장만 확인해 보세요",
-    "FACE_TOUCH": "손은 허리 높이에 두고 설명할 때만 움직여 보세요",
+    "FACE_TOUCH": "영상에서 손의 위치를 확인해 보세요",
     "BODY_SWAY": "상체를 한자리에 두고, 움직임은 손짓으로 옮겨 보세요",
     "FACE_NOT_VISIBLE": "얼굴과 어깨가 화면 안에 들어오게 카메라를 맞춰 보세요",
     "GOOD_GESTURE": "손 움직임이 말의 어느 부분(숫자·핵심 낱말)과 겹쳤는지 영상으로 확인해 보세요",
@@ -252,7 +252,7 @@ SEGMENT_ITEM = {"FAST_SPEECH": ("speech_rate", "improve"), "SLOW_SPEECH": ("spee
                 "QUIET_VOICE": ("delivery", "improve"), "TRAILING_DROP": ("delivery", "improve"),
                 "FILLER": ("delivery", "improve"), "MID_PAUSE": ("confidence", "improve"),
                 "LONG_SILENCE": ("confidence", "improve"),
-                "GAZE_AWAY": ("confidence", "improve"), "FACE_TOUCH": ("confidence", "improve"),
+                "GAZE_AWAY": ("confidence", "improve"), "FACE_TOUCH": ("confidence", "hold"),
                 "BODY_SWAY": ("confidence", "improve"),
                 "FACE_NOT_VISIBLE": ("confidence", "hold"), "GOOD_GESTURE": ("tone_manner", "good"),
                 "SLIDE_STARE": ("confidence", "improve"), "SLIDE_REF": ("tone_manner", "good")}
@@ -261,6 +261,13 @@ GOOD_PER_CODE = 2  # 같은 칭찬은 리포트당 최대 2개 (영상 9에서 1
 _PAUSE_NOTE = {"restart": " · 앞의 말을 처음부터 다시 한 것일 수 있어요(되말하기 후보)",
                "transition": " · 다음 부분으로 넘어가기 직전이에요(전환 후보)"}
 _DIR_TEXT = {"down": "아래쪽을 {s}초 봤어요 (대본을 봤을 수 있어요)", "up": "위쪽을 {s}초 봤어요", "side": "옆쪽을 {s}초 봤어요"}
+FACE_TOUCH_TEXT = "손이 얼굴 근처에 머물렀어요. 실제 접촉 여부는 판단하기 어려워요."
+
+
+def review_saved_face_touches(findings):
+    """이전 회차 재채점에도 W-J5의 접촉 판단 보류를 적용하고, 원래 시각·관측값은 보존한다."""
+    return [dict(f, type=SEGMENT_ITEM["FACE_TOUCH"][1], text=FACE_TOUCH_TEXT, tip=SEGMENT_TIPS["FACE_TOUCH"])
+            if f.get("code") == "FACE_TOUCH" else f for f in findings]
 
 
 def _segment_text(f):
@@ -285,7 +292,7 @@ def _segment_text(f):
     if c == "GAZE_AWAY":
         return _DIR_TEXT.get(f.get("direction"), "시선이 청중에게서 벗어나 있어요 ({s}초)").format(s=f"{v:.0f}")
     if c == "FACE_TOUCH":
-        return "손으로 얼굴을 만졌어요" if f.get("_tip") else "손이 얼굴 근처에 머물렀어요 (닿았는지는 영상으로 확인해 보세요)"
+        return FACE_TOUCH_TEXT
     if c == "BODY_SWAY":
         sw = f.get("_swings")
         if sw is None:
@@ -306,14 +313,8 @@ def _segment_text(f):
 
 
 def _derive(m):
-    """묶은 뒤 사건 목록에서 문구용 칸을 다시 만든다(구현기록 181): 손끝 만짐 여부, 왕복 수, 쉼 맥락, 확인(hold)으로 낮출지."""
+    """묶은 뒤 사건에서 왕복 수, 발화 시간, 쉼 맥락과 판단 보류 여부를 정한다."""
     c, ev = m["code"], m["events"]
-    if c == "FACE_TOUCH" and any("kind" in e for e in ev):
-        m["_tip"] = any(e.get("kind") == "tip" for e in ev)
-        if not m["_tip"]:
-            m["_type"] = "hold"   # 닿은 것을 못 봄 → 고칠 점이 아니라 확인
-    elif c == "FACE_TOUCH":
-        m["_tip"] = True          # 예전 리포트(칸 없음)는 예전 문구 그대로
     if c == "BODY_SWAY" and ev and all("swings" in e for e in ev):
         uniq = {(e["start"], e["end"]): e["swings"] for e in ev}
         m["_swings"] = sum(uniq.values())
@@ -347,7 +348,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
             slide(null — pipeline.attach_slides가 채움), tip(고치는 방법 한 줄), (시선이면) direction}] 시간순
     규칙(창 하나에서, 한 구간에 문제가 둘이면 지적도 둘):
     문구는 관측 먼저(구현기록 181, 12/1 리뷰: 관측과 해석 구분): 속도는 "이 구간 말 속도 약 N음절/분 · 이번 발표 평균 M"(빠르다·느리다를 단정 안 함),
-      쉼은 "N초 쉼이 있었어요" + 맥락 후보(되말하기·전환이면 확인 hold), 얼굴은 손끝이 닿았을 때만 "만졌어요"(손목만이면 "근처에 머묾", hold),
+      쉼은 "N초 쉼이 있었어요" + 맥락 후보(되말하기·전환이면 확인 hold), 손이 얼굴에 가까운 관측은 접촉 여부 보류(W-J5, 단일 채점 3/7),
       흔들림은 왕복 수(1번 이하면 "옮겨졌다 돌아옴", hold), 손짓 칭찬은 "손 움직임이 N회 감지됐어요"(대상·효과는 근거 생기면)
       - FAST_SPEECH 말이 빨라요: 창 속도 > 본인 평소(10초 창 중앙값) × fast_rel 1.25, 단 450(fast_abs_max)은 늘 넘으면 지적
         [실영상] 기준표 v0.5, ×1.15/1.20/1.25/1.30 비교 후 고름(결정기록 11: 잡음 3/3, 오탐 14).
@@ -361,7 +362,7 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
         (예전에는 둘을 "머뭇거림" 하나로 섞어 냈다. 고치는 방법이 달라 나눔, 구현기록 35)
       - TRAILING_DROP 말끝이 작아져요: 말끝 감소 > 8dB(기준표 trailing_drop_db의 x1과 같은 값) — [근거 없음]. value = 감소 dB
       - QUIET_VOICE 목소리가 작아졌어요: 작은 문장이 그 창에서 시작(기준 3.5dB는 audio.quiet_sentences). value = 평소보다 작은 dB
-      - FACE_TOUCH 얼굴을 만졌어요: 얼굴 만지기가 그 창에서 시작. value = 횟수
+      - FACE_TOUCH 손이 얼굴 근처에 머문 구간이 이 창에서 시작. value = 관측 횟수
       - BODY_SWAY 몸이 흔들려요: 몸 흔들린 구간이 창의 50% 이상, 판단 보류 창은 제외(구현기록 66). value = 흔들린 초
       - GOOD_GESTURE 잘한 점(손짓): 고칠 점·판단 보류가 없고 손짓 2회 이상, 속도 270~360 — 근거 기록 없음. value = 손짓 수
     events(정확한 시각, 형식 1.0에 추가한 칸 — 구현기록 46): 그 지적의 근거가 된 사건 하나하나의 시각.
