@@ -1173,7 +1173,11 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
         if dur > practice.MAX_SEC + 0.5:  # 0.5초: 녹음기가 60초에서 멈출 때 생기는 여유
             raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음({dur:.1f}초)")
         words = A.transcribe(audio)
-        result = practice.analyze(report, mid, line, words, dur)
+        try:  # 그 회차에 고정한 원문 근거(W-B8 스냅샷) — 없거나 못 읽으면 content 보류
+            tl = json.loads((DATA / sid / "timeline.json").read_text())
+        except (OSError, ValueError):
+            tl = {}
+        result = practice.analyze(report, mid, line, words, dur, practice.source_of(tl, mid))
         result.update(practice_id=pid, idempotency_key=str(b.get("idempotency_key") or "")[:200])
         out.parent.mkdir(parents=True, exist_ok=True)
         _write_result(out, result)

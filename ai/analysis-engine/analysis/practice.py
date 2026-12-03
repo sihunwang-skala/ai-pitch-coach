@@ -3,10 +3,10 @@
 왜: 리포트에서 고칠 문장을 찾은 뒤, 전체 리허설을 다시 찍지 않고 그 문장만 다시 말해 원래 발언과 비교하게 한다
     (한빛시 2:41 "90%에 미치지 못하면" → "95% 이상, 미달 항목 확대 제외"를 다시 말해 보기).
 무엇을: 짧은 음성(최대 60초)의 받아 적기 + 세 가지 비교. 전체 점수·누락·findings는 만들지 않는다(F5)
-  ① content    — 그 회차 리포트에 남은 확정 메시지 글(서버가 고정한 원문 조건) 대 실제 발언 (meaning_guard.compare)
+  ① content    — 그 회차에 백엔드가 고정한 원문 근거(timeline.coaching_plans[].source_quote) 대 실제 발언 (meaning_guard.compare)
   ② line_check — 사용자가 읽으려 한 대사 대 실제 발언. 대사를 "95% 달성"으로 바꾸고 그대로 읽으면 ①은 false, ②는 true
   ③ 쉼·속도    — 문장 경계의 쉼, 말 빠르기. 원래 회차의 같은 메시지 구간과 같은 의미 경계가 양쪽에 있을 때만 쉼을 비교(F15)
-근거: 편집한 대사·지금 발표 건 문서로 정답을 바꾸지 않는다. 그 회차 리포트(messages.checks)에 남은 것만 — 옛 회차에 근거가 없으면 보류(null)
+근거: 편집한 대사·메시지 글·지금 발표 건 문서로 정답을 바꾸지 않는다. 그 회차 스냅샷의 원문만 — 옛 회차에 근거가 없으면 보류(null)
 시각: 원래 영상과 새 녹음은 각자 0초에서 시작한다(섞지 않음)
 """
 import re
@@ -60,40 +60,47 @@ def message_check(report, message_id):
     return None
 
 
+SPAN_SENTS = 4  # 인용을 찾아볼 문장 수(t의 문장부터) [설계값: 메시지 하나는 한두 문장, 받아 적기가 잘게 끊는 것까지]
+
+
 def original_span(report, message_id):
-    """그 회차의 같은 메시지 구간: messages.checks의 quote·t로 찾고, 인용에 걸친 마지막 문장의 끝까지.
-    출력: {quote, t0, t1, words} 또는 None(메시지·시각·인용 정렬을 못 얻음 — C6 original null)."""
+    """그 회차의 같은 메시지 구간: messages.checks의 quote·t로 찾는다. 출력 {quote, t0, t1, words} 또는 None.
+
+    인용 **전체**(llm.norm)가 t의 문장에서 시작해 이어진 문장(최대 SPAN_SENTS개) 안에서 끝나야 하고, 그 문장들을 구간으로 쓴다. 끝 몇 글자만 맞추면 "…않습니다"처럼 어미가 같은 다른 문장을 열었다(#332 지원 님 리뷰 2) — 못 찾으면 None(보류).
+    """
     c = message_check(report, message_id)
-    if not c or c.get("t") is None or not (c.get("quote") or "").strip():
+    want = llm.norm((c or {}).get("quote") or "")
+    if not c or c.get("t") is None or len(want) < 4:
         return None
-    words = report.get("words") or []
-    sents = A.sentences(words)
-    start = next((i for i, s in enumerate(sents) if s and abs(s[0]["start"] - c["t"]) < 0.05), None)
-    if start is None:  # 문장 시작과 딱 맞지 않으면 t를 품은 문장
-        start = next((i for i, s in enumerate(sents) if s and s[0]["start"] <= c["t"] <= s[-1]["end"]), None)
+    sents = [s for s in A.sentences(report.get("words") or []) if s]
+    start = next((i for i, s in enumerate(sents) if s[0]["start"] - 0.05 <= c["t"] <= s[-1]["end"]), None)
     if start is None:
         return None
-    want = llm.norm(c["quote"])
-    got, end = "", None
-    for i in range(start, len(sents)):
-        got += llm.norm("".join(w["word"] for w in sents[i]))
-        if want and want[-min(len(want), 6):] in got:  # 인용 끝까지 덮었으면 그 문장에서 멈춤
-            end = i
-            break
-    if end is None:
-        return None
-    span = [w for s in sents[start:end + 1] for w in s]
-    return {"quote": c["quote"], "t0": round(span[0]["start"], 2), "t1": round(span[-1]["end"], 2), "words": span}
+    texts = [llm.norm("".join(w["word"] for w in s)) for s in sents[start:start + SPAN_SENTS]]
+    for b in range(len(texts)):
+        if want in "".join(texts[:b + 1]):
+            if b > 0 and want in "".join(texts[1:b + 1]):
+                return None  # 인용이 t의 문장이 아니라 뒤 문장에서 시작 — 시각과 인용이 어긋남(보류)
+            span = [w for s in sents[start:start + b + 1] for w in s]
+            return {"quote": c["quote"], "t0": round(span[0]["start"], 2), "t1": round(span[-1]["end"], 2), "words": span}
+    return None
 
 
 # ── 같은 의미 경계의 쉼 비교 ─────────────────────────────
 def _boundaries(words):
-    """문장 경계 목록: [(다음 문장 첫 낱말 norm, 간격 초)] — 0.3초 미만도 단어 시각이 있으면 실제 간격(C6)."""
+    """문장 경계 목록: [((앞 낱말 norm, 다음 낱말 norm), 간격 초)] — 0.3초 미만도 단어 시각이 있으면 실제 간격(C6).
+    경계는 양쪽 낱말로 식별한다 — 다음 낱말만 보면 "그"처럼 흔한 낱말에서 다른 경계끼리 비교했다(#332 지원 님 리뷰 3)."""
     out = []
     for a, b in zip(words, words[1:]):
         if _is_sentence_end(a["word"]):
-            out.append((llm.norm(b["word"]), round(max(0.0, b["start"] - a["end"]), 2)))
+            out.append(((llm.norm(a["word"]), llm.norm(b["word"])), round(max(0.0, b["start"] - a["end"]), 2)))
     return out
+
+
+def _unique(bounds):
+    """한 녹음에 같은 열쇠의 경계가 두 번 이상이면 어느 쪽인지 알 수 없어 뺀다(보류)."""
+    keys = [k for k, _ in bounds]
+    return [(k, sec) for k, sec in bounds if keys.count(k) == 1 and all(k)]
 
 
 def pause_comparison(orig_words, cur_words):
@@ -104,10 +111,10 @@ def pause_comparison(orig_words, cur_words):
       NO_COMMON_BOUNDARY: 한쪽에만 경계 → 확인할 수 있는 쪽 초만(1차 한 문장 · 2차 두 문장)
       UNAVAILABLE: 원래 구간을 못 찾았거나 이번 녹음에 경계가 없음
     """
-    cur = _boundaries(cur_words)
+    cur = _unique(_boundaries(cur_words))
     if orig_words is None:
         return {"status": "UNAVAILABLE", "original_sec": None, "current_sec": cur[0][1] if cur else None, "delta_sec": None}
-    orig = dict(_boundaries(orig_words))
+    orig = dict(_unique(_boundaries(orig_words)))
     for key, sec in cur:
         if key and key in orig:
             return {"status": "COMPARABLE", "original_sec": orig[key], "current_sec": sec,
@@ -122,16 +129,26 @@ def _check(r):
     return {"ok": r["ok"], "missing": r["missing"], "changed": r["changed"]}
 
 
-def analyze(report, message_id, line, words, duration_sec):
+def source_of(timeline, message_id):
+    """그 회차에 백엔드가 고정한 원문 근거(timeline.coaching_plans[].source_quote, W-B8 스냅샷). 없으면 ""(→ content 보류).
+
+    메시지 글(사용자가 적은 메시지)은 원문이 아니라서 쓰지 않는다 — 메시지를 "95% 달성"으로 적고 그대로 읽으면 content가 통과했다
+    (#332 지원 님 리뷰 1). 행동을 고르지 않았어도 근거가 있는 메시지는 스냅샷에 들어온다(C9)."""
+    for p in (timeline or {}).get("coaching_plans") or []:
+        if isinstance(p, dict) and str(p.get("message_id")) == message_id and str(p.get("source_quote") or "").strip():
+            return str(p["source_quote"])
+    return ""
+
+
+def analyze(report, message_id, line, words, duration_sec, source=""):
     """부분 연습 결과 (C6 PracticeView.result와 같은 내용, snake_case).
 
-    입력: report 그 회차 리포트, message_id, line 읽으려 한 대사, words 이번 녹음 받아 적기 단어, duration_sec 녹음 길이
+    입력: report 그 회차 리포트, message_id, line 읽으려 한 대사, words 이번 녹음 받아 적기 단어, duration_sec 녹음 길이,
+          source 그 회차에 고정한 원문 근거(source_of). 없으면 content는 ok null(보류)
     출력: {said_text, duration_sec, content, line_check, pause_comparison, pauses, rate_sps, gesture, original}
     """
     said = " ".join((w.get("word") or "").strip() for w in words).strip()
-    c = message_check(report, message_id)
-    source = (c or {}).get("text") or ""  # 그 회차에 확정된 메시지 글(지금 발표 건 글이 아님)
-    content = meaning_guard.compare(source, said)
+    content = meaning_guard.compare(source or "", said)  # 근거 없음 → ok None
     line_check = meaning_guard.compare(line or "", said)
     m = measure_words(words)
     span = original_span(report, message_id)

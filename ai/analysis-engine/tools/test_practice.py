@@ -76,6 +76,10 @@ try:
         (Path(d) / REPORT["id"]).mkdir()
         rp = Path(d) / REPORT["id"] / "report.json"
         rp.write_text(json.dumps(REPORT, ensure_ascii=False))
+        # 그 회차에 백엔드가 고정한 원문 근거(W-B8 스냅샷) — content는 이것과 비교(#332 지원 님 리뷰 1)
+        TL = {"coaching_plans": [{"message_id": "M1", "kind": None, "source_quote": MSG},
+                                 {"message_id": "M2", "kind": None, "source_quote": "반복 문의의 절반을 맡으면 하루 약 380통이 줄어든다"}]}
+        (Path(d) / REPORT["id"] / "timeline.json").write_text(json.dumps(TL, ensure_ascii=False))
         server._download = lambda url, dest: dest.write_bytes(b"x")
         A.load_audio = lambda p: np.zeros(int(state["sec"] * A.SR), dtype=np.float32)
 
@@ -135,7 +139,32 @@ try:
         check("⑦ 원래 구간 없음 → 쉼 비교 UNAVAILABLE(이번 쉼만)", (j["pause_comparison"]["status"], j["pause_comparison"]["current_sec"]),
               ("UNAVAILABLE", 0.5))
         j = post(6, mid="M3", words=said("정답률 95% 이상입니다.")).json()
-        check("⑦ 옛 회차(메시지 글 없음) → content null", j["content"]["ok"], None)
+        check("⑦ 원문 근거 스냅샷 없는 메시지 → content null", j["content"]["ok"], None)
+
+        # #332 지원 님 리뷰 1: 원문 근거가 없는 옛 회차 — 메시지 글이 "달성"이고 그대로 읽어도 content는 보류
+        REPORT["messages"]["checks"][2]["text"] = "정확도 95%를 달성했습니다."
+        rp.write_text(json.dumps(REPORT, ensure_ascii=False))
+        j = post(14, mid="M3", line="정확도 95%를 달성했습니다.", words=said("정확도 95%를 달성했습니다.")).json()
+        check("리뷰1 원문 근거 없음 → content null, 대사 대조는 따로", (j["content"]["ok"], j["line_check"]["ok"]), (None, True))
+
+        # #332 지원 님 리뷰 2: 어미만 같은 앞 문장을 열지 않음
+        from analysis import practice as PR
+        two = {"words": said("로그를 보존하지 않습니다. 미달 항목은 확대하지 않습니다.", 1.0),
+               "messages": {"checks": [{"id": "M1", "t": 0.0, "quote": "미달 항목은 확대하지 않습니다"}]}}
+        check("리뷰2 t의 문장과 인용이 어긋나면 원래 구간 보류", PR.original_span(two, "M1"), None)
+        two["messages"]["checks"][0]["t"] = two["words"][3]["start"]
+        span = PR.original_span(two, "M1")
+        check("리뷰2 t가 인용 문장이면 그 문장만", (span["t0"], span["t1"]), (two["words"][3]["start"], two["words"][-1]["end"]))
+
+        # #332 지원 님 리뷰 3: 다음 낱말이 같은('그') 두 경계 — 앞 낱말까지 보고, 겹치면 보류
+        orig = words_of([("정답률은", .05), ("95%입니다.", .5), ("그", .05), ("기준을", .05), ("넘으면", .05), ("확대합니다.", 2.5),
+                         ("그", .05), ("외에는", .05), ("유지합니다.", .05)])
+        cur = words_of([("정답률은", .05), ("95%입니다.", .5), ("그", .05), ("기준을", .05), ("넘으면", .05), ("확대합니다.", .05)])
+        pc = PR.pause_comparison(orig, cur)
+        check("리뷰3 같은 낱말 '그'라도 앞 낱말로 같은 경계만 비교(0.5 → 0.5)", (pc["status"], pc["delta_sec"]), ("COMPARABLE", 0.0))
+        dup = words_of([("네.", .5), ("그", .05), ("다음.", .05), ("네.", 2.5), ("그", .05), ("끝.", .05)])
+        check("리뷰3 한 녹음에 같은 경계가 두 번이면 보류", PR.pause_comparison(dup, words_of([("네.", .5), ("그", .05)]))["status"],
+              "NO_COMMON_BOUNDARY")
 
         # ⑧ 양쪽 같은 경계 0.2 → 0.6
         REPORT["words"] = said("정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대하지 않습니다.", 0.2)
