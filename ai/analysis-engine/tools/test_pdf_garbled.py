@@ -44,17 +44,17 @@ def main():
         def __init__(self, *_):
             self.pages = [object()]
     import pypdf  # 엔드포인트가 함수 안에서 불러오므로 먼저 불러 둔 모듈의 PdfReader를 바꿔 끼움
-    orig_reader, orig_text = sys.modules["pypdf"].PdfReader, server.pdf_text
+    orig_reader, orig_text = sys.modules["pypdf"].PdfReader, server.pdf_text_pages  # /api/extract는 pdf_text_pages를 씀 (#307)
     try:
         sys.modules["pypdf"].PdfReader = FakeReader
-        server.pdf_text = lambda reader: GARBLED
+        server.pdf_text_pages = lambda reader: (GARBLED, [])
         r = c.post("/api/extract", files={"file": ("rfp.pdf", pdf_bytes, "application/pdf")})
         assert r.status_code == 400 and "엉뚱한 한글" in r.json()["detail"], (r.status_code, r.text)
-        server.pdf_text = lambda reader: NORMAL
+        server.pdf_text_pages = lambda reader: (NORMAL, [])
         r = c.post("/api/extract", files={"file": ("rfp.pdf", pdf_bytes, "application/pdf")})
         assert r.status_code == 200, r.text
     finally:
-        sys.modules["pypdf"].PdfReader, server.pdf_text = orig_reader, orig_text
+        sys.modules["pypdf"].PdfReader, server.pdf_text_pages = orig_reader, orig_text
     print("2 통과: /api/extract 깨진 글 400, 정상 글 200")
 
     # 3. 발표 자료 PDF 올리기 (임시 데이터 폴더 — 실제 data/ 안 건드림)

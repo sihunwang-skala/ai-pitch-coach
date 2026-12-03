@@ -1,0 +1,61 @@
+package com.captainq.coach.script;
+
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.script.dto.ScriptImportResponse;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 발표 대본 올리기 (POST /api/proposals/{proposalId}/script/import, 자료 올리기의 '발표 대본 (선택)', 12/3).
+ * 대본 파일은 저장하지 않고 글만 읽어 스크립트 장마다 넣음 → 발표 스크립트 화면에 바로 보임.
+ * 1. 스크립트 줄을 지금 올려 둔 발표 자료에 맞춤 (ScriptLoader — 줄이 없으면 만듦). 발표 자료가 없으면 409
+ * 2. 파일에서 글을 읽고(ScriptFileReader) 장마다 나눔(ScriptSplitter)
+ * 3. 장마다 5000자를 넘으면 문장 끝에서 자르고 넣음 (ScriptService.importTexts)
+ * 파일을 여는 일은 트랜잭션 밖에서 (ScriptLoader와 같은 구조)
+ */
+@Component
+@RequiredArgsConstructor
+public class ScriptImporter {
+
+    private final ScriptLoader scriptLoader;
+    private final ScriptService scriptService;
+    private final ScriptFileReader scriptFileReader;
+
+    public ScriptImportResponse importScript(Long proposalId, MultipartFile file) {
+        int slideCount = scriptLoader.getScript(proposalId).slides().size();
+        if (slideCount == 0) {
+            throw new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES);
+        }
+        String text = scriptFileReader.read(file.getOriginalFilename(), readBytes(file));
+        if (text.isBlank()) {
+            throw new BusinessException(ErrorCode.SCRIPT_IMPORT_EMPTY);
+        }
+        ScriptSplitter.Result split = ScriptSplitter.split(text, slideCount);
+        Map<Integer, String> texts = new LinkedHashMap<>();
+        int truncated = 0;
+        for (Map.Entry<Integer, String> entry : split.texts().entrySet()) {
+            String body = entry.getValue();
+            if (body.length() > ScriptSlide.MAX_TEXT_LENGTH) {
+                body = ScriptRewriteService.cutAtSentenceEnd(body, ScriptSlide.MAX_TEXT_LENGTH);
+                truncated += 1;
+            }
+            texts.put(entry.getKey(), body);
+        }
+        int filled = scriptService.importTexts(proposalId, texts);
+        return new ScriptImportResponse(slideCount, filled, split.splitBy().name(), split.ignored(), truncated);
+    }
+
+    private static byte[] readBytes(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (IOException e) {
+            throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
+        }
+    }
+}

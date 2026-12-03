@@ -41,6 +41,13 @@ springdoc:
 proposal-cleanup: # 제안 삭제 뒤 남은 정리 작업(파일·Q&A 발표 지우기 실패분) 다시 시도 (ProposalCleanup)
   retry-interval-ms: 300000 # 5분마다 때가 된 작업을 집음
 
+video-sweep: # 지운 회차의 영상 폴더(videos/{회차}/)를 대조해서 치움 — 제안 삭제 뒤 늦게 도착한 영상 (OrphanVideoSweeper)
+  enabled: ${VIDEO_SWEEP_ENABLED:false} # 되돌릴 수 없는 삭제라 기본 꺼짐. 배포 환경 변수에서만 켬 (#290 리뷰)
+  max-delete: ${VIDEO_SWEEP_MAX_DELETE:50} # 한 번에 지울 후보가 이보다 많으면 하나도 안 지우고 멈춤
+  max-ratio: 0.5 # 회차 폴더가 10개 이상인데 후보가 이 비율을 넘어도 멈춤 (빈 DB·다른 DB를 가리킨 경우)
+  cron: "0 30 4 * * *" # 매일 새벽 4시 30분 (서울)
+  grace: PT6H # 마지막 파일이 이보다 최근이면 다음 날에 (막 지운 회차·막 도착한 파일)
+
 storage: # 영상·timeline(그리고 나중에 문서) 저장소. 로컬은 폴더, 배포는 S3 (배포 환경 변수 STORAGE_S3_ENABLED=true)
   s3:
     enabled: ${STORAGE_S3_ENABLED:false}

@@ -35,6 +35,10 @@ public enum ErrorCode {
     // 엔진 400: 엔진이 요청을 받지 않음(글 길이·빈 글·mode 확인에 걸림). "잠시 뒤 다시"로는 안 풀려서 따로 (#267 은주 재리뷰)
     SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),
     SCRIPT_REWRITE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "스크립트가 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 글을 줄여 주세요"),
+    // 발표 대본 올리기 (12/3): 장을 나눌 발표 자료가 없음 · 읽을 수 없는 형식 · 글이 없음
+    SCRIPT_IMPORT_NO_SLIDES(HttpStatus.CONFLICT, "발표 자료(PPT·PDF)를 먼저 올려 주세요. 대본을 장마다 나눠 넣으려면 장 수가 필요해요"),
+    SCRIPT_IMPORT_UNSUPPORTED(HttpStatus.BAD_REQUEST, "발표 대본은 txt · docx · pdf 파일만 올릴 수 있어요"),
+    SCRIPT_IMPORT_EMPTY(HttpStatus.BAD_REQUEST, "대본 파일에서 글을 찾지 못했어요. 글자가 들어 있는 파일인지 확인해 주세요"),
     // 문서 크기 한도는 종류마다 다름. 숫자는 DocumentStorage.MAX_TEXT_DOCUMENT_BYTES · MAX_SLIDES_BYTES · 프론트 MAX_DOCUMENT_MB와 같이 바꾸기
     TEXT_DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. RFP·제안서는 300MB까지 올릴 수 있어요"), // 엔진 글 뽑기 한도(320MB)보다 작게
     SLIDES_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요"),

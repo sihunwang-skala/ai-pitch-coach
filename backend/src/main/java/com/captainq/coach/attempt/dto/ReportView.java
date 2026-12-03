@@ -28,7 +28,9 @@ public record ReportView(
             Double totalScore,          // 5점 만점
             String rubricVersion,
             Integer presentationMinutes, // 제한 시간(분) = 제안에 정한 발표 시간. "발표 시간 vs 제한" 카드용, 안 정했으면 null
-            Long videoId                // 다시 보기 영상 (/api/videos/{videoId}/download). 가져온 회차는 우리 저장소에 영상이 없어 null
+            Long videoId,               // 다시 보기 영상 (/api/videos/{videoId}/download). 가져온 회차는 우리 저장소에 영상이 없어 null
+            Double overSec,             // 엔진 time.over_sec: 녹화 앞 점검 대화를 뺀 발표 길이가 제한을 넘은 초 (안 넘었으면 0 이하). 제한이 없거나 옛 리포트면 null
+            String scoreHoldMessage     // 엔진 score_hold.message: 발표 말소리가 30초보다 짧아 총점을 보류했을 때의 문구. 보류가 아니면 null
     ) {}
 
     // 지표 카드 하나. 측정 못 한 값은 value·valueText가 null (0이 아님)

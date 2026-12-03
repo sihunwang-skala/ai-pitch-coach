@@ -22,6 +22,13 @@
   outline-offset: var(--focus-width);
 }
 
+/* 머리 오른쪽 버튼 둘: 빈 장 AI 초안 쓰기 · 내보내기 */
+.heroActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 /* 모든 장의 글이 비었을 때 카드들 위 안내 (발표자 노트가 없는 자료) */
 .notice {
   margin-bottom: var(--space-4);

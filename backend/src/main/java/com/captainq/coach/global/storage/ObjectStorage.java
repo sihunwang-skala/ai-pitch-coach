@@ -1,6 +1,8 @@
 package com.captainq.coach.global.storage;
 
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -53,6 +55,16 @@ public interface ObjectStorage {
      * 목록을 못 받거나(S3는 ListBucket 권한 필요) 일부라도 못 지우면 StorageDeleteException — 부르는 쪽이 기록해 두고 다시 시도
      */
     void deleteAll(String prefix);
+
+    /**
+     * 이 폴더 바로 아래 하위 폴더 이름들 (예 "videos/" → ["12", "13", "engine-archive"]). 파일만 있고 폴더가 아닌 것은 빠짐.
+     * 지운 회차의 영상 폴더를 찾아 치우는 주기 작업(OrphanVideoSweeper)이 씀. 접두어 규칙은 deleteAll과 같음.
+     * 목록을 못 받으면 BusinessException(STORAGE_UNAVAILABLE)
+     */
+    List<String> listFolders(String prefix);
+
+    // 이 폴더 아래 파일 중 가장 늦게 쓰인 시각. 파일이 하나도 없으면 empty. 목록을 못 받으면 BusinessException(STORAGE_UNAVAILABLE)
+    Optional<Instant> latestModified(String prefix);
 
     // deleteAll에 넘겨도 되는 접두어인지: 비어 있지 않고 "/"로 끝나며 "/"로 시작하지 않고 ".."이 없음
     static boolean isFolderPrefix(String prefix) {

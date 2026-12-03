@@ -48,6 +48,21 @@ class ReportAssemblerTest {
 
         assertThat(view.header().presentationMinutes()).isEqualTo(15);
         assertThat(view.header().videoId()).isEqualTo(12L);
+        assertThat(view.header().overSec()).isNull();          // 옛 리포트엔 time·score_hold 칸이 없음
+        assertThat(view.header().scoreHoldMessage()).isNull();
+    }
+
+    @Test
+    void 헤더에_엔진의_초과_시간과_총점_보류_문구를_실음() { // 리포트 종합 평가 (#305 은주 님)
+        String report = """
+                {"status": "DONE", "time": {"limit_sec": 900, "over_sec": 42.5},
+                 "score_hold": {"reason": "short_speech", "speech_sec": 12, "min_sec": 30,
+                                "message": "평가할 발표 발화가 부족해요"}}
+                """;
+        ReportView view = assembler.assemble(attempt(report), "신사업 제안", 15, 12L, List.of());
+
+        assertThat(view.header().overSec()).isEqualTo(42.5);
+        assertThat(view.header().scoreHoldMessage()).isEqualTo("평가할 발표 발화가 부족해요");
     }
 
     @Test

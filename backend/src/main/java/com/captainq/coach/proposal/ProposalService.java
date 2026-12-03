@@ -99,7 +99,8 @@ public class ProposalService {
                 request.proposalDueDate(),
                 request.presentationDate(),
                 request.presentationMinutes(),
-                request.qaMinutes());
+                request.qaMinutes(),
+                request.presentationStrategy());
     }
 
     // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 줄을 먼저 지우고(FK), 파일·엔진·Q&A 쪽은 커밋 뒤에 지움(파일·Q&A는 실패하면 다시). 없는 제안이면 404
@@ -117,6 +118,8 @@ public class ProposalService {
 
         // 지울 파일 키를 DB 줄을 지우기 전에 모아 둠 — 줄을 지운 뒤에는 키를 알 수 없음. 영상과 문서는 지우는 저장소가 달라 따로
         List<Video> videos = videoRepository.findAllByAttemptProposalId(id);
+        // 업로드 주소가 아직 살아 있을 수 있는 영상의 회차 폴더는 주소가 끝난 뒤 한 번 더 지움 (늦게 도착하는 영상, ProposalCleanup)
+        List<ProposalCleanupTask> lateVideoTasks = proposalCleanup.lateVideoFolderTasks(id, videos);
         List<Document> documents = documentRepository.findAllByProposalId(id);
 
         List<String> videoKeys = new ArrayList<>();
@@ -184,6 +187,7 @@ public class ProposalService {
         engineLiveIds.forEach(liveId ->
                 cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_LIVE_SESSION, liveId)));
         proposalCleanup.schedule(cleanupTasks);
+        proposalCleanup.scheduleLater(lateVideoTasks); // 처음 정리 때 같은 폴더를 지웠어도 따로 남김
 
         // 엔진 리포트·발표 건은 지금처럼 커밋 뒤 한 번 (deleteReport·deleteProject가 실패를 알려 주지 않아 정리 작업에 넣지 않음)
         AfterCommit.run(() -> {

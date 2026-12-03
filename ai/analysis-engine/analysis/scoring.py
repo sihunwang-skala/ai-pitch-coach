@@ -523,6 +523,44 @@ def find_segments(audio_ev, motion_ev, duration, rubric):
     return out
 
 
+# 구간 지적의 quote(그 구간에 말하던 문장) 길이 상한(글자). 질의응답이 "그 순간의 핵심 한 가지"를 묻는 데 한두 문장이면 충분하고,
+# 10초 창(말 속도 지적)이 문장 서너 개에 걸쳐도 질문 재료가 길어지지 않게 [설계값: 200자 ≈ 발표 문장 2~3개]
+QUOTE_MAX = 200
+# 구간과 겹치는 문장이 없을 때(문장 사이 멈춤·긴 침묵) 앞뒤에서 찾을 거리(초) [설계값: 긴 침묵 기준 3.5초보다 조금 넉넉히]
+QUOTE_NEAR_SEC = 5.0
+
+
+def attach_quotes(findings, sents):
+    """구간 지적마다 quote = 그 구간에 말하던 문장을 붙인다. 못 찾으면 null (12/3 시훈 님 #300 요청).
+
+    왜: 질의응답(qa-lab POST /api/talk/delivery)이 "느려진 그 순간에 말한 내용"으로 평가위원 질문을 만든다.
+        quote가 없으면 질문을 만들지 못해, 백엔드가 words[]로 다시 잘라 붙이는 대신 시각과 전사를 가진 엔진이 한 번 붙인다.
+    어떻게: ① 구간 [start, end]와 시간이 겹치는 문장을 시간순으로 잇는다(말 속도 10초 창·군말·말끝 작아짐).
+            ② 겹치는 문장이 없으면(문장 사이 멈춤·긴 침묵) 멈추기 직전 문장, 없으면 바로 뒤 문장 — QUOTE_NEAR_SEC 안에서만.
+            ③ QUOTE_MAX 글자를 넘으면 낱말 경계에서 자르고 "…".
+    입력: findings 구간 지적 목록(직접 바뀜), sents 전사 문장 [{start, end, text}] (발표 전 점검 대화를 뺀 뒤의 문장)
+    점수에는 쓰지 않는다(형식 1.8에 칸만 추가)
+    """
+    rows = sorted((x for x in (sents or []) if (x.get("text") or "").strip()), key=lambda x: x["start"])
+    for f in findings:
+        a = f.get("start")
+        if a is None:
+            f["quote"] = None
+            continue
+        b = f.get("end") if f.get("end") is not None else a
+        hit = [x for x in rows if x["start"] < b and x["end"] > a]
+        if not hit:
+            before = [x for x in rows if x["end"] <= a and a - x["end"] <= QUOTE_NEAR_SEC]
+            after = [x for x in rows if x["start"] >= b and x["start"] - b <= QUOTE_NEAR_SEC]
+            hit = before[-1:] or after[:1]
+        text = " ".join(x["text"].strip() for x in hit)
+        if len(text) > QUOTE_MAX:
+            cut = text[:QUOTE_MAX]
+            text = (cut.rsplit(" ", 1)[0] if " " in cut else cut) + "…"
+        f["quote"] = text or None
+    return findings
+
+
 def attach_slides(findings, slides):
     """구간 지적마다 그 구간이 시작한 슬라이드 번호를 붙인다. 슬라이드 정보가 없으면 null 그대로.
 

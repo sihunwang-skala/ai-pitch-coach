@@ -6,8 +6,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -99,5 +102,22 @@ class LocalObjectStorageTest {
         }
 
         assertThat(storage.findSize("proposals/7/RFP/v1.pdf")).contains(1L);
+    }
+
+    @Test
+    void 하위_폴더_이름과_가장_늦게_쓰인_시각() throws Exception {
+        LocalObjectStorage storage = storage();
+        storage.put("videos/3/12/original.mp4", new byte[]{1}, "video/mp4");
+        storage.put("videos/3/12/timeline.json", new byte[]{1}, "application/json");
+        storage.put("videos/engine-archive/a/b.json", new byte[]{1}, "application/json");
+        storage.put("videos/loose.txt", new byte[]{1}, "text/plain"); // 폴더가 아닌 파일은 빠짐
+        Instant late = Instant.parse("2026-12-02T00:00:00Z");
+        Files.setLastModifiedTime(storage.resolve("videos/3/12/original.mp4"), FileTime.from(Instant.parse("2026-12-01T00:00:00Z")));
+        Files.setLastModifiedTime(storage.resolve("videos/3/12/timeline.json"), FileTime.from(late));
+
+        assertThat(storage.listFolders("videos/")).containsExactly("3", "engine-archive");
+        assertThat(storage.latestModified("videos/3/")).contains(late);
+        assertThat(storage.latestModified("videos/99/")).isEmpty();
+        assertThat(storage.listFolders("nothing/")).isEmpty();
     }
 }

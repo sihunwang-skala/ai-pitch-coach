@@ -219,6 +219,8 @@ export interface ReportHeader {
   rubricVersion: string | null; // 평가 기준표 버전 (같은 버전끼리만 비교)
   presentationMinutes: number | null; // 제한 시간(분) = 제안에 정한 발표 시간. 안 정했으면 null
   videoId: number | null; // 다시 보기 영상 (videoDownloadUrl). 엔진에서 가져온 회차는 영상이 없어 null
+  overSec?: number | null; // (예전 백엔드는 안 줌) 엔진 time.over_sec — 녹화 앞 점검 대화를 뺀 길이가 제한을 넘은 초(안 넘었으면 0 이하). 제한이 없거나 옛 리포트면 null
+  scoreHoldMessage?: string | null; // (예전 백엔드는 안 줌) 엔진 score_hold.message — 말소리가 30초보다 짧아 총점을 보류했을 때. 보류가 아니면 null
 }
 
 export type ReportCardKey = 'speechRate' | 'gaze' | 'midPause' | 'filler' | 'missing';
@@ -445,6 +447,9 @@ export interface UserResponse {
 // POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
 // GET   /api/proposals/{id}  응답 ProposalDetailResponse
 // PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
+// 제안 전략 (발표 종류) — 공격적·설득형 / 청중 참여형 / 기업 발표. 이름은 constants/presentationStrategy.ts
+export type PresentationStrategy = 'PERSUASIVE' | 'ENGAGEMENT' | 'CORPORATE';
+
 export interface ProposalCreateRequest {
   title: string; // 필수, 255자까지
   clientName: string | null;
@@ -452,6 +457,7 @@ export interface ProposalCreateRequest {
   presentationDate: string | null; // 발표 날짜 — D-day와 내 제안 정렬에 씀
   presentationMinutes: number | null; // 발표 시간(분), 1 이상
   qaMinutes: number | null; // 질의응답 시간(분), 1 이상
+  presentationStrategy: PresentationStrategy | null; // 제안 전략. 안 골랐으면 null (예전 제안도 null)
 }
 
 export interface ProposalCreateResponse {
@@ -518,6 +524,18 @@ export interface ScriptRewriteRequest {
 }
 
 // AI로 고친 한 장 (POST …/rewrite 응답). 칸은 ScriptSlide와 같고 두 칸을 더함
+// 발표 대본 올리기 (자료 올리기의 '발표 대본 (선택)', 12/3)
+// POST /api/proposals/{proposalId}/script/import  multipart file(txt·md·docx·pdf) → 응답 ScriptImportResult
+//   대본 파일은 저장하지 않고 글만 장마다 나눠 스크립트에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로)
+//   실패: 409 SCRIPT_IMPORT_NO_SLIDES(발표 자료 없음) · 400 SCRIPT_IMPORT_UNSUPPORTED · SCRIPT_IMPORT_EMPTY · DOCUMENT_BROKEN
+export interface ScriptImportResult {
+  slideCount: number; // 발표 자료 장 수
+  filledCount: number; // 대본 글을 넣은 장 수
+  splitBy: 'MARKER' | 'ORDER'; // MARKER = 대본의 "[슬라이드 3]"·"3장" 표시로 / ORDER = 표시가 없어 문단을 차례대로
+  ignoredSlideNos: number[]; // 대본에는 있는데 발표 자료에 없는 장 번호
+  truncatedCount: number; // 5000자를 넘어 잘린 장 수
+}
+
 export interface ScriptRewriteResult extends ScriptSlide {
   truncated: boolean; // 고친 글이 5000자를 넘어 뒷부분을 잘랐음 (마지막 문장 끝에서)
   barelyShortened: boolean; // '더 짧게'인데 거의 줄지 않음 (지금 글의 85%보다 김)

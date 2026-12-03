@@ -68,6 +68,13 @@ public class ProposalCleanupTask {
         return new ProposalCleanupTask(proposalId, kind, target, LocalDateTime.now());
     }
 
+    // 이 시각 전에는 하지 않는 작업 (늦게 도착하는 영상 지우기). next_attempt_at이 곧 "이 시각 전에는 안 함"이라 칸을 더하지 않음
+    public static ProposalCleanupTask notBefore(Long proposalId, ProposalCleanupKind kind, String target, LocalDateTime at) {
+        ProposalCleanupTask task = new ProposalCleanupTask(proposalId, kind, target, LocalDateTime.now());
+        task.nextAttemptAt = at;
+        return task;
+    }
+
     // 실패: 횟수 +1, 오류 종류 기록, 다음 시도 시각을 뒤로 (5분 → 10분 → … 최대 6시간)
     void recordFailure(String error, LocalDateTime now) {
         this.attempts++;

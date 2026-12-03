@@ -27,6 +27,7 @@ import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
@@ -36,6 +37,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -254,6 +256,57 @@ public class S3ObjectStorage implements ObjectStorage {
             throw new StorageDeleteException("DeleteObjects:partial:" + failedCode);
         }
         log.info("폴더 안 파일 지움: prefix={} count={}", prefix, deleted);
+    }
+
+    // 구분자 "/"로 목록을 받으면 하위 폴더가 commonPrefixes로 옴 (파일 내용·크기는 안 받음)
+    @Override
+    public List<String> listFolders(String prefix) {
+        requireFolderPrefix(prefix);
+        List<String> folders = new ArrayList<>();
+        String token = null;
+        do {
+            ListObjectsV2Response page = list(ListObjectsV2Request.builder()
+                    .bucket(bucket).prefix(prefix).delimiter("/").continuationToken(token).build(), prefix);
+            page.commonPrefixes().forEach(common -> {
+                String name = common.prefix().substring(prefix.length());
+                folders.add(name.substring(0, name.length() - 1)); // 끝의 "/" 뺌
+            });
+            token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+        } while (token != null);
+        return folders;
+    }
+
+    @Override
+    public Optional<Instant> latestModified(String prefix) {
+        requireFolderPrefix(prefix);
+        Instant latest = null;
+        String token = null;
+        do {
+            ListObjectsV2Response page = list(ListObjectsV2Request.builder()
+                    .bucket(bucket).prefix(prefix).continuationToken(token).build(), prefix);
+            for (S3Object object : page.contents()) {
+                if (latest == null || object.lastModified().isAfter(latest)) {
+                    latest = object.lastModified();
+                }
+            }
+            token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+        } while (token != null);
+        return Optional.ofNullable(latest);
+    }
+
+    private ListObjectsV2Response list(ListObjectsV2Request request, String prefix) {
+        try {
+            return s3Client.listObjectsV2(request);
+        } catch (SdkException e) {
+            log.error("파일 목록 받기 실패: prefix={}", prefix, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    private static void requireFolderPrefix(String prefix) {
+        if (!ObjectStorage.isFolderPrefix(prefix)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
     }
 
     @PreDestroy

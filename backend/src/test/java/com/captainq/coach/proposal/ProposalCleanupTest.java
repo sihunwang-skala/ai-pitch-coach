@@ -1,16 +1,21 @@
 package com.captainq.coach.proposal;
 
+import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.StorageDeleteException;
+import com.captainq.coach.global.storage.StorageProperties;
 import com.captainq.coach.live.QaTalkClient;
 import com.captainq.coach.live.QaTalkClient.QaResult;
+import com.captainq.coach.video.Video;
+import com.captainq.coach.video.VideoStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -37,7 +42,9 @@ class ProposalCleanupTest {
     private final QaTalkClient qaTalkClient = mock(QaTalkClient.class);
     private final EngineClient engineClient = mock(EngineClient.class);
     private final ProposalCleanup cleanup = new ProposalCleanup(repository, objectStorage, documentStorage, qaTalkClient,
-            engineClient, mock(PlatformTransactionManager.class));
+            engineClient, new StorageProperties(new StorageProperties.S3(false, "bucket", "ap-northeast-2"), "unused",
+                    Duration.ofMinutes(15), Duration.ofHours(1)),
+            mock(PlatformTransactionManager.class));
 
     @Test
     void 목록_보기_권한이_없어_폴더를_못_지우면_작업이_남고_횟수와_오류_종류를_기록() {
@@ -147,6 +154,44 @@ class ProposalCleanupTest {
     }
 
     @Test
+    void 업로드_중이던_영상의_회차는_주소가_끝나고_여유를_둔_뒤에_한_번_더_지우는_작업이_생김() { // #256 지원 님 승인 코멘트
+        Video pending = video(3L, VideoStatus.PENDING, LocalDateTime.now().minusHours(3)); // 완료 확인 전 (오래됐어도)
+        Video justUploaded = video(4L, VideoStatus.UPLOADED, LocalDateTime.now().minusMinutes(5)); // 주소가 아직 살아 있음
+        Video oldUploaded = video(5L, VideoStatus.UPLOADED, LocalDateTime.now().minusHours(1)); // 주소가 끝난 영상
+        Video samePending = video(3L, VideoStatus.PENDING, LocalDateTime.now()); // 같은 회차는 한 번만
+        LocalDateTime before = LocalDateTime.now();
+
+        List<ProposalCleanupTask> tasks = cleanup.lateVideoFolderTasks(7L, List.of(pending, justUploaded, oldUploaded, samePending));
+
+        assertThat(tasks).extracting(ProposalCleanupTask::getTarget).containsExactly("videos/3/", "videos/4/");
+        assertThat(tasks).allSatisfy(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getProposalId()).isEqualTo(7L);
+            // 삭제 시각 + 주소 유효 15분 + 여유 2시간 전에는 하지 않음
+            assertThat(task.getNextAttemptAt()).isAfterOrEqualTo(before.plusMinutes(15).plus(ProposalCleanup.LATE_UPLOAD_MARGIN));
+        });
+    }
+
+    @Test
+    void 업로드_중인_영상이_없으면_늦은_작업이_없음() {
+        Video oldUploaded = video(5L, VideoStatus.UPLOADED, LocalDateTime.now().minusHours(1));
+
+        assertThat(cleanup.lateVideoFolderTasks(7L, List.of(oldUploaded))).isEmpty();
+        assertThat(cleanup.lateVideoFolderTasks(7L, List.of())).isEmpty();
+    }
+
+    @Test
+    void 늦은_작업은_저장만_하고_바로_돌리지_않음() {
+        ProposalCleanupTask late = ProposalCleanupTask.notBefore(7L, ProposalCleanupKind.OBJECT_FOLDER, "videos/3/",
+                LocalDateTime.now().plusHours(3));
+
+        cleanup.scheduleLater(List.of(late));
+
+        verify(repository).saveAll(List.of(late));
+        verify(objectStorage, never()).deleteAll(any());
+    }
+
+    @Test
     void 다시_시도_간격은_두_배씩_최대_6시간() {
         ProposalCleanupTask task = ProposalCleanupTask.of(7L, ProposalCleanupKind.OBJECT_KEY, "k");
         LocalDateTime now = LocalDateTime.of(2026, 12, 2, 12, 0);
@@ -160,6 +205,17 @@ class ProposalCleanupTest {
         }
         assertThat(task.getAttempts()).isEqualTo(ProposalCleanup.MAX_ATTEMPTS);
         assertThat(task.getNextAttemptAt()).isEqualTo(now.plusHours(6));
+    }
+
+    // 회차 번호·상태·주소를 받은 시각만 정한 가짜 영상
+    private Video video(Long attemptId, VideoStatus status, LocalDateTime createdAt) {
+        Attempt attempt = mock(Attempt.class);
+        when(attempt.getId()).thenReturn(attemptId);
+        Video video = mock(Video.class);
+        when(video.getAttempt()).thenReturn(attempt);
+        when(video.getStatus()).thenReturn(status);
+        when(video.getCreatedAt()).thenReturn(createdAt);
+        return video;
     }
 
     // 저장된 것처럼 id를 붙이고, 저장소 가짜가 그 줄을 돌려주게

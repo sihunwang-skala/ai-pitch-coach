@@ -12,7 +12,9 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.live.LiveSessionRepository;
 import com.captainq.coach.live.QaReportRepository;
+import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
+import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
 import com.captainq.coach.qa.QaQuestionRepository;
 import com.captainq.coach.script.ScriptSlideRepository;
 import com.captainq.coach.video.Video;
@@ -175,6 +177,7 @@ class ProposalServiceTest {
         assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
 
         verify(proposalCleanup, never()).schedule(any());
+        verify(proposalCleanup, never()).scheduleLater(any());
     }
 
     @Test
@@ -270,6 +273,21 @@ class ProposalServiceTest {
     }
 
     @Test
+    void 제안을_지우면_업로드_중이던_영상의_늦은_폴더_정리를_따로_남긴다() { // #256 지원 님 승인 코멘트
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        Video pending = video("videos/3/12/original.webm", null);
+        when(videoRepository.findAllByAttemptProposalId(7L)).thenReturn(List.of(pending));
+        List<ProposalCleanupTask> late = List.of(ProposalCleanupTask.notBefore(7L, ProposalCleanupKind.OBJECT_FOLDER,
+                "videos/3/", LocalDateTime.now().plusHours(3)));
+        when(proposalCleanup.lateVideoFolderTasks(7L, List.of(pending))).thenReturn(late);
+
+        service.deleteProposal(7L);
+
+        verify(proposalCleanup).scheduleLater(late); // 바로 하는 정리(schedule)와 따로
+    }
+
+    @Test
     void 분석_중이라_막히면_폴더와_Q와A_발표도_지우지_않는다() {
         Proposal proposal = mock(Proposal.class);
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
@@ -311,5 +329,22 @@ class ProposalServiceTest {
         when(video.getStorageKey()).thenReturn(storageKey);
         when(video.getTimelineKey()).thenReturn(timelineKey);
         return video;
+    }
+
+    // 제안 전략 (#304): 만들기 요청 → 엔티티, 고치기 → 상세 응답까지 값이 그대로 오가는지 (#305 리포트가 이 값을 씀)
+    @Test
+    void 제안_전략은_만들기_고치기_상세에서_그대로_오감() {
+        Proposal proposal = new ProposalCreateRequest("전략 시험", null, null, null, 20, 10,
+                PresentationStrategy.PERSUASIVE).toEntity();
+        assertThat(proposal.getPresentationStrategy()).isEqualTo(PresentationStrategy.PERSUASIVE);
+
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        service.updateProposal(7L, new ProposalUpdateRequest("전략 시험", null, null, null, 20, 10,
+                PresentationStrategy.CORPORATE));
+        assertThat(service.getProposal(7L).presentationStrategy()).isEqualTo(PresentationStrategy.CORPORATE);
+
+        // PATCH는 폼 값 전체라 null을 보내면 '안 고름'으로 바뀜
+        service.updateProposal(7L, new ProposalUpdateRequest("전략 시험", null, null, null, 20, 10, null));
+        assertThat(service.getProposal(7L).presentationStrategy()).isNull();
     }
 }
