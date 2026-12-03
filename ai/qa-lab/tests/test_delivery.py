@@ -81,3 +81,27 @@ def test_a_quote_the_engine_heard_slightly_differently_is_matched_to_the_talk_se
     assert D.ground_quote("기본 단계에 35퍼센트를 배정하고 특화 단계에 30퍼센트를 배정합…", talk).startswith("기본 단계에 35퍼센트를")          # cut by the engine, still in the talk
     assert D.ground_quote("기본 단계에 35%를 배정하고 특화 단계에 30%를 배정합니다.", talk) == "기본 단계에 35퍼센트를 배정하고 특화 단계에 30퍼센트를 배정합니다."
     assert D.ground_quote("전혀 다른 보안 인증 체계를 설명하고 있습니다 정말로", talk) == "" and D.ground_quote("", talk) == "" and D.ground_quote("기본 단계 배정", "") == ""
+
+def test_each_delivery_question_carries_the_weak_spot_it_was_written_from_even_when_two_share_a_sentence(monkeypatch):
+    def two(spec):
+        async def ask(system, user):
+            if system.startswith(D.SYS[:30]):
+                return {"items": [{"n": 1, "use": True, "question": "단계별 비중을 말씀하실 때 속도가 빨라지셨는데, 기본 단계에 35퍼센트를 배정한 기준은 무엇인가요?", "talk_quote": QUOTE},
+                                  {"n": 2, "use": True, "question": "기본 단계 배정을 말씀하실 때 잠시 멈추셨는데, 특화 단계 30퍼센트는 어떤 근거로 정하셨나요?", "talk_quote": QUOTE}]}
+            return {}
+        return ask
+    monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.setenv("QA_EXTERNAL", "0")
+    with TestClient(create_app(TalkStore(caller=two))) as c:
+        assert c.post("/api/talk/start", json={"talk_id": "d3", "rfp_text": "", "proposal_text": "기본 단계 35퍼센트, 특화 단계 30퍼센트로 편성한다."}, headers=H).status_code == 200
+        assert c.post("/api/talk/end", json={"talk_id": "d3", "text": TALK}, headers=H).status_code == 200
+        end = time.monotonic() + 8
+        while not c.get("/api/live_questions", params={"talk_id": "d3"}, headers=H).json()["done"]: assert time.monotonic() < end; time.sleep(0.05)
+        both = [finding("FAST_SPEECH", start=10.0), finding("MID_PAUSE", start=20.0, end=21.5)]                  # the same sentence for two neighbouring windows
+        assert c.post("/api/talk/delivery", json={"talk_id": "d3", "findings": both}, headers=H).json()["received"] == 2
+        end = time.monotonic() + 8
+        while True:
+            qs = [q for q in c.get("/api/live_questions", params={"talk_id": "d3"}, headers=H).json()["questions"] if q["kind"] == "발표보완"]
+            if len(qs) == 2 or time.monotonic() > end: break
+            time.sleep(0.05)
+        got = {q["delivery"]["code"]: q["question"] for q in qs}
+        assert "속도가 빨라지셨" in got["FAST_SPEECH"] and "잠시 멈추셨" in got["MID_PAUSE"]
