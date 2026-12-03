@@ -702,6 +702,7 @@ button.chip:focus-visible {
 }
 
 .check {
+  flex-shrink: 0; /* 질문이 길면 줄어들어 체크 칸이 안 보이던 것 */
   width: var(--size-qa-check);
   height: var(--size-qa-check);
   margin: 0;

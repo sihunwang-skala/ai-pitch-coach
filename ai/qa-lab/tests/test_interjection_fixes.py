@@ -30,5 +30,8 @@ def test_a_cut_off_sentence_is_not_judged_until_it_ends():
 def test_a_broken_requirement_is_not_asked_about_as_a_number():
     def said(reason):
         return asyncio.run(QAEngine(ScriptedLLM(), [], strategy="two_track", interjection="rule").make_interjection("contradiction_rfp", "x", reason))
-    assert any(t in said("필수 요건과 다름: '선물을 드립니다'") for t in IJ_TEMPLATES["requirement"])
-    assert any(t in said("RFP(G1) '12명' vs 답변 '5명'") for t in IJ_TEMPLATES["contradiction_rfp"])
+    req = said("필수 요건과 다름: '선물을 드립니다'")
+    assert "선물을 드립니다" in req and "숫자" not in req and "어떻게 하신다는 뜻" in req          # says WHAT was caught, and does not ask about a number
+    num = said("RFP(G1) '12명' vs 답변 '5명'")
+    assert "'12명'" in num and "'5명'" in num and "하셨어요" in num and "어느 쪽이 맞나요" in num   # the two values, from the rule's own facts
+    assert any(t in said("값을 읽지 못한 이유") for t in IJ_TEMPLATES["contradiction_rfp"])          # no facts to quote: the fixed sentence of that kind

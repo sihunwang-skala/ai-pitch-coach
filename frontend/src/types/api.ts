@@ -48,10 +48,10 @@ export interface CompareItemScore {
 
 // 그 회차에 묶인 질의응답 연습의 숫자 (비율은 화면이 계산)
 export interface CompareQa {
-  questionCount: number; // 받은 질문(= 전체 답변) 수
+  questionCount: number; // 물은 질문 수 (처음 질문 + 꼬리질문 + 끼어들기, 답이 없던 질문도 셈 — 백엔드 CompareView와 같음)
   followupReceived: number; // 받은 꼬리질문 수
   followupHandled: number; // 받아낸 꼬리질문 수 (판정이 '맞음'인 꼬리질문)
-  unanswered: number; // 답 못한 답변 수
+  unanswered: number; // 답 못한 답변 수 (답 못함 · 답변 없음 · 받아쓰기 실패. 시간이 없어 묻지 못한 질문은 뺌)
 }
 
 export interface CompareRound {
@@ -743,6 +743,8 @@ export interface QaReportHistoryItem {
   reportId: number; // GET /qa/report/saved/{reportId}로 그 연습 리포트를 받음
   practice: number; // Q&A 서버의 연습 번호 (발표가 바뀌면 1부터 다시일 수 있어 화면에는 날짜로 보여 줌)
   practicedAt: string; // 연습이 끝난 시각 (한국 시간), 예 '2026-12-02T16:21:03'
+  talkId?: string; // 그 연습의 발표 번호 — 종료 직후 연 리포트(talkId·practice)가 목록의 어느 줄인지 찾을 때
+  round?: number; // 이 제안에서 몇 번째 연습인지 (1부터, 끝난 순서). 화면은 'N회차'로 보여 줌
 }
 
 export interface QaReportResponse {

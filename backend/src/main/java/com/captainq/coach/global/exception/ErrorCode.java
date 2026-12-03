@@ -88,7 +88,8 @@ public enum ErrorCode {
     LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),
     // 질의응답 음성 접속권 (Q&A 서버)
     QA_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "질의응답 서버에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요"),
-    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "분석이 끝난 회차가 있어야 질의응답을 시작할 수 있어요"),
+    QA_TALK_NOT_READY(HttpStatus.CONFLICT, "발표 리허설을 한 번 하고, 분석이 끝나거나 발표 대본이 있어야 질의응답을 시작할 수 있어요"),
+    // #272부터 Q&A가 제안서 없이도 시작해서 백엔드는 안 던짐. 화면 안내(qa.ts·연습 화면)가 이 이름을 봐서 남겨 둠
     QA_NEEDS_PROPOSAL(HttpStatus.CONFLICT, "질의응답에는 제안서가 필요해요. 자료 올리기에서 제안서를 올려 주세요"),
     QA_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "그 질의응답 연습의 리포트를 찾을 수 없어요"),
     QA_TALK_GONE(HttpStatus.CONFLICT, "질의응답 서버가 다시 켜져 이 연습을 잊었어요. 질의응답 연습을 한 번 더 시작하면 다음 연습 질문을 고를 수 있어요"),
@@ -98,6 +99,9 @@ public enum ErrorCode {
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),
     VIDEO_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "영상이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     VIDEO_NOT_UPLOADED(HttpStatus.CONFLICT, "아직 올리기가 끝나지 않은 영상이에요"),
+    // 엔진 보관함(/internal/engine-archive, #198) — 엔진만 부르는 내부 주소라 문장은 짧게
+    ENGINE_ARCHIVE_FORBIDDEN(HttpStatus.FORBIDDEN, "보관함 토큰이 없거나 맞지 않아요"),
+    ENGINE_ARCHIVE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보관할 파일 크기가 0이거나 한도를 넘었어요"),
     STORAGE_OBJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없어요"),
     STORAGE_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "파일 저장소에 연결할 수 없어요");
 

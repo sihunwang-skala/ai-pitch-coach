@@ -30,6 +30,8 @@ TTS_RETRY_S = 0.4
 MAX_PACE = 1.5                       # sound arriving faster than this multiple of real time is dropped (a client cannot start many transcriptions by sending a long answer at once)
 PACE_BURST_S = 3.0                   # ... after this much head start
 STT_AT_ONCE = 8                      # transcriptions running at the same time, all practices together
+MAX_IJ_STREAK = 2                    # answers cut in on in a row: after two, the next answer is not interrupted (until one is answered through to the button)
+INTRO_WAIT_S = 1.0                   # how long a first appearance waits for the evaluator's introduction (made ahead; it is dropped, and tried again next time, if it is not ready)
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
 SILENCE_S = 7.0                      # this long without any sound while answering: the evaluator cuts in (our own setting, not a published standard)
@@ -126,6 +128,7 @@ class VoiceSession:
         self.practice: int | None = None
         self.finalizer: asyncio.Task | None = None
         self.answer_question = ""
+        self.introduced: set[str] = set()                          # evaluators who have said who they are in this practice
 
     def _bg(self, coro):
         t = asyncio.create_task(coro); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
@@ -164,7 +167,16 @@ class VoiceSession:
         q = self.e.first_question()
         if q is None:                                              # nothing prepared yet (the session started right after the documents)
             q = Question(OPENING_FALLBACK, Action.DEEPEN, None, 1.0, "passage", "", status="asked"); self.e._asked(q)
-        await self.ask(q.text, note=note)
+        for e in ALL: self._prepare_voice(f"{e.name}입니다.", e.key)           # every evaluator's introduction, voiced while the first question is spoken
+        await self.ask(q.text, note=note, opening=True)
+
+    async def _intro_audio(self, key: str) -> list:
+        """The finished introduction ('가격·구매 평가위원입니다.') in that evaluator's voice. Not ready in time: nothing now, and it is tried again at the next appearance."""
+        task, chunks, ready = self._prepare_voice(f"{BY_KEY[key].name}입니다.", key)
+        try: await asyncio.wait_for(asyncio.shield(task), INTRO_WAIT_S)
+        except Exception: pass
+        if not (task.done() and not task.cancelled() and not task.exception() and chunks): self.introduced.discard(key); return []
+        return list(chunks)
 
     async def _ask_warm(self, note: str = "", repeat: bool = False):
         self.warm_cur = self.warm_seq[self.warm_i]
@@ -278,18 +290,26 @@ class VoiceSession:
         got = self.cache.get((voice_of(self.evaluator), text))
         return list(got[1]) if got and got[0].done() and not got[0].cancelled() and not got[0].exception() else []
 
-    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False, before: str = ""):
-        """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is."""
+    async def ask(self, text: str, followup: bool = False, interjection: bool = False, repeat: bool = False, note: str = "", forced: str | None = None, warm: bool = False, before: str = "", opening: bool = False):
+        """note: said (and shown) before the question, e.g. why it is asked again. The question itself stays as it is.
+        opening: the first real question, which is announced ('이제 본 질문 시작하겠습니다. ○○ 평가위원이 먼저 질문하겠습니다.'); an evaluator who speaks for the first time says who they are."""
         if not (interjection or repeat): self.silence_n = 0; self.carry = ""; self.carry_s = 0.0
         self.state = "asking"; self.asked_at = time.monotonic()                  # the thread's clock starts when the question starts
         if forced: self.evaluator = forced
         elif self.evaluator is None or not (followup or interjection or repeat):                                    # the same examiner carries on
             cur = self.e.cur; self.evaluator = self._owner(text, cur if cur is not None and cur.text == text else None)
         if getattr(getattr(self.talk, "lq", None), "panel", False): self.e.persona = brief(self.evaluator)                            # its follow-ups are written from its viewpoint
+        intro = False
+        if not warm and self.evaluator in BY_KEY and self.evaluator not in self.introduced:
+            self.introduced.add(self.evaluator)
+            if opening: note = f"{note} 이제 본 질문 시작하겠습니다. {BY_KEY[self.evaluator].name}이 먼저 질문하겠습니다.".strip()          # the announcement also says who it is
+            elif not repeat: intro = True
         shown = f"{note} {text}" if note else text
         await self._event({"type": "QUESTION_STARTED", "text": shown, "followup": followup, "fu_type": ((getattr(self.e, "spec_fu", None) or {}).get("type") or "더 자세히") if followup else None,
                            "fu_depth": max(self.e.followups, 1) if followup else 0, "fu_max": MAX_FU, "interjection": interjection, "repeat": repeat, "evaluator": self.evaluator, "warmup": warm})
-        self.speaking = self._bg(self._speak(shown, self._ready_audio(before) if before else []))
+        head = self._ready_audio(before) if before else []
+        if intro: head = head + await self._intro_audio(self.evaluator)
+        self.speaking = self._bg(self._speak(shown, head))
 
     async def _speak(self, text: str, head: list | None = None):
         key = (voice_of(self.evaluator), text); entry = self.cache.get(key)
@@ -403,6 +423,14 @@ class VoiceSession:
         got = await asyncio.gather(*self.pieces, return_exceptions=True)
         return heal_spacing(" ".join(x for x in got if isinstance(x, str) and x).strip(), self.vocab)
 
+    def _interjection_streak(self) -> int:
+        """How many of the latest answers, counted backwards without a break, ended in an interruption."""
+        n = 0
+        for t in reversed(self.turns):
+            if not t.get("interrupted"): break
+            n += 1
+        return n
+
     async def _partial(self):
         """What has been said so far: used for the interruption rules and to prepare a follow-up before the answer ends."""
         pieces, cut = list(self.pieces), self.cut; t0 = self.answer_t0
@@ -417,6 +445,7 @@ class VoiceSession:
         await self._event({"type": "USER_SPEAKING", "partial": text})
         if self.warm_on: return                                           # no follow-up or interruption in the practice questions
         self.e.speculate_followup(text)
+        if self._interjection_streak() >= MAX_IJ_STREAK: return              # two interruptions in a row are enough: let this answer be given
         d = await self.e.should_interject(text, time.monotonic() - t0)
         if not d.interject or self.state != "listening" or t0 != self.answer_t0: return
         q = await self.e.make_interjection(d.kind, text, d.reason)

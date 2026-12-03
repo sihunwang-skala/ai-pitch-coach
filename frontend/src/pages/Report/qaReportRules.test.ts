@@ -12,6 +12,10 @@ import {
   isComingNext,
   itemHeading,
   nextRows,
+  pickedCount,
+  afterAdd,
+  findPracticeItem,
+  isSamePractice,
   NO_PICKS,
   pickState,
   practiceOptionText,
@@ -92,15 +96,22 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     expect(isComingNext(comingBack, '보안 인증은요?')).toBe(false);
   });
 
-  // 답하지 못한 질문 둘 (하나는 서버가 이미 다시 내기로 함) + 대화에만 있는 질문
+  // 답하지 못한 질문 둘 (하나는 서버가 스스로 다시 내기로 한 질문) + 대화에만 있는 질문
   const picking: QaReport = {
     ...report,
     comingBack,
     unanswered: [
       { question: '장애가 나면 몇 분 안에 복구하나요?', kind: 'question', reason: '답 못함' },
-      { question: '교육은 몇 번 하나요?', kind: 'followup', reason: '시간이 없어 묻지 못함' },
+      { question: '교육은 몇 번 하나요?', kind: 'followup', reason: '답변이 길어 끊김' },
     ],
   };
+
+  it('처음에는 모든 질문이 + (안 고름) — 답하지 못한 질문도, 서버가 스스로 다시 내기로 한 질문도 (12/3 피드백)', () => {
+    expect(pickState(picking, NO_PICKS, '교육은 몇 번 하나요?')).toBe('none');
+    expect(pickState(picking, NO_PICKS, '장애가 나면 몇 분 안에 복구하나요?')).toBe('none');
+    expect(pickState(picking, NO_PICKS, '보안 인증은요?')).toBe('none');
+    expect(questionsToAdd(nextRows(picking, NO_PICKS))).toEqual([]);
+  });
 
   it('+를 누르면 고르기만 바뀌고, 다시 누르면 풀린다 (띄어쓰기가 달라도 같은 질문)', () => {
     const picked = togglePick(picking, NO_PICKS, '보안 인증은요?');
@@ -110,55 +121,63 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     ).toBe('none');
   });
 
-  it('답하지 못한 질문은 처음부터 골라져 있고, 누르면 풀린다', () => {
-    expect(pickState(picking, NO_PICKS, '교육은 몇 번 하나요?')).toBe('picked');
-    const off = togglePick(picking, NO_PICKS, '교육은 몇 번 하나요?');
-    expect(pickState(picking, off, '교육은 몇 번 하나요?')).toBe('none');
-    expect(off.picked).toEqual([]);
+  it('답하지 못한 질문도 체크할 수 있다 — 서버가 다시 내기로 한 질문이어도 (예전에는 잠겨서 체크가 안 됨)', () => {
+    const on = togglePick(picking, NO_PICKS, '장애가 나면 몇 분 안에 복구하나요?');
+    expect(pickState(picking, on, '장애가 나면 몇 분 안에 복구하나요?')).toBe('picked');
+    const off = togglePick(picking, on, '장애가 나면 몇 분 안에 복구하나요?');
+    expect(pickState(picking, off, '장애가 나면 몇 분 안에 복구하나요?')).toBe('none');
   });
 
-  it('이미 넣은 질문은 눌러도 그대로 (풀리지 않음)', () => {
-    const question = '장애가 나면 몇 분 안에 복구하나요?';
-    expect(pickState(picking, NO_PICKS, question)).toBe('added');
-    expect(togglePick(picking, NO_PICKS, question)).toBe(NO_PICKS);
-  });
-
-  it('칸의 줄: 답하지 못한 질문 뒤에 +로 고른 질문, 보낼 것은 골라 둔 것만', () => {
-    const picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
-    const rows = nextRows(picking, picks);
-    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
-      ['장애가 나면 몇 분 안에 복구하나요?', 'added', '질문 · 다음 회차에 넣었어요'],
-      ['교육은 몇 번 하나요?', 'picked', '꼬리질문'],
-      ['보안 인증은요?', 'picked', '고른 질문'],
-    ]);
-    expect(questionsToAdd(rows)).toEqual(['교육은 몇 번 하나요?', '보안 인증은요?']);
-    const off = togglePick(picking, picks, '교육은 몇 번 하나요?');
-    expect(questionsToAdd(nextRows(picking, off))).toEqual(['보안 인증은요?']);
-  });
-
-  it('넣고 나면 +로 고른 줄은 칸에서 빠진다 (다시 나오는 질문으로 감)', () => {
-    const picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
-    const added: QaReport = {
+  it("내가 넣은 질문(서버 이유 '내가 추가한 질문' 또는 이 화면에서 넣음)은 눌러도 그대로", () => {
+    const mine: QaReport = {
       ...picking,
       comingBack: {
         ...comingBack,
-        next: [
-          ...comingBack.next,
-          {
-            question: '보안 인증은요?',
-            reason: '내가 추가한 질문',
-            fromPractice: 3,
-            correct: 0,
-            need: 2,
-          },
-        ],
+        next: [{ ...comingBack.next[0], reason: '내가 추가한 질문' }],
       },
     };
-    expect(nextRows(added, picks).map((row) => row.question)).toEqual([
-      '장애가 나면 몇 분 안에 복구하나요?',
-      '교육은 몇 번 하나요?',
+    const question = '장애가 나면 몇 분 안에 복구하나요?';
+    expect(pickState(mine, NO_PICKS, question)).toBe('added');
+    expect(togglePick(mine, NO_PICKS, question)).toBe(NO_PICKS);
+    const addedHere = afterAdd(NO_PICKS, ['보안 인증은요?']);
+    expect(pickState(picking, addedHere, '보안 인증은요?')).toBe('added');
+  });
+
+  it('칸의 줄: 답하지 못한 질문(체크 안 됨) 뒤에 +로 고른 질문, 보낼 것은 골라 둔 것만', () => {
+    const picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    const rows = nextRows(picking, picks);
+    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
+      ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
+      ['교육은 몇 번 하나요?', 'none', '꼬리질문'],
+      ['보안 인증은요?', 'picked', '고른 질문'],
     ]);
-    expect(pickState(added, picks, '보안 인증은요?')).toBe('added');
+    expect(questionsToAdd(rows)).toEqual(['보안 인증은요?']);
+    const more = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    expect(questionsToAdd(nextRows(picking, more))).toEqual([
+      '교육은 몇 번 하나요?',
+      '보안 인증은요?',
+    ]);
+  });
+
+  it('넣고 나면 +로 고른 줄은 칸에서 빠지고, 답하지 못한 질문은 넣었다고 표시', () => {
+    let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    const after = afterAdd(picks, ['보안 인증은요?', '교육은 몇 번 하나요?']);
+    expect(after.picked).toEqual([]);
+    expect(nextRows(picking, after).map((row) => [row.question, row.state, row.sub])).toEqual([
+      ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
+      ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
+    ]);
+    expect(pickState(picking, after, '보안 인증은요?')).toBe('added');
+  });
+
+  it("칸 제목의 수는 +로 고르거나 넣은 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
+    expect(pickedCount(nextRows(picking, NO_PICKS))).toBe(0);
+    let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    expect(pickedCount(nextRows(picking, picks))).toBe(2);
+    const after = afterAdd(picks, ['교육은 몇 번 하나요?']);
+    expect(pickedCount(nextRows(picking, after))).toBe(1); // 넣은 줄도 셈 (+로 고른 줄은 넣으면 칸에서 빠짐)
   });
 
   it("'다시 나오는 질문' 칸은 내가 넣은 질문이 있을 때만 보인다", () => {
@@ -298,10 +317,28 @@ describe('화면 표시', () => {
   });
 });
 
-describe('practiceOptionText', () => {
-  it('연습 고르기 한 줄: 끝난 날짜·시각, 가장 최근 것에는 마지막 (N번째 연습 대신, #10)', () => {
-    const item = { reportId: 12, practice: 2, practicedAt: '2026-12-02T16:21:03' };
-    expect(practiceOptionText(item, true)).toBe('12.02 16:21 연습 · 마지막');
-    expect(practiceOptionText(item, false)).toBe('12.02 16:21 연습');
+describe('연습 고르기', () => {
+  const history = [
+    { reportId: 12, practice: 1, practicedAt: '2026-12-03T17:24:00', talkId: 't2', round: 3 },
+    { reportId: 11, practice: 2, practicedAt: '2026-12-02T16:21:03', talkId: 't1', round: 2 },
+  ];
+
+  it("한 줄은 발표 리포트처럼 '몇 회차 · 날짜 시각'만 ('마지막 연습'·'연습' 없음, 12/3 피드백)", () => {
+    expect(practiceOptionText(history[0], 1)).toBe('3회차 · 12.03 17:24');
+    // 예전 서버라 회차가 없으면 목록 순서로 셈
+    expect(practiceOptionText({ ...history[1], round: undefined }, 1)).toBe('1회차 · 12.02 16:21');
+  });
+
+  it('종료 직후 연 리포트는 발표 번호·연습 번호가 같은 줄', () => {
+    expect(findPracticeItem(history, 't1', 2)?.reportId).toBe(11);
+    expect(findPracticeItem(history, 't1', 1)).toBeNull(); // 연습 번호는 발표마다 1부터라 발표 번호까지 봄
+  });
+
+  it('종료 직후 연 리포트가 마지막 연습이면 고를 수 있음 (끝난 시각까지 같아야)', () => {
+    const at = { ...report, practicedAt: '2026-12-03T08:24:00+00:00' };
+    expect(isSamePractice(at, at)).toBe(true);
+    expect(isSamePractice(at, { ...at, practicedAt: '2026-12-02T08:24:00+00:00' })).toBe(false);
+    expect(isSamePractice(at, { ...at, practice: 3 })).toBe(false);
+    expect(isSamePractice(at, null)).toBe(false);
   });
 });

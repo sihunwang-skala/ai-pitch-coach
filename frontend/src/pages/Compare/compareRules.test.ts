@@ -4,7 +4,11 @@ import { MOCK_COMPARE } from '@/mocks/compare';
 import type { CompareRound, CompareTargets } from '@/types/api';
 import {
   activeQuick,
+  labelSide,
+  labelsOverlap,
   bestRound,
+  canCompareQa,
+  qaUnavailableMessage,
   fillerCompare,
   formatMinSec,
   gazeCompare,
@@ -101,8 +105,14 @@ describe('발표 점수', () => {
     expect(bestRound([first, updated])).toBeNull();
     expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
     expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
-      [{ index: 0, score: 69 }, { index: 1, score: 74 }],
-      [{ index: 2, score: 78 }, { index: 3, score: 80 }],
+      [
+        { index: 0, score: 69 },
+        { index: 1, score: 74 },
+      ],
+      [
+        { index: 2, score: 78 },
+        { index: 3, score: 80 },
+      ],
     ]);
   });
 
@@ -204,6 +214,26 @@ describe('질의응답 지표', () => {
     ).not.toContain('FOLLOWUP');
   });
 
+  it('질의응답 리포트가 있는 회차가 2개 이상이어야 비교할 수 있음', () => {
+    expect(canCompareQa(rounds)).toBe(true);
+    const onlyOne = [first, { ...second, qa: null }, { ...third, qa: null }];
+    expect(canCompareQa(onlyOne)).toBe(false);
+    expect(canCompareQa(rounds.map((round) => ({ ...round, qa: null })))).toBe(false);
+    expect(canCompareQa([first, { ...second, qa: null }, third])).toBe(true);
+  });
+
+  it('비교할 수 없을 때 안내 — 회차 기준 문구, 고른 회차에 질의응답이 없으면 그 회차 (#316 승민 님·은주 님)', () => {
+    const onlyOne = [first, { ...second, qa: null }, { ...third, qa: null }];
+    expect(qaUnavailableMessage(onlyOne, { from: first, to: onlyOne[2] })).toContain(
+      '리허설 두 회차 이상에서 질의응답을 해야',
+    );
+    const noSecond = { ...second, qa: null };
+    expect(qaUnavailableMessage([first, noSecond, third], { from: noSecond, to: third })).toBe(
+      `${second.attemptNo}회차는 질의응답을 하지 않았어요. 질의응답을 한 두 회차를 고르면 비교할 수 있어요`,
+    );
+    expect(qaUnavailableMessage(rounds, { from: first, to: third })).toBeNull();
+  });
+
   it('한 회차라도 질의응답 연습이 없으면 비교하지 않음', () => {
     expect(qaCompare({ from: { ...first, qa: null }, to: third }, targets)).toBeNull();
   });
@@ -258,5 +288,37 @@ describe('singleTiles', () => {
       '–',
       '–',
     ]);
+  });
+});
+
+describe('labelSide — 발표 시간 막대 글자 자리', () => {
+  it('멀면 왼쪽 점은 가운데, 오른쪽 점은 점에서 시작', () => {
+    expect(labelSide(30, 70)).toBe('center');
+    expect(labelSide(70, 30)).toBe('start');
+  });
+
+  it('가까우면(6:44 · 6:47) 왼쪽 점 글자는 점 왼쪽, 오른쪽 점 글자는 점 오른쪽으로 나눔', () => {
+    expect(labelSide(44.8, 45.2)).toBe('end');
+    expect(labelSide(45.2, 44.8)).toBe('start');
+  });
+
+  it('가까운데 왼쪽 끝이면 왼쪽 점 글자를 점 왼쪽으로 못 붙임', () => {
+    expect(labelSide(5, 8)).toBe('start');
+  });
+});
+
+describe('labelsOverlap — 양끝에 몰린 두 점 (#320 승민 님)', () => {
+  it('오른쪽 끝(90·93), 왼쪽 끝(5·8), 같은 자리는 겹침 → 앞 회차 글자를 올림', () => {
+    expect(labelsOverlap(90, 93)).toBe(true);
+    expect(labelsOverlap(5, 8)).toBe(true);
+    expect(labelsOverlap(50, 50)).toBe(true);
+    // 제한 10분 · 1회차 14:00 · 2회차 14:30 → 87.5 · 93.75, 둘 다 5분 넘게 초과 → 100 · 100
+    expect(labelsOverlap(87.5, 93.75)).toBe(true);
+    expect(labelsOverlap(100, 100)).toBe(true);
+  });
+
+  it('가운데에서 가까우면 양옆으로 나뉘어 안 겹침, 멀면 안 겹침', () => {
+    expect(labelsOverlap(44.8, 45.2)).toBe(false);
+    expect(labelsOverlap(30, 70)).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import {
   pairSummary,
   pickPair,
   qaCompare,
+  qaUnavailableMessage,
   quickFrom,
   timeCompare,
   type QuickMode,
@@ -16,7 +17,7 @@ import {
 import styles from './CompareBoard.module.css';
 import { DeliveryCompareCard } from './DeliveryCompareCard';
 import { PairSummaryCard } from './PairSummaryCard';
-import { QaCompareCard } from './QaCompareCard';
+import { QaCompareCard, QaCompareUnavailable } from './QaCompareCard';
 import { ScoreCompareCard } from './ScoreCompareCard';
 
 interface CompareBoardProps {
@@ -31,6 +32,7 @@ export function CompareBoard({ rounds, targets }: CompareBoardProps) {
   const pair = pickPair(rounds, fromId, toId);
   const { from, to } = pair;
   const qa = qaCompare(pair, targets);
+  const qaNotice = qaUnavailableMessage(rounds, pair);
 
   function handleQuick(mode: QuickMode) {
     setFromId(quickFrom(rounds, to, mode).attemptId);
@@ -58,8 +60,12 @@ export function CompareBoard({ rounds, targets }: CompareBoardProps) {
         gaze={gazeCompare(pair, targets.gazeRatio)}
         keyword={keywordCompare(pair)}
       />
-      {/* 두 회차 모두 질의응답 연습이 있을 때만 */}
-      {qa !== null && <QaCompareCard fromNo={from.attemptNo} toNo={to.attemptNo} qa={qa} />}
+      {/* 질의응답을 비교할 수 없으면 이유를 알림 (질의응답을 한 회차가 2개 미만 · 고른 회차에 질의응답 없음) */}
+      {qaNotice !== null ? (
+        <QaCompareUnavailable message={qaNotice} />
+      ) : (
+        qa !== null && <QaCompareCard fromNo={from.attemptNo} toNo={to.attemptNo} qa={qa} />
+      )}
     </div>
   );
 }

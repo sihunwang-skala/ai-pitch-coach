@@ -17,6 +17,9 @@ public interface QaReportRepository extends JpaRepository<QaReport, Long> {
     // 질의응답 연습을 한 번이라도 끝내고 리포트를 받았는지 (제안 홈 ④ 완료)
     boolean existsByProposalId(Long proposalId);
 
+    // 저장한 연습 리포트 수 (연습 고르기의 'N회차')
+    long countByProposalId(Long proposalId);
+
     // 고른 연습의 리포트. 다른 제안의 번호면 빈 값
     Optional<QaReport> findByIdAndProposalId(Long id, Long proposalId);
 

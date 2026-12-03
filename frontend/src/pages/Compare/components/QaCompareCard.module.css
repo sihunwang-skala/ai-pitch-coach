@@ -215,3 +215,10 @@
   font-size: var(--font-2xs);
   color: var(--color-text-muted);
 }
+
+/* 질의응답이 2회차 미만이라 비교할 수 없을 때의 안내 */
+.empty {
+  margin: 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}

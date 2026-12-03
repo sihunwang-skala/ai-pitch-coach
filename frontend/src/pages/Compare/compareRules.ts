@@ -84,12 +84,21 @@ function sameScoreStandard(from: CompareRound, to: CompareRound): boolean {
 
 export function sameTotalBasis(from: CompareRound, to: CompareRound): boolean {
   const items = from.totalItems;
-  return sameScoreStandard(from, to) && Boolean(items?.length) && items.length === to.totalItems?.length
-    && items.every((item, index) => item === to.totalItems[index]);
+  return (
+    sameScoreStandard(from, to) &&
+    Boolean(items?.length) &&
+    items.length === to.totalItems?.length &&
+    items.every((item, index) => item === to.totalItems[index])
+  );
 }
 
 export function scoreDelta(pair: ComparePair): DeltaChip | null {
-  if (pair.from.total100 === null || pair.to.total100 === null || !sameTotalBasis(pair.from, pair.to)) return null;
+  if (
+    pair.from.total100 === null ||
+    pair.to.total100 === null ||
+    !sameTotalBasis(pair.from, pair.to)
+  )
+    return null;
   return deltaChip(pair.to.total100 - pair.from.total100, '점', true);
 }
 
@@ -106,7 +115,8 @@ export function itemScoreRows(pair: ComparePair): ItemScoreRow[] {
   const comparable = sameScoreStandard(pair.from, pair.to);
   return pair.to.items.map((item) => {
     const from = pair.from.items.find((other) => other.key === item.key)?.score100 ?? null;
-    const diff = !comparable || from === null || item.score100 === null ? null : item.score100 - from;
+    const diff =
+      !comparable || from === null || item.score100 === null ? null : item.score100 - from;
     return {
       key: item.key,
       label: item.label,
@@ -397,6 +407,28 @@ function qaBar([count, total]: [number, number]): QaBar {
   return { percent: total === 0 ? null : toPercent(count / total), fraction: `${count}/${total}` };
 }
 
+// 질의응답을 비교하려면 질의응답 리포트가 있는 회차가 이만큼 있어야 함
+export const QA_COMPARE_MIN_ROUNDS = 2;
+
+// 질의응답 리포트가 있는 회차가 2개 미만이면 질의응답은 비교할 수 없음 → 카드에 안내만 보여 줌
+export function canCompareQa(rounds: CompareRound[]): boolean {
+  return rounds.filter((round) => round.qa !== null).length >= QA_COMPARE_MIN_ROUNDS;
+}
+
+// 질의응답 지표를 비교할 수 없을 때 카드에 보여 줄 안내. 비교할 수 있으면 null (#316 승민 님·은주 님)
+// - 질의응답은 리허설 회차마다 마지막 연습 하나로 붙음 → 기준은 "질의응답 횟수"가 아니라 "질의응답을 한 회차 수"
+// - 그런 회차가 2개 이상이어도 지금 고른 두 회차 중 하나에 없으면 그 회차를 알려 줌 (예전엔 카드가 말없이 사라짐)
+export function qaUnavailableMessage(rounds: CompareRound[], pair: ComparePair): string | null {
+  if (!canCompareQa(rounds)) {
+    return '질의응답은 회차마다 마지막 연습으로 비교해요. 리허설 두 회차 이상에서 질의응답을 해야 비교할 수 있어요';
+  }
+  const missing = [pair.from, pair.to]
+    .filter((round) => round.qa === null)
+    .map((round) => `${round.attemptNo}회차`);
+  if (missing.length === 0) return null;
+  return `${missing.join('와 ')}는 질의응답을 하지 않았어요. 질의응답을 한 두 회차를 고르면 비교할 수 있어요`;
+}
+
 // 두 회차 모두 질의응답 연습이 묶여 있을 때만 (하나라도 없으면 null → 카드를 숨김)
 export function qaCompare(pair: ComparePair, targets: CompareTargets): QaCompare | null {
   const fromQa = pair.from.qa;
@@ -587,4 +619,31 @@ export function singleTiles(round: CompareRound, targets: CompareTargets): Singl
       warn: missed.length > 0 ? missedKeywordText(missed.map((keyword) => keyword.text)) : null,
     },
   ];
+}
+
+// ── 발표 시간 막대: 점 위 글자 자리 ──
+
+const LABEL_FLIP_AT = 85; // 점이 막대 오른쪽 끝에 가까우면 글자를 점 왼쪽으로 붙임 (칸 밖으로 나가지 않게)
+
+const LABEL_CLOSE_GAP = 16; // 두 점이 막대의 이 비율(%)보다 가까우면 글자를 양옆으로 나눔
+const LABEL_EDGE = 15; // 막대 왼쪽 끝에서 이 비율(%) 안이면 글자를 점 왼쪽으로 못 붙임 (칸 밖으로 나감)
+
+// 점 위 글자 자리: 더 왼쪽 점은 가운데, 더 오른쪽 점은 점에서 시작 (피그마와 같음)
+// 두 점이 가까우면(예: 6:44와 6:47) 가운데 글자와 오른쪽 글자가 겹쳐서 → 왼쪽 점 글자는 점 왼쪽으로, 오른쪽 점 글자는 점 오른쪽으로 (12/3)
+export function labelSide(at: number, other: number): 'center' | 'start' | 'end' {
+  const isLeft = at < other || (at === other && at <= 50);
+  if (Math.abs(at - other) < LABEL_CLOSE_GAP) {
+    if (isLeft) return at >= LABEL_EDGE ? 'end' : 'start';
+    return at > LABEL_FLIP_AT ? 'end' : 'start';
+  }
+  if (isLeft) return 'center';
+  return at > LABEL_FLIP_AT ? 'end' : 'start';
+}
+
+// 그래도 두 글자가 같은 쪽에 붙는지 — 가까운 두 점이 막대 양끝(예: 90·93, 5·8)에 있으면 양옆으로 못 나눔
+// 그때는 앞 회차 글자를 한 줄 위로 올림 (#320 승민 님: 둘 다 제한 시간을 넘긴 회차를 비교하면 오른쪽 끝에서 실제로 나옴)
+export function labelsOverlap(fromAt: number, toAt: number): boolean {
+  return (
+    Math.abs(fromAt - toAt) < LABEL_CLOSE_GAP && labelSide(fromAt, toAt) === labelSide(toAt, fromAt)
+  );
 }

@@ -10,6 +10,7 @@ import { paths } from '@/paths';
 import { useDocumentsQuery } from '@/queries/documents';
 import { parseId } from '@/utils/params';
 import { getDocumentNotice, type DocumentNeed } from './documentRows';
+import { useRequirementContext } from './useRequirementContext';
 import styles from './RequireDocuments.module.css';
 
 // 질의응답은 시작 전 화면이 직접 안내해서 여기서는 리허설·스크립트만
@@ -40,13 +41,18 @@ export function RequireDocuments({ need, children }: RequireDocumentsProps) {
 function Gate({ proposalId, need, children }: RequireDocumentsProps & { proposalId: number }) {
   const navigate = useNavigate();
   const documents = useDocumentsQuery(proposalId);
-  const notice = documents.data === undefined ? null : getDocumentNotice(documents.data, need);
+  const requirement = useRequirementContext(proposalId); // 제안 전략마다 필수 자료가 다름 (12/3)
+  const notice =
+    documents.data === undefined || requirement.isPending
+      ? null
+      : getDocumentNotice(documents.data, need, requirement.context);
   // 한 번 통과하면 그대로 둠 — 녹화하는 중에 문서 목록을 다시 받아도 화면이 갑자기 바뀌지 않게
   const [isPassed, setIsPassed] = useState(false);
-  if (!isPassed && documents.data !== undefined && notice === null) setIsPassed(true);
+  if (!isPassed && documents.data !== undefined && !requirement.isPending && notice === null)
+    setIsPassed(true);
 
   if (isPassed) return children;
-  if (documents.isPending) return <Loading />;
+  if (documents.isPending || requirement.isPending) return <Loading />;
   // 목록을 못 받았으면 막지 않음 (원래 화면이 스스로 오류를 보여 줌)
   if (notice === null) return children;
 

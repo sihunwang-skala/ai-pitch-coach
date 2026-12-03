@@ -566,7 +566,7 @@ class LiveQuestions:
         self.delivery += items; t = time.monotonic()
         about = " ".join(i["quote"] for i in items); known = _figures(f"{self.rfp} {self.proposal} {self.talk}")
         d = await self._safe(self.check, DSYS, f"[RFP]\n{self.view(about, 3, 9000) if self.rfp else '없음'}\n\n[제안서]\n{self.proposal}\n\n[발표 전체]\n{self.talk}\n\n[미흡한 순간]\n{prompt_rows(items)}")
-        rows = []
+        rows, src_of = [], {}
         for v in d.get("items") if isinstance(d.get("items"), list) else []:
             try: it = items[int(v["n"]) - 1]
             except Exception: continue
@@ -574,11 +574,13 @@ class LiveQuestions:
             q = " ".join(str(v.get("question", "")).split()); why = usable(q, it, known)
             if why: self.pool.rejected.append({"why": "발표 미흡 연결: " + why, "question": q, "proposal_quote": "", "talk_quote": it["quote"], "stage": "발표 미흡 연결"}); continue
             tq = str(v.get("talk_quote") or it["quote"]); tq = tq if grounded_in(tq, self.pool.docs["발표"]) else it["quote"]
-            rows.append({"kind": "발표보완", "question": q, "talk_quote": tq, "proposal_quote": "", "criterion": ""})
+            rows.append({"kind": "발표보완", "question": q, "talk_quote": tq, "proposal_quote": "", "criterion": ""}); src_of[len(rows) - 1] = it
         before = set(self.pool.q); n = self.pool.add({"questions": rows}, self.at(), "발표 미흡 연결")
-        for i in set(self.pool.q) - before:
-            r = self.pool.q[i]; src = next((it for it in items if norm(it["quote"])[:24] in norm(r["talk_quote"]) or norm(r["talk_quote"])[:24] in norm(it["quote"])), None)
-            if src: r["delivery"] = {k: src[k] for k in ("code", "label", "slide", "start", "end")}
+        from .question_queue import similarity
+        for i in set(self.pool.q) - before:                       # which weak spot made this question: by the sentence it was written from, never by the quote (neighbouring windows share one)
+            r = self.pool.q[i]; k = max(range(len(rows)), key=lambda j: similarity(r["question"], rows[j]["question"]), default=None)
+            if k is not None and similarity(r["question"], rows[k]["question"]) >= 0.8:
+                r["delivery"] = {x: src_of[k][x] for x in ("code", "label", "slide", "start", "end")}
         if getattr(self, "panel", False):
             from .panel import supervise
             await supervise(self)

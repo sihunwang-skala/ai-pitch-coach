@@ -49,7 +49,7 @@ class QaReportServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(liveSessionService.findLatestDoneTalk(7L))
+        when(liveSessionService.findCurrentTalk(7L))
                 .thenReturn(Optional.of(new LiveSessionService.QaTalkSource(3L, "abc123", "{}")));
     }
 
@@ -114,7 +114,7 @@ class QaReportServiceTest {
     @Test
     void 이전_발표를_열어도_현재_발표의_다시_출제_목록을_덮지_않음() {
         when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
-        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.of(
+        when(liveSessionService.findCurrentTalk(7L)).thenReturn(Optional.of(
                 new LiveSessionService.QaTalkSource(4L, "other", "{}")));
         when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(new QaReply(QaResult.OK, JSON.readTree(READY)));
 
@@ -225,10 +225,26 @@ class QaReportServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(old, "id", 10L);
         org.springframework.test.util.ReflectionTestUtils.setField(old, "createdAt", java.time.LocalDateTime.of(2026, 12, 1, 18, 0));
         when(qaReportStore.findRecentReports(7L)).thenReturn(List.of(withTime, old));
+        when(qaReportStore.countReports(7L)).thenReturn(2L);
 
         assertThat(service.history(7L)).containsExactly(
-                new com.captainq.coach.live.dto.QaReportHistoryItem(11L, 2, java.time.LocalDateTime.of(2026, 12, 2, 16, 21, 3)),
-                new com.captainq.coach.live.dto.QaReportHistoryItem(10L, 1, java.time.LocalDateTime.of(2026, 12, 1, 18, 0)));
+                new com.captainq.coach.live.dto.QaReportHistoryItem(11L, 2, java.time.LocalDateTime.of(2026, 12, 2, 16, 21, 3), 2, "abc123"),
+                new com.captainq.coach.live.dto.QaReportHistoryItem(10L, 1, java.time.LocalDateTime.of(2026, 12, 1, 18, 0), 1, "abc123"));
+    }
+
+    @Test
+    void 연습_목록의_회차는_전체_연습_수에서_거꾸로_셈_목록이_30개로_잘려도_맨_위가_전체_수() { // 12/3 피드백 'N회차'
+        QaReport latest = new QaReport(null, "t2", 1, "{\"practiced_at\": \"2026-12-03T08:24:00+00:00\"}");
+        org.springframework.test.util.ReflectionTestUtils.setField(latest, "id", 40L);
+        QaReport before = new QaReport(null, "t1", 3, "{\"practiced_at\": \"2026-12-02T08:24:00+00:00\"}");
+        org.springframework.test.util.ReflectionTestUtils.setField(before, "id", 39L);
+        when(qaReportStore.findRecentReports(7L)).thenReturn(List.of(latest, before));
+        when(qaReportStore.countReports(7L)).thenReturn(35L); // 목록은 최근 것만 왔지만 모두 35번 연습함
+
+        assertThat(service.history(7L)).extracting(com.captainq.coach.live.dto.QaReportHistoryItem::round)
+                .containsExactly(35, 34);
+        assertThat(service.history(7L)).extracting(com.captainq.coach.live.dto.QaReportHistoryItem::talkId)
+                .containsExactly("t2", "t1");
     }
 
     @Test
