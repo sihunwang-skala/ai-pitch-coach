@@ -74,7 +74,7 @@ class RetiredDemoAccountIntegrationTest {
             assertThat(users.findByEmail(email)).isEmpty();
             User legacy = users.saveAndFlush(User.withPassword(email, "시연 계정",
                     encoder.encode("old-test-password")));
-            Cookie oldCookie = new Cookie("captainq_auth", tokens.issue(legacy.getId(), AuthProvider.EMAIL));
+            Cookie oldCookie = new Cookie("captainq_auth", tokens.issue(legacy.getId(), AuthProvider.EMAIL, legacy.getTokenVersion()));
             jdbc.update("insert into retired_demo_account (user_id) values (?)", legacy.getId());
             mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                             .content("{\"email\":\"" + email + "\",\"password\":\"old-test-password\"}"))
@@ -87,7 +87,7 @@ class RetiredDemoAccountIntegrationTest {
 
         User personal = users.saveAndFlush(User.withPassword("verified-owner@example.com", "개인 계정",
                 encoder.encode("individual-test-password")));
-        Cookie personalCookie = new Cookie("captainq_auth", tokens.issue(personal.getId(), AuthProvider.EMAIL));
+        Cookie personalCookie = new Cookie("captainq_auth", tokens.issue(personal.getId(), AuthProvider.EMAIL, personal.getTokenVersion()));
         mvc.perform(get("/api/auth/me").cookie(personalCookie)).andExpect(status().isOk());
     }
 }
