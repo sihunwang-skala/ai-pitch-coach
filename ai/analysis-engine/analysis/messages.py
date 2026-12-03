@@ -247,11 +247,31 @@ def _take_pptx_tables(slide):
     return tables
 
 
+def _table_text(table):
+    """기존 slides_text 소비자가 각 수치의 머리글과 원문 조건을 함께 볼 수 있게 한다."""
+    headers = [" ".join(cell.split()) for cell in table["header"]]
+    used = set()
+    for row in table["rows"]:
+        parts = []
+        for col, cell in enumerate(row):
+            value = " ".join(cell.split())
+            if value:
+                header = headers[col] if col < len(headers) else ""
+                parts.append(f"{header}: {value}" if header else value)
+                used.add(col)
+        if parts:
+            yield " · ".join(parts)
+    # 값이 한 번도 없는 열이나 머리글만 있는 표도 원문의 글을 보존한다.
+    unused = [header for i, header in enumerate(headers) if header and i not in used]
+    if unused:
+        yield " · ".join(unused)
+
+
 def pptx_slides(path):
     """pptx를 풀어 슬라이드별 글자와 발표자 노트를 꺼낸다 (python-pptx 없이 XML에서 a:t).
 
     입력: pptx 파일 경로
-    출력: [{n, text: 표를 뺀 슬라이드 본문, tables: 머리글·데이터 행, notes: 노트 글자, hidden}]
+    출력: [{n, text: 슬라이드 본문과 머리글·값을 연결한 표 원문, tables: 머리글·데이터 행, notes: 노트 글자, hidden}]
     - 순서: ppt/presentation.xml의 슬라이드 목록(sldIdLst) 순서. 파일 이름(slide3.xml) 순서는 슬라이드를 옮기면
       발표 순서와 달라진다 (구현기록 34의 의심 6번, 38에서 고침). 목록을 못 읽으면 파일 이름 순서
     - 숨긴 슬라이드: 슬라이드 XML 맨 앞 <p:sld … show="0"> 이면 hidden. n은 숨긴 것도 세는 PowerPoint 번호
@@ -279,7 +299,10 @@ def pptx_slides(path):
         for i, part in enumerate(order, 1):
             slide = ET.fromstring(z.read(part))
             tables = _take_pptx_tables(slide)
-            entry = {"n": i, "text": "\n".join(_paragraphs(slide)), "tables": tables, "notes": "",
+            paragraphs = _paragraphs(slide)
+            for table in tables:
+                paragraphs.extend(_table_text(table))
+            entry = {"n": i, "text": "\n".join(paragraphs), "tables": tables, "notes": "",
                      "hidden": slide.get("show") in ("0", "false")}
             title = _pptx_title(slide, slide_height, cover)
             if not entry["hidden"]:

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from analysis.crosscheck import check_numbers
 from analysis.messages import visible_pptx_slides
 
 namespaces = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
@@ -39,6 +40,14 @@ assert hidden == 1 and [s["n"] for s in slides] == [1, 2]
 assert slides[0]["tables"] == [{"header": ["항목", "기준", "미달 시 조치"],
                                 "rows": [["정답률", "95% 이상", "원인 검토\n확대 제외"],
                                          ["응답 시간", "", "재측정"]]}]
-assert slides[0]["text"] == slides[1]["text"] == "시범 운영 점검"
+assert slides[0]["text"].splitlines() == [
+    "시범 운영 점검",
+    "항목: 정답률 · 기준: 95% 이상 · 미달 시 조치: 원인 검토 확대 제외",
+    "항목: 응답 시간 · 미달 시 조치: 재측정",
+]
+assert slides[0]["text"].count("95% 이상") == 1
+assert slides[1]["text"] == "시범 운영 점검"
 assert slides[1]["tables"] == []
+comparison = check_numbers([{"start": 2, "text": "시범 운영의 정답률 기준은 90% 이상입니다."}], slides[0]["text"])
+assert [(item["said_value"], item["doc_value"]) for item in comparison["mismatches"]] == [(90, 95)]
 print("PPTX 표의 머리글·셀·본문 분리와 실제 발표 번호 통과")
