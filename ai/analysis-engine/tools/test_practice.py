@@ -308,5 +308,18 @@ for end_word, label in (("처리", "양쪽 '처리'"), ("처리.", "이번에만
 got = P.analyze(NL_REP, "M8", "", [_w("오늘", 0.2, 0.6), _w("날씨가", 0.6, 1.0), _w("좋습니다.", 1.0, 1.6)], 2.0, "", NL_ANCHOR)["pause_comparison"]
 check("#381 이번 녹음에 두 대사가 없으면 원래 쪽 초만 → NO_COMMON_BOUNDARY", (got["status"], got["original_sec"]), ("NO_COMMON_BOUNDARY", 0.67))
 
+# #381 지원 님 리뷰 2: 메시지 인용은 10.0~12.2초, 고른 두 대사는 18초 뒤에만 — 원래 쪽 쉼을 비교에 넣지 않음
+GAP_ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 9.9), _w("메시지", 10.0, 10.6), _w("문장을", 10.6, 11.4), _w("말합니다.", 11.4, 12.2),
+            _w("한빛시", 18.0, 18.4), _w("전산실에서", 18.4, 18.9), _w("모든", 18.9, 19.2), _w("업무", 19.2, 19.5), _w("처리", 19.5, 20.0),
+            _w("다음은", 20.67, 21.0), _w("전환", 21.0, 21.2), _w("일정입니다.", 21.2, 21.55)]
+GAP_REP = {"words": GAP_ORIG, "messages": {"checks": [{"id": "M9", "text": "메시지 문장을 말합니다.", "pass": True,
+                                                       "quote": "메시지 문장을 말합니다", "t": 10.0}]}}
+GAP_CUR = [_w("한빛시", 0.2, 0.6), _w("전산실에서", 0.6, 1.1), _w("모든", 1.1, 1.4), _w("업무", 1.4, 1.7), _w("처리", 1.7, 2.2),
+           _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+res = P.analyze(GAP_REP, "M9", "", GAP_CUR, 5.0, "", NL_ANCHOR)
+check("#381 리뷰2 떨어진 곳의 두 대사 → 원래 쉼 안 씀(COMPARABLE 아님, 원래 초 없음)",
+      (res["pause_comparison"]["status"] == "COMPARABLE", res["pause_comparison"]["original_sec"]), (False, None))
+check("#381 리뷰2 원래 구간은 메시지 인용 그대로", (res["original"]["t0"], res["original"]["t1"]), (10.0, 12.2))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

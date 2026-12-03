@@ -76,6 +76,13 @@ def plan_of(timeline, message_id):
     return ""
 
 
+def _overlaps(found, span, t):
+    """찾은 두 대사(첫 단어, 끝 단어)가 메시지 구간(span, 없으면 메시지 시각 t)과 겹치나."""
+    p0, p1 = found[0]["start"], found[1]["end"]
+    t0, t1 = (span["t0"], span["t1"]) if span else (t, t)
+    return not (p0 > t1 + 0.05 or p1 < t0 - 0.05)
+
+
 def _with_plan(report, c, span, anchor):
     """메시지 구간(span)을 고른 쉼 두 대사의 구간까지 넓힘 — 두 대사가 메시지 구간과 겹치고 한 군데에서만 확인될 때만.
 
@@ -86,10 +93,10 @@ def _with_plan(report, c, span, anchor):
     found = coaching_plan.locate_pair(anchor, near)
     if found is None:
         return span
+    if not _overlaps(found, span, t):
+        return span  # 메시지 구간과 떨어진 곳의 같은 두 대사 — 이 메시지 경계로 쓰지 않음
     p0, p1 = found[0]["start"], found[1]["end"]
     t0, t1 = (span["t0"], span["t1"]) if span else (t, t)
-    if p0 > t1 + 0.05 or p1 < t0 - 0.05:
-        return span  # 메시지 구간과 떨어진 곳의 같은 두 대사 — 이 메시지 경계로 쓰지 않음
     lo, hi = min(t0, p0), max(t1, p1)
     words = [w for w in report.get("words") or [] if lo - 0.01 <= w["start"] and w["end"] <= hi + 0.01]
     return {"quote": (span or {}).get("quote") or c.get("quote") or "", "t0": round(lo, 2), "t1": round(hi, 2), "words": words}
@@ -107,8 +114,14 @@ def _plan_pause(report, message_id, anchor, cur_words):
     if not c or c.get("t") is None:
         return None
     plan = {"kind": "PAUSE", "anchor_text": anchor}
+    # 원래 쪽은 _with_plan과 같은 조건 — 두 대사가 메시지 구간과 겹칠 때만 잰다. 떨어진 곳(8초 뒤)의 같은 두 대사 쉼을
+    # 이 메시지 비교에 넣지 않음(#381 지원 님 리뷰 2)
     near = [w for w in report.get("words") or [] if c["t"] - PLAN_BEFORE <= w["start"] <= c["t"] + PLAN_AFTER]
-    orig = coaching_plan.observe_pause(plan, near)["value"]
+    found = coaching_plan.locate_pair(anchor, near)
+    orig = None
+    if found is not None and _overlaps(found, _quote_span(report, c), c["t"]):
+        pair = [w for w in near if found[0]["start"] - 0.01 <= w["start"] and w["end"] <= found[1]["end"] + 0.01]
+        orig = coaching_plan.observe_pause(plan, pair)["value"]
     cur = coaching_plan.observe_pause(plan, cur_words)["value"]
     if orig is not None and cur is not None:
         return {"status": "COMPARABLE", "original_sec": round(orig, 2), "current_sec": round(cur, 2),
