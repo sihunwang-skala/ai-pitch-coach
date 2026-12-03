@@ -239,5 +239,22 @@ try:
 finally:
     server.DATA, server._download, A.load_audio, A.transcribe, server._probe_audio = real
 
+# 12/4 W9 배포 시험(사용자 결정): content는 메시지가 담지 않은 원문 사실까지 요구하지 않음 — 고치기 전 코드면 ①②가 false
+from analysis import practice as P
+HB_SRC = "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다"
+HB_MSG = "모든 처리는 한빛시 전산실 안에서 합니다."
+check("W9① 메시지를 그대로 말함 → content true (원문의 '보내지 않는다'는 메시지에 없어 요구 안 함)",
+      P.content_check(HB_SRC, HB_MSG, HB_MSG)["ok"], True)
+check("W9② 받아쓰기가 고유명사를 틀림('3bc') → 메시지와 같은 발언이라 true",
+      P.content_check(HB_SRC, HB_MSG, "모든 처리는 3bc 전산실 안에서 합니다.")["ok"], True)
+check("W9③ 원문 근거를 통째로 말함 → true", P.content_check(HB_SRC, HB_MSG, "모든 처리는 한 비씨 전사실 내부 서버에서 하며 외부로 개인 정보를 보내지 않는다.")["ok"], True)
+check("W9④ 뜻을 바꿈('외부 클라우드 서버에서') → false", P.content_check(HB_SRC, HB_MSG, "모든 처리는 외부 클라우드 서버에서 합니다.")["ok"], False)
+check("W9⑤ 범위를 바꿈('일부 처리') → false", P.content_check(HB_SRC, HB_MSG, "일부 처리는 한빛시 전산실 안에서 합니다.")["ok"], False)
+check("W9⑥ 엉뚱한 말 → false", P.content_check(HB_SRC, HB_MSG, "오늘 날씨가 좋습니다.")["ok"], False)
+S95 = "시범 운영 기간 정답률이 95%에 못 미치는 항목은 확대하지 않는다"
+check("W9⑦ 숫자를 바꿔 말함(90%) → false", P.content_check(S95, "정답률 95%에 못 미치는 항목은 확대하지 않습니다.", "정답률 90%에 못 미치는 항목은 확대하지 않습니다.")["ok"], False)
+check("W9⑧ 메시지를 '95% 달성'으로 잘못 적고 그대로 읽음 → false (#332 리뷰 1 보호 유지)",
+      P.content_check(S95, "정답률 95% 달성", "정답률 95% 달성")["ok"], False)
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

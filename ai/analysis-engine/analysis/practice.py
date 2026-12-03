@@ -140,6 +140,51 @@ def source_of(timeline, message_id):
     return ""
 
 
+# [설계값] 받아쓰기가 원문 근거 문장을 못 찾았어도(고유명사 오인식 "한빛시"→"3bc") 발언이 메시지 글과 이만큼 비슷하면
+# 메시지가 이미 맞게 담은 원문 사실은 말한 것으로 본다. 글자 2-gram 겹침(meaning_guard._score) — W9 1번 녹음 0.6대, 엉뚱한 문장은 0.2 아래
+SAID_LIKE_MESSAGE = 0.5
+
+
+def _aspect(item):
+    """meaning_guard 결과 한 줄의 종류 — '부정: "원문" → "새 글"'은 '부정', '95% 미만 → 90% 미만'은 '95% 미만'."""
+    head = item.split(" → ")[0]
+    return head.split(":")[0] if head.startswith(("부정:", "범위:", "시점:", "지표:")) else head
+
+
+def content_check(source, message, said):
+    """원문 근거(source) 대 발언(said) — 단, 메시지 글(message)이 원래 담지 않은 원문 사실은 요구하지 않는다.
+
+    왜: content가 원문 근거 문장 전체를 요구해서, 메시지("모든 처리는 한빛시 전산실 안에서 합니다")를 그대로 말해도 메시지에 없는
+        원문의 부정("…외부로 개인정보를 보내지 않는다")이 빠졌다고 ok=false였다(12/4 W9 배포 시험, 사용자 결정).
+    어떻게: compare(source, message)에서 걸리는 종류(메시지가 담지 않거나 다르게 담은 사실)는 발언 판정에서 뺀다.
+        메시지를 "95% 달성"처럼 잘못 적고 그대로 읽는 경우(#332 지원 님 리뷰 1)는 메시지 쪽에도 같은 종류가 걸리지만,
+        숫자·경계가 바뀐 것(changed의 숫자 조각)은 빼지 않는다 — 메시지가 빠뜨린 것만 면제하고, 틀리게 적은 것은 면제하지 않음.
+        받아쓰기가 원문 문장을 통째로 못 찾았을 때는 발언이 메시지와 SAID_LIKE_MESSAGE 이상 비슷하면 메시지 판정을 따른다.
+    한계: 메시지에 없는 원문 부정을 발언이 반대로 말한 경우("…개인정보를 보냅니다")는 이 확인에서 잡지 않는다(메시지 밖 내용).
+    """
+    base = meaning_guard.compare(source or "", said)
+    if base["ok"] is None or not (message or "").strip():
+        return base
+    ref = meaning_guard.compare(source, message)
+    exempt_missing = set(ref["missing"])
+    # 부정·범위·시점처럼 메시지가 아예 담지 않은 종류만 면제. 숫자 바뀜("95% 미만 → 95% 이상")은 면제하지 않음
+    exempt_kinds = {_aspect(c) for c in ref["changed"] if _aspect(c) in ("부정", "범위", "시점")}
+    sentences = {f["sent"] for f in meaning_guard.facts(source)}
+    like_message = meaning_guard._score(message, said) >= SAID_LIKE_MESSAGE
+    missing = []
+    for m in base["missing"]:
+        if m in exempt_missing or _aspect(m) in exempt_kinds:
+            continue
+        if m in sentences and like_message and m not in ref["missing"]:
+            continue  # 원문 문장을 통째로 못 찾았지만 발언이 메시지와 같음 → 메시지 판정(ref)을 따름
+        missing.append(m)
+    changed = [c for c in base["changed"] if _aspect(c) not in exempt_kinds]
+    if like_message and any(m in sentences for m in base["missing"]):
+        # 메시지 판정을 따른 경우, 메시지가 원문과 다르게 적은 숫자·경계는 발언에도 그대로 남김
+        changed += [c for c in ref["changed"] if _aspect(c) not in exempt_kinds and c not in changed]
+    return {**base, "ok": not missing and not changed, "missing": missing, "changed": changed}
+
+
 def analyze(report, message_id, line, words, duration_sec, source=""):
     """부분 연습 결과 (C6 PracticeView.result와 같은 내용, snake_case).
 
@@ -148,7 +193,8 @@ def analyze(report, message_id, line, words, duration_sec, source=""):
     출력: {said_text, duration_sec, content, line_check, pause_comparison, pauses, rate_sps, gesture, original}
     """
     said = " ".join((w.get("word") or "").strip() for w in words).strip()
-    content = meaning_guard.compare(source or "", said)  # 근거 없음 → ok None
+    message = (message_check(report, message_id) or {}).get("text") or ""
+    content = content_check(source, message, said)  # 근거 없음 → ok None. 메시지가 담지 않은 원문 사실은 요구 안 함
     line_check = meaning_guard.compare(line or "", said)
     m = measure_words(words)
     span = original_span(report, message_id)
