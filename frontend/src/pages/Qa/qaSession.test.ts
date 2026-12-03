@@ -31,6 +31,20 @@ function run(actions: QaAction[]): QaState {
 }
 
 describe('getEnding', () => {
+  it('종료 접수 전에는 리포트를 열지 않고 접수한 현재 회차만 가리킨다', () => {
+    const pending = run([QUESTION, { type: 'LOCAL_END_PENDING' }]);
+    expect(pending.phase).toBe('ending');
+    expect(pending.reportTarget).toBeNull();
+    const receipt = qaReducer(pending, { type: 'SESSION_ENDING', talk_id: 'talk-a', practice: 3 });
+    expect(receipt.phase).toBe('ended');
+    expect(receipt.reportTarget).toEqual({ talkId: 'talk-a', practice: 3 });
+    expect(qaReducer(receipt, { type: 'LOCAL_COUNTDOWN' }).reportTarget).toBeNull();
+    expect(
+      qaReducer(pending, { type: 'SESSION_ENDING', talk_id: 'talk-a', practice: null })
+        .reportTarget,
+    ).toBeNull();
+  });
+
   it('오류 없이 끝내면 finished', () => {
     const state = run([
       { type: 'LOCAL_COUNTDOWN' },

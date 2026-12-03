@@ -226,6 +226,7 @@ try:
             reports.append(P.analyze(wav, {"exclude_restarts": False}, "시험", use_llm=False, log=lambda s: None))
         quiet, loud = reports
         check("⑭ 발표 시작 20초, 녹화 시각 유지", (loud["pre_talk"]["end"], loud["words"][0]["start"]), (20.0, 20.0))
+        check("⑭ 분당 횟수 집계 구간도 준비 구간을 제외", loud["events"]["speech_window"]["start"], 20.0)
         for name in ("spm", "hesitation_per_min", "quiet_ratio", "trailing_drop_db"):
             check(f"⑭ 준비 음량과 무관한 {name}", loud["metrics"][name]["value"], quiet["metrics"][name]["value"])
         check("⑭ 준비 음량과 무관한 실제 총점", (loud["total_100"], isinstance(quiet["total_100"], int)), (quiet["total_100"], True))

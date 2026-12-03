@@ -32,7 +32,7 @@ SPEECH = [(1.0, "안녕하십니까 한빛시 제안입니다."), (6.0, "평일 
           (64.0, "여섯 달 안에 바꾸겠습니다."), (78.0, "감사합니다.")]
 
 
-def fake_transcribe(audio, model, offset):
+def fake_transcribe(audio, model, offset, **_):  # live=True 등 키워드는 무시(구현기록 220)
     end = offset + len(audio) / A.SR
     out = []
     for t, text in SPEECH:
@@ -81,7 +81,7 @@ check("없는 세션 404", c.get("/api/live/sessions/nope/transcript").status_co
 # 앞 문장 끝 5.006초 = 다음 문장 시작. next_since를 올림(5.01)하면 '둘째 문장'이 since 앞이 되어 영영 안 나갔다
 EDGE = [(1.0, 2.0, "첫"), (2.0, 5.006, "문장입니다."), (5.006, 6.0, "둘째"), (6.0, 7.0, "문장입니다."),
         (8.0, 9.0, "셋째"), (9.0, 10.0, "문장입니다."), (12.0, 13.0, "넷째입니다.")]
-A.transcribe = lambda audio, model, offset: [{"start": a, "end": b, "word": w, "prob": 0.9} for a, b, w in EDGE
+A.transcribe = lambda audio, model, offset, **_: [{"start": a, "end": b, "word": w, "prob": 0.9} for a, b, w in EDGE
                                              if a >= offset and b <= offset + len(audio) / A.SR]
 lid = c.post("/api/live/sessions").json()["live_id"]
 send(0.0, 8.6)  # 확정 경계 6.1초 → 첫 문장만

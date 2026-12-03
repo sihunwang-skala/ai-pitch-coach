@@ -6,11 +6,13 @@
 //  - FAILED: 마지막 연습 리포트를 만들지 못함 → 회색 자리 위에 창. 닫으면 안내 카드
 // 주소가 잘못된 경우는 바깥 틀(RehearsalLayout)이 없는 화면으로 처리함
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { Loading } from '@/components';
+import { parseQaReportTarget, type QaReportTarget } from '@/lib/qaReportTarget';
+import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
-import { useQaReportQuery } from '@/queries/qaReport';
+import { useQaReportQuery, useSavedQaReportQuery } from '@/queries/qaReport';
 import { parseId } from '@/utils/params';
 import { QaReportLoading, QaReportSkeleton } from './components/QaReportLoading';
 import { QaReportView } from './components/QaReportView';
@@ -18,12 +20,36 @@ import styles from './components/QaReport.module.css';
 
 export function QaReportPage() {
   const proposalId = parseId(useParams().proposalId);
-  if (proposalId === null) return null;
+  const { search } = useLocation();
+  const target = parseQaReportTarget(search);
+  if (proposalId === null || target === null) return <NotFoundPage />;
+  if (target !== undefined) return <QaReport proposalId={proposalId} target={target} />;
+  const pickedId = parseId(new URLSearchParams(search).get('report') ?? undefined);
+  if (pickedId !== null) return <SavedQaReport proposalId={proposalId} reportId={pickedId} />;
   return <QaReport proposalId={proposalId} />;
 }
 
-function QaReport({ proposalId }: { proposalId: number }) {
-  const { data, isError, refetch } = useQaReportQuery(proposalId);
+// 고른 지난 연습: 저장해 둔 리포트를 그대로. 다음 연습 질문 고르기는 마지막 연습에서만 (서버가 지금 발표에만 넣음)
+function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId: number }) {
+  const navigate = useNavigate();
+  const { data, isError } = useSavedQaReportQuery(proposalId, reportId);
+  if (isError) {
+    return (
+      <Empty
+        title="그 연습의 리포트를 찾을 수 없어요"
+        text="마지막 연습 리포트를 볼 수 있어요."
+        action={{ label: '마지막 연습 보기', onClick: () => navigate(paths.qaReport(proposalId)) }}
+      />
+    );
+  }
+  if (data?.report == null) return <Loading />;
+  return (
+    <QaReportView key={`saved-${reportId}`} proposalId={proposalId} report={data.report} readOnly />
+  );
+}
+
+function QaReport({ proposalId, target }: { proposalId: number; target?: QaReportTarget }) {
+  const { data, isError, refetch } = useQaReportQuery(proposalId, { target });
 
   // 받아 둔 리포트가 있으면 다시 받기가 실패해도 그대로 보여 줌 (React Query는 실패해도 data를 둠 — 인서 님 #199 1).
   // 채점 중 1.5초마다 받다 한 번 실패해도 채점 중 화면 그대로, 다음 받기에서 이어짐
@@ -39,11 +65,18 @@ function QaReport({ proposalId }: { proposalId: number }) {
   if (data === undefined) return <Loading />;
   if (data.status === 'READY' && data.report !== null) {
     // 연습이 바뀌면(다른 탭에서 연습을 끝내고 다시 받음) 지난 연습에서 고른 질문을 버림 (key)
-    return <QaReportView key={data.report.practice} proposalId={proposalId} report={data.report} />;
+    return (
+      <QaReportView
+        key={`${target?.talkId ?? ''}-${data.report.practice}`}
+        proposalId={proposalId}
+        report={data.report}
+        readOnly={target !== undefined}
+      />
+    );
   }
   if (data.status === 'GRADING') return <QaReportLoading proposalId={proposalId} />;
   if (data.status === 'FAILED') return <Failed proposalId={proposalId} />;
-  return <None proposalId={proposalId} />;
+  return target ? <NotFoundPage /> : <None proposalId={proposalId} />;
 }
 
 // 끝난 연습이 아직 없음 (피그마 '질의응답 리포트 · 끝난 연습 없음 (NONE)')

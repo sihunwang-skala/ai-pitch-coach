@@ -6,6 +6,7 @@ AI(LLM)는 여기서 점수를 내지 않는다. 항목 점수 ±1 조정은 llm
 기준표 이력: v0.1~v0.6 (rubric.json의 changes, 결정기록 3·11)
 """
 import copy
+import math
 import re
 
 import numpy as np
@@ -42,6 +43,16 @@ def apply_context(rubric, context):
         r["items"]["structure"]["checks"] = [x for x in r["items"]["structure"]["checks"] if x["id"] not in skip]
     r["applied_context"] = ctx
     return r
+
+
+def round1(x):
+    """소수 1자리 사사오입(.5는 늘 올림). 점수 반올림은 모두 이것으로 (구현기록 218).
+
+    왜: 파이썬 round는 짝수 반올림인 데다 1.15가 컴퓨터에선 1.1499…라, 항목 두 개 평균이 x.x5일 때(아주 흔함) 위·아래가
+        들쭉날쭉했다 — (1.0, 1.3) → 1.1(내림), (4.1, 4.2) → 4.2(올림). 총점 0.1 = 100점으로 2.5점이라 회차 비교가 흔들린다.
+    방법: total_100과 같은 보정(+1e-9)으로 표현 오차를 넘긴 뒤 내림
+    """
+    return None if x is None else math.floor(x * 10 + 0.5 + 1e-9) / 10
 
 
 def part_score(value, p):
@@ -104,8 +115,10 @@ def score_items(metrics, rubric):
     출력: {항목 id: {label, desc, rule_score(규칙 점수), score(최종, 처음엔 규칙 점수와 같음), llm_adjust(0),
                     parts(지표별 값·점수·비중·기준·출처), evidence(근거 문장), missing(못 잰 지표), coverage(잰 비중 합),
                     in_total(종합에 넣는지), status}}
-    항목 점수 = 잰 지표들의 비중 가중 평균(못 잰 지표는 빼고 남은 비중으로 나눔), 소수 1자리.
-    기준값: 비중 합 0.5 미만만 쟀으면 항목 점수를 내지 않음(남은 지표만으로 만점이 나오는 것 방지) — 근거 기록 없음(설계값)
+    항목 점수 = 잰 지표들의 비중 가중 평균(못 잰 지표는 빼고 남은 비중으로 나눔), 소수 1자리(사사오입, round1).
+    기준값: 잰 비중이 그 항목 전체 비중의 절반 미만이면 항목 점수를 내지 않음(남은 지표만으로 만점이 나오는 것 방지) — 근거 기록 없음(설계값)
+    coverage = 잰 비중 ÷ 전체 비중(0~1). 예전엔 비중 합 절댓값이라 상황(결정 요청)이 비중을 늘리면(전달력 1.2) 같은 측정인데
+    0.5 기준을 넘나들어 총점에 들어가는 항목 수가 바뀌었다(구현기록 218)
     """
     items = {}
     for iid, item in rubric["items"].items():
@@ -120,14 +133,16 @@ def score_items(metrics, rubric):
             if s is not None:
                 wsum += p["weight"]
                 ssum += p["weight"] * s
-        # 가중치 절반 이상을 못 쟀으면 점수를 내지 않는다 (남은 지표만으로 만점이 나오는 것 방지)
-        rule = round(ssum / wsum, 1) if wsum >= 0.5 else None
+        # 비중의 절반 이상을 못 쟀으면 점수를 내지 않는다 (남은 지표만으로 만점이 나오는 것 방지). 비율로 본다(상황이 비중 합을 바꿔도 같게)
+        full = sum(p["weight"] for p in item["parts"]) or 1.0
+        share = wsum / full
+        rule = round1(ssum / wsum) if wsum > 0 and share >= 0.5 - 1e-9 else None
         evidence = [f"{x['label']} {x['value_text']} ({x['target']}) → {x['score']:.1f}점"
                     for x in parts if x["score"] is not None]
         missing = [x["label"] for x in parts if x["score"] is None]
         items[iid] = {"label": item["label"], "desc": item["desc"], "rule_score": rule,
                       "score": rule, "llm_adjust": 0, "parts": parts, "evidence": evidence,
-                      "missing": missing, "coverage": round(wsum, 2),
+                      "missing": missing, "coverage": round(share, 2),
                       "in_total": item.get("in_total", True), "status": item.get("status")}
         items[iid]["focus"] = pick_focus(items[iid])
     return items
@@ -171,7 +186,7 @@ def total_items(items, rubric):
 def total(items, rubric):
     """총점 = 총점에 넣는 항목(total_items) 점수의 평균. 하나도 없으면 None."""
     xs = [items[k]["score"] for k in total_items(items, rubric)]
-    return round(sum(xs) / len(xs), 1) if xs else None
+    return round1(sum(xs) / len(xs)) if xs else None  # 사사오입(구현기록 218)
 
 
 def total_100(total):

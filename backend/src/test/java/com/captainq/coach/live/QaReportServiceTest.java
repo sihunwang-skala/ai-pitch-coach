@@ -69,6 +69,60 @@ class QaReportServiceTest {
     }
 
     @Test
+    void 지정한_연습은_채점_중에_이전_READY를_읽지_않고_완성된_회차만_저장() {
+        when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
+        when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(
+                new QaReply(QaResult.OK, JSON.readTree("{\"talk_id\":\"abc123\",\"practice\":2,\"status\":\"grading\"}")),
+                new QaReply(QaResult.OK, JSON.readTree(READY)));
+
+        assertThat(service.getPractice(7L, "abc123", 2).status()).isEqualTo(QaReportResponse.Status.GRADING);
+        assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
+        verify(qaReportStore, never()).findLatestReport(anyLong());
+        verify(qaReportStore).saveReviewState(7L, "{\"practice\":2,\"items\":{}}");
+    }
+
+    @Test
+    void 지정한_회차가_메모리에_없으면_같은_발표와_번호로_저장된_결과만_복원() {
+        when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
+        when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(new QaReply(QaResult.NO_REPORT, null));
+        when(qaReportStore.findReport(7L, "abc123", 2)).thenReturn(Optional.empty(), Optional.of(READY));
+
+        assertThat(service.getPractice(7L, "abc123", 2).status()).isEqualTo(QaReportResponse.Status.NONE);
+        assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
+        verify(qaReportStore, never()).findLatestReport(anyLong());
+    }
+
+    @Test
+    void 다른_제안의_발표는_엔진에_요청하지_않고_다른_번호_응답은_저장하지_않음() {
+        assertThat(service.getPractice(8L, "abc123", 1).status()).isEqualTo(QaReportResponse.Status.NONE);
+        verify(qaTalkClient, never()).fetchReport(anyString(), anyInt());
+
+        when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
+        when(qaTalkClient.fetchReport("abc123", 1)).thenReturn(new QaReply(QaResult.OK, JSON.readTree(READY)));
+        assertThatThrownBy(() -> service.getPractice(7L, "abc123", 1))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.QA_UNAVAILABLE);
+        verify(qaReportStore, never()).saveReport(anyLong(), anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    void 발표를_재분석하는_동안에는_자기_제안의_저장본만_복원() {
+        when(qaReportStore.findReport(7L, "abc123", 2)).thenReturn(Optional.of(READY));
+        assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
+        verify(qaTalkClient, never()).fetchReport(anyString(), anyInt());
+    }
+
+    @Test
+    void 이전_발표를_열어도_현재_발표의_다시_출제_목록을_덮지_않음() {
+        when(liveSessionService.ownsDoneTalk(7L, "abc123")).thenReturn(true);
+        when(liveSessionService.findLatestDoneTalk(7L)).thenReturn(Optional.of(
+                new LiveSessionService.QaTalkSource(4L, "other", "{}")));
+        when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(new QaReply(QaResult.OK, JSON.readTree(READY)));
+
+        assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
+        verify(qaReportStore, never()).saveReviewState(anyLong(), anyString());
+    }
+
+    @Test
     void 연습_날짜와_대화_시간_번호를_화면_이름으로_넘김() { // Q&A #196
         String withDates = """
                 {"practice": 2, "status": "ready",
@@ -159,5 +213,36 @@ class QaReportServiceTest {
 
         assertThat(service.reviewStateFor(7L)).get()
                 .extracting(state -> state.path("practice").asInt()).isEqualTo(1);
+    }
+
+    // ── 지난 연습 고르기 (수정사항 #10 · #31) ──
+
+    @Test
+    void 연습_목록은_리포트의_끝난_시각을_한국_시간으로_없으면_저장한_시각으로() {
+        QaReport withTime = new QaReport(null, "abc123", 2, "{\"practiced_at\": \"2026-12-02T07:21:03+00:00\"}");
+        org.springframework.test.util.ReflectionTestUtils.setField(withTime, "id", 11L);
+        QaReport old = new QaReport(null, "abc123", 1, "{\"practice\": 1}"); // #196 전에 저장한 리포트
+        org.springframework.test.util.ReflectionTestUtils.setField(old, "id", 10L);
+        org.springframework.test.util.ReflectionTestUtils.setField(old, "createdAt", java.time.LocalDateTime.of(2026, 12, 1, 18, 0));
+        when(qaReportStore.findRecentReports(7L)).thenReturn(List.of(withTime, old));
+
+        assertThat(service.history(7L)).containsExactly(
+                new com.captainq.coach.live.dto.QaReportHistoryItem(11L, 2, java.time.LocalDateTime.of(2026, 12, 2, 16, 21, 3)),
+                new com.captainq.coach.live.dto.QaReportHistoryItem(10L, 1, java.time.LocalDateTime.of(2026, 12, 1, 18, 0)));
+    }
+
+    @Test
+    void 고른_지난_연습은_저장한_리포트를_그대로_돌려줌_다른_제안의_번호면_404() {
+        when(qaReportStore.findReport(7L, 11L)).thenReturn(Optional.of(READY));
+        when(qaReportStore.findReport(7L, 99L)).thenReturn(Optional.empty());
+
+        QaReportResponse saved = service.getSaved(7L, 11L);
+
+        assertThat(saved.status()).isEqualTo(QaReportResponse.Status.READY);
+        assertThat(saved.report().practice()).isEqualTo(2);
+        assertThatThrownBy(() -> service.getSaved(7L, 99L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.QA_REPORT_NOT_FOUND);
+        verify(qaTalkClient, never()).fetchReport(anyString()); // 지난 연습은 Q&A 서버에 묻지 않음
     }
 }

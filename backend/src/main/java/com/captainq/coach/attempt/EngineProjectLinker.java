@@ -4,6 +4,7 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.engine.EngineClient.ProjectSync;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageService;
@@ -43,12 +44,14 @@ public class EngineProjectLinker {
         String linkedId = proposal.getEngineProjectId();
 
         // 이미 연결된 발표 건을 그대로 쓰는지 (제목·제한 시간만 맞춤). 아니면 처음 분석이거나 엔진에서 사라져서 새로 만듦
-        boolean reused = linkedId != null
-                && engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes());
+        ProjectSync sync = linkedId == null ? ProjectSync.MISSING
+                : engineClient.updateProject(linkedId, proposal.getTitle(), proposal.getPresentationMinutes());
+        boolean reused = sync != ProjectSync.MISSING;
         String projectId = reused ? linkedId : createAndLink(proposalId, proposal, linkedId);
 
         // 자료를 최신으로 맞춤. 이미 보낸 버전 = 그대로 쓰는 발표 건이면 기록된 버전, 새로 만든 발표 건이면 아무것도 안 보낸 상태(null)
-        syncSlides(proposalId, projectId, reused ? proposal.getEngineSlidesVersion() : null);
+        syncSlides(proposalId, projectId, reused ? proposal.getEngineSlidesVersion() : null,
+                sync == ProjectSync.NEEDS_SLIDE_REEXTRACTION);
         syncScript(proposalId, projectId); // 발표 자료 다음에: 자료를 올리면 엔진이 노트로 스크립트를 덮어서
         syncText(proposalId, projectId, DocumentType.RFP, reused ? proposal.getEngineRfpVersion() : null);
         syncText(proposalId, projectId, DocumentType.PROPOSAL_DOC, reused ? proposal.getEngineProposalDocVersion() : null);
@@ -97,7 +100,7 @@ public class EngineProjectLinker {
      * 보내기가 실패해도 분석은 계속함: 발표 자료가 없어도 말하기 지표(속도·군말·시선)는 채점되고,
      * 버전을 남기지 않았으니 다음 분석 때 다시 보냄 (파일을 못 읽는 경우는 uploadSlidesOrClear)
      */
-    private void syncSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion) {
+    private void syncSlides(Long proposalId, String engineProjectId, Integer sentSlidesVersion, boolean reextractRequired) {
         // 버전만 먼저 봄 (파일은 아직 안 읽음). 올린 적 없거나 이미 보낸 버전이면 할 일 없음
         // sentSlidesVersion은 null일 수 있어서 Objects.equals
         Optional<Integer> latestVersion = documentService.findLatestVersion(proposalId, DocumentType.SLIDES);
@@ -105,7 +108,7 @@ public class EngineProjectLinker {
             clearRemovedSlides(proposalId, engineProjectId, sentSlidesVersion);
             return;
         }
-        if (Objects.equals(latestVersion.get(), sentSlidesVersion)) {
+        if (Objects.equals(latestVersion.get(), sentSlidesVersion) && !reextractRequired) {
             return;
         }
 
@@ -117,6 +120,14 @@ public class EngineProjectLinker {
                 return;
             }
             DocumentFile file = latestFile.get();
+            if (Objects.equals(file.version(), sentSlidesVersion)) {
+                if (reextractRequired) {
+                    // 읽을 수 없는 원본이면 엔진이 해당 슬라이드만 비우고 처리 완료를 기록한다.
+                    // 일반 clearSlides는 사용자가 고친 대본까지 지우므로 여기서는 호출하지 않는다.
+                    engineClient.reextractSlides(engineProjectId, file);
+                }
+                return;
+            }
             uploadSlidesOrClear(proposalId, engineProjectId, file);
             attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
         } catch (BusinessException e) {

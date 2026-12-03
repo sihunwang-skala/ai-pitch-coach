@@ -289,11 +289,16 @@ export function pickNextFocus(report: ReportView): NextFocus {
 //   2. 제안 제목에 파일 이름으로 못 쓰는 글자(\ / : * ? " < > |)가 있으면 공백 하나로 바꾸고, 공백이 여러 개면 하나로, 앞뒤 공백 빼기
 //      (Chrome은 알아서 바꿔 주지만 브라우저마다 달라서 직접 정리)
 //   3. 정리하고 나니 제목이 빈 글자면 제목 조각도 빼기
-export function printTitle(header: ReportHeader): string {
-  const title = header.proposalTitle
+// 파일 이름에 못 쓰는 글자(\ / : * ? " < > |)를 빈칸으로, 빈칸은 하나로
+export function fileSafeTitle(title: string): string {
+  return title
     .replace(/[\\/:*?"<>|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function printTitle(header: ReportHeader): string {
+  const title = fileSafeTitle(header.proposalTitle);
   const day =
     header.rehearsedAt === null ? '' : formatMonthDay(header.rehearsedAt).replace('.', '');
   // 조각을 따로 두고 빈 조각만 뺀 뒤 이음 → 날짜·제목이 없을 때 '_'가 겹치거나 끝에 남지 않음

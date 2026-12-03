@@ -1,0 +1,191 @@
+/* 내보낼 문서의 '질의응답 리포트' 칸 (QaExportSection) — 카드 모양은 ExportDocument.module.css의 .card와 같게 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cardTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.note,
+.sub {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+/* 판정 색 (화면의 질의응답 리포트와 같은 색) */
+.good {
+  --tone: var(--color-qa-good);
+  --tone-bg: var(--color-qa-good-bg);
+}
+
+.warn {
+  --tone: var(--color-qa-warn);
+  --tone-bg: var(--color-qa-warn-bg);
+}
+
+.bad {
+  --tone: var(--color-qa-bad);
+  --tone-bg: var(--color-qa-bad-bg);
+}
+
+.neutral {
+  --tone: var(--color-text-sub);
+  --tone-bg: var(--color-qa-neutral-bg);
+}
+
+/* 전체 질문 · 판정별 수 · 평균 답변 */
+.counts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  break-inside: avoid;
+}
+
+.count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--tone-bg, var(--color-qa-neutral-bg));
+}
+
+.countLabel {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.countValue {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone, var(--color-text));
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.blockTitle {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.evaluators {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evaluator,
+.set {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  break-inside: avoid; /* 종이에서 위원 카드·질문 묶음이 쪽 사이로 잘리지 않게 */
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.name {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+}
+
+.chip {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--tone-bg);
+  color: var(--tone);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.sets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 꼬리질문·끼어들기는 처음 질문 아래로 들여 씀 */
+.followup {
+  padding-left: var(--space-4);
+  border-left: var(--indicator-width) solid var(--color-border);
+}
+
+.itemHead {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--tone);
+}
+
+.question {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height);
+}
+
+.text {
+  font-size: var(--font-base);
+  line-height: var(--line-height);
+}
+
+.text .good,
+.text .improve {
+  font-weight: var(--font-weight-bold);
+}
+
+.text .good {
+  color: var(--color-qa-good);
+}
+
+.text .improve {
+  color: var(--color-qa-warn);
+}
+
+.plainList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-5);
+}

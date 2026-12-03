@@ -8,6 +8,7 @@ import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/vid
 import type { AttemptStatusResponse } from '@/types/api';
 import {
   AnalysisStartError,
+  RecordingUploadError,
   getAnalysisRestart,
   restartAnalysis,
   submitRehearsal,
@@ -370,5 +371,91 @@ describe('분석 다시 시작', () => {
       expect(call).toEqual([PROPOSAL_ID, ATTEMPT_ID, VIDEO_ID, input.timeline]);
     }
     expectNoDeleteNoReupload();
+  });
+});
+
+describe('실시간 녹화본 재업로드', () => {
+  const recording = {
+    ...input,
+    source: 'RECORDING' as const,
+    video: new Blob(['recorded bytes'], { type: 'video/mp4;codecs=avc1' }),
+    fileName: 'rehearsal.mp4',
+    contentType: 'video/mp4',
+    timeline: new Blob([
+      JSON.stringify({ frames: [{ t: 1 }], live_caption: { live_id: 'take-A' } }),
+    ]),
+  };
+
+  it('회차를 요청하기 전에 연결이 끊겨도 녹화본을 다시 올릴 수 있다', async () => {
+    vi.mocked(createAttempt).mockRejectedValueOnce(networkDown());
+    expect(await settle(submitRehearsal(PROPOSAL_ID, recording))).toBeInstanceOf(
+      RecordingUploadError,
+    );
+    expect(cancelAttempt).not.toHaveBeenCalled();
+    expect(putVideoToS3).not.toHaveBeenCalled();
+    await submitRehearsal(PROPOSAL_ID, recording);
+    expect(startAnalysis).toHaveBeenCalledTimes(1);
+  });
+
+  it('S3 연결이 끊기면 동일한 원본·타임라인으로 다시 올린 뒤 분석을 시작한다', async () => {
+    vi.mocked(putVideoToS3).mockRejectedValueOnce(coded(0, 'S3_UPLOAD_FAILED'));
+    const error = await settle(submitRehearsal(PROPOSAL_ID, recording));
+    expect(error).toBeInstanceOf(RecordingUploadError);
+    expect(getAnalysisRestart(error)).toBeNull();
+    expect(startAnalysis).not.toHaveBeenCalled();
+    await submitRehearsal(PROPOSAL_ID, recording);
+    expect(cancelAttempt).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(putVideoToS3).mock.calls.map((args) => args[1])).toEqual([
+      recording.video,
+      recording.video,
+    ]);
+    expect(requestVideoUpload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contentType: 'video/mp4', fileName: 'rehearsal.mp4' }),
+    );
+    expect(startAnalysis).toHaveBeenCalledWith(
+      PROPOSAL_ID,
+      ATTEMPT_ID,
+      VIDEO_ID,
+      recording.timeline,
+    );
+  });
+
+  it('이전 회차 취소도 실패하면 정리가 확인되기 전까지 새 회차를 만들지 않는다', async () => {
+    vi.mocked(putVideoToS3).mockRejectedValueOnce(coded(0, 'S3_UPLOAD_FAILED'));
+    vi.mocked(cancelAttempt)
+      .mockRejectedValueOnce(networkDown())
+      .mockRejectedValueOnce(networkDown())
+      .mockRejectedValueOnce(coded(404, 'ATTEMPT_NOT_FOUND'));
+    const first = await settle(submitRehearsal(PROPOSAL_ID, recording));
+    expect(first).toMatchObject({ cleanupAttemptId: ATTEMPT_ID });
+    const retry = { ...recording, cleanupAttemptId: ATTEMPT_ID };
+    expect(await settle(submitRehearsal(PROPOSAL_ID, retry))).toMatchObject({
+      cleanupAttemptId: ATTEMPT_ID,
+    });
+    expect(createAttempt).toHaveBeenCalledTimes(1);
+    await submitRehearsal(PROPOSAL_ID, retry);
+    expect(createAttempt).toHaveBeenCalledTimes(2);
+    expect(startAnalysis).toHaveBeenCalledTimes(1);
+  });
+
+  it('분석 접수 응답만 사라졌으면 새 업로드·회차 없이 기존 분석만 시작한다', async () => {
+    vi.mocked(startAnalysis).mockRejectedValueOnce(networkDown());
+    const retry = getAnalysisRestart(await settle(submitRehearsal(PROPOSAL_ID, recording)));
+    expect(retry).toMatchObject({ checkUpload: false, recording: true });
+    await restartAnalysis(PROPOSAL_ID, retry!);
+    expect(createAttempt).toHaveBeenCalledTimes(1);
+    expect(putVideoToS3).toHaveBeenCalledTimes(1);
+    expect(startAnalysis).toHaveBeenCalledTimes(2);
+  });
+
+  it('완료 확인을 다시 했는데 실제 영상이 없으면 녹화본 재업로드로 돌아간다', async () => {
+    vi.mocked(completeVideoUpload)
+      .mockRejectedValueOnce(networkDown())
+      .mockRejectedValueOnce(coded(409, 'VIDEO_UPLOAD_INCOMPLETE'));
+    const retry = getAnalysisRestart(await settle(submitRehearsal(PROPOSAL_ID, recording)));
+    expect(retry).toMatchObject({ checkUpload: true });
+    expect(await settle(restartAnalysis(PROPOSAL_ID, retry!))).toBeInstanceOf(RecordingUploadError);
+    expect(createAttempt).toHaveBeenCalledTimes(1);
+    expect(startAnalysis).not.toHaveBeenCalled();
   });
 });

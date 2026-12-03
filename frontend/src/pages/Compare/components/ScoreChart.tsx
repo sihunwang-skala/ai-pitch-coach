@@ -18,13 +18,14 @@ export function ScoreChart({ attempts, onSelect }: ScoreChartProps) {
         const isLatest = index === attempts.length - 1;
         // 100점 (서버가 반올림한 정수). 점수가 없는 회차(측정 못 함)는 '–'에 막대 없이 (#246 인서 님)
         const scoreText = attempt.score === null ? '–' : `${attempt.score}`;
+        const scoreLabel = attempt.score === null ? '점수 없음' : `${scoreText}점`;
 
         return (
           <button
             key={attempt.attemptId}
             type="button"
             className={styles.col}
-            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${attempt.score === null ? '점수 없음' : `${scoreText}점`})`}
+            aria-label={`${formatAttemptNo(attempt)} 발표 리포트 보기 (${scoreLabel})`}
             onClick={() => onSelect(attempt.attemptId)}
           >
             <span className={styles.score}>{scoreText}</span>

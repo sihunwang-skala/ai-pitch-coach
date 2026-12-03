@@ -9,13 +9,22 @@ import { MetricTable } from '@/pages/Compare/components/MetricTable';
 import { ScoreChart } from '@/pages/Compare/components/ScoreChart';
 import type { CompareView, ReportView, VideoSource } from '@/types/api';
 import { formatKoreanDate, toDateKey } from '@/utils/date';
-import { type ExportContents, sceneLine, sceneProblems } from '../exportRules';
+import {
+  type ExportContents,
+  localPracticedAt,
+  type QaExport,
+  sceneLine,
+  sceneProblems,
+} from '../exportRules';
 import { ReportSections } from '../ReportPage';
+import { QaExportSection } from './QaExportSection';
 import styles from './ExportDocument.module.css';
 
 interface ExportDocumentProps {
   proposalId: number;
-  report: ReportView;
+  report: ReportView | null; // 발표 리포트·장면을 넣을 때만 (질의응답 리포트만 내보내면 null일 수 있음)
+  qa: QaExport | null; // 질의응답 리포트를 넣을 때
+  proposalTitle: string; // 발표 리포트가 없을 때 머리에 쓸 제안 이름
   videoSource: VideoSource | null;
   contents: ExportContents;
   compare: CompareView | null;
@@ -28,6 +37,8 @@ const MAX_SCENES = 6; // 장면은 문제 구간 앞에서부터 이만큼 (종�
 export function ExportDocument({
   proposalId,
   report,
+  qa,
+  proposalTitle,
   videoSource,
   contents,
   compare,
@@ -36,15 +47,17 @@ export function ExportDocument({
 }: ExportDocumentProps) {
   const docRef = useRef<HTMLDivElement>(null);
   const calledRef = useRef(false);
-  const scenes = sceneProblems(report).slice(0, MAX_SCENES);
-  const videoId = report.header.videoId;
+  // 장면은 발표 리포트가 있을 때만 (ExportDialog가 회차가 없으면 장면을 못 고르게 함)
+  const wantsScenes = contents.scenes && report !== null;
+  const scenes = report === null ? [] : sceneProblems(report).slice(0, MAX_SCENES);
+  const videoId = report?.header.videoId ?? null;
   // 장면 그림: undefined = 자르는 중, 배열 = 끝 (못 자른 장면은 null → 글로만)
   const [frames, setFrames] = useState<(string | null)[] | undefined>(
-    contents.scenes && videoId !== null ? undefined : [],
+    wantsScenes && videoId !== null ? undefined : [],
   );
 
   useEffect(() => {
-    if (!contents.scenes || videoId === null) return;
+    if (!wantsScenes || videoId === null) return;
     let alive = true;
     void captureFrames(
       videoDownloadUrl(videoId),
@@ -57,7 +70,7 @@ export function ExportDocument({
     };
     // 장면 목록은 리포트로 정해져서, 리포트·영상이 바뀔 때만 다시 자름
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contents.scenes, videoId, report]);
+  }, [wantsScenes, videoId, report]);
 
   const ready = frames !== undefined && !compareLoading;
   const onReadyRef = useRef(onReady);
@@ -83,7 +96,11 @@ export function ExportDocument({
     };
   }, [ready]);
 
-  const { header } = report;
+  const header = report?.header ?? null;
+  // 머리: 발표 리포트를 넣으면 'N회차 리포트', 질의응답 리포트만이면 '질의응답 리포트'
+  const withAttempt = header !== null && (contents.report || contents.scenes || contents.compare);
+  const qaWhen = qa === null ? null : localPracticedAt(qa.practicedAt);
+  const practicedOn = withAttempt ? header.rehearsedAt : qaWhen;
   const today = toDateKey(new Date()); // 브라우저 날짜 (UTC로 만들면 한국 아침엔 하루 전이 나옴)
   const capturedAny = frames?.some((frame) => frame !== null) ?? false;
 
@@ -91,15 +108,17 @@ export function ExportDocument({
     <div className={styles.offscreen} aria-hidden="true">
       <div ref={docRef} className={styles.doc}>
         <header className={styles.head}>
-          <p className={styles.eyebrow}>{header.proposalTitle}</p>
-          <h1 className={styles.title}>{header.attemptNo}회차 리포트</h1>
+          <p className={styles.eyebrow}>{withAttempt ? header.proposalTitle : proposalTitle}</p>
+          <h1 className={styles.title}>
+            {withAttempt ? `${header.attemptNo}회차 리포트` : '질의응답 리포트'}
+          </h1>
           <p className={styles.meta}>
-            {header.rehearsedAt !== null && `${formatKoreanDate(header.rehearsedAt)} 연습 · `}
+            {practicedOn !== null && `${formatKoreanDate(practicedOn)} 연습 · `}
             {formatKoreanDate(today)} 내보냄
           </p>
         </header>
 
-        {contents.report && (
+        {contents.report && report !== null && (
           <ReportSections
             proposalId={proposalId}
             report={report}
@@ -108,7 +127,9 @@ export function ExportDocument({
           />
         )}
 
-        {contents.scenes && (
+        {contents.qa && qa !== null && <QaExportSection qa={qa} />}
+
+        {wantsScenes && (
           <section className={styles.card}>
             <h2 className={styles.cardTitle}>발표 영상의 문제 구간 장면</h2>
             {scenes.length === 0 && <p className={styles.note}>짚을 구간이 없어요.</p>}
