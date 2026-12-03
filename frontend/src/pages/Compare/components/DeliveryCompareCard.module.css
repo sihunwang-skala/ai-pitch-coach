@@ -23,13 +23,14 @@
   color: var(--color-text-sub);
 }
 
+/* 칩은 글자 너비를 지킴 — 칸이 좁아지면 칩 대신 막대가 줄어듦 (칩이 카드 밖으로 나가지 않게) */
 .timeChips {
   display: flex;
-  flex: 1 1 0;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1-5);
-  min-width: 0;
+  min-width: max-content;
 }
 
 .timePlain {
@@ -164,7 +165,7 @@
   color: var(--color-compare-alert);
 }
 
-/* 가까운 두 점이 막대 끝에 몰려 양옆으로 못 나눌 때 앞 회차 글자를 한 줄 위로 (compareRules.labelsOverlap) */
+/* 두 점이 가까우면 앞 회차 글자를 한 줄 위로 (compareRules.labelsOverlap) */
 .labelLift {
   top: calc(var(--space-3) * -1);
 }
