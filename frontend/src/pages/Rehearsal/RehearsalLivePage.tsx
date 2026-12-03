@@ -102,9 +102,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const isOverLimit = recorder.elapsedSec > limitSec;
   // 둘 중 하나만 오류를 가짐 (다시 시작할 때 올리기 쪽 오류를 비움)
   const failure = finishError ?? restart.error ?? submit.error;
-  const canDiscard =
-    finishError !== null ||
-    (failure instanceof RecordingUploadError && failure.cleanupAttemptId === undefined);
+  const canDiscard = finishError !== null || failure instanceof RecordingUploadError;
   const restartInfo = getAnalysisRestart(failure); // 있으면 '발표 끝내기' 자리에 '분석 다시 시작'
 
   const progress = Math.min(1, recorder.elapsedSec / limitSec);
@@ -114,6 +112,18 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const isCounting = isArmed && status === 'ready' && recorder.state === 'idle';
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
+
+  function handleDiscard() {
+    if (busy.current) return;
+    if (
+      failure instanceof RecordingUploadError &&
+      failure.cleanupAttemptId !== undefined &&
+      !window.confirm('정리되지 않은 회차가 남을 수 있어요. 녹화본을 버리고 새로 시작할까요?')
+    ) {
+      return;
+    }
+    onNewTake();
+  }
 
   async function handleFinishOrUpload() {
     if (busy.current) return;
@@ -269,7 +279,12 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
               {hasStarted ? (
                 <>
                   {canDiscard && recorder.state === 'stopped' ? (
-                    <button type="button" className={shared.outline} onClick={onNewTake}>
+                    <button
+                      type="button"
+                      className={shared.outline}
+                      disabled={isFinishing || submit.isPending || restart.isPending}
+                      onClick={handleDiscard}
+                    >
                       녹화 버리고 다시 시작
                     </button>
                   ) : (
