@@ -1,7 +1,7 @@
-"""엔진 크기 한도를 백엔드·화면과 같게 (12/3, 인서 #294: 문서 300MB·영상 3GiB).
+"""엔진 크기 한도를 백엔드·화면보다 조금 크게 (12/3, 인서 #294: 문서 300MB·영상 3GiB).
 
 무엇
-  ① 기본값: MEDIA_MAX_MB 3072(영상 3GiB), EXTRACT_MAX_MB 300(RFP·제안서 300MB)
+  ① 기본값: MEDIA_MAX_MB 3584(영상 3GiB + 512MB), EXTRACT_MAX_MB 320(RFP·제안서 300MB + 20MB) — 백엔드 한도보다 커야 함
   ② /api/extract: 한도를 넘으면 400 "…MB 넘는 파일은 받지 않음", 한도 안이면 그대로 읽음(1MB 넘어 디스크 임시 파일이 된 파일도)
   ③ hwpx·docx·pdf·txt가 임시 파일 그대로(통째로 읽지 않고) 읽힘 — 1MB 넘는 파일로 Starlette가 디스크에 둔 경우
   ④ 바이트로 부르던 예전 호출(H.hwpx_text(bytes)·M.docx_text(bytes))도 그대로 됨
@@ -43,8 +43,9 @@ def hwpx(text, pad=0):
     return buf.getvalue()
 
 
-check("① 영상 한도 기본 3072MB", server.MEDIA_MAX_MB, 3072)
-check("① 글 뽑기 한도 기본 300MB", server.EXTRACT_MAX_MB, 300)
+check("① 영상 한도 기본 3584MB", server.MEDIA_MAX_MB, 3584)
+check("① 글 뽑기 한도 기본 320MB", server.EXTRACT_MAX_MB, 320)
+check("① 엔진 한도 > 백엔드 한도(영상 3GiB·문서 300MB)", (server.MEDIA_MAX_MB > 3072, server.EXTRACT_MAX_MB > 300), (True, True))
 
 c = TestClient(server.app)
 BODY = "한빛시 민원 안내 서비스 구축 사업 제안요청서 본문입니다. 평가 항목과 배점은 아래 표와 같습니다."

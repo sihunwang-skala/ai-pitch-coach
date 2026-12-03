@@ -56,12 +56,15 @@ MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "skala-gj-finalproj-g3-1")
 MEDIA_PREFIX = os.environ.get("MEDIA_PREFIX", "videos/")
 MEDIA_URL_HOSTS = [h.strip().lower() for h in os.environ.get("MEDIA_URL_HOSTS", "").split(",") if h.strip()]  # 로컬 시험용: 정확히 같은 호스트면 버킷 검사 생략
 MEDIA_URL_ALLOW_HTTP = os.environ.get("MEDIA_URL_ALLOW_HTTP") == "1"  # 로컬 시험용. 배포는 https만
-# 영상 크기 한도(MB). 3072 = 백엔드·화면 영상 한도 3GiB(VideoService.MAX_SIZE_BYTES, #294)와 같게 — 엔진이 더 작으면
-# 백엔드가 받은 2~3GiB 영상이 엔진에서 "넘음"으로 실패한다(12/3 한도 통일, 예전 2048). 임시 디스크(MEDIA_TMP_DIR emptyDir)도 이보다 넉넉해야 함
-MEDIA_MAX_MB = int(os.environ.get("MEDIA_MAX_MB", "3072"))
-# RFP·제안서 글 뽑기(/api/extract) 크기 한도(MB). 300 = 백엔드·화면 문서 한도(DocumentStorage.MAX_SIZE_BYTES, #294)와 같게.
-# 예전 80MB면 80~300MB 문서가 엔진 400 → 백엔드가 "사용자 파일 문제"로 보고 빈 글을 넣어, 숫자 대조·질의응답에 글이 안 들어갔다(12/3)
-EXTRACT_MAX_MB = int(os.environ.get("EXTRACT_MAX_MB", "300"))
+# 영상 크기 한도(MB). 3584 = 백엔드·화면 영상 한도 3GiB(3072MB, VideoService.MAX_SIZE_BYTES, #294) + 여유 512MB.
+# 엔진은 늘 백엔드보다 조금 크게 둔다: 크기 초과는 백엔드가 먼저 막아 사용자에게 알맞은 문구("3GB까지")가 나가고,
+# 엔진에서 막히는 일(뒤늦은 분석 실패)이 없게. 예전 2048은 백엔드 1GiB보다 컸는데, #294로 백엔드가 올라가며 거꾸로 됨(12/3).
+# 임시 디스크(MEDIA_TMP_DIR emptyDir)도 이보다 넉넉해야 함(두 건이 같이 받으면 2배)
+MEDIA_MAX_MB = int(os.environ.get("MEDIA_MAX_MB", "3584"))
+# RFP·제안서 글 뽑기(/api/extract) 크기 한도(MB). 320 = 백엔드·화면 문서 한도 300MB(DocumentStorage.MAX_SIZE_BYTES, #294) + 여유 20MB
+# (영상과 같은 이유로 백엔드보다 조금 크게). 예전 80MB면 80~300MB 문서가 엔진 400 → 백엔드가 "사용자 파일 문제"로 보고
+# 빈 글을 넣어, 숫자 대조·질의응답에 글이 안 들어갔다(12/3)
+EXTRACT_MAX_MB = int(os.environ.get("EXTRACT_MAX_MB", "320"))
 # 영상 길이 상한(분). 넘으면 받아 적기·AI 판정 전에 실패로 끝낸다 — 긴 영상 한 건이 GPU·OpenAI 비용을 크게 쓰지 않게(팀 사용량 제한 2번, 11/30).
 # 20분: 팀 시험 영상은 15분까지(결정기록 27)이고 실제 제안 발표는 그보다 짧아, 여유를 두고 20분. 0이면 확인하지 않는다
 MAX_VIDEO_MIN = float(os.environ.get("MAX_VIDEO_MIN", "20"))
@@ -1577,7 +1580,7 @@ async def extract_text(file: UploadFile = File(...)):
       표는 행마다 " | "). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.
     DOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
-    # 크기는 받은 임시 파일에서 재고, 통째로 메모리에 읽지 않는다(300MB까지 받게 되어서, 12/3). Starlette가 1MB 넘는 올림 파일은
+    # 크기는 받은 임시 파일에서 재고, 통째로 메모리에 읽지 않는다(320MB까지 받게 되어서, 12/3). Starlette가 1MB 넘는 올림 파일은
     # 디스크 임시 파일에 두므로 hwp·hwpx·docx·pdf는 그 파일을 그대로 읽는다. 글 파일(txt·md)만 바이트로 읽는다
     src = file.file
     src.seek(0, 2)
