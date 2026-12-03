@@ -105,6 +105,8 @@ function isUnknownOutcome(error: unknown): boolean {
 // 잠깐 안 닿은 것 — 같은 단계를 다시 하면 될 수 있음. 서버는 실패하면 잡아 둔 것을 풀어 둠
 // 엔진이 받았는데 답만 사라졌어도 같은 회차·영상이면 같은 멱등 키라 같은 작업을 돌려줌
 const TRANSIENT_CODES = new Set([
+  'DOCUMENT_PROCESSING_BUSY', // 문서가 준비되면 같은 회차에서 분석을 다시 접수
+  'MULTIPART_UPLOAD_BUSY', // 본문 접수 전 거절된 업로드
   'ENGINE_UNAVAILABLE', // 502
   'ENGINE_BUSY', // 503
   'ENGINE_TIMEOUT', // 504

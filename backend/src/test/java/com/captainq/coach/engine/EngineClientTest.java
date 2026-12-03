@@ -139,7 +139,7 @@ class EngineClientTest {
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "0"));
 
         assertThatThrownBy(() -> engineClient.uploadSlides("p1", slides))
-                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_PROCESSING_BUSY);
         server.verify();
     }
 

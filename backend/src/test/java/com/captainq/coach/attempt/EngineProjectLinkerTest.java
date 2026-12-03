@@ -15,6 +15,8 @@ import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.script.ScriptService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 
 import java.nio.file.Path;
@@ -119,6 +121,21 @@ class EngineProjectLinkerTest {
     private static final Path NO_FILE = Path.of("시험용-없는-임시-파일");
 
     private final DocumentFile slidesV2 = new DocumentFile("발표자료.pptx", 2, NO_FILE);
+
+    @ParameterizedTest
+    @EnumSource(value = DocumentType.class, names = {"SLIDES", "RFP", "PROPOSAL_DOC"})
+    void 문서_자리가_없으면_최신_문서_없이_분석을_계속하지_않는다(DocumentType type) {
+        when(proposal.getEngineProjectId()).thenReturn("p1");
+        when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
+        when(documentService.findLatestVersion(7L, type)).thenReturn(Optional.of(2));
+        when(documentService.findLatestFile(7L, type))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY));
+        assertThatThrownBy(() -> linker.ensureProject(7L))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        verify(attemptService, never()).saveEngineSlidesVersion(anyLong(), anyString(), any(), any());
+        verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), any());
+    }
 
     @Test
     void 발표_자료_처음_연결하면_최신_발표_자료를_보내고_버전을_남김() {

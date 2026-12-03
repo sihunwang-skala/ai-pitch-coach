@@ -297,21 +297,21 @@ public class EngineClient {
     // 엔진이 문서 처리 자리를 배정하기 전에 보낸 503만 한 번 다시 보낸다.
     // 같은 임시 파일을 다시 열 수 있다. 타임아웃처럼 처리 여부가 모호한 경우에는 재전송하지 않는다.
     private <T> T retryBusyDocument(Supplier<T> request) {
-        try {
-            return request.get();
-        } catch (HttpServerErrorException.ServiceUnavailable busy) {
-            HttpHeaders headers = busy.getResponseHeaders();
-            String delay = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
-            if (delay == null || !delay.matches("[0-5]")) {
-                throw busy;
-            }
+        for (int attempt = 1; ; attempt++) {
             try {
-                Thread.sleep(Duration.ofSeconds(Integer.parseInt(delay)));
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw busy;
+                return request.get();
+            } catch (HttpServerErrorException.ServiceUnavailable busy) {
+                HttpHeaders headers = busy.getResponseHeaders();
+                String delay = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
+                if (delay == null || !delay.matches("[0-5]")) throw busy;
+                if (attempt == 2) throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+                try {
+                    Thread.sleep(Duration.ofSeconds(Integer.parseInt(delay)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+                }
             }
-            return request.get();
         }
     }
 

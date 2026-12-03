@@ -134,6 +134,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
             }
         } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
         }
@@ -202,6 +203,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
             }
         } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
         }
