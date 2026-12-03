@@ -35,6 +35,9 @@ qa-talk: # 꼬리질문(Q&A) 서버 (배포 제안 http://qa-service:8080) — �
   llm: ${QA_LLM:}       # /api/talk/start의 llm. 비어 있으면 Q&A 기본값(openai:gpt-6-luna)
   helper: ${QA_HELPER:} # /api/talk/start의 helper. 비어 있으면 Q&A 기본값(same)
 
+engine-archive: # 엔진 데모 영상·Q&A 답 녹음 보관 (내부 주소 /internal/engine-archive, #198). 비어 있으면 다 막음(403)
+  token: ${ENGINE_ARCHIVE_TOKEN:} # X-Archive-Token 헤더. 환경 변수(k8s Secret)로만, 엔진과 같은 값
+
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

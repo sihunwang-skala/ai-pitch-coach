@@ -1,5 +1,5 @@
 // src/router.tsx — 라우트 정의 (주소 → 화면 연결). 주소를 만드는 함수는 src/paths.ts
-// 화면 구성과 순서는 피그마 v4 기준. PlaceholderPage는 각 담당자가 자기 화면으로 바꿈
+// 화면 구성과 순서는 피그마 기준. 줄 끝 이름은 그 화면 담당자
 import { createBrowserRouter } from 'react-router';
 import { MainLayout } from '@/layouts/MainLayout';
 import { ProposalLayout } from '@/layouts/ProposalLayout';
@@ -55,7 +55,7 @@ export const router = createBrowserRouter([
         path: '/proposals/:proposalId',
         element: <ProposalLayout />,
         children: [
-          { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
+          { index: true, element: <ProposalHomePage /> }, // 승민 — 제안 홈 (준비 단계 ①~④)
           { path: 'documents', element: <DocumentsPage /> }, // 인서 — 자료 올리기
           {
             path: 'script',

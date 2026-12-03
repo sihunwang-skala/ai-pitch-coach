@@ -127,7 +127,7 @@ public class QaReportService {
      */
     public QaReportView.ComingBack nextRound(Long proposalId, QaNextRoundRequest request) {
         liveSessionService.checkProposal(proposalId);
-        LiveSessionService.QaTalkSource source = liveSessionService.findLatestDoneTalk(proposalId)
+        LiveSessionService.QaTalkSource source = liveSessionService.findCurrentTalk(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.QA_TALK_NOT_READY));
         QaReply reply = qaTalkClient.nextRound(source.talkId(), request.addOrEmpty(), request.removeOrEmpty());
         if (reply.result() == QaResult.UNKNOWN_TALK) {
@@ -156,7 +156,7 @@ public class QaReportService {
 
     // 마지막 발표의 리포트를 받아 봄. 다 만든 것이면 리포트·기록을 저장. Q&A가 줄 게 없으면 빈 Optional (→ 저장해 둔 것으로)
     private Optional<QaReportResponse> fetchAndSave(Long proposalId) {
-        Optional<LiveSessionService.QaTalkSource> source = liveSessionService.findLatestDoneTalk(proposalId);
+        Optional<LiveSessionService.QaTalkSource> source = liveSessionService.findCurrentTalk(proposalId);
         if (source.isEmpty()) {
             return Optional.empty();
         }
@@ -180,7 +180,7 @@ public class QaReportService {
         int practice = body.path("practice").asInt(0);
         saveReport(proposalId, talkId, practice, body);
         // 과거 발표의 리포트를 열어도 현재 발표의 다시 출제 목록을 덮지 않는다.
-        if (!checkCurrentTalk || liveSessionService.findLatestDoneTalk(proposalId)
+        if (!checkCurrentTalk || liveSessionService.findCurrentTalk(proposalId)
                 .map(source -> talkId.equals(source.talkId())).orElse(false)) {
             saveReviewState(proposalId, body.path("review_state"));
         }
