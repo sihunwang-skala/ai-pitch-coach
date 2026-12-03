@@ -28,4 +28,7 @@ export const queryKeys = {
   coachOpener: (proposalId: number, attemptId: number | null) =>
     ['coachOpener', proposalId, attemptId] as const,
   rubric: (version: string) => ['rubric', version] as const,
+  // 이 문장 다시 말하기 — 회차·메시지별 연습 목록
+  practices: (proposalId: number, attemptId: number, messageId: string) =>
+    ['practices', proposalId, attemptId, messageId] as const,
 };
