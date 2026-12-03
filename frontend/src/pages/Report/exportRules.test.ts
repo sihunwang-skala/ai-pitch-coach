@@ -276,9 +276,9 @@ describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
 
   it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)도 짚음', () => {
     const text = overallText(FULL, 'PERSUASIVE');
-    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
+    expect(text).toContain('[전략별 · 설득형 제안 발표]');
     expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(
-      text.indexOf('[전략별 · 공격적·설득형 발표]'),
+      text.indexOf('[전략별 · 설득형 제안 발표]'),
     );
     expect(text).toContain('48초');
   });
@@ -293,7 +293,7 @@ describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
   it('발표 리포트를 넣으면 점수보다 앞에, 안 넣으면 없음', () => {
     const text = exportText(FULL, { ...NONE, report: true }, null, null, 'A', 'PERSUASIVE');
     expect(text).toContain('■ 발표 리포트\n종합 평가\n[말 · 시선 · 행동]');
-    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
+    expect(text).toContain('[전략별 · 설득형 제안 발표]');
     expect(text.indexOf('종합 평가')).toBeLessThan(text.indexOf('이번 발표 점수'));
     expect(
       exportText(FULL, { ...NONE, scenes: true }, null, null, 'A', 'PERSUASIVE'),

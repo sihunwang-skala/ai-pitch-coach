@@ -3,6 +3,7 @@
 // → 상태 확인마다 단계가 QUEUED → TRANSCRIBING → MEASURING → REPORTING → 5번째에 DONE
 // (실제 서버처럼 stage는 상태 확인에서만 옴. 만들기·분석 시작 응답은 null)
 import { ApiError } from '@/api/client';
+import { withMockScenes } from './reportScenes';
 import type {
   AnalysisStage,
   AttemptImportResponse,
@@ -195,11 +196,16 @@ export function mockGetReport(attemptId: number): Promise<ReportView> {
     attemptNo,
     total100: MOCK_REPORT.score.total100,
   });
-  return delay({
-    ...MOCK_REPORT,
-    header: { ...MOCK_REPORT.header, attemptId, attemptNo },
-    score: { ...MOCK_REPORT.score, history },
-  });
+  // 장면·체크 칸(C5)은 회차마다 다른 모양 — mocks/reportScenes.ts
+  const report: ReportView = withMockScenes(
+    {
+      ...MOCK_REPORT,
+      header: { ...MOCK_REPORT.header, attemptId, attemptNo },
+      score: { ...MOCK_REPORT.score, history },
+    },
+    attemptNo,
+  );
+  return delay(report);
 }
 
 export const MOCK_IMPORT_CANDIDATES: ImportCandidate[] = [

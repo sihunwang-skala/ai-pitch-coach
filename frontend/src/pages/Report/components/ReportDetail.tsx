@@ -1,0 +1,165 @@
+// pages/Report/components/ReportDetail.tsx — 리포트의 접힌 상세 (W-F2, 작업 명세 F3)
+// 첫 화면에는 고칠 것 세 장만, 기준·근거·점수는 여기서 펼쳐 봄
+// ① 그 회차에 쓴 유형별 확인 항목(설득형 R1·R2 / 청중 참여형 P1·P2)
+// ② 메시지별 결과 — 시각(누르면 원음) 또는 보류 사유, 고른 목표, '이 문장 다시 말하기'
+// ③ 근거 카드 셋(빠뜨린 메시지 · 숫자 대조 · 내 말버릇) — 숫자 대조의 시각을 누르면 그 발언부터 재생
+// ④ 항목별 점수(배점). 점수 영역(이번 발표 점수 · 회차별 종합 점수)은 첫 화면에 둠 (12/3 인서 님)
+import { useId, useState } from 'react';
+import shared from '@/pages/Rehearsal/shared.module.css';
+import { checkRows, contextLabel, messageRows, observationText } from '../coachingRules';
+import type { ReportWithScenes } from '../sceneTypes';
+import { EvidenceCards, SeekButton } from './EvidenceCards';
+import { ItemScores } from './ItemScores';
+import styles from './ReportDetail.module.css';
+
+interface ReportDetailProps {
+  report: ReportWithScenes;
+  canSeek: boolean;
+  onSeek: (sec: number) => void;
+  onPractice: ((messageId: string) => void) | null; // 내보내기 문서에서는 null
+  defaultOpen?: boolean; // 내보내기(PDF·그림)는 펼친 채로
+}
+
+export function ReportDetail({
+  report,
+  canSeek,
+  onSeek,
+  onPractice,
+  defaultOpen = false,
+}: ReportDetailProps) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+  const panelId = useId();
+
+  return (
+    <section className={styles.detail}>
+      <h2 className={styles.heading}>
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-expanded={isOpen}
+          aria-controls={panelId}
+          onClick={() => setIsOpen((open) => !open)}
+        >
+          <span>자세히 보기 · 기준 · 근거 · 항목별 점수</span>
+          <span className={styles.toggleHint}>{isOpen ? '접기 ⌃' : '펼쳐 보기 ⌄'}</span>
+        </button>
+      </h2>
+      {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
+      <div id={panelId} className={styles.panel} hidden={!isOpen}>
+        <StrategyChecks report={report} />
+        <MessageList report={report} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
+        <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
+        <EvidenceCards evidence={report.evidence} canSeek={canSeek} onSeek={onSeek} />
+        <ItemScores
+          items={report.items}
+          score={report.score}
+          evidence={report.evidence}
+          canSeek={canSeek}
+          onSeek={onSeek}
+          withEvidence={false}
+        />
+      </div>
+    </section>
+  );
+}
+
+// ① 유형별 확인 항목 — 지금 제안의 유형이 아니라 그 회차를 분석할 때 쓴 기준(report.context)
+function StrategyChecks({ report }: { report: ReportWithScenes }) {
+  const rows = checkRows(report);
+  return (
+    <section className={styles.card}>
+      <h3 className={styles.cardTitle}>{contextLabel(report.context)} 확인 항목</h3>
+      {rows.length === 0 ? (
+        <p className={styles.sub}>이 회차에는 유형별 확인 항목이 없어요.</p>
+      ) : (
+        <ul className={styles.list}>
+          {/* 같은 항목(P1 질문 여러 번)이 여러 줄일 수 있어서 순서를 붙임 */}
+          {rows.map((row, index) => (
+            <li key={`${index}-${row.id}`} className={styles.item}>
+              <p className={styles.itemHead}>
+                <span className={`${shared.chip} ${shared[row.tone]}`}>{row.status}</span>
+                <span className={styles.itemLabel}>{row.label}</span>
+              </p>
+              {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
+              {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
+              {row.note !== null && <p className={styles.sub}>{row.note}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// ② 메시지별 결과
+function MessageList({
+  report,
+  canSeek,
+  onSeek,
+  onPractice,
+}: {
+  report: ReportWithScenes;
+  canSeek: boolean;
+  onSeek: (sec: number) => void;
+  onPractice: ((messageId: string) => void) | null;
+}) {
+  const rows = messageRows(report);
+  if (rows.length === 0) return null;
+  return (
+    <section className={styles.card}>
+      <h3 className={styles.cardTitle}>메시지별 결과</h3>
+      <ul className={styles.list}>
+        {rows.map((row) => (
+          <li key={row.messageId} className={styles.item}>
+            <p className={styles.itemLabel}>“{row.text ?? '메시지 글을 찾지 못했어요'}”</p>
+            <p className={styles.sub}>
+              {row.t0 === null ? (
+                row.hold
+              ) : (
+                <SeekButton sec={row.t0} label="장면 보기" canSeek={canSeek} onSeek={onSeek} />
+              )}
+            </p>
+            {row.observed !== null && <p className={styles.sub}>{row.observed}</p>}
+            {row.plan !== null && (
+              <PlanBox instruction={row.plan.instruction} observation={row.observation} />
+            )}
+            {onPractice !== null && (
+              <button
+                type="button"
+                className={styles.practice}
+                onClick={() => onPractice(row.messageId)}
+              >
+                이 문장 다시 말하기
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const RESULT_TONE = { OBSERVED: 'good', NOT_OBSERVED: 'warn', UNAVAILABLE: 'neutral' } as const;
+
+// 내가 고른 목표와 그 결과 칩
+function PlanBox({
+  instruction,
+  observation,
+}: {
+  instruction: string;
+  observation: ReturnType<typeof messageRows>[number]['observation'];
+}) {
+  return (
+    <div className={styles.plan}>
+      <p className={styles.planHead}>
+        <span className={styles.planLabel}>고른 목표</span>
+        {instruction}
+      </p>
+      {observation !== null && (
+        <span className={`${shared.chip} ${shared[RESULT_TONE[observation.status]]}`}>
+          {observationText(observation)}
+        </span>
+      )}
+    </div>
+  );
+}

@@ -1,7 +1,6 @@
-// pages/Report/overallRules.ts — 리포트 맨 위 '종합 평가'의 문장 규칙 (12/3 멘토링: "무엇을 고칠지 짧고 직설적으로")
-// 탭 1 '말 · 시선 · 행동': 구간 지적(alerts)·말버릇·시간으로 고칠 점을 많은 것부터
-// 탭 2 '전략별 평가': 제안 전략(발표 종류)마다 따로 보는 것 — 빠뜨린 메시지·숫자·말끝·시선
-// ※ 지금은 리포트에 이미 있는 값으로 화면이 문장을 만듦. 엔진이 전략별 종합 평가를 주게 되면 그 글을 먼저 씀 (엔진 작업, 은주 님)
+// pages/Report/overallRules.ts — 리포트 요약 규칙: 구간 지적(alerts)·말버릇·시간으로 고칠 점을 많은 것부터 (12/3 멘토링: "무엇을 고칠지 짧고 직설적으로")
+// 리포트 첫 화면(coachingRules)이 엔진 장면이 없는 회차(옛 리포트 포함)에 이 규칙을 세 장 안에서 씀 (작업 명세 F3)
+// 전략별 평가(strategyVerdict)는 화면에서 뺌(W-F2) — 유형별 기준은 상세의 확인 항목으로. 함수는 글자만 복사(#315)용으로 남김
 import type { PresentationStrategy, ReportAlert, ReportView } from '@/types/api';
 import { formatDuration } from '@/utils/duration';
 
@@ -20,9 +19,7 @@ export interface Verdict {
   lines: VerdictLine[];
 }
 
-const MAX_LINES = 5; // 박스가 길어지지 않게. 많이 걸린 것부터
-
-// ── 탭 1: 말 · 시선 · 행동 ──
+const MAX_LINES = 5; // 많이 걸린 것부터 (첫 화면은 이 중 세 장까지)
 
 interface CodeRule {
   tag: '말' | '시선·행동';
@@ -232,7 +229,7 @@ export function deliveryVerdict(report: ReportView): Verdict {
   };
 }
 
-// ── 탭 2: 전략별 평가 ──
+// 전략별 평가 — 리포트 화면에서는 뺐고(W-F2), 글자만 복사(exportRules, #315)에서 씀
 
 const STRATEGY_HEADLINE: Record<PresentationStrategy, string> = {
   PERSUASIVE:

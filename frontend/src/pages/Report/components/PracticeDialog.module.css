@@ -1,0 +1,51 @@
+/* '이 문장 다시 말하기' 창 — 제안 삭제 확인 창과 같은 틀 */
+.dialog {
+  width: min(var(--size-dialog), calc(100% - var(--space-7)));
+  padding: var(--space-6) var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.close:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+  border-radius: var(--radius-sm);
+}
+
+.message {
+  margin-top: var(--space-4);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-medium);
+}
+
+.note {
+  margin-top: var(--space-3);
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
