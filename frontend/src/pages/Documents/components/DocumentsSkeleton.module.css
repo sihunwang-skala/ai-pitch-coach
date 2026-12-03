@@ -1,0 +1,96 @@
+/* 자료 올리기 — 불러오는 중 회색 자리. 카드 틀은 cards.module.css, 막대의 색과 움직임은 styles/skeleton.module.css */
+
+/* 카드 제목 자리 */
+.title {
+  width: 132px;
+  max-width: 100%;
+  height: 18px;
+}
+
+/* '3개 중 1개 올림' 자리 */
+.count {
+  width: 96px;
+  height: 13px;
+}
+
+/* 줄 왼쪽 네모 (PPT · RFP) */
+.fileType {
+  flex-shrink: 0;
+  width: var(--size-file-type);
+  height: var(--size-file-type);
+  border-radius: var(--radius-icon);
+}
+
+/* 줄 이름 · 설명 */
+.name {
+  width: 120px;
+  max-width: 100%;
+  height: 15px;
+}
+
+.hint {
+  width: 200px;
+  max-width: 100%;
+  height: 12px;
+}
+
+/* 줄 오른쪽 상태 칩 */
+.chip {
+  flex-shrink: 0;
+  width: 72px;
+  height: 26px;
+}
+
+/* 키워드 입력 줄 (입력 칸 + 추가 + AI 추천) */
+.form {
+  height: 52px;
+  border-radius: var(--radius-icon);
+}
+
+/* 키워드 줄들 — 진짜 목록과 같은 높이 */
+.keywords {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: var(--size-keyword-list);
+  overflow: hidden;
+}
+
+.sourceChip {
+  flex-shrink: 0;
+  width: var(--size-source-chip);
+  height: 26px;
+}
+
+.keywordText {
+  height: 15px;
+}
+
+/* 발표 조건 값 칸 안 글 */
+.statLabel {
+  width: 76px;
+  height: 12px;
+}
+
+.statValue {
+  width: 52px;
+  height: 22px;
+  margin-top: var(--space-1);
+}
+
+/* 다음 단계 */
+.eyebrow {
+  width: 56px;
+  height: 13px;
+}
+
+.nextTitle {
+  width: 80%;
+  height: 18px;
+}
+
+.button {
+  width: 100%;
+  height: 44px;
+  border-radius: var(--radius-icon);
+}
