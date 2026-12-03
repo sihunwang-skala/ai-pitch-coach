@@ -53,6 +53,7 @@ public enum ErrorCode {
     SLIDES_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요"),
     // 백엔드로 바로 보내는 multipart(예전 문서 올리기·분석 시작의 timeline)가 application.yaml 한도(50MB)를 넘음.
     // 문서 올리기 한도(300MB)와 숫자가 달라서 문서 크기 오류와 따로 둠 (화면의 문서 올리기는 S3로 바로 가서 여기 안 걸림)
+    MULTIPART_UPLOAD_BUSY(HttpStatus.TOO_MANY_REQUESTS, "다른 업로드를 받고 있어요. 잠시 뒤에 다시 시도해 주세요"),
     MULTIPART_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보낸 파일이 너무 커요. 서버로 바로 보내는 파일은 50MB까지예요"),
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),

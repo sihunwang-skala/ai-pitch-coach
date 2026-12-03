@@ -76,7 +76,12 @@ public class SlidePreviewRenderer {
         try {
             workDir = Files.createTempDirectory("slide-preview-");
             Path input = workDir.resolve("slides.pptx"); // 사용자가 올린 파일 이름은 쓰지 않음 (명령에 섞이지 않게)
-            Files.copy(pptx, input); // 디스크에서 디스크로 복사 (메모리에 올리지 않음)
+            // The private input and preview already live on the same Pod volume.
+            try {
+                Files.createLink(input, pptx);
+            } catch (UnsupportedOperationException | IOException noHardLinks) {
+                Files.copy(pptx, input);
+            }
             Path outDir = Files.createDirectory(workDir.resolve("out"));
             // 실행마다 프로필 폴더를 따로 줌 — 같은 프로필을 두 프로세스가 쓰면 잠금에 걸림 (승민 님)
             String profile = workDir.resolve("profile").toUri().toString();

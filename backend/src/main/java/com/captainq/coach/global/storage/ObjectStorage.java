@@ -1,5 +1,8 @@
 package com.captainq.coach.global.storage;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,10 +52,24 @@ public interface ObjectStorage {
     byte[] get(String key);
 
     /**
-     * get과 같지만 내용을 메모리에 올리지 않고 target 파일에 바로 씀 (있으면 덮어씀). 문서 원본(최대 300MB)용.
-     * 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
+     * 원본을 target 파일로 스트리밍한다. maxBytes를 넘어가는 데이터는 쓰지 않으며 호출자가 불완전한 임시 파일을 정리한다.
+     * 객체가 없으면 STORAGE_OBJECT_NOT_FOUND, 읽기 실패 또는 크기 초과면 STORAGE_UNAVAILABLE.
      */
-    void download(String key, Path target);
+    void download(String key, Path target, long maxBytes);
+
+    static void copyLimited(InputStream source, Path target, long maxBytes) throws IOException {
+        try (var output = Files.newOutputStream(target)) {
+            byte[] buffer = new byte[64 * 1024];
+            long written = 0;
+            for (int count; (count = source.read(buffer)) != -1;) {
+                if (count > maxBytes - written) {
+                    throw new IOException("Document exceeds download limit");
+                }
+                output.write(buffer, 0, count);
+                written += count;
+            }
+        }
+    }
 
     // 지우기 (회차 취소, 문서 교체). 지우지 못해도 예외를 던지지 않고 경고 로그만 — 쓰레기 파일 하나 때문에 요청이 실패하면 안 됨
     void delete(String key);

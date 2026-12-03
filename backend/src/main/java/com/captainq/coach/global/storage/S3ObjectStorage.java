@@ -35,9 +35,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequ
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -213,10 +211,15 @@ public class S3ObjectStorage implements ObjectStorage {
 
     // 받은 내용을 조금씩 파일에 씀 — getObjectAsBytes처럼 통째로 메모리에 올리지 않음
     @Override
-    public void download(String key, Path target) {
+    public void download(String key, Path target, long maxBytes) {
         try (ResponseInputStream<GetObjectResponse> body =
                      s3Client.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build())) {
-            Files.copy(body, target, StandardCopyOption.REPLACE_EXISTING);
+            Long length = body.response().contentLength();
+            if (length != null && length > maxBytes) {
+                body.abort();
+                throw new IOException("Document exceeds download limit");
+            }
+            ObjectStorage.copyLimited(body, target, maxBytes);
         } catch (NoSuchKeyException e) {
             throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (SdkException | IOException e) {
