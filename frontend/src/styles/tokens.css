@@ -180,6 +180,7 @@
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
   --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
   --size-export-doc: 1100px; /* 내보낼 문서(PDF·PNG) 너비 */
+  --export-print-zoom: 0.63; /* PDF: 1100px 문서를 A4 본문 너비(186mm ≈ 703px)에 맞게 줄임. 0.63 = 693px로 여유 (0.64는 704px라 1px 넘침) */
 
   /* 랜딩 페이지 (피그마 v3-C, 1440 기준) */
   --size-landing-hero: 860px; /* 처음 화면 배경 높이 */
