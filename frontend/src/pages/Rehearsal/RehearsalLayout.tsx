@@ -8,6 +8,7 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
 import { ExportDialog } from '@/pages/Report/components/ExportDialog';
 import { paths } from '@/paths';
+import { parseQaReportTarget } from '@/lib/qaReportTarget';
 import { useAttemptsQuery } from '@/queries/attempts';
 import { useQaReportQuery } from '@/queries/qaReport';
 import type { AttemptSummary } from '@/types/api';
@@ -44,11 +45,15 @@ export function RehearsalLayout() {
     enabled: proposalId !== null,
   });
   // 질의응답 리포트 탭: 오른쪽에 'N번째 연습'을 보여 주려고 화면과 같은 캐시를 봄 (피그마 v5 select.round)
+  const qaTarget = isQaReport ? parseQaReportTarget(location.search) : undefined;
   const { data: qaReport } = useQaReportQuery(proposalId ?? 0, {
-    enabled: isQaReport && proposalId !== null,
+    enabled: isQaReport && proposalId !== null && qaTarget !== null,
+    target: qaTarget ?? undefined,
   });
 
-  if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
+  if (proposalId === null || (isReport && urlAttemptId === null) || qaTarget === null) {
+    return <NotFoundPage />;
+  }
 
   const doneAttempts = (attempts ?? []).filter((attempt) => attempt.status === 'DONE');
   // 발표 리포트를 열 수 있는 회차 = 끝났거나 분석 중인 회차 (분석 중이면 '리포트 만드는 중' 화면)
