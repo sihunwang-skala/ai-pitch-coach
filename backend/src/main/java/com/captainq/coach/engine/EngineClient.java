@@ -10,6 +10,7 @@ import com.captainq.coach.engine.dto.EngineLiveTranscript;
 import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
+import com.captainq.coach.engine.dto.EngineScriptRewrite;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -506,6 +507,47 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("AI 코치 호출 실패: path={} engineId={} error={}", path, engineId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.COACH_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 스크립트 한 장 AI로 고치기 (POST /api/projects/{id}/script/rewrite, 엔진 analysis/script_rewrite.py). LLM이라 느린 클라이언트로.
+     * 엔진 오류 → 우리 오류: 413(글이 모델 한도 초과) → SCRIPT_REWRITE_TOO_LONG / 시간 초과 → ENGINE_TIMEOUT(하루 한도 안 돌려줌)
+     * 그 밖(404 발표 건 없음·엔진 배포 전 주소 없음, 403 토큰 꺼짐, 400, 503 LLM 실패, 연결 실패, 빈 응답)은 사용자가 할 수 있는 게
+     * "잠시 뒤 다시"뿐이라 SCRIPT_REWRITE_UNAVAILABLE 하나로. 스크립트 글은 로그에 찍지 않음 (발표 내용, 7절)
+     */
+    public EngineScriptRewrite rewriteScriptSlide(String engineProjectId, int slideNo, String text, String mode) {
+        try {
+            EngineScriptRewrite result = engineSlowRestClient.post()
+                    .uri("/api/projects/{id}/script/rewrite", engineProjectId)
+                    .body(Map.of("slide_no", slideNo, "text", text, "mode", mode))
+                    .retrieve()
+                    .body(EngineScriptRewrite.class);
+            if (result == null || result.text() == null || result.text().isBlank()) {
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+            }
+            return result;
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 413) {
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_TOO_LONG);
+            }
+            if (e.getStatusCode().value() == 400) { // 엔진 detail은 확인 규칙 문장(글 내용 없음)이라 로그에 남김
+                log.warn("AI로 고치기를 엔진이 받지 않음(400): engineProjectId={} slideNo={} detail={}",
+                        engineProjectId, slideNo, e.getResponseBodyAsString());
+                throw new BusinessException(ErrorCode.SCRIPT_REWRITE_REJECTED);
+            }
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} status={}", engineProjectId, slideNo, e.getStatusCode().value());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        } catch (ResourceAccessException e) {
+            if (isTimeout(e)) {
+                log.warn("AI로 고치기 시간 초과: engineProjectId={} slideNo={}", engineProjectId, slideNo);
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT);
+            }
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} error={}", engineProjectId, slideNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        } catch (RestClientException e) {
+            log.warn("AI로 고치기 호출 실패: engineProjectId={} slideNo={} error={}", engineProjectId, slideNo, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
         }
     }
 

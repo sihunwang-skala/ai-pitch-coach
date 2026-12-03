@@ -1,5 +1,5 @@
 // pages/Script/scriptSlides.ts — 장 목록에서 화면에 필요한 값을 꺼내는 계산
-import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
+import type { ScriptRewriteMode, ScriptRewriteResult, ScriptSlide } from '@/types/api';
 
 // 'AI로 고치기' 버튼들 (피그마 순서)
 export const REWRITE_TOOLS: { mode: ScriptRewriteMode; label: string }[] = [
@@ -7,6 +7,22 @@ export const REWRITE_TOOLS: { mode: ScriptRewriteMode; label: string }[] = [
   { mode: 'SHORTER', label: '더 짧게' },
   { mode: 'TONE', label: '말투 바꾸기' },
 ];
+
+// AI로 고친 결과 중 화면이 쓰는 것 (ScriptPage → EditorCard)
+export interface RewriteOutcome {
+  text: string;
+  notice: string | null; // getRewriteNotice
+}
+
+// AI로 고친 글과 같이 보여 줄 안내 (글은 넣었지만 사용자가 알아야 할 것). 없으면 null
+// 잘림을 먼저 봄: 모르고 저장하면 뒷부분이 사라짐 (#267 리뷰)
+export function getRewriteNotice(
+  result: Pick<ScriptRewriteResult, 'truncated' | 'barelyShortened'>,
+): string | null {
+  if (result.truncated) return '고친 글이 길어서 뒷부분이 잘렸어요. 끝부분을 확인해 주세요.';
+  if (result.barelyShortened) return '거의 줄지 않았어요. 한 번 더 눌러 보거나 직접 줄여 주세요.';
+  return null;
+}
 
 // 장 번호로 그 장을 찾음. 번호가 null이거나 없는 번호면 undefined
 export function findSlide(slides: ScriptSlide[], slideNo: number | null): ScriptSlide | undefined {

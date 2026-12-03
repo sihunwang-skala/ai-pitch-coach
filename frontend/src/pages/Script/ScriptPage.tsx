@@ -24,7 +24,7 @@ import { KeywordCheckCard } from './components/KeywordCheckCard';
 import { SlideList } from './components/SlideList';
 import { buildExportText, downloadText } from './scriptExport';
 import { PendingSaves } from './pendingSaves';
-import { findSlide, getNextSlideNo } from './scriptSlides';
+import { findSlide, getNextSlideNo, getRewriteNotice, type RewriteOutcome } from './scriptSlides';
 import styles from './ScriptPage.module.css';
 
 const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
@@ -94,15 +94,18 @@ function Script({ proposalId }: { proposalId: number }) {
   }
 
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
-  // 실패하면 null (문구는 아래 errorMessage가 보여 줌)
-  async function handleRewrite(mode: ScriptRewriteMode, draft: string): Promise<string | null> {
+  // 실패하면 null (문구는 아래 errorMessage가 보여 줌). 잘렸거나 거의 안 줄었으면 안내(notice)를 같이 줌
+  async function handleRewrite(
+    mode: ScriptRewriteMode,
+    draft: string,
+  ): Promise<RewriteOutcome | null> {
     if (current === undefined || isRewriting) return null;
     const slideNo = current.slideNo;
     setIsRewriting(true);
     try {
       if (draft !== current.text) await saveSlide.mutateAsync({ slideNo, text: draft });
-      const slide = await rewrite.mutateAsync({ slideNo, mode });
-      return slide.text;
+      const result = await rewrite.mutateAsync({ slideNo, mode });
+      return { text: result.text, notice: getRewriteNotice(result) };
     } catch {
       return null;
     } finally {

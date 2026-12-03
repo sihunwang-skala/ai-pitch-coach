@@ -5,6 +5,7 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageSource;
+import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -453,5 +454,69 @@ class EngineClientTest {
 
         assertThat(texts.rfpText()).isEqualTo("평가항목 | 배점");
         assertThat(texts.proposalText()).isNull();
+    }
+
+    // ── AI로 고치기 (POST /api/projects/{id}/script/rewrite) ──
+
+    @Test
+    void AI로_고치기는_장_번호_글_mode를_보내고_고친_글과_숫자_확인을_받음() {
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("{\"slide_no\": 3, \"text\": \"지금 글\", \"mode\": \"SHORTER\"}"))
+                .andRespond(withSuccess("""
+                        {"text": "고친 글", "unverified_numbers": ["삼백 통"], "missing_marks": ["[손바닥 펼침]"],
+                         "shortened_ratio": 0.87, "retried": true, "materials_trimmed": false, "model": "x"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = engineClient.rewriteScriptSlide("p1", 3, "지금 글", "SHORTER");
+
+        assertThat(result.text()).isEqualTo("고친 글");
+        assertThat(result.unverifiedNumbers()).containsExactly("삼백 통");
+        assertThat(result.missingMarks()).containsExactly("[손바닥 펼침]");
+        assertThat(result.shortenedRatio()).isEqualTo(0.87);
+    }
+
+    @Test
+    void AI로_고치기_엔진_413이면_SCRIPT_REWRITE_TOO_LONG() {
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite"))
+                .andRespond(withStatus(HttpStatus.CONTENT_TOO_LARGE));
+
+        assertError(() -> engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE"), ErrorCode.SCRIPT_REWRITE_TOO_LONG);
+    }
+
+    @Test
+    void AI로_고치기_시간_초과면_ENGINE_TIMEOUT() {
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite")).andRespond(request -> {
+            throw new HttpTimeoutException("request timed out");
+        });
+
+        assertError(() -> engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE"), ErrorCode.ENGINE_TIMEOUT);
+    }
+
+    @Test
+    void AI로_고치기_엔진_404_403_503_빈_글이면_SCRIPT_REWRITE_UNAVAILABLE() { // 404: 엔진 배포 전(주소 없음)도 여기
+        String url = "http://engine/api/projects/p1/script/rewrite";
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(requestTo(url)).andRespond(withSuccess("{\"text\": \" \", \"unverified_numbers\": []}", MediaType.APPLICATION_JSON));
+
+        for (int i = 0; i < 4; i++) {
+            assertError(() -> engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE"), ErrorCode.SCRIPT_REWRITE_UNAVAILABLE);
+        }
+    }
+
+    @Test
+    void AI로_고치기_엔진_400이면_이유가_보이는_SCRIPT_REWRITE_REJECTED() {
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"detail\": \"text는 5000자 이하의 글이어야 합니다\"}"));
+
+        assertError(() -> engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE"), ErrorCode.SCRIPT_REWRITE_REJECTED);
+    }
+
+    private static void assertError(ThrowableAssert.ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call)
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(expected);
     }
 }
