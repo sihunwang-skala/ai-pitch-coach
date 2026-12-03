@@ -36,6 +36,7 @@ IJ_TEMPLATES = {                    # fixed interjection / challenge sentences: 
 GAP_SYS = """당신은 제안 발표 평가위원이다. 발표자가 [질문]에 답하는 중이다. 답변에서 빠진 근거나 모호한 대목 하나를 골라 꼬리질문을 만든다.
 예: 일정이 충분하다고만 하면 그 일정을 받쳐 줄 인력이나 작업량을 묻고, 수치만 말하면 계산이나 전제를 묻는다.
 규칙: 질문은 한국어 존댓말 한 문장, 한 가지만, 60자 안팎. 이미 한 질문이나 답변이 이미 설명한 것은 묻지 않는다. [관련 자료]에 없는 사실을 지어내지 않는다.
+[발표에서 미흡했던 순간]이 있고 이 질문과 관련되면, 꼬리질문 앞에서 그 순간을 자연스럽게 한 번만 짚는다(예: "~를 말씀하실 때 말씀이 느려지셨는데, 그 기준은 무엇인가요?"). 태도를 지적하거나 장 전체를 다시 설명하라고 하지 않는다. 관련이 없으면 쓰지 않는다.
 답변은 받아쓰기라 숫자나 단어가 틀렸을 수 있으니 표기 오류는 문제 삼지 않는다. 물을 빈틈이 없으면 question을 빈 문자열로 둔다.
 answered는 지금까지의 답변이 [질문]에 답했는지다. 충분=묻는 것에 직접 답하고 근거나 방법까지 말함, 일부=답했지만 근거나 방법이 모자람, 아님=묻는 것에 답하지 않음. 확실하지 않으면 일부.
 JSON만: {"answered":"충분|일부|아님","gap":"무엇이 빠졌는지 짧은 구절","quote":"그 대목에 해당하는 답변의 말을 글자 그대로","type":"근거|검증|더 자세히|실현 가능성|위험 대응","question":""}"""
@@ -242,9 +243,16 @@ class QAEngine:
             from .llm import helper_llm
             self._gap_llm = helper_llm(self.fast, "QA_FOLLOWUP_MODEL")
         return self._gap_llm
+    def _delivery_context(self, about: str) -> str:
+        """The weak spots of the delivery that belong to this question (shared words), for the follow-up to touch once, lightly."""
+        live = getattr(self, "live", None); items = getattr(live, "delivery", None) or []
+        if not items: return ""
+        from .delivery import notes_for
+        got = notes_for(items, about)
+        return ("\n\n[발표에서 미흡했던 순간] (질문과 관련 있을 때만, 그 순간을 한 번 가볍게 짚고 그 부분의 내용 한 가지를 묻는다)\n" + "\n".join(f"- 장 {n['slide']}, {n['label']}다: {n['quote']}" for n in got)) if got else ""
     async def _spec_gap(self, llm, partial: str, cur):
         """Follow-up from the gap in what is being said: a missing basis or a vague point, kept together with the speaker's own words."""
-        d = await asyncio.wait_for(llm.json(GAP_SYS + ("\n" + self.persona if getattr(self, "persona", "") else ""), f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]), 220), 6)
+        d = await asyncio.wait_for(llm.json(GAP_SYS + ("\n" + self.persona if getattr(self, "persona", "") else ""), f"[관련 자료]\n{self.refs_for(cur.text + ' ' + partial, 5)}\n\n[질문]\n{cur.text}\n\n[지금까지의 답변]\n{partial[-700:]}\n\n[이번 꼬리질문의 방향] (답변이 이미 설명했으면 다음 빈틈)\n{FU_DEPTH[min(self.followups, len(FU_DEPTH) - 1)]}\n\n[이미 한 질문]\n" + "\n".join(self.asked_texts[-6:]) + self._delivery_context(cur.text + " " + partial), 220), 6)
         d = d if isinstance(d, dict) else {}
         q = str(d.get("question", "")).strip(); gap = str(d.get("gap", "")).strip()[:80]; quote = str(d.get("quote", "")).strip()[:160]
         level = str(d.get("answered", "")).strip()

@@ -233,10 +233,21 @@ class TalkStore:
         if rows: t.run(t.lq.add_materials(raw))             # rows already read (same key) are only completed with what was said
         return 200, t.status(received=len(rows), ignored=len(raw) - len(rows))
 
+    def delivery(self, body: dict) -> tuple[int, dict]:
+        """The presentation evaluation's findings (the engine's report.findings[], each speech finding with the sentence being said as `quote`)."""
+        t, err = self._find(body)
+        if err: return err
+        raw = body.get("findings")
+        if not isinstance(raw, list) or len(raw) > LIMITS["rows"]: return _no(422, "bad_findings", "findings는 엔진 리포트의 구간 지적 목록 그대로예요")
+        from ..core.delivery import parse_delivery
+        items, ignored = parse_delivery(raw)
+        if items: t.run(t.lq.add_delivery(raw))
+        return 200, t.status(received=len(items), ignored=ignored)
+
     def questions(self, talk_id: str) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
-        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key", "evaluator", "made_by", "lens")
+        fields = ("rank", "kind", "criterion", "points", "proposal_quote", "talk_quote", "rfp_quote", "material_key", "evaluator", "made_by", "lens", "delivery")
         return 200, t.status(questions=[{"id": q["id"], "question": q["question"], **{k: q.get(k) for k in fields}} for q in t.lq.askable()])
 
     # ---------- tickets for the browser's voice connection: it never sees the server token ----------
