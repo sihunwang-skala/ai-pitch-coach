@@ -134,6 +134,7 @@ describe('homeSteps', () => {
     presentationMinutes: 15,
     slidePageCount: 6,
     slidesUploaded: true,
+    scriptImported: false,
     analyzing: false,
     qaPracticed: false,
     attempts: [done],
@@ -150,6 +151,20 @@ describe('homeSteps', () => {
     ]);
     const practiced = homeSteps(home({ qaPracticed: true }), 1);
     expect(practiced[3]).toMatchObject({ state: 'done', note: '연습했어요' });
+  });
+
+  it('발표 대본을 올렸으면 ② 발표 스크립트가 완료, 지금 단계는 그대로', () => {
+    expect(homeSteps(home({ scriptImported: true }), 1).map((step) => step.state)).toEqual([
+      'done',
+      'done',
+      'done',
+      'current',
+    ]);
+    // 리허설 전이어도 ②만 완료로 바뀌고 지금 단계는 ③
+    expect(
+      homeSteps(home({ scriptImported: true, attempts: [] }), 1).map((step) => step.state),
+    ).toEqual(['done', 'done', 'current', 'todo']);
+    expect(homeSteps(home({ attempts: [] }), 1)[1].state).toBe('todo');
   });
 
   it('발표가 끝나면 한 줄 요약과 할 일이 결과 돌아보기로 바뀜', () => {

@@ -1,5 +1,11 @@
 // pages/Documents/scriptImport.ts — 발표 대본 올리기 결과를 한 줄 문구로
-import type { ScriptImportResult, ScriptSlide } from '@/types/api';
+import type { ScriptImportedFile, ScriptImportResult, ScriptSlide } from '@/types/api';
+import { formatMonthDay, formatTime } from '@/utils/date';
+
+// 올린 대본 줄의 파일 글 — 파일 이름과 올린 때. 예) '발표대본.docx · 12.04 14:20'
+export function getImportedFileText(file: ScriptImportedFile): string {
+  return `${file.fileName} · ${formatMonthDay(file.importedAt)} ${formatTime(file.importedAt)}`;
+}
 
 // 대본 파일 한도 — 백엔드 multipart 한도(application.yaml max-file-size 50MB)와 같게
 export const SCRIPT_MAX_MB = 50;

@@ -10,6 +10,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -62,5 +64,13 @@ public class ScriptController {
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ScriptImportResponse importScript(@PathVariable Long proposalId, @RequestPart("file") MultipartFile file) {
         return scriptImporter.importScript(proposalId, file);
+    }
+
+    // 자료 올리기 '발표 대본' 줄의 ✕. 대본 기록을 지우고 모든 장의 스크립트 글을 비움 (되돌릴 수 없음 — 화면이 먼저 물어봄)
+    @Operation(summary = "발표 대본 지우기 — 올린 대본 기록을 지우고 모든 장의 스크립트 글을 비움")
+    @DeleteMapping("/import")
+    public ResponseEntity<Void> deleteImport(@PathVariable Long proposalId) {
+        scriptService.clearImport(proposalId);
+        return ResponseEntity.noContent().build();
     }
 }
