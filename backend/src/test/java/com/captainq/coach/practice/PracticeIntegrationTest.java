@@ -244,6 +244,20 @@ class PracticeIntegrationTest {
     }
 
     @Test
+    void 안_올리거나_실패한_것까지_한_문장에_열_번_만들면_더_못_만듦() throws Exception { // 업로드 주소를 끝없이 받지 않게 (W9 F9)
+        for (int i = 0; i < 10; i++) {
+            create("M1", "audio/webm", AUDIO.length).andExpect(status().isCreated());
+        }
+
+        create("M1", "audio/webm", AUDIO.length).andExpect(status().isConflict()) // 이 회차에선 시간이 지나도 안 풀림 → 409 (#359 리뷰)
+                .andExpect(jsonPath("$.code").value("PRACTICE_TRY_LIMIT"));
+        create("M2", "audio/webm", AUDIO.length).andExpect(status().isCreated()); // 다른 메시지는 따로 셈
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from practice where attempt_id = ? and message_id = 'M1'", Long.class, attemptId))
+                .isEqualTo(10);
+    }
+
+    @Test
     void 만든_뒤_다른_연습이_세_번을_채우면_분석은_PRACTICE_LIMIT() throws Exception {
         long late = uploadedPractice("M1");
         for (int i = 0; i < 3; i++) {
