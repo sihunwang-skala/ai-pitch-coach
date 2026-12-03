@@ -156,32 +156,39 @@ def content_check(source, message, said):
 
     왜: content가 원문 근거 문장 전체를 요구해서, 메시지("모든 처리는 한빛시 전산실 안에서 합니다")를 그대로 말해도 메시지에 없는
         원문의 부정("…외부로 개인정보를 보내지 않는다")이 빠졌다고 ok=false였다(12/4 W9 배포 시험, 사용자 결정).
-    어떻게: compare(source, message)에서 걸리는 종류(메시지가 담지 않거나 다르게 담은 사실)는 발언 판정에서 뺀다.
-        메시지를 "95% 달성"처럼 잘못 적고 그대로 읽는 경우(#332 지원 님 리뷰 1)는 메시지 쪽에도 같은 종류가 걸리지만,
-        숫자·경계가 바뀐 것(changed의 숫자 조각)은 빼지 않는다 — 메시지가 빠뜨린 것만 면제하고, 틀리게 적은 것은 면제하지 않음.
-        받아쓰기가 원문 문장을 통째로 못 찾았을 때는 발언이 메시지와 SAID_LIKE_MESSAGE 이상 비슷하면 메시지 판정을 따른다.
+    어떻게 (원문 문장마다 따로 — 한 문장에서 면제한 종류를 다른 문장에 넓히지 않음, #377 지원 님 리뷰 1):
+      ① 메시지가 그 원문 문장을 아예 담지 않으면(compare(문장, message)가 문장째 missing) 그 문장은 요구하지 않음
+      ② 담았으면 compare(문장, message)에서 걸리는 것 중 '빠진 조각'과 부정·범위·시점 종류는 그 문장 안에서만 면제.
+         숫자·경계가 바뀐 것은 면제하지 않음 — 메시지를 "95% 달성"처럼 틀리게 적고 그대로 읽어도 false(#332 리뷰 1)
+      ③ 받아쓰기가 원문 문장을 통째로 못 찾았어도 발언이 메시지와 SAID_LIKE_MESSAGE 이상 비슷하면 메시지 판정을 따름
+      ④ 원문 문장이 모두 ①로 빠져 확인한 사실이 하나도 없으면, 발언이 메시지와 비슷한지로만 판정(엉뚱한 말은 false, #377 리뷰 2)
     한계: 메시지에 없는 원문 부정을 발언이 반대로 말한 경우("…개인정보를 보냅니다")는 이 확인에서 잡지 않는다(메시지 밖 내용).
     """
     base = meaning_guard.compare(source or "", said)
     if base["ok"] is None or not (message or "").strip():
         return base
-    ref = meaning_guard.compare(source, message)
-    exempt_missing = set(ref["missing"])
-    # 부정·범위·시점처럼 메시지가 아예 담지 않은 종류만 면제. 숫자 바뀜("95% 미만 → 95% 이상")은 면제하지 않음
-    exempt_kinds = {_aspect(c) for c in ref["changed"] if _aspect(c) in ("부정", "범위", "시점")}
-    sentences = {f["sent"] for f in meaning_guard.facts(source)}
     like_message = meaning_guard._score(message, said) >= SAID_LIKE_MESSAGE
-    missing = []
-    for m in base["missing"]:
-        if m in exempt_missing or _aspect(m) in exempt_kinds:
-            continue
-        if m in sentences and like_message and m not in ref["missing"]:
-            continue  # 원문 문장을 통째로 못 찾았지만 발언이 메시지와 같음 → 메시지 판정(ref)을 따름
-        missing.append(m)
-    changed = [c for c in base["changed"] if _aspect(c) not in exempt_kinds]
-    if like_message and any(m in sentences for m in base["missing"]):
-        # 메시지 판정을 따른 경우, 메시지가 원문과 다르게 적은 숫자·경계는 발언에도 그대로 남김
-        changed += [c for c in ref["changed"] if _aspect(c) not in exempt_kinds and c not in changed]
+    missing, changed, checked = [], [], 0
+    for f in meaning_guard.facts(source):
+        sent = f["sent"]
+        ref = meaning_guard.compare(sent, message)
+        if sent in ref["missing"]:
+            continue  # ① 메시지가 이 원문 문장을 담지 않음
+        checked += 1
+        got = meaning_guard.compare(sent, said)
+        kinds = {_aspect(c) for c in ref["changed"] if _aspect(c) in ("부정", "범위", "시점")}
+        whole = sent in got["missing"]
+        for m in got["missing"]:
+            if m in ref["missing"] or _aspect(m) in kinds:
+                continue
+            if m == sent and like_message:
+                continue  # ③ 받아쓰기가 문장을 못 찾았지만 발언이 메시지와 같음
+            missing.append(m)
+        changed += [c for c in got["changed"] if _aspect(c) not in kinds]
+        if whole and like_message:
+            changed += [c for c in ref["changed"] if _aspect(c) not in kinds and c not in changed]
+    if checked == 0:  # ④
+        return {**base, "ok": like_message, "missing": [] if like_message else [message], "changed": []}
     return {**base, "ok": not missing and not changed, "missing": missing, "changed": changed}
 
 

@@ -256,5 +256,16 @@ check("W9⑦ 숫자를 바꿔 말함(90%) → false", P.content_check(S95, "정�
 check("W9⑧ 메시지를 '95% 달성'으로 잘못 적고 그대로 읽음 → false (#332 리뷰 1 보호 유지)",
       P.content_check(S95, "정답률 95% 달성", "정답률 95% 달성")["ok"], False)
 
+# #377 지원 님 리뷰 1: 첫 문장에서 면제한 '부정'을 다른 문장에 넓히지 않음
+SRC2 = "모든 처리는 한빛시 전산실 내부 서버에서 하며 외부로 개인정보를 보내지 않는다. 상담 기록은 30일 뒤에도 삭제하지 않는다."
+MSG2 = "모든 처리는 한빛시 전산실 안에서 합니다. 상담 기록은 30일 뒤에도 삭제하지 않습니다."
+check("리뷰1 메시지 그대로 → true", P.content_check(SRC2, MSG2, MSG2)["ok"], True)
+check("리뷰1 둘째 문장 부정을 뒤집음('삭제한다') → false",
+      P.content_check(SRC2, MSG2, "모든 처리는 한빛시 전산실 안에서 합니다. 상담 기록은 30일 뒤에도 삭제합니다.")["ok"], False)
+# #377 지원 님 리뷰 2: 메시지가 원문 사실을 하나도 담지 않아 확인할 사실이 없을 때 — 메시지와 비슷한 발언만 통과
+SRC3, MSG3 = "서버의 목표 가동률은 99% 이상이다.", "서비스는 안정적으로 운영합니다."
+check("리뷰2 엉뚱한 말 → false", P.content_check(SRC3, MSG3, "오늘 날씨가 좋습니다.")["ok"], False)
+check("리뷰2 메시지 그대로 → true", P.content_check(SRC3, MSG3, MSG3)["ok"], True)
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
