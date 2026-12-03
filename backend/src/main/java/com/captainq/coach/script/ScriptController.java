@@ -30,6 +30,7 @@ public class ScriptController {
     private final ScriptService scriptService;
     private final ScriptRewriteService scriptRewriteService;
     private final ScriptImporter scriptImporter;
+    private final ScriptKeywordIds scriptKeywordIds; // 키워드에 엔진 메시지 ID (#330 사전 코칭)
 
     // 처음 열면 올려 둔 발표 자료를 읽어 장마다 줄을 만듦 (발표자 노트가 처음 글). 발표 자료가 없으면 slides가 빈 리스트.
     // 발표 자료가 바뀌었으면 있던 줄을 지우고 다시 만듦.
@@ -37,14 +38,15 @@ public class ScriptController {
     @Operation(summary = "발표 스크립트 화면 (장별 글 · 키워드 반영 · 예상 시간)")
     @GetMapping
     public ScriptView getScript(@PathVariable Long proposalId) {
-        return scriptLoader.getScript(proposalId);
+        return scriptKeywordIds.attach(proposalId, scriptLoader.getScript(proposalId));
     }
 
     @Operation(summary = "한 장의 스크립트 글 바꾸기 (최대 5000자) — 바뀐 화면 전체를 돌려줌")
     @PutMapping("/slides/{slideNo}")
     public ScriptView updateSlide(@PathVariable Long proposalId, @PathVariable int slideNo,
                                   @Valid @RequestBody ScriptSlideUpdateRequest request) {
-        return scriptService.updateSlide(proposalId, slideNo, request);
+        // 화면은 이 응답으로 스크립트 값을 통째로 덮어써서 여기도 메시지 ID를 붙임 (안 붙이면 저장할 때마다 사전 코칭이 사라짐)
+        return scriptKeywordIds.attach(proposalId, scriptService.updateSlide(proposalId, slideNo, request));
     }
 
     // 저장된 그 장 글을 엔진이 고쳐 돌려줌 (저장 안 함). 하루 한도는 코치와 따로 셈 (SCRIPT_REWRITE_DAILY_LIMIT)
