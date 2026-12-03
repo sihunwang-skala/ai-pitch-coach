@@ -177,8 +177,8 @@ with tempfile.TemporaryDirectory() as d:
     llm.call_llm = fake([{"text": "하루 상담이 많이 줄어요."}])
     r = c.post(url, headers=H, json=ok)
     check("200", r.status_code, 200)
-    check("응답 칸", sorted(r.json()), ["materials_trimmed", "missing_marks", "model", "retried", "shortened_ratio", "text",
-                                       "unverified_numbers"])
+    check("응답 칸", sorted(r.json()), ["changed_conditions", "materials_trimmed", "missing_marks", "model", "retried",
+                                       "shortened_ratio", "text", "unverified_numbers"])  # changed_conditions: W-E2·C7
     check("발표 건 파일 그대로(저장 안 함)", pf.read_text(), before)
 
     calls.clear()

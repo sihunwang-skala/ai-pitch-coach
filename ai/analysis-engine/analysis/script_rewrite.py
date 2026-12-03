@@ -11,13 +11,15 @@
 - 표시: 지금 글의 [동작] 표시가 고친 글에 다 있어야 함(script.py 리허설 동작 판정이 씀). 끊어 읽기 "/"·"//"는 REWRITE·TONE만
   (SHORTER는 문장을 빼면 끊어 읽기도 같이 빠지는 게 맞음)
 - 길이: SHORTER가 지금 글의 SHORTER_RETRY(85%)보다 길면 덜 줄어든 것
-다시 고친 뒤에도 남은 것은 unverified_numbers·missing_marks·shortened_ratio로 돌려주고, 쓸지는 백엔드가 정한다
+- 뜻(W-E2, 작업문서 F6·C7): 숫자는 같아도 조건·부정·기준↔실적·범위가 바뀌거나 조건 문장이 빠지면 걸림(meaning_guard.changed_conditions)
+  — 지금 글과 비교한다(자료에서 새로 가져온 문장은 지금 글에 없어 검사 대상이 아님)
+다시 고친 뒤에도 남은 것은 unverified_numbers·missing_marks·changed_conditions·shortened_ratio로 돌려주고, 쓸지는 백엔드가 정한다
 (백엔드는 숫자·표시가 남으면 버리고 오류로, 덜 줄었으면 글은 주고 안내)
 시드는 고정하지 않는다(#266 승민 1): 다시 누르면 다른 글이 나와야 해서(질문 만들기와 같음)
 """
 import re
 
-from . import crosscheck, llm, messages as M, search
+from . import crosscheck, llm, meaning_guard, messages as M, search
 
 MODES = {
     "REWRITE": "같은 내용을 발표장에서 소리 내어 읽기 좋은 대사로 다시 쓴다. 길이는 지금 글과 비슷하게. "
@@ -170,6 +172,7 @@ def rewrite(project, slide_no, text, mode, warn=None):
     입력: 발표 건 딕셔너리(server.load_project), 장 번호(1부터), 지금 글(0~MAX_TEXT자), mode(MODES의 키)
     출력: {"text": 고친 글, "unverified_numbers": 근거에 없는 숫자 조각(예 ["삼백 통"], 없으면 []),
            "missing_marks": 빠진 표시(예 ["[손바닥 펼침]", "// 2개 중 1개"], 없으면 []),
+           "changed_conditions": 바뀌거나 빠진 조건 조각(예 ["기준·예상 → 실적: …"], 없으면 [] — 백엔드가 비어 있지 않으면 거절, C7),
            "shortened_ratio": 고친 글 ÷ 지금 글 길이(SHORTER만, 그 밖은 null), "retried": 숫자·표시·길이 때문에 다시 고쳤나,
            "materials_trimmed": 자료를 줄여 넣었나, "model"}
     실패: 입력이 한도를 넘으면 llm.InputTooLong, 모델이 빈 글을 주면 ValueError(서버가 503)
@@ -195,25 +198,29 @@ def rewrite(project, slide_no, text, mode, warn=None):
         bad = _bad_numbers(new, known, slide_no)
         marks = _missing_marks(new, text, mode)
         ratio = round(len(new) / len(text), 2) if mode == "SHORTER" and text else None
-        return bad, marks, ratio
+        meaning = meaning_guard.changed_conditions(text, new) if new else []
+        return bad, marks, ratio, meaning
 
     new = ask(user)
-    bad, marks, ratio = problems(new)
+    bad, marks, ratio, meaning = problems(new)
     long_ = ratio is not None and ratio > SHORTER_RETRY
-    retried = bool(not new or bad or marks or long_)
+    retried = bool(not new or bad or marks or long_ or meaning)
     if retried:  # 걸린 것을 알려 주고 한 번만 더 (빈 답도 한 번 더, #266 은주 재리뷰)
         notes = [] if new else ["빈 글을 돌려줬다. 이 장에서 읽을 대사를 써라."]
         if bad:
             notes.append(f"근거 글에 없는 숫자({', '.join(bad)})를 썼다. 근거 글에 있는 숫자만 쓰거나 숫자를 빼라.")
         if marks:
             notes.append(f"지금 글의 표시({', '.join(marks)})가 빠졌다. [ ] 동작 표시와 / · // 끊어 읽기 표시를 원래 자리 근처에 그대로 넣어라.")
+        if meaning:  # 자동으로 한 번만 다시 고침(작업문서 W-E2) — 그래도 바뀌면 changed_conditions로 돌려줌
+            notes.append("숫자의 조건이나 뜻을 바꿨다(" + "; ".join(meaning[:5]) + "). 지금 글의 기준·목표·예상은 실적으로, "
+                         "이상·미만 같은 조건과 '하지 않는다' 같은 부정은 그대로 두고, 지금 글에 없던 평균·전체 같은 범위를 붙이지 마라.")
         if long_:
             notes.append(f"거의 줄지 않았다({len(new)}자). {round(len(text) * SHORTER_RATIO)}자 안팎으로 더 줄여라.")
         new = ask(user + "\n\n[주의]\n지난번 답의 문제:\n- " + "\n- ".join(notes) + "\n고쳐서 다시 써라.")
-        bad, marks, ratio = problems(new)
+        bad, marks, ratio, meaning = problems(new)
     if not new:
         raise ValueError("모델이 빈 글을 돌려줌")
-    return {"text": new, "unverified_numbers": bad, "missing_marks": marks, "shortened_ratio": ratio,
+    return {"text": new, "unverified_numbers": bad, "missing_marks": marks, "changed_conditions": meaning, "shortened_ratio": ratio,
             "retried": retried, "materials_trimmed": trimmed, "model": llm.LLM_MODEL}
 
 

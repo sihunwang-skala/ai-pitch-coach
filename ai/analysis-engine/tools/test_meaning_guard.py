@@ -1,0 +1,110 @@
+"""숫자의 조건·뜻 바뀜 검사 시험 (analysis/meaning_guard.py, W-E2, 12/3 작업문서 W8 E12).
+
+무엇
+  ① 작업문서 W8 E12 표 14개 그대로: 잡을 것 9개(기준→실적·부정·조건·범위·목표→실적·예상→실적·조건·새 평균·숫자 없는 조치 부정)
+     통과할 것 5개(정상 의역 4개 + 원문이 평균을 명시한 경우)
+  ② 작업문서 W-E2 완료 기준 추가: 숫자 없는 범위 반전, 조치 문장 삭제, 모집단을 새로 붙인 경우
+  ③ 부분 연습(C6) 판정 사례(W8 '사전 계획과 재연습'): 원문 95% 이상 vs "95% 달성" → content false, 대사 그대로 읽으면 line true,
+     조치 누락 → missing, 원문 근거 없음 → None
+  ④ 대본 다시 쓰기 연결: rewrite()가 changed_conditions를 돌려주고, 걸리면 한 번 다시 고침(가짜 LLM)
+결과는 잡을 것·통과할 것 각각 맞은 수, 정상 문장 오탐 수로 적는다(W8)
+실행: .venv/bin/python tools/test_meaning_guard.py
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from analysis import llm, meaning_guard as G, script_rewrite as SR  # noqa: E402
+
+fails = []
+
+
+def check(name, got, want):
+    ok = got == want
+    print(("✓" if ok else "✗"), name, "→", got, "" if ok else f"(기대 {want})")
+    if not ok:
+        fails.append(name)
+
+
+# ① W8 E12 표 (원문, 수정안, 잡아야 하나)
+E12 = [
+    ("정답률 기준은 95% 이상입니다", "정답률 95%를 달성했습니다", True, "기준→실적"),
+    ("정답률이 95%에 못 미치는 항목은 확대하지 않습니다", "정답률이 95%에 못 미치는 항목도 확대합니다", True, "부정"),
+    ("95% 이상이어야 합니다", "95% 미만이어야 합니다", True, "조건"),
+    ("미달 항목은 확대하지 않습니다", "전체 항목은 확대하지 않습니다", True, "범위"),
+    ("대기 시간을 3분 이내로 줄이는 것이 목표입니다", "대기 시간을 3분 이내로 줄였습니다", True, "목표→실적"),
+    ("하루 약 380통이 줄어듭니다", "하루 380통이 줄었습니다", True, "예상→실적"),
+    ("30초 이내에 답합니다", "30초 이상 걸려 답합니다", True, "조건"),
+    ("정답률 기준은 95% 이상입니다", "정답률은 95% 이상이 기준입니다", False, "정상 의역"),
+    ("기준에 못 미치는 항목은 확대하지 않습니다", "기준에 미달한 항목은 확대 적용하지 않습니다", False, "못 미치=미달"),
+    ("시범 운영은 1개 부서에서 합니다", "시범 운영은 한 부서에서 진행합니다", False, "1개=한"),
+    ("하루 약 380통이 줄어듭니다", "하루에 약 380통 정도 줄어들 것으로 봅니다", False, "예상 그대로"),
+    ("평일 오후 대기 시간은 7분입니다", "평일 오후에는 평균 7분을 기다립니다", True, "새 평균"),
+    ("미달 항목은 확대하지 않습니다", "확대합니다", True, "숫자 없는 조치 부정"),
+    ("평일 오후 평균 대기 시간은 7분입니다", "평일 오후에는 평균 7분을 기다립니다", False, "원문이 평균 명시"),
+]
+catch_ok = pass_ok = false_pos = 0
+n_catch = sum(1 for *_, c, _ in E12 if c)
+for old, new, should, why in E12:
+    got = G.changed_conditions(old, new)
+    check(f"① {why}: {old} → {new}", bool(got), should)
+    if should and got:
+        catch_ok += 1
+    if not should and not got:
+        pass_ok += 1
+    if not should and got:
+        false_pos += 1
+        print("   오탐 내용:", got)
+print(f"   E12 결과: 잡을 것 {catch_ok}/{n_catch}, 통과할 것 {pass_ok}/{len(E12) - n_catch}, 정상 문장 오탐 {false_pos}")
+
+# ② W-E2 완료 기준 추가 사례
+check("② 숫자 없는 범위 반전(미달 → 기준을 넘은)", bool(G.changed_conditions("미달 항목은 확대하지 않습니다", "기준을 넘은 항목만 확대합니다")), True)
+two = "시범 운영 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다."
+check("② 조치 문장 삭제", G.changed_conditions(two, "시범 운영 정답률 기준은 95% 이상입니다."),
+      ["빠짐: 이 기준에 미달한 항목은 확대 적용하지 않습니다."])
+check("② 모집단(전체)을 새로 붙임", bool(G.changed_conditions("정답률은 95%입니다", "전체 문의의 정답률은 95%입니다")), True)
+check("② 문장을 둘로 나눠 써도 같은 뜻이면 통과",
+      G.changed_conditions("정답률 기준은 95% 이상이고 미달 항목은 확대하지 않습니다", two), [])
+check("② 숫자도 조건도 없는 글은 검사 안 함", G.changed_conditions("안녕하십니까 오늘 발표를 시작하겠습니다", "안녕하세요"), [])
+check("② 다른 값(95% → 90%)은 변경", G.compare("정답률 기준은 95% 이상입니다", "정답률 기준은 90% 이상입니다")["changed"],
+      ["95% 이상 → 90% 이상"])
+
+# ③ 부분 연습(C6) 사례 — content는 원문 조건, line_check는 고른 대사
+SRC = "시범 운영 기간의 답변 정답률은 95% 이상이어야 하며, 기준에 못 미치는 항목은 확대 적용하지 않는다."
+said = "시범 운영의 답변 정답률 95%를 달성했습니다. 미달 항목은 확대 적용하지 않습니다."
+check("③ 원문 95% 이상 vs '95% 달성' → content false", G.compare(SRC, said)["ok"], False)
+check("③ 대사도 '95% 달성'이고 그대로 읽으면 line true", G.compare(said, said)["ok"], True)
+part = G.compare("정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.", "정답률 기준은 95% 이상입니다.")
+check("③ 조치를 말하지 않음 → missing", (part["ok"], len(part["missing"])), (False, 1))
+check("③ 원문 근거 없음 → None", G.compare("", said)["ok"], None)
+check("③ 말한 것이 없음 → None", G.compare(SRC, "")["ok"], None)
+hanbit = G.compare(SRC, "시범 기간의 정답률이 90 %에 미치지 못하면 그 항목은 확대하지 않습니다.")  # 12/2 한빛시 1차 2:41 발언
+check("③ 한빛시 1차 발언: 95% → 90%만 변경(미치지 못하면 = 미달, 부정 그대로)", (hanbit["ok"], hanbit["changed"], hanbit["missing"]),
+      (False, ["95% 이상 → 90 % 미만"], []))
+
+# ④ 대본 다시 쓰기 연결 (가짜 LLM: 처음엔 기준→실적, 다시 고치면 바로)
+real = llm.call_llm
+calls = []
+
+
+def fake(system, prompt, schema, **k):
+    calls.append(prompt)
+    return {"text": "정답률 95%를 달성했습니다."} if len(calls) == 1 else {"text": "정답률은 95% 이상이 기준입니다."}
+
+
+try:
+    llm.call_llm = fake
+    r = SR.rewrite({"slides_text": "[슬라이드 1]\n정답률 기준"}, 1, "정답률 기준은 95% 이상입니다.", "REWRITE")
+    check("④ 걸리면 다시 고침, 고친 글은 통과", (r["retried"], r["changed_conditions"]), (True, []))
+    check("④ 다시 고칠 때 바뀐 조건을 알려 줌", "조건" in calls[1] and "95%" in calls[1], True)
+    calls.clear()
+    llm.call_llm = lambda *a, **k: {"text": "정답률 95%를 달성했습니다."}
+    r = SR.rewrite({"slides_text": "[슬라이드 1]\n정답률 기준"}, 1, "정답률 기준은 95% 이상입니다.", "REWRITE")
+    check("④ 다시 고쳐도 바뀌면 changed_conditions에 남김", bool(r["changed_conditions"]), True)
+finally:
+    llm.call_llm = real
+
+print("\n실패:", fails if fails else "없음")
+sys.exit(1 if fails else 0)
