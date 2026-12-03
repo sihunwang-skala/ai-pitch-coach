@@ -52,3 +52,14 @@ export function refSourceLabel(ref: CoachRef): string | null {
       return '핵심 메시지';
   }
 }
+
+// 창 밖을 눌러 닫을지 — 누른 곳이 창 안이거나 창에 딸린 것(keep: 창이 띄운 안내 등) 안이면 닫지 않음
+// 누른 곳이 이미 화면에서 빠졌으면(isConnected false) 어디였는지 알 수 없어 닫지 않음
+export function shouldCloseOnPointerDown(
+  target: Node | null,
+  panel: Pick<Node, 'contains'> | null,
+  keep: ReadonlyArray<Pick<Node, 'contains'> | null> = [],
+): boolean {
+  if (target === null || panel === null || !target.isConnected) return false;
+  return ![panel, ...keep].some((box) => box !== null && box.contains(target));
+}
