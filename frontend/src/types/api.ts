@@ -219,6 +219,8 @@ export interface ReportHeader {
   rubricVersion: string | null; // 평가 기준표 버전 (같은 버전끼리만 비교)
   presentationMinutes: number | null; // 제한 시간(분) = 제안에 정한 발표 시간. 안 정했으면 null
   videoId: number | null; // 다시 보기 영상 (videoDownloadUrl). 엔진에서 가져온 회차는 영상이 없어 null
+  overSec: number | null; // 엔진 time.over_sec — 녹화 앞 점검 대화를 뺀 길이가 제한을 넘은 초(안 넘었으면 0 이하). 제한이 없거나 옛 리포트면 null
+  scoreHoldMessage: string | null; // 엔진 score_hold.message — 말소리가 30초보다 짧아 총점을 보류했을 때. 보류가 아니면 null
 }
 
 export type ReportCardKey = 'speechRate' | 'gaze' | 'midPause' | 'filler' | 'missing';

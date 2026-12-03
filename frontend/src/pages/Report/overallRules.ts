@@ -39,22 +39,22 @@ const CODE_RULES: Record<string, CodeRule> = {
   },
   SLOW_SPEECH: {
     tag: '말',
-    text: (n) => `말이 늘어지는 구간이 ${n}번이에요. 자신 없는 사람처럼 들려요.`,
+    text: (n) => `말이 늘어지는 구간이 ${n}번이에요. 듣는 쪽은 자신이 없다고 느껴요.`,
     fix: '문장을 짧게 끊고 속도를 올리세요.',
   },
   FILLER: {
     tag: '말',
-    text: (n) => `'음·어' 같은 군말이 ${n}번 나왔어요. 준비 안 된 티가 나요.`,
+    text: (n) => `'음·어' 같은 군말이 ${n}번 나왔어요. 듣는 쪽은 준비가 덜 됐다고 느껴요.`,
     fix: '군말이 나올 자리에서는 그냥 입을 닫고 쉬세요.',
   },
   MID_PAUSE: {
     tag: '말',
-    text: (n) => `문장 중간에서 ${n}번 끊겼어요. 대본을 떠올리는 게 다 보여요.`,
+    text: (n) => `문장 중간에서 길게 ${n}번 멈췄어요. 대본을 떠올리는 것처럼 들려요.`,
     fix: '끊을 거면 문장 끝에서 끊으세요.',
   },
   LONG_SILENCE: {
     tag: '말',
-    text: (n) => `긴 침묵이 ${n}번 있었어요. 막힌 걸로 보여요.`,
+    text: (n) => `긴 침묵이 ${n}번 있었어요. 듣는 쪽은 막힌 걸로 받아들여요.`,
     fix: '장마다 첫 문장을 입에 붙여 두세요.',
   },
   QUIET_VOICE: {
@@ -69,12 +69,18 @@ const CODE_RULES: Record<string, CodeRule> = {
   },
   GAZE_AWAY: {
     tag: '시선·행동',
-    text: (n) => `시선이 ${n}번 청중을 떠났어요. 화면만 보는 발표는 설득이 안 돼요.`,
+    text: (n) =>
+      `시선이 청중을 오래 벗어난 구간이 ${n}번이에요. 눈을 안 맞추면 말에 힘이 안 실려요.`,
     fix: '장마다 첫 문장과 마지막 문장은 정면을 보고 말하세요.',
+  },
+  SLIDE_STARE: {
+    tag: '시선·행동',
+    text: (n) => `슬라이드 쪽을 오래 본 구간이 ${n}번이에요. 청중에게는 읽어 주는 발표로 보여요.`,
+    fix: '슬라이드는 가리킬 때만 보고, 말은 청중을 보고 하세요.',
   },
   FACE_TOUCH: {
     tag: '시선·행동',
-    text: (n) => `얼굴을 ${n}번 만졌어요. 긴장한 게 그대로 보여요.`,
+    text: (n) => `얼굴을 ${n}번 만졌어요. 보는 쪽은 긴장했다고 읽어요.`,
     fix: '손은 허리 높이에 두고, 가리킬 때만 쓰세요.',
   },
   BODY_SWAY: {
@@ -95,18 +101,34 @@ function countImproveCodes(alerts: ReportAlert[]): [string, number][] {
 }
 
 // 제한 시간을 넘긴 초. 모르면 null, 안 넘겼으면 0 이하
+// 엔진 time.over_sec(녹화 앞 점검 대화를 뺀 길이 기준)을 먼저 씀. 옛 리포트면 영상 길이로 셈 (#305 은주 님)
 function overSeconds(report: ReportView): number | null {
-  const { durationSec, presentationMinutes } = report.header;
+  const { durationSec, presentationMinutes, overSec } = report.header;
+  if (overSec !== null) return Math.round(overSec);
   if (durationSec === null || presentationMinutes === null) return null;
   return Math.round(durationSec) - presentationMinutes * 60;
 }
 
-function headlineOf(total100: number | null): string {
-  if (total100 === null) return '점수를 낼 만큼 재지 못했어요. 카메라와 마이크부터 다시 맞추세요.';
-  if (total100 >= 85) return '이대로 들어가도 됩니다. 남은 건 자잘한 버릇뿐이에요.';
+// 맨 위 한 줄. hasBad: 빨간 줄(시간 초과 등)이 있으면 높은 점수여도 '이대로 들어가도 된다'고 하지 않음
+// (총점은 잰 항목 평균이라 올린 영상이면 발화 속도·전달력 두 개뿐일 수 있음, #305 은주 님)
+function headlineOf(report: ReportView, hasBad: boolean): string {
+  const total100 = report.score.total100;
+  if (total100 === null) {
+    // 엔진이 총점을 보류한 이유가 있으면 그대로 (말소리가 30초보다 짧음 등). 없으면 원인을 단정하지 않음
+    return report.header.scoreHoldMessage !== null
+      ? `${report.header.scoreHoldMessage}. 총점은 보류했어요.`
+      : '점수를 낼 만큼 재지 못했어요. 아래 걸린 것부터 보세요.';
+  }
+  if (total100 >= 85 && !hasBad) return '이대로 들어가도 됩니다. 남은 건 자잘한 버릇뿐이에요.';
   if (total100 >= 70) return '들을 만은 해요. 그런데 심사위원을 확신시킬 수준은 아니에요.';
   if (total100 >= 50) return '지금 이대로면 내용보다 전달에서 먼저 깎여요.';
-  return '이 상태로 발표장에 들어가면 안 돼요.';
+  return '발표 전에 아래 것부터 고쳐야 해요.';
+}
+
+// 시선·행동(confidence 항목)을 재지 못했는지 — 얼굴을 못 잡은 회차를 '걸린 게 없다'로 보이지 않게 (#305 은주 님)
+function isMotionUnmeasured(report: ReportView): boolean {
+  const confidence = report.items.find((item) => item.key === 'confidence');
+  return confidence === undefined || confidence.score100 === null;
 }
 
 function timeLine(report: ReportView): VerdictLine | null {
@@ -147,7 +169,7 @@ export function deliveryVerdict(report: ReportView): Verdict {
       fix: rule.fix,
     });
   }
-  const hedge = hedgeLine(report, '확신 없는 사람으로 보여요.');
+  const hedge = hedgeLine(report, '듣는 쪽은 확신이 없다고 느껴요.');
   if (hedge !== null) lines.push(hedge);
 
   // 구간 지적이 없는데 기준 밖 지표가 있으면 그 지표로 (가장 먼 것부터, 엔진 순서)
@@ -163,21 +185,46 @@ export function deliveryVerdict(report: ReportView): Verdict {
     }
   }
 
-  if (lines.length === 0) {
+  const hasBad = lines.some((line) => line.tone === 'bad');
+  const shown = lines.slice(0, MAX_LINES);
+  // 시선·행동을 못 쟀으면 지적이 없어도 '걸린 게 없다'가 아님 — 그 사실을 회색 줄로 (#305 은주 님)
+  const unmeasured: VerdictLine | null = isMotionUnmeasured(report)
+    ? {
+        key: 'motion-unmeasured',
+        tone: 'neutral',
+        tag: '시선·행동',
+        text: '이번 회차는 시선·행동을 재지 못했어요. 얼굴과 상체가 화면에 들어오게 찍어 주세요.',
+        fix: null,
+      }
+    : null;
+
+  if (shown.length === 0) {
     return {
-      headline: headlineOf(report.score.total100),
+      headline: headlineOf(report, false),
       lines: [
-        {
-          key: 'clean',
-          tone: 'good',
-          tag: '전체',
-          text: '말·시선·행동에서 걸린 게 없어요. 이번 회차는 따로 할 말이 없어요.',
-          fix: null,
-        },
+        unmeasured === null
+          ? {
+              key: 'clean',
+              tone: 'good',
+              tag: '전체',
+              text: '말·시선·행동에서 걸린 게 없어요. 이번 회차는 따로 할 말이 없어요.',
+              fix: null,
+            }
+          : {
+              key: 'clean',
+              tone: 'good',
+              tag: '말',
+              text: '말에서는 걸린 게 없어요.',
+              fix: null,
+            },
+        ...(unmeasured === null ? [] : [unmeasured]),
       ],
     };
   }
-  return { headline: headlineOf(report.score.total100), lines: lines.slice(0, MAX_LINES) };
+  return {
+    headline: headlineOf(report, hasBad),
+    lines: unmeasured === null ? shown : [...shown, unmeasured],
+  };
 }
 
 // ── 탭 2: 전략별 평가 ──
@@ -197,7 +244,7 @@ function missedMessageLines(report: ReportView, why: string): VerdictLine[] {
         key: 'messages-none',
         tone: 'neutral',
         tag: '메시지',
-        text: '꼭 전달할 메시지를 정하지 않아서 핵심을 말했는지는 못 봤어요.',
+        text: '꼭 전달할 메시지가 없거나 판정하지 못해서 핵심을 말했는지는 못 봤어요.',
         fix: '자료 올리기에서 핵심 키워드를 정해 두세요.',
       },
     ];
@@ -295,11 +342,20 @@ function persuasive(report: ReportView): VerdictLine[] {
       key: 'weak-end',
       tone: 'warn',
       tag: '말',
-      text: `결론에서 목소리가 ${weakEnd}번 작아지거나 흐려졌어요. 가장 세게 말해야 할 곳에서 힘이 빠져요.`,
+      text: `목소리가 작아지거나 말끝이 흐려진 구간이 ${weakEnd}번이에요. 설득하는 말에 힘이 빠져요.`,
       fix: '장마다 마지막 문장은 한 톤 올려서 끝내세요.',
     });
   }
   return lines;
+}
+
+// 엔진 기준표에서 정면 시선 만점(5점)인 비율. 지표 줄이 없을 때만 씀 (rubric gaze_front_ratio: 0.5 → 1점, 0.85 → 5점)
+const GAZE_FULL_RATIO = 0.85;
+
+// 시선이 기준 안인지 — 리포트 지표 표와 같은 판정(엔진 지표 점수 5점 = 기준 안)을 먼저 씀 (#305 은주 님)
+function isGazeInRange(report: ReportView, ratio: number): boolean {
+  const metric = report.metricRange.metrics.find((item) => item.metric === 'gaze_front_ratio');
+  return metric === undefined ? ratio >= GAZE_FULL_RATIO : metric.inRange;
 }
 
 function engagement(report: ReportView): VerdictLine[] {
@@ -308,20 +364,20 @@ function engagement(report: ReportView): VerdictLine[] {
   if (gaze !== undefined && gaze.value !== null) {
     const percent = Math.round(gaze.value * 100);
     lines.push(
-      percent < 60
+      isGazeInRange(report, gaze.value)
         ? {
-            key: 'gaze',
-            tone: 'bad',
-            tag: '시선',
-            text: `청중을 본 시간이 ${percent}%뿐이에요. 보지도 않는 사람에게 참여할 사람은 없어요.`,
-            fix: '질문을 던지거나 예시를 들 때는 반드시 청중을 보세요.',
-          }
-        : {
             key: 'gaze',
             tone: 'good',
             tag: '시선',
-            text: `청중을 본 시간이 ${percent}%예요. 이 정도면 눈은 맞추고 있어요.`,
+            text: `청중을 본 시간이 ${percent}%예요. 눈은 충분히 맞추고 있어요.`,
             fix: null,
+          }
+        : {
+            key: 'gaze',
+            tone: 'bad',
+            tag: '시선',
+            text: `청중을 본 시간이 ${percent}%예요. 이 정도로는 청중이 참여할 틈이 안 생겨요.`,
+            fix: '질문을 던지거나 예시를 들 때는 반드시 청중을 보세요.',
           },
     );
   }

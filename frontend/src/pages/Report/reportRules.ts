@@ -164,6 +164,7 @@ const FOCUS_LABEL: Record<string, string> = {
   MID_PAUSE: '중간 멈춤',
   LONG_SILENCE: '긴 침묵',
   GAZE_AWAY: '청중 보기',
+  SLIDE_STARE: '슬라이드만 보기',
   FACE_TOUCH: '얼굴 만지기',
   BODY_SWAY: '몸 흔들림',
   QUIET_VOICE: '목소리 크기',

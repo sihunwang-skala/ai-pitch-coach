@@ -48,7 +48,7 @@ public class ReportAssembler {
     public ReportView assemble(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId,
                                List<Attempt> attemptsOfProposal) {
         JsonNode report = parseReport(attempt);
-        return new ReportView(header(attempt, proposalTitle, presentationMinutes, videoId),
+        return new ReportView(header(attempt, report, proposalTitle, presentationMinutes, videoId),
                 score(attempt, report, attemptsOfProposal),
                 cards(report), items(report), metricRange(report), alerts(report),
                 ReportEvidenceReader.read(report), SlideTimelineReader.read(report));
@@ -133,11 +133,13 @@ public class ReportAssembler {
         return keys;
     }
 
-    // 헤더는 report.json을 다시 읽지 않고, 가져올 때 Attempt 칸으로 꺼내 둔 값을 씀
-    private Header header(Attempt attempt, String proposalTitle, Integer presentationMinutes, Long videoId) {
+    // 헤더는 가져올 때 Attempt 칸으로 꺼내 둔 값을 씀. 초과 시간·총점 보류만 report.json에서 (리포트 종합 평가, #305 은주 님)
+    private Header header(Attempt attempt, JsonNode report, String proposalTitle, Integer presentationMinutes,
+                          Long videoId) {
         return new Header(attempt.getId(), attempt.getAttemptNo(), proposalTitle, attempt.getRehearsedAt(),
                 attempt.getDurationSec(), attempt.getTotalScore(), attempt.getRubricVersion(),
-                presentationMinutes, videoId);
+                presentationMinutes, videoId, number(report.path("time").path("over_sec")),
+                text(report.path("score_hold").path("message")));
     }
 
     // 지표 카드 5개 (순서 고정)

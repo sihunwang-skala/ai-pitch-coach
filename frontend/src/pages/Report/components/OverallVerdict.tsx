@@ -1,6 +1,6 @@
 // pages/Report/components/OverallVerdict.tsx — 리포트 맨 위 '종합 평가' (12/3 멘토링: 무엇을 고칠지 직설적으로 먼저)
 // 작은 박스 안에 탭 둘: '말 · 시선 · 행동' / '전략별 평가'(제안 전략에 맞춘 평가). 문장 규칙은 overallRules.ts
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Tabs } from '@/components';
 import { STRATEGY_META } from '@/constants/presentationStrategy';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -18,6 +18,7 @@ interface OverallVerdictProps {
 
 export function OverallVerdict({ report, strategy, printAll = false }: OverallVerdictProps) {
   const [tab, setTab] = useState<TabValue>('delivery');
+  const titleId = useId(); // 화면과 내보내기 문서에 같이 그려져도 id가 겹치지 않게
   const delivery = deliveryVerdict(report);
   const byStrategy = strategyVerdict(report, strategy);
   const strategyLabel = strategy === null ? null : STRATEGY_META[strategy].label;
@@ -40,9 +41,9 @@ export function OverallVerdict({ report, strategy, printAll = false }: OverallVe
     );
 
   return (
-    <section className={styles.box} aria-labelledby="overall-verdict-title">
+    <section className={styles.box} aria-labelledby={titleId}>
       <header className={styles.head}>
-        <h2 id="overall-verdict-title" className={styles.title}>
+        <h2 id={titleId} className={styles.title}>
           종합 평가
         </h2>
         {!printAll && (

@@ -14,7 +14,7 @@ function withReport(patch: Partial<ReportView>): ReportView {
 describe('deliveryVerdict', () => {
   it('많이 걸린 지적부터, 3번 이상은 bad', () => {
     const report = withReport({
-      header: { ...MOCK_REPORT.header, presentationMinutes: null },
+      header: { ...MOCK_REPORT.header, presentationMinutes: null, overSec: null },
       alerts: [
         alert('GAZE_AWAY'),
         alert('FILLER'),
@@ -33,7 +33,7 @@ describe('deliveryVerdict', () => {
 
   it('제한 시간을 넘기면 시간 줄이 맨 앞', () => {
     const report = withReport({
-      header: { ...MOCK_REPORT.header, durationSec: 650, presentationMinutes: 10 },
+      header: { ...MOCK_REPORT.header, durationSec: 650, presentationMinutes: 10, overSec: null },
       alerts: [alert('FAST_SPEECH')],
     });
     expect(deliveryVerdict(report).lines[0]).toMatchObject({ key: 'time', tone: 'bad' });
@@ -41,7 +41,7 @@ describe('deliveryVerdict', () => {
 
   it('걸린 게 없으면 칭찬 한 줄', () => {
     const report = withReport({
-      header: { ...MOCK_REPORT.header, presentationMinutes: null },
+      header: { ...MOCK_REPORT.header, presentationMinutes: null, overSec: null },
       alerts: [],
       metricRange: { ...MOCK_REPORT.metricRange, outside: [] },
       evidence: { ...MOCK_REPORT.evidence, habits: null },
@@ -53,9 +53,76 @@ describe('deliveryVerdict', () => {
 
   it('점수에 따라 첫 줄이 바뀜', () => {
     const low = withReport({ score: { ...MOCK_REPORT.score, total100: 40 } });
-    const high = withReport({ score: { ...MOCK_REPORT.score, total100: 90 } });
-    expect(deliveryVerdict(low).headline).toContain('들어가면 안 돼요');
+    const high = withReport({
+      header: { ...MOCK_REPORT.header, overSec: null, presentationMinutes: null },
+      alerts: [],
+      score: { ...MOCK_REPORT.score, total100: 90 },
+    });
+    expect(deliveryVerdict(low).headline).toContain('발표 전에 아래 것부터');
     expect(deliveryVerdict(high).headline).toContain('들어가도 됩니다');
+  });
+});
+
+describe('deliveryVerdict — #305 리뷰', () => {
+  const quiet = {
+    header: { ...MOCK_REPORT.header, presentationMinutes: null, overSec: null },
+    alerts: [] as ReportAlert[],
+    metricRange: { ...MOCK_REPORT.metricRange, outside: [] },
+    evidence: { ...MOCK_REPORT.evidence, habits: null },
+  };
+
+  it('엔진이 총점을 보류했으면 그 이유를 첫 줄로', () => {
+    const report = withReport({
+      ...quiet,
+      header: { ...quiet.header, scoreHoldMessage: '평가할 발표 발화가 부족해요' },
+      score: { ...MOCK_REPORT.score, total100: null },
+    });
+    expect(deliveryVerdict(report).headline).toBe(
+      '평가할 발표 발화가 부족해요. 총점은 보류했어요.',
+    );
+  });
+
+  it('총점이 없고 보류 이유도 없으면 원인을 단정하지 않음', () => {
+    const report = withReport({ ...quiet, score: { ...MOCK_REPORT.score, total100: null } });
+    expect(deliveryVerdict(report).headline).not.toContain('카메라');
+  });
+
+  it('85점 이상이어도 빨간 줄(시간 초과)이 있으면 "들어가도 됩니다"를 안 씀', () => {
+    const report = withReport({
+      ...quiet,
+      header: { ...quiet.header, overSec: 30 },
+      score: { ...MOCK_REPORT.score, total100: 90 },
+    });
+    const verdict = deliveryVerdict(report);
+    expect(verdict.lines[0]).toMatchObject({ key: 'time', tone: 'bad' });
+    expect(verdict.headline).not.toContain('들어가도 됩니다');
+  });
+
+  it('엔진 over_sec을 영상 길이보다 먼저 씀 (점검 대화를 뺀 길이)', () => {
+    const report = withReport({
+      ...quiet,
+      header: { ...quiet.header, durationSec: 650, presentationMinutes: 10, overSec: 0 },
+    });
+    expect(deliveryVerdict(report).lines.some((line) => line.key === 'time')).toBe(false);
+  });
+
+  it('시선·행동을 못 쟀으면 "걸린 게 없다" 대신 회색 줄을 같이', () => {
+    const report = withReport({
+      ...quiet,
+      items: MOCK_REPORT.items.map((item) =>
+        item.key === 'confidence' ? { ...item, score100: null } : item,
+      ),
+    });
+    const keys = deliveryVerdict(report).lines.map((line) => line.key);
+    expect(keys).toContain('motion-unmeasured');
+  });
+
+  it('SLIDE_STARE도 시선 지적으로 셈', () => {
+    const report = withReport({ ...quiet, alerts: [alert('SLIDE_STARE')] });
+    expect(deliveryVerdict(report).lines[0]).toMatchObject({
+      key: 'SLIDE_STARE',
+      tag: '시선·행동',
+    });
   });
 });
 
@@ -111,6 +178,30 @@ describe('strategyVerdict', () => {
     });
     const keys = strategyVerdict(report, 'CORPORATE')?.lines.map((line) => line.key);
     expect(keys).toContain('endings');
+  });
+
+  it('참여형: 시선은 엔진 지표 판정(기준 안/밖)을 따름 — 60%여도 기준 밖이면 bad', () => {
+    const report = withReport({
+      cards: MOCK_REPORT.cards.map((card) =>
+        card.key === 'gaze' ? { ...card, value: 0.6 } : card,
+      ),
+      metricRange: {
+        ...MOCK_REPORT.metricRange,
+        metrics: [
+          {
+            metric: 'gaze_front_ratio',
+            item: 'confidence',
+            label: '정면 시선',
+            valueText: '60%',
+            target: '85% 이상이면 만점',
+            score: 2.1,
+            inRange: false,
+          },
+        ],
+      },
+    });
+    const gaze = strategyVerdict(report, 'ENGAGEMENT')?.lines.find((line) => line.key === 'gaze');
+    expect(gaze?.tone).toBe('bad');
   });
 
   it('참여형: 시선 비율이 낮으면 bad', () => {
