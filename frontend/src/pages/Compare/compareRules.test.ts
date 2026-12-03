@@ -290,6 +290,9 @@ describe('labelsOverlap — 양끝에 몰린 두 점 (#320 승민 님)', () => {
     expect(labelsOverlap(90, 93)).toBe(true);
     expect(labelsOverlap(5, 8)).toBe(true);
     expect(labelsOverlap(50, 50)).toBe(true);
+    // 제한 10분 · 1회차 14:00 · 2회차 14:30 → 87.5 · 93.75, 둘 다 5분 넘게 초과 → 100 · 100
+    expect(labelsOverlap(87.5, 93.75)).toBe(true);
+    expect(labelsOverlap(100, 100)).toBe(true);
   });
 
   it('가운데에서 가까우면 양옆으로 나뉘어 안 겹침, 멀면 안 겹침', () => {

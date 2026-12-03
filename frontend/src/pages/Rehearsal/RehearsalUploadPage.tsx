@@ -92,8 +92,9 @@ function Upload({ proposalId }: { proposalId: number }) {
   );
   const detectAbortRef = useRef<AbortController | null>(null);
 
-  // 화면을 떠나면 감지를 그만두고 올리지도 않음 (모델·영상을 붙잡고 계속 돌지 않게)
-  useEffect(() => () => detectAbortRef.current?.abort('leave'), []);
+  // 화면을 떠나면 감지만 그만두고(모델·영상을 붙잡고 계속 돌지 않게) 올리기·분석은 이어 감 — 시선·몸짓 없이 분석 (#320 승민 님)
+  // 예전엔 감지가 끝난 뒤에 올려서 떠나면 올리지 않았지만, 이제 올리기가 먼저 시작돼서 떠난다고 다 올린 영상을 버리지 않음
+  useEffect(() => () => detectAbortRef.current?.abort('skip'), []);
 
   const history = sortNewestFirst(attempts ?? []); // 최근 회차가 위로
   const isBusy = detecting !== null || submit.isPending || restart.isPending;
@@ -147,7 +148,7 @@ function Upload({ proposalId }: { proposalId: number }) {
     // 영상 올리기와 시선·몸짓 감지를 같이 돌림 (12/3 인서 님: 감지가 끝날 때까지 올리기를 기다리지 않게)
     // 감지는 꼭 필요함 — 엔진은 영상에서 대신 감지하지 않아서 브라우저가 보내야 리포트에 나옴.
     // 분석 시작은 영상을 다 올리고 감지도 끝난 뒤 (submitRehearsal이 timeline을 기다림)
-    // 못 했거나('건너뛰기', 모델을 못 받음 등) null이면 감지 없이 분석. 화면을 떠나면 회차를 지우고 분석하지 않음
+    // 못 했거나('건너뛰기', 화면을 떠남, 모델을 못 받음 등) null이면 감지 없이 분석
     const abort = new AbortController();
     detectAbortRef.current = abort;
     const startedAt = performance.now();
@@ -161,7 +162,6 @@ function Upload({ proposalId }: { proposalId: number }) {
         setDetecting({ ratio, leftSec });
       },
     }).then((frames) => {
-      if (abort.signal.reason === 'leave') throw new Error('화면을 떠나서 올리기를 멈췄어요.');
       // 내 감지일 때만 지움 — 올리기가 바로 실패해 다른 파일을 고르면, 늦게 끝난 지난 감지가 새 감지 표시를 지우지 않게 (#320 승민 님)
       if (detectAbortRef.current === abort) {
         detectAbortRef.current = null;

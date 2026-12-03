@@ -25,7 +25,7 @@ export interface SubmitRehearsalInput {
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
   // 브라우저 감지 결과 JSON (lib/media의 createTimeline()). 영상 올리기와 감지를 같이 돌릴 때는 Promise —
-  // 영상을 다 올린 뒤 분석을 시작하기 직전에 기다림. 실패(화면을 떠남 등)하면 회차를 지우고 그 오류를 던짐
+  // 영상을 다 올리고 완료를 알린 뒤 분석을 시작하기 직전에 기다림. 거절되면 회차를 지우고 그 오류를 던짐
   timeline: Blob | Promise<Blob>;
   cleanupAttemptId?: number; // 이전 업로드 실패 때 취소 응답을 받지 못한 회차
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
