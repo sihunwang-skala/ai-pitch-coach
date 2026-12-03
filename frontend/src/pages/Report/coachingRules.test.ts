@@ -182,16 +182,11 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     expect(result.cards[1].plan).toBeNull();
   });
 
-  it('고른 목표에 장면 카드가 없으면 같은 메시지의 선택 결과가 한 자리 — 시각이 없으면 만들지 않음', () => {
+  it('고른 목표가 안 됐는데(NOT_OBSERVED) 장면 카드가 없으면 같은 메시지의 선택 결과가 한 칸 — 시각이 없으면 만들지 않음', () => {
     const outcome: CoachingOutcome = {
       messageId: 'M1',
       selectedPlan: PAUSE,
-      planObservation: {
-        status: 'UNAVAILABLE',
-        value: null,
-        unit: null,
-        reason: '메시지 위치를 못 찾았어요',
-      },
+      planObservation: { status: 'NOT_OBSERVED', value: 0.2, unit: '초', reason: null },
       t0: null,
       t1: null,
     };
@@ -211,10 +206,71 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
       t1: null,
       // 메시지 글은 리포트의 메시지 목록에서
       messageText: '6개월 안에 전환',
-      title: '고른 목표 판단 보류',
-      next: null, // 고른 행동은 목표 상자에만
+      category: '핵심 문장',
+      headline: '고른 쉼 지키기',
+      description: PAUSE.instruction,
+      // 이번 회차만 말함 — '이번에도'라고 하지 않음 (#327 승민 님 2)
+      planNote: '고른 목표 · 이번엔 안 됐어요 0.2초',
     });
     expect(result.cards.map((item) => item.key)).toEqual(['plan-M1', 'scene-a-10', 'scene-b-50']);
+  });
+
+  it('확인 못 한(UNAVAILABLE) 선택 결과도 엔진 장면 뒤로 (#327 승민 님 4)', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10), card('b', 'M4', 50)],
+          coachingOutcomes: [
+            {
+              messageId: 'M1',
+              selectedPlan: PAUSE,
+              planObservation: {
+                status: 'UNAVAILABLE',
+                value: null,
+                unit: null,
+                reason: '정렬 실패',
+              },
+              t0: null,
+              t1: null,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a-10', 'scene-b-50', 'plan-M1']);
+    expect(result.cards[2].planNote).toBe('고른 목표 · 확인 못 함 (정렬 실패)');
+  });
+
+  it('몸·시선 근거 장면(고개·슬라이드 읽기·가리키기)은 뒤로 (F11, #327 승민 님 5)', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({ cards: [card('reading', null, 10), card('quiet_message', 'M2', 50)] }),
+      }),
+    );
+    expect(result.cards.map((item) => item.category)).toEqual(['발표 톤', '시선']);
+  });
+
+  it('분류·아이콘·행동 제목은 장면 종류별 규칙, 설명은 엔진의 다음 행동 문장', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [
+            card('filler_before_message', 'M1', 10),
+            card('quiet_message', 'M2', 50),
+            card('FILLER', null, 90),
+          ],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => [item.category, item.icon, item.headline])).toEqual([
+      ['핵심 문장', 'mic', '핵심 문장은 “음” 없이'],
+      ['발표 톤', 'bars', '결론에 힘 싣기'],
+      ['군말', 'pause', '‘음, 어’ 대신 잠깐 쉬기'],
+    ]);
+    expect(result.cards[0].description).toBe('filler_before_message 다음에는 숫자 앞에서 쉬세요');
+    // 엔진이 잰 것 밖의 해석은 쓰지 않음 (#327 승민 님 3·5)
+    const text = JSON.stringify(result.cards.map((item) => [item.headline, item.description]));
+    expect(text).not.toMatch(/심사위원|의심|변명|안 들렸/);
   });
 
   it('장면 없이 목표대로 한(OBSERVED) 선택 결과는 엔진 장면 뒤로 — 고칠 장면을 밀어내지 않음 (#327 은주 님)', () => {
