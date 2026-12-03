@@ -127,10 +127,14 @@ class InputSafeguardsTest(unittest.TestCase):
             scope = {"type": "http", "method": "POST", "path": "/api/extract", "headers": []}
             with patch.object(server, "EXTRACT_MAX_MB", 0):
                 await gate(scope, receive, send)
-            gate.slots.acquire()
-            gate.slots.acquire()
-            await gate(scope, receive, send)
-            self.assertEqual(messages_received[0]["status"], 503)
+            tickets = [gate.slots.reserve() for _ in range(4)]
+            try:
+                await gate(scope, receive, send)
+                self.assertEqual(messages_received[0]["status"], 503)
+                self.assertIn((b"retry-after", b"5"), messages_received[0]["headers"])
+            finally:
+                for ticket in tickets:
+                    gate.slots.release(ticket)
         asyncio.run(check())
 
     def test_deleted_practice_cannot_recreate_recording(self):

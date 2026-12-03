@@ -3,7 +3,9 @@
 실행: .venv/bin/uvicorn server:app --port 8000   →  http://localhost:8000
 """
 import asyncio
-from contextlib import asynccontextmanager
+from collections import deque
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 import hmac
 import json
 import logging
@@ -724,12 +726,69 @@ def _needs_token(request: Request) -> bool:
     return (request.method, path) not in TOKEN_FREE
 
 
+DOCUMENT_WAIT_SECONDS = 50
+DOCUMENT_WORKER_SECONDS = 60
+DOCUMENT_RECEIVE_SECONDS = 180
+_document_wait_remaining = ContextVar("document_wait_remaining", default=None)
+
+
+@contextmanager
+def _document_wait():
+    # Capacity and project-lock waits share one budget. Receiving a large file has its own clock.
+    budget = _document_wait_remaining.get()
+    started = time.monotonic()
+    try:
+        yield DOCUMENT_WAIT_SECONDS if budget is None else budget
+    finally:
+        if budget is not None:
+            _document_wait_remaining.set(max(0, budget - (time.monotonic() - started)))
+
+
+def _document_busy(detail="다른 문서를 처리 중입니다"):
+    return HTTPException(503, detail, headers={"Retry-After": "5"})
+
+
+class DocumentSlots:
+    """Reserve before waiting. Each release hands its slot directly to the oldest waiter."""
+
+    def __init__(self, active, waiting):
+        self.capacity = active
+        self.max_waiting = waiting
+        self.active = set()
+        self.waiting = deque()
+        self.lock = threading.Lock()
+
+    def reserve(self):
+        with self.lock:
+            if len(self.active) == self.capacity and len(self.waiting) == self.max_waiting:
+                return None
+            ticket = threading.Event()
+            if len(self.active) < self.capacity:
+                self.active.add(ticket)
+                ticket.set()
+            else:
+                self.waiting.append(ticket)
+            return ticket
+
+    def release(self, ticket):
+        with self.lock:
+            if ticket in self.active:
+                self.active.remove(ticket)
+                if self.waiting:
+                    oldest = self.waiting.popleft()
+                    self.active.add(oldest)
+                    oldest.set()
+            else:
+                self.waiting.remove(ticket)
+                ticket.set()  # wake a cancelled request's background wait
+
+
 class DocumentIntake:
     """Bound multipart spooling before FastAPI constructs UploadFile objects."""
 
     def __init__(self, app):
         self.app = app
-        self.slots = threading.BoundedSemaphore(2)
+        self.slots = DocumentSlots(active=2, waiting=2)
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
@@ -741,32 +800,51 @@ class DocumentIntake:
         size = dict(scope["headers"]).get(b"content-length")
         if size and (len(size) > 20 or not size.isdigit() or int(size) > limit):
             return await JSONResponse({"detail": detail}, 400)(scope, receive, send)
-        if not self.slots.acquire(blocking=False):
-            return await JSONResponse({"detail": "다른 문서를 처리 중입니다"}, 503,
-                                      headers={"Retry-After": "5"})(scope, receive, send)
         received = 0
-        deadline = time.monotonic() + 180
 
         async def bounded_receive():
             nonlocal received
             try:
-                message = await asyncio.wait_for(receive(), timeout=min(30, deadline - time.monotonic()))
+                message = await asyncio.wait_for(receive(), timeout=min(30, receive_deadline - time.monotonic()))
             except asyncio.TimeoutError as exc:
-                raise MultiPartException("문서 수신 시간 한도를 넘습니다") from exc
+                # Starlette closes partial files on stream errors. Spring can retry interrupted transfers.
+                raise _document_busy("문서 수신 시간 한도를 넘습니다") from exc
+            if message["type"] == "http.disconnect":
+                raise _document_busy("문서 수신 중 연결이 끊겼습니다")
             received += len(message.get("body", b""))
             if received > limit:
                 # Starlette closes all multipart spools when this exception is raised.
                 raise MultiPartException(detail)
             return message
 
+        async def busy_response():
+            error = _document_busy()
+            await JSONResponse({"detail": error.detail}, error.status_code,
+                               headers=error.headers)(scope, receive, send)
+
+        ticket = self.slots.reserve()
+        if ticket is None:
+            return await busy_response()
+        token = _document_wait_remaining.set(DOCUMENT_WAIT_SECONDS)
         try:
+            if not ticket.is_set():
+                # Only the two queued requests can wait here. Never read a queued body.
+                with _document_wait() as remaining:
+                    try:
+                        granted = await asyncio.wait_for(asyncio.to_thread(ticket.wait, remaining), remaining)
+                    except asyncio.TimeoutError:
+                        granted = False
+                if not granted:
+                    return await busy_response()
+            receive_deadline = time.monotonic() + DOCUMENT_RECEIVE_SECONDS
             await self.app(scope, bounded_receive, send)
         finally:
-            self.slots.release()
+            _document_wait_remaining.reset(token)
+            self.slots.release(ticket)
 
 
 app.add_middleware(DocumentIntake)
-_document_slot = threading.BoundedSemaphore(1)
+_document_slot = DocumentSlots(active=1, waiting=1)
 
 
 @app.middleware("http")
@@ -1625,7 +1703,11 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
     refresh_only=true는 같은 원본을 새 추출기로 한 번 다시 읽는다. 이미 처리했으면 204, 저장된 대본은 보존한다.
     보정 중 원본을 판독할 수 없으면 오래된 본문·제목을 비우고 400을 돌려준다. 일시적인 처리 실패는 다음 회차에 재시도한다.
     """
-    with project_lock(pid):
+    lock = project_lock(pid)
+    with _document_wait() as remaining:
+        if not lock.acquire(timeout=remaining):
+            raise _document_busy()
+    try:
         pr = get_project(pid)
         if refresh_only and not needs_slide_refresh(pr):
             return Response(status_code=204)
@@ -1637,6 +1719,8 @@ def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool =
                 pr.update(slides_text="", slide_titles="", slide_extractor_version=SLIDE_EXTRACTOR_VERSION)
                 save_project(pr)
             raise
+    finally:
+        lock.release()
 
 
 def _extract_project_slides(pr, file, replace_script, refresh_only):
@@ -1819,7 +1903,7 @@ def _run_document_worker(kind, path):
     proc = subprocess.Popen([sys.executable, "-m", "analysis.document_worker", kind, str(path), str(output)],
                             cwd=ROOT, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        status = proc.wait(timeout=60)
+        status = proc.wait(timeout=DOCUMENT_WORKER_SECONDS)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -1844,19 +1928,23 @@ def _parse_upload(kind, file):
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in {".pdf", ".pptx", ".doc", ".docx", ".hwp", ".hwpx", ".txt", ".md"}:
         suffix = ".txt"  # legacy plain-text uploads without a recognized suffix
-    with tempfile.TemporaryDirectory(dir=MEDIA_TMP) as tmp:
-        path = Path(tmp) / ("source" + suffix)
-        with path.open("wb") as dest:
-            shutil.copyfileobj(src, dest, 256 * 1024)
-        if not _document_slot.acquire(timeout=15):
-            raise HTTPException(503, "다른 문서를 처리 중입니다", headers={"Retry-After": "5"})
-        try:
+    ticket = _document_slot.reserve()
+    if ticket is None:
+        raise _document_busy()
+    try:
+        with _document_wait() as remaining:
+            if not ticket.wait(remaining):
+                raise _document_busy()
+        with tempfile.TemporaryDirectory(dir=MEDIA_TMP) as tmp:
+            path = Path(tmp) / ("source" + suffix)
+            with path.open("wb") as dest:
+                shutil.copyfileobj(src, dest, 256 * 1024)
             reply = _run_document_worker(kind, path)
             if "error" in reply:
                 raise HTTPException(reply["status"], reply["error"])
             return reply["result"]
-        finally:
-            _document_slot.release()
+    finally:
+        _document_slot.release(ticket)
 
 
 @app.post("/api/extract")
