@@ -501,5 +501,22 @@ try:
 finally:
     P.A.transcribe, P.judge_all, P.llm.coach, P.habits.find, P.impressions.make, llm.call_llm = orig_p
 
+# 지원 님 12/3(구현기록 217): 낱말이 겹쳐도 부정·조건 문장은 충족이 아니라 "확인 필요"
+from analysis import coverage as CV  # noqa: E402
+REQ = {"text": "개인정보를 암호화하여 저장할 것"}
+cell = CV._code_cell("제안서", REQ, [{"text": "개인정보 암호화 의무를 지키지 않는다", "line": 3}])
+check("부정 문장 → 확인 필요(낱말 겹침)", (cell["status"], cell["judged"]), ("확인 필요", "충족"))
+cell = CV._cell("제안서", [{"text": "개인정보 암호화 의무를 지키지 않는다", "line": 3}], "충족", 1, "암호화 의무를 지키지 않는다", "llm",
+                req_text=REQ["text"])
+check("부정 문장 → 확인 필요(LLM 충족도)", cell["status"], "확인 필요")
+check("조건으로 범위를 좁힘 → 확인 필요", CV._needs_check(REQ["text"], "장애가 발생한 경우에만 암호화합니다") is not None, True)
+check("긍정 문장은 그대로", CV._code_cell("제안서", REQ, [{"text": "모든 개인정보는 암호화하여 저장합니다", "line": 1}])["status"], "충족")
+check("금지 요구사항엔 '하지 않습니다'가 근거", CV._needs_check("외부로 개인정보를 전송하지 말 것", "개인정보를 외부로 전송하지 않습니다"), None)
+check("평범한 '~면' 설명은 조건 아님", CV._needs_check("근거 문서를 바꿀 수 있을 것", "안내문이 바뀌면 다음 날부터 답이 바뀝니다"), None)
+got = CV._map_cell([{"id": "R1", "cells": {"proposal": {"status": "확인 필요", "quote": "지키지 않는다"}}}], "proposal")
+check("배점 지도 칸: 확인 필요(없음과 구분)", (got["status"], got["cover"]), ("확인 필요", 0.0))
+check("LLM은 확인 필요를 못 고름(코드만 붙임)", CV.COVER_SCHEMA["properties"]["cells"]["items"]["properties"]["status"]["enum"],
+      ["충족", "부분", "누락"])
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

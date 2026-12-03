@@ -622,18 +622,30 @@ def same_filler(t0, t1, f, margin=0.3):
     return t0 <= f.get("end", f["t"]) + margin and t1 >= f["t"] - margin
 
 
-def filler_sounds(audio, voiced, fillers, win=10.0):
-    """받아 적기가 지운 "음·어"를 소리로 찾는다(받아 적기에 군말이 이미 보인 10초 구간에서만).
+def filler_sounds(audio, voiced, fillers, win=10.0, everywhere=False, speech_span=None):
+    """받아 적기가 지운 "음·어"를 소리로 찾는다.
 
     왜: Whisper는 "음·어"를 상당수 지운다(B 슬라이드 2에서 8회 이상 넣었는데 1~5회만 적힘, 실영상테스트 2절).
         initial prompt·hotwords로도 안 됐고(구현기록 36), mlx-whisper는 더 지웠다(구현기록 41).
-    왜 구간을 제한하나: 소리만으로 찾으면 길게 끄는 말끝·단조로운 말도 걸려 군말 없는 영상에서도 분당 1개쯤 나온다.
-        군말이 하나라도 적힌 구간에서만 더하면 오탐이 0이었다(9개 영상)
+    옛 기준표는 받아 적은 군말이 있는 10초 창만 사용한다. 1.2는 분당 횟수를 계산하는 발표 구간(speech_span) 전체를 사용한다.
     입력: audio 16kHz, voiced 10ms 목소리 여부(voiced_mask), fillers 받아 적은 군말 [{t, end}], win 구간 길이(초)
     출력: [{t, end, word: "(음·어 소리)", source: "sound"}] — 받아 적은 군말과 0.3초 안에 겹치는 것은 뺀다
     """
     gate = {int(f["t"] // win) for f in fillers}
-    if not gate:
+    if not gate and not everywhere:
+        return []
+    first_frame = 0
+    if speech_span is not None:
+        start, end = speech_span
+        first_frame = max(0, int(np.ceil(start * 100 - 1e-6)))
+        last_frame = min(len(audio) // (SR // 100), int(np.floor(end * 100 + 1e-6)))
+        if last_frame <= first_frame:
+            return []
+        audio = audio[first_frame * (SR // 100):last_frame * (SR // 100)]
+        # 음량 기준과 소리 특징을 자른 구간에서 계산한다. 밖의 소리는 음량 백분위나 pYIN·MFCC 창에 들어오지 않는다.
+        _, voiced = voiced_mask(audio)
+        voiced = voiced[:last_frame - first_frame]
+    if np.count_nonzero(voiced) < 100:
         return []
     cfg = FILLER_SOUND
     f0, _, _ = librosa.pyin(audio, fmin=70, fmax=400, sr=SR, frame_length=1024, hop_length=160)
@@ -664,13 +676,31 @@ def filler_sounds(audio, voiced, fillers, win=10.0):
         pre, post = voiced[max(0, a - cfg["near_frames"]):a], voiced[b:b + cfg["near_frames"]]
         if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
             continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
-        t0, t1 = a / 100, b / 100
+        t0, t1 = (a + first_frame) / 100, (b + first_frame) / 100
         # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
         # 예전엔 시작 시각 t0만 봐서, 받아 적기의 단어 시각이 늦게 찍힌 "음"(22.28초)보다 0.43초 일찍 시작한 같은 소리(21.85초)를
         # 다른 군말로 한 번 더 셌다(군말 12개를 넣은 시험 녹음). 분당 군말 → 전달력 점수에 이어지므로 따로 PR로 영향을 잼
-        if int(t0 // win) in gate and not any(same_filler(t0, t1, f) for f in fillers):
+        if (everywhere or int(t0 // win) in gate) and not any(same_filler(t0, t1, f) for f in fillers):
             out.append({"t": round(t0, 2), "end": round(t1, 2), "word": "(음·어 소리)", "source": "sound"})
     return out
+
+
+def mid_sentence_pause_ratio(words, voiced):
+    """문장이 끝나지 않은 단어 사이에서 0.5초 이상 이어지는 무음의 비율."""
+    spoken = [w for w in words if re.search(r"[가-힣A-Za-z0-9]", w["word"])]
+    if len(spoken) < 2:
+        return None
+    silent_frames = 0
+    for a, b in zip(spoken, spoken[1:]):
+        if b["start"] - a["end"] < 0.5 - 1e-6 or re.search(r"[.?!。]$", a["word"].strip()):
+            continue
+        first = max(0, int(np.ceil(a["end"] * 100 - 1e-6)))
+        last = max(first, int(np.floor(b["start"] * 100 + 1e-6)))
+        # 양끝에 유성 표시를 넣어 다음 단어까지 이어진 무음도 닫힌 구간으로 센다.
+        edges = np.flatnonzero(np.diff(np.r_[True, voiced[first:last], True]))
+        lengths = edges[1::2] - edges[::2]
+        silent_frames += int(lengths[lengths >= 50].sum())
+    return silent_frames / 100 / max(spoken[-1]["end"] - spoken[0]["start"], 1.0)
 
 
 def pause_events(words, voiced, seg):
@@ -857,16 +887,18 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         m["fast_ratio"] = (sum(w["spm"] > seg["fast_spm"] for w in windows) / len(windows)) if windows else None
         events["rate_windows"] = windows
 
-        # ── 3) 군말: 받아 적은 "음·어" + 대본에 없는 말버릇 낱말 + 그 구간에서 소리로 찾은 "음·어" → 분당 횟수 (구현기록 41)
+        # ── 3) 군말: 받아 적은 "음·어" + 대본에 없는 말버릇 낱말 + 소리로 찾은 "음·어" → 분당 횟수
         fl = [w for w in words if fill(w)]
         said = [{"t": w["start"], "end": w["end"], "word": w["word"], "source": "words"} for w in fl]
-        events["fillers"] = sorted((f for f in said + filler_sounds(audio, voiced, said) if f["t"] >= t0 - 1e-6),
-                                   key=lambda f: f["t"])
         # 분당 횟수의 분모 = 첫 말 ~ 마지막 말 구간(speech_window: 앞 1초·뒤 1.5초 여유). 예전엔 녹화 전체 길이라
         # 앞뒤 대기가 길수록 군말·멈춤이 적게 계산됐다 — 녹화 300초 중 말한 구간 120초·군말 10회면 2.0회/분(5.0점), 이제 약 4.8회/분(구현기록 218)
         sw = speech_window(words, dur)
         sw["start"] = max(sw["start"], t0)  # 첫 말 직전 여유가 준비 구간으로 들어가지 않게 한다.
         events["speech_window"] = sw
+        everywhere = bool(seg.get("filler_sound_all"))
+        speech_span = (sw["start"], sw["end"]) if everywhere else None
+        detected = filler_sounds(audio, voiced, said, everywhere=everywhere, speech_span=speech_span)
+        events["fillers"] = sorted((f for f in said + detected if f["t"] >= t0 - 1e-6), key=lambda f: f["t"])
         minutes = max(sw["end"] - sw["start"], 1.0) / 60
         m["filler_per_min"] = len(events["fillers"]) / minutes
         # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)
@@ -878,6 +910,8 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         if long_sil is not None:
             events["long_silences"] = long_sil
         m["hesitation_per_min"] = len(hes) / minutes
+        # 0.5초 [설계값]: 짧은 숨을 빼고 문장 중간의 실제 무음만 센다 (기준표 1.2, 구현기록 222).
+        m["pause_ratio"] = mid_sentence_pause_ratio(words, voiced)
 
         # ── 5) 명료도 = 군말 뺀 단어의 평균 인식 확신도(대용 지표, 근거 없음 — 평가기준_근거조사.md)
         # 사람이 고친 SRT 자막을 쓰면 인식 신뢰도가 없으므로 명료도는 측정 불가
@@ -901,7 +935,7 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         m["trailing_drop_db"] = float(np.mean([d["drop"] for d in drops])) if drops else None
     else:
         for k in ("spm", "fast_ratio", "filler_per_min", "hesitation_per_min", "clarity",
-                  "quiet_ratio", "trailing_drop_db"):
+                  "quiet_ratio", "trailing_drop_db", "pause_ratio"):
             m[k] = None
 
     # ── 8) 억양 변화: 목소리 높이를 반음으로 바꾼 표준편차 (반음이라 남녀 목소리 높이 차이가 없어진다)
