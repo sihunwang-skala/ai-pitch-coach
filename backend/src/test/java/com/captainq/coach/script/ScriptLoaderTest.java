@@ -37,7 +37,7 @@ class ScriptLoaderTest {
     private final ScriptLoader loader = new ScriptLoader(scriptService, documentService, slideTextReader,
             slidePreviewQueue);
 
-    private final ScriptView view = new ScriptView(List.of(), List.of(), 0, null, null);
+    private final ScriptView view = new ScriptView(List.of(), List.of(), 0, null, null, null);
 
     private static final DocumentRef SOURCE = new DocumentRef(3L, 2);
 

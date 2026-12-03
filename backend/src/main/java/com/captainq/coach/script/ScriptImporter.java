@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * 발표 대본 올리기 (POST /api/proposals/{proposalId}/script/import, 자료 올리기의 '발표 대본 (선택)', 12/3).
- * 대본 파일은 저장하지 않고 글만 읽어 스크립트 장마다 넣음 → 발표 스크립트 화면에 바로 보임.
+ * 대본 파일은 저장하지 않고 글만 읽어 스크립트 장마다 넣음 → 발표 스크립트 화면에 바로 보임. 파일 이름과 올린 때만 제안에 남김 (V13).
  * 1. 스크립트 줄을 지금 올려 둔 발표 자료에 맞춤 (ScriptLoader — 줄이 없으면 만듦). 발표 자료가 없으면 409
  * 2. 파일에서 글을 읽고(ScriptFileReader) 장마다 나눔(ScriptSplitter)
  * 3. 장마다 5000자를 넘으면 문장 끝에서 자르고 넣음 (ScriptService.importTexts)
@@ -22,6 +22,8 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class ScriptImporter {
+
+    private static final int MAX_FILE_NAME_LENGTH = 255; // proposal.script_file_name 칸 길이 (V13)
 
     private final ScriptLoader scriptLoader;
     private final ScriptService scriptService;
@@ -47,8 +49,14 @@ public class ScriptImporter {
             }
             texts.put(entry.getKey(), body);
         }
-        int filled = scriptService.importTexts(proposalId, texts);
+        int filled = scriptService.importTexts(proposalId, recordName(file.getOriginalFilename()), texts);
         return new ScriptImportResponse(slideCount, filled, split.splitBy().name(), split.ignored(), truncated);
+    }
+
+    // 제안에 남길 대본 파일 이름 — 칸 길이(255)를 넘으면 앞에서 자름. 형식 검사(ScriptFileReader)를 지난 뒤라 이름이 있음
+    static String recordName(String originalFilename) {
+        String name = originalFilename == null ? "" : originalFilename.strip();
+        return name.length() <= MAX_FILE_NAME_LENGTH ? name : name.substring(0, MAX_FILE_NAME_LENGTH);
     }
 
     private static byte[] readBytes(MultipartFile file) {

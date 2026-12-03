@@ -11,6 +11,7 @@ import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
+import com.captainq.coach.script.dto.ScriptImportedFile;
 import com.captainq.coach.script.dto.ScriptSlideResponse;
 import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
 import com.captainq.coach.script.dto.ScriptView;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +52,14 @@ public class ScriptService {
         SlidePreview preview = documentService.findSlidePreview(proposalId).orElse(null);
         String slidesKey = preview == null ? null : preview.documentId() + "-v" + preview.version();
         return scriptAssembler.assemble(slides, keyMessages, proposal.getPresentationMinutes(),
-                slide -> imageUrl(slide, preview), slidesKey);
+                slide -> imageUrl(slide, preview), slidesKey, importedFile(proposal));
+    }
+
+    // 마지막으로 올린 발표 대본. 안 올렸거나 지웠으면 null
+    private static ScriptImportedFile importedFile(Proposal proposal) {
+        return proposal.isScriptImported()
+                ? new ScriptImportedFile(proposal.getScriptFileName(), proposal.getScriptImportedAt())
+                : null;
     }
 
     /**
@@ -135,6 +144,8 @@ public class ScriptService {
         }
         scriptSlideRepository.deleteAllByProposalId(proposalId);
         scriptSlideRepository.flush(); // 지우기를 먼저 DB에 보냄 (새 줄 넣기와 순서가 섞이지 않게)
+        // 올렸던 대본 글도 같이 사라져서 대본 기록도 지움 (남기면 자료 올리기·제안 홈이 없는 대본을 올렸다고 보여 줌)
+        proposal.clearScriptImport();
         if (source == null) {
             return;
         }
@@ -170,10 +181,15 @@ public class ScriptService {
 
     /**
      * 발표 대본 올리기 (ScriptImporter): 장 번호 → 글을 그 장에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로).
-     * 그 사이 자료를 다시 올려 장이 사라졌으면 그 장은 건너뜀. 넣은 장 수를 돌려줌
+     * 그 사이 자료를 다시 올려 장이 사라졌으면 그 장은 건너뜀. 넣은 장 수를 돌려줌.
+     * 대본 파일 이름과 올린 때를 제안에 남김 (다시 올리면 덮어씀) — 자료 올리기·제안 홈·내 제안 카드가 봄
      */
     @Transactional
-    public int importTexts(Long proposalId, Map<Integer, String> texts) {
+    public int importTexts(Long proposalId, String fileName, Map<Integer, String> texts) {
+        // 제안을 잠금 — 스크립트를 다시 만드는 일(replaceSlides)과 차례로 (그쪽이 대본 기록을 지움)
+        Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        proposal.recordScriptImport(fileName, LocalDateTime.now());
         int filled = 0;
         for (ScriptSlide slide : scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId)) {
             String text = texts.get(slide.getSlideNo());
@@ -183,6 +199,18 @@ public class ScriptService {
             }
         }
         return filled;
+    }
+
+    /**
+     * 발표 대본 지우기 (DELETE /api/proposals/{proposalId}/script/import): 대본 기록을 지우고 모든 장의 스크립트 글을 비움.
+     * 되돌릴 수 없음 (화면이 먼저 물어봄). 대본을 올린 적이 없어도 똑같이 비움. 없는 제안이면 404
+     */
+    @Transactional
+    public void clearImport(Long proposalId) {
+        Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        proposal.clearScriptImport();
+        scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId).forEach(slide -> slide.edit(""));
     }
 
     // 한 장의 글을 바꾸고, 바뀐 화면 전체를 돌려줌. 없는 장이면 404. 5000자 초과는 요청 DTO 검사에서 이미 400
