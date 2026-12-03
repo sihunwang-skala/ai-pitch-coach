@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MOCK_REPORT } from '@/mocks/attempts';
 import type { ReportAlert, ReportView } from '@/types/api';
-import { deliveryVerdict, strategyVerdict } from './overallRules';
+import { deliveryVerdict } from './overallRules';
 
 function alert(code: string, type: ReportAlert['type'] = 'improve'): ReportAlert {
   return { code, type, item: null, slide: null, startSec: 0, endSec: 1, text: null, tip: null };
@@ -145,13 +145,6 @@ describe('예전 백엔드 응답 (overSec·scoreHoldMessage 없음) — #305 �
     expect(time?.text).not.toContain('NaN');
   });
 
-  it('기업 발표 탭: 700초 / 제한 10분이면 시간 초과 bad (#305 승민 님)', () => {
-    const report = withReport({ header: oldHeader({ durationSec: 700, presentationMinutes: 10 }) });
-    const time = strategyVerdict(report, 'CORPORATE')?.lines.find((line) => line.key === 'time');
-    expect(time?.tone).toBe('bad');
-    expect(time?.text).toContain('1분 40초');
-  });
-
   it('총점이 없으면 보류 이유 대신 일반 안내 (undefined가 안 보임)', () => {
     const report = withReport({
       header: oldHeader({}),
@@ -160,94 +153,5 @@ describe('예전 백엔드 응답 (overSec·scoreHoldMessage 없음) — #305 �
     const { headline } = deliveryVerdict(report);
     expect(headline).toBe('점수를 낼 만큼 재지 못했어요. 아래 걸린 것부터 보세요.');
     expect(headline).not.toContain('undefined');
-  });
-});
-
-describe('strategyVerdict', () => {
-  it('전략이 없으면 null', () => {
-    expect(strategyVerdict(MOCK_REPORT, null)).toBeNull();
-  });
-
-  it('설득형: 빠뜨린 메시지와 틀린 숫자가 bad로 먼저', () => {
-    const report = withReport({
-      evidence: {
-        ...MOCK_REPORT.evidence,
-        messages: {
-          total: 3,
-          missed: [{ id: 'M1', text: '무중단 전환', quote: null, startSec: null, reason: null }],
-          delivered: [],
-        },
-        numbers: {
-          matched: 2,
-          mismatches: [
-            {
-              sentence: null,
-              said: '6개월',
-              kind: '틀림',
-              source: '제안서',
-              docFragment: '7개월',
-              docSentence: null,
-              startSec: 10,
-            },
-          ],
-        },
-      },
-    });
-    const verdict = strategyVerdict(report, 'PERSUASIVE');
-    expect(verdict?.lines.slice(0, 2).map((line) => line.key)).toEqual([
-      'messages-missed',
-      'numbers-wrong',
-    ]);
-    expect(verdict?.lines[0].text).toContain('무중단 전환');
-  });
-
-  it('기업 발표: ~요체가 30%를 넘으면 말투 경고', () => {
-    const report = withReport({
-      evidence: {
-        ...MOCK_REPORT.evidence,
-        habits: {
-          openers: [],
-          phrases: [],
-          repeats: [],
-          endings: { nida: 5, yo: 5, other: 0, hedgeCount: 0, hedgeFlag: false },
-        },
-      },
-    });
-    const keys = strategyVerdict(report, 'CORPORATE')?.lines.map((line) => line.key);
-    expect(keys).toContain('endings');
-  });
-
-  it('참여형: 시선은 엔진 지표 판정(기준 안/밖)을 따름 — 60%여도 기준 밖이면 bad', () => {
-    const report = withReport({
-      cards: MOCK_REPORT.cards.map((card) =>
-        card.key === 'gaze' ? { ...card, value: 0.6 } : card,
-      ),
-      metricRange: {
-        ...MOCK_REPORT.metricRange,
-        metrics: [
-          {
-            metric: 'gaze_front_ratio',
-            item: 'confidence',
-            label: '정면 시선',
-            valueText: '60%',
-            target: '85% 이상이면 만점',
-            score: 2.1,
-            inRange: false,
-          },
-        ],
-      },
-    });
-    const gaze = strategyVerdict(report, 'ENGAGEMENT')?.lines.find((line) => line.key === 'gaze');
-    expect(gaze?.tone).toBe('bad');
-  });
-
-  it('참여형: 시선 비율이 낮으면 bad', () => {
-    const report = withReport({
-      cards: MOCK_REPORT.cards.map((card) =>
-        card.key === 'gaze' ? { ...card, value: 0.4 } : card,
-      ),
-    });
-    const gaze = strategyVerdict(report, 'ENGAGEMENT')?.lines.find((line) => line.key === 'gaze');
-    expect(gaze?.tone).toBe('bad');
   });
 });

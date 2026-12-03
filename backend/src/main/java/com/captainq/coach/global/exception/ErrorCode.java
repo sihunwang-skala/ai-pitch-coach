@@ -31,6 +31,9 @@ public enum ErrorCode {
     // 엔진이 한 번 다시 고쳐도 지금 글의 [동작] 표시·끊어 읽기(/ · //)가 빠짐 → 리허설 동작 판정이 없어지지 않게 버림
     SCRIPT_REWRITE_MISSING_MARKS(HttpStatus.SERVICE_UNAVAILABLE,
             "AI가 동작·끊어 읽기 표시를 빠뜨려서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
+    // 엔진이 한 번 다시 고쳐도 숫자의 조건·뜻이 바뀜(changed_conditions, W3 C7) → 고친 글을 버림. 문구는 C7 그대로
+    SCRIPT_REWRITE_CHANGED_MEANING(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI 수정안이 숫자의 조건이나 뜻(예: 기준 → 달성, 이상 → 미만)을 바꿔서 쓰지 않았어요. 다시 시도해 주세요."),
     SCRIPT_REWRITE_EMPTY(HttpStatus.BAD_REQUEST, "고칠 글이 없어요. 글을 먼저 쓰거나 '이 장 다시 쓰기'를 눌러 주세요"),
     // 엔진 400: 엔진이 요청을 받지 않음(글 길이·빈 글·mode 확인에 걸림). "잠시 뒤 다시"로는 안 풀려서 따로 (#267 은주 재리뷰)
     SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),

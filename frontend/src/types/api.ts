@@ -447,7 +447,7 @@ export interface UserResponse {
 // POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
 // GET   /api/proposals/{id}  응답 ProposalDetailResponse
 // PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
-// 제안 전략 (발표 종류) — 공격적·설득형 / 청중 참여형 / 기업 발표. 이름은 constants/presentationStrategy.ts
+// 제안 전략 (발표 종류) — 설득형 제안 발표 / 청중 참여형 발표 / 기업 발표(예전 값). 이름은 constants/presentationStrategy.ts
 export type PresentationStrategy = 'PERSUASIVE' | 'ENGAGEMENT' | 'CORPORATE';
 
 export interface ProposalCreateRequest {
@@ -481,7 +481,7 @@ export interface ProposalDetailResponse extends ProposalCreateRequest {
 // PUT  /api/proposals/{proposalId}/script/slides/{slideNo}          요청 ScriptSlideUpdateRequest → 응답 ScriptView
 // POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptRewriteResult (저장은 하지 않음, 서버에 저장된 그 장 글을 고침)
 //   실패: 429 SCRIPT_REWRITE_DAILY_LIMIT · 503 SCRIPT_REWRITE_UNAVAILABLE · SCRIPT_REWRITE_UNVERIFIED_NUMBER(자료에 없는 숫자) ·
-//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · 400 SCRIPT_REWRITE_EMPTY · SCRIPT_REWRITE_REJECTED · 413(5000자 넘음 포함) · 504 → 화면은 message를 그대로 보여 줌
+//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · SCRIPT_REWRITE_CHANGED_MEANING(숫자의 조건·뜻이 바뀜, C7) · 400 SCRIPT_REWRITE_EMPTY · SCRIPT_REWRITE_REJECTED · 413(5000자 넘음 포함) · 504 → 화면은 message를 그대로 보여 줌
 export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다시 쓰기 / 더 짧게 / 말투 바꾸기
 
 // 꼭 말해야 하는 키워드 하나
@@ -489,6 +489,9 @@ export interface ScriptKeyword {
   id: number;
   text: string; // 예 '무중단 전환'
   slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열
+  // 엔진 메시지 고정 ID('M3' 꼴 — 리포트·부분 연습·사전 코칭과 같은 ID). 백엔드 W-B8에서 더함 (#330 제안)
+  // 예전 백엔드는 이 칸이 없음(undefined), 엔진 ID를 아직 못 받은 키워드는 null → 사전 코칭을 보여 주지 않음
+  messageId?: string | null;
 }
 
 // 장표 한 장의 스크립트
@@ -703,6 +706,35 @@ export interface KeyMessageSuggestion {
   text: string;
   why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
   slide: number | null; // 근거가 있는 장. 모르면 null
+}
+
+// ── 문장별 사전 코칭 (작업 명세 C9, 백엔드 W-B8) ──
+// GET /api/proposals/{proposalId}/messages/{messageId}/coaching-plan → CoachingPlanView
+//   서버가 그 메시지·장표·대본 판본을 확인해 추천 행동 후보를 줌. 근거가 없으면 후보는 [], 처음 선택은 null
+// PUT 같은 경로  요청 CoachingPlanUpdateRequest → 응답 CoachingPlanView
+//   kind=null은 선택 해제. 그 판본이 준 후보 하나만 저장. 자료·대본이 바뀌었으면 409(새로 고르라는 안내 — 화면은 서버 문구 그대로)
+// messageId는 리포트의 메시지 ID와 같은 'M1' 꼴. 미선택·건너뛰기는 점수에 영향 없음 (F14)
+export type CoachingPlanKind = 'PAUSE' | 'VOLUME' | 'PITCH' | 'SLOWER' | 'GESTURE';
+
+// 추천 행동 후보 하나 — 측정할 수 있는 행동만 (C9 관측 가능한 행동)
+export interface CoachingCandidate {
+  kind: CoachingPlanKind;
+  instruction: string; // 행동 지시 (예 '"95% 이상"과 "미달 항목은" 사이에서 한 박자 쉬기')
+  anchorText: string; // 그 행동을 붙일 대사 조각
+}
+
+export interface CoachingPlanView {
+  revision: string; // 메시지·대본·장표·근거 판본을 함께 나타냄. 저장할 때 그대로 돌려보냄
+  slideNo: number | null; // 그 메시지가 있는 장. 연결된 장이 없으면 null (추측하지 않음)
+  sourceQuote: string | null; // 그 장의 원문 근거 인용
+  scriptQuote: string | null; // 대본에서 그 메시지를 말하는 대사
+  candidates: CoachingCandidate[];
+  selected: CoachingCandidate | null; // 지금 판본에서 고른 후보. 안 골랐으면 null
+}
+
+export interface CoachingPlanUpdateRequest {
+  revision: string;
+  kind: CoachingPlanKind | null; // null = 선택 해제
 }
 
 // ── 로그인·회원가입 (/api/auth) ─────────────────────────────

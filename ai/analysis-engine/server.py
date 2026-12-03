@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import subprocess
 import tempfile
 import media_archive as archive
 import threading
@@ -37,7 +38,7 @@ from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목�
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts, practice, slide_reference
+from analysis import messages as M, pdf_fonts, plans, practice, slide_reference
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -232,6 +233,12 @@ class MediaUrlExpired(RuntimeError):
     """presigned 주소 만료(또는 거부). 백엔드는 저장한 객체 키로 주소를 다시 발급해 새로 요청한다."""
 
 
+class MediaRejected(RuntimeError):
+    """받은 파일 자체가 쓸 수 없음(크기 한도 초과·빈 파일) — 같은 파일로 다시 해도 같다(확정 실패).
+    RuntimeError를 상속해 예전처럼 RuntimeError로 잡는 곳(리허설 분석 _run 등)은 그대로 동작한다.
+    다시 말하기(practice_clip)는 문구가 아니라 이 형식으로 400을 나눈다(#353 승민 님 리뷰)"""
+
+
 def _url_expired(url):
     """presigned 주소의 X-Amz-Date + X-Amz-Expires가 지났나. 표시가 없으면 False(받아 보고 403으로 판단)."""
     from urllib.parse import parse_qs
@@ -263,12 +270,12 @@ def _download(url, dest):
             except ValueError:
                 declared = 0
             if declared > limit:
-                raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
             with dest.open("wb") as f:
                 for chunk in r.iter_bytes(1024 * 1024):
                     got += len(chunk)
                     if got > limit:
-                        raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                        raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
                     f.write(chunk)
     except httpx.HTTPError as e:
         dest.unlink(missing_ok=True)
@@ -278,7 +285,7 @@ def _download(url, dest):
         raise
     if got == 0:
         dest.unlink(missing_ok=True)
-        raise RuntimeError(f"받은 영상이 비어 있음 ({_safe_url(url)})")
+        raise MediaRejected(f"받은 영상이 비어 있음 ({_safe_url(url)})")
 
 
 def _write_result(path, result):
@@ -1111,13 +1118,24 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
         raise HTTPException(503, f"AI 코치가 지금 답하지 못했습니다. 잠시 뒤 다시 물어봐 주세요 ({type(e).__name__})")
 
 
+def _probe_audio(path):
+    """소리 흐름이 있는 음원으로 해석되나(ffprobe, 파일을 쓰지 않음). ffprobe 자체를 못 돌리면(서버 문제) True — 변환 단계가 503으로 가린다."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return r.returncode == 0 and "audio" in r.stdout
+
+
 PRACTICE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
 PRACTICE_LINE_MAX = 300  # 읽을 대사 상한 = 백엔드 practice.line varchar(300) (C6)
 
 
 @app.post("/api/reports/{sid}/practice", tags=["리포트"], summary="이 문장 다시 말하기 — 부분 연습 음성 한 건 분석(W-E3)",
-          responses={400: {"description": "입력 오류·주소 오류·60초 초과"}, 404: {"description": "리포트 또는 메시지 없음"},
-                     503: {"description": "엔진이 분석 중 — Retry-After 30초 뒤 같은 practice_id로 다시"}})
+          responses={400: {"description": "입력 오류·주소 오류·60초 초과·크기 초과·빈 파일·못 읽는 음원(확정 실패)"},
+                     404: {"description": "리포트 또는 메시지 없음"},
+                     503: {"description": "엔진이 분석 중(Retry-After 30) 또는 녹음 받기 일시 실패·주소 만료(Retry-After 5) — 새 주소·같은 practice_id로 다시"}})
 def practice_clip(sid: str, body: dict = Body(..., examples=[{
         "audio_url": "https://skala-gj-finalproj-g3-1.s3.ap-northeast-2.amazonaws.com/practices/12/123.webm?X-Amz-…",
         "message_id": "M1", "line": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
@@ -1162,13 +1180,26 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
             return json.loads(out.read_text())
         with tempfile.TemporaryDirectory() as d:
             clip = Path(d) / f"clip{ext}"
+            # 받기 실패는 둘로 나눈다(#350 승민 님 W-B5 연결): 같은 녹음으로 다시 하면 되는 실패(주소 만료·네트워크·S3 일시 오류)는
+            # 503 — 백엔드가 UPLOADING으로 되돌리고 새 받기 주소로 다시 부른다. 녹음 자체 문제(크기 초과·빈 파일·못 읽는 음원)는 400(확정 실패).
+            # 예전엔 모두 400이라 주소가 만료되기만 해도 연습이 FAILED로 끝났고, 망가진 음원은 500이라 다시 시도로 돌았다
             try:
                 _download(url, clip)
             except MediaUrlExpired as e:
-                raise HTTPException(400, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300])
-            except RuntimeError as e:
+                raise HTTPException(503, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300], headers={"Retry-After": "5"})
+            except MediaRejected as e:  # 크기 초과·빈 파일 — 문구가 아니라 형식으로 나눔(#353 승민 님)
                 raise HTTPException(400, str(e)[:300])
-            audio = A.load_audio(clip)
+            except (RuntimeError, OSError) as e:  # 네트워크·S3 일시 오류, 임시 파일 쓰기 실패 — 다시 하면 됨
+                raise HTTPException(503, f"녹음을 받지 못함 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
+            # 400은 ffprobe가 "소리 흐름이 있는 음원으로 해석할 수 없음"을 확인한 경우만. ffprobe는 파일을 쓰지 않아 디스크 문제와 섞이지 않는다.
+            # 해석은 되는데 변환(load_audio — ffmpeg가 임시 wav를 씀)이 실패하면 서버 입출력 문제로 보고 503(#353 지원 님 리뷰 1·2차:
+            # CalledProcessError는 입력 해석 실패와 임시 wav 쓰기 실패 양쪽에서 나서 그것만으로는 나눌 수 없다)
+            if not _probe_audio(clip):
+                raise HTTPException(400, "녹음 파일을 읽지 못함 (해석할 수 없는 음원)")
+            try:
+                audio = A.load_audio(clip)
+            except Exception as e:
+                raise HTTPException(503, f"녹음을 읽는 중 서버 오류 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
         dur = len(audio) / A.SR
         if dur > practice.MAX_SEC + 0.5:  # 0.5초: 녹음기가 60초에서 멈출 때 생기는 여유
             raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음({dur:.1f}초)")
@@ -1408,6 +1439,7 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
 def _apply_project(pr, body):
     if "slides_text" in body and body["slides_text"] != pr.get("slides_text"):
         pr.pop("slide_visual_refs", None)
+        pr.pop("slide_tables", None)  # 발표 자료 글을 직접 바꾸면 파일에서 읽은 표와 어긋남(W-E6)
     for k in PROJECT_FIELDS:
         if k not in body:
             continue
@@ -1549,6 +1581,13 @@ def _extract_project_slides(pr, file, replace_script, refresh_only):
     else:
         pr.pop("slide_visual_refs", None)
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
+    # 장별 표(W-E6, 작업문서 F8 — 지원 님 W-J4가 PPTX 표만 읽음). 대본 다시 쓰기 재료에 그 장의 표를 따로 넣으려고 저장.
+    # 엔진이 만드는 칸이라 PROJECT_FIELDS에 없음(백엔드가 보내지 않음). PDF·표 없는 자료면 지움
+    tables = {str(x["n"]): x["tables"] for x in slides if x.get("tables")}
+    if tables:
+        pr["slide_tables"] = tables
+    else:
+        pr.pop("slide_tables", None)
     titles = M.slide_titles(slides)
     pr["slide_titles"] = "\n".join(titles)
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
@@ -1631,6 +1670,35 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
             # 응답에도 저장한 ID를 그대로 — 응답과 다음 발표 건 조회의 ID가 같게(#325 지원 님 리뷰 2)
             r["messages"] = [{**m, "id": c["id"]} for m, c in zip(r["messages"], current["messages"])]
     return r
+
+
+@app.post("/api/projects/{pid}/coaching-plan/suggest", tags=["발표 건"], summary="문장별 사전 코칭 — 메시지 하나의 행동 후보(W-E8)",
+          responses={400: {"description": "입력 오류"}, 404: {"description": "발표 건 또는 메시지 없음"}})
+def coaching_plan_suggest(pid: str, body: dict = Body(..., examples=[{
+        "message_id": "M1", "message_text": "정답률 95% 이상, 미달 항목 확대 제외", "slide_no": 4, "revision": "r-12",
+        "script_text": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
+        "source_text": "정답률 95% 이상 항목만 확대"}])):
+    """메시지 하나에 고를 수 있는 전달 행동 후보와 근거 인용(작업문서 C9). 이번 시연 범위는 PAUSE(두 대사 사이 쉼).
+
+    백엔드(W-B8 #347)가 소유권을 확인한 뒤 그 판본을 보낸다. 엔진은 저장하지 않는다(선택 저장·회차 스냅샷은 백엔드).
+    요청: {message_id(W-E1 고정 ID), message_text, slide_no, revision, script_text(그 장 대본 ≤5000자),
+           source_text(그 장 장표 글, 참고만 — 근거는 발표 건에 등록된 문서에서 고름)}
+          예전 모양 script_quote·source_quote(근거 구절을 직접 지정)도 받는다
+    응답: {message_id, slide_no, revision, candidates: [{kind, instruction, anchor_text}], source_quote, script_quote}
+          근거가 발표 건 문서에 없으면 candidates [] · source_quote·script_quote null"""
+    b_ = body if isinstance(body, dict) else {}
+    mid = str(b_.get("message_id") or "")
+    script_t = b_.get("script_text") if b_.get("script_text") is not None else (b_.get("script_quote") or "")
+    source_q = b_.get("source_quote") or ""
+    msg_t = b_.get("message_text") or ""
+    for v, limit in ((script_t, 5000), (source_q, 2000), (msg_t, 300), (b_.get("source_text") or "", 5000)):
+        if not isinstance(v, str) or len(v) > limit:
+            raise HTTPException(400, "script_text 5000자·source_quote 2000자·message_text 300자·source_text 5000자 이하 글")
+    pr = get_project(pid)
+    got = plans.suggest(pr, mid, script_t, source_q, msg_t)
+    if got is None:
+        raise HTTPException(404, "발표 건에 없는 메시지")
+    return {"message_id": mid, "slide_no": b_.get("slide_no"), "revision": b_.get("revision"), **got}
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")

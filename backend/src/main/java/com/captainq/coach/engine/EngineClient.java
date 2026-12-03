@@ -10,6 +10,8 @@ import com.captainq.coach.engine.dto.EngineLiveTranscript;
 import com.captainq.coach.engine.dto.EnginePracticeOutcome;
 import com.captainq.coach.engine.dto.EnginePracticeRequest;
 import com.captainq.coach.engine.dto.EnginePracticeResult;
+import com.captainq.coach.engine.dto.EngineMessage;
+import com.captainq.coach.engine.dto.EngineProjectMessages;
 import com.captainq.coach.engine.dto.EngineProjectTexts;
 import com.captainq.coach.engine.dto.EngineMessageSuggestions;
 import com.captainq.coach.engine.dto.EngineReportRow;
@@ -755,6 +757,29 @@ public class EngineClient {
             log.warn("엔진 문서 질문 재료 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 엔진 발표 건에 저장된 꼭 전달할 메시지의 고정 ID와 글 (GET /api/projects/{pid}). 스크립트 키워드에 messageId를 붙이는 데 씀.
+     * ID가 없는 줄(엔진 W-E1 전 옛 발표 건)·글이 없는 줄은 뺌. 메시지 글은 로그에 안 남김
+     */
+    public List<EngineMessage> fetchProjectMessages(String engineProjectId) {
+        EngineProjectMessages response;
+        try {
+            response = engineRestClient.get()
+                    .uri("/api/projects/{pid}", engineProjectId)
+                    .retrieve()
+                    .body(EngineProjectMessages.class);
+        } catch (RestClientException e) {
+            log.warn("엔진 발표 건 메시지 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+        if (response == null || response.messages() == null) {
+            return List.of();
+        }
+        return response.messages().stream()
+                .filter(message -> message != null && message.id() != null && message.text() != null)
+                .toList();
     }
 
     /**

@@ -531,6 +531,40 @@ class EngineClientTest {
         assertThat(texts.proposalText()).isNull();
     }
 
+    @Test
+    void 엔진_발표_건의_메시지_ID와_글을_꺼냄() { // 엔진이 정한 고정 ID (W-E1) — 리포트·사전 코칭과 같은 ID
+        server.expect(requestTo("http://engine/api/projects/p1")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"id": "p1", "messages": [
+                          {"id": "M2", "text": "TCO 30% 절감", "source": "직접 입력", "why": ""},
+                          {"id": "M4", "text": "무중단 전환", "source": "자동 추출", "why": "4장"},
+                          {"id": null, "text": "ID 없는 옛 메시지"}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.fetchProjectMessages("p1"))
+                .extracting("id", "text")
+                .containsExactly(tuple("M2", "TCO 30% 절감"), tuple("M4", "무중단 전환")); // ID 없는 줄은 뺌
+    }
+
+    @Test
+    void 엔진_발표_건에_메시지가_없으면_빈_목록() {
+        server.expect(requestTo("http://engine/api/projects/p1"))
+                .andRespond(withSuccess("{\"id\": \"p1\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.fetchProjectMessages("p1")).isEmpty();
+    }
+
+    @Test
+    void 엔진_발표_건_메시지를_못_꺼내면_ENGINE_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/projects/p1"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> engineClient.fetchProjectMessages("p1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
+    }
+
     // ── AI로 고치기 (POST /api/projects/{id}/script/rewrite) ──
 
     @Test
@@ -548,6 +582,19 @@ class EngineClientTest {
         assertThat(result.unverifiedNumbers()).containsExactly("삼백 통");
         assertThat(result.missingMarks()).containsExactly("[손바닥 펼침]");
         assertThat(result.shortenedRatio()).isEqualTo(0.87);
+        assertThat(result.changedConditions()).isNull(); // 칸이 없는 옛 응답 (W-E2 전)
+    }
+
+    @Test
+    void AI로_고치기_응답의_바뀐_조건을_읽음() { // W3 C7 changed_conditions
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite"))
+                .andRespond(withSuccess("""
+                        {"text": "고친 글", "unverified_numbers": [], "missing_marks": [], "shortened_ratio": null,
+                         "changed_conditions": ["이상 → 미만"]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE").changedConditions())
+                .containsExactly("이상 → 미만");
     }
 
     @Test

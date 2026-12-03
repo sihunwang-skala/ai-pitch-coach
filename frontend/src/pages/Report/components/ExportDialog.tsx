@@ -111,7 +111,13 @@ export function ExportDialog({
   // 발표 리포트(회차)가 있어야 하는 것을 골랐으면 리포트를 받을 때까지 기다림. 질의응답만이면 안 기다림
   const reportData = report.data ?? null;
   // 질의응답만이면 머리·파일 이름에 제안 이름을 쓰니 제안을 받을 때까지 기다림 (받기 전에 그리면 다른 이름이 찍힘)
-  const waitingReport = needsAttempt(chosen) ? reportData === null : proposal.isPending;
+  // 발표 리포트를 넣으면 종합 평가의 '전략별' 칸에 제안 전략이 필요해서 제안도 기다림 (받기 전에 쓰면 "안 골랐어요"로 나옴)
+  const waitingReport = needsAttempt(chosen)
+    ? reportData === null || (chosen.report && proposal.isPending)
+    : proposal.isPending;
+  // 제안을 못 받았으면(오류) undefined → 글자 복사에서 전략별 칸을 뺌
+  const strategy =
+    proposal.data === undefined ? undefined : (proposal.data.presentationStrategy ?? null);
   const proposalTitle = proposal.data?.title ?? reportData?.header.proposalTitle ?? '';
 
   // 고른 것을 바꾸면 멈춰 있던 내보내기를 취소함 (회차 비교를 빼자마자 저절로 내보내지지 않게)
@@ -132,7 +138,7 @@ export function ExportDialog({
       }
       try {
         await navigator.clipboard.writeText(
-          exportText(reportData, chosen, compareResult?.data ?? null, qa, proposalTitle),
+          exportText(reportData, chosen, compareResult?.data ?? null, qa, proposalTitle, strategy),
         );
         showToast('리포트를 글자로 복사했어요');
       } catch {
