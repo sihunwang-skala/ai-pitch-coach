@@ -57,3 +57,21 @@ def test_the_endpoint_turns_findings_into_questions_that_pass_the_gates(monkeypa
             time.sleep(0.05)
         assert len(qs) == 1 and "35퍼센트" in qs[0]["question"] and qs[0]["delivery"]["code"] == "SLOW_SPEECH" and qs[0]["delivery"]["slide"] == 3
         assert c.post("/api/talk/delivery", json={"talk_id": "d1", "findings": "x"}, headers=H).json()["code"] == "bad_findings"
+
+def test_the_spoken_sentence_is_found_in_the_timed_pieces_of_a_live_recording():
+    pieces = {0.0: (20.0, "안녕하십니까. 지금부터 제안을 드리겠습니다. 인원은 총 서른 명입니다. 이상입니다."), 25.0: (50.0, "기본 단계에 35퍼센트를 배정합니다. 특화 단계에 30퍼센트를 배정합니다.")}
+    assert D.quote_at(pieces, 27.0) == "기본 단계에 35퍼센트를 배정합니다." and D.quote_at(pieces, 49.0) == "특화 단계에 30퍼센트를 배정합니다."
+    assert D.quote_at(pieces, 22.0) == "" and D.quote_at({}, 5) == "" and D.quote_at(pieces, "x") == ""             # a gap between pieces, an upload without timed pieces
+    filled = D.fill_quotes([{"code": "SLOW_SPEECH", "type": "improve", "start": 27.0}, {"code": "FILLER", "type": "improve", "start": 22.0}, {"code": "SLOW_SPEECH", "start": 5.0, "quote": "이미 있는 문장이 우선입니다 정말로"}], pieces)
+    assert filled[0]["quote"].startswith("기본 단계") and "quote" not in filled[1] and filled[2]["quote"] == "이미 있는 문장이 우선입니다 정말로"
+
+def test_an_endpoint_call_without_quotes_works_for_a_recording_sent_in_timed_pieces(monkeypatch):
+    monkeypatch.setenv("QA_TOKEN", TOKEN); monkeypatch.setenv("QA_EXTERNAL", "0")
+    with TestClient(create_app(TalkStore(caller=scripted))) as c:
+        assert c.post("/api/talk/start", json={"talk_id": "d2", "rfp_text": "", "proposal_text": "기본 단계 35퍼센트, 특화 단계 30퍼센트로 편성한다."}, headers=H).status_code == 200
+        assert c.post("/api/talk/chunk", json={"talk_id": "d2", "start": 0.0, "end": 30.0, "text": f"안녕하십니다. {QUOTE}"}, headers=H).status_code == 200
+        assert c.post("/api/talk/end", json={"talk_id": "d2", "text": f"안녕하십니다. {QUOTE}"}, headers=H).status_code == 200
+        end = time.monotonic() + 8
+        while not c.get("/api/live_questions", params={"talk_id": "d2"}, headers=H).json()["done"]: assert time.monotonic() < end; time.sleep(0.05)
+        f = {"code": "SLOW_SPEECH", "type": "improve", "start": 20.0, "end": 28.0, "slide": 2}                 # no quote
+        assert c.post("/api/talk/delivery", json={"talk_id": "d2", "findings": [f]}, headers=H).json()["received"] == 1

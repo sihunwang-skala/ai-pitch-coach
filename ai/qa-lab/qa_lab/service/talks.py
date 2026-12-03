@@ -239,7 +239,8 @@ class TalkStore:
         if err: return err
         raw = body.get("findings")
         if not isinstance(raw, list) or len(raw) > LIMITS["rows"]: return _no(422, "bad_findings", "findings는 엔진 리포트의 구간 지적 목록 그대로예요")
-        from ..core.delivery import parse_delivery
+        from ..core.delivery import parse_delivery, fill_quotes
+        raw = fill_quotes(raw, t.by_start)                      # a live recording: the sentence at that second comes from the pieces we already received
         items, ignored = parse_delivery(raw)
         if items: t.run(t.lq.add_delivery(raw))
         return 200, t.status(received=len(items), ignored=ignored)
