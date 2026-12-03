@@ -184,6 +184,33 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     expect(pickedCount(rows)).toBe(1);
   });
 
+  it("리포트를 닫았다 열어도(고르기 초기화) 서버에 '내가 추가한 질문'으로 남은 고른 질문 줄은 넣은 상태로 보인다", () => {
+    const reopened: QaReport = {
+      ...picking,
+      comingBack: {
+        ...comingBack,
+        next: [
+          ...comingBack.next, // 서버가 스스로 다시 내는 질문 — 줄로 늘리지 않음
+          { ...comingBack.next[0], question: '보안  인증은요?', reason: '내가 추가한 질문' },
+          { ...comingBack.next[0], question: '교육은 몇 번 하나요?', reason: '내가 추가한 질문' },
+        ],
+      },
+    };
+    const rows = nextRows(reopened, NO_PICKS);
+    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
+      ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
+      ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
+      ['보안  인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
+    ]);
+    expect(questionsToAdd(rows)).toEqual([]);
+    expect(pickedCount(rows)).toBe(2);
+    // 이 화면에서 방금 넣은 것과 서버 목록이 겹쳐도(띄어쓰기 차이 포함) 한 줄만
+    const after = afterAdd(NO_PICKS, ['보안 인증은요?']);
+    expect(nextRows(reopened, after).filter((row) => row.sub.startsWith('고른 질문'))).toHaveLength(
+      1,
+    );
+  });
+
   it("칸 제목의 수는 +로 고르거나 넣은 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
     expect(pickedCount(nextRows(picking, NO_PICKS))).toBe(0);
     let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
