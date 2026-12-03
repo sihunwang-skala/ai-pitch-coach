@@ -143,22 +143,29 @@ def _grounded(quote, project):
 
 
 def _anchor_starts_in_row(plan, words, row):
-    """고른 대사의 첫 문장이 이 메시지 구간(t0~t1)에서 시작하나. 못 찾거나 두 번 이상이면 None, 찾으면 True/False.
-    뒤쪽 다른 구간에서 같은 두 대사를 찾아 그 쉼을 이 메시지에 붙이지 않게(#342 지원 님 리뷰 2)."""
-    first = next((coaching_plan.normalized(m[0]) for m in coaching_plan.SENTENCE.finditer(plan.get("anchor_text") or "")
-                  if coaching_plan.normalized(m[0])), "")
-    if not first:
+    """고른 두 대사 중 하나가 이 메시지 구간(t0~t1)에서 시작하나. 두 대사 모두 못 찾거나 두 번 이상 나오면 None, 찾으면 True/False.
+    뒤쪽 다른 구간에서 같은 두 대사를 찾아 그 쉼을 이 메시지에 붙이지 않게(#342 지원 님 리뷰 2).
+    두 대사 중 하나만 보면 되는 이유: 메시지 문장이 마지막 대사면 추천이 (앞 대사, 메시지 문장)으로 묶어서 첫 대사는 메시지 구간
+    앞에서 시작함(#358 지원 님 리뷰 2). 메시지 구간은 메시지 문장의 구간이라 두 대사 중 메시지 쪽이 그 안에 있으면 됨"""
+    lines = [coaching_plan.normalized(m[0]) for m in coaching_plan.sentences(plan.get("anchor_text"))]
+    lines = [line for line in lines if line]
+    if not lines:
         return None
     speech, starts = "", []
     for w in words:
         part = coaching_plan.normalized(w["word"])
         starts.append((len(speech), w))
         speech += part
-    at = speech.find(first)
-    if at < 0 or speech.find(first, at + 1) >= 0:
-        return None
-    word = max((w for off, w in starts if off <= at), key=lambda w: w["start"], default=None)
-    return word is not None and row["t0"] - 0.5 <= word["start"] <= row["t1"]
+    found = False
+    for line in lines:
+        at = speech.find(line)
+        if at < 0 or speech.find(line, at + 1) >= 0:
+            continue  # 못 찾았거나 두 번 이상 → 이 대사로는 위치를 정하지 않음
+        found = True
+        word = max((w for off, w in starts if off <= at), key=lambda w: w["start"], default=None)
+        if word is not None and row["t0"] - 0.5 <= word["start"] <= row["t1"]:
+            return True
+    return False if found else None
 
 
 def _actual_quote(report, row):
