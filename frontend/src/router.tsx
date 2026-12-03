@@ -10,6 +10,7 @@ import { AuthCallbackPage } from '@/pages/AuthCallback/AuthCallbackPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
+import { RequireDocuments } from '@/pages/Documents/RequireDocuments';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { PricingPage } from '@/pages/Pricing/PricingPage';
@@ -56,10 +57,38 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <ProposalHomePage /> }, // 승민 (지금은 임시 뼈대)
           { path: 'documents', element: <DocumentsPage /> }, // 인서 — 자료 올리기
-          { path: 'script', element: <ScriptPage /> }, // 인서 — 발표 스크립트
-          { path: 'rehearsal', element: <DeviceCheckPage /> }, // 인서 — 시작 전 장치 확인
-          { path: 'rehearsal/live', element: <RehearsalLivePage /> }, // 인서 — 실시간 발표(녹화)
-          { path: 'rehearsal/upload', element: <RehearsalUploadPage /> }, // 인서 — 영상 올리기
+          {
+            path: 'script',
+            element: (
+              <RequireDocuments need="script">
+                <ScriptPage />
+              </RequireDocuments>
+            ),
+          }, // 인서 — 발표 스크립트 (제안서·발표 자료가 있어야 함)
+          {
+            path: 'rehearsal',
+            element: (
+              <RequireDocuments need="rehearsal">
+                <DeviceCheckPage />
+              </RequireDocuments>
+            ),
+          }, // 인서 — 시작 전 장치 확인 (리허설 셋은 제안서가 있어야 함)
+          {
+            path: 'rehearsal/live',
+            element: (
+              <RequireDocuments need="rehearsal">
+                <RehearsalLivePage />
+              </RequireDocuments>
+            ),
+          }, // 인서 — 실시간 발표(녹화)
+          {
+            path: 'rehearsal/upload',
+            element: (
+              <RequireDocuments need="rehearsal">
+                <RehearsalUploadPage />
+              </RequireDocuments>
+            ),
+          }, // 인서 — 영상 올리기
           { path: 'qa', element: <QaStartPage /> }, // 인서 — 질의응답 연습 · 시작 전 (진행 방법 + 내 질문)
           { path: 'qa/practice', element: <QaPage /> }, // 인서 — 질의응답 연습 (실시간 음성)
           // '리포트' 메뉴 — 탭(발표 리포트 · 질의응답 리포트 · 회차 비교)을 같이 씀

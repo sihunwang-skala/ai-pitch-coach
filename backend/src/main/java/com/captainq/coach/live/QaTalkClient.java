@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 꼬리질문(Q&A) 서버로 발표 글을 넘김 (ai/qa-lab/docs/QA_SERVICE_API.md, 12/1 시훈 님).
@@ -155,11 +156,17 @@ public class QaTalkClient {
      * 404 no_report(끝난 연습 없음) → NO_REPORT · 409 unknown_talk(Q&A가 발표를 모름) → UNKNOWN_TALK
      */
     public QaReply fetchReport(String talkId) {
+        return fetchReport(talkId, null);
+    }
+
+    public QaReply fetchReport(String talkId, Integer practice) {
         if (restClient == null) {
             return QaReply.of(QaResult.DISABLED);
         }
         try {
-            JsonNode body = restClient.get().uri("/api/talk/{talkId}/report", talkId).retrieve().body(JsonNode.class);
+            JsonNode body = restClient.get().uri(builder -> builder.path("/api/talk/{talkId}/report")
+                    .queryParamIfPresent("practice", Optional.ofNullable(practice)).build(talkId))
+                    .retrieve().body(JsonNode.class);
             return body == null ? QaReply.of(QaResult.FAILED) : new QaReply(QaResult.OK, body);
         } catch (HttpClientErrorException e) {
             String code = errorCode(e);
@@ -200,6 +207,30 @@ public class QaTalkClient {
         } catch (RestClientException e) {
             log.warn("Q&A로 다음 연습 질문을 보내지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
             return QaReply.of(QaResult.FAILED);
+        }
+    }
+
+    /**
+     * 발표 지우기 (DELETE /api/talk/{talk_id}) — 제안을 지울 때 Q&A 서버 메모리에 남은 발표 글·문답을 같이 치움 (커밋 뒤).
+     * 409 unknown_talk(이미 없음: 지웠거나 Q&A가 다시 켜짐)는 지울 것이 없어 OK. 실패해도 예외 없이 로그만 (Q&A가 6시간 뒤 알아서 지움)
+     */
+    public QaResult deleteTalk(String talkId) {
+        if (restClient == null) {
+            return QaResult.DISABLED;
+        }
+        try {
+            restClient.delete().uri("/api/talk/{talkId}", talkId).retrieve().toBodilessEntity();
+            return QaResult.OK;
+        } catch (HttpClientErrorException e) {
+            String code = errorCode(e);
+            if ("unknown_talk".equals(code)) {
+                return QaResult.OK;
+            }
+            log.warn("Q&A가 발표 지우기를 거절함: talkId={} status={} code={}", talkId, e.getStatusCode().value(), code);
+            return QaResult.REJECTED;
+        } catch (RestClientException e) {
+            log.warn("Q&A 발표를 지우지 못함: talkId={} error={}", talkId, e.getClass().getSimpleName());
+            return QaResult.FAILED;
         }
     }
 

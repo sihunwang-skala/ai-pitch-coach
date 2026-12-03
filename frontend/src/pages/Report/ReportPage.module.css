@@ -156,6 +156,18 @@
   list-style: none;
 }
 
+/* 영상 옆 목록: 영상 칸 높이까지만, 넘치면 목록 안에서 스크롤 */
+.problemListScroll {
+  max-height: var(--size-report-problems);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.problemListScroll:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
 .problem {
   display: flex;
   align-items: flex-start;
@@ -259,6 +271,11 @@
 
   .problem {
     break-inside: avoid; /* 구간 한 줄이 두 장에 걸쳐 잘리지 않게 */
+  }
+
+  .problemListScroll {
+    max-height: none; /* 인쇄에는 스크롤이 없으니 다 펼침 */
+    overflow: visible;
   }
 
   /* 화면에서 지금 재생 중인 구간 강조는 종이에서 뜻이 없음 */

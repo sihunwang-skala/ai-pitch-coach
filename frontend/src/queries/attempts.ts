@@ -25,6 +25,7 @@ export interface SubmitRehearsalInput {
   fileName: string;
   contentType?: string; // 영상 종류. 안 주면 video.type을 씀 (file.type이 빈 글자로 오는 파일 때문에 둠)
   timeline: Blob; // 브라우저 감지 결과 JSON (lib/media의 createTimeline())
+  cleanupAttemptId?: number; // 이전 업로드 실패 때 취소 응답을 받지 못한 회차
   onUploadProgress?: (ratio: number) => void; // 영상이 올라간 비율(0~1)을 받을 때마다 불림
 }
 
@@ -35,6 +36,7 @@ export interface AnalysisRestart {
   timeline: Blob;
   // true면 분석 시작 전에 업로드 완료 확인부터 다시 (분석 시작이 409 VIDEO_NOT_UPLOADED였을 때)
   checkUpload: boolean;
+  recording?: true; // 완료 확인에서 실제 파일이 없다고 밝혀지면 녹화본으로 재업로드
 }
 
 // 영상을 다 올린 뒤 분석 시작이 실패했는데, 같은 회차·영상으로 다시 해 보면 되는 경우 (#139·#151 지원 님)
@@ -48,6 +50,44 @@ export class AnalysisStartError extends Error {
     this.name = 'AnalysisStartError';
     this.restart = restart;
   }
+}
+
+// 업로드를 다시 해야 할 때만 원본 녹화로 돌아간다. 분석 접수까지 갔으면 AnalysisStartError 경로를 쓴다.
+export class RecordingUploadError extends Error {
+  readonly cleanupAttemptId?: number;
+  constructor(cause: unknown, cleanupAttemptId?: number) {
+    super(
+      cause instanceof ApiError ? cause.message : '녹화본을 올리지 못했어요. 다시 시도해 주세요.',
+    );
+    this.name = 'RecordingUploadError';
+    this.cleanupAttemptId = cleanupAttemptId;
+  }
+}
+
+async function cancelUnsubmitted(proposalId: number, attemptId: number): Promise<void> {
+  try {
+    await cancelAttempt(proposalId, attemptId);
+  } catch (error) {
+    if (!isAttemptGone(error)) throw error; // 앞선 삭제는 성공하고 응답만 사라졌을 수 있다.
+  }
+}
+
+function isIncompleteUpload(error: unknown) {
+  return error instanceof ApiError && error.code === 'VIDEO_UPLOAD_INCOMPLETE';
+}
+
+async function failRecordingUpload(
+  proposalId: number,
+  attemptId: number,
+  error: unknown,
+): Promise<never> {
+  try {
+    await cancelUnsubmitted(proposalId, attemptId);
+  } catch {
+    // 업로드 도중 끊긴 연결로 취소도 확인되지 않으면 다음 업로드에서 먼저 정리한다.
+    throw new RecordingUploadError(error, attemptId);
+  }
+  throw new RecordingUploadError(error);
 }
 
 // 서버가 요청을 처리했는지 알 수 없는 실패 — 이때 회차를 지우면 연결이 잠깐 돌아온 사이 DELETE만 성공해 올린 영상을 잃음
@@ -137,8 +177,20 @@ export async function submitRehearsal(
   proposalId: number,
   input: SubmitRehearsalInput,
 ): Promise<AttemptStatusResponse> {
+  if (input.cleanupAttemptId !== undefined) {
+    try {
+      await cancelUnsubmitted(proposalId, input.cleanupAttemptId);
+    } catch (error) {
+      throw new RecordingUploadError(error, input.cleanupAttemptId);
+    }
+  }
   // 1) 회차 만들기
-  const attempt = await createAttempt(proposalId, input.source);
+  const attempt = await createAttempt(proposalId, input.source).catch((error: unknown) => {
+    // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
+    if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
+    throw error;
+  });
+  let uploaded = false;
   try {
     // 2) 업로드 주소 받기
     const upload = await requestVideoUpload({
@@ -148,8 +200,10 @@ export async function submitRehearsal(
       sizeBytes: input.video.size,
     });
     await putVideoToS3(upload, input.video, input.onUploadProgress); // 3) 받은 주소로 영상 올리기
+    uploaded = true;
     // 여기부터는 영상이 저장소에 있을 수 있음 → 완료 확인·분석 시작이 실패해도 되도록 회차를 남김
-    const restart = {
+    const restart: AnalysisRestart = {
+      ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
       timeline: input.timeline,
@@ -160,6 +214,13 @@ export async function submitRehearsal(
     return await startOrKeep(proposalId, restart);
   } catch (error) {
     if (error instanceof AnalysisStartError) throw error; // 영상이 서버에 있음 → 회차를 남김
+    if (
+      input.source === 'RECORDING' &&
+      ((!uploaded &&
+        (isTransient(error) || (error instanceof ApiError && error.code === 'S3_UPLOAD_FAILED'))) ||
+        isIncompleteUpload(error))
+    )
+      return failRecordingUpload(proposalId, attempt.attemptId, error);
     // 지우기까지 실패해도 원래 오류를 보여 주려고 .catch로 삼킴 (분석이 이미 시작됐으면 409로 안 지워짐)
     await cancelAttempt(proposalId, attempt.attemptId).catch(() => undefined);
     throw error;
@@ -176,6 +237,9 @@ export async function restartAnalysis(
     return await startOrKeep(proposalId, restart);
   } catch (error) {
     if (error instanceof AnalysisStartError) throw error;
+    if (restart.recording && isIncompleteUpload(error)) {
+      return failRecordingUpload(proposalId, restart.attemptId, error);
+    }
     await cancelAttempt(proposalId, restart.attemptId).catch(() => undefined);
     throw error;
   }
@@ -191,6 +255,7 @@ function refreshAttemptLists(queryClient: QueryClient, proposalId: number) {
 export function useSubmitRehearsalMutation(proposalId: number) {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0, // 화면이 녹화본을 놓으면 mutation 캐시에도 큰 Blob을 남기지 않는다.
     mutationFn: (input: SubmitRehearsalInput) => submitRehearsal(proposalId, input),
     onSettled: () => refreshAttemptLists(queryClient, proposalId),
   });

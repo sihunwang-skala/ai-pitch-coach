@@ -11,6 +11,7 @@ import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageService;
 import com.captainq.coach.keymessage.KeyMessageSource;
 import com.captainq.coach.live.QaTalkClient.QaResult;
+import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.proposal.Proposal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -137,6 +138,20 @@ class LiveQaRelayTest {
 
         verify(liveSessionService).recordChunk(7L, "abc123", 30.0);
         verify(liveSessionService).markSent(7L, "abc123", 25.1);
+    }
+
+    @Test
+    void 조각_응답으로_받아_적은_단어를_돌려주고_칸이_빠진_단어는_뺌() { // 화면 실시간 지표의 채움말 (#15)
+        java.util.Map<String, Object> word = java.util.Map.of("word", "음", "start", 20.5, "end", 20.8, "prob", 0.9);
+        java.util.Map<String, Object> broken = java.util.Map.of("word", "어");
+        when(engineClient.transcribeLive(anyString(), anyDouble(), any()))
+                .thenReturn(new EngineLiveTranscript(List.of(word, broken), 900L));
+        when(liveSessionService.currentState(7L, "abc123")).thenReturn(started(0));
+        when(engineClient.fetchLiveTranscript(anyString(), anyDouble(), eq(false))).thenReturn(text("", 0.0));
+
+        var response = relay.receiveChunk(7L, "abc123", 20.0, TEN_SECONDS);
+
+        assertThat(response.words()).containsExactly(new LiveChunkResponse.Word("음", 20.5, 20.8));
     }
 
     @Test

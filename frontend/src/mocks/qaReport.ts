@@ -1,11 +1,13 @@
 // src/mocks/qaReport.ts — 질의응답 리포트 가짜 데이터 (VITE_USE_MOCK=true일 때만)
 // 처음 두 번은 채점 중(GRADING) → 그다음부터 리포트 (화면이 다시 받는 흐름을 볼 수 있게). 제안 2·3은 아래 참고
 // 질문·답·근거는 모두 지어낸 예시 (실제 RFP·발표 내용 아님)
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 import type {
   QaComingBack,
   QaComingQuestion,
   QaNextRoundRequest,
   QaReport,
+  QaReportHistoryItem,
   QaReportResponse,
 } from '@/types/api';
 
@@ -272,7 +274,13 @@ function comingBack(proposalId: number): QaComingBack {
 }
 
 // 제안 2는 끝난 연습 없음(NONE), 제안 3은 만들지 못함(FAILED) — 화면마다 볼 수 있게
-export function mockGetQaReport(proposalId: number): Promise<QaReportResponse> {
+export function mockGetQaReport(
+  proposalId: number,
+  target?: QaReportTarget,
+): Promise<QaReportResponse> {
+  if (target && (target.talkId !== 'mock-talk' || target.practice !== REPORT.practice)) {
+    return delay({ status: 'NONE', report: null });
+  }
   if (proposalId === 2) return delay({ status: 'NONE', report: null });
   if (proposalId === 3) return delay({ status: 'FAILED', report: null });
   const count = (calls.get(proposalId) ?? 0) + 1;
@@ -290,4 +298,27 @@ export function mockNextQaRound(
   const next = [...kept, ...body.add.filter((question) => !kept.includes(question))];
   added.set(proposalId, next);
   return delay(comingBack(proposalId));
+}
+
+// 저장해 둔 연습 목록 — 마지막(2번째) 연습과 그 전 연습 (한국 시간)
+const HISTORY: QaReportHistoryItem[] = [
+  { reportId: 12, practice: 2, practicedAt: '2026-12-02T12:10:00' },
+  { reportId: 11, practice: 1, practicedAt: '2026-12-01T18:00:00' },
+];
+
+export function mockGetQaReportHistory(proposalId: number): Promise<QaReportHistoryItem[]> {
+  if (proposalId === 2 || proposalId === 3) return delay([]);
+  return delay(HISTORY);
+}
+
+// 고른 지난 연습: 같은 가짜 리포트에 연습 번호만 바꿔서
+export function mockGetSavedQaReport(
+  proposalId: number,
+  reportId: number,
+): Promise<QaReportResponse> {
+  const item = HISTORY.find((entry) => entry.reportId === reportId) ?? HISTORY[0];
+  return delay({
+    status: 'READY',
+    report: { ...REPORT, practice: item.practice, comingBack: comingBack(proposalId) },
+  });
 }

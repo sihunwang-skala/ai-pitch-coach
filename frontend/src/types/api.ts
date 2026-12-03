@@ -59,6 +59,8 @@ export interface CompareRound {
   attemptNo: number; // 1부터 시작
   date: string; // 연습한 시각, 예 '2026-11-12T14:07:00'
   total100: number | null; // 발표 점수 100점 (발표 리포트의 ReportScore.total100과 같은 값)
+  rubricVersion: string | null; // 점수를 비교할 수 있는 채점 조건
+  totalItems: string[]; // 총점에 들어간 항목 id. 모르면 빈 목록
   items: CompareItemScore[]; // 회차마다 같은 순서
   durationSec: number | null; // 발표 시간(초)
   fillerCount: number | null; // 군말 횟수
@@ -471,7 +473,9 @@ export interface ProposalDetailResponse extends ProposalCreateRequest {
 // ── 발표 스크립트 ──
 // GET  /api/proposals/{proposalId}/script                           응답 ScriptView
 // PUT  /api/proposals/{proposalId}/script/slides/{slideNo}          요청 ScriptSlideUpdateRequest → 응답 ScriptView
-// POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptSlide (저장은 하지 않음)
+// POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptRewriteResult (저장은 하지 않음, 서버에 저장된 그 장 글을 고침)
+//   실패: 429 SCRIPT_REWRITE_DAILY_LIMIT · 503 SCRIPT_REWRITE_UNAVAILABLE · SCRIPT_REWRITE_UNVERIFIED_NUMBER(자료에 없는 숫자) ·
+//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · 400 SCRIPT_REWRITE_EMPTY · SCRIPT_REWRITE_REJECTED · 413(5000자 넘음 포함) · 504 → 화면은 message를 그대로 보여 줌
 export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다시 쓰기 / 더 짧게 / 말투 바꾸기
 
 // 꼭 말해야 하는 키워드 하나
@@ -511,6 +515,12 @@ export interface ScriptSlideUpdateRequest {
 
 export interface ScriptRewriteRequest {
   mode: ScriptRewriteMode;
+}
+
+// AI로 고친 한 장 (POST …/rewrite 응답). 칸은 ScriptSlide와 같고 두 칸을 더함
+export interface ScriptRewriteResult extends ScriptSlide {
+  truncated: boolean; // 고친 글이 5000자를 넘어 뒷부분을 잘랐음 (마지막 문장 끝에서)
+  barelyShortened: boolean; // '더 짧게'인데 거의 줄지 않음 (지금 글의 85%보다 김)
 }
 
 // ── 질의응답 연습 ──
@@ -710,6 +720,13 @@ export interface LoginRequest {
 // READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음
 export type QaReportStatus = 'READY' | 'GRADING' | 'FAILED' | 'NONE';
 
+// 질의응답 리포트 탭의 연습 고르기 한 줄 (GET /qa/report/history, 최근 것부터)
+export interface QaReportHistoryItem {
+  reportId: number; // GET /qa/report/saved/{reportId}로 그 연습 리포트를 받음
+  practice: number; // Q&A 서버의 연습 번호 (발표가 바뀌면 1부터 다시일 수 있어 화면에는 날짜로 보여 줌)
+  practicedAt: string; // 연습이 끝난 시각 (한국 시간), 예 '2026-12-02T16:21:03'
+}
+
 export interface QaReportResponse {
   status: QaReportStatus;
   report: QaReport | null; // READY일 때만
@@ -816,4 +833,16 @@ export interface QaComingQuestion {
 export interface QaNextRoundRequest {
   add: string[];
   remove: string[];
+}
+
+// ── 녹화 중 실시간 받아쓰기 조각 (POST /api/proposals/{proposalId}/live/{liveId}/chunks) — #15 ──
+// 이 조각에서 받아 적은 단어. 시각은 녹화 시작부터 초. 화면은 실시간 지표의 채움말 세기에만 씀
+export interface LiveWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface LiveChunkResponse {
+  words: LiveWord[];
 }

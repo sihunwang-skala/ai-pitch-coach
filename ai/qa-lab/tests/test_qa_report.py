@@ -157,3 +157,16 @@ def test_grading_prompt_has_severity_overreach_stt_and_readiness_rules_and_the_r
         assert text in SYS, text
     g = checked({"verdict": "맞음", "good": "좋아요.", "proposal_gap": "건당 시간의 사전 실측이 없어요."}, "산식은?", "답", {"제안서": "상담사 2명"})
     assert g["proposal_gap"] == "건당 시간의 사전 실측이 없어요."
+
+def test_a_registered_reference_answer_is_the_yardstick_and_is_never_shown_without_one():
+    seen = []
+    async def ask(system, user): seen.append((system, user)); return {"verdict": "맞음"}
+    async def run():
+        item = {"question": "Q?", "answer": "답입니다", "evaluator": "tech"}
+        await R.grade(ask, dict(item), "rfp", "제안", "발표", "rfp")
+        await R.grade(ask, {**item, "reference": "정답은 이것입니다"}, "rfp", "제안", "발표", "rfp")
+    asyncio.run(run())
+    (s0, u0), (s1, u1) = seen
+    assert "[정답지]" not in u0 and R.REF_SYS not in s0                          # no reference: the grader works from the documents as before
+    assert "[정답지]\n정답은 이것입니다" in u1 and R.REF_SYS in s1
+    assert "모르겠다" in R.REF_SYS and "확인할 수 없다" in R.REF_SYS           # an answer that only says 'I do not know' is not the same as naming the limit

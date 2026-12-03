@@ -7,14 +7,14 @@ import com.captainq.coach.attempt.VideoSource;
 import com.captainq.coach.document.Document;
 import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.document.DocumentRepository;
-import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.live.LiveSessionRepository;
+import com.captainq.coach.live.QaReportRepository;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
@@ -30,7 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -46,8 +48,9 @@ public class ProposalService {
     private final QaQuestionRepository qaQuestionRepository; // 질의응답 연습 · 내가 추가한 질문
     private final KeyMessageRepository keyMessageRepository; // 꼭 전달할 메시지
     private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
-    private final DocumentStorage documentStorage; // 문서 파일 (아직 로컬 폴더 저장소)
-    private final ObjectStorage objectStorage;     // 영상·timeline 파일 (로컬 폴더 / 배포 S3)
+    private final LiveSessionRepository liveSessionRepository; // 녹화 중 받아쓰기 세션 (줄은 DB가 같이 지움, 번호만 읽음)
+    private final QaReportRepository qaReportRepository;       // 질의응답 리포트 (줄은 DB가 같이 지움, 발표 번호만 읽음)
+    private final ProposalCleanup proposalCleanup; // 지울 파일·Q&A 발표를 기록하고 커밋 뒤 지움 (실패하면 다시 시도)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
     private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
@@ -99,7 +102,7 @@ public class ProposalService {
                 request.qaMinutes());
     }
 
-    // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 영상·회차·문서 줄을 먼저 지우고(FK), 파일은 커밋 뒤에 지움. 없는 제안이면 404
+    // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 줄을 먼저 지우고(FK), 파일·엔진·Q&A 쪽은 커밋 뒤에 지움(파일·Q&A는 실패하면 다시). 없는 제안이면 404
     @Transactional
     public void deleteProposal(Long id) {
         Proposal proposal = getProposalEntity(id);
@@ -139,7 +142,28 @@ public class ProposalService {
 
         String engineProjectId = proposal.getEngineProjectId(); // 줄을 지우기 전에 꺼내 둠
 
+        // Q&A 서버에 남은 발표(발표 글·문답) 번호 (LiveSessionService.talkIdFor 규칙)
+        //  - 녹화 회차: 받아쓰기 세션 번호. 리포트에 저장된 번호도 혹시 몰라 같이
+        //  - 영상을 올린 회차: "attempt-{회차 id}" — 세션 줄이 없어 리포트를 열기 전이면 어디에도 안 남음 (#256 지원 님 P2).
+        //    실제로 Q&A를 시작했는지 몰라서 분석이 끝난 회차는 모두 보냄 (시작 안 했으면 unknown_talk → 지운 것으로 봄)
+        List<String> engineLiveIds = liveSessionRepository.findEngineLiveIdsByProposalId(id); // 엔진 받아쓰기 세션 번호 (줄을 지우기 전에)
+        Set<String> talkIds = new LinkedHashSet<>(engineLiveIds);
+        talkIds.addAll(qaReportRepository.findTalkIdsByProposalId(id));
+        attempts.stream()
+                .filter(attempt -> attempt.getStatus() == AttemptStatus.DONE && attempt.getId() != null)
+                .forEach(attempt -> talkIds.add("attempt-" + attempt.getId()));
+
+        // 키가 DB에 안 남은 파일까지 치울 폴더 (옛 버전 문서·장표 그림, 끝내지 않은 업로드, 회차 폴더의 남은 파일)
+        // 숫자 id 뒤에 "/"를 붙여 다른 제안 폴더(예 7 → 70)는 건드리지 않음
+        List<String> folders = new ArrayList<>(List.of(
+                "proposals/" + id + "/",          // 문서 원본 (모든 버전)
+                "proposals/staging/" + id + "/",  // 주소만 받고 완료하지 않은 문서 업로드
+                SlidePreview.folderOf(id)));      // 장표 그림 (모든 버전)
+        attempts.stream().map(Attempt::getId).filter(attemptId -> attemptId != null)
+                .forEach(attemptId -> folders.add("videos/" + attemptId + "/")); // 회차의 영상·timeline (videos/{회차}/{영상}/…)
+
         // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문·메시지 → 제안). 순서가 바뀌면 FK 제약에 걸림
+        // 받아쓰기 세션·질의응답 리포트·다시 출제 기록(live_session, qa_report, qa_review_state)은 FK가 ON DELETE CASCADE라 제안과 같이 지워짐
         videoRepository.deleteAll(videos);
         attemptRepository.deleteAllByProposalId(id);
         documentRepository.deleteAllByProposalId(id);
@@ -148,11 +172,21 @@ public class ProposalService {
         scriptSlideRepository.deleteAllByProposalId(id);
         proposalRepository.delete(proposal);
 
-        // 파일은 커밋 뒤에 지움 — 커밋이 실패했는데 파일만 사라지는 일을 막음. 지우지 못해도 경고 로그만 남고 요청은 성공
+        // 파일·Q&A 발표는 지울 목록을 같은 트랜잭션에 정리 작업으로 적고, 커밋 뒤에 지움 (ProposalCleanup)
+        // 커밋이 실패했는데 파일만 사라지는 일을 막고, 커밋 뒤 지우기가 실패하면 작업이 남아 나중에 다시 함. 요청은 성공
+        // 키로 하나씩 + 폴더째: 폴더 지우기는 S3 목록 보기 권한이 필요해서, 권한이 없어도 DB에 있던 파일은 지워지게
+        List<ProposalCleanupTask> cleanupTasks = new ArrayList<>();
+        videoKeys.forEach(key -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.OBJECT_KEY, key)));
+        slidePreviewKeys.forEach(key -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.OBJECT_KEY, key)));
+        documentKeys.forEach(key -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.DOCUMENT_KEY, key)));
+        folders.forEach(folder -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.OBJECT_FOLDER, folder)));
+        talkIds.forEach(talkId -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.QA_TALK, talkId)));
+        engineLiveIds.forEach(liveId ->
+                cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_LIVE_SESSION, liveId)));
+        proposalCleanup.schedule(cleanupTasks);
+
+        // 엔진 리포트·발표 건은 지금처럼 커밋 뒤 한 번 (deleteReport·deleteProject가 실패를 알려 주지 않아 정리 작업에 넣지 않음)
         AfterCommit.run(() -> {
-            videoKeys.forEach(objectStorage::delete);
-            documentKeys.forEach(documentStorage::delete);
-            slidePreviewKeys.forEach(objectStorage::delete);
             engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
             if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
                 engineClient.deleteProject(engineProjectId);

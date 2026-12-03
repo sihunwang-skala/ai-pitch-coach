@@ -70,14 +70,20 @@ public class CompareAssembler {
         List<Double> omissions = numbers(reports, this::omissionCount, 0);
         // 발표 점수는 100점 (발표 리포트·내 제안 카드와 같은 ReportAssembler.toHundred)
         List<Double> scores = attempts.stream().map(this::hundred).toList();
+        String firstVersion = attempts.getFirst().getRubricVersion();
+        boolean sameVersion = firstVersion != null && firstVersion.equals(attempts.getLast().getRubricVersion());
+        List<String> firstTotalItems = ReportAssembler.totalItemsIn(reports.getFirst());
+        boolean scoresComparable = sameVersion && !firstTotalItems.isEmpty()
+                && firstTotalItems.equals(ReportAssembler.totalItemsIn(reports.getLast()));
 
         List<CompareMetric> metrics = List.of(
                 // 말 속도는 빠를수록/느릴수록 좋은 게 아니라서, 엔진이 매긴 속도 점수가 올랐는지로 판단
-                metric("SPEED", "말 속도", speeds, 0, "", "", decideLevel(speedScores, true)),
+                metric("SPEED", "말 속도", speeds, 0, "", "", sameVersion ? decideLevel(speedScores, true) : null),
                 metric("GAZE", "시선 유지율", gazes, 0, "%", "%p", decideLevel(gazes, true)),
                 metric("FILLER", "군말", fillers, 0, "회", "", decideLevel(fillers, false)),
                 metric("OMISSION", "내용 누락", omissions, 0, "곳", "", decideLevel(omissions, false)),
-                metric("SCORE", "발표 점수", scores, 0, "점", "점", decideLevel(scores, true)));
+                metric("SCORE", "발표 점수", scores, 0, "점", "점",
+                        scoresComparable ? decideLevel(scores, true) : null, scoresComparable));
 
         List<CompareRound> rounds = new ArrayList<>();
         for (int i = 0; i < attempts.size(); i++) {
@@ -105,10 +111,15 @@ public class CompareAssembler {
     // 표의 한 줄. values는 회차 순서대로 단위를 붙인 글자, deltaText는 첫 회차 대비 마지막 회차의 변화
     private CompareMetric metric(String key, String label, List<Double> numbers, int decimals,
                                  String unit, String deltaUnit, BadgeLevel deltaLevel) {
+        return metric(key, label, numbers, decimals, unit, deltaUnit, deltaLevel, true);
+    }
+
+    private CompareMetric metric(String key, String label, List<Double> numbers, int decimals,
+                                 String unit, String deltaUnit, BadgeLevel deltaLevel, boolean showDelta) {
         List<String> values = numbers.stream()
                 .map(number -> number == null ? NO_VALUE : format(number, decimals) + unit)
                 .toList();
-        return new CompareMetric(key, label, values, deltaText(numbers, decimals, deltaUnit), deltaLevel);
+        return new CompareMetric(key, label, values, showDelta ? deltaText(numbers, decimals, deltaUnit) : null, deltaLevel);
     }
 
     // 예 "+13%p", "−34". 회차가 1개이거나 첫·마지막 값이 없으면 null

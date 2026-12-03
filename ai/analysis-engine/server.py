@@ -18,6 +18,8 @@ import threading
 import time
 import traceback
 import uuid
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -25,7 +27,8 @@ from urllib.parse import unquote, urlsplit
 import httpx
 import numpy as np
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pypdf.errors import PyPdfError
 
 from analysis import audio as A
 from analysis import clock
@@ -33,7 +36,8 @@ from analysis.clock import KST, kst
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
-from analysis import messages as M
+from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
+from analysis import messages as M, pdf_fonts
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -546,6 +550,24 @@ def _session_created(d, meta):
 
 
 # ── 발표 건 ─────────────────────────────────────────────────
+SLIDE_EXTRACTOR_VERSION = 1  # 기존 저장본은 이 값이 없다. 원본으로 다시 읽어야 하는 변경 때 올린다.
+_project_locks = [threading.Lock() for _ in range(64)]
+
+
+def project_lock(pid):
+    # 같은 프로젝트의 문서 갱신과 보정을 직렬화하되 프로젝트 수만큼 lock을 보관하지 않는다.
+    return _project_locks[hash(pid) % len(_project_locks)]
+
+
+def needs_slide_refresh(pr):
+    version = pr.get("slide_extractor_version")
+    return type(version) is not int or version < SLIDE_EXTRACTOR_VERSION
+
+
+def project_response(pr):
+    return {**pr, "slides_reextract_required": needs_slide_refresh(pr)}
+
+
 def load_project(pid):
     if not pid or not re.fullmatch(r"[0-9a-f]{8}", str(pid)):
         return None
@@ -555,7 +577,13 @@ def load_project(pid):
 
 def save_project(pr):
     pr["updated"] = clock.now()
-    (PROJECTS / f"{pr['id']}.json").write_text(json.dumps(pr, ensure_ascii=False, indent=1))
+    with tempfile.NamedTemporaryFile(dir=PROJECTS, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_text(json.dumps(pr, ensure_ascii=False, indent=1))
+        path.replace(PROJECTS / f"{pr['id']}.json")
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _meta(d):
@@ -915,7 +943,7 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
     _sweep_live()
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
-    words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
+    words = await run_in_threadpool(lambda: A.transcribe(audio, A.STT_MODEL, offset, live=True))  # 실시간 대기 시간(구현기록 220)
     sess = live_sessions.get(live_id)
     if sess is not None:
         end = offset + len(audio) / A.SR
@@ -1160,6 +1188,49 @@ def coach_opener(pid: str, sid: str | None = None):
     return coach_chat.opener(coach_chat.message_streaks(history, project.get("messages") or []))
 
 
+@app.post("/api/projects/{pid}/script/rewrite", tags=["발표 건"], summary="스크립트 한 장을 AI로 고치기(다시 쓰기·더 짧게·말투 바꾸기, 저장 안 함)",
+          responses={400: {"description": "장 번호·mode·글이 잘못됨"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 발표 건"},
+                     413: {"description": "입력이 모델 한도를 넘음"}, 503: {"description": "AI(LLM)가 지금 고치지 못함 — 잠시 뒤 다시"}})
+def rewrite_script_slide(pid: str, body: dict = Body(..., examples=[{"slide_no": 3, "text": "현행 시스템은 유지 비용이 해마다 늘고 있습니다.", "mode": "SHORTER"}])):
+    """스크립트 화면 'AI로 고치기' 버튼(analysis/script_rewrite.py). 발표 건 자료(그 장 슬라이드 글·메시지·RFP·제안서)를 근거로 고친다.
+
+    백엔드 흐름: POST /api/proposals/{id}/script/slides/{n}/rewrite → ensureProject로 자료를 맞춘 뒤 저장된 그 장 글을 이 주소로.
+    요청: {"slide_no": 1부터, "text": 그 장의 지금 글(0~5000자, REWRITE만 빈 글 가능 — 슬라이드 글로 새로 씀), "mode": "REWRITE"|"SHORTER"|"TONE"}
+    응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자 조각, "missing_marks": 빠진 [동작]·끊어 읽기 표시,
+          "shortened_ratio": SHORTER일 때 고친 글 ÷ 지금 글 길이(그 밖 null), "retried", "materials_trimmed", "model"}
+          (숫자·표시·덜 줄어듦은 한 번 다시 고친 뒤에도 남은 것)
+    엔진 토큰·사용량 한도·lock은 /api/projects/{pid}/ask와 같다(ENGINE_TOKEN이 없으면 403, 한도는 백엔드가 셈)"""
+    if not ENGINE_TOKEN:  # 유료 LLM을 백엔드(소유권·한도)를 거치지 않고 부르지 못하게(코치와 같은 이유, #125 리뷰)
+        raise HTTPException(403, "AI로 고치기는 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    b = body if isinstance(body, dict) else {}
+    mode, text, n = b.get("mode"), b.get("text"), b.get("slide_no")
+    if mode not in script_rewrite.MODES:
+        raise HTTPException(400, f"mode는 {', '.join(script_rewrite.MODES)} 중 하나여야 합니다")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise HTTPException(400, "slide_no는 1 이상의 정수여야 합니다")
+    if text is None:
+        text = ""
+    if not isinstance(text, str) or len(text) > script_rewrite.MAX_TEXT:
+        raise HTTPException(400, f"text는 {script_rewrite.MAX_TEXT}자 이하의 글이어야 합니다")
+    if not text.strip() and mode != "REWRITE":
+        raise HTTPException(400, "고칠 글이 비어 있습니다")
+    try:
+        project = load_project(pid)
+    except (ValueError, OSError) as e:  # 깨진 발표 건 파일 → 503(코치와 같음)
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    try:
+        return script_rewrite.rewrite(project, n, text, mode)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"스크립트가 AI 입력 한도를 넘었습니다. 글을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·빈 답: 다시 누르면 됨, 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
+
+
 @app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
 async def media(sid: str, request: Request):
     d = _sid_dir(sid)
@@ -1231,7 +1302,7 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
           "title": "새 발표", "bid_type": "모름", "messages": []}
     _apply_project(pr, body)
     save_project(pr)
-    return pr
+    return project_response(pr)
 
 
 def _apply_project(pr, body):
@@ -1260,12 +1331,16 @@ def _apply_project(pr, body):
         pr[k] = v
 
 
-@app.get("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 조회", responses={200: {"model": D.Project}})
 def get_project(pid: str):
     pr = load_project(pid)
     if not pr:
         raise HTTPException(404)
     return pr
+
+
+@app.get("/api/projects/{pid}", name="get_project", tags=["발표 건"], summary="발표 건 조회", responses={200: {"model": D.Project}})
+def read_project(pid: str):
+    return project_response(get_project(pid))
 
 
 @app.get("/api/projects/{pid}/qa_materials", tags=["발표 건"], summary="발표 전 문서끼리 질문 재료(꼬리 질문 먼저 시작용)",
@@ -1305,62 +1380,83 @@ def project_coverage(pid: str):
 
 @app.put("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 고치기(보낸 칸만)", responses={200: {"model": D.Project}})
 def update_project(pid: str, body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
-    pr = get_project(pid)
-    _apply_project(pr, body)
-    save_project(pr)
-    return pr
+    with project_lock(pid):
+        pr = get_project(pid)
+        _apply_project(pr, body)
+        if body.get("slides_text") == "" and body.get("slide_titles") == "":
+            pr["slide_extractor_version"] = SLIDE_EXTRACTOR_VERSION
+        save_project(pr)
+        return project_response(pr)
 
 
 @app.post("/api/projects/{pid}/slides", tags=["발표 건"], summary="발표 자료(pptx·pdf) 올리기 → 슬라이드 글자·제목, pptx 노트로 스크립트",
-          responses={200: {"model": D.SlidesUploaded}, 400: {"description": "사용자 파일 문제(다시 보내도 같음): pptx·pdf가 아님, 파일이 망가져 못 읽음, 깨진 글꼴 PDF"}})
-def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False):
+          responses={200: {"model": D.SlidesUploaded}, 204: {"description": "이미 현 버전으로 처리한 자료"}, 400: {"description": "장표 본문·노트를 읽을 수 없는 파일"}})
+def upload_slides(pid: str, file: UploadFile = File(...), replace_script: bool = False, refresh_only: bool = False):
     """발표 자료(pptx 또는 pdf)를 올리면 슬라이드별 글자와 제목을 채운다 (결정기록 13).
 
     pptx에 발표자 노트가 있으면 "[슬라이드 N]" 모양 대본으로 만들어 스크립트 칸에 넣는다. 스크립트를 이미 적었으면
     그대로 두고 script_kept를 돌려준다(?replace_script=true면 노트로 바꿈). ?replace_script=true인데 노트가 없으면
     (pdf, 노트 없는 pptx) 예전 스크립트를 비우고 script_cleared=true. 숨긴 슬라이드는 빼고 번호를 다시 매긴다.
-    출력: {slides, titles, hidden(뺀 숨긴 슬라이드 수), notes_slides(노트가 있는 슬라이드 수), script_from_notes, script_kept, script_cleared}
-    400 이유(모두 사용자 파일 문제 — 같은 파일을 다시 보내도 같은 400, 발표 건은 바뀌지 않음): pptx·pdf가 아님,
-    파일이 망가져 못 읽음(zip이 아닌 pptx, 잘린 pdf 등), PDF 글자가 엉뚱한 한글 몇 개로 몰림(깨진 글꼴 PDF, 구현기록 106).
-    이 API가 채우는 칸은 slides_text·slide_titles·(pptx 노트가 있으면) script_text 셋뿐이다. 메시지(messages)는
-    /messages/auto를 불렀을 때만, 발표 전략은 RFP·회사 글에서 만들어 슬라이드와 무관하다 (구현기록 107)
+    출력: {slides, titles, pages_without_text(본문이 빈 장 번호), hidden(숨긴 장 수), notes_slides, script_from_notes, script_kept, script_cleared}
+    refresh_only=true는 같은 원본을 새 추출기로 한 번 다시 읽는다. 이미 처리했으면 204, 저장된 대본은 보존한다.
+    보정 중 원본을 판독할 수 없으면 오래된 본문·제목을 비우고 400을 돌려준다. 일시적인 처리 실패는 다음 회차에 재시도한다.
     """
-    pr = get_project(pid)
+    with project_lock(pid):
+        pr = get_project(pid)
+        if refresh_only and not needs_slide_refresh(pr):
+            return Response(status_code=204)
+        try:
+            return _extract_project_slides(pr, file, replace_script, refresh_only)
+        except HTTPException as exc:
+            if refresh_only and exc.status_code == 400:
+                pr.update(slides_text="", slide_titles="", slide_extractor_version=SLIDE_EXTRACTOR_VERSION)
+                save_project(pr)
+            raise
+
+
+def _extract_project_slides(pr, file, replace_script, refresh_only):
     suffix = Path(file.filename or "slides.pptx").suffix.lower()
     if suffix not in (".pptx", ".pdf"):
         raise HTTPException(400, "pptx 또는 pdf만 받음")
-    import tempfile
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp.flush()
         # 망가진 파일은 예전엔 500 → 백엔드가 "엔진 연결 실패"로 보고 분석 때마다 다시 보냄. 사용자 파일 문제이니 400 (PR #100 리뷰, 구현기록 107)
         # zip이 아닌 pptx(BadZipFile), 슬라이드 XML이 빠진 pptx(KeyError), 잘린·암호 pdf(pypdf 오류) 등 읽기 중 나는 오류를 모두 400으로
         try:
-            slides = M.load_slides(tmp.name)
-            hidden = sum(x["hidden"] for x in M.pptx_slides(tmp.name)) if suffix == ".pptx" else 0
-        except Exception as e:
+            if suffix == ".pptx":
+                slides, hidden = M.visible_pptx_slides(tmp.name)
+            else:
+                slides, hidden = M.load_slides(tmp.name), 0
+        except (BadZipFile, ParseError, PyPdfError, UnicodeError, KeyError) as e:
             raise HTTPException(400, f"발표 자료 파일을 읽지 못함 (망가진 {suffix[1:]} 파일): {type(e).__name__} {e}"[:300])
     # 발표 자료 PDF도 깨진 글꼴이면 슬라이드 글자가 엉뚱한 한글 → 슬라이드 시점·메시지 추출이 틀린다. 저장하기 전에 막는다 (구현기록 106)
+    pages_without_text = [s["n"] for s in slides if not s["text"].strip()]
+    if len(pages_without_text) == len(slides) and not any(s.get("notes") for s in slides):
+        raise HTTPException(400, "발표 자료에서 본문이나 발표자 노트를 읽을 수 없습니다. 이미지로 된 장표는 글자가 포함된 PDF나 PPTX로 올려 주세요.")
     bad = M.hangul_garbled("\n".join(x["text"] for x in slides)) if suffix == ".pdf" else None
     if bad:
         raise HTTPException(400, f"PDF 글자가 엉뚱한 한글로 깨져서 나옴 (가장 많은 글자 3개가 {bad:.0%}). 글꼴 정보가 깨진 PDF입니다. pptx로 올리거나 원본에서 PDF를 다시 만들어 주세요")
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
-    pr["slide_titles"] = "\n".join(M.slide_titles(slides))
+    titles = M.slide_titles(slides)
+    pr["slide_titles"] = "\n".join(titles)
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
     notes = M.notes_script(slides)
     had_script = bool((pr.get("script_text") or "").strip())
-    kept = bool(notes) and had_script and not replace_script
+    kept = bool(notes) and had_script and (refresh_only or not replace_script)
     # replace_script=1 = "스크립트는 이 파일 노트를 따른다" (구현기록 96, PR #93). 팀 앱은 스크립트를 노트에서만 받아서,
     # 노트 없는 새 버전(pdf, 노트 없는 pptx)을 올리면 예전 버전 노트가 남아 슬라이드와 어긋났다 → 이때는 비운다
-    cleared = replace_script and not notes and had_script
-    if notes and not kept:
+    cleared = not refresh_only and replace_script and not notes and had_script
+    from_notes = bool(notes) and not kept and not refresh_only
+    if from_notes:
         pr["script_text"] = notes
     elif cleared:
         pr["script_text"] = ""
+    pr["slide_extractor_version"] = SLIDE_EXTRACTOR_VERSION
     save_project(pr)
-    return {"slides": len(slides), "titles": pr["slide_titles"].splitlines(), "hidden": hidden,
+    return {"slides": len(slides), "titles": titles, "pages_without_text": pages_without_text, "hidden": hidden,
             "notes_slides": sum(1 for x in slides if x.get("notes")),
-            "script_from_notes": bool(notes) and not kept, "script_kept": kept, "script_cleared": cleared}
+            "script_from_notes": from_notes, "script_kept": kept, "script_cleared": cleared}
 
 
 @app.post("/api/projects/{pid}/messages/auto", tags=["발표 건"], summary="꼭 전달할 메시지 자동 추출(근거 없으면 버림)")
@@ -1385,7 +1481,7 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
          같은 자료로 다시 보내도 같은 413이니 다시 시도하지 말고 사용자에게 문구를 보여 준다. 발표 건 메시지는 바뀌지 않는다
     """
     pr = get_project(pid)
-    slides = M.parse_slides_text(pr.get("slides_text", ""))
+    slides = M.parse_slides_text(pr.get("slides_text", ""), pr.get("slide_titles"))
     proposal, rfp = (pr.get("proposal_text") or "").strip(), (pr.get("rfp_text") or "").strip()
     if not slides and not (pr.get("script_text") or "").strip() and not proposal:
         if rfp:
@@ -1411,29 +1507,33 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
     finally:
         lock.release()
     from analysis import msgquality  # 후보 품질 경고(점수 밖, 구현기록 156)
-    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""))
+    r["quality"] = msgquality.for_messages(r["messages"], pr.get("slides_text", ""), pr.get("script_text", ""), pr.get("slide_titles"))
     r["saved"] = save
     if save:
-        pr["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
-        save_project(pr)
+        with project_lock(pid):
+            current = get_project(pid)
+            current["messages"] = [{"id": f"M{i + 1}", **m} for i, m in enumerate(r["messages"])]
+            save_project(current)
     return r
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
 def delete_project(pid: str):
-    get_project(pid)
-    (PROJECTS / f"{pid}.json").unlink()
+    with project_lock(pid):
+        get_project(pid)
+        (PROJECTS / f"{pid}.json").unlink()
     return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/strategy")
 def make_strategy(pid: str):
     """발표 전략을 만든다 (LLM, 수십 초~몇 분). 상태는 GET /api/projects/{pid}의 strategy_status."""
-    pr = get_project(pid)
-    if pr.get("strategy_status") == "running":
-        raise HTTPException(409, "이미 만드는 중")
-    pr["strategy_status"] = "running"
-    save_project(pr)
+    with project_lock(pid):
+        pr = get_project(pid)
+        if pr.get("strategy_status") == "running":
+            raise HTTPException(409, "이미 만드는 중")
+        pr["strategy_status"] = "running"
+        save_project(pr)
 
     def work():
         warn = []
@@ -1441,13 +1541,15 @@ def make_strategy(pid: str):
             with lock:
                 st = strategy.build(pr.get("rfp_text", ""), pr.get("company_text", ""),
                                     pr.get("competitor_text", ""), pr.get("proposal_text", ""), warn)
-            cur = load_project(pid)
-            cur.update(strategy=st, strategy_status="done", strategy_error="")
+            result = dict(strategy=st, strategy_status="done", strategy_error="")
         except Exception as e:
             traceback.print_exc()
+            result = dict(strategy_status="error", strategy_error=f"{e}" + (f" ({'; '.join(warn)})" if warn else ""))
+        with project_lock(pid):
             cur = load_project(pid)
-            cur.update(strategy_status="error", strategy_error=f"{e}" + (f" ({'; '.join(warn)})" if warn else ""))
-        save_project(cur)
+            if cur is not None:
+                cur.update(result)
+                save_project(cur)
     threading.Thread(target=work, daemon=True).start()
     return {"ok": True}
 
@@ -1455,25 +1557,8 @@ def make_strategy(pid: str):
 def pdf_text(reader):
     """PDF 글자 뽑기. 띄어쓰기를 제어 문자(\\x01)로 넣은 PDF는 pypdf가 그 문자를 버려 띄어쓰기가 사라진다
     (Chrome으로 만든 PDF에서 확인, 구현기록 19). 띄어쓰기가 너무 적으면 글자 조각을 직접 모아 제어 문자를 띄어쓰기로 바꾼다."""
-    out = []
-    for page in reader.pages:
-        t = page.extract_text() or ""
-        body = re.sub(r"\s", "", t)
-        if body and t.count(" ") / len(body) < 0.05 and re.search(r"[가-힣]", t):
-            parts, last_y = [], None
-
-            def visit(text, cm, tm, fd, fs):
-                nonlocal last_y
-                y = round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5], 1)
-                if last_y is not None and abs(y - last_y) > 1:
-                    parts.append("\n")
-                last_y = y
-                parts.append(re.sub(r"[\x00-\x08\x0b-\x1f]", " ", text))
-            page.extract_text(visitor_text=visit)
-            t = re.sub(r"[ \t]+", " ", "".join(parts))
-            t = re.sub(r" *\n *", "\n", t)
-        out.append(re.sub(r"\n{3,}", "\n\n", t).strip())
-    return "\n\n".join(out).strip()
+    pdf_fonts.restore_korean_cmaps(reader)
+    return "\n\n".join(pdf_fonts.extract_page_text(page) for page in reader.pages).strip()
 
 
 @app.post("/api/extract")

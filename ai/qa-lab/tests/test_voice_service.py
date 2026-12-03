@@ -1,5 +1,5 @@
 """The voice Q&A over WebSocket: the screen's own event types in the screen's order. Fake speech and a scripted model."""
-import array, asyncio, json, time
+import array, asyncio, json, threading, time
 import httpx, pytest
 from fastapi.testclient import TestClient
 from qa_lab.core.llm import ScriptedLLM
@@ -13,6 +13,7 @@ TOKEN = "unit-test-token-0123456789"; H = {"X-QA-Token": TOKEN}
 # exactly the fields of frontend/src/types/qa.ts
 FIELDS = {"QUESTION_STARTED": {"type", "text", "followup", "fu_type", "fu_depth", "fu_max", "interjection", "repeat", "evaluator", "warmup"}, "AGENT_THINKING": {"type"},
           "AGENT_SPEAKING": {"type", "state"}, "USER_SPEAKING": {"type", "partial"}, "ANSWER_COMPLETED": {"type", "text"}, "AGENT_INTERJECTED": {"type", "kind", "reason"}, "ERROR": {"type", "message"}}
+FIELDS["SESSION_ENDING"] = {"type", "talk_id", "practice"}
 LOUD = array.array("h", [3000, -3000] * 8000).tobytes()        # 1 s of "voice"
 SILENT = bytes(32000)
 
@@ -62,6 +63,108 @@ class Screen:
         self.send("FINISH_ANSWER")
 
 def ticket(c): return c.post("/api/talk/a1/ticket", headers=H).json()["ticket"]
+
+def end_receipt(s):
+    s.send("END_SESSION", report_ack=True)
+    return s.until(lambda e: e["type"] == "SESSION_ENDING")[-1]
+
+def ready_report(c, practice):
+    end = time.monotonic() + 5
+    while True:
+        r = c.get("/api/talk/a1/report", headers=H, params={"practice": practice}).json()
+        if r.get("status") == "ready":
+            return r
+        assert r.get("status") == "grading" and time.monotonic() < end, r
+        time.sleep(0.01)
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_pending_last_transcript_has_its_own_report_before_the_end_receipt(voice, previous):
+    c, stt, _ = voice
+    if previous:
+        with c.websocket_connect("/ws/voice") as ws:
+            s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+            s.answer(); s.until_done()
+            assert end_receipt(s)["practice"] == 1
+        assert ready_report(c, 1)["summary"]["answers"] == 1
+    release = threading.Event()
+    async def slow(pcm, hint=""):
+        assert await asyncio.to_thread(release.wait, 3)
+        return "마지막으로 말씀드린 내용입니다."
+    stt.transcribe = slow
+    p = 2 if previous else 1
+    try:
+        with c.websocket_connect("/ws/voice") as ws:
+            s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+            s.send("START_ANSWER"); ws.send_bytes(LOUD)
+            assert end_receipt(s) == {"type": "SESSION_ENDING", "talk_id": "a1", "practice": p}
+            for query in ({}, {"practice": p}):
+                r = c.get("/api/talk/a1/report", headers=H, params=query).json()
+                assert r["practice"] == p and r["status"] == "grading"
+            if previous:
+                assert ready_report(c, 1)["practice"] == 1
+            ws.close()  # the report task belongs to the talk even if the screen leaves now
+    finally:
+        release.set()
+    r = ready_report(c, p)
+    assert r["sets"][0]["items"][0]["answer"] == "마지막으로 말씀드린 내용입니다."
+    assert r["summary"]["answers"] == 1 and len(r["practices"]) == p
+
+def test_empty_and_warmup_only_end_do_not_claim_the_previous_report(voice):
+    c, _, _ = voice
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.answer(); s.until_done(); assert end_receipt(s)["practice"] == 1
+    ready_report(c, 1)
+    for warm in (True, False):
+        with c.websocket_connect("/ws/voice") as ws:
+            s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START", warmup=warm); s.until_done()
+            s.send("START_ANSWER"); ws.send_bytes(LOUD if warm else SILENT)
+            assert end_receipt(s) == {"type": "SESSION_ENDING", "talk_id": "a1", "practice": None}
+    assert c.get("/api/talk/a1/report", headers=H, params={"practice": 2}).json()["code"] == "no_report"
+    assert ready_report(c, 1)["practices"] == [1]
+
+@pytest.mark.parametrize("message", ["receipt", "audio", "legacy", "deleted"])
+def test_a_replaced_open_socket_can_only_ack_its_own_explicit_end(voice, message):
+    c, _, _ = voice
+    with c.websocket_connect("/ws/voice") as first:
+        old = Screen(first); old.send("AUTH", ticket=ticket(c)); old.send("START"); old.until_done()
+        old.send("START_ANSWER"); first.send_bytes(LOUD)
+        with c.websocket_connect("/ws/voice") as second:
+            new = Screen(second); new.send("AUTH", ticket=ticket(c)); new.send("START"); new.until_done()
+            new.send("START_ANSWER"); second.send_bytes(LOUD)
+            assert end_receipt(new)["practice"] == 2
+        if message == "receipt":
+            assert end_receipt(old) == {"type": "SESSION_ENDING", "talk_id": "a1", "practice": 1}
+        else:
+            if message == "audio":
+                first.send_bytes(LOUD)
+            elif message == "legacy":
+                old.send("END_SESSION")
+            else:
+                assert c.delete("/api/talk/a1", headers=H).status_code == 200
+                old.send("END_SESSION", report_ack=True)
+            assert first.receive()["type"] == "websocket.close"
+    if message != "deleted":
+        assert ready_report(c, 2)["practices"] == [1, 2]
+
+@pytest.mark.parametrize(("outcome", "tag"), [("empty", "답변 없음"), ("failure", "받아쓰기 실패"), ("timeout", "받아쓰기 실패")])
+def test_an_accepted_last_recording_reaches_a_terminal_report_even_without_text(voice, monkeypatch, outcome, tag):
+    c, stt, _ = voice
+    async def transcribe(pcm, hint=""):
+        if outcome == "timeout":
+            await asyncio.Event().wait()
+        if outcome == "failure":
+            raise RuntimeError("stt down")
+        return ""
+    stt.transcribe = transcribe
+    monkeypatch.setattr("qa_lab.service.voice.END_STT_S", 0.05)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws); s.send("AUTH", ticket=ticket(c)); s.send("START"); s.until_done()
+        s.send("START_ANSWER"); ws.send_bytes(LOUD)
+        assert end_receipt(s)["practice"] == 1
+    r = ready_report(c, 1)
+    assert r["summary"]["answers"] == 0 and r["summary"]["graded"] == 0
+    assert tag in r["sets"][0]["items"][0]["tags"]
 def kinds(got): return [e["type"] + (":" + e["state"] if e["type"] == "AGENT_SPEAKING" else "") for e in got if e["type"] != "audio" or True]
 
 def test_a_ticket_needs_the_server_token_and_works_once(voice):

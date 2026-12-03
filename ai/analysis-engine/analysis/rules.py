@@ -153,32 +153,35 @@ def _pct(x):
     return f"{x:.0%}" if abs(round(x * 100) - x * 100) < 0.05 or round(x * 100) != round(LEFT_RATIO * 100) else f"{x:.1%}"
 
 
-def check_time(project, duration):
+def check_time(project, duration, start=0.0):
     """RC2. 입력: time_limit_min(발표), qa_time_limit_min(질의응답, 새 칸), duration(리허설 길이 초 = report.duration).
 
     duration은 report.time(pipeline.time_info)과 같은 값을 써서 두 칸의 넘긴 초·남긴 초가 어긋나지 않게 한다.
     질의응답 시간은 리허설 영상에 없어 재지 않고 입력값만 함께 보인다. 비어 있으면 나눠 넣으라는 안내(hint)를 단다
     (업체당 합계만 주는 공고가 있어서 — 설계 5절).
+    start: 녹화 앞 점검 대화를 뺀 발표 시작 시각(초, pretalk). 제한 시간은 발표 길이(duration − start)로 재고, 넘긴 위치(t)는
+    영상 시각(start + 제한)으로 낸다 — 영상 이동은 원래 시각이라서(#236 지원 님 리뷰 P2, 구현기록 204)
     """
     p = project or {}
+    start = float(start or 0)
     limit, qa_lim = p.get("time_limit_min"), p.get("qa_time_limit_min")
     extra = {"limit_sec": None, "qa_limit_sec": float(qa_lim) * 60 if qa_lim else None,
-             "duration": round(float(duration or 0), 1), "left_ratio_max": LEFT_RATIO}
+             "duration": round(max(0.0, float(duration or 0) - start), 1), "left_ratio_max": LEFT_RATIO}
     if not qa_lim:
         extra["hint"] = "질의응답 시간을 넣지 않음 — 공고가 발표+질의응답 합계만 주면 나눠 넣으세요"
     if not limit:
         return _check("RC2", "시간", ST_SKIP, "발표 제한 시간을 넣지 않아 점검하지 않음", **extra)
     lim = float(limit) * 60
-    dur = float(duration or 0)
+    dur = max(0.0, float(duration or 0) - start)  # 발표 길이(점검 대화 뺌)
     over, left = dur - lim, lim - dur
     extra.update(limit_sec=lim, over_sec=round(max(0.0, over), 1), left_sec=round(max(0.0, left), 1),
                  left_ratio=round(max(0.0, left) / lim, 3) if lim else None)
     if over > 0:
         why = f"제한 {_mmss(lim)}{_eul(_mmss(lim))} {_mmss(over)} 넘김"
-        return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(lim, 1), "why": why, "flag": True}], **extra)
+        return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(start + lim, 1), "why": why, "flag": True}], **extra)
     if lim and left / lim > LEFT_RATIO:
         why = f"제한 {_mmss(lim)} 중 {_mmss(left)} 남김({_pct(left / lim)}, {LEFT_RATIO:.0%} 넘게) — 준비한 내용을 다 말했는지"
-        return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(dur, 1), "why": why, "flag": True}], **extra)
+        return _check("RC2", "시간", ST_FLAG, why, [{"where": "speech", "t": round(start + dur, 1), "why": why, "flag": True}], **extra)
     return _check("RC2", "시간", ST_CLEAR, f"제한 {_mmss(lim)} 안, {_mmss(max(0.0, left))} 남김", **extra)
 
 
@@ -593,7 +596,7 @@ def _with_auto(project):
 
 
 # ── 묶기 ────────────────────────────────────────────────────
-def check_all(project, sents, duration, terms=None):
+def check_all(project, sents, duration, terms=None, start=0.0):
     """규정 점검 6가지를 묶어 report.rule_checks로. 발표 건이 없으면 None(숫자 대조 crosscheck와 같은 규칙).
 
     출력: {"in_score": False, "checks": [RC1~RC6], "flagged": 걸린 점검 수, "skipped": 확인 안 한 점검 수, "note"}
@@ -605,7 +608,7 @@ def check_all(project, sents, duration, terms=None):
     many = [] if names_list(project.get("company_names")) else auto_targets(project).get("company_candidates") or []
     rc3 = (_check("RC3", "회사 식별", ST_SKIP, f"제안서에 회사가 여럿({', '.join(many)}) — 우리 회사를 정하지 못해 점검하지 않음. "
                   "회사명을 넣으면 점검함", candidates=many) if many else check_company(project, sents))
-    checks = [check_pm(project), check_time(project, duration), rc3,
+    checks = [check_pm(project), check_time(project, duration, start), rc3,
               check_competitor(project, sents), check_promises(project, sents), check_terms_group(terms)]
     # [E3] 자동 후보를 쓴 점검에 표시: auto = 찾은 값·원문, 문구 끝에 "(제안서에서 찾은 후보)"
     for c in checks:
