@@ -4,6 +4,7 @@ import type { QaReport, ReportAlert, ReportView } from '@/types/api';
 import {
   exportFileName,
   exportText,
+  localPracticedAt,
   qaPracticeLabel,
   qaSummaryLine,
   sceneLine,
@@ -87,7 +88,18 @@ const QA_REPORT: QaReport = {
       interjections: 0,
       items: [
         item(1, 'question', '장애가 나면 어떻게 하나요?', '맞음', '순서가 분명해요', ''),
-        item(2, 'followup', '몇 분 안에 복구하나요?', '부분 맞음', null, '목표 시간을 말해 주세요'),
+        {
+          ...item(
+            2,
+            'followup',
+            '몇 분 안에 복구하나요?',
+            '부분 맞음',
+            null,
+            '목표 시간을 말해 주세요',
+          ),
+          answer: '최대한 빨리 복구합니다',
+          betterAnswer: '30분 안에 복구하고 4장의 이중화로 버팁니다',
+        },
       ],
     },
   ],
@@ -124,7 +136,7 @@ function item(
   };
 }
 
-// 지난 연습 목록의 한국 시각 (Z 없음 → 브라우저 시각 그대로라 시험 환경 시간대와 상관없음)
+// 지난 연습 목록의 한국 시각 (시간대 없음 → 그대로 씀)
 const QA: QaExport = { report: QA_REPORT, practicedAt: '2026-12-02T16:21:03' };
 
 describe('exportFileName', () => {
@@ -150,6 +162,42 @@ describe('exportFileName', () => {
     expect(exportFileName(REPORT, { ...NONE, report: true, qa: true }, QA, 'AI 상담 플랫폼')).toBe(
       '발표 리포트_AI 상담 플랫폼_3회차_1128',
     );
+  });
+});
+
+describe('localPracticedAt — 브라우저 시간대와 상관없이 한국 시각 (#287 리뷰)', () => {
+  it('시간대가 붙은 값은 한국 시각으로 — 자정을 넘기면 다음 날', () => {
+    expect(localPracticedAt('2026-12-02T15:30:00Z')).toBe('2026-12-03T00:30');
+    expect(localPracticedAt('2026-12-02T14:59:00Z')).toBe('2026-12-02T23:59');
+    expect(localPracticedAt('2026-12-03T00:30:00+09:00')).toBe('2026-12-03T00:30');
+  });
+
+  it('시간대가 없는 값(서버가 한국 시각으로 줌)은 시각을 그대로', () => {
+    expect(localPracticedAt('2026-12-03T00:30:00')).toBe('2026-12-03T00:30');
+    expect(localPracticedAt('2026-12-02T16:21:03.123')).toBe('2026-12-02T16:21');
+  });
+
+  it('같은 연습이면 UTC 값과 한국 값의 파일 이름이 같음', () => {
+    const utc = exportFileName(
+      null,
+      { ...NONE, qa: true },
+      { ...QA, practicedAt: '2026-12-02T15:30:00Z' },
+      'A',
+    );
+    const kst = exportFileName(
+      null,
+      { ...NONE, qa: true },
+      { ...QA, practicedAt: '2026-12-03T00:30:00' },
+      'A',
+    );
+    expect(utc).toBe('질의응답 리포트_A_1203');
+    expect(kst).toBe(utc);
+  });
+
+  it('읽지 못하면 null', () => {
+    expect(localPracticedAt(null)).toBeNull();
+    expect(localPracticedAt('어제')).toBeNull();
+    expect(localPracticedAt('2026-13-99T99:99:00Z')).toBeNull();
   });
 });
 
@@ -194,6 +242,11 @@ describe('exportText', () => {
     expect(text).toContain('    잘한 점: 순서가 분명해요');
     expect(text).toContain('  [꼬리질문 · 부분 맞음 · 0:21] 몇 분 안에 복구하나요?');
     expect(text).toContain('    아쉬운 점: 목표 시간을 말해 주세요');
+    // PDF·그림과 같이 내 답 · 예시 답도 (#287 리뷰)
+    expect(text).toContain('    내 답: 최대한 빨리 복구합니다');
+    expect(text).toContain('    예시 답: 30분 안에 복구하고 4장의 이중화로 버팁니다');
+    expect(text.indexOf('    내 답: 최대한')).toBeLessThan(text.indexOf('    아쉬운 점: 목표'));
+    expect(text.indexOf('    아쉬운 점: 목표')).toBeLessThan(text.indexOf('    예시 답:'));
     expect(text).not.toContain('    아쉬운 점: \n'); // 빈 피드백은 뺌
     expect(text).toContain('- 보안 인증은요? (질문 · 시간이 없어 묻지 못함)');
     expect(text).not.toContain('■ 발표 리포트');

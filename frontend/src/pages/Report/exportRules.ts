@@ -35,13 +35,34 @@ export function needsAttempt(contents: ExportContents): boolean {
   return contents.report || contents.scenes || contents.compare;
 }
 
-// 연습이 끝난 시각 → 브라우저 시각(한국) 'YYYY-MM-DDTHH:mm'. UTC('Z')로 와도 한국 시각으로 바꿈. 읽지 못하면 null
+// 시간대가 붙은 시각 ('…Z', '…+09:00')
+const OFFSET_AT_END = /(Z|[+-]\d{2}:?\d{2})$/i;
+const NAIVE_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/;
+const SEOUL_PARTS = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Seoul',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+// 연습이 끝난 시각 → 한국 시각 'YYYY-MM-DDTHH:mm'. 읽지 못하면 null
+// 브라우저 시간대와 상관없이 같은 연습은 같은 날짜·파일 이름이 나오게 (#287 리뷰)
+// - 시간대가 붙은 값(리포트의 UTC '…Z')은 한국 시각으로 바꿈
+// - 시간대가 없는 값(지난 연습 목록 — 서버가 한국 시각으로 줌)은 그대로 씀 (브라우저 시간대로 읽으면 하루가 밀릴 수 있어서)
 export function localPracticedAt(practicedAt: string | null): string | null {
   if (practicedAt === null) return null;
+  if (!OFFSET_AT_END.test(practicedAt)) {
+    return NAIVE_TIME.exec(practicedAt)?.[1] ?? null;
+  }
   const date = new Date(practicedAt);
   if (Number.isNaN(date.getTime())) return null;
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const part = Object.fromEntries(
+    SEOUL_PARTS.formatToParts(date).map(({ type, value }) => [type, value]),
+  );
+  return `${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}`;
 }
 
 // '12.02 16:21 연습' — 시각을 모르면 'N번째 연습'
@@ -131,10 +152,15 @@ function qaText(qa: QaExport): string {
       lines.push(`${index + 1}. ${evaluatorName(report, set.evaluator)} · ${set.status}`);
       set.items.forEach((item) => {
         lines.push(`  [${qaItemHead(item)}] ${item.question}`);
+        // PDF·그림과 같은 순서: 내 답 → 잘한 점 → 아쉬운 점 → 예시 답 (#287 리뷰)
+        const answer = filled(item.answer);
         const good = filled(item.good);
         const improve = filled(item.improve);
+        const better = filled(item.betterAnswer);
+        if (answer !== null) lines.push(`    내 답: ${answer}`);
         if (good !== null) lines.push(`    잘한 점: ${good}`);
         if (improve !== null) lines.push(`    아쉬운 점: ${improve}`);
+        if (better !== null) lines.push(`    예시 답: ${better}`);
       });
     });
   }
