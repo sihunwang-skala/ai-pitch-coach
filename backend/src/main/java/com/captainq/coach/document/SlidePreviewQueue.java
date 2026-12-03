@@ -8,6 +8,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.LinkedHashSet;
 import com.captainq.coach.global.storage.ObjectStorage;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -50,6 +52,19 @@ public class SlidePreviewQueue {
         this.documentStorage = documentStorage;
         this.objectStorage = objectStorage;
         this.renderer = renderer;
+    }
+
+    @PreDestroy
+    void stop() {
+        if (!(executor instanceof ExecutorService worker)) return;
+        worker.shutdownNow();
+        try {
+            if (!worker.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("서버 종료 전 장표 미리보기 정리를 완료하지 못함");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -91,10 +106,19 @@ public class SlidePreviewQueue {
                     return;
                 } catch (BusinessException e) {
                     if (e.getErrorCode() != ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
+                    if (Thread.currentThread().isInterrupted()) return;
                     // Retry once here, then allow a later request.
                 } finally {
                     // The conversion slot and private input file have been released before any S3 cleanup.
-                    if (!saved) deleteImages(source.preview(), uploaded.get());
+                    if (!saved && uploaded.get() > 0) {
+                        // Allow the storage client to delete partial pages even when shutdown interrupted rendering.
+                        boolean interrupted = Thread.interrupted();
+                        try {
+                            deleteImages(source.preview(), uploaded.get());
+                        } finally {
+                            if (interrupted) Thread.currentThread().interrupt();
+                        }
+                    }
                 }
             }
         } finally {

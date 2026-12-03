@@ -140,9 +140,12 @@ public final class DocumentWorker {
                 if (child != null && child.isAlive()) {
                     child.descendants().forEach(ProcessHandle::destroyForcibly);
                     child.destroyForcibly();
+                    // waitFor was interrupted on shutdown; give the killed worker time to release its files.
+                    boolean interrupted = Thread.interrupted();
                     try { child.onExit().get(5, TimeUnit.SECONDS); }
                     catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                     catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ignored) {}
+                    finally { if (interrupted) Thread.currentThread().interrupt(); }
                 }
                 if (dir != null) FileSystemUtils.deleteRecursively(dir.toFile());
             }
