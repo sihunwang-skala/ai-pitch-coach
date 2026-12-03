@@ -24,9 +24,7 @@ export interface SourceChip {
 // 읽기 전·실패한 채로 저장하면 빈 목록에서 만든 새 목록을 통째로 보내 서버의 키워드가 지워짐 (#372 지원 님)
 // 다시 받기가 실패하면 React Query는 예전 data를 두지만 status가 error라 failed — 다시 불러오기 전에는 저장하지 않음
 export type KeywordList =
-  | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; items: KeyMessage[] };
+  { state: 'loading' } | { state: 'failed' } | { state: 'ready'; items: KeyMessage[] };
 
 export function toKeywordList(query: {
   status: 'pending' | 'error' | 'success';
@@ -58,9 +56,7 @@ export function withAdded(current: KeyMessage[], text: string): KeyMessageItem[]
 // - empty: 엔진이 후보를 하나도 안 줌 → 저장하지 않음
 // - nothingNew: 후보는 왔지만 다 이미 있는 글이거나 자리가 없음 → 저장하지 않음 (목록 그대로)
 export type SuggestionOutcome =
-  | { kind: 'save'; items: KeyMessageItem[] }
-  | { kind: 'empty' }
-  | { kind: 'nothingNew' };
+  { kind: 'save'; items: KeyMessageItem[] } | { kind: 'empty' } | { kind: 'nothingNew' };
 
 // 엔진이 후보를 안 줬을 때 / 줬지만 새로 넣을 게 없을 때 보여 줄 문장
 export const NO_SUGGESTION_TEXT = '자료에서 추천할 키워드를 찾지 못했어요';

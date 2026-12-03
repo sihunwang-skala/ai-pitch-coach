@@ -3,10 +3,11 @@
 // 전에 고른 것은 사라지고(다시 골라야 함), 옛 판본으로 저장하면 409 — 실제 서버의 '자료·대본이 바뀜'과 같은 흐름
 import { ApiError } from '@/api/client';
 import type { CoachingCandidate, CoachingPlanUpdateRequest, CoachingPlanView } from '@/types/api';
-import { MOCK_KEYWORD_TEXTS, mockKeywordSlides, mockSlideText } from './script';
+import { MOCK_KEYWORD_TEXTS, mockCoachingSlideNo, mockSlideText } from './script';
 
 interface MockSuggestion {
   sourceQuote: string;
+  scriptQuote?: string; // 글이 대본에 그대로 없는 메시지의 대사 (엔진이 고른 문장)
   candidates: CoachingCandidate[];
 }
 
@@ -24,6 +25,18 @@ const SUGGESTIONS: Record<string, MockSuggestion> = {
         kind: 'VOLUME',
         instruction: '"업무가 멈추지 않습니다"를 앞 문장보다 크게',
         anchorText: '업무가 멈추지 않습니다',
+      },
+    ],
+  },
+  // 대본에 글자 그대로 없는 메시지 — 엔진이 정한 11장에 뜸 (백엔드 #378 coachingSlideNo)
+  '전 구간 데이터 암호화': {
+    sourceQuote: '전송·저장 전 구간의 데이터를 암호화한다 (제안서 5.1)',
+    scriptQuote: '데이터는 전송 구간과 저장 구간 모두 암호화합니다.',
+    candidates: [
+      {
+        kind: 'PAUSE',
+        instruction: '"전송 구간과 저장 구간" 뒤에서 한 박자 쉬기',
+        anchorText: '모두 암호화합니다',
       },
     ],
   },
@@ -58,7 +71,7 @@ function revisionOf(slideNo: number | null, text: string | null): string {
 
 function view(proposalId: number, messageId: string): CoachingPlanView {
   const text = messageText(messageId);
-  const slideNo = text === null ? null : (mockKeywordSlides(proposalId, text)[0] ?? null);
+  const slideNo = text === null ? null : mockCoachingSlideNo(proposalId, text);
   const slideText = slideNo === null ? null : mockSlideText(proposalId, slideNo);
   const revision = revisionOf(slideNo, slideText);
   const suggestion = text === null || slideNo === null ? undefined : SUGGESTIONS[text];
@@ -72,7 +85,9 @@ function view(proposalId: number, messageId: string): CoachingPlanView {
   const scriptQuote =
     slideText === null || text === null
       ? null
-      : (slideText.split(/(?<=[.?!])\s+/).find((sentence) => sentence.includes(text)) ?? null);
+      : (slideText.split(/(?<=[.?!])\s+/).find((sentence) => sentence.includes(text)) ??
+        suggestion?.scriptQuote ??
+        null);
   return {
     revision,
     slideNo,
