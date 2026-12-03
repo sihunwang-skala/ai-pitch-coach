@@ -94,7 +94,8 @@ class OrphanVideoSweeperTest {
         // 지원 님 두 경우: 마지막 정리 뒤 도착 · 완료된 영상에 같은 주소로 다시 PUT — 둘 다 "회차가 없는 폴더에 늦게 쓰인 파일"
         write("videos/3/12/original.mp4", NOW.minus(Duration.ofDays(1)));
         Path late = write("videos/3/12/original.mp4", NOW.minus(Duration.ofHours(1))); // 다시 PUT 해서 시각이 새로 됨
-        living();
+        write("videos/4/13/original.mp4", NOW.minus(Duration.ofDays(1))); // 살아 있는 회차 (전체 불일치가 아니게)
+        living(4L);
 
         assertThat(sweeper(storage(), NOW).sweep()).isZero(); // 막 도착 — 이번엔 둠
         assertThat(late).exists();
@@ -116,11 +117,11 @@ class OrphanVideoSweeperTest {
     @Test
     void 한_폴더를_못_지워도_나머지는_지움() {
         ObjectStorage storage = mock(ObjectStorage.class);
-        when(storage.listFolders("videos/")).thenReturn(List.of("3", "5"));
+        when(storage.listFolders("videos/")).thenReturn(List.of("3", "5", "7"));
         when(storage.latestModified("videos/3/")).thenReturn(Optional.of(NOW.minus(Duration.ofDays(1))));
         when(storage.latestModified("videos/5/")).thenReturn(Optional.of(NOW.minus(Duration.ofDays(1))));
         doThrow(new StorageDeleteException("DeleteObjects:partial:AccessDenied")).when(storage).deleteAll("videos/3/");
-        living();
+        living(7L); // 살아 있는 회차 하나 (전체 불일치가 아니게)
 
         assertThat(sweeper(storage, NOW).sweep()).isEqualTo(1);
 
@@ -176,9 +177,25 @@ class OrphanVideoSweeperTest {
     @Test
     void 폴더가_적으면_비율은_안_보고_지움() throws Exception {
         write("videos/3/12/original.mp4", NOW.minus(Duration.ofDays(1)));
-        living(); // 폴더 1개, 후보 1개 = 100%지만 폴더가 적어서 비율 상한은 안 봄
+        write("videos/4/13/original.mp4", NOW.minus(Duration.ofDays(1)));
+        write("videos/5/14/original.mp4", NOW.minus(Duration.ofDays(1)));
+        living(5L); // 폴더 3개 중 후보 2개 = 67%지만 폴더가 적어서 비율 상한은 안 봄
 
-        assertThat(sweeper(storage(), NOW).sweep()).isEqualTo(1);
+        assertThat(sweeper(storage(), NOW).sweep()).isEqualTo(2);
+    }
+
+    @Test
+    void 폴더가_적어도_전부_DB와_어긋나면_하나도_안_지움() {
+        // #290 지원 님 재리뷰: 잘못 연결한(비어 있지 않은) DB와 폴더 9개가 전부 어긋나는 경우
+        ObjectStorage storage = mock(ObjectStorage.class);
+        when(storage.listFolders("videos/")).thenReturn(
+                List.of("1", "2", "3", "4", "5", "6", "7", "8", "9"));
+        living(); // DB에는 다른 회차만 있음 (count > 0)
+
+        assertThat(sweeper(storage, NOW).sweep()).isZero();
+
+        verify(storage, never()).deleteAll(anyString());
+        verify(storage, never()).latestModified(anyString());
     }
 
     @Test
@@ -189,5 +206,8 @@ class OrphanVideoSweeperTest {
         assertThat(sweeper.exceedsLimit(5, 10)).isFalse(); // 딱 절반은 괜찮음
         assertThat(sweeper.exceedsLimit(6, 10)).isTrue();
         assertThat(sweeper.exceedsLimit(5, 9)).isFalse(); // 폴더 10개 미만은 비율 안 봄
+        assertThat(sweeper.exceedsLimit(9, 9)).isTrue(); // 전부 어긋나면 폴더 수와 상관없이 멈춤
+        assertThat(sweeper.exceedsLimit(1, 1)).isTrue();
+        assertThat(sweeper.exceedsLimit(0, 0)).isFalse();
     }
 }

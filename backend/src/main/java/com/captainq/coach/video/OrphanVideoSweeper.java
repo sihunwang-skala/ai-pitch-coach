@@ -38,8 +38,8 @@ import java.util.Set;
  *
  * 되돌릴 수 없는 삭제라 안전장치 셋 (#290 승민 님·지원 님 재리뷰):
  *  1. 기본 꺼짐 — 배포 환경 변수 VIDEO_SWEEP_ENABLED=true일 때만 빈이 생김. 로컬에서 S3를 켠 채 띄워도(버킷 기본값이 팀 버킷) 안 돎
- *  2. 한 번에 지우는 양 상한 — DB에 회차가 하나도 없거나, 지울 후보가 max-delete개를 넘거나, 폴더가 충분히 많은데
- *     후보가 max-ratio를 넘으면 하나도 안 지우고 log.error만 (빈 DB·다른 DB를 가리킨 경우 모든 폴더가 "회차 없음"이 됨)
+ *  2. 한 번에 지우는 양 상한 — DB에 회차가 하나도 없거나, 지울 후보가 max-delete개를 넘거나, 모든 폴더가 후보이거나,
+ *     폴더가 충분히 많은데 후보가 max-ratio를 넘으면 하나도 안 지우고 log.error만 (빈 DB·다른 DB를 가리킨 경우 모든 폴더가 "회차 없음"이 됨)
  *  3. 전용 스케줄러(스레드 하나) — S3 목록·삭제가 늦어도 기본 스케줄러의 분석 상태 확인·제안 정리 재시도가 밀리지 않게
  */
 @Slf4j
@@ -155,9 +155,14 @@ public class OrphanVideoSweeper {
         return deleted;
     }
 
-    // 후보가 절대 개수 상한을 넘거나, 폴더가 충분히 많은데 비율 상한을 넘으면 true
+    // 멈출지: 후보가 절대 개수 상한을 넘음 · 폴더가 하나라도 있는데 전부 후보(DB와 전체 불일치) · 폴더가 충분히 많은데 비율 상한을 넘음
+    // 전체 불일치는 폴더 수와 상관없이 멈춤 — 잘못 연결한 DB와 폴더 9개가 다 어긋나도 지우지 않게 (#290 지원 님 재리뷰).
+    // 그래서 회차 폴더가 하나뿐인데 그 회차가 지워진 경우는 다른 회차가 생길 때까지 남음 (드물고, 다음 날 다시 봄)
     boolean exceedsLimit(int candidates, int folders) {
         if (candidates > maxDelete) {
+            return true;
+        }
+        if (folders > 0 && candidates == folders) {
             return true;
         }
         return folders >= RATIO_MIN_FOLDERS && candidates > maxRatio * folders;
