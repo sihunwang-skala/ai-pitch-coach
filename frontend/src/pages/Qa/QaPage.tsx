@@ -53,6 +53,7 @@ function getCardTitle(phase: QaPhase, asker: string, ending: QaEnding, warmup: b
   if (warmup && phase === 'asking') return '연습 질문을 듣는 중';
   if (warmup && phase === 'answering') return '연습 질문에 답하는 중';
   if (phase === 'thinking') return '다음 질문을 준비하는 중';
+  if (phase === 'ending') return '이번 연습의 종료를 확인하는 중';
   if (phase === 'asking') return `${asker}의 질문을 듣는 중`;
   if (phase === 'answering') return `${asker}의 질문에 답하는 중`;
   return ENDED_TITLE[ending];
@@ -70,6 +71,7 @@ function getOrbMode(phase: QaPhase): QaOrbMode {
 function getHint(phase: QaPhase, warmup: boolean): string {
   if (phase === 'idle')
     return `연습 시작하기를 누르면 ${COUNTDOWN_SEC}초를 센 뒤 첫 질문이 나와요.`;
+  if (phase === 'ending') return '마이크 녹음을 마쳤어요.';
   if (phase === 'counting') {
     return `마이크 앞에서 준비해 주세요. ${COUNTDOWN_SEC}초 뒤에 첫 질문이 나와요.`;
   }
@@ -176,7 +178,7 @@ function QaGate({ proposalId }: { proposalId: number }) {
   if (documents.data !== undefined && getProposalNotice(documents.data) !== null) {
     return <Navigate to={paths.qa(proposalId)} replace />;
   }
-  return <Qa proposalId={proposalId} />;
+  return <Qa key={proposalId} proposalId={proposalId} />;
 }
 
 function Qa({ proposalId }: { proposalId: number }) {
@@ -199,7 +201,8 @@ function Qa({ proposalId }: { proposalId: number }) {
   // 본 질문이 오가는 중 (연습 질문 중에는 아님) — 남은 시간이 줄고 평가위원 색·진행 상황을 보여 줌
   const isRunning = isPracticeRunning(state);
   // 연습 시작하기를 누른 뒤부터 끝내기 전까지 (3초 세기 · 연습 질문 포함) — 이때 답변 끝내기와 연습 끝내기가 보임
-  const isStarted = phase !== 'idle' && phase !== 'ended';
+  const isStarted = phase !== 'idle' && phase !== 'ending' && phase !== 'ended';
+  const reportPath = state.reportTarget ? paths.qaReport(proposalId, state.reportTarget) : null;
   // 연습 시작하기를 누르면 3초를 세고, 다 세면 연습을 시작함
   const countdown = useCountdown(COUNTDOWN_SEC, phase === 'counting', begin);
 
@@ -395,13 +398,13 @@ function Qa({ proposalId }: { proposalId: number }) {
                   </p>
                 )}
                 <div className={shared.actions}>
-                  {ending !== 'notStarted' && (
+                  {(reportPath || ending === 'interrupted') && (
                     <button
                       type="button"
                       className={shared.primary}
-                      onClick={() => navigate(paths.qaReport(proposalId))}
+                      onClick={() => navigate(reportPath ?? paths.qaReport(proposalId))}
                     >
-                      질의응답 리포트 보기
+                      {reportPath ? '질의응답 리포트 보기' : '최근 리포트 보기'}
                     </button>
                   )}
                   {/* 제안서가 없어 못 시작함: 다시 해도 같아서 자료 올리기로 가는 버튼만 */}
@@ -446,6 +449,7 @@ function Qa({ proposalId }: { proposalId: number }) {
       {/* 연습을 끝냈을 때 창 */}
       {isDoneOpen && (
         <QaDoneDialog
+          reportPath={reportPath}
           proposalId={proposalId}
           answeredCount={state.answeredCount}
           isTimeUp={isTimeUp}

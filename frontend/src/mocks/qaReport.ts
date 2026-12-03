@@ -1,6 +1,7 @@
 // src/mocks/qaReport.ts — 질의응답 리포트 가짜 데이터 (VITE_USE_MOCK=true일 때만)
 // 처음 두 번은 채점 중(GRADING) → 그다음부터 리포트 (화면이 다시 받는 흐름을 볼 수 있게). 제안 2·3은 아래 참고
 // 질문·답·근거는 모두 지어낸 예시 (실제 RFP·발표 내용 아님)
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 import type {
   QaComingBack,
   QaComingQuestion,
@@ -273,7 +274,13 @@ function comingBack(proposalId: number): QaComingBack {
 }
 
 // 제안 2는 끝난 연습 없음(NONE), 제안 3은 만들지 못함(FAILED) — 화면마다 볼 수 있게
-export function mockGetQaReport(proposalId: number): Promise<QaReportResponse> {
+export function mockGetQaReport(
+  proposalId: number,
+  target?: QaReportTarget,
+): Promise<QaReportResponse> {
+  if (target && (target.talkId !== 'mock-talk' || target.practice !== REPORT.practice)) {
+    return delay({ status: 'NONE', report: null });
+  }
   if (proposalId === 2) return delay({ status: 'NONE', report: null });
   if (proposalId === 3) return delay({ status: 'FAILED', report: null });
   const count = (calls.get(proposalId) ?? 0) + 1;

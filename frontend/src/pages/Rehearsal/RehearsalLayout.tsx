@@ -17,6 +17,7 @@ import { AttemptSelect } from '@/pages/Report/components/AttemptSelect';
 import { ExportDialog } from '@/pages/Report/components/ExportDialog';
 import { QaPracticeSelect } from '@/pages/Report/components/QaPracticeSelect';
 import { paths } from '@/paths';
+import { parseQaReportTarget } from '@/lib/qaReportTarget';
 import { useAttemptsQuery } from '@/queries/attempts';
 import {
   useQaReportHistoryQuery,
@@ -59,27 +60,36 @@ export function RehearsalLayout() {
   });
   // 질의응답 리포트 탭: 오른쪽에 'N번째 연습'을 보여 주려고 화면과 같은 캐시를 봄 (피그마 v5 select.round)
   // 다른 탭에서는 내보내기 창을 열 때만 받음 (창의 '질의응답 리포트' 항목 — Q&A 서버를 탭마다 부르지 않게)
-  const { data: qaReport, isPending: qaPending } = useQaReportQuery(proposalId ?? 0, {
-    enabled: (isQaReport || isExportOpen) && proposalId !== null,
+  const qaTarget = isQaReport ? parseQaReportTarget(location.search) : undefined;
+  const {
+    data: qaReport,
+    isPending: qaPending,
+    isError: isQaReportError,
+  } = useQaReportQuery(proposalId ?? 0, {
+    enabled: (isQaReport || isExportOpen) && proposalId !== null && qaTarget !== null,
+    target: qaTarget ?? undefined,
   });
   // 질의응답 리포트 탭: 저장해 둔 연습 목록 → 날짜로 고르기. 마지막 연습 상태와 상관없이 받음
   // (마지막 연습이 채점 중·실패여도 지난 연습은 볼 수 있게, #263 인서 님 1)
   const [searchParams] = useSearchParams();
-  const pickedQaReportId = parseId(searchParams.get('report') ?? undefined);
-  // 목록 맨 위가 지금 보는 마지막 연습인지 — 마지막 연습이 다 만들어졌으면(READY) 리포트 탭이 열면서 저장했음
-  const isLatestSaved = qaReport?.status === 'READY';
+  const pickedQaReportId =
+    qaTarget === undefined ? parseId(searchParams.get('report') ?? undefined) : null;
   // 목록을 다시 받을 때: 마지막 연습의 상태·끝난 시각이 바뀌면 (연습 번호는 발표가 바뀌면 1부터 다시라 안 씀, #263 인서 님 2)
   const latestQaKey =
     qaReport === undefined ? null : `${qaReport.status}:${qaReport.report?.practicedAt ?? ''}`;
   const { data: qaHistory } = useQaReportHistoryQuery(proposalId ?? 0, latestQaKey, {
-    enabled: isQaReport && proposalId !== null && qaReport !== undefined,
+    enabled:
+      isQaReport &&
+      proposalId !== null &&
+      qaTarget !== null &&
+      (qaReport !== undefined || isQaReportError),
   });
   // 고른 지난 연습의 리포트 — 화면(QaReportPage)과 같은 캐시. 질의응답 탭에서 고른 연습을 내보냄
   const { data: savedQaReport, isPending: savedQaPending } = useSavedQaReportQuery(
     proposalId ?? 0,
     isQaReport ? pickedQaReportId : null,
   );
-  // 내보낼 질의응답 연습: 질의응답 탭에서 지난 연습을 골랐으면 그 연습, 아니면 마지막 연습(다 만들어졌을 때만)
+  // 저장된 연습을 골랐으면 그 연습, 아니면 위에서 조회한 종료 접수 연습 또는 마지막 연습을 내보냄
   // 끝난 시각은 목록의 한국 시각을 먼저 (리포트의 시각은 UTC라 exportRules가 바꿔 씀)
   const pickedHistory = qaHistory?.find((item) => item.reportId === pickedQaReportId);
   const qaExport: QaExport | null =
@@ -94,15 +104,8 @@ export function RehearsalLayout() {
         ? { report: qaReport.report, practicedAt: qaReport.report.practicedAt ?? null }
         : null;
 
-  if (proposalId === null || (isReport && urlAttemptId === null)) return <NotFoundPage />;
-  // ?report=가 마지막 연습 번호면 마지막 연습 화면으로 ([+]를 쓸 수 있는 화면, #263 인서 님 3)
-  if (
-    isQaReport &&
-    isLatestSaved &&
-    pickedQaReportId !== null &&
-    qaHistory?.[0]?.reportId === pickedQaReportId
-  ) {
-    return <Navigate to={paths.qaReport(proposalId)} replace />;
+  if (proposalId === null || (isReport && urlAttemptId === null) || qaTarget === null) {
+    return <NotFoundPage />;
   }
 
   const doneAttempts = (attempts ?? []).filter((attempt) => attempt.status === 'DONE');
@@ -215,7 +218,7 @@ export function RehearsalLayout() {
               proposalId={proposalId}
               history={qaHistory}
               reportId={pickedQaReportId}
-              isLatestSaved={isLatestSaved}
+              isExactReport={qaTarget !== undefined}
             />
           )}
           {/* 내보내기 — 질의응답 리포트 탭에서는 보고 있는 연습을 골라 둔 채로 엶 (수정사항 #32) */}

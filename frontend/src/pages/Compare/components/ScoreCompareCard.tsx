@@ -7,7 +7,9 @@ import {
   activeQuick,
   bestRound,
   itemScoreRows,
+  sameTotalBasis,
   scoreDelta,
+  scoreSegments,
   scoreTicks,
   type ComparePair,
   type QuickMode,
@@ -91,6 +93,7 @@ export function ScoreCompareCard({
               <span className={`${card.chip} ${card[delta.tone]}`}>{delta.text}</span>
             )}
           </div>
+          {!sameTotalBasis(from, to) && <p>채점 기준과 총점 항목이 같은 회차만 총점 변화를 표시해요.</p>}
           <ul className={styles.items}>
             {itemScoreRows(pair).map((row) => (
               <li key={row.key} className={styles.item}>
@@ -161,11 +164,7 @@ function ScoreLine({ rounds, pair }: { rounds: CompareRound[]; pair: ComparePair
   const y = (value: number) => TICK_TOP + ((high - value) / (high - low)) * TICK_SPAN;
   const x = (index: number) => (rounds.length === 1 ? 0.5 : index / (rounds.length - 1));
   const at = (index: number) => ({ '--x': x(index) }) as CSSProperties;
-  const line = rounds
-    .flatMap((round, index) =>
-      round.total100 === null ? [] : [`${x(index) * 100},${y(round.total100)}`],
-    )
-    .join(' ');
+  const segments = scoreSegments(rounds);
   const fromIndex = rounds.indexOf(pair.from);
   const toIndex = rounds.indexOf(pair.to);
 
@@ -188,7 +187,14 @@ function ScoreLine({ rounds, pair }: { rounds: CompareRound[]; pair: ComparePair
         preserveAspectRatio="none"
         aria-hidden="true"
       >
-        <polyline className={styles.line} points={line} vectorEffect="non-scaling-stroke" />
+        {segments.map((segment) => (
+          <polyline
+            key={segment[0].index}
+            className={styles.line}
+            points={segment.map(({ index, score }) => `${x(index) * 100},${y(score)}`).join(' ')}
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
       </svg>
       <ol className={styles.points}>
         {rounds.map((round, index) => {

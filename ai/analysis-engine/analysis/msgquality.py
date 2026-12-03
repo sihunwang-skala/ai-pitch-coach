@@ -164,7 +164,7 @@ def evidence_for(slide, slides, by):
     return next((s["text"] for s in slides if s["n"] == slide), "") + " " + by.get(slide, "")
 
 
-def for_messages(msgs, slides_text="", script_text=""):
+def for_messages(msgs, slides_text="", script_text="", titles=None):
     """메시지 목록의 품질 경고 묶음 (리포트 message_quality 칸, /messages/auto 응답 quality 칸).
 
     입력: msgs [{id?, text, slide?}], 발표 건의 slides_text·script_text
@@ -172,7 +172,7 @@ def for_messages(msgs, slides_text="", script_text=""):
            "status": "확인해 보세요"(점수 밖)} — 메시지도 슬라이드도 없으면 None
     """
     from . import messages as M
-    slides = M.parse_slides_text(slides_text or "")
+    slides = M.parse_slides_text(slides_text or "", titles)
     by = M.script_by_slide(script_text or "") if script_text else {}
     if not msgs and not slides:
         return None

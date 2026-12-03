@@ -3,6 +3,10 @@
 import { useState } from 'react';
 import { Toast } from '@/components';
 import { useToast } from '@/hooks/useToast';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { queryKeys } from '@/api/queryKeys';
+import { paths } from '@/paths';
 import { useNextQaRoundMutation } from '@/queries/qaReport';
 import type { QaEvaluatorCard, QaReport } from '@/types/api';
 import {
@@ -30,6 +34,7 @@ interface QaReportViewProps {
 export function QaReportView({ proposalId, report, readOnly = false }: QaReportViewProps) {
   // 바뀐 '다음에 나오는 질문'은 캐시의 리포트에 바로 들어감 (queries/qaReport)
   const nextRound = useNextQaRoundMutation(proposalId);
+  const queryClient = useQueryClient();
   const { toast, showToast } = useToast();
   // + 버튼 · 체크 칸은 고르기만 함. [다음 회차에 넣기]를 눌러야 서버에 넣고, 넣은 질문은 더는 못 뺌
   const [picks, setPicks] = useState<QaPicks>(NO_PICKS);
@@ -95,19 +100,25 @@ export function QaReportView({ proposalId, report, readOnly = false }: QaReportV
           isBusy={readOnly || nextRound.isPending}
           onToggleNext={toggleQuestion}
         />
-        {readOnly ? (
+        <QaNextRound
+          report={report}
+          picks={picks}
+          hasAddedNow={hasAddedNow}
+          isPending={readOnly || nextRound.isPending}
+          onToggle={toggleQuestion}
+          onAdd={addToNextRound}
+        />
+        {readOnly && (
           <p className={styles.readOnlyNote}>
-            지난 연습이에요. 다음 연습에 다시 낼 질문은 마지막 연습 리포트에서 고를 수 있어요.
+            <Link
+              to={paths.qaReport(proposalId)}
+              onClick={() =>
+                queryClient.removeQueries({ queryKey: queryKeys.qaReport(proposalId), exact: true })
+              }
+            >
+              최신 리포트에서 다음 연습 질문 고르기
+            </Link>
           </p>
-        ) : (
-          <QaNextRound
-            report={report}
-            picks={picks}
-            hasAddedNow={hasAddedNow}
-            isPending={nextRound.isPending}
-            onToggle={toggleQuestion}
-            onAdd={addToNextRound}
-          />
         )}
       </section>
       {toast !== null && <Toast message={toast} />}
