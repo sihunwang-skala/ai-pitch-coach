@@ -48,7 +48,11 @@ public class ScriptLoader {
     private List<SlideContent> readSlides(Long proposalId) {
         try {
             return documentService.findLatestFile(proposalId, DocumentType.SLIDES)
-                    .map(file -> slideTextReader.read(file.fileName(), file.content()))
+                    .map(file -> {
+                        try (file) { // 임시 파일은 다 읽으면 지움
+                            return slideTextReader.read(file.fileName(), file.path());
+                        }
+                    })
                     .orElse(List.of());
         } catch (BusinessException e) {
             if (e.getErrorCode() != ErrorCode.DOCUMENT_BROKEN && e.getErrorCode() != ErrorCode.DOCUMENT_NOT_FOUND) {

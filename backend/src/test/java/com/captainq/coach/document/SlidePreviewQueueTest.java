@@ -7,9 +7,14 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -32,13 +37,38 @@ class SlidePreviewQueueTest {
     private final SlidePreviewRenderer renderer = mock(SlidePreviewRenderer.class);
     private final SlidePreviewQueue queue = new SlidePreviewQueue(documentService, documentStorage, objectStorage, renderer);
 
-    private static final byte[] FILE = {1, 2, 3};
     private static final byte[] JPEG = {9};
 
+    @TempDir
+    Path tempDir;
+    private Path file; // 저장소에서 받아 둔 임시 파일 (다 그리면 지워져야 함)
+
     @BeforeEach
-    void setUp() {
+    void setUp() throws IOException {
         queue.executor = Runnable::run;
-        when(documentStorage.read("proposals/7/SLIDES/v2.pptx")).thenReturn(FILE);
+        file = Files.write(tempDir.resolve("document-1.pptx"), new byte[]{1, 2, 3});
+        when(documentStorage.readToTempFile("proposals/7/SLIDES/v2.pptx")).thenReturn(new DocumentTempFile(file));
+    }
+
+    @Test
+    void 다_그리면_받아_둔_임시_파일을_지움() {
+        givenSource(null);
+        givenRendererMakes(1);
+        when(documentService.saveSlidePreview(5L, 2, 1)).thenReturn(true);
+
+        queue.request(7L);
+
+        assertThat(file).doesNotExist();
+    }
+
+    @Test
+    void 그리다_실패해도_받아_둔_임시_파일을_지움() {
+        givenSource(null);
+        when(renderer.render(any(), any(), any(), any())).thenThrow(new SlidePreviewException("실패"));
+
+        queue.request(7L);
+
+        assertThat(file).doesNotExist();
     }
 
     @Test
@@ -70,7 +100,7 @@ class SlidePreviewQueueTest {
     @Test
     void 만들다_실패하면_거기까지_올린_그림을_지우고_그림_수는_저장하지_않음() {
         givenSource(null);
-        when(renderer.render(eq("발표.pptx"), eq(FILE), eq(4), any())).thenAnswer(call -> {
+        when(renderer.render(eq("발표.pptx"), eq(file), eq(4), any())).thenAnswer(call -> {
             PageSink sink = call.getArgument(3);
             sink.accept(1, JPEG);
             throw new SlidePreviewException("LibreOffice 시간 초과");
@@ -98,7 +128,7 @@ class SlidePreviewQueueTest {
     @Test
     void 파일을_못_읽어도_던지지_않음() {
         givenSource(null);
-        when(documentStorage.read(any())).thenThrow(new BusinessException(ErrorCode.DOCUMENT_READ_FAILED));
+        when(documentStorage.readToTempFile(any())).thenThrow(new BusinessException(ErrorCode.DOCUMENT_READ_FAILED));
 
         assertThatCode(() -> queue.request(7L)).doesNotThrowAnyException();
         verify(renderer, never()).render(any(), any(), any(), any());
@@ -111,7 +141,7 @@ class SlidePreviewQueueTest {
         when(documentService.findSlidePreviewSource(8L)).thenReturn(Optional.empty());
         queue.request(8L);
 
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
     }
 
     @Test
@@ -140,7 +170,7 @@ class SlidePreviewQueueTest {
 
     // 변환기가 pages장을 만들어 한 장씩 넘김
     private void givenRendererMakes(int pages) {
-        when(renderer.render(eq("발표.pptx"), eq(FILE), eq(4), any())).thenAnswer(call -> {
+        when(renderer.render(eq("발표.pptx"), eq(file), eq(4), any())).thenAnswer(call -> {
             PageSink sink = call.getArgument(3);
             for (int pageNo = 1; pageNo <= pages; pageNo++) {
                 sink.accept(pageNo, JPEG);

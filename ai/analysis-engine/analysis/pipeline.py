@@ -588,6 +588,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         log("영상 슬라이드 전환 확인 중")
         timer.start("slide_video")
         try:
+            refs = (project or {}).get("slide_visual_refs") or []
+            if len(refs) == len(deck):
+                for page, ref in zip(deck, refs):
+                    page["visual_ref"] = ref
             video_marks = slide_video.detect(media, dur, deck, retain_ocr=slide_check.enabled())
             for mark in video_marks:
                 mark["source"] = "video"

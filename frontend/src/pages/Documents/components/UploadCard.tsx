@@ -179,7 +179,7 @@ function EmptyRow({ row, isUploading, disabled, errorMessage, onUpload }: EmptyR
           <span className={styles.sub}>{row.hint}</span>
           {/* 올릴 수 있는 형식과 크기 — 파일 선택 창에서 안 보이는 파일이 왜 안 보이는지 알 수 있게 */}
           <span className={styles.formats}>
-            {row.formats} · {MAX_DOCUMENT_MB}MB까지
+            {row.formats} · {MAX_DOCUMENT_MB[row.type]}MB까지
           </span>
         </span>
         {isUploading ? (

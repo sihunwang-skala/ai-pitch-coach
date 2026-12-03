@@ -3,6 +3,7 @@ package com.captainq.coach.document;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
@@ -50,26 +51,27 @@ public class SlidePreviewRenderer {
 
     /**
      * 그림을 만들어 한 장씩 onPage에 넘기고, 만든 장 수를 돌려줌.
+     * content = 저장소에서 받아 둔 임시 파일 (300MB까지라 byte[]로 받지 않음)
      * expectedPages = 올릴 때 센 장 수(숨긴 슬라이드 제외). 바꾼 PDF의 쪽 수가 다르면 장 번호가 어긋나므로 만들지 않고 실패
      */
-    public int render(String fileName, byte[] content, Integer expectedPages, PageSink onPage) {
+    public int render(String fileName, Path content, Integer expectedPages, PageSink onPage) {
         String lowerName = fileName.toLowerCase();
         if (lowerName.endsWith(".pdf")) {
             return renderPdf(content, expectedPages, onPage);
         }
         if (lowerName.endsWith(".pptx")) {
-            return renderPdf(convertToPdf(content), expectedPages, onPage);
+            return renderPptx(content, expectedPages, onPage);
         }
         throw new SlidePreviewException("그림으로 바꿀 수 없는 형식");
     }
 
-    // pptx → PDF. 임시 폴더에서 LibreOffice를 한 번 돌리고, 끝나면 폴더를 지움
-    private byte[] convertToPdf(byte[] pptx) {
+    // pptx → PDF → 그림. 임시 폴더에서 LibreOffice를 한 번 돌리고, 만든 PDF를 파일 그대로 그린 뒤 폴더를 지움
+    private int renderPptx(Path pptx, Integer expectedPages, PageSink onPage) {
         Path workDir = null;
         try {
             workDir = Files.createTempDirectory("slide-preview-");
             Path input = workDir.resolve("slides.pptx"); // 사용자가 올린 파일 이름은 쓰지 않음 (명령에 섞이지 않게)
-            Files.write(input, pptx);
+            Files.copy(pptx, input); // 디스크에서 디스크로 복사 (메모리에 올리지 않음)
             Path outDir = Files.createDirectory(workDir.resolve("out"));
             // 실행마다 프로필 폴더를 따로 줌 — 같은 프로필을 두 프로세스가 쓰면 잠금에 걸림 (승민 님)
             String profile = workDir.resolve("profile").toUri().toString();
@@ -80,7 +82,7 @@ public class SlidePreviewRenderer {
             if (!Files.exists(pdf)) {
                 throw new SlidePreviewException("LibreOffice가 PDF를 만들지 않음");
             }
-            return Files.readAllBytes(pdf);
+            return renderPdf(pdf, expectedPages, onPage);
         } catch (IOException e) {
             throw new SlidePreviewException("LibreOffice를 실행하지 못함: " + e.getMessage());
         } finally {
@@ -117,8 +119,9 @@ public class SlidePreviewRenderer {
         }
     }
 
-    private int renderPdf(byte[] pdfBytes, Integer expectedPages, PageSink onPage) {
-        try (PDDocument pdf = Loader.loadPDF(pdfBytes)) {
+    // PDF를 파일 그대로 열고, PDFBox가 쓰는 임시 저장도 메모리 대신 임시 파일 (큰 PDF가 메모리를 다 쓰지 않게)
+    private int renderPdf(Path pdfFile, Integer expectedPages, PageSink onPage) {
+        try (PDDocument pdf = Loader.loadPDF(pdfFile.toFile(), IOUtils.createTempFileOnlyStreamCache())) {
             int pages = pdf.getNumberOfPages();
             if (pages == 0 || pages > properties.maxPages()) {
                 throw new SlidePreviewException("쪽 수가 범위를 벗어남: " + pages);

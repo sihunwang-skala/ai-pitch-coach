@@ -24,7 +24,8 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
    "practice_dates": {"1": "2026-12-02T03:10:00+00:00"}, "status": "ready",
   "summary": { "verdicts": {"맞음":0,"부분 맞음":3,"틀림":1,"모름":2}, "avg_seconds": 21.4,
                "answers": 6, "first": 6, "followups": 0, "interjections": 0, "graded": 6 },   // could_not_answer(모름 개수)도 옴. 결론부터 답함·근거 유무는 판정하지 않음(근거는 질문이 요구할 때만 아쉬운 점에 적힘)
-  "evaluators": [ { "key": "tech", "name": "기술 평가위원", "verdict": "흔들림",   // 잘 받아냄 | 흔들림 | 막힘 | 평가하지 못함
+  "roster": [ { "key": "tech", "name": "기술 평가위원", "looks_at": "구조, 개발, …", "voice": "echo", "asked": 4 } ],   // 평가위원 6명 전부(고정 순서). asked = 이번 연습에서 이 위원이 한 질문·꼬리질문·끼어들기 수(0이면 질문 안 한 위원). 카드(evaluators)는 질문한 위원만
+  "evaluators": [ {  "key": "tech", "name": "기술 평가위원", "verdict": "흔들림",   // 잘 받아냄 | 흔들림 | 막힘 | 평가하지 못함
                     "questions": 3, "followups": 0, "interjections": 0, "good": ["…"], "improve": ["…"] } ],
   "sets": [ { "n": 1, "evaluator": "tech", "status": "보통",                      // 충분 | 보통 | 약함 | 답변 없음 | 평가하지 못함
               "followups": 1, "interjections": 0, "talk_seconds": 168.0,   // 대화 시간: 질문을 읽기 시작해서 마지막 답변이 끝날 때까지(초). 재지 못했으면 null
@@ -50,6 +51,7 @@ Q&A 서버 쪽만 구현돼 있습니다. **백엔드 중계와 화면은 아직
 ## 화면
 - `qaConfig.ts` 위원 목록: `business` 사업·관리, `tech` 기술, `security` 보안·법규, `price` 가격·구매, `people` 인력·지원, `external` 외부 자문 (각 "평가위원").
 - 리포트 탭: 위원별 카드 / 요약 다섯 칸(**맞음, 부분 맞음, 틀림, 모름, 평균 답변 시간**) / 질문과 꼬리질문 묶음(`sets`) / 답하지 못한 질문 / 다음 회차에 나오는 질문.
+- **틀렸거나 부족했던(틀림·부분 맞음·모름) 질문은 `coming_back.next`에 처음부터 자동으로 담깁니다**(리포트를 열자마자 선택돼 있는 게 정상). `+`는 꼬리질문·끼어들기처럼 자동으로 안 담기는 질문을 직접 넣는 용도입니다.
 - 질문 옆 `+`는 `next_round`를 부릅니다. **'내 질문' 목록에 넣으면 안 됩니다**('내 질문'은 매 회차 묻습니다).
 - `later`, `done`은 숨겨도 됩니다.
 

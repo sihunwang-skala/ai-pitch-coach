@@ -9,32 +9,38 @@ import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-// 실제 PDF·pptx·docx를 시험 안에서 만들어 셈 (파일을 저장소에 두지 않음)
+// 실제 PDF·pptx·docx를 시험 안에서 만들어 임시 폴더에 두고 셈 (세는 쪽은 파일 그대로 엶 — 300MB까지라 byte[]로 받지 않음)
 class DocumentPageCounterTest {
 
     private final DocumentPageCounter counter = new DocumentPageCounter();
 
+    @TempDir
+    Path tempDir;
+
     @Test
     void PDF는_쪽_수() throws IOException {
-        assertThat(counter.count("제안요청서.PDF", pdf(3, null))).isEqualTo(3);
+        assertThat(counter.count("제안요청서.PDF", file(pdf(3, null)))).isEqualTo(3);
     }
 
     @Test
     void pptx는_숨긴_슬라이드를_뺀_장_수() throws IOException {
-        assertThat(counter.count("발표.pptx", pptx(5, 1))).isEqualTo(4);
+        assertThat(counter.count("발표.pptx", file(pptx(5, 1)))).isEqualTo(4);
     }
 
     @Test
     void docx는_Word가_적어_둔_쪽_수_없으면_null() throws IOException {
-        assertThat(counter.count("제안서.docx", docx(12))).isEqualTo(12);
-        assertThat(counter.count("제안서.docx", docx(null))).isNull();
+        assertThat(counter.count("제안서.docx", file(docx(12)))).isEqualTo(12);
+        assertThat(counter.count("제안서.docx", file(docx(null)))).isNull();
     }
 
     @Test
@@ -46,10 +52,25 @@ class DocumentPageCounterTest {
         assertBroken("잠김.pdf", pdf(2, "1234"));
     }
 
-    private void assertBroken(String fileName, byte[] content) {
-        assertThatThrownBy(() -> counter.count(fileName, content))
+    @Test
+    void 세고_나도_파일은_그대로_남음() throws IOException { // 읽기 전용으로 열어 원본을 고치거나 지우지 않음 (지우기는 부르는 쪽이 함)
+        byte[] pptx = pptx(3, 0);
+        Path path = file(pptx);
+
+        counter.count("발표.pptx", path);
+
+        assertThat(Files.readAllBytes(path)).isEqualTo(pptx);
+    }
+
+    private void assertBroken(String fileName, byte[] content) throws IOException {
+        Path path = file(content);
+        assertThatThrownBy(() -> counter.count(fileName, path))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_BROKEN);
+    }
+
+    private Path file(byte[] content) throws IOException {
+        return Files.write(Files.createTempFile(tempDir, "document-", ".tmp"), content);
     }
 
     // 빈 쪽 pages개짜리 PDF. password가 있으면 열 때 암호가 필요한 PDF
