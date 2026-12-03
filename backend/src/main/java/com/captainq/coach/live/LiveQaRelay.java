@@ -146,16 +146,28 @@ public class LiveQaRelay {
         }
     }
 
-    // 분석 시작 때: timeline의 live_caption.live_id가 있으면 그 세션을 회차와 이어 둠 (리포트의 질문 재료를 같은 발표로 보내려고)
-    public void linkAttempt(Long proposalId, JsonNode timeline, Long attemptId) {
+    /**
+     * 분석 시작 때: timeline의 live_caption.live_id가 있으면 그 세션을 회차와 이어 둠 (리포트의 질문 재료를 같은 발표로 보내려고).
+     * 번호가 없으면 true(보낼 것도 없음). 이 제안·회차의 세션으로 확인되지 않으면 false → 분석은 그 번호를 빼고 보냄.
+     * 잇다가 실패해도(DB 오류) false — 확인 못 한 번호를 엔진에 보내지 않음. 분석 시작은 막지 않음
+     */
+    public boolean linkAttempt(Long proposalId, JsonNode timeline, Long attemptId) {
         JsonNode liveId = timeline.path("live_caption").path("live_id");
+        if (liveId.isMissingNode() || liveId.isNull()) {
+            return true;
+        }
         if (!liveId.isString() || liveId.asString().isBlank()) {
-            return;
+            return false;
         }
         try {
-            liveSessionService.linkAttempt(proposalId, liveId.asString(), attemptId);
-        } catch (RuntimeException e) { // Q&A 연동은 부가 기능 — 분석 시작을 막지 않음
+            boolean linked = liveSessionService.linkAttempt(proposalId, liveId.asString(), attemptId);
+            if (!linked) {
+                log.warn("이 제안·회차의 받아쓰기 세션이 아니라 잇지 않음: proposalId={} attemptId={}", proposalId, attemptId);
+            }
+            return linked;
+        } catch (RuntimeException e) {
             log.warn("받아쓰기 세션을 회차와 잇지 못함: attemptId={} error={}", attemptId, e.getClass().getSimpleName());
+            return false;
         }
     }
 

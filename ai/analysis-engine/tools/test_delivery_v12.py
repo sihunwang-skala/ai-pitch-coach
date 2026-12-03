@@ -99,10 +99,11 @@ for i in range(28):
 filler = sound(0.64, 220, 220)
 write_sound(clean, 31.0, filler)  # 마지막 단어 뒤 1.5초 여유 안
 with_noise = clean.copy()
-for t in (2, 40, 43, 46, 49, 52, 55, 58, 61):
+for t in (2, 6.2, 40, 43, 46, 49, 52, 55, 58, 61):
     write_sound(with_noise, t, filler * 4)
-metrics_clean, _, events_clean, _ = A.analyze_audio(clean, ws, RUB)
-metrics_noise, _, events_noise, _ = A.analyze_audio(with_noise, ws, RUB)
+metrics_clean, _, events_clean, _ = A.analyze_audio(clean, ws, RUB, start=7.0)
+metrics_noise, _, events_noise, _ = A.analyze_audio(with_noise, ws, RUB, start=7.0)
+check("② 첫 단어 앞 여유에서도 준비 구간 제외", events_noise["speech_window"]["start"], 7.0)
 check("② 발표 구간 안의 군말은 녹화 시각으로 남김",
       any(f["source"] == "sound" and 30.95 <= f["t"] <= 31.1 for f in events_clean["fillers"]), True)
 check("② 발표 전후 소리는 군말 후보와 분당 횟수에 영향 없음",

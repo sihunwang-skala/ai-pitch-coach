@@ -25,6 +25,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 // 회차 - 한 제안에서 발표 연습을 한 번 한 기록 (1회차, 2회차 ...)
@@ -197,9 +198,14 @@ public class Attempt extends BaseTimeEntity {
      * 영상 주소 만료로 새로 접수할 때는 접수 번호가 하나 늘어 새 키 → 새 작업 (analysisRequestCount: 처음 0 → 접수 뒤 1 → 다시 접수 뒤 2)
      * 영상 id도 넣는 이유: 올리는 중인 회차에는 영상을 또 올릴 수 있어서, 응답이 사라진 뒤 다른 영상으로 다시 시작하면
      * 회차·번호만으로는 같은 키가 돼 엔진이 예전 영상의 작업을 돌려줌 (#133 인서 님)
+     * 제안 id와 회차를 만든 시각(초)도 넣는 이유: 엔진은 키 글자만 비교해서, DB를 새로 만들어 회차 id가 다시 1부터 시작하거나
+     * 다른 환경(로컬·운영)이 같은 엔진을 쓰면 다른 제안의 회차가 같은 키가 돼 남의 작업을 돌려받음 (보안 점검 #34)
      */
     public String nextAnalysisRequestKey(Long videoId) {
-        return "attempt-" + id + "-video-" + videoId + "-" + (analysisRequestCount + 1);
+        Long proposalId = proposal == null ? null : proposal.getId();
+        long created = getCreatedAt() == null ? 0 : getCreatedAt().toEpochSecond(ZoneOffset.UTC);
+        return "proposal-" + proposalId + "-attempt-" + id + "-video-" + videoId + "-" + created
+                + "-" + (analysisRequestCount + 1);
     }
 
     // 영상을 올리는 중인지 (제안 홈 "분석 중" 표시). 올리다 탭을 닫으면 지워 줄 곳이 없어 UPLOADING이 그대로 남음

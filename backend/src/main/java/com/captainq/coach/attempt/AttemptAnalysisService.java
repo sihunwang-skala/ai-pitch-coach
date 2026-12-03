@@ -90,8 +90,11 @@ public class AttemptAnalysisService {
     // 엔진에 분석 요청: 엔진 발표 건 연결 → timeline 저장 → 영상 받기 주소 발급 → 요청. 엔진 리포트 id를 돌려줌
     private String requestEngine(Long proposalId, Attempt attempt, Video video, ObjectNode timelineObject,
                                  String timelineKey, String requestKey) {
-        // 녹화 중 실시간 받아쓰기를 했으면(timeline.live_caption.live_id) 그 세션을 이 회차와 이어 둠 → 끝나면 질문 재료를 같은 발표로
-        liveQaRelay.linkAttempt(proposalId, timelineObject, attempt.getId());
+        // 녹화 중 실시간 받아쓰기를 했으면(timeline.live_caption.live_id) 그 세션을 이 회차와 이어 둠 → 끝나면 질문 재료를 같은 발표로.
+        // 이 제안·회차의 세션으로 확인 안 되면 받아쓰기 칸을 빼고 보냄 — 엔진이 남의 발표 받아쓰기를 이 리포트에 섞지 않게
+        if (!liveQaRelay.linkAttempt(proposalId, timelineObject, attempt.getId())) {
+            timelineObject.remove("live_caption");
+        }
         // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
         // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
         timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
@@ -163,9 +166,41 @@ public class AttemptAnalysisService {
         if (!header.isDone()) { // 작업은 done인데 리포트가 실패 표시면 실패로 처리
             return handleFailure(attempt, header);
         }
+        if (!belongsTo(attempt, header)) { // 남의 리포트를 이 회차에 저장하지 않음
+            return attemptService.saveAnalysisFailed(attempt.getId(), AttemptFailReason.ANALYSIS_FAILED);
+        }
         AttemptStatusResponse done = attemptService.saveAnalysisDone(attempt.getId(), header, reportJson);
         liveQaRelay.sendQaMaterials(attempt.getId(), reportJson); // 저장이 끝난 뒤(트랜잭션 밖), 실패해도 결과에 영향 없음
         return done;
+    }
+
+    /**
+     * 받은 리포트가 이 회차 것인지: 리포트 id · 회차(attemptId, 접수 때 보낸 값 그대로 돌아옴) · 엔진 발표 건(project_id = 이 제안)이
+     * 모두 맞아야 함. 엔진이 중복 접수 키로 다른 제안의 작업을 돌려줬거나 다른 작업의 결과가 오면 저장하지 않음.
+     * 옛 엔진이라 칸이 비어 있으면 그 칸은 보지 않음 (리포트 id는 늘 봄)
+     */
+    private boolean belongsTo(Attempt attempt, EngineReportHeader header) {
+        // 제안을 다시 읽음: 이 클래스는 트랜잭션 밖이고(open-in-view도 꺼짐) attempt.getProposal()은 LAZY 프록시라
+        // getEngineProjectId()를 부르면 LazyInitializationException. 다시 읽으면 분석 중 바뀐 발표 건 번호도 최신으로 봄
+        String expectedProject = proposalRepository.findById(attempt.getProposal().getId())
+                .map(proposal -> proposal.getEngineProjectId())
+                .orElse(null);
+        boolean sameReport = attempt.getEngineReportId().equals(header.engineReportId());
+        boolean sameAttempt = header.attemptId() == null || header.attemptId().equals(String.valueOf(attempt.getId()));
+        boolean sameProject = header.engineProjectId() == null || expectedProject == null
+                || header.engineProjectId().equals(expectedProject);
+        if (!(sameReport && sameAttempt && sameProject)) {
+            log.warn("다른 회차·제안의 리포트라 저장하지 않음: attemptId={} report={} attempt={} project={}",
+                    attempt.getId(), sameReport, sameAttempt, sameProject);
+            return false;
+        }
+        boolean attemptUnchecked = header.attemptId() == null;
+        boolean projectUnchecked = header.engineProjectId() == null || expectedProject == null;
+        if (attemptUnchecked || projectUnchecked) { // 옛 엔진 리포트·발표 건을 못 읽은 리포트 → 리포트 id로만 저장. 나중에 추적할 수 있게 남김
+            log.info("리포트 일부 칸은 대조하지 않고 저장: attemptId={} attemptUnchecked={} projectUnchecked={}",
+                    attempt.getId(), attemptUnchecked, projectUnchecked);
+        }
+        return true;
     }
 
     // 실패: 영상 주소 만료면 한 번 다시 요청, 아니면 FAILED

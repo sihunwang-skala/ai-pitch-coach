@@ -23,6 +23,8 @@ import soundfile as sf
 from pydantic import BaseModel, ValidationError
 
 SR = 16000
+DB_FRAME_STEP_SEC = 0.01
+DB_FRAME_WINDOW_SEC = 0.025
 MAX_GPU_AUDIO_BYTES = 60 * 60 * SR * 4
 # docs/모델비교.md: large-v3-turbo가 오류율 최저, 3분 발표 약 1분 (M5 CPU)
 STT_MODEL = os.environ.get("STT_MODEL", "large-v3-turbo")
@@ -459,7 +461,7 @@ def is_filler(word):
     return WORD_PUNCT.sub("", word) in FILLERS
 
 
-def frame_db(audio, hop=0.01, win=0.025):
+def frame_db(audio, hop=DB_FRAME_STEP_SEC, win=DB_FRAME_WINDOW_SEC):
     """10ms 간격 RMS 음량(dBFS). 입력: 16kHz 소리. 출력: 프레임마다 dB 값 배열(가장 작아도 -120dB)."""
     rms = librosa.feature.rms(y=audio, frame_length=int(SR * win), hop_length=int(SR * hop))[0]
     return 20 * np.log10(np.maximum(rms, 1e-6))
@@ -517,16 +519,29 @@ def silences(voiced, min_sec, start, end):
     return out
 
 
-def voiced_mask(audio):
+def voiced_from_db(db, start=0.0):
+    """발표 음량 프레임만으로 목소리 기준을 잡되, 프레임 위치는 녹화 시각 그대로 둔다."""
+    first_frame = 0
+    if start > 0:
+        # RMS 창은 프레임 시각에 중심을 둔다. 앞부분이 점검 구간과 겹치는 창도 빼야 점검 음량의 영향을 받지 않는다.
+        first_frame = int(np.ceil((start + DB_FRAME_WINDOW_SEC / 2) / DB_FRAME_STEP_SEC))
+    speech_db = db[first_frame:]
+    voiced = np.zeros(db.shape, dtype=bool)
+    if speech_db.size:
+        threshold = max(np.percentile(speech_db, 10) + 12, np.percentile(speech_db, 95) - 40)
+        voiced[first_frame:] = speech_db > threshold
+    return voiced
+
+
+def voiced_mask(audio, start=0.0):
     """10ms 프레임마다 목소리가 있는지. 조용한 바닥보다 12dB 위, 큰 소리보다 40dB 아래까지를 목소리로 본다.
 
     출력: (dB 배열, 목소리 여부 배열). 기준 = max(하위 10% + 12dB, 상위 5% - 40dB)
-    기준값: 12dB·40dB — 설계값, 근거 기록 없음. 녹음마다 바닥 소음이 달라 절대 dB 대신 그 녹음 안의 백분위로 정한다.
+    기준값: 12dB·40dB — 설계값, 근거 기록 없음. 녹음마다 바닥 소음이 달라 절대 dB 대신 발표 시작 이후의 백분위로 정한다.
     관련 기록: 결정기록 10, 구현기록 25 ("멈춤"을 이 기준 하나로 통일)
     """
     db = frame_db(audio)
-    thr = max(np.percentile(db, 10) + 12, np.percentile(db, 95) - 40)
-    return db, db > thr
+    return db, voiced_from_db(db, start)
 
 
 def speaking_time(words, start=None, end=None, pause=1.0, voiced=None):
@@ -805,11 +820,12 @@ def fluency_prosody(words, db, voiced, start=None, end=None):
     return out
 
 
-def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
+def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, start=0.0):
     """받아 적은 단어와 소리로 말 지표, 1초 그래프, 사건 목록을 만든다.
 
     입력: audio = 16kHz 소리, words = transcribe 결과(또는 SRT에서 만든 단어), rules = rubric.json 전체
           script = 대본(있으면 대본에 없는 말버릇 낱말 "그러니까" 등도 군말로 셈)
+          levels = 같은 start로 계산한 voiced_mask 결과(선택)
     출력: (지표 m, 그래프 series, 사건 events, 길이 dur초)
       지표 m (잴 수 없으면 None):
         spm = 평균 말 속도(음절/분, 군말 빼고, 1초+ 멈춤 뺀 시간 기준)
@@ -832,8 +848,13 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
     관련 기록: 결정기록 10·11, 구현기록 25·28
     """
     dur = len(audio) / SR
-    db, voiced = levels if levels is not None else voiced_mask(audio)
+    t0 = max(0.0, float(start or 0.0))
+    db, voiced = levels if levels is not None else voiced_mask(audio, start=t0)
     f0 = pitch_track(audio)
+    # 점검 구간의 높낮이도 지표에서 빼고, 사건과 그래프는 녹화 시각으로 남긴다.
+    if t0 > 0:
+        f0 = f0.copy()
+        f0[:int(t0 * 50)] = np.nan  # f0는 20ms 단위
     seg = rules["segments"]
 
     def mean_db(a, b):
@@ -858,7 +879,7 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         # ── 2) 10초 창별 속도 → 빠른 구간 비율 (창 안에서 3초 이상 말했을 때만)
         win = seg["window_sec"]
         windows = []
-        for a in np.arange(0, dur, win):
+        for a in np.arange(t0, dur, win):  # 발표 시작부터 10초 창 (start=0이면 예전과 같음)
             st_w, ws = speaking_time(words, a, a + win, voiced=voiced)
             if st_w >= 3:
                 s = sum(syllables(w["word"]) for w in ws if not fill(w))
@@ -872,11 +893,12 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None):
         # 분당 횟수의 분모 = 첫 말 ~ 마지막 말 구간(speech_window: 앞 1초·뒤 1.5초 여유). 예전엔 녹화 전체 길이라
         # 앞뒤 대기가 길수록 군말·멈춤이 적게 계산됐다 — 녹화 300초 중 말한 구간 120초·군말 10회면 2.0회/분(5.0점), 이제 약 4.8회/분(구현기록 218)
         sw = speech_window(words, dur)
+        sw["start"] = max(sw["start"], t0)  # 첫 말 직전 여유가 준비 구간으로 들어가지 않게 한다.
         events["speech_window"] = sw
         everywhere = bool(seg.get("filler_sound_all"))
         speech_span = (sw["start"], sw["end"]) if everywhere else None
         detected = filler_sounds(audio, voiced, said, everywhere=everywhere, speech_span=speech_span)
-        events["fillers"] = sorted(said + detected, key=lambda f: f["t"])
+        events["fillers"] = sorted((f for f in said + detected if f["t"] >= t0 - 1e-6), key=lambda f: f["t"])
         minutes = max(sw["end"] - sw["start"], 1.0) / 60
         m["filler_per_min"] = len(events["fillers"]) / minutes
         # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)

@@ -95,10 +95,23 @@ class LiveSessionServiceTest {
         Long proposalId = saveProposal();
         service.open(proposalId, "live-3");
 
-        service.linkAttempt(proposalId, "live-3", 99L);
-        service.linkAttempt(saveProposal(), "live-3", 100L); // 다른 제안이 같은 번호를 넣어도 무시
+        assertThat(service.linkAttempt(proposalId, "live-3", 99L)).isTrue();
+        assertThat(service.linkAttempt(saveProposal(), "live-3", 100L)).isFalse(); // 다른 제안이 같은 번호를 넣어도 무시
 
         assertThat(service.findLiveIdForAttempt(99L)).contains("live-3");
+        assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
+    }
+
+    @Test
+    void 이미_다른_회차에_이어진_세션은_다시_잇지_않음() { // 보안 점검 #34 — 한 받아쓰기가 두 회차 리포트에 들어가지 않게
+        Long proposalId = saveProposal();
+        service.open(proposalId, "live-6");
+
+        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue();
+        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue(); // 같은 회차를 다시 시작하면 그대로
+        assertThat(service.linkAttempt(proposalId, "live-6", 100L)).isFalse();
+
+        assertThat(service.findLiveIdForAttempt(99L)).contains("live-6");
         assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
     }
 
