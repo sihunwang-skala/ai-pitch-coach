@@ -98,6 +98,7 @@ class PresentationTextTest(unittest.TestCase):
         text.set_data(b'BT /F 10 Tf 1 0 0 1 32 370 Tm (Team header) Tj ET\n'
                       b'BT /F 30 Tf 1 0 0 1 32 315 Tm (WBS and ) Tj ET\n'
                       b'BT /F 30 Tf 1 0 0 1 165 315 Tm (milestones) Tj ET\n'
+                      b'BT /F 30 Tf 1 0 0 1 32 280 Tm (350 users) Tj ET\n'
                       b'BT /F 52 Tf 1 0 0 1 32 245 Tm (1,200 calls) Tj ET\n'
                       b'BT /F 12 Tf 1 0 0 1 32 220 Tm (Schedule) Tj ET')
         page[NameObject('/Contents')] = pdf._add_object(text)

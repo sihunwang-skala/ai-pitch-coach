@@ -358,10 +358,9 @@ def pdf_slides(path):
             for key, parts in lines.items():
                 fragments = sorted(parts, key=lambda part: part[0])
                 candidate = "".join("".join(part.split()) for _, part in fragments)
-                if any(c.isalpha() for c in candidate):
+                if any(c.isalpha() for c in candidate) and not TITLE_QUANTITY.fullmatch(candidate):
                     visual[candidate] = (*key, fragments[0][0])
-            ranked = [(visual[k], i) for i, line in enumerate(early)
-                      if not TITLE_QUANTITY.fullmatch(line) and (k := "".join(line.split())) in visual]
+            ranked = [(visual[k], i) for i, line in enumerate(early) if (k := "".join(line.split())) in visual]
             if ranked:
                 (size, y, x), i = max(ranked)
                 title = [early[i]]
