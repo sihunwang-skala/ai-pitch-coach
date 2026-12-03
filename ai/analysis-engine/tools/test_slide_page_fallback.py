@@ -1,12 +1,14 @@
 """영상에서 찾은 장 표시를 쓸지·못 알아본 쪽을 대본 추정으로 채울지 (pipeline.pick_slide_marks) 회귀 시험.
 
 왜: 리포트의 '장별 시간 · 말 빠르기' 막대 숫자는 발표 PPT 장 번호와 같아야 하는데, 영상 업로드 회차는 영상 장 찾기 결과가
-    대본 추정을 늘 덮어써서 쪽을 못 알아본 구간이 "?"로 나오거나, PPT 화면이 안 찍힌 영상이면 전부 "?"가 됐음 (12/3 인서)
-무엇을:
-  ① 영상에서 쪽(page)을 하나도 못 알아봤으면 영상 표시를 버리고 대본 추정으로 (경고 한 줄)
-  ② 일부만 못 알아봤으면 그 구간만 같은 시각의 대본 추정 장 번호로 채우고 page_estimated 표시
-  ③ 대본 추정이 없으면 못 알아본 구간은 그대로 (꾸며 넣지 않음)
-  ④ slide_info를 거친 막대의 page가 PPT 장 번호와 같음
+    대본 추정을 늘 덮어써서 쪽을 못 알아본 구간이 "?"로 나오거나, PPT 화면이 안 찍힌 영상이면 "?" 한 칸이 됐음 (12/3 인서)
+무엇을 (#348 은주·지원 리뷰 반영):
+  ① 표시가 0초 하나뿐이고 쪽도 못 알아봤으면(PPT가 안 찍힌 영상) 쓸 수 있는 대본 추정이 있을 때만 대본 추정으로
+  ② 실제 전환이 잡혔으면 쪽을 못 알아봐도 영상 구간 경계·다시 돌아간 장(slide_id)은 그대로 둠 (지원 님 재현 사례)
+  ③ 못 알아본 구간은 그 구간 안에서 말하기 시작한 대본 장으로만 채움 — 늦은 첫 대사도 맞게 (지원 님 1·1·3 사례)
+  ④ 채울 번호가 바로 앞·뒤 구간과 같으면 채우지 않음 (은주 님)
+  ⑤ 다시 돌아간 장(같은 slide_id)은 처음 방문의 장 번호를 따름
+  ⑥ 입력 목록은 고치지 않음 (복사본만)
 사용: 엔진 폴더에서 python tools/test_slide_page_fallback.py (LLM·영상 없이)
 """
 import sys
@@ -17,8 +19,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis import pipeline  # noqa: E402
 
 
-def mark(t, visit, page):
-    return {"source": "video", "t": t, "n": visit, "page": page}
+def mark(t, visit, page, slide_id=None):
+    m = {"source": "video", "t": t, "n": visit, "page": page}
+    if slide_id is not None:
+        m["slide_id"] = slide_id
+    return m
+
+
+def pages(timeline):
+    return [m["page"] for m in timeline["slides"]]
 
 
 class PickSlideMarksTest(unittest.TestCase):
@@ -28,41 +37,71 @@ class PickSlideMarksTest(unittest.TestCase):
         self.assertIs(used, timeline)
         self.assertIsNone(warning)
 
-    def test_no_page_recognized_falls_back_to_script(self):
-        timeline = {"slide_video": True}
-        marks = [mark(0.0, 1, None), mark(12.0, 2, None), mark(30.0, 3, None)]
-        used, warning = pipeline.pick_slide_marks(timeline, marks, [{"n": 1, "t": 0.0}, {"n": 2, "t": 15.0}])
-        self.assertNotIn("slides", used)  # 영상 표시를 버려서 slide_info가 대본으로 추정함
+    def test_single_unknown_mark_falls_back_to_usable_script(self):
+        # PPT가 안 찍힌 영상: 첫 프레임 표시 하나뿐 → 대본 추정으로 (은주 님 ②)
+        used, warning = pipeline.pick_slide_marks({"slide_video": True}, [mark(0.0, 1, None)],
+                                                  [{"n": 1, "t": 0.0}, {"n": 2, "t": 15.0}])
+        self.assertNotIn("slides", used)
         self.assertIn("대본으로 추정", warning)
 
-    def test_unknown_pages_filled_from_script_estimate(self):
-        timeline = {"slide_video": True}
-        marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
-        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 24.0}, {"n": 4, "t": None}]
-        used, warning = pipeline.pick_slide_marks(timeline, marks, estimated)
+    def test_single_unknown_mark_without_usable_script_kept(self):
+        used, warning = pipeline.pick_slide_marks({}, [mark(0.0, 1, None)], [{"n": 1, "t": None}])
+        self.assertEqual(pages(used), [None])
         self.assertIsNone(warning)
-        self.assertEqual([m["page"] for m in used["slides"]], [1, 2, 3, 4])
-        self.assertEqual([m.get("page_estimated", False) for m in used["slides"]], [True, False, True, False])
 
-    def test_without_script_estimate_unknown_stays_unknown(self):
-        marks = [mark(0.0, 1, None), mark(10.0, 2, 2)]
-        used, _ = pipeline.pick_slide_marks({}, marks, [])
-        self.assertEqual([m["page"] for m in used["slides"]], [None, 2])
+    def test_real_transitions_without_script_keep_segments_and_revisits(self):
+        # 지원 님 재현: 0·12·30초 전환, slide_id 1·2·1, 쪽은 셋 다 못 알아봄, 대본 없음
+        marks = [mark(0.0, 1, None, 1), mark(12.0, 2, None, 2), mark(30.0, 3, None, 1)]
+        for estimated in ([], None, [{"n": 1, "t": None}, {"n": 2, "t": None}]):
+            used, warning = pipeline.pick_slide_marks({}, marks, estimated)
+            self.assertIsNone(warning)
+            self.assertEqual(pages(used), [None, None, None])
+            slides = pipeline.slide_info(used, 42, None, [], None)
+            self.assertEqual([(s["start"], s["end"]) for s in slides], [(0.0, 12.0), (12.0, 30.0), (30.0, 42.0)])
+            self.assertEqual([s["slide_id"] for s in slides], [1, 2, 1])
 
-    def test_estimate_must_have_started_by_then(self):
-        # 대본 추정의 첫 장이 그 구간보다 늦게 시작하면 채우지 않음 (앞 구간을 뒤 장으로 꾸미지 않게)
-        marks = [mark(0.0, 1, None), mark(10.0, 2, 2)]
-        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 2, "t": 8.0}])
-        self.assertEqual(used["slides"][0]["page"], None)
+    def test_late_first_line_fills_the_right_page(self):
+        # 지원 님 재현: 20초에 화면이 바뀌고 2장 첫 대사는 23초 → 1·2·3 (예전 1·1·3)
+        marks = [mark(0.0, 1, None, 1), mark(20.0, 2, None, 2), mark(40.0, 3, None, 3)]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 23.0}, {"n": 3, "t": 43.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, 3])
+        self.assertEqual([m.get("page_estimated") for m in used["slides"]], [True, True, True])
+
+    def test_no_script_start_inside_segment_stays_unknown(self):
+        # 그 구간 안에서 말하기 시작한 대본 장이 없으면 앞 장 번호로 채우지 않음 (은주 님 ③-1)
+        marks = [mark(0.0, 1, 1), mark(30.0, 2, None), mark(50.0, 3, 4)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 1.0}, {"n": 3, "t": 25.0}])
+        self.assertEqual(pages(used), [1, None, 4])
+
+    def test_same_as_neighbor_stays_unknown(self):
+        # 채울 번호가 앞 구간과 같으면 다른 장이라고 볼 근거가 없음 (은주 님 ③-2)
+        marks = [mark(0.0, 1, 2), mark(10.0, 2, None), mark(20.0, 3, 5)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 2, "t": 11.0}])
+        self.assertEqual(pages(used), [2, None, 5])
+
+    def test_revisit_follows_first_visit(self):
+        marks = [mark(0.0, 1, None, 1), mark(12.0, 2, None, 2), mark(30.0, 3, None, 1)]
+        used, _ = pipeline.pick_slide_marks({}, marks, [{"n": 1, "t": 0.5}, {"n": 2, "t": 13.0}])
+        self.assertEqual(pages(used), [1, 2, 1])
+
+    def test_known_pages_untouched_and_input_not_mutated(self):
+        marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 26.0}]
+        used, _ = pipeline.pick_slide_marks({}, marks, estimated)
+        self.assertEqual(pages(used), [1, 2, 3, 4])
+        self.assertEqual([m["page"] for m in marks], [None, 2, None, 4])  # 원래 목록은 그대로
+        self.assertNotIn("page_estimated", marks[0])
 
     def test_bar_labels_match_ppt_pages_after_slide_info(self):
         titles = ["표지", "현황", "구축 방식", "일정"]
         marks = [mark(0.0, 1, None), mark(10.0, 2, 2), mark(25.0, 3, None), mark(40.0, 4, 4)]
-        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 24.0}]
+        estimated = [{"n": 1, "t": 0.0}, {"n": 2, "t": 9.5}, {"n": 3, "t": 26.0}]
         used, _ = pipeline.pick_slide_marks({}, marks, estimated)
         slides = pipeline.slide_info(used, 50, None, [], {"slide_titles": "\n".join(titles)})
         self.assertEqual([s["page"] for s in slides], [1, 2, 3, 4])
         self.assertEqual([s["title"] for s in slides], titles)
+        self.assertEqual([s.get("page_estimated", False) for s in slides], [True, False, True, False])
 
 
 if __name__ == "__main__":

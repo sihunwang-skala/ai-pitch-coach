@@ -153,7 +153,7 @@ def time_info(project, duration, messages):
             "messages_at": at}
 
 
-# [설계값] 영상 장 표시 시각과 대본 추정 시각이 이만큼 어긋나도 같은 장으로 본다 (추정은 그 장의 첫 대사 시각이라 화면 전환보다 늦음)
+# [설계값] 대본 추정(그 장의 첫 대사 시각)이 영상 전환보다 이만큼 이르게 잡혀도 그 구간의 장으로 본다
 SCRIPT_PAGE_SLACK = 1.0
 
 
@@ -161,27 +161,38 @@ def pick_slide_marks(timeline, video_marks, estimated):
     """영상에서 찾은 장 표시(slide_video)를 쓸지 정하고, 쪽을 못 알아본 구간은 대본 추정 장 번호로 채운다.
 
     왜: 리포트 장별 막대 숫자는 발표 PPT 장 번호여야 하는데, 영상 장 찾기 결과가 대본 추정을 늘 덮어써서 PPT 화면이 안 찍힌
-        영상은 전부 "?", 쪽을 못 알아본 구간은 "?"로 나왔다 (12/3 인서)
-    입력: timeline (분석 요청), video_marks (slide_video.detect 결과, source="video"), estimated (script.slide_marks: [{"n","t"}])
-    출력: (slide_info에 넘길 timeline, 경고 문장 또는 None)
+        영상은 "?" 한 칸, 쪽을 못 알아본 구간은 "?"로 나왔다 (12/3 인서)
+    입력: timeline (분석 요청), video_marks (slide_video.detect 결과, source="video"), estimated (script.slide_marks: [{"n","t"}] 또는 None)
+    출력: (slide_info에 넘길 timeline, 경고 문장 또는 None). video_marks는 고치지 않고 복사본을 고친다
       ① 표시가 없으면 timeline 그대로
-      ② 쪽(page)을 하나도 못 알아봤으면 영상 표시를 버림 → slide_info가 대본으로 추정 (경고 한 줄)
-      ③ 일부만 못 알아봤으면 그 구간 시작 시각(+SCRIPT_PAGE_SLACK) 전에 시작한 대본 추정 장 번호로 채우고 page_estimated 표시
-         대본 추정이 없거나 그 전에 시작한 장이 없으면 그대로 둔다 (꾸며 넣지 않음)
+      ② 표시가 0초 하나뿐이고 쪽도 못 알아봤으면(PPT가 안 찍힌 영상) 쓸 수 있는 대본 추정(시각 있음)이 있을 때만 대본 추정으로
+      ③ 실제 전환이 잡혔으면 쪽을 못 알아봐도 영상 구간 경계·slide_id(다시 돌아간 장)는 그대로 둔다 (#348 지원)
+      ④ 못 알아본 구간은 그 구간 안(m.t − SCRIPT_PAGE_SLACK ≤ 첫 대사 < 다음 표시)에서 말하기 시작한 대본 장으로만 채운다
+         → 장을 넘기고 몇 초 뒤에 말을 시작해도 앞 장 번호로 채우지 않음 (#348 은주·지원)
+      ⑤ 그런 장이 없으면 같은 slide_id의 앞선 방문 장 번호를 따른다 (다시 돌아간 장)
+      ⑥ 채울 번호가 바로 앞·뒤 구간의 장 번호와 같으면 채우지 않는다 — 다른 장이라고 볼 근거가 없음 (#348 은주)
+      채운 구간은 page_estimated=True. 근거가 없으면 그대로 None ("?")
     """
     if not video_marks:
         return timeline, None
-    if not any(m.get("page") for m in video_marks):
-        return timeline, "영상에서 발표 자료의 쪽을 하나도 알아보지 못해 장 구분은 대본으로 추정했습니다"
     known = sorted((e for e in estimated or [] if e.get("t") is not None), key=lambda e: e["t"])
-    for m in video_marks:
+    marks = [dict(m) for m in video_marks]
+    if len(marks) == 1 and marks[0].get("page") is None and known:
+        return timeline, "영상에서 발표 자료의 쪽을 알아보지 못해 장 구분은 대본으로 추정했습니다"
+    for i, m in enumerate(marks):
         if m.get("page") is not None:
             continue
-        started = [e for e in known if e["t"] <= m["t"] + SCRIPT_PAGE_SLACK]
-        if started:
-            m["page"] = started[-1]["n"]
+        end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
+        inside = [e for e in known if m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < end]
+        page = inside[0]["n"] if inside else None
+        if page is None and m.get("slide_id") is not None:
+            first = next((x for x in marks[:i] if x.get("slide_id") == m["slide_id"] and x.get("page") is not None), None)
+            page = first["page"] if first else None
+        neighbors = {marks[j].get("page") for j in (i - 1, i + 1) if 0 <= j < len(marks)}
+        if page is not None and page not in neighbors:
+            m["page"] = page
             m["page_estimated"] = True
-    return {**timeline, "slides": video_marks}, None
+    return {**timeline, "slides": marks}, None
 
 
 def slide_info(timeline, duration, messages, findings, project, words=None):
