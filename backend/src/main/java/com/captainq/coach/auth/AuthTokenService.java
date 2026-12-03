@@ -31,6 +31,7 @@ import java.util.Optional;
 
 /**
  * 로그인 쿠키 = 서명한 JWT (HS256). 서버가 여러 대여도 같은 AUTH_JWT_SECRET이면 어느 서버든 읽음 (세션 저장소 필요 없음, 12/2 인서 님)
+ * 쿠키에 사용자의 판(users.token_version)을 ver로 넣음. 필터가 요청마다 지금 판과 비교해 탈퇴·비밀번호 변경 뒤의 옛 쿠키를 거절 (#371 리뷰)
  * 쿠키는 HttpOnly(자바스크립트가 못 읽음)·SameSite=Lax(다른 사이트의 POST에는 안 실림)·Secure(배포 https)
  */
 @Slf4j
@@ -39,6 +40,7 @@ public class AuthTokenService {
 
     private static final String ISSUER = "captainq";
     private static final String PROVIDER_CLAIM = "provider";
+    private static final String VERSION_CLAIM = "ver";
     private static final int MIN_SECRET_BYTES = 32; // HS256은 256비트 이상 키가 필요
 
     private final AuthProperties properties;
@@ -72,15 +74,16 @@ public class AuthTokenService {
         return bytes;
     }
 
-    public String issue(long userId, AuthProvider provider) {
-        return issue(userId, provider, Instant.now());
+    public String issue(long userId, AuthProvider provider, int version) {
+        return issue(userId, provider, version, Instant.now());
     }
 
-    String issue(long userId, AuthProvider provider, Instant now) { // now는 시험에서 만료된 토큰을 만들 때만 바꿈
+    String issue(long userId, AuthProvider provider, int version, Instant now) { // now는 시험에서 만료된 토큰을 만들 때만 바꿈
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
                 .subject(Long.toString(userId))
                 .claim(PROVIDER_CLAIM, provider.name())
+                .claim(VERSION_CLAIM, version)
                 .issuedAt(now)
                 .expiresAt(now.plus(properties.sessionTtl()))
                 .build();
@@ -88,8 +91,13 @@ public class AuthTokenService {
         return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
     }
 
-    // 서명·만료·발급자가 맞으면 사용자, 아니면 비어 있음 (쿠키가 망가졌거나 만료면 로그인 안 한 것으로 봄)
-    public Optional<AuthPrincipal> parse(String token) {
+    // 쿠키에서 읽은 사용자와 판. 판이 users.token_version과 같은지는 필터가 확인
+    public record Session(AuthPrincipal principal, int version) {
+    }
+
+    // 서명·만료·발급자가 맞으면 사용자와 판, 아니면 비어 있음 (쿠키가 망가졌거나 만료면 로그인 안 한 것으로 봄)
+    // ver가 없는 쿠키(판을 넣기 전에 발급)는 0 = 기존 사용자의 처음 판 → 배포 때 로그아웃되지 않고, 비밀번호를 바꾸면 끝남
+    public Optional<Session> parse(String token) {
         try {
             Jwt jwt = decoder.decode(token);
             if (!ISSUER.equals(jwt.getClaimAsString("iss"))) {
@@ -97,8 +105,13 @@ public class AuthTokenService {
             }
             long userId = Long.parseLong(jwt.getSubject());
             AuthProvider provider = AuthProvider.valueOf(jwt.getClaimAsString(PROVIDER_CLAIM));
-            return Optional.of(new AuthPrincipal(userId, provider));
-        } catch (JwtException | IllegalArgumentException | NullPointerException e) {
+            Object version = jwt.getClaims().get(VERSION_CLAIM);
+            if (version != null && !(version instanceof Number)) {
+                return Optional.empty();
+            }
+            int ver = version == null ? 0 : Math.toIntExact(((Number) version).longValue());
+            return Optional.of(new Session(new AuthPrincipal(userId, provider), ver));
+        } catch (JwtException | IllegalArgumentException | NullPointerException | ArithmeticException e) {
             return Optional.empty();
         }
     }
@@ -116,8 +129,10 @@ public class AuthTokenService {
         return Optional.empty();
     }
 
-    public void writeCookie(HttpServletResponse response, long userId, AuthProvider provider) {
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie(issue(userId, provider), properties.sessionTtl().toSeconds()).toString());
+    // 쿠키에 그 사용자의 지금 판을 넣음 — 로그인·가입·간편 로그인, 비밀번호를 바꾼 기기
+    public void writeCookie(HttpServletResponse response, User user, AuthProvider provider) {
+        String token = issue(user.getId(), provider, user.getTokenVersion());
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie(token, properties.sessionTtl().toSeconds()).toString());
     }
 
     public void clearCookie(HttpServletResponse response) {

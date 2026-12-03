@@ -51,6 +51,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
+                                                   UserRepository userRepository,
                                                    AuthProperties properties, ClientRegistrationRepository registrations,
                                                    DemoAccountPolicy demoPolicy,
                                                    @Value("${auth.allowed-origins:}") List<String> extraOrigins,
@@ -75,15 +76,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login", "/api/auth/logout").permitAll()
                         .requestMatchers("/api/auth/oauth2/**").permitAll()
                         .requestMatchers("/api/health").permitAll()
-                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/me/**").authenticated() // 계정 설정(이름·비밀번호·탈퇴)도
                         .requestMatchers("/api/**").access((authentication, context) -> new AuthorizationDecision(
                                 !properties.required() || isLoggedIn(authentication.get())))
                         .anyRequest().permitAll())
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint(unauthorized())
-                        .accessDeniedHandler((request, response, denied) -> writeUnauthorized(response)))
+                        .authenticationEntryPoint(unauthorized(tokenService))
+                        .accessDeniedHandler((request, response, denied) -> writeUnauthorized(request, response, tokenService)))
                 .addFilterBefore(new OriginCheckFilter(allowedOrigins), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, authService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository, authService), UsernamePasswordAuthenticationFilter.class)
                 .oauth2Login(oauth -> oauth
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestResolver(onlyConfigured(registrations))
@@ -124,11 +125,16 @@ public class SecurityConfig {
         return authentication != null && authentication.getPrincipal() instanceof AuthPrincipal;
     }
 
-    private static AuthenticationEntryPoint unauthorized() {
-        return (request, response, exception) -> writeUnauthorized(response);
+    private static AuthenticationEntryPoint unauthorized(AuthTokenService tokenService) {
+        return (request, response, exception) -> writeUnauthorized(request, response, tokenService);
     }
 
-    private static void writeUnauthorized(HttpServletResponse response) throws java.io.IOException {
+    // 탈퇴·비밀번호 변경으로 끝난 쿠키였으면 지움 (/me가 없는 계정의 쿠키를 지우던 것과 같은 규칙)
+    private static void writeUnauthorized(HttpServletRequest request, HttpServletResponse response,
+                                          AuthTokenService tokenService) throws java.io.IOException {
+        if (Boolean.TRUE.equals(request.getAttribute(JwtCookieAuthenticationFilter.REVOKED_COOKIE))) {
+            tokenService.clearCookie(response);
+        }
         ErrorCode code = ErrorCode.UNAUTHORIZED;
         response.setStatus(code.getStatus().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

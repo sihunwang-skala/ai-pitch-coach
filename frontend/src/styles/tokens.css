@@ -205,6 +205,13 @@
   --size-pricing-card: 380px; /* 요금 카드 너비 */
   --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
 
+  /* 계정 설정 · 알림 설정 */
+  --size-switch-w: 44px; /* 켜고 끄는 스위치 너비 */
+  --size-switch-h: 24px; /* 스위치 높이 */
+  --size-switch-knob: 18px; /* 스위치 안 동그라미 */
+  --space-switch-inset: 3px; /* 스위치 테두리와 동그라미 사이 */
+  --size-setting-label: 88px; /* 내 정보의 이름표(이메일·로그인 방식) 너비 */
+
   /* 질의응답 연습 */
   --size-qa-narrow: 920px; /* 연습 카드 너비 */
   --font-timer-lg: 64px; /* 답변 시간 큰 숫자 */

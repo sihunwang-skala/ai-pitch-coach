@@ -1,10 +1,14 @@
 // layouts/HeaderNotifications.tsx — 헤더의 알림 버튼 (종 아이콘). 누르면 아래로 작은 창이 열려 알림 목록이 보임
 // 지금 알림은 한 가지: 분석 중 창을 닫은 회차가 끝났거나 실패했을 때. 새 알림이 있으면 종에 빨간 숫자가 붙음
+// 알림 설정(사용자별, 브라우저 저장소): '분석 끝남 알림'을 끄면 종을 숨기고, '브라우저 알림'을 켜면 같은 때 시스템 알림도 띄움
 // 한 줄 모양 (피그마 v3-B '제안 홈 · 알림 (분석 실패)'): 왼쪽 점(실패 빨강 · 끝남 청록 · 분석 중 회색) + 굵은 제목 + 작은 글씨(이유 · 버튼)
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { Menu } from '@/components';
+import { useNotificationSettings } from '@/hooks/useNotificationSettings';
+import { browserPermission, showBrowserNotification } from '@/lib/browserNotification';
+import { isBrowserNoticeOn } from '@/pages/Settings/notificationRules';
 import {
   getWatchedAnalyses,
   dismissWatching,
@@ -62,9 +66,17 @@ function dotClass(notice: Notice | null): string {
   return notice.isFailed ? styles.dotFailed : styles.dotDone;
 }
 
-export function HeaderNotifications() {
+// 시스템 알림을 이미 띄웠는지 본 회차 (끝난 것을 처음 본 순간 한 번만. 화면 틀이 바뀌어 다시 그려져도 남게 모듈에 둠)
+const announced = new Set<number>();
+
+interface HeaderNotificationsProps {
+  userId: number; // 이 사용자의 알림 설정 (알림 설정 화면)
+}
+
+export function HeaderNotifications({ userId }: HeaderNotificationsProps) {
   const navigate = useNavigate();
   const cancel = useCancelWatchedAttemptMutation();
+  const { settings } = useNotificationSettings(userId);
   const watched = useSyncExternalStore(subscribeWatchedAnalyses, getWatchedAnalyses);
   // 지켜보는 회차마다 상태를 물음 (분석 중 창과 같은 설정 — 끝날 때까지 5초마다)
   const results = useQueries({
@@ -98,6 +110,25 @@ export function HeaderNotifications() {
 
   // 새 알림 개수 = 끝났거나 실패한 회차 수 (아직 분석 중인 줄은 세지 않음)
   const newCount = rows.filter((row) => row.notice !== null).length;
+
+  // 브라우저 알림: 회차가 끝나거나 실패한 것을 처음 본 때 한 번 시스템 알림. 누르면 종 알림의 버튼과 같은 곳으로 (끝남 = 리포트)
+  // 브라우저 알림이 꺼져 있던 때 끝난 회차는 나중에 켜도 띄우지 않음
+  useEffect(() => {
+    rows.forEach((row) => {
+      const notice = row.notice;
+      if (notice === null || announced.has(row.attemptId)) return;
+      announced.add(row.attemptId);
+      if (!isBrowserNoticeOn(settings, browserPermission())) return;
+      showBrowserNotification(notice.title, {
+        body: notice.cause ?? undefined,
+        tag: `attempt-${row.attemptId}`,
+        onClick: () => handleAction(row, notice),
+      });
+    });
+  });
+
+  // 분석 끝남 알림을 꺼 두었으면 종을 숨김 (지켜보기·브라우저 알림은 위에서 그대로 함)
+  if (!settings.analysisBell) return null;
 
   return (
     <Menu

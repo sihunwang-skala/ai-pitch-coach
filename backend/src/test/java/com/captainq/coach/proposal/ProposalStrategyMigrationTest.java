@@ -1,12 +1,14 @@
 package com.captainq.coach.proposal;
 
 import com.captainq.coach.BackendApplication;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -35,14 +37,17 @@ class ProposalStrategyMigrationTest {
     void V6까지_적용된_DB는_기존_제안을_지키며_칸이_생기고_다시_켜도_그대로() throws SQLException {
         String url = createDatabase("v6_db");
 
-        // 1) V6까지만 적용 (이 칸이 없는 배포 DB와 같은 상태). 엔티티에는 칸이 있어 검증은 끄고 띄움
+        // 1) V6까지만 적용 (이 칸이 없는 배포 DB와 같은 상태). 백엔드를 켜지 않고 마이그레이션만 —
+        //    지금 엔티티로 켜면 V6 뒤에 생긴 칸(users.token_version, V14 등)을 읽다가 실패함
         long oldId;
-        try (ConfigurableApplicationContext app = startBackend(url,
-                "--spring.flyway.target=6", "--spring.jpa.hibernate.ddl-auto=none")) {
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
-            assertThat(hasColumn(jdbc)).isFalse();
-            oldId = insertProposal(jdbc);
-        }
+        Flyway.configure()
+                .dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+                .target("6")
+                .load()
+                .migrate();
+        JdbcTemplate old = new JdbcTemplate(new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()));
+        assertThat(hasColumn(old)).isFalse();
+        oldId = insertProposal(old);
 
         // 2) 전체 적용 → V7이 칸과 CHECK를 만들고 Hibernate validate 통과
         try (ConfigurableApplicationContext app = startBackend(url)) {

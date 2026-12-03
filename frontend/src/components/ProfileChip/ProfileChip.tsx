@@ -9,10 +9,19 @@ interface ProfileChipProps {
   name: string;
   role: string;
   email: string;
+  accountSettingsTo?: string; // '계정 설정' 화면 주소. 없으면 그 줄이 꺼진 채로 보임
+  notificationSettingsTo?: string; // '알림 설정' 화면 주소. 없으면 그 줄이 꺼진 채로 보임
   onLogout?: () => void; // 없으면 로그아웃 줄이 꺼진 채로 보임
 }
 
-export function ProfileChip({ name, role, email, onLogout }: ProfileChipProps) {
+export function ProfileChip({
+  name,
+  role,
+  email,
+  accountSettingsTo,
+  notificationSettingsTo,
+  onLogout,
+}: ProfileChipProps) {
   return (
     <Menu
       triggerClassName={styles.avatar}
@@ -28,9 +37,12 @@ export function ProfileChip({ name, role, email, onLogout }: ProfileChipProps) {
         <span className={styles.chip}>{role}</span>
       </div>
       <hr className={styles.line} />
-      {/* 계정 설정 · 알림 설정 화면은 아직 없음 */}
-      <MenuItem disabled>계정 설정</MenuItem>
-      <MenuItem disabled>알림 설정</MenuItem>
+      <MenuItem to={accountSettingsTo} disabled={accountSettingsTo === undefined}>
+        계정 설정
+      </MenuItem>
+      <MenuItem to={notificationSettingsTo} disabled={notificationSettingsTo === undefined}>
+        알림 설정
+      </MenuItem>
       <MenuItem tone="danger" disabled={onLogout === undefined} onClick={onLogout}>
         로그아웃
       </MenuItem>

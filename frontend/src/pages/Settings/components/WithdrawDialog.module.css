@@ -1,0 +1,110 @@
+/* 회원 탈퇴 확인 창 — 제안 삭제 확인 창(DeleteProposalDialog)과 같은 모양 + 비밀번호 칸 */
+.dialog {
+  width: min(var(--size-dialog-sm), calc(100% - var(--space-7)));
+  padding: var(--space-6) var(--space-7);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  font-size: var(--font-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.close {
+  border: 0;
+  background: transparent;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.text {
+  margin-top: var(--space-4);
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-4);
+}
+
+.label {
+  font-size: var(--font-label);
+  font-weight: var(--font-weight-medium);
+}
+
+.input {
+  padding: var(--input-pad-y) var(--space-3-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-md);
+}
+
+.input:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: 0;
+}
+
+.error {
+  margin-top: var(--space-3);
+  font-size: var(--font-md);
+  color: var(--color-danger);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  margin-top: var(--space-4-5);
+}
+
+.cancel,
+.confirm {
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-icon);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.cancel {
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.confirm {
+  border: var(--border-width) solid var(--color-required);
+  background: var(--color-required);
+  color: var(--color-on-primary);
+}
+
+.confirm:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.close:focus-visible,
+.cancel:focus-visible,
+.confirm:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}

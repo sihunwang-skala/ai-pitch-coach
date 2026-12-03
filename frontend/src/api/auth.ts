@@ -1,7 +1,24 @@
 // src/api/auth.ts — 로그인·회원가입 API 함수. 로그인 유지는 서버가 주는 HttpOnly 쿠키로 함
 import { api } from '@/api/client';
-import type { AuthUser, LoginRequest, SignupRequest, SocialProvider } from '@/types/api';
-import { mockGetMe, mockLogin, mockLogout, mockSignup, mockSocialCallbackUrl } from '@/mocks/auth';
+import type {
+  AuthUser,
+  ChangePasswordRequest,
+  LoginRequest,
+  SignupRequest,
+  SocialProvider,
+  UpdateMeRequest,
+  WithdrawRequest,
+} from '@/types/api';
+import {
+  mockChangePassword,
+  mockGetMe,
+  mockLogin,
+  mockLogout,
+  mockSignup,
+  mockSocialCallbackUrl,
+  mockUpdateMe,
+  mockWithdraw,
+} from '@/mocks/auth';
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
@@ -39,4 +56,24 @@ export function login(body: LoginRequest): Promise<AuthUser> {
 export function logout(): Promise<void> {
   if (USE_MOCK) return mockLogout();
   return api<void>('/api/auth/logout', { method: 'POST' });
+}
+
+// ── 계정 설정 (QA 피드백 16번) ── 401이면 로그인이 끝난 것(계정이 없어짐·쿠키 만료) → 부른 쪽이 로그인 상태를 지움
+
+// 이름 바꾸기 - PATCH /api/auth/me (바뀐 사용자를 돌려줌)
+export function updateMe(body: UpdateMeRequest): Promise<AuthUser> {
+  if (USE_MOCK) return mockUpdateMe(body);
+  return api<AuthUser>('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+// 비밀번호 바꾸기 - PUT /api/auth/me/password (204). 이메일로 가입한 계정만
+export function changePassword(body: ChangePasswordRequest): Promise<void> {
+  if (USE_MOCK) return mockChangePassword(body);
+  return api<void>('/api/auth/me/password', { method: 'PUT', body: JSON.stringify(body) });
+}
+
+// 회원 탈퇴 - DELETE /api/auth/me (204, 서버가 쿠키도 지움). 내 제안과 딸린 자료가 모두 지워짐
+export function withdraw(body: WithdrawRequest): Promise<void> {
+  if (USE_MOCK) return mockWithdraw(body);
+  return api<void>('/api/auth/me', { method: 'DELETE', body: JSON.stringify(body) });
 }

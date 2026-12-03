@@ -32,11 +32,13 @@ export function HeaderProfile() {
 
   return (
     <>
-      <HeaderNotifications />
+      <HeaderNotifications userId={user.userId} />
       <ProfileChip
         name={user.name}
         role={user.role}
         email={user.email}
+        accountSettingsTo={paths.accountSettings()}
+        notificationSettingsTo={paths.notificationSettings()}
         onLogout={() => void handleLogout()}
       />
       {toast !== null && <Toast message={toast} />}
