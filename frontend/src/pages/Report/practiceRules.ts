@@ -194,10 +194,36 @@ export function isLocked(practices: PracticeView[]): boolean {
   return lockOf(practices) !== null;
 }
 
-// 녹음 칸 대신 잠금 문구를 보일지. 만들기 10번으로 잠겨도 방금 만든 연습을 같은 녹음으로 다시 시도(업로드 실패·엔진 바쁨)하는 건
-// 새로 만들지 않아 횟수를 안 써서 그 버튼은 남겨 둠
-export function showsLock(lock: PracticeLock | null, canRetry: boolean): lock is PracticeLock {
-  return lock === 'done' || (lock === 'tries' && !canRetry);
+// 같은 연습 ID로 다시 보낼 수 있는 결과 — 새로 만들지 않아 횟수를 안 씀 (#364 지원 님)
+// 업로드 실패 · 이미 만든 연습의 주소 다시 받기 실패(error + practiceId)는 올리기부터, 엔진 바쁨(busy)은 분석 접수만
+export interface PracticeRetry {
+  practiceId: number;
+  uploaded: boolean;
+}
+
+export function retryOf(outcome: PracticeOutcome | null): PracticeRetry | null {
+  if (outcome === null) return null;
+  if (outcome.kind === 'uploadFailed') return { practiceId: outcome.practiceId, uploaded: false };
+  if (outcome.kind === 'busy') return { practiceId: outcome.practiceId, uploaded: true };
+  if (outcome.kind === 'error' && outcome.practiceId !== null) {
+    return { practiceId: outcome.practiceId, uploaded: false };
+  }
+  return null;
+}
+
+// 녹음 칸에 무엇을 보일지 — lock: 잠금 문구만 / retryOnly: '같은 녹음으로 다시 시도'만 / open: 평소대로
+// 만들기 10번으로 잠겨도 방금 만든 연습을 같은 녹음으로 다시 보내는 건 남김. 이때 '다시 녹음'은 숨김
+// (누르면 녹음과 다시 시도 정보가 비워져 바로 잠겨서 그 녹음을 다시 보낼 길이 없어짐, #364 지원 님)
+export type RecordView = 'lock' | 'retryOnly' | 'open';
+
+export function recordView(
+  lock: PracticeLock | null,
+  retry: PracticeRetry | null,
+  hasAudio: boolean,
+): RecordView {
+  if (lock === 'done') return 'lock';
+  if (lock === 'tries') return retry !== null && hasAudio ? 'retryOnly' : 'lock';
+  return 'open';
 }
 
 // 잠금 칸 문구. 만들기 10번은 끝난 결과가 없을 수도 있어서 그때는 '아래 결과' 말을 빼요

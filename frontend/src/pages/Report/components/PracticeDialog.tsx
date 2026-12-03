@@ -24,7 +24,8 @@ import {
   lockOf,
   lockText,
   originalSegment,
-  showsLock,
+  recordView,
+  retryOf,
   pauseText,
   rateText,
   type OriginalSegment,
@@ -203,10 +204,11 @@ function PracticeRecorder({
     [audioUrl],
   );
 
-  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
-  const retryId =
-    outcome?.kind === 'uploadFailed' || outcome?.kind === 'busy' ? outcome.practiceId : null;
-  const retryUploaded = outcome?.kind === 'busy'; // 이미 올렸으면 분석 접수만 다시
+  // 같은 연습 ID로 다시 시도할 수 있는 결과 (업로드 실패·주소 다시 받기 실패·엔진 바쁨) — 문구는 오류 문구만, 다시 시도는 버튼 이름이 알려 줌
+  const retry = retryOf(outcome);
+  const retryId = retry?.practiceId ?? null;
+  const retryUploaded = retry?.uploaded ?? false; // 이미 올렸으면 분석 접수만 다시
+  const view = recordView(lock, retry, recorder.audio !== null);
 
   function send(practiceId: number | null) {
     if (recorder.audio === null) return;
@@ -246,7 +248,7 @@ function PracticeRecorder({
         </span>
       </label>
 
-      {showsLock(lock, retryId !== null) ? (
+      {view === 'lock' && lock !== null ? (
         <p className={styles.locked} role="status">
           {lockText(lock, latestDone(practices) !== null)}
         </p>
@@ -266,14 +268,17 @@ function PracticeRecorder({
               >
                 {retryId === null ? '올리고 확인하기' : '같은 녹음으로 다시 시도'}
               </button>
-              <button
-                type="button"
-                className={styles.secondary}
-                disabled={analyzing}
-                onClick={recordAgain}
-              >
-                다시 녹음
-              </button>
+              {/* 만들기 10번으로 잠긴 뒤 다시 시도만 남은 때는 숨김 — 누르면 이 녹음을 다시 보낼 길이 없어짐 */}
+              {view === 'open' && (
+                <button
+                  type="button"
+                  className={styles.secondary}
+                  disabled={analyzing}
+                  onClick={recordAgain}
+                >
+                  다시 녹음
+                </button>
+              )}
             </>
           ) : (
             <button
