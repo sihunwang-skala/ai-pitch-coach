@@ -1,7 +1,7 @@
-// 발표 리포트 규칙: 다음 연습 배너에서 장을 부르는 말
+// 발표 리포트 규칙: 다음 연습 배너에서 장을 부르는 말 · 장 막대로 고른 장의 문제 구간
 import { describe, expect, it } from 'vitest';
-import type { ReportSlideSpan } from '@/types/api';
-import { focusName, groupFocusSlides } from './reportRules';
+import type { ReportAlert, ReportSlideSpan } from '@/types/api';
+import { focusName, groupFocusSlides, problemsInSlide } from './reportRules';
 
 function span(order: number, page: number | null, startSec: number | null, improveCount = 1) {
   return {
@@ -40,5 +40,42 @@ describe('groupFocusSlides', () => {
       { page: 3, startSec: 10, order: 1, improveCount: 3 },
       { page: null, startSec: 95, order: 2, improveCount: 1 },
     ]);
+  });
+});
+
+function alertAt(startSec: number, slide: number | null = null): ReportAlert {
+  return {
+    code: null,
+    type: 'improve',
+    item: null,
+    slide,
+    startSec,
+    endSec: startSec + 5,
+    text: `${startSec}초`,
+    tip: null,
+  };
+}
+
+describe('problemsInSlide (12/4 인서 님 — 장 막대를 누르면 그 장 구간만)', () => {
+  const problems = [alertAt(10), alertAt(29.9), alertAt(30), alertAt(65)];
+
+  it('그 장의 시작~끝 안에서 시작한 구간만 — 끝 시각에 시작한 구간은 다음 장', () => {
+    expect(problemsInSlide(problems, span(1, 1, 0)).map((p) => p.startSec)).toEqual([10, 29.9]);
+    expect(problemsInSlide(problems, span(2, 2, 30)).map((p) => p.startSec)).toEqual([30]);
+  });
+
+  it('같은 장으로 돌아간 칸은 시각으로 따로 — 장 번호가 같아도 다른 칸 구간은 안 섞임', () => {
+    const back = span(3, 1, 60);
+    expect(problemsInSlide(problems, back).map((p) => p.startSec)).toEqual([65]);
+  });
+
+  it('구간에 붙은 장 번호가 다르면 시각이 맞아도 뺌 — 목록 제목과 고른 장이 같게', () => {
+    const labeled = [alertAt(10, 1), alertAt(12, 2), alertAt(14, null)];
+    expect(problemsInSlide(labeled, span(1, 1, 0)).map((p) => p.startSec)).toEqual([10, 14]);
+  });
+
+  it('말하지 않고 넘긴 장(시각 없음)이나 구간이 없는 장은 빈 목록', () => {
+    expect(problemsInSlide(problems, span(4, 5, null))).toEqual([]);
+    expect(problemsInSlide(problems, span(5, 6, 200))).toEqual([]);
   });
 });
