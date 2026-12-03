@@ -258,6 +258,19 @@ export interface ReportItem {
   unmeasured: string[]; // 이 항목에서 못 잰 지표 이름 (예 ['몸 흔들림']). 다 쟀으면 [] → 카드 '일부만 측정'
   comment: string | null; // AI 코치 한마디. 없으면 null
   tip: string | null; // AI 코치 다음 연습 팁. 없으면 null
+  checks?: StructureCheck[] | null; // 확인 항목 (W3 C5). structure 항목만 채우고 나머지·옛 리포트는 null. 예전 서버는 칸이 없음
+}
+
+// 유형별 확인 항목 (structure 항목만) — 공통 S1~, 설득형 R1·R2, 청중 참여형 P1·P2. pass가 null이면 판단 보류 (P2 등)
+export interface StructureCheck {
+  id: string;
+  label: string;
+  pass: boolean | null;
+  quote: string; // 인용. 없으면 ''
+  rejected: string; // 인정 안 한 이유. 없으면 ''
+  waitAfterSec?: number | null; // P1만: 질문 끝 → 다음 발표자 말까지 초. 바로 이어 말했으면 0, 못 쟀으면 null. P1이 아니면 칸 없음
+  delivered: number | null; // S1(메시지 전달)만
+  total: number | null;
 }
 
 // 잰 지표 하나 — 엔진 지표 점수 5점 = 기준 안, 5점 미만 = 기준 밖
@@ -420,6 +433,88 @@ export interface ReportView {
   alerts: ReportAlert[];
   evidence: ReportEvidence;
   slideTimeline: ReportSlideTimeline | null; // 장 구분 없이 분석했으면 null
+  context?: string[]; // 그 회차에 쓴 상황 (예 ['request']). 옛 리포트면 [] (W3 C5). 예전 서버는 칸이 없음
+  scenes?: ReportScenes | null; // 장면 칸이 없는 옛 리포트면 null (W3 C5). 예전 서버는 칸이 없음
+}
+
+// ── 리포트 장면 (W3 C5·C9). 백엔드 attempt/dto/ReportScenes.java와 같은 모양 ──
+
+// C9 사전 코칭에서 고른 행동 (CoachingPlanKind는 아래 '문장별 사전 코칭'에 있음)
+export type Plan = { kind: CoachingPlanKind; instruction: string; anchorText: string };
+
+export type Observation = {
+  status: 'OBSERVED' | 'NOT_OBSERVED' | 'UNAVAILABLE';
+  value: number | boolean | null;
+  unit: string | null;
+  reason: string | null;
+};
+
+// 엔진 scene_cards — 겹치지 않는 장면 최대 3장
+export interface SceneCard {
+  id: string;
+  messageId: string | null;
+  t0: number;
+  t1: number;
+  observation: string;
+  nextAction: string;
+  basis: unknown; // 카드 종류마다 모양이 다른 JSON
+  evidenceLevel: '측정' | '관찰';
+  confidenceBadge: string;
+}
+
+// 엔진 emphasis — 메시지·숫자 문장 하나의 전달 단서. 단서 수(cuesExpected 등)는 내부 진단용이라 화면에 안 씀
+export interface EmphasisRow {
+  messageId: string | null; // 숫자만 있고 메시지와 안 맞는 문장은 null
+  messageText: string | null;
+  t0: number;
+  t1: number;
+  cues: {
+    loud: boolean | null;
+    pauseAfter: boolean | null;
+    pitch: boolean | null;
+    gesture: boolean | null;
+  };
+  selectedPlan: Plan | null; // 같은 메시지 행이 여럿이면 가장 앞 문장에만
+  planObservation: Observation | null;
+  cuesExpected: number | null;
+  cuesMeasurable: number | null;
+  cuesObserved: number | null;
+  observed: string;
+  loudDbDelta: number | null;
+  pauseAfter: number | null;
+  pitchDelta: number | null;
+  fillersBefore: number;
+  rateRatio: number | null;
+  pauseBefore: number | null;
+  labels: string[]; // 수치 전달 · 요청 · 도입 · 마무리. 옛 리포트는 []
+}
+
+// 고른 목표의 결과, 메시지마다 하나 — 메시지 정렬에 실패해도 남음 (시각만 null)
+export interface CoachingOutcome {
+  messageId: string;
+  selectedPlan: Plan;
+  planObservation: Observation;
+  t0: number | null;
+  t1: number | null;
+}
+
+export interface CaptureCheck {
+  badge: string;
+  items: Array<{
+    kind: string;
+    ok: boolean | null;
+    value: unknown;
+    message: string;
+    informational: boolean; // 참고값이라 배지 판정에 안 씀
+  }>;
+}
+
+export interface ReportScenes {
+  coachingOutcomes: CoachingOutcome[]; // 옛 리포트는 []
+  cards: SceneCard[];
+  emphasis: EmphasisRow[];
+  captureCheck: CaptureCheck | null;
+  resolved: Array<{ id: string; messageId: string; resolved: boolean }>; // 지난 회차 장면이 이번에 고쳐졌는지
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -706,6 +801,94 @@ export interface KeyMessageSuggestion {
   text: string;
   why: string | null; // 왜 꼭 전달할 메시지인지 (엔진 AI가 쓴 근거)
   slide: number | null; // 근거가 있는 장. 모르면 null
+}
+
+// ── 이 문장 다시 말하기 · 부분 연습 (작업 명세 C6·F5, 백엔드 W-B5) ──
+// 모두 /api/proposals/{proposalId}/attempts/{attemptId} 아래
+// POST /practices                           요청 PracticeCreateRequest → 201 PracticeCreateResponse
+//   (프론트) uploadUrl로 녹음 파일을 PUT — 받은 headers 그대로
+// POST /practices/{practiceId}/upload-url   → 200 PracticeUploadUrlResponse (서명 만료 때 같은 연습의 PUT 주소를 다시 받음, UPLOADING일 때만)
+// POST /practices/{practiceId}/analyze      → 200(이미 DONE) 또는 202(분석 중) PracticeView
+// GET  /practices?messageId=M1              → 200 PracticeView[] (tryNo 순)
+// GET  /practices/{practiceId}/audio        → 200 PracticeAudioResponse (이번 녹음 다운로드 주소)
+// 오류: 404 ATTEMPT_NOT_FOUND · PRACTICE_NOT_FOUND · PRACTICE_MESSAGE_NOT_FOUND / 409 REPORT_NOT_DONE · PRACTICE_LIMIT(DONE 3건) ·
+//       PRACTICE_AUDIO_NOT_UPLOADED / 429 ANALYSIS_QUEUE_FULL(다른 부분 연습이 계정 슬롯을 씀) / 400 INVALID_INPUT(대사 1~300자) · PRACTICE_AUDIO_INVALID(10MB·형식·60초) /
+//       503(엔진 바쁨, Retry-After: 30 — 같은 연습 ID로 다시 분석)
+// 음성만 녹음해 확인함 — 손짓·시선은 보지 않고, 전체 점수·누락 통계는 만들지 않음 (F5)
+export type PracticeStatus = 'UPLOADING' | 'ANALYZING' | 'DONE' | 'FAILED';
+
+export interface PracticeCreateRequest {
+  messageId: string; // 'M1' 꼴
+  line: string; // 읽을 대사 (1~300자)
+  contentType: string; // audio/webm · audio/ogg · audio/mp4 · audio/wav
+  sizeBytes: number; // 0보다 크고 10MB 이하
+}
+
+export interface PracticeCreateResponse {
+  practiceId: number;
+  tryNo: number; // 같은 회차·메시지의 연속 번호 — 실패 뒤에는 3보다 커질 수 있음
+  completedCount: number; // 같은 회차·메시지의 DONE 수
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface PracticeUploadUrlResponse {
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface PracticeAudioResponse {
+  url: string;
+}
+
+// 실제 발언을 비교한 결과. ok=null은 근거 부족·음성 불명확으로 판단 보류
+export interface PracticeTextCheck {
+  ok: boolean | null;
+  missing: string[];
+  changed: string[];
+}
+
+export interface PracticePause {
+  afterText: string; // 이 말 뒤의 쉼
+  sec: number;
+}
+
+export interface PracticeResult {
+  saidText: string; // 이번 녹음 받아 적기
+  durationSec: number; // 클립 길이. 클립 시각은 0초 = 클립 시작
+  content: PracticeTextCheck; // 서버가 고정한 원문 조건 대비 실제 발언
+  lineCheck: PracticeTextCheck; // 사용자가 읽으려 한 대사 대비 실제 발언
+  pauseComparison: {
+    status: 'COMPARABLE' | 'NO_COMMON_BOUNDARY' | 'UNAVAILABLE';
+    originalSec: number | null;
+    currentSec: number | null;
+    deltaSec: number | null;
+  };
+  pauses: PracticePause[]; // 문장 경계의 쉼
+  rateSps: number | null; // 음절/초 (1초 이상 쉼 뺌)
+  gesture: 'NOT_MEASURED';
+  original: null | {
+    quote: string;
+    t0: number;
+    t1: number;
+    rateSps: number | null;
+    pauses: PracticePause[];
+  }; // 원래 회차의 같은 메시지 구간. 시각·인용을 못 찾았으면 null
+}
+
+export interface PracticeView {
+  practiceId: number;
+  attemptId: number;
+  messageId: string;
+  tryNo: number;
+  completedCount: number;
+  line: string;
+  status: PracticeStatus;
+  failReason: string | null;
+  createdAt: string;
+  result: PracticeResult | null;
 }
 
 // ── 문장별 사전 코칭 (작업 명세 C9, 백엔드 W-B8) ──

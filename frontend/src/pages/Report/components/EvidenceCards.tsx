@@ -37,7 +37,7 @@ function Card(props: { accent: string; title: string; sub: string; children: Rea
 }
 
 // 시각 버튼 "▶ 장면 보기 · 06:58". 영상이 없으면 글자만
-function SeekButton({
+export function SeekButton({
   sec,
   label,
   canSeek,

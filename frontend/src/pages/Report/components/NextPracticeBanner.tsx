@@ -1,5 +1,5 @@
 // pages/Report/components/NextPracticeBanner.tsx — 다음 연습 배너 (피그마 v5 section.next-practice)
-// "다음 연습 · 4회차 / 7장 · 11장만 다시 신경 쓰면 돼요" + 칩 + 질의응답 연습하기 · 다시 발표 연습하기
+// "다음 연습 · 4회차 / 7장 · 11장만 다시 신경 쓰면 돼요" + 칩 + 모의 질의응답 연습하기 · 다시 발표 연습하기
 // 무엇을 고를지는 reportRules.pickNextFocus
 import { Link } from 'react-router';
 import { paths } from '@/paths';
@@ -38,7 +38,7 @@ export function NextPracticeBanner({ proposalId, report }: NextPracticeBannerPro
       </div>
       <div className={styles.actions}>
         <Link to={paths.qa(proposalId)} className={styles.ghost}>
-          질의응답 연습하기
+          모의 질의응답 연습하기
         </Link>
         <Link to={paths.rehearsal(proposalId)} className={styles.primary}>
           다시 발표 연습하기 →

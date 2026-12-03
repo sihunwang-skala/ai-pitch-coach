@@ -630,6 +630,19 @@ class EngineClientTest {
         assertThat(result.unverifiedNumbers()).containsExactly("삼백 통");
         assertThat(result.missingMarks()).containsExactly("[손바닥 펼침]");
         assertThat(result.shortenedRatio()).isEqualTo(0.87);
+        assertThat(result.changedConditions()).isNull(); // 칸이 없는 옛 응답 (W-E2 전)
+    }
+
+    @Test
+    void AI로_고치기_응답의_바뀐_조건을_읽음() { // W3 C7 changed_conditions
+        server.expect(requestTo("http://engine/api/projects/p1/script/rewrite"))
+                .andRespond(withSuccess("""
+                        {"text": "고친 글", "unverified_numbers": [], "missing_marks": [], "shortened_ratio": null,
+                         "changed_conditions": ["이상 → 미만"]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.rewriteScriptSlide("p1", 3, "글", "REWRITE").changedConditions())
+                .containsExactly("이상 → 미만");
     }
 
     @Test

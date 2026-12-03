@@ -35,6 +35,9 @@ public enum ErrorCode {
     // 엔진이 한 번 다시 고쳐도 지금 글의 [동작] 표시·끊어 읽기(/ · //)가 빠짐 → 리허설 동작 판정이 없어지지 않게 버림
     SCRIPT_REWRITE_MISSING_MARKS(HttpStatus.SERVICE_UNAVAILABLE,
             "AI가 동작·끊어 읽기 표시를 빠뜨려서 고친 글을 쓰지 않았어요. 다시 시도해 주세요"),
+    // 엔진이 한 번 다시 고쳐도 숫자의 조건·뜻이 바뀜(changed_conditions, W3 C7) → 고친 글을 버림. 문구는 C7 그대로
+    SCRIPT_REWRITE_CHANGED_MEANING(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI 수정안이 숫자의 조건이나 뜻(예: 기준 → 달성, 이상 → 미만)을 바꿔서 쓰지 않았어요. 다시 시도해 주세요."),
     SCRIPT_REWRITE_EMPTY(HttpStatus.BAD_REQUEST, "고칠 글이 없어요. 글을 먼저 쓰거나 '이 장 다시 쓰기'를 눌러 주세요"),
     // 엔진 400: 엔진이 요청을 받지 않음(글 길이·빈 글·mode 확인에 걸림). "잠시 뒤 다시"로는 안 풀려서 따로 (#267 은주 재리뷰)
     SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),
@@ -103,6 +106,13 @@ public enum ErrorCode {
     VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),
     VIDEO_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "영상이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     VIDEO_NOT_UPLOADED(HttpStatus.CONFLICT, "아직 올리기가 끝나지 않은 영상이에요"),
+
+    // 부분 연습 (이 문장 다시 말하기, W-B5 C6)
+    PRACTICE_NOT_FOUND(HttpStatus.NOT_FOUND, "부분 연습을 찾을 수 없어요"),
+    PRACTICE_MESSAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "이 회차 리포트에 없는 메시지예요"),
+    PRACTICE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "올릴 수 없는 녹음이에요 (webm, ogg, mp4, wav · 10MB까지)"),
+    PRACTICE_AUDIO_NOT_UPLOADED(HttpStatus.CONFLICT, "녹음이 아직 다 올라가지 않았어요. 다시 올려 주세요"),
+    PRACTICE_LIMIT(HttpStatus.CONFLICT, "이 메시지의 부분 연습은 세 번까지 할 수 있어요"),
     // 엔진 보관함(/internal/engine-archive, #198) — 엔진만 부르는 내부 주소라 문장은 짧게
     ENGINE_ARCHIVE_FORBIDDEN(HttpStatus.FORBIDDEN, "보관함 토큰이 없거나 맞지 않아요"),
     ENGINE_ARCHIVE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보관할 파일 크기가 0이거나 한도를 넘었어요"),

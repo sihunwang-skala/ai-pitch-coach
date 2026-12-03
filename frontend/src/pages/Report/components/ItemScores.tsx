@@ -14,6 +14,8 @@ interface ItemScoresProps {
   evidence: ReportEvidence; // 펼친 아래 근거 카드 셋
   canSeek: boolean; // 영상이 있고 보여 주는 중이면 true → 근거 카드의 시각 버튼을 누를 수 있음
   onSeek: (sec: number) => void;
+  // 펼친 아래 근거 카드 셋까지 그릴지. 리포트 상세(ReportDetail)는 근거 카드를 따로 먼저 보여 줘서 false (W-F2)
+  withEvidence?: boolean;
 }
 
 // 상태 → 칩 색 (발표 리허설 화면과 같은 칩)
@@ -27,7 +29,14 @@ const CHIP_TONE: Record<ItemTone, string> = {
 
 // 접힘·펼침 모두 같은 머리 버튼 하나로 여닫음 → 누른 뒤에도 포커스가 그 버튼에 남음 (인서 님 #105 리뷰 1번)
 // 버튼은 h2 안에 둠 (h2 안에 버튼, 버튼 안에는 글자만 — 버튼 안에 제목 태그를 넣으면 안 됨)
-export function ItemScores({ items, score, evidence, canSeek, onSeek }: ItemScoresProps) {
+export function ItemScores({
+  items,
+  score,
+  evidence,
+  canSeek,
+  onSeek,
+  withEvidence = true,
+}: ItemScoresProps) {
   const [isOpen, setIsOpen] = useState(false);
   const panelId = useId();
 
@@ -42,7 +51,7 @@ export function ItemScores({ items, score, evidence, canSeek, onSeek }: ItemScor
           onClick={() => setIsOpen((open) => !open)}
         >
           <span className={styles.title}>
-            항목별 점수와 근거
+            {withEvidence ? '항목별 점수와 근거' : '항목별 점수'}
             {isOpen && score.total100 !== null && ` · ${score.total100}점은 이렇게 나왔어요`}
           </span>
           {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
@@ -59,7 +68,9 @@ export function ItemScores({ items, score, evidence, canSeek, onSeek }: ItemScor
               ))}
             </span>
           )}
-          <span className={styles.toggle}>{isOpen ? '접기 ⌃' : '근거 펼쳐 보기 ⌄'}</span>
+          <span className={styles.toggle}>
+            {isOpen ? '접기 ⌃' : withEvidence ? '근거 펼쳐 보기 ⌄' : '펼쳐 보기 ⌄'}
+          </span>
         </button>
       </h2>
       {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
@@ -72,9 +83,13 @@ export function ItemScores({ items, score, evidence, canSeek, onSeek }: ItemScor
         <p className={styles.footnote}>
           점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.
         </p>
-        <hr className={styles.divider} />
-        <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
-        <EvidenceCards evidence={evidence} canSeek={canSeek} onSeek={onSeek} />
+        {withEvidence && (
+          <>
+            <hr className={styles.divider} />
+            <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
+            <EvidenceCards evidence={evidence} canSeek={canSeek} onSeek={onSeek} />
+          </>
+        )}
       </div>
     </section>
   );

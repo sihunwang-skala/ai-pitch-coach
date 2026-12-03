@@ -12,6 +12,7 @@ import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.live.LiveSessionRepository;
 import com.captainq.coach.live.QaReportRepository;
+import com.captainq.coach.practice.PracticeRepository;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
 import com.captainq.coach.proposal.dto.ProposalUpdateRequest;
@@ -55,9 +56,11 @@ class ProposalServiceTest {
     private final LiveSessionRepository liveSessionRepository = mock(LiveSessionRepository.class);
     private final QaReportRepository qaReportRepository = mock(QaReportRepository.class);
     private final EngineClient engineClient = mock(EngineClient.class);
+    private final PracticeRepository practiceRepository = mock(PracticeRepository.class);
     private final ProposalService service = new ProposalService(proposalRepository, attemptRepository,
             documentRepository, videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository,
-            liveSessionRepository, qaReportRepository, proposalCleanup, engineClient, mock(ProposalAccess.class));
+            liveSessionRepository, qaReportRepository, practiceRepository, proposalCleanup, engineClient,
+            mock(ProposalAccess.class));
 
     @Test
     void 내_제안_목록은_단계_점수를_계산하고_발표일이_지난_제안만_지난_발표() {
@@ -65,7 +68,7 @@ class ProposalServiceTest {
         when(access.currentUserId()).thenReturn(Optional.of(3L));
         ProposalService listing = new ProposalService(proposalRepository, attemptRepository, documentRepository,
                 videoRepository, qaQuestionRepository, keyMessageRepository, scriptSlideRepository,
-                liveSessionRepository, qaReportRepository, proposalCleanup, engineClient, access);
+                liveSessionRepository, qaReportRepository, practiceRepository, proposalCleanup, engineClient, access);
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
         Proposal rehearsed = mock(Proposal.class); // 자료 올림 + 리허설 끝, 발표는 오늘 → 아직 진행 중
         when(rehearsed.getId()).thenReturn(1L);
@@ -235,7 +238,7 @@ class ProposalServiceTest {
         service.deleteProposal(7L);
 
         assertThat(scheduled(ProposalCleanupKind.OBJECT_FOLDER)).containsExactly(
-                "proposals/7/", "proposals/staging/7/", "slides/7/", "videos/3/", "videos/4/");
+                "proposals/7/", "proposals/staging/7/", "slides/7/", "videos/3/", "practices/3/", "videos/4/", "practices/4/");
     }
 
     @Test
@@ -270,6 +273,22 @@ class ProposalServiceTest {
 
         assertThat(scheduled(ProposalCleanupKind.QA_TALK)).containsExactly("attempt-3");
         assertThat(scheduled(ProposalCleanupKind.ENGINE_LIVE_SESSION)).isEmpty();
+    }
+
+    @Test
+    void 제안을_지우면_올리는_중이던_부분_연습_녹음_폴더도_늦은_정리를_따로_남긴다() { // W-B5 C6
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        LocalDateTime since = LocalDateTime.now().minusMinutes(15);
+        when(proposalCleanup.uploadUrlLiveSince()).thenReturn(since);
+        when(practiceRepository.findAttemptIdsWithLiveUpload(7L, since)).thenReturn(List.of(3L));
+        List<ProposalCleanupTask> late = List.of(ProposalCleanupTask.notBefore(7L, ProposalCleanupKind.OBJECT_FOLDER,
+                "practices/3/", LocalDateTime.now().plusHours(3)));
+        when(proposalCleanup.latePracticeFolderTasks(7L, List.of(3L))).thenReturn(late);
+
+        service.deleteProposal(7L);
+
+        verify(proposalCleanup).scheduleLater(late);
     }
 
     @Test

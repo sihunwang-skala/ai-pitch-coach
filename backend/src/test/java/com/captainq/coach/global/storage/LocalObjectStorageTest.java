@@ -38,6 +38,19 @@ class LocalObjectStorageTest {
     }
 
     @Test
+    void 복사하면_원본을_나중에_덮어써도_복사본은_그대로이고_없는_원본은_false() { // 부분 연습 녹음 고정 (#350 지원 님)
+        LocalObjectStorage storage = storage();
+        storage.put("practices/5/12.webm", new byte[]{1, 2, 3}, "audio/webm");
+
+        assertThat(storage.copy("practices/5/12.webm", "practices/5/12-a.webm")).isTrue();
+        storage.put("practices/5/12.webm", new byte[]{9, 9, 9}, "audio/webm");
+
+        assertThat(storage.get("practices/5/12-a.webm")).containsExactly(1, 2, 3);
+        assertThat(storage.copy("practices/5/99.webm", "practices/5/99-a.webm")).isFalse();
+        assertThat(storage.findSize("practices/5/99-a.webm")).isEmpty();
+    }
+
+    @Test
     void 없는_파일은_크기가_비어_있음() {
         assertThat(storage().findSize("videos/3/12/original.mp4")).isEmpty();
     }
