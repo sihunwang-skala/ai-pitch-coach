@@ -9,10 +9,11 @@ spring:
       maximum-pool-size: 5    # team-wide RDS limit is 50 connections
   servlet:
     multipart:
-      # 백엔드로 바로 받는 multipart 한도: 예전 문서 올리기(Swagger 시험용)·분석 시작의 timeline.
-      # 화면의 문서(300MB)·영상(1GB)은 S3로 바로 올라가서 이 한도와 상관없음. 배포 인그레스(proposals)도 50m이라 같이 둠
+      # 대본·기존 문서 업로드·분석 timeline을 직접 받을 때 파일 하나의 상한은 50MiB.
+      # 요청 전체에는 multipart 구분자와 헤더가 들어가므로 proposals Ingress와 같이 51MiB를 허용한다.
+      # 화면의 문서(300MiB)와 영상(1GiB)은 S3에 직접 올린다.
       max-file-size: 50MB
-      max-request-size: 50MB
+      max-request-size: 51MB
   flyway: # 스키마 변경은 db/migration에서 관리하고 Hibernate 기동 전에 적용
     baseline-on-migrate: true   # Flyway 없이 만든 기존 DB(로컬·RDS)도 그대로 받아들임
     baseline-version: 0         # 기존 DB를 0으로 표시 → V1부터 실행 (기본값 1이면 V1을 건너뜀)
