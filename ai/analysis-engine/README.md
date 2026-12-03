@@ -91,8 +91,8 @@ cd ai/analysis-engine
 | `MEDIA_BUCKET`, `MEDIA_PREFIX` | `skala-gj-finalproj-g3-1`, `videos/` | `video_url`(S3 presigned GET)로 받을 때 허용하는 버킷·경로 |
 | `MEDIA_URL_HOSTS` | 없음 | 로컬 시험용. 여기 적은 호스트와 정확히 같으면 버킷 검사 생략 |
 | `MEDIA_URL_ALLOW_HTTP` | 꺼짐 | 로컬 시험용. `1`이면 `video_url`에 http도 허용(배포는 https만) |
-| `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `3584`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB, 백엔드 영상 3GiB + 여유 512MB)·임시 디스크 |
-| `EXTRACT_MAX_MB` | `320` | `/api/extract` RFP·제안서 크기 한도(MB, 백엔드 문서 300MB + 여유 20MB) |
+| `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `3584`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB=MiB, 백엔드 영상 3GiB + 여유 512MB)·임시 디스크. 3584는 임시 디스크(`engine-media`)가 8Gi 이상일 때 — 두 건이 동시에 받을 수 있어서. 디스크가 작으면 낮춰 둠 |
+| `EXTRACT_MAX_MB` | `320` | `/api/extract` RFP·제안서 크기 한도(MB=MiB, 백엔드 문서 300MB + 여유 20MB) |
 | `MAX_VIDEO_MIN` | `20` | 영상 길이 상한(분). 넘으면 받아 적기 전에 실패(`error.code` = `VideoTooLong`), `0`이면 끔 |
 | `ENGINE_TOKEN` | 없음(꺼짐) | 있으면 `/api/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). |
 | `COVERAGE_LLM`, `COVERAGE_LLM_ROWS` | `on`, `40` | 배점 커버리지에서 요구사항 줄을 LLM으로 확인할지와 최대 줄 수. `off`면 낱말 비율로만 판정 |

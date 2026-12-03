@@ -59,10 +59,13 @@ MEDIA_URL_ALLOW_HTTP = os.environ.get("MEDIA_URL_ALLOW_HTTP") == "1"  # 로컬 �
 # 영상 크기 한도(MB). 3584 = 백엔드·화면 영상 한도 3GiB(3072MB, VideoService.MAX_SIZE_BYTES, #294) + 여유 512MB.
 # 엔진은 늘 백엔드보다 조금 크게 둔다: 크기 초과는 백엔드가 먼저 막아 사용자에게 알맞은 문구("3GB까지")가 나가고,
 # 엔진에서 막히는 일(뒤늦은 분석 실패)이 없게. 예전 2048은 백엔드 1GiB보다 컸는데, #294로 백엔드가 올라가며 거꾸로 됨(12/3).
-# 임시 디스크(MEDIA_TMP_DIR emptyDir)도 이보다 넉넉해야 함(두 건이 같이 받으면 2배)
+# 임시 디스크(MEDIA_TMP_DIR emptyDir)도 이보다 넉넉해야 함: 받기는 분석 lock 밖이라 두 건(백엔드 동시 분석 2)이 같이 받으면 2배 →
+# 배포 engine-media를 8Gi 이상으로 늘린 뒤에 이 기본값을 올린다(#295 인서 님 리뷰 P1). 디스크가 작은 환경은 MEDIA_MAX_MB를 낮춰 둔다
+# 단위: 여기 MB는 모두 MiB(× 1024 × 1024) — 백엔드도 같은 단위라 그대로 비교된다
 MEDIA_MAX_MB = int(os.environ.get("MEDIA_MAX_MB", "3584"))
-# RFP·제안서 글 뽑기(/api/extract) 크기 한도(MB). 320 = 백엔드·화면 문서 한도 300MB(DocumentStorage.MAX_SIZE_BYTES, #294) + 여유 20MB
-# (영상과 같은 이유로 백엔드보다 조금 크게). 예전 80MB면 80~300MB 문서가 엔진 400 → 백엔드가 "사용자 파일 문제"로 보고
+# RFP·제안서 글 뽑기(/api/extract) 크기 한도(MB). 320 = 백엔드 문서 한도 300MB + 여유 20MB (영상과 같은 이유로 백엔드보다 조금 크게).
+# 백엔드는 #294에서 RFP·제안서(MAX_TEXT_DOCUMENT_BYTES)를 우선 80MiB로 두고, 이 엔진이 배포된 뒤 300MiB로 올린다(인서 님 #295 댓글).
+# 발표 자료(MAX_SLIDES_BYTES 300MB)는 /slides로 와서 이 한도와 상관없다. 예전 80MB면 80~300MB 문서가 엔진 400 → 백엔드가 "사용자 파일 문제"로 보고
 # 빈 글을 넣어, 숫자 대조·질의응답에 글이 안 들어갔다(12/3)
 EXTRACT_MAX_MB = int(os.environ.get("EXTRACT_MAX_MB", "320"))
 # 영상 길이 상한(분). 넘으면 받아 적기·AI 판정 전에 실패로 끝낸다 — 긴 영상 한 건이 GPU·OpenAI 비용을 크게 쓰지 않게(팀 사용량 제한 2번, 11/30).
@@ -249,6 +252,14 @@ def _download(url, dest):
                 raise MediaUrlExpired(f"영상 주소 거부(HTTP 403, 만료 가능) ({_safe_url(url)})")
             if r.status_code != 200:
                 raise RuntimeError(f"영상 받기 실패: HTTP {r.status_code} ({_safe_url(url)})")
+            # 크기를 미리 알려 주면(S3는 늘 줌) 받기 전에 막는다 — 한도 넘는 영상을 수 GB 받아 임시 디스크를 쓰지 않게(#295 인서 님 리뷰).
+            # 알려 주지 않거나 거짓이어도 아래에서 받은 양으로 다시 막는다
+            try:
+                declared = int(r.headers.get("content-length") or 0)
+            except ValueError:
+                declared = 0
+            if declared > limit:
+                raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
             with dest.open("wb") as f:
                 for chunk in r.iter_bytes(1024 * 1024):
                     got += len(chunk)
@@ -1570,7 +1581,7 @@ def pdf_text(reader):
 
 
 @app.post("/api/extract")
-async def extract_text(file: UploadFile = File(...)):
+def extract_text(file: UploadFile = File(...)):
     """RFP·제안서 파일(PDF, DOCX, HWP, HWPX, TXT, MD)에서 글자를 뽑는다. 파일은 저장하지 않는다. 스캔 PDF(이미지)는 글자가 없어 안 된다.
 
     출력: {text, pages(PDF 쪽 수, 그 밖은 null), chars}. 못 읽으면 400과 이유 문장.
@@ -1580,6 +1591,8 @@ async def extract_text(file: UploadFile = File(...)):
       표는 행마다 " | "). 400 이유: 암호·배포용 문서, 깨진 파일, hwp 3.0 이하. 예전엔 hwp·hwpx를 400으로 막아 PDF·docx로 다시 저장하게 했다.
     DOC(예전 워드)는 여전히 400 — 예전엔 확장자가 pdf가 아니면 모두 글자로 풀어서 깨진 글자가 그대로 rfp_text에 들어갈 수 있었다.
     """
+    # async가 아닌 def: PDF·hwp·docx 해석은 동기 코드라 async 안에서 돌면 큰 파일을 읽는 동안 이벤트 루프가 멈춰 진행률 조회·health까지
+    # 기다린다(#295 승민·인서 님 리뷰 P2). def면 FastAPI가 스레드풀에서 돌린다. 안에서 await할 것이 없다(file.file만 씀).
     # 크기는 받은 임시 파일에서 재고, 통째로 메모리에 읽지 않는다(320MB까지 받게 되어서, 12/3). Starlette가 1MB 넘는 올림 파일은
     # 디스크 임시 파일에 두므로 hwp·hwpx·docx·pdf는 그 파일을 그대로 읽는다. 글 파일(txt·md)만 바이트로 읽는다
     src = file.file
@@ -1612,7 +1625,6 @@ async def extract_text(file: UploadFile = File(...)):
             raise HTTPException(400, "docx에서 글자를 거의 찾지 못함 (본문이 그림이거나 비어 있음)")
         return {"text": text, "pages": None, "chars": len(text)}
     if name.endswith(".pdf"):
-        import io
         from pypdf import PdfReader
         try:
             reader = PdfReader(src)
