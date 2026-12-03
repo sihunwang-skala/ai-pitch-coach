@@ -39,6 +39,7 @@ public class CoachingPlanStore {
 
     /**
      * 새 판본의 후보를 저장. 줄이 있으면 바꾸고(고른 것은 지움), 없으면 만듦 — 제안·메시지마다 한 줄 (UNIQUE).
+     * 같은 판본이어도 저장된 후보가 비었으면 바꿈 (엔진에 다시 물어 받은 것, 빈 후보라 고른 것도 없음).
      * 동시에 처음 저장하면 한쪽이 UNIQUE에 걸려 DataIntegrityViolationException → CoachingPlanService가 먼저 저장된 줄을 다시 읽음
      */
     @Transactional
@@ -48,7 +49,8 @@ public class CoachingPlanStore {
         Optional<MessageCoachingPlan> existing = planRepository.findForUpdate(proposalId, messageId);
         if (existing.isPresent()) {
             MessageCoachingPlan plan = existing.get();
-            if (!plan.getRevision().equals(context.revision())) { // 같은 판본이면 그사이 다른 요청이 먼저 저장한 것 → 그대로
+            // 같은 판본에 후보가 있으면 그사이 다른 요청이 먼저 저장한 것 → 그대로
+            if (!plan.getRevision().equals(context.revision()) || candidates(plan).isEmpty()) {
                 plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
             }
             return view(plan);
