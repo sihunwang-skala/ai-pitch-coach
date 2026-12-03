@@ -102,6 +102,7 @@ function countImproveCodes(alerts: ReportAlert[]): [string, number][] {
 
 // 제한 시간을 넘긴 초. 모르면 null, 안 넘겼으면 0 이하
 // 엔진 time.over_sec(녹화 앞 점검 대화를 뺀 길이 기준)을 먼저 씀. 옛 리포트면 영상 길이로 셈 (#305 은주 님)
+// ※ over_sec는 분석할 때의 제한 시간 기준, 영상 제목 옆 시간 칩(pickTimeChip)은 지금 제안 정보 기준이라 분석 뒤 발표 시간을 바꾸면 둘이 다를 수 있음 (#305 승민 님)
 function overSeconds(report: ReportView): number | null {
   const { durationSec, presentationMinutes } = report.header;
   // 예전 백엔드는 이 칸을 안 줌(undefined) — 프론트·백엔드가 따로 배포되니 없으면 예전 계산으로 (#305 지원 님)

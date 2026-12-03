@@ -145,6 +145,13 @@ describe('예전 백엔드 응답 (overSec·scoreHoldMessage 없음) — #305 �
     expect(time?.text).not.toContain('NaN');
   });
 
+  it('기업 발표 탭: 700초 / 제한 10분이면 시간 초과 bad (#305 승민 님)', () => {
+    const report = withReport({ header: oldHeader({ durationSec: 700, presentationMinutes: 10 }) });
+    const time = strategyVerdict(report, 'CORPORATE')?.lines.find((line) => line.key === 'time');
+    expect(time?.tone).toBe('bad');
+    expect(time?.text).toContain('1분 40초');
+  });
+
   it('총점이 없으면 보류 이유 대신 일반 안내 (undefined가 안 보임)', () => {
     const report = withReport({
       header: oldHeader({}),
