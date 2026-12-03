@@ -750,7 +750,7 @@ def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print
             return None
 
     def _structure():
-        return judge_structure(sents, rubric, dur, title, warnings, log)
+        return judge_structure(sents, rubric, dur, title, warnings, log, words=words)
 
     def _terms():
         if not term_list:
@@ -771,7 +771,7 @@ def judge_all(sents, msgs_in, rubric, dur, title, term_list, warnings, log=print
     return _messages(), _structure(), _terms()
 
 
-def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None):
+def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None, words=None):
     """구성·메시지 체크. 실패하면 None이고 그 항목은 측정 불가로 남는다.
     cached: 이미 판단한 LLM 체크 {id: 결과}. 상황을 바꿔 다시 채점할 때 새로 생긴 체크만 LLM에 묻는다.
 
@@ -807,7 +807,7 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None)
     res = [rule.get(c["id"]) or got.get(c["id"]) or cached[c["id"]] for c in checks]
     for c, r in zip(checks, res):
         if c.get("wait_after"):  # P1: 질문 끝 → 발표자의 다음 말까지 초(C5 wait_after_sec)
-            r["wait_after_sec"] = wait_after(r.get("t") if r.get("pass") else None, sents)
+            r["wait_after_sec"] = wait_after(r.get("quote"), r.get("t"), words) if r.get("pass") else None
     rate = pass_rate(res)
     return {"checks": res, "rate": rate} if rate is not None else None
 
@@ -824,20 +824,30 @@ def pass_rate(checks):
     return sum(bool(x["pass"]) for x in judged) / len(judged) if judged else None
 
 
-def wait_after(t, sents):
-    """질문 문장(시작 t) 끝부터 발표자의 다음 문장 시작까지 초(소수 1자리). W-E7 P1, 작업문서 C5.
+def wait_after(quote, t, words):
+    """질문 인용의 마지막 단어 끝부터 다음 단어 시작까지 초(소수 1자리). W-E7 P1, 작업문서 C5.
 
-    바로 이어 말했으면 0.0도 그대로 남긴다. 질문이 마지막 문장(영상이 끝남)·다음 문장과 겹침·문장을 못 찾음이면 None.
-    기다린 시간을 참여 효과로 바꾸지 않는다(F16) — 관측값만.
-    한계: 받아 적기 문장 단위라, 질문과 다음 말이 한 문장으로 묶이면(마침표·물음표 없이 이어짐) 그 문장 끝부터 잰다
+    #329 지원 님 리뷰: 예전엔 받아 적기 문장 끝부터 다음 문장까지 쟀다. "경험이 있으신가요? 저는 있습니다."가 한 문장이면
+    스스로 답을 마친 뒤의 간격이 '질문 뒤 기다린 시간'으로 보였다. 이제 인용 끝과 다음 단어가 단어 시각으로 정렬될 때만 잰다.
+    방법: 인용 문장 시작(t)부터 단어를 이어 붙여(llm.norm) 인용 전체가 처음 들어오는 단어 = 인용 끝 단어.
+          인용이 단어 중간에서 끝나거나, 못 찾거나, 끝 단어가 마지막 단어(영상 끝)거나, 다음 단어와 겹치면 None(보류).
+    바로 이어 말했으면 0.0도 그대로 남긴다. 기다린 시간을 참여 효과로 바꾸지 않는다(F16) — 관측값만.
     """
-    if t is None:
+    q = llm.norm(quote or "")
+    if t is None or not q or not words:
         return None
-    i = next((k for k, s in enumerate(sents) if abs(s["start"] - t) < 1e-6), None)
-    if i is None or i + 1 >= len(sents):
+    i0 = next((i for i, w in enumerate(words) if w["start"] >= t - 0.05), None)
+    if i0 is None:
         return None
-    gap = sents[i + 1]["start"] - sents[i]["end"]
-    return round(gap, 1) if gap >= 0 else None
+    acc = ""
+    for k in range(i0, min(len(words), i0 + 120)):  # 인용은 한두 문장 — 120단어 안에서 찾음
+        acc += llm.norm(words[k]["word"])
+        if q in acc:
+            if not acc.endswith(q) or k + 1 >= len(words):
+                return None  # 인용이 단어 중간에서 끝남 / 인용 끝이 마지막 단어(영상 끝)
+            gap = words[k + 1]["start"] - words[k]["end"]
+            return round(gap, 1) if gap >= 0 else None
+    return None
 
 
 def merge_messages(structure, messages, rubric, warnings):
@@ -911,7 +921,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     old_checks = {c["id"]: c for c in report["items"].get("structure", {}).get("checks", []) if c.get("method") == "llm"}
     structure = None
     if old_checks or report["models"].get("llm"):  # 처음에 LLM 없이 분석한 리포트는 그대로 측정 불가
-        structure = judge_structure(report["transcript"], rubric, report["duration"], report["title"], warnings, log, old_checks)
+        structure = judge_structure(report["transcript"], rubric, report["duration"], report["title"], warnings, log, old_checks,
+                                    words=report.get("words"))
     structure = merge_messages(structure, report.get("messages"), rubric, warnings)  # 구현기록 216
     raw.pop("structure_rate", None)
     if structure:
