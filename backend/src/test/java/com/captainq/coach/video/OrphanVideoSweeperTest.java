@@ -210,4 +210,17 @@ class OrphanVideoSweeperTest {
         assertThat(sweeper.exceedsLimit(1, 1)).isTrue();
         assertThat(sweeper.exceedsLimit(0, 0)).isFalse();
     }
+
+    @Test
+    void max_delete가_0이면_보기만_하고_안_지움() throws Exception {
+        Path orphan = write("videos/3/12/original.mp4", NOW.minus(Duration.ofDays(1)));
+        write("videos/4/13/original.mp4", NOW.minus(Duration.ofDays(1)));
+        living(4L);
+        OrphanVideoSweeper dryRun = new OrphanVideoSweeper(storage(), attemptRepository, GRACE, 0, 0.5,
+                Clock.fixed(NOW, ZoneOffset.UTC), "0 30 4 * * *");
+
+        assertThat(dryRun.sweep()).isZero();
+
+        assertThat(orphan).exists();
+    }
 }

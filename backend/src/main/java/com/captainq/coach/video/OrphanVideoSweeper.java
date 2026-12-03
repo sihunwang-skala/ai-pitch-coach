@@ -120,6 +120,12 @@ public class OrphanVideoSweeper {
         }
         Set<Long> living = livingAttemptIds(folderIds);
         List<Long> orphans = folderIds.stream().filter(id -> !living.contains(id)).toList();
+        // max-delete=0: 지우지 않고 후보 수만 봄 (처음 켜는 날 대상 수를 먼저 확인, #290 승민 님). 알람처럼 보이지 않게 info로
+        if (maxDelete == 0) {
+            log.info("지운 회차의 영상 폴더 정리 — 보기만 함(max-delete=0): folders={} candidates={}",
+                    folderIds.size(), orphans.size());
+            return 0;
+        }
         if (exceedsLimit(orphans.size(), folderIds.size())) {
             log.error("지운 회차 영상 폴더 정리를 멈춤: 후보가 너무 많아요 candidates={} folders={} maxDelete={} maxRatio={}",
                     orphans.size(), folderIds.size(), maxDelete, maxRatio);
