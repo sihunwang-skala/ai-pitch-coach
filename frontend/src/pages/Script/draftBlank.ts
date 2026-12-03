@@ -13,6 +13,7 @@ const SKIP_CODES = new Set([
   'SCRIPT_REWRITE_MISSING_MARKS',
   'SCRIPT_REWRITE_REJECTED',
   'SCRIPT_REWRITE_TOO_LONG',
+  'SCRIPT_REWRITE_CHANGED_MEANING', // AI가 숫자의 조건·뜻을 바꿈 (작업 명세 C7, 백엔드 W-B6) — 그 장만 건너뜀
 ]);
 
 export interface DraftFailure {

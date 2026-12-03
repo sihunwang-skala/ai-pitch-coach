@@ -481,7 +481,7 @@ export interface ProposalDetailResponse extends ProposalCreateRequest {
 // PUT  /api/proposals/{proposalId}/script/slides/{slideNo}          요청 ScriptSlideUpdateRequest → 응답 ScriptView
 // POST /api/proposals/{proposalId}/script/slides/{slideNo}/rewrite  요청 ScriptRewriteRequest → 응답 ScriptRewriteResult (저장은 하지 않음, 서버에 저장된 그 장 글을 고침)
 //   실패: 429 SCRIPT_REWRITE_DAILY_LIMIT · 503 SCRIPT_REWRITE_UNAVAILABLE · SCRIPT_REWRITE_UNVERIFIED_NUMBER(자료에 없는 숫자) ·
-//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · 400 SCRIPT_REWRITE_EMPTY · SCRIPT_REWRITE_REJECTED · 413(5000자 넘음 포함) · 504 → 화면은 message를 그대로 보여 줌
+//         SCRIPT_REWRITE_MISSING_MARKS(동작·끊어 읽기 표시 빠짐) · SCRIPT_REWRITE_CHANGED_MEANING(숫자의 조건·뜻이 바뀜, C7) · 400 SCRIPT_REWRITE_EMPTY · SCRIPT_REWRITE_REJECTED · 413(5000자 넘음 포함) · 504 → 화면은 message를 그대로 보여 줌
 export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다시 쓰기 / 더 짧게 / 말투 바꾸기
 
 // 꼭 말해야 하는 키워드 하나
