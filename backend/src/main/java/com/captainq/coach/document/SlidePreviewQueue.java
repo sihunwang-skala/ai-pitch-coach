@@ -1,5 +1,11 @@
 package com.captainq.coach.document;
 
+import com.captainq.coach.global.exception.BusinessException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.LinkedHashSet;
 import com.captainq.coach.global.storage.ObjectStorage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -8,7 +14,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -28,11 +33,11 @@ public class SlidePreviewQueue {
     private final ObjectStorage objectStorage;
     private final SlidePreviewRenderer renderer;
     private final Set<String> pending = ConcurrentHashMap.newKeySet();
-    private final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
+    private final LinkedHashSet<String> recent = new LinkedHashSet<>();
 
     // 실행기 하나 = 한 번에 하나. 서버가 꺼질 때 붙잡지 않게 데몬 스레드
-    Executor executor = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0, java.util.concurrent.TimeUnit.SECONDS,
-            new java.util.concurrent.ArrayBlockingQueue<>(8), runnable -> {
+    Executor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(8), runnable -> {
         Thread thread = new Thread(runnable, "slide-preview");
         thread.setDaemon(true);
         return thread;
@@ -69,13 +74,13 @@ public class SlidePreviewQueue {
                             recent.add(key);
                             if (recent.size() > 256) recent.removeFirst();
                         }
-                    } catch (com.captainq.coach.global.exception.BusinessException busy) {
+                    } catch (BusinessException busy) {
                         // A foreground conversion owns the single slot. A later preview request can retry.
                     } finally {
                         pending.remove(key);
                     }
                 });
-            } catch (java.util.concurrent.RejectedExecutionException full) {
+            } catch (RejectedExecutionException full) {
                 pending.remove(key);
             }
         } catch (RuntimeException e) {

@@ -94,6 +94,7 @@ public enum ErrorCode {
     ENGINE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI가 답을 만드는 데 오래 걸려 기다리지 못했어요. 잠시 뒤 다시 시도해 주세요"),
     // 실시간 받아쓰기 (Q&A 연동)
     EXTERNAL_AI_CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "이 작업에 외부 AI 처리를 허용해 주세요"),
+    QA_ACCOUNT_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "계정의 질의응답 발표 한도에 도달했어요. 잠시 뒤에 다시 시도해 주세요"),
     LIVE_SESSION_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "실시간 받아쓰기 사용 한도에 도달했어요. 녹화만 하거나 잠시 뒤에 시도해 주세요"),
     LIVE_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "실시간 받아쓰기를 찾을 수 없어요"),
     LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),

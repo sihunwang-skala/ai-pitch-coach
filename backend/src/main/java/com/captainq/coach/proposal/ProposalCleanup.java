@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal;
 
+import org.springframework.transaction.annotation.Transactional;
 import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -123,12 +124,12 @@ public class ProposalCleanup {
         }
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void engineReport(Long proposalId, String reportId) {
         schedule(List.of(ProposalCleanupTask.of(proposalId, ProposalCleanupKind.ENGINE_REPORT, reportId)));
     }
 
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void engineProject(Long proposalId, String projectId) {
         schedule(List.of(ProposalCleanupTask.of(proposalId, ProposalCleanupKind.ENGINE_PROJECT, projectId)));
     }
@@ -176,7 +177,7 @@ public class ProposalCleanup {
         String error = execute(task);
         newTransaction.executeWithoutResult(status -> {
             if (error == null) {
-                repository.recordCompletion(id);
+                repository.recordCompletion(id, LocalDateTime.now());
                 repository.deleteById(id);
                 return;
             }

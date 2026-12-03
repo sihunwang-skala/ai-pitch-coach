@@ -260,3 +260,27 @@ def test_full_talk_backlog_preserves_sequence_and_leaves_room_for_other_talks(mo
             store.delete(tid)
         await asyncio.sleep(0)
     asyncio.run(check())
+
+def test_account_budget_is_shared_by_live_script_and_restored_report_talks(monkeypatch):
+    from qa_lab.service import talks
+    monkeypatch.setattr(talks, "MAX_TALKS_PER_ACCOUNT", 2)
+    monkeypatch.setattr(talks, "MAX_PENDING_PER_ACCOUNT", 1)
+    async def check():
+        store = TalkStore(caller=fake_caller)
+        assert store.start(start("live-uuid", account_id="41"))[0] == 200
+        assert store.start(start("attempt-12", account_id="41"))[0] == 200
+        assert store.start(start("attempt-13", account_id="41"))[0] == 429
+        assert store.start(start("attempt-33", account_id="42"))[0] == 200
+        a, b, c = store.talks.values()
+        assert a.account is b.account and a.account is not c.account
+        wait = asyncio.Event()
+        a.lq.feed = lambda text: wait.wait()
+        assert store.chunk({"talk_id": a.id, "seq": 0, "text": "발표"})[0] == 200
+        assert store.chunk({"talk_id": b.id, "seq": 0, "text": "발표"})[0] == 429
+        assert store.chunk({"talk_id": c.id, "seq": 0, "text": "발표"})[0] == 200
+        assert store.start(start("live-uuid", account_id="41"))[0] == 200
+        assert store.start(start("live-uuid", account_id="42"))[0] == 409
+        for tid in list(store.talks):
+            store.delete(tid)
+        await asyncio.sleep(0)
+    asyncio.run(check())

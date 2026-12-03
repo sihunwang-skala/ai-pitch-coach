@@ -9,7 +9,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import com.captainq.coach.document.DocumentWorker;
 import com.captainq.coach.document.DocumentTempFile;
 import java.util.LinkedHashMap;

@@ -2,7 +2,11 @@ package com.captainq.coach.attempt;
 
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.json.JsonFactory;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
+import java.io.InputStream;
 import tools.jackson.databind.node.ObjectNode;
 
 final class TimelineLimits {
@@ -11,6 +15,15 @@ final class TimelineLimits {
     static final int MAX_BYTES = 50 * 1024 * 1024;
     private static final int MAX_FRAMES = 72_001;
     private static final int MAX_FRAMES_PER_SECOND = 20;
+
+    private static final JsonMapper INPUT = JsonMapper.builder(JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder().maxDocumentLength(MAX_BYTES)
+                    .maxNestingDepth(32).maxTokenCount(2_000_000).maxNumberLength(64)
+                    .maxNameLength(256).maxStringLength(128 * 1024).build()).build()).build();
+
+    static ObjectNode read(InputStream stream) {
+        return validate(INPUT.readTree(stream));
+    }
 
     private TimelineLimits() {}
 

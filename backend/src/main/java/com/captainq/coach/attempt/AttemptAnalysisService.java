@@ -75,11 +75,16 @@ public class AttemptAnalysisService {
     }
 
     private ObjectNode savedTimeline(Video video) {
-        if (video.getTimelineKey() == null) throw new BusinessException(ErrorCode.INVALID_INPUT);
+        if (video.getTimelineKey() == null) {
+            // An older browser or an interrupted measurement upload may have saved only the video.
+            ObjectNode empty = jsonMapper.createObjectNode();
+            empty.putArray("frames");
+            return empty;
+        }
         byte[] data = objectStorage.get(video.getTimelineKey());
         if (data.length > TimelineLimits.MAX_BYTES) throw new BusinessException(ErrorCode.INVALID_INPUT);
         try {
-            return TimelineLimits.validate(jsonMapper.readTree(data));
+            return TimelineLimits.read(new java.io.ByteArrayInputStream(data));
         } catch (JacksonException e) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
@@ -278,16 +283,7 @@ public class AttemptAnalysisService {
     private AttemptStatusResponse requestAgain(Attempt attempt) {
         Video video = videoRepository.findTopByAttemptIdAndTimelineKeyIsNotNullOrderByIdDesc(attempt.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
-        byte[] saved = objectStorage.get(video.getTimelineKey());
-        if (saved.length > TimelineLimits.MAX_BYTES) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT);
-        }
-        try {
-            TimelineLimits.validate(jsonMapper.readTree(saved));
-        } catch (JacksonException e) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT);
-        }
-        String timelineJson = new String(saved, StandardCharsets.UTF_8);
+        String timelineJson = jsonMapper.writeValueAsString(savedTimeline(video));
         // 새 접수라 새 멱등 키 (접수 번호 +1) — 만료로 실패한 작업을 돌려받지 않게
         String engineReportId = engineClient.requestAnalysis(
                 objectStorage.createDownloadUrl(video.getStorageKey()), timelineJson,
@@ -302,7 +298,7 @@ public class AttemptAnalysisService {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
         try (var input = timeline.getInputStream()) {
-            return TimelineLimits.validate(jsonMapper.readTree(input));
+            return TimelineLimits.read(input);
         } catch (IOException | JacksonException e) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }

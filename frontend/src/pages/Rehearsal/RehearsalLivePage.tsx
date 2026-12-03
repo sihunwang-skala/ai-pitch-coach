@@ -235,6 +235,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
+        <ExternalAiChoice checked={externalAiConsent} onChange={setExternalAiConsent} disabled={hasStarted || isCounting} />
         <div className={styles.row}>
           <section className={styles.live}>
             <div className={styles.preview}>
@@ -369,7 +370,6 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           <LiveMetrics metrics={liveMetrics} isMeasuring={isRecording} />
         </div>
 
-        <ExternalAiChoice checked={externalAiConsent} onChange={setExternalAiConsent} disabled={hasStarted || isCounting} />
       </div>
 
       {analyzing !== null && (

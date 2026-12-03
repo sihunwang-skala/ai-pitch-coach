@@ -196,6 +196,15 @@ class AttemptServiceTest {
     }
 
     @Test
+    void 다시_접수한_같은_리포트는_중복_응답이_와도_지우지_않는다() {
+        Attempt analyzing = Attempt.uploaded(proposal, 1);
+        analyzing.markAnalyzing("r2");
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
+        service.saveReanalysis(3L, "r1", "r2");
+        org.mockito.Mockito.verifyNoInteractions(cleanup);
+    }
+
+    @Test
     void 다시_요청이_반영되면_예전_엔진_리포트를_지움() { // 영상 주소 만료로 실패한 r1은 더 안 씀
         Attempt analyzing = Attempt.uploaded(proposal, 1);
         analyzing.markAnalyzing("r1");

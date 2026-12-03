@@ -162,6 +162,17 @@ class SlidePreviewQueueTest {
         assertThatCode(() -> queue.request(7L)).doesNotThrowAnyException();
     }
 
+    @Test
+    void 가득_찬_큐에서_거절된_미리보기는_다음_요청에서_다시_접수한다() {
+        givenSource(null);
+        queue.executor = runnable -> { throw new java.util.concurrent.RejectedExecutionException(); };
+        queue.request(7L);
+        verify(documentStorage, never()).readToTempFile(any());
+        queue.executor = Runnable::run;
+        queue.request(7L);
+        verify(documentStorage).readToTempFile(any());
+    }
+
     // 제안 7의 발표 자료: 문서 5번 v2, 4장. pages = 이미 만든 그림 수
     private void givenSource(Integer pages) {
         when(documentService.findSlidePreviewSource(7L)).thenReturn(Optional.of(new SlidePreviewSource(

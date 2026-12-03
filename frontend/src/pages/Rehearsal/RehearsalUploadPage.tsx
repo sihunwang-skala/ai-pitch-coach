@@ -211,12 +211,14 @@ function Upload({ proposalId }: { proposalId: number }) {
   function handleRestart(info: AnalysisRestart) {
     submit.reset(); // 다시 시작이 실패하면 그 오류만 보이게
     restart.mutate(info, {
-      onSuccess: (attempt) => !info.storeOnly &&
+      onSuccess: (attempt) => {
+        if (info.storeOnly) return;
         setAnalyzing({
           attemptId: attempt.attemptId,
           videoSec: videoSecRef.current,
           source: 'UPLOAD',
-        }),
+        });
+      },
     });
   }
 
@@ -414,7 +416,7 @@ function Upload({ proposalId }: { proposalId: number }) {
                   {attempt.savedVideoId && attempt.status === 'UPLOADING' && (
                     <button type="button" className={shared.outline} disabled={isBusy}
                       onClick={() => {
-                        if (window.confirm(`${externalAiNotice} 이 회차를 분석할까요?`)) savedAnalysis.mutate(attempt);
+                        if (window.confirm(`${externalAiNotice} 기기 지표가 없는 영상은 일부 지표가 생략돼요. 이 회차를 분석할까요?`)) savedAnalysis.mutate(attempt);
                       }}>외부 AI 분석 시작</button>
                   )}
                   {attempt.status === 'DONE' && (

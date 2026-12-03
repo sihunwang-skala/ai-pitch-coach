@@ -159,6 +159,13 @@ describe('처음 올리기', () => {
     expect(startAnalysis).not.toHaveBeenCalled();
   });
 
+  it('보관 중 지표가 거절되어도 이미 올라간 영상은 남긴다', async () => {
+    vi.mocked(saveRecording).mockRejectedValue(coded(400, 'INVALID_INPUT'));
+    await expect(submitRehearsal(PROPOSAL_ID, { ...input, externalAiConsent: false })).rejects.toThrow('영상은 저장');
+    expect(cancelAttempt).not.toHaveBeenCalled();
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
   it('저장 전용 회차의 완료 확인을 다시 시도해도 분석은 시작하지 않는다', async () => {
     vi.mocked(completeVideoUpload).mockRejectedValueOnce(networkDown());
     const retry = getAnalysisRestart(await settle(submitRehearsal(PROPOSAL_ID, { ...input, externalAiConsent: false })));
@@ -477,4 +484,17 @@ describe('실시간 녹화본 재업로드', () => {
     expect(createAttempt).toHaveBeenCalledTimes(1);
     expect(startAnalysis).not.toHaveBeenCalled();
   });
+});
+
+
+it('개발 모드에서도 저장한 회차는 해당 제안에서 나중에 분석할 수 있다', async () => {
+  const { mockCreateAttempt, mockSaveRecording, mockGetAttempts, mockStartAnalysis } = await import('@/mocks/attempts');
+  const { attemptId } = await mockCreateAttempt('RECORDING', 901);
+  await mockSaveRecording(attemptId, 913);
+  expect((await mockGetAttempts(901)).find((row) => row.attemptId === attemptId)?.savedVideoId).toBe(913);
+  expect((await mockGetAttempts(902)).some((row) => row.attemptId === attemptId)).toBe(false);
+  await mockStartAnalysis(attemptId);
+  const row = (await mockGetAttempts(901)).find((item) => item.attemptId === attemptId);
+  expect(row?.status).toBe('ANALYZING');
+  expect(row?.savedVideoId).toBeUndefined();
 });

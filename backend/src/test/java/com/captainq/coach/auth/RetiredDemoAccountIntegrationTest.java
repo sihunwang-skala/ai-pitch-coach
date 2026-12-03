@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -14,6 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -39,6 +43,30 @@ class RetiredDemoAccountIntegrationTest {
     @Autowired PasswordEncoder encoder;
     @Autowired AuthTokenService tokens;
     @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
+
+    @Test
+    void existingSharedRowsAreMarkedWithoutRetiringPersonalAccounts() throws Exception {
+        try (var conn = dataSource.getConnection(); var query = conn.createStatement()) {
+            conn.setAutoCommit(false);
+            try {
+                query.execute("CREATE SCHEMA legacy_fixture");
+                query.execute("SET LOCAL search_path TO legacy_fixture");
+                query.execute("CREATE TABLE users (id bigint PRIMARY KEY, email text NOT NULL)");
+                query.executeUpdate("INSERT INTO users VALUES (1, 'User1@captainq.dev'), (2, 'owner@example.com')");
+                var migration = new ClassPathResource("db/migration/V11__retire_shared_accounts.sql");
+                ScriptUtils.executeSqlScript(conn, migration);
+                ScriptUtils.executeSqlScript(conn, migration);
+                try (var rows = query.executeQuery("SELECT user_id FROM retired_demo_account")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getLong(1)).isEqualTo(1);
+                    assertThat(rows.next()).isFalse();
+                }
+            } finally {
+                conn.rollback();
+            }
+        }
+    }
 
     @Test
     void productionRejectsSharedCredentialsAndAlreadyIssuedSessions() throws Exception {
@@ -52,7 +80,8 @@ class RetiredDemoAccountIntegrationTest {
         mvc.perform(get("/api/proposals").cookie(oldCookie)).andExpect(status().isUnauthorized());
 
         // A renamed legacy row still has the retirement marker set by the migration.
-        jdbc.update("update users set email = ?, retired_demo_account = true where id = ?",
+        jdbc.update("insert into retired_demo_account (user_id) values (?)", legacy.getId());
+        jdbc.update("update users set email = ? where id = ?",
                 "retired@example.com", legacy.getId());
         mvc.perform(get("/api/auth/me").cookie(oldCookie)).andExpect(status().isUnauthorized());
 

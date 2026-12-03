@@ -1,5 +1,6 @@
 package com.captainq.coach.document;
 
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
@@ -102,8 +103,8 @@ public class SlidePreviewRenderer {
 
     private void runLibreOffice(List<String> command, Path workDir) throws IOException {
         var limited = new java.util.ArrayList<String>();
-        if (System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("linux")) {
-            limited.addAll(List.of("/usr/bin/prlimit", "--as=536870912", "--cpu=60", "--fsize=134217728", "--"));
+        if (System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("linux")) {
+            limited.addAll(List.of("/usr/bin/prlimit", "--as=805306368", "--cpu=60", "--fsize=134217728", "--"));
         }
         limited.addAll(command);
         Process process = new ProcessBuilder(limited)

@@ -281,6 +281,9 @@ public class QaTalkClient {
                 restClient.post().uri(path).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
                 return QaResult.OK;
             } catch (HttpClientErrorException e) {
+                if (e.getStatusCode().value() == 429 && "account_limit".equals(errorCode(e))) {
+                    return QaResult.ACCOUNT_LIMIT;
+                }
                 if (e.getStatusCode().value() != 429) {
                     String code = errorCode(e);
                     if ("ended".equals(code)) {
@@ -339,6 +342,6 @@ public class QaTalkClient {
     // OK: 받음 · UNKNOWN_TALK: 시작을 모름(Q&A가 다시 켜짐 → start부터 다시) · REJECTED: 형식·모순으로 거절(다시 보내도 같음)
     // NO_REPORT: 끝난 연습이 없어 리포트 없음 · FAILED: 연결 실패·5xx · DISABLED: QA_BASE_URL 없음
     public enum QaResult {
-        OK, UNKNOWN_TALK, REJECTED, NO_REPORT, FAILED, DISABLED
+        OK, UNKNOWN_TALK, REJECTED, NO_REPORT, ACCOUNT_LIMIT, FAILED, DISABLED
     }
 }

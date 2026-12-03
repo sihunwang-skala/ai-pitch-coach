@@ -1,6 +1,10 @@
--- Preserve account and proposal IDs for evidence-based ownership review.
--- The production authentication policy rejects these IDs, including previously issued cookies.
-ALTER TABLE users ADD COLUMN retired_demo_account boolean NOT NULL DEFAULT false;
-UPDATE users SET retired_demo_account = true
+-- Keep legacy IDs quarantined even if the email is changed later.
+-- No credentials or proposal ownership records are modified.
+CREATE TABLE IF NOT EXISTS retired_demo_account (
+    user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+);
+INSERT INTO retired_demo_account (user_id)
+SELECT id FROM users
 WHERE lower(email) IN ('user1@captainq.dev', 'user2@captainq.dev', 'user3@captainq.dev',
-                       'user4@captainq.dev', 'user5@captainq.dev');
+                       'user4@captainq.dev', 'user5@captainq.dev')
+ON CONFLICT (user_id) DO NOTHING;

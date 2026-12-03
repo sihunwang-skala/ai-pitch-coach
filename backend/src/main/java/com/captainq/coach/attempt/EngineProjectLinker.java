@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.proposal.ProposalCleanup;
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
@@ -35,7 +36,7 @@ public class EngineProjectLinker {
     private final EngineClient engineClient;
     private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
     private final KeyMessageService keyMessageService; // 꼭 전달할 메시지
-    private final com.captainq.coach.proposal.ProposalCleanup cleanup;
+    private final ProposalCleanup cleanup;
     private final ScriptService scriptService; // 스크립트 화면에서 고친 스크립트
 
     // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌

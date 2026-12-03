@@ -9,6 +9,7 @@ import {
   mockGetReport,
   mockImportFromEngine,
   mockStartAnalysis,
+  mockSaveRecording,
 } from '@/mocks/attempts';
 import type {
   AttemptCreateRequest,
@@ -29,7 +30,7 @@ export function createAttempt(
   videoSource: VideoSource,
   storeOnly = false,
 ): Promise<AttemptStatusResponse> {
-  if (USE_MOCK) return mockCreateAttempt(videoSource);
+  if (USE_MOCK) return mockCreateAttempt(videoSource, proposalId);
   const body: AttemptCreateRequest = { videoSource };
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts${storeOnly ? "?storeOnly=true" : ""}`, {
     method: 'POST',
@@ -63,7 +64,7 @@ export function startAnalysis(
 }
 
 export function saveRecording(proposalId: number, attemptId: number, videoId: number, timeline: Blob) {
-  if (USE_MOCK) return mockGetAttemptStatus(attemptId);
+  if (USE_MOCK) return mockSaveRecording(attemptId, videoId);
   const form = new FormData();
   form.append('videoId', String(videoId));
   form.append('timeline', timeline, 'timeline.json');

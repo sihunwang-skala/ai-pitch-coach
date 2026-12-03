@@ -1,5 +1,6 @@
 package com.captainq.coach.script;
 
+import com.captainq.coach.document.DocumentWorker;
 import com.captainq.coach.document.DocumentRef;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
@@ -47,7 +48,7 @@ public class ScriptLoader {
      */
     private List<SlideContent> readSlides(Long proposalId) {
         try {
-            return com.captainq.coach.document.DocumentWorker.admitted(() -> documentService.findLatestFile(proposalId, DocumentType.SLIDES)
+            return DocumentWorker.admitted(() -> documentService.findLatestFile(proposalId, DocumentType.SLIDES)
                     .map(file -> {
                         try (file) { // 임시 파일은 다 읽으면 지움
                             return slideTextReader.read(file.fileName(), file.path());

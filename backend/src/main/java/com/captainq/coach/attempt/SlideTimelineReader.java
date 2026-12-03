@@ -44,7 +44,7 @@ final class SlideTimelineReader {
             barsLeft -= bars.size();
             JsonNode spm = slide.path("spm");
             spans.add(new SlideSpan(order, page(slide), blankToNull(text(slide.path("title"))), start, end,
-                    number(slide.path("dur")), slide.path("improve").asInt(0),
+                    second(slide.path("dur")), slide.path("improve").asInt(0),
                     spm.isNumber() ? Integer.valueOf(spm.asInt()) : null,
                     slide.path("skipped").asBoolean(false),
                     bars));
@@ -118,7 +118,9 @@ final class SlideTimelineReader {
     private static List<Double> perSecond(JsonNode array) {
         List<Double> values = new ArrayList<>();
         for (JsonNode value : array) {
-            if (values.size() >= TimelineLimits.MAX_SECONDS + 1) break;
+            if (values.size() >= TimelineLimits.MAX_SECONDS + 1) {
+                break;
+            }
             values.add(number(value));
         }
         return values;

@@ -147,10 +147,10 @@ class ProposalCleanupTest {
         when(engineClient.deleteReport("report")).thenReturn(false, true);
         cleanup.schedule(List.of(task));
         assertThat(task.getAttempts()).isEqualTo(1);
-        verify(repository, never()).recordCompletion(11L);
+        verify(repository, never()).recordCompletion(org.mockito.ArgumentMatchers.eq(11L), any(LocalDateTime.class));
         cleanup.run(11L);
         var order = org.mockito.Mockito.inOrder(repository);
-        order.verify(repository).recordCompletion(11L);
+        order.verify(repository).recordCompletion(org.mockito.ArgumentMatchers.eq(11L), any(LocalDateTime.class));
         order.verify(repository).deleteById(11L);
     }
 

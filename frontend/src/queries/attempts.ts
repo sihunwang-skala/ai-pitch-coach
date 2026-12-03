@@ -197,6 +197,7 @@ export async function submitRehearsal(
     throw error;
   });
   let uploaded = false;
+  let uploadConfirmed = false;
   try {
     // 2) 업로드 주소 받기
     const upload = await requestVideoUpload({
@@ -219,7 +220,9 @@ export async function submitRehearsal(
       ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,
-      timeline: await input.timeline, // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
+      timeline: input.externalAiConsent ? await input.timeline : await Promise.resolve(input.timeline).catch(
+        () => new Blob(['{"frames":[]}'], { type: 'application/json' }),
+      ), // 같이 돌던 시선·몸짓 감지가 끝나기를 기다림
       checkUpload: false,
     };
     const completeError = await completing;
@@ -227,10 +230,14 @@ export async function submitRehearsal(
       if (!isTransient(completeError)) throw completeError;
       throw new AnalysisStartError(completeError, { ...restart, checkUpload: true });
     }
+    uploadConfirmed = true;
     // 5) 분석 시작 (await를 빼면 여기서 난 오류가 아래 catch에 안 잡힘)
     return await startOrKeep(proposalId, restart);
   } catch (error) {
-    if (error instanceof AnalysisStartError) throw error; // 영상이 서버에 있음 → 회차를 남김
+    if (error instanceof AnalysisStartError) throw error;
+    if (uploadConfirmed && !input.externalAiConsent) {
+      throw new Error('영상은 저장했지만 기기 지표를 저장하지 못했어요. 영상 올리기 화면에서 이 회차를 선택해 분석할 수 있어요.');
+    }
     if (
       input.source === 'RECORDING' &&
       ((!uploaded &&
@@ -257,6 +264,7 @@ export async function restartAnalysis(
     if (restart.recording && isIncompleteUpload(error)) {
       return failRecordingUpload(proposalId, restart.attemptId, error);
     }
+    if (restart.storeOnly) throw error;
     await cancelAttempt(proposalId, restart.attemptId).catch(() => undefined);
     throw error;
   }

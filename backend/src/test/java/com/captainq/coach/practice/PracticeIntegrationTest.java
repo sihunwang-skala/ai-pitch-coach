@@ -377,7 +377,7 @@ class PracticeIntegrationTest {
         assertThat(objectStorage.findSize("practices/" + attemptId + "/" + uploading + ".webm")).isEmpty();
         // 올리는 중이던 녹음은 주소가 끝난 뒤 한 번 더 지움 (늦게 도착하는 녹음)
         assertThat(jdbcTemplate.queryForList("select target from proposal_cleanup_task where proposal_id = ?",
-                String.class, proposalId)).containsExactly("practices/" + attemptId + "/");
+                String.class, proposalId)).containsExactlyInAnyOrder("practices/" + attemptId + "/", "proposals/staging/" + proposalId + "/");
     }
 
     // 만들고 녹음을 올린 연습 id. 만들기가 막히면 0

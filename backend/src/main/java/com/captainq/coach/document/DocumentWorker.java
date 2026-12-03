@@ -15,6 +15,10 @@ import java.io.IOException;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.FileVisitResult;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -151,15 +155,24 @@ public final class DocumentWorker {
     }
 
     private static void checkWorkDir(Path dir) throws IOException {
-        long bytes = 0;
-        int entries = 0;
-        try (var paths = Files.walk(dir)) {
-            for (var it = paths.iterator(); it.hasNext();) {
-                Path file = it.next();
-                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) bytes += Files.size(file);
+        Files.walkFileTree(dir, new SimpleFileVisitor<>() {
+            long bytes;
+            int entries;
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                bytes += attributes.size();
                 if (++entries > 8192 || bytes > 640L * MIB) throw new IOException("worker disk limit");
+                return FileVisitResult.CONTINUE;
             }
-        }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                // LibreOffice creates and removes temporary files during conversion.
+                if (e instanceof NoSuchFileException) return FileVisitResult.CONTINUE;
+                throw e;
+            }
+        });
     }
 
     private static ArrayList<String> command(Path directory) throws IOException {
@@ -219,7 +232,13 @@ public final class DocumentWorker {
                     yield count;
                 }
                 case "slides" -> new SlideTextReader().parse(suffix, input);
-                case "script" -> new ScriptFileReader().parse(suffix, Files.readAllBytes(input));
+                case "script" -> {
+                    String text = new ScriptFileReader().parse(suffix, Files.readAllBytes(input));
+                    if (text.length() > 1_000_000 || text.lines().limit(25_001).count() > 25_000) {
+                        throw new IOException("script text limit");
+                    }
+                    yield text;
+                }
                 case "preview" -> {
                     var props = new SlidePreviewProperties(args[4], Duration.ofMillis(Long.parseLong(args[5])),
                             Integer.parseInt(args[6]), Float.parseFloat(args[7]), Math.min(200, Integer.parseInt(args[8])));

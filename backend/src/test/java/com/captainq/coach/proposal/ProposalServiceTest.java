@@ -332,6 +332,17 @@ class ProposalServiceTest {
         verify(proposalCleanup, never()).schedule(any());
     }
 
+    @Test
+    void 엔진에_보내는_중인_회차도_제안_삭제를_막는다() {
+        Proposal proposal = mock(Proposal.class);
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        Attempt uploading = Attempt.uploaded(proposal, 1);
+        uploading.claimAnalysis(LocalDateTime.now(), "claim");
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(uploading));
+        assertThatThrownBy(() -> service.deleteProposal(7L)).isInstanceOf(BusinessException.class);
+        verify(proposalCleanup, never()).schedule(any());
+    }
+
     // 제안 삭제가 정리 작업으로 넘긴 대상 (그 종류만, 넘긴 순서대로)
     @SuppressWarnings("unchecked")
     private List<String> scheduled(ProposalCleanupKind kind) {

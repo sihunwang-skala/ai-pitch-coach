@@ -18,10 +18,10 @@ public interface ProposalCleanupTaskRepository extends JpaRepository<ProposalCle
     @Modifying
     @Query(value = """
             INSERT INTO proposal_cleanup_receipt (task_id, proposal_id, kind, failed_attempts, created_at, completed_at)
-            SELECT id, proposal_id, kind, attempts, created_at, LOCALTIMESTAMP FROM proposal_cleanup_task WHERE id = :id
+            SELECT id, proposal_id, kind, attempts, created_at, :completedAt FROM proposal_cleanup_task WHERE id = :id
             ON CONFLICT (task_id) DO NOTHING
             """, nativeQuery = true)
-    int recordCompletion(@Param("id") long id);
+    int recordCompletion(@Param("id") long id, @Param("completedAt") LocalDateTime completedAt);
 
     interface Backlog {
         long getPending();

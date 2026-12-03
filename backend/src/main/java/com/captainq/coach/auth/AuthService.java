@@ -46,7 +46,7 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public User login(LoginRequest request) {
-        Optional<User> user = userRepository.findByEmail(normalizeEmail(request.email())).filter(demoAccounts::permits);
+        Optional<User> user = userRepository.findByEmail(normalizeEmail(request.email())).filter(this::permits);
         String hash = user.map(User::getPasswordHash).orElse(null);
         if (hash == null) { // 없는 이메일이거나 간편 로그인으로만 가입한 계정
             passwordEncoder.matches(request.password(), dummyHash());
@@ -60,11 +60,16 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public Optional<User> find(long userId) {
-        return userRepository.findById(userId).filter(demoAccounts::permits);
+        return userRepository.findById(userId).filter(this::permits);
+    }
+
+    private boolean permits(User user) {
+        return !demoAccounts.deployed() || (!demoAccounts.reserved(user.getEmail()) && canUseSession(user.getId()));
     }
 
     public boolean canUseSession(long userId) {
-        return !demoAccounts.deployed() || find(userId).isPresent();
+        return !demoAccounts.deployed()
+                || userRepository.canAccessProduction(userId, DemoAccountPolicy.EMAILS);
     }
 
     /**
@@ -82,7 +87,7 @@ public class AuthService {
                 socialAccountRepository.findByProviderAndProviderId(profile.provider(), profile.providerId());
         if (linked.isPresent()) {
             User user = linked.get().getUser();
-            if (!demoAccounts.permits(user)) {
+            if (!permits(user)) {
                 throw new SocialLoginException("사용할 수 없는 계정이에요");
             }
             return user;
@@ -92,7 +97,7 @@ public class AuthService {
         }
         String email = normalizeEmail(profile.email());
         Optional<User> sameEmail = userRepository.findByEmail(email);
-        if (demoAccounts.reserved(email) || sameEmail.filter(user -> !demoAccounts.permits(user)).isPresent()) {
+        if (demoAccounts.reserved(email) || sameEmail.filter(user -> !permits(user)).isPresent()) {
             throw new SocialLoginException("사용할 수 없는 계정이에요");
         }
         if (sameEmail.isPresent() && !(sameEmail.get().isEmailVerified() && profile.emailVerified())) {

@@ -535,6 +535,17 @@ class AttemptAnalysisServiceTest {
         verify(engineClient).requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString());
     }
 
+    @Test
+    void 기기_지표_없이_이미_올라간_구형_영상도_회차_그대로_분석() {
+        uploadedAttemptWithVideo();
+        when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://storage.example/video");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("token"));
+        service.startAnalysis(7L, 5L, 12L, null);
+        var timeline = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(anyString(), timeline.capture(), anyString(), eq(5L), anyString());
+        assertThat(timeline.getValue()).contains("\"frames\":[]");
+    }
+
     private static MockMultipartFile timeline() {
         return new MockMultipartFile("timeline", "timeline.json", "application/json",
                 "{\"fps\": 10}".getBytes(StandardCharsets.UTF_8));

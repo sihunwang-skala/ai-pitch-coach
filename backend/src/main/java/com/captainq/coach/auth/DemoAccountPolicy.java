@@ -18,8 +18,4 @@ public record DemoAccountPolicy(boolean deployed) {
     boolean reserved(String email) {
         return deployed && EMAILS.contains(email);
     }
-
-    boolean permits(User user) {
-        return !deployed || (!user.isRetiredDemoAccount() && !reserved(user.getEmail()));
-    }
 }

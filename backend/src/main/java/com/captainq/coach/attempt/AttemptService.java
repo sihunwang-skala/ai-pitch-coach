@@ -1,11 +1,11 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.proposal.ProposalCleanup;
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ReportView;
 import com.captainq.coach.coachingplan.CoachingPlanSnapshot;
 import com.captainq.coach.document.DocumentType;
-import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
@@ -39,7 +39,7 @@ public class AttemptService {
     private final ReportAssembler reportAssembler;
     private final VideoRepository videoRepository;
     private final ObjectStorage objectStorage;
-    private final com.captainq.coach.proposal.ProposalCleanup cleanup;
+    private final ProposalCleanup cleanup;
     private final AnalysisProperties analysisProperties;
     private final DailyUsageLimiter dailyUsageLimiter;
     private final CoachingPlanSnapshot coachingPlanSnapshot; // 회차를 만들 때 고른 사전 코칭을 고정 (W-B8 C9, 엔진을 안 부름)

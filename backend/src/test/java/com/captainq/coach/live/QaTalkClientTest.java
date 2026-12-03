@@ -79,7 +79,7 @@ class QaTalkClientTest {
 
         assertThat(requests).hasSize(1);
         assertThat(requests.getFirst()).startsWith("/api/talk/start secret-token-1234 ")
-                .contains("\"proposal_text\":\"제안서\"").contains("\"messages\":[\"메시지\"]")
+                .contains("\"account_id\":\"42\"").contains("\"proposal_text\":\"제안서\"").contains("\"messages\":[\"메시지\"]")
                 .doesNotContain("llm").doesNotContain("helper");
     }
 
