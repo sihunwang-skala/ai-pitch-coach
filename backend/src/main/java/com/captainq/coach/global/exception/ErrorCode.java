@@ -36,10 +36,10 @@ public enum ErrorCode {
     SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),
     SCRIPT_REWRITE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "스크립트가 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 글을 줄여 주세요"),
     // 문서 크기 한도는 종류마다 다름. 숫자는 DocumentStorage.MAX_TEXT_DOCUMENT_BYTES · MAX_SLIDES_BYTES · 프론트 MAX_DOCUMENT_MB와 같이 바꾸기
-    TEXT_DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. RFP·제안서는 80MB까지 올릴 수 있어요"), // 엔진 글 뽑기 한도와 같음
+    TEXT_DOCUMENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. RFP·제안서는 300MB까지 올릴 수 있어요"), // 엔진 글 뽑기 한도(320MB)보다 작게
     SLIDES_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요"),
     // 백엔드로 바로 보내는 multipart(예전 문서 올리기·분석 시작의 timeline)가 application.yaml 한도(50MB)를 넘음.
-    // 문서 올리기 한도(80MB·300MB)와 숫자가 달라서 문서 크기 오류와 따로 둠 (화면의 문서 올리기는 S3로 바로 가서 여기 안 걸림)
+    // 문서 올리기 한도(300MB)와 숫자가 달라서 문서 크기 오류와 따로 둠 (화면의 문서 올리기는 S3로 바로 가서 여기 안 걸림)
     MULTIPART_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보낸 파일이 너무 커요. 서버로 바로 보내는 파일은 50MB까지예요"),
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
