@@ -8,10 +8,15 @@ export const REWRITE_TOOLS: { mode: ScriptRewriteMode; label: string }[] = [
   { mode: 'TONE', label: '말투 바꾸기' },
 ];
 
+// 글이 빈 장인지 ('빈 장 AI 초안 쓰기'가 채울 장)
+export function isBlankSlide(slide: ScriptSlide): boolean {
+  return slide.text.trim() === '';
+}
+
 // 장은 있는데 모든 장의 글이 비었는지 (발표자 노트가 없는 pptx · pdf를 올렸을 때)
-// 처음 글은 pptx 발표자 노트에서만 가져옴 — AI가 장표를 읽고 쓰는 초안은 아직 엔진 API가 없음
+// 처음 글은 pptx 발표자 노트 — 비었으면 '빈 장 AI 초안 쓰기'(장마다 REWRITE)나 발표 대본 올리기로 채움
 export function isAllBlank(slides: ScriptSlide[]): boolean {
-  return slides.length > 0 && slides.every((slide) => slide.text.trim() === '');
+  return slides.length > 0 && slides.every(isBlankSlide);
 }
 
 // AI로 고친 결과 중 화면이 쓰는 것 (ScriptPage → EditorCard)

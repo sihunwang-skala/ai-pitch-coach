@@ -168,6 +168,23 @@ public class ScriptService {
                 scriptAssembler.estimateSec(rewritten), slide.recommendedSec(), keywordCount);
     }
 
+    /**
+     * 발표 대본 올리기 (ScriptImporter): 장 번호 → 글을 그 장에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로).
+     * 그 사이 자료를 다시 올려 장이 사라졌으면 그 장은 건너뜀. 넣은 장 수를 돌려줌
+     */
+    @Transactional
+    public int importTexts(Long proposalId, Map<Integer, String> texts) {
+        int filled = 0;
+        for (ScriptSlide slide : scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId)) {
+            String text = texts.get(slide.getSlideNo());
+            if (text != null) {
+                slide.edit(text);
+                filled += 1;
+            }
+        }
+        return filled;
+    }
+
     // 한 장의 글을 바꾸고, 바뀐 화면 전체를 돌려줌. 없는 장이면 404. 5000자 초과는 요청 DTO 검사에서 이미 400
     @Transactional
     public ScriptView updateSlide(Long proposalId, int slideNo, ScriptSlideUpdateRequest request) {

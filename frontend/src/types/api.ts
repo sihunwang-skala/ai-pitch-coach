@@ -524,6 +524,18 @@ export interface ScriptRewriteRequest {
 }
 
 // AI로 고친 한 장 (POST …/rewrite 응답). 칸은 ScriptSlide와 같고 두 칸을 더함
+// 발표 대본 올리기 (자료 올리기의 '발표 대본 (선택)', 12/3)
+// POST /api/proposals/{proposalId}/script/import  multipart file(txt·md·docx·pdf) → 응답 ScriptImportResult
+//   대본 파일은 저장하지 않고 글만 장마다 나눠 스크립트에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로)
+//   실패: 409 SCRIPT_IMPORT_NO_SLIDES(발표 자료 없음) · 400 SCRIPT_IMPORT_UNSUPPORTED · SCRIPT_IMPORT_EMPTY · DOCUMENT_BROKEN
+export interface ScriptImportResult {
+  slideCount: number; // 발표 자료 장 수
+  filledCount: number; // 대본 글을 넣은 장 수
+  splitBy: 'MARKER' | 'ORDER'; // MARKER = 대본의 "[슬라이드 3]"·"3장" 표시로 / ORDER = 표시가 없어 문단을 차례대로
+  ignoredSlideNos: number[]; // 대본에는 있는데 발표 자료에 없는 장 번호
+  truncatedCount: number; // 5000자를 넘어 잘린 장 수
+}
+
 export interface ScriptRewriteResult extends ScriptSlide {
   truncated: boolean; // 고친 글이 5000자를 넘어 뒷부분을 잘랐음 (마지막 문장 끝에서)
   barelyShortened: boolean; // '더 짧게'인데 거의 줄지 않음 (지금 글의 85%보다 김)

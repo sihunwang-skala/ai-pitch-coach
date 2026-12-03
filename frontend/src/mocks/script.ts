@@ -1,6 +1,7 @@
 // 발표 스크립트 개발용 가짜 데이터 — GET …/script, PUT …/script/slides/{slideNo}, POST …/rewrite와 같은 모양 (피그마 예시 값)
 // 메모리에만 들고 있어서 새로고침하면 처음 값으로 돌아감
 import type {
+  ScriptImportResult,
   ScriptKeyword,
   ScriptRewriteRequest,
   ScriptRewriteResult,
@@ -117,7 +118,11 @@ export function mockRewriteScriptSlide(
   const found = findSlide(proposalId, slideNo);
   if (found === undefined) return Promise.reject(new Error('없는 장이에요.'));
 
-  let text = `${found.text}\n\n(다시 쓴 글 예시)`;
+  // 빈 장의 '다시 쓰기'는 서버처럼 장표 글로 새로 씀 (AI 초안 만들기)
+  let text =
+    found.text.trim() === ''
+      ? `${found.title ?? `${slideNo}장`}에 대해 말씀드리겠습니다. (장표를 읽고 쓴 초안 예시)`
+      : `${found.text}\n\n(다시 쓴 글 예시)`;
   if (body.mode === 'SHORTER') text = found.text.split('\n\n')[0];
   if (body.mode === 'TONE')
     text = found.text.replaceAll('합니다', '해요').replaceAll('습니다', '어요');
@@ -129,4 +134,28 @@ export function mockRewriteScriptSlide(
     barelyShortened,
   };
   return new Promise((resolve) => setTimeout(() => resolve(rewritten), 600));
+}
+
+// 대본 올리기 흉내 — 글을 문단마다 차례대로 장에 넣음 (서버의 '장 표시 없음' 경우만)
+export async function mockImportScript(
+  proposalId: number,
+  file: File,
+): Promise<ScriptImportResult> {
+  const slides = byProposal[proposalId] ?? [];
+  if (slides.length === 0) throw new Error('발표 자료(PPT·PDF)를 먼저 올려 주세요.');
+  const blocks = (await file.text())
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter((block) => block !== '');
+  const filled = slides.map((item, index) =>
+    index < blocks.length ? slide(item.slideNo, item.title ?? '', blocks[index], false) : item,
+  );
+  byProposal = { ...byProposal, [proposalId]: filled };
+  return {
+    slideCount: slides.length,
+    filledCount: Math.min(blocks.length, slides.length),
+    splitBy: 'ORDER',
+    ignoredSlideNos: [],
+    truncatedCount: 0,
+  };
 }

@@ -1,7 +1,7 @@
 // pages/Documents/components/UploadCard.tsx — '1. 자료 올리기' 카드 (피그마 section.card.uploads)
 // 올린 줄: 종류 네모 · 이름과 설명 · 올린 파일과 상태 칩 · ✕(지우기)
 // 안 올린 줄: 줄 전체가 점선 칸 — 누르거나 파일을 끌어다 놓으면 올림. 못 올리거나 못 지웠으면 줄 아래에 빨간 문장
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { DocumentResponse, DocumentType } from '@/types/api';
 import {
@@ -29,6 +29,7 @@ interface UploadCardProps {
   rowError: RowError | null;
   onUpload: (type: DocumentType, file: File) => void;
   onDelete: (document: DocumentResponse) => void;
+  extraRow?: ReactNode; // 목록 끝에 붙는 줄 (발표 대본 올리기 — 문서 종류가 아니라 개수에는 안 셈)
 }
 
 export function UploadCard({
@@ -38,6 +39,7 @@ export function UploadCard({
   rowError,
   onUpload,
   onDelete,
+  extraRow,
 }: UploadCardProps) {
   return (
     <section className={styles.card}>
@@ -72,6 +74,7 @@ export function UploadCard({
             />
           );
         })}
+        {extraRow}
       </ul>
     </section>
   );

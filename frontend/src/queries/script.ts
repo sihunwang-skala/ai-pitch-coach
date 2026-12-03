@@ -1,8 +1,9 @@
 // src/queries/script.ts — 발표 스크립트 조회·저장·AI로 고치기 훅
 import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
+import { getScript, importScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
+import { runDraft } from '@/pages/Script/draftBlank';
 import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 
 const IMAGE_POLL_MS = 5000; // 장표 그림을 기다리며 다시 받는 간격
@@ -88,5 +89,41 @@ export function useRewriteSlideMutation(proposalId: number) {
   return useMutation({
     mutationFn: (input: RewriteSlideInput) =>
       rewriteScriptSlide(proposalId, input.slideNo, input.mode),
+  });
+}
+
+// 발표 대본 파일 올리기 (자료 올리기) — 넣은 뒤 스크립트를 다시 받음
+export function useImportScriptMutation(proposalId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => importScript(proposalId, file),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.script(proposalId) }),
+  });
+}
+
+// AI 초안 만들기 진행 — 몇 장 중 몇 장째인지
+export interface DraftProgress {
+  done: number;
+  total: number;
+}
+
+// 빈 장마다 AI 초안 쓰기 (스크립트 화면). 장표 글·제안서·RFP를 읽고 쓰는 '이 장 다시 쓰기'(REWRITE)를 빈 장에 차례로 부르고 저장
+// 순서·건너뛰기·멈춤 규칙은 pages/Script/draftBlank.ts. 장마다 하루 한도(SCRIPT_REWRITE, 팀 전체 100번)를 한 번씩 씀
+export function useDraftBlankSlidesMutation(
+  proposalId: number,
+  onProgress: (progress: DraftProgress) => void,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (slideNos: number[]) =>
+      runDraft(slideNos, {
+        draft: async (slideNo) => (await rewriteScriptSlide(proposalId, slideNo, 'REWRITE')).text,
+        save: async (slideNo, text) => {
+          await queryClient.cancelQueries({ queryKey: queryKeys.script(proposalId) });
+          const saved = await updateScriptSlide(proposalId, slideNo, text);
+          queryClient.setQueryData(queryKeys.script(proposalId), saved);
+        },
+        onProgress: (done, total) => onProgress({ done, total }),
+      }),
   });
 }
