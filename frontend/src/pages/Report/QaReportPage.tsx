@@ -16,6 +16,7 @@ import { useQaReportQuery, useSavedQaReportQuery } from '@/queries/qaReport';
 import { parseId } from '@/utils/params';
 import { QaReportLoading, QaReportSkeleton } from './components/QaReportLoading';
 import { QaReportView } from './components/QaReportView';
+import { isSamePractice } from './qaReportRules';
 import styles from './components/QaReport.module.css';
 
 export function QaReportPage() {
@@ -50,6 +51,9 @@ function SavedQaReport({ proposalId, reportId }: { proposalId: number; reportId:
 
 function QaReport({ proposalId, target }: { proposalId: number; target?: QaReportTarget }) {
   const { data, isError, refetch } = useQaReportQuery(proposalId, { target });
+  // 종료 직후 연 리포트(talkId·practice)도 지금 마지막 연습이면 다음 회차 질문을 고를 수 있게 — 마지막 연습 리포트와 비교
+  // (예전에는 이 주소면 늘 읽기 전용이라, 연습을 끝내고 바로 온 리포트에서 + · 체크 · [다음 회차에 넣기]가 모두 꺼져 있었음)
+  const { data: latest } = useQaReportQuery(proposalId, { enabled: target !== undefined });
 
   // 받아 둔 리포트가 있으면 다시 받기가 실패해도 그대로 보여 줌 (React Query는 실패해도 data를 둠 — 인서 님 #199 1).
   // 채점 중 1.5초마다 받다 한 번 실패해도 채점 중 화면 그대로, 다음 받기에서 이어짐
@@ -70,7 +74,10 @@ function QaReport({ proposalId, target }: { proposalId: number; target?: QaRepor
         key={`${target?.talkId ?? ''}-${data.report.practice}`}
         proposalId={proposalId}
         report={data.report}
-        readOnly={target !== undefined}
+        readOnly={
+          target !== undefined &&
+          !(latest?.status === 'READY' && isSamePractice(data.report, latest.report))
+        }
       />
     );
   }

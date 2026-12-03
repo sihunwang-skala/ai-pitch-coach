@@ -743,6 +743,8 @@ export interface QaReportHistoryItem {
   reportId: number; // GET /qa/report/saved/{reportId}로 그 연습 리포트를 받음
   practice: number; // Q&A 서버의 연습 번호 (발표가 바뀌면 1부터 다시일 수 있어 화면에는 날짜로 보여 줌)
   practicedAt: string; // 연습이 끝난 시각 (한국 시간), 예 '2026-12-02T16:21:03'
+  talkId?: string; // 그 연습의 발표 번호 — 종료 직후 연 리포트(talkId·practice)가 목록의 어느 줄인지 찾을 때
+  round?: number; // 이 제안에서 몇 번째 연습인지 (1부터, 끝난 순서). 화면은 'N회차'로 보여 줌
 }
 
 export interface QaReportResponse {

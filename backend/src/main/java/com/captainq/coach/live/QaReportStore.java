@@ -34,6 +34,12 @@ public class QaReportStore {
                                 proposalRepository.getReferenceById(proposalId), stateJson)));
     }
 
+    // 이 제안의 저장한 연습 리포트 수 — 연습 목록의 'N회차'
+    @Transactional(readOnly = true)
+    public long countReports(Long proposalId) {
+        return qaReportRepository.countByProposalId(proposalId);
+    }
+
     @Transactional(readOnly = true)
     public Optional<String> findReport(Long proposalId, String talkId, int practice) {
         return qaReportRepository.findByProposalIdAndTalkIdAndPractice(proposalId, talkId, practice)

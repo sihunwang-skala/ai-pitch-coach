@@ -46,7 +46,12 @@ it('지정 연습의 미답변도 보여 주되 질문 선택은 최신 리포�
   expect(pinned).toMatch(
     /href="\/proposals\/101\/qa-report"[^>]*>최신 리포트에서 다음 연습 질문 고르기/,
   );
+  expect(pinned).toMatch(/<input type="checkbox"[^>]*disabled/);
   const latest = render(false);
-  expect(latest).not.toMatch(/<button[^>]*disabled[^>]*>다음 회차에 넣기/);
+  // 처음에는 아무것도 안 골라서(모두 +) 넣기 버튼은 꺼져 있지만, 체크 칸은 눌러서 고를 수 있음 (12/3 피드백)
+  expect(latest).toMatch(/<button[^>]*disabled[^>]*>다음 회차에 넣기 \(0\)/);
+  expect(latest).not.toMatch(/<input type="checkbox"[^>]*disabled/);
+  expect(latest).not.toMatch(/<input type="checkbox"[^>]*checked/);
+  expect(latest).not.toContain('✓');
   expect(latest).not.toContain('최신 리포트에서 다음 연습 질문 고르기');
 });
