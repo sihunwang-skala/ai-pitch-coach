@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -110,9 +111,14 @@ public class S3ObjectStorage implements ObjectStorage {
 
     @Override
     public String createDownloadUrl(String key) {
+        return createDownloadUrl(key, properties.downloadUrlTtl());
+    }
+
+    @Override
+    public String createDownloadUrl(String key, Duration ttl) {
         try {
             return presigner.presignGetObject(GetObjectPresignRequest.builder()
-                            .signatureDuration(properties.downloadUrlTtl())
+                            .signatureDuration(ttl)
                             .getObjectRequest(GetObjectRequest.builder().bucket(bucket).key(key).build())
                             .build())
                     .url().toString();

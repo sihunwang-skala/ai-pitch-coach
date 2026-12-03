@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -50,6 +51,11 @@ public class LocalObjectStorage implements ObjectStorage {
 
     @Override
     public String createDownloadUrl(String key) {
+        return localUrl(key);
+    }
+
+    @Override
+    public String createDownloadUrl(String key, Duration ttl) { // 로컬 가짜 저장소 주소는 만료가 없음
         return localUrl(key);
     }
 

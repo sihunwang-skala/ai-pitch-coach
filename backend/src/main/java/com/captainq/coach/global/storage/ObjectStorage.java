@@ -1,6 +1,7 @@
 package com.captainq.coach.global.storage;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,9 @@ public interface ObjectStorage {
 
     // 이 키의 파일을 받을 수 있는 임시 주소 발급 (presigned GET) — 다시 보기, 엔진 분석에 씀
     String createDownloadUrl(String key);
+
+    // createDownloadUrl과 같지만 유효 시간을 정함 — 부분 연습 녹음을 엔진에 넘길 때 300초만 (W-B5 C6)
+    String createDownloadUrl(String key, Duration ttl);
 
     // 실제로 올라간 파일 크기. 파일이 없으면 empty — 업로드 완료 확인에 씀
     Optional<Long> findSize(String key);

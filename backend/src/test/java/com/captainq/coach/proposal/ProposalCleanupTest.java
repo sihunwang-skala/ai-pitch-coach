@@ -173,6 +173,20 @@ class ProposalCleanupTest {
     }
 
     @Test
+    void 부분_연습_녹음_폴더도_주소가_끝나고_여유를_둔_뒤에_한_번_더_지움() { // W-B5 C6
+        LocalDateTime before = LocalDateTime.now();
+
+        List<ProposalCleanupTask> tasks = cleanup.latePracticeFolderTasks(7L, List.of(3L, 4L));
+
+        assertThat(tasks).extracting(ProposalCleanupTask::getTarget).containsExactly("practices/3/", "practices/4/");
+        assertThat(tasks).allSatisfy(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getNextAttemptAt()).isAfterOrEqualTo(before.plusMinutes(15).plus(ProposalCleanup.LATE_UPLOAD_MARGIN));
+        });
+        assertThat(cleanup.uploadUrlLiveSince()).isBeforeOrEqualTo(LocalDateTime.now().minusMinutes(15));
+    }
+
+    @Test
     void 업로드_중인_영상이_없으면_늦은_작업이_없음() {
         Video oldUploaded = video(5L, VideoStatus.UPLOADED, LocalDateTime.now().minusHours(1));
 

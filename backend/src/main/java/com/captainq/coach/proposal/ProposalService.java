@@ -15,6 +15,7 @@ import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.live.LiveSessionRepository;
 import com.captainq.coach.live.QaReportRepository;
+import com.captainq.coach.practice.PracticeRepository;
 import com.captainq.coach.proposal.dto.ProposalCreateRequest;
 import com.captainq.coach.proposal.dto.ProposalDetailResponse;
 import com.captainq.coach.proposal.dto.ProposalSummaryResponse;
@@ -50,6 +51,7 @@ public class ProposalService {
     private final ScriptSlideRepository scriptSlideRepository; // 발표 스크립트
     private final LiveSessionRepository liveSessionRepository; // 녹화 중 받아쓰기 세션 (줄은 DB가 같이 지움, 번호만 읽음)
     private final QaReportRepository qaReportRepository;       // 질의응답 리포트 (줄은 DB가 같이 지움, 발표 번호만 읽음)
+    private final PracticeRepository practiceRepository;       // 부분 연습 (줄은 DB가 같이 지움, 녹음 폴더 회차만 읽음)
     private final ProposalCleanup proposalCleanup; // 지울 파일·Q&A 발표를 기록하고 커밋 뒤 지움 (실패하면 다시 시도)
     private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
     private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
@@ -119,7 +121,10 @@ public class ProposalService {
         // 지울 파일 키를 DB 줄을 지우기 전에 모아 둠 — 줄을 지운 뒤에는 키를 알 수 없음. 영상과 문서는 지우는 저장소가 달라 따로
         List<Video> videos = videoRepository.findAllByAttemptProposalId(id);
         // 업로드 주소가 아직 살아 있을 수 있는 영상의 회차 폴더는 주소가 끝난 뒤 한 번 더 지움 (늦게 도착하는 영상, ProposalCleanup)
-        List<ProposalCleanupTask> lateVideoTasks = proposalCleanup.lateVideoFolderTasks(id, videos);
+        List<ProposalCleanupTask> lateVideoTasks = new ArrayList<>(proposalCleanup.lateVideoFolderTasks(id, videos));
+        // 부분 연습 녹음도 같은 이유로 (practices/{회차}/, W-B5). 연습 줄은 회차를 지우면 FK(ON DELETE CASCADE)로 같이 지워짐
+        lateVideoTasks.addAll(proposalCleanup.latePracticeFolderTasks(id, practiceRepository.findAttemptIdsWithLiveUpload(
+                id, proposalCleanup.uploadUrlLiveSince())));
         List<Document> documents = documentRepository.findAllByProposalId(id);
 
         List<String> videoKeys = new ArrayList<>();
@@ -163,7 +168,10 @@ public class ProposalService {
                 "proposals/staging/" + id + "/",  // 주소만 받고 완료하지 않은 문서 업로드
                 SlidePreview.folderOf(id)));      // 장표 그림 (모든 버전)
         attempts.stream().map(Attempt::getId).filter(attemptId -> attemptId != null)
-                .forEach(attemptId -> folders.add("videos/" + attemptId + "/")); // 회차의 영상·timeline (videos/{회차}/{영상}/…)
+                .forEach(attemptId -> {
+                    folders.add("videos/" + attemptId + "/");    // 회차의 영상·timeline (videos/{회차}/{영상}/…)
+                    folders.add("practices/" + attemptId + "/"); // 회차의 부분 연습 녹음 (practices/{회차}/{연습}.{확장자})
+                });
 
         // DB 줄 지우기 — 가리키는 쪽을 먼저 (영상 → 회차 → 문서·질문·메시지 → 제안). 순서가 바뀌면 FK 제약에 걸림
         // 받아쓰기 세션·질의응답 리포트·다시 출제 기록(live_session, qa_report, qa_review_state)은 FK가 ON DELETE CASCADE라 제안과 같이 지워짐
