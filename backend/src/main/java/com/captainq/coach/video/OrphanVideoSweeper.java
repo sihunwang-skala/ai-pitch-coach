@@ -4,15 +4,20 @@ import com.captainq.coach.attempt.Attempt;
 import com.captainq.coach.attempt.AttemptRepository;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.StorageDeleteException;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -30,34 +35,70 @@ import java.util.Set;
  * 회차가 살아 있으면 건드리지 않으니 올리는 중인 정상 영상과 부딪히지 않음. 회차 취소로 남은 폴더도 같이 치워짐.
  * 숫자가 아닌 폴더(videos/engine-archive/ 등)는 회차 폴더가 아니라서 건드리지 않음.
  * 백엔드가 여러 개면 같이 돌 수 있지만 지우기는 결과가 같아 괜찮음
+ *
+ * 되돌릴 수 없는 삭제라 안전장치 셋 (#290 승민 님·지원 님 재리뷰):
+ *  1. 기본 꺼짐 — 배포 환경 변수 VIDEO_SWEEP_ENABLED=true일 때만 빈이 생김. 로컬에서 S3를 켠 채 띄워도(버킷 기본값이 팀 버킷) 안 돎
+ *  2. 한 번에 지우는 양 상한 — DB에 회차가 하나도 없거나, 지울 후보가 max-delete개를 넘거나, 폴더가 충분히 많은데
+ *     후보가 max-ratio를 넘으면 하나도 안 지우고 log.error만 (빈 DB·다른 DB를 가리킨 경우 모든 폴더가 "회차 없음"이 됨)
+ *  3. 전용 스케줄러(스레드 하나) — S3 목록·삭제가 늦어도 기본 스케줄러의 분석 상태 확인·제안 정리 재시도가 밀리지 않게
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(prefix = "video-sweep", name = "enabled", havingValue = "true")
 public class OrphanVideoSweeper {
 
     static final String VIDEO_ROOT = "videos/";
     private static final int ID_BATCH = 1000; // DB에서 회차가 있는지 한 번에 묻는 개수
+    // 폴더가 이보다 적으면 비율 상한은 안 봄 (회차가 몇 개뿐인 팀에서 한 개만 지워도 50%가 넘어서)
+    static final int RATIO_MIN_FOLDERS = 10;
 
     private final ObjectStorage objectStorage;
     private final AttemptRepository attemptRepository;
     private final Duration grace;
+    private final int maxDelete;
+    private final double maxRatio;
     private final Clock clock;
+    private final String cron;
+    private ThreadPoolTaskScheduler scheduler; // 켜질 때 만들고 꺼질 때 멈춤. 빈으로 두면 기본 스케줄러를 대신하게 돼서 안에서만
 
     @Autowired
     public OrphanVideoSweeper(ObjectStorage objectStorage, AttemptRepository attemptRepository,
-                              @Value("${video-sweep.grace}") Duration grace) {
-        this(objectStorage, attemptRepository, grace, Clock.systemUTC());
+                              @Value("${video-sweep.grace}") Duration grace,
+                              @Value("${video-sweep.max-delete}") int maxDelete,
+                              @Value("${video-sweep.max-ratio}") double maxRatio,
+                              @Value("${video-sweep.cron}") String cron) {
+        this(objectStorage, attemptRepository, grace, maxDelete, maxRatio, Clock.systemUTC(), cron);
     }
 
     // 시험에서 시각을 정하려고
-    OrphanVideoSweeper(ObjectStorage objectStorage, AttemptRepository attemptRepository, Duration grace, Clock clock) {
+    OrphanVideoSweeper(ObjectStorage objectStorage, AttemptRepository attemptRepository, Duration grace,
+                       int maxDelete, double maxRatio, Clock clock, String cron) {
         this.objectStorage = objectStorage;
         this.attemptRepository = attemptRepository;
         this.grace = grace;
+        this.maxDelete = maxDelete;
+        this.maxRatio = maxRatio;
         this.clock = clock;
+        this.cron = cron;
     }
 
-    @Scheduled(cron = "${video-sweep.cron}", zone = "Asia/Seoul")
+    @PostConstruct
+    void start() {
+        scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("video-sweep-");
+        scheduler.initialize();
+        scheduler.schedule(this::sweepScheduled, new CronTrigger(cron, ZoneId.of("Asia/Seoul")));
+        log.info("지운 회차 영상 폴더 정리를 켬: cron={} grace={} maxDelete={} maxRatio={}", cron, grace, maxDelete, maxRatio);
+    }
+
+    @PreDestroy
+    void stop() {
+        if (scheduler != null) {
+            scheduler.shutdown();
+        }
+    }
+
     public void sweepScheduled() {
         try {
             sweep();
@@ -66,24 +107,37 @@ public class OrphanVideoSweeper {
         }
     }
 
-    // 지운 폴더 수를 돌려줌
+    // 지운 폴더 수를 돌려줌. 안전장치에 걸리면 하나도 안 지우고 0
     int sweep() {
+        // DB가 비었으면(빈 DB·다른 DB를 가리킴) 모든 폴더가 "회차 없음"이 됨 → 목록도 받지 않고 끝
+        if (attemptRepository.count() == 0) {
+            log.error("지운 회차 영상 폴더 정리를 멈춤: DB에 회차가 하나도 없어요 (빈 DB·다른 DB를 가리키는지 확인)");
+            return 0;
+        }
         List<Long> folderIds = new ArrayList<>();
         for (String name : objectStorage.listFolders(VIDEO_ROOT)) {
             attemptIdOf(name).ifPresent(folderIds::add);
         }
         Set<Long> living = livingAttemptIds(folderIds);
+        List<Long> orphans = folderIds.stream().filter(id -> !living.contains(id)).toList();
+        if (exceedsLimit(orphans.size(), folderIds.size())) {
+            log.error("지운 회차 영상 폴더 정리를 멈춤: 후보가 너무 많아요 candidates={} folders={} maxDelete={} maxRatio={}",
+                    orphans.size(), folderIds.size(), maxDelete, maxRatio);
+            return 0;
+        }
         Instant cutoff = clock.instant().minus(grace);
         int deleted = 0;
-        for (Long attemptId : folderIds) {
-            if (living.contains(attemptId)) {
-                continue;
-            }
+        int deferred = 0; // 회차는 없는데 마지막 파일이 grace 안이라 다음 번으로 미룬 수
+        for (Long attemptId : orphans) {
             String folder = VIDEO_ROOT + attemptId + "/";
             try {
                 Optional<Instant> latest = objectStorage.latestModified(folder);
                 // 마지막 파일이 grace 안에 쓰였으면 다음 번에 (방금 지운 회차·막 도착한 파일). 파일이 없으면 지울 것도 없음
-                if (latest.isEmpty() || latest.get().isAfter(cutoff)) {
+                if (latest.isEmpty()) {
+                    continue;
+                }
+                if (latest.get().isAfter(cutoff)) {
+                    deferred++;
                     continue;
                 }
                 objectStorage.deleteAll(folder);
@@ -95,10 +149,18 @@ public class OrphanVideoSweeper {
                         attemptId, e.getClass().getSimpleName());
             }
         }
-        if (deleted > 0) {
-            log.info("지운 회차의 영상 폴더 정리: count={}", deleted);
-        }
+        // 배포 다음 날 동작했는지 보려고 늘 남김 (#290 승민 님)
+        log.info("지운 회차의 영상 폴더 정리: folders={} candidates={} deleted={} deferred={}",
+                folderIds.size(), orphans.size(), deleted, deferred);
         return deleted;
+    }
+
+    // 후보가 절대 개수 상한을 넘거나, 폴더가 충분히 많은데 비율 상한을 넘으면 true
+    boolean exceedsLimit(int candidates, int folders) {
+        if (candidates > maxDelete) {
+            return true;
+        }
+        return folders >= RATIO_MIN_FOLDERS && candidates > maxRatio * folders;
     }
 
     private Set<Long> livingAttemptIds(List<Long> ids) {

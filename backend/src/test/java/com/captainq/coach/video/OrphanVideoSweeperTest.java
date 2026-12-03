@@ -19,11 +19,14 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyIterable;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -47,11 +50,13 @@ class OrphanVideoSweeperTest {
     }
 
     private OrphanVideoSweeper sweeper(ObjectStorage storage, Instant now) {
-        return new OrphanVideoSweeper(storage, attemptRepository, GRACE, Clock.fixed(now, ZoneOffset.UTC));
+        return new OrphanVideoSweeper(storage, attemptRepository, GRACE, 50, 0.5, Clock.fixed(now, ZoneOffset.UTC),
+                "0 30 4 * * *");
     }
 
-    // 회차 id 중 livingIds만 DB에 있다고 답함
+    // 회차 id 중 livingIds만 DB에 있다고 답함. DB 전체 회차 수는 1 이상 (다른 회차가 있는 평소 DB)
     private void living(Long... livingIds) {
+        when(attemptRepository.count()).thenReturn(100L);
         when(attemptRepository.findAllById(anyIterable())).thenAnswer(invocation -> {
             Iterable<Long> asked = invocation.getArgument(0);
             List<Long> alive = List.of(livingIds);
@@ -129,5 +134,60 @@ class OrphanVideoSweeperTest {
         assertThat(OrphanVideoSweeper.attemptIdOf("0")).isEmpty();
         assertThat(OrphanVideoSweeper.attemptIdOf("")).isEmpty();
         assertThat(OrphanVideoSweeper.attemptIdOf("99999999999999999999")).isEmpty();
+    }
+
+    // ── 안전장치 (#290 승민 님·지원 님 재리뷰) ──
+
+    @Test
+    void DB에_회차가_하나도_없으면_목록도_안_받고_아무것도_안_지움() {
+        ObjectStorage storage = mock(ObjectStorage.class);
+        when(attemptRepository.count()).thenReturn(0L);
+
+        assertThat(sweeper(storage, NOW).sweep()).isZero();
+
+        verify(storage, never()).listFolders(anyString());
+        verify(storage, never()).deleteAll(anyString());
+    }
+
+    @Test
+    void 후보가_max_delete를_넘으면_하나도_안_지움() {
+        ObjectStorage storage = mock(ObjectStorage.class);
+        List<String> folders = IntStream.rangeClosed(1, 51).mapToObj(String::valueOf).toList();
+        when(storage.listFolders("videos/")).thenReturn(folders);
+        living(); // 51개 모두 DB에 없음
+
+        assertThat(sweeper(storage, NOW).sweep()).isZero();
+
+        verify(storage, never()).deleteAll(anyString());
+    }
+
+    @Test
+    void 폴더가_10개_이상이고_후보가_절반을_넘으면_하나도_안_지움() {
+        ObjectStorage storage = mock(ObjectStorage.class);
+        when(storage.listFolders("videos/")).thenReturn(
+                List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"));
+        living(1L, 2L, 3L, 4L); // 6개가 후보 → 60%
+
+        assertThat(sweeper(storage, NOW).sweep()).isZero();
+
+        verify(storage, never()).deleteAll(anyString());
+    }
+
+    @Test
+    void 폴더가_적으면_비율은_안_보고_지움() throws Exception {
+        write("videos/3/12/original.mp4", NOW.minus(Duration.ofDays(1)));
+        living(); // 폴더 1개, 후보 1개 = 100%지만 폴더가 적어서 비율 상한은 안 봄
+
+        assertThat(sweeper(storage(), NOW).sweep()).isEqualTo(1);
+    }
+
+    @Test
+    void 상한_판정() {
+        OrphanVideoSweeper sweeper = sweeper(mock(ObjectStorage.class), NOW);
+        assertThat(sweeper.exceedsLimit(50, 1000)).isFalse();
+        assertThat(sweeper.exceedsLimit(51, 1000)).isTrue();
+        assertThat(sweeper.exceedsLimit(5, 10)).isFalse(); // 딱 절반은 괜찮음
+        assertThat(sweeper.exceedsLimit(6, 10)).isTrue();
+        assertThat(sweeper.exceedsLimit(5, 9)).isFalse(); // 폴더 10개 미만은 비율 안 봄
     }
 }
