@@ -447,7 +447,7 @@ export interface UserResponse {
 // POST  /api/proposals       요청 ProposalCreateRequest → 응답 ProposalCreateResponse
 // GET   /api/proposals/{id}  응답 ProposalDetailResponse
 // PATCH /api/proposals/{id}  요청 ProposalUpdateRequest → 응답 본문 없음(204) → 상세를 다시 조회
-// 제안 전략 (발표 종류) — 공격적·설득형 / 청중 참여형 / 기업 발표. 이름은 constants/presentationStrategy.ts
+// 제안 전략 (발표 종류) — 설득형 제안 발표 / 청중 참여형 발표 / 기업 발표(예전 값). 이름은 constants/presentationStrategy.ts
 export type PresentationStrategy = 'PERSUASIVE' | 'ENGAGEMENT' | 'CORPORATE';
 
 export interface ProposalCreateRequest {
