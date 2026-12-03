@@ -98,6 +98,29 @@ def test_answer_budget_stops_before_another_transcription(voice, monkeypatch):
         assert stt.calls == calls
 
 
+def test_daily_audio_limit_survives_new_voice_ticket(voice):
+    c, stt, _ = voice
+    c.app.state.talks.voice_usage.limit = len(LOUD)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws)
+        s.send("AUTH", ticket=ticket(c))
+        s.send("START")
+        s.until_done()
+        s.answer(seconds=1)
+        s.until_done()
+        end_receipt(s)
+    with c.websocket_connect("/ws/voice") as ws:
+        s = Screen(ws)
+        s.send("AUTH", ticket=ticket(c))
+        s.send("START")
+        s.until_done()
+        s.send("START_ANSWER")
+        calls = stt.calls
+        ws.send_bytes(LOUD)
+        assert "오늘" in s.until(lambda e: e["type"] == "ERROR")[-1]["message"]
+        assert stt.calls == calls
+
+
 def end_receipt(s):
     s.send("END_SESSION", report_ack=True)
     return s.until(lambda e: e["type"] == "SESSION_ENDING")[-1]

@@ -3,7 +3,7 @@ Every operation returns (HTTP status, body). Resending the same request is harml
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time, weakref
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER
@@ -26,6 +26,29 @@ MAX_PENDING_PER_TALK = 6
 MAX_PENDING_PER_ACCOUNT = 8
 MAX_TALKS_PER_ACCOUNT = 8
 MAX_VOICES_PER_ACCOUNT = 2
+
+
+class DailyVoiceUsage:
+    """PCM input budget shared by all practices of an account in the single Q&A worker."""
+    KST = timezone(timedelta(hours=9))
+
+    def __init__(self, seconds):
+        if seconds < 0:
+            raise ValueError("QA_DAILY_AUDIO_SECONDS must be non-negative")
+        self.limit = seconds * 16_000 * 2
+        self.day = None
+        self.used = {}
+
+    def admit(self, owner, size):
+        day = datetime.now(self.KST).date()
+        if self.day != day:
+            self.used.clear()
+            self.day = day
+        total = self.used.get(owner, 0) + size
+        if total > self.limit:
+            return False
+        self.used[owner] = total
+        return True
 
 
 class AccountBudget:
@@ -139,6 +162,7 @@ class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
         self.talks: dict[str, Talk] = {}; self.tickets: dict = {}; self.max_talks = max_talks; self.idle_s = idle_s
         self.pending_ingest: set = set()
+        self.voice_usage = DailyVoiceUsage(int(os.environ.get("QA_DAILY_AUDIO_SECONDS", "7200")))
         self.accounts = weakref.WeakValueDictionary()
         self.model_slots = asyncio.Semaphore(16)
         self.caller = caller            # tests pass their own; the default calls OpenAI

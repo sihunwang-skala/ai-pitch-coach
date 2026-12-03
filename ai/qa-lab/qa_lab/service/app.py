@@ -132,7 +132,11 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                     if session.state in ("ending", "closed"): break
                     talk.used = __import__("time").monotonic()
                     if m.get("bytes") is not None:
-                        if len(m["bytes"]) <= MAX_FRAME: await session.audio(m["bytes"])
+                        audio = m["bytes"]
+                        if audio and len(audio) <= MAX_FRAME and session.state == "listening":
+                            if not talks.voice_usage.admit(talk.owner, len(audio)):
+                                return await fail("오늘 이 계정의 음성 입력 시간을 모두 사용했어요")
+                            await session.audio(audio)
                         continue
                     if not isinstance(d, dict): continue
                     if d.get("cmd") == "START_ANSWER" and session.state in ("asking", "waiting"):
