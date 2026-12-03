@@ -51,7 +51,7 @@ public class EngineClient {
 
     // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
     private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
-    private final RestClient engineSlowRestClient;  // AI를 부르는 호출 (응답 2분): 메시지 자동 추출, AI 코치
+    private final RestClient engineSlowRestClient;  // 오래 걸리는 호출 (응답 2분): 메시지 자동 추출, AI 코치, 문서 글 뽑기
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
     public List<EngineReportRow> fetchReports() {
@@ -273,7 +273,9 @@ public class EngineClient {
             }
         });
         try {
-            Map<?, ?> extracted = engineRestClient.post()
+            // 2분짜리로: 300MB까지 받게 되면서(#311) 큰 PDF·HWP는 쪽마다 뽑는 데 30초를 넘길 수 있음. 넘기면 ENGINE_UNAVAILABLE이라
+            // 버전을 기록하지 않아 ensureProject를 부를 때마다(분석·질의응답 시작·코치…) 다시 받고 다시 보냄 (#311 승민 님)
+            Map<?, ?> extracted = engineSlowRestClient.post()
                     .uri("/api/extract")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)

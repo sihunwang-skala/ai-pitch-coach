@@ -1,4 +1,4 @@
-// 자료 올리기 — 올리기 전 크기 확인 (RFP·제안서 80MB, 발표 자료 300MB) · 질의응답에 필요한 제안서 안내
+// 자료 올리기 — 올리기 전 크기 확인 (RFP·제안서·발표 자료 모두 300MB) · 질의응답에 필요한 제안서 안내
 import { describe, expect, it } from 'vitest';
 import type { DocumentResponse, ExtractStatus } from '@/types/api';
 import {
@@ -14,27 +14,28 @@ import { getNextStepTitle } from './sideCards';
 const MB = 1024 * 1024;
 
 describe('checkDocumentSize', () => {
-  it('종류마다 한도가 다름 — RFP·제안서는 엔진 글 뽑기 한도와 같은 80MB, 발표 자료는 300MB', () => {
-    expect(MAX_DOCUMENT_MB).toEqual({ PROPOSAL_DOC: 80, RFP: 80, SLIDES: 300 });
+  it('RFP·제안서·발표 자료 모두 300MB — 엔진 글 뽑기 한도(320MB)보다 작음', () => {
+    expect(MAX_DOCUMENT_MB).toEqual({ PROPOSAL_DOC: 300, RFP: 300, SLIDES: 300 });
   });
 
   it('한도까지는 올림', () => {
     expect(checkDocumentSize('RFP', 1 * MB)).toBeNull();
-    expect(checkDocumentSize('RFP', 80 * MB)).toBeNull();
-    expect(checkDocumentSize('PROPOSAL_DOC', 80 * MB)).toBeNull();
+    expect(checkDocumentSize('RFP', 300 * MB)).toBeNull();
+    expect(checkDocumentSize('PROPOSAL_DOC', 300 * MB)).toBeNull();
     expect(checkDocumentSize('SLIDES', 300 * MB)).toBeNull();
   });
 
-  it('발표 자료는 80MB를 넘어도 올림', () => {
-    expect(checkDocumentSize('SLIDES', 80 * MB + 1)).toBeNull();
+  it('RFP·제안서도 예전 한도 80MB를 넘어도 올림', () => {
+    expect(checkDocumentSize('RFP', 80 * MB + 1)).toBeNull();
+    expect(checkDocumentSize('PROPOSAL_DOC', 80 * MB + 1)).toBeNull();
   });
 
   it('한도를 넘으면 보내지 않고 종류에 맞는 문장으로 알림', () => {
-    expect(checkDocumentSize('RFP', 80 * MB + 1)).toBe(
-      '파일이 너무 커요. RFP·제안서는 80MB까지 올릴 수 있어요',
+    expect(checkDocumentSize('RFP', 300 * MB + 1)).toBe(
+      '파일이 너무 커요. RFP·제안서는 300MB까지 올릴 수 있어요',
     );
-    expect(checkDocumentSize('PROPOSAL_DOC', 80 * MB + 1)).toBe(
-      '파일이 너무 커요. RFP·제안서는 80MB까지 올릴 수 있어요',
+    expect(checkDocumentSize('PROPOSAL_DOC', 300 * MB + 1)).toBe(
+      '파일이 너무 커요. RFP·제안서는 300MB까지 올릴 수 있어요',
     );
     expect(checkDocumentSize('SLIDES', 300 * MB + 1)).toBe(
       '파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요',

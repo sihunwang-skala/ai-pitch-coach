@@ -59,7 +59,7 @@ public class DocumentUploader {
     public DocumentUploadResponse requestUpload(Long proposalId, DocumentUploadRequest request) {
         documentService.requireProposal(proposalId);
         DocumentService.validateFileName(request.type(), request.fileName());
-        DocumentStorage.requireSize(request.type(), request.sizeBytes()); // RFP·제안서 80MB, 발표 자료 300MB
+        DocumentStorage.requireSize(request.type(), request.sizeBytes()); // RFP·제안서·발표 자료 모두 300MB
         String key = documentStorage.newUploadKey(proposalId, request.type(), request.fileName());
         PresignedUpload upload = documentStorage.createUploadUrl(key, request.sizeBytes());
         return new DocumentUploadResponse(key, upload.url(), upload.headers(),
