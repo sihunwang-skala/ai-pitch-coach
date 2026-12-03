@@ -60,17 +60,17 @@ describe('getDocumentNotice', () => {
       '제안서를 올려야 발표 리허설을 할 수 있어요',
     );
     expect(getDocumentNotice([slides], 'script')).toBe(
-      '제안서를 올려야 스크립트 초안을 만들 수 있어요',
+      '제안서를 올려야 발표 스크립트를 수정할 수 있어요',
     );
   });
 
   it('스크립트 초안은 발표 자료도 있어야 함 — 빠진 것을 모두 알려 줌', () => {
     const proposal = doc('PROPOSAL_DOC', 'DONE');
     expect(getDocumentNotice([proposal], 'script')).toBe(
-      '발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+      '발표 자료를 올려야 발표 스크립트를 수정할 수 있어요',
     );
     expect(getDocumentNotice([], 'script')).toBe(
-      '제안서와 발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+      '제안서와 발표 자료를 올려야 발표 스크립트를 수정할 수 있어요',
     );
     // 리허설·질의응답은 발표 자료가 없어도 막지 않음
     expect(getDocumentNotice([proposal], 'rehearsal')).toBeNull();
@@ -86,7 +86,7 @@ describe('getDocumentNotice', () => {
       '제안서를 읽지 못했어요. 다시 올려야 발표 리허설을 할 수 있어요',
     );
     expect(getDocumentNotice([failed], 'script')).toBe(
-      '제안서를 읽지 못했어요. 제안서와 발표 자료를 올려야 스크립트 초안을 만들 수 있어요',
+      '제안서를 읽지 못했어요. 제안서와 발표 자료를 올려야 발표 스크립트를 수정할 수 있어요',
     );
   });
 

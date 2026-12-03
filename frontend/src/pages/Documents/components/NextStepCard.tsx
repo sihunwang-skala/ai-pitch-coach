@@ -47,7 +47,7 @@ export function NextStepCard({ proposalId, documents, requirement }: NextStepCar
         disabled={scriptNotice !== null}
         onClick={handleGoScript}
       >
-        스크립트 초안 만들기
+        발표 스크립트 수정하기
       </button>
       {scriptNotice !== null && <p className={styles.notice}>{scriptNotice}</p>}
       <button
