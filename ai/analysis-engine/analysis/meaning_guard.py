@@ -185,8 +185,12 @@ def compare(source, said):
         # "정확도는 90%이고 응답률은 95%" → "정확도는 95%이고 응답률은 90%"는 값은 다 있지만 짝이 바뀜. 지표 하나뿐인 문장은 안 봄(의역 허용)
         metrics = {n["metric"] for n in f["nums"] if n["metric"]}
         paired = len(f["nums"]) >= 2 and len(metrics) >= 2
+        seen = {}  # 같은 값·단위가 한 문장에 여러 번이면 나온 순서대로 짝(첫 번째에만 몰지 않게)
         for n in f["nums"]:
             same = [m for m in hit_nums if m["u"] == n["u"] and abs(m["v"] - n["v"]) < 1e-9]
+            k = seen.get((n["v"], n["u"]), 0)
+            seen[(n["v"], n["u"])] = k + 1
+            same = same[k:] or same[-1:]
             if not same:
                 other = [m for m in hit_nums if m["u"] == n["u"]]
                 if other:

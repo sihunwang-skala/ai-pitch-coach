@@ -76,6 +76,11 @@ check("②-2 지표와 값의 짝이 바뀜", bool(G.changed_conditions("정확�
 check("②-2 짝 그대로 순서만 바꿈은 통과", G.changed_conditions("정확도는 90%이고 응답률은 95%입니다.", "응답률은 95%이고 정확도는 90%입니다."), [])
 check("②-2 '95% 이상' → '95% 넘게'는 경계 변경", G.compare("정답률은 95% 이상이어야 합니다", "정답률은 95% 넘게 나와야 합니다")["changed"],
       ["95% 이상 → 95% 초과"])
+check("②-2 같은 값이 다른 지표로 두 번 나와도 자기 자신과는 통과",
+      G.changed_conditions("사업 기간 6개월: 1~2개월 정리, 5~6개월 전체 부서 확대", "사업 기간 6개월: 1~2개월 정리, 5~6개월 전체 부서 확대"), [])
+for f in ("hanbit_script.txt", "hanbit_proposal.txt"):  # 한빛시 예시 세트를 자기 자신과 비교하면 늘 통과(오탐 0)
+    t = (ROOT / "web" / "samples" / f).read_text()
+    check(f"②-2 {f} 자기 비교 통과", G.compare(t, t)["ok"], True)
 check("②-2 '넘게' 그대로는 통과", G.changed_conditions("정답률은 95% 넘게 나옵니다", "정답률이 95%를 넘게 나옵니다"), [])
 
 # ③ 부분 연습(C6) 사례 — content는 원문 조건, line_check는 고른 대사
