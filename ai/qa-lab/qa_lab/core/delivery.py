@@ -55,3 +55,43 @@ def notes_for(items: list[dict], about: str, k: int = 2) -> list[dict]:
     want = _kw(about)
     scored = sorted(((len(want & _kw(it["quote"])), i) for i, it in enumerate(items)), reverse=True)
     return [items[i] for n, i in scored[:k] if n >= 1]
+
+
+def quote_at(by_start: dict, sec) -> str:
+    """The sentence being said at second `sec`, from the timed pieces of a live recording ({start: (end, text)}): the sentence at the same
+    relative position inside the piece that covers that second. '' when no piece covers it (an uploaded video has no timed pieces)."""
+    from .importance import sentences
+    try: sec = float(sec)
+    except (TypeError, ValueError): return ""
+    for start in sorted(by_start):
+        end, text = by_start[start]
+        if start <= sec <= end:
+            sents = [x for x in sentences(text) if len(x) >= 8] or [text]
+            i = min(len(sents) - 1, int((sec - start) / max(end - start, 1e-6) * len(sents)))
+            return " ".join(sents[i].split())[:240]
+    return ""
+
+def fill_quotes(raw: list, by_start: dict) -> list:
+    """Findings without a spoken sentence get it from the timed pieces (live recordings); the others are left as they are."""
+    out = []
+    for f in raw:
+        if isinstance(f, dict) and f.get("code") in SPEECH and not (f.get("quote") or f.get("said")):
+            q = quote_at(by_start, f.get("start"))
+            f = {**f, "quote": q} if q else f
+        out.append(f)
+    return out
+
+
+def ground_quote(quote: str, talk: str, floor: float = 0.6) -> str:
+    """A quote must be in the talk as Q&A heard it. The engine hears the same talk through its own transcript, so the wording can differ a little
+    (35% / 35퍼센트). Not found as written: the talk sentence that shares the most words with it (at least `floor` of the quote's words), else ''."""
+    from .common_text import norm
+    from .importance import sentences
+    from .live_questions import grounded_in
+    quote = " ".join(str(quote or "").replace("…", " ").split())
+    if not quote or not talk: return ""
+    if grounded_in(quote, norm(talk)): return quote
+    want = _kw(quote)
+    if not want: return ""
+    best = max(((len(want & _kw(x)) / len(want), x) for x in sentences(talk) if len(x) >= 8), default=(0.0, ""))
+    return " ".join(best[1].split())[:240] if best[0] >= floor else ""

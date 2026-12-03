@@ -10,17 +10,23 @@ import com.captainq.coach.document.dto.DocumentUploadResponse;
 import com.captainq.coach.global.storage.PresignedUpload;
 import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-
-import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -36,6 +42,35 @@ class DocumentUploaderTest {
     private final SlidePreviewQueue slidePreviewQueue = mock(SlidePreviewQueue.class);
     private final DocumentUploader uploader = new DocumentUploader(documentService, documentStorage, documentPageCounter,
             slidePreviewQueue);
+
+    @org.junit.jupiter.api.io.TempDir
+    Path tempDir; // 저장소에서 받은 임시 파일을 여기에 만듦 (다 쓰면 지워졌는지 봄)
+
+    // 저장소의 key를 읽으면 content가 든 새 임시 파일을 줌 (읽을 때마다 새 파일 — 진짜처럼 쓰고 나면 지워짐)
+    private void stored(String key, byte... content) {
+        when(documentStorage.readToTempFile(key)).thenAnswer(call -> tempFile(content));
+    }
+
+    private DocumentTempFile tempFile(byte... content) throws IOException {
+        return new DocumentTempFile(Files.write(Files.createTempFile(tempDir, "document-", ".tmp"), content));
+    }
+
+    // 넘긴 임시 파일의 내용이 content인지 (부른 그 순간에 봄 — 끝나면 지워지므로)
+    private static Path withContent(byte... content) {
+        return argThat(path -> {
+            try {
+                return path != null && Files.exists(path) && Arrays.equals(Files.readAllBytes(path), content);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    private void assertTempFilesDeleted() throws IOException {
+        try (Stream<Path> files = Files.list(tempDir)) {
+            assertThat(files).isEmpty();
+        }
+    }
 
     @Test
     void 쪽_수를_먼저_세고_그_값으로_저장() {
@@ -109,9 +144,42 @@ class DocumentUploaderTest {
                 new DocumentUploadRequest(DocumentType.SLIDES, "발표.hwp", 1000L)))
                 .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_INVALID_FORMAT);
         assertThatThrownBy(() -> uploader.requestUpload(7L,
-                new DocumentUploadRequest(DocumentType.RFP, "큰.pdf", DocumentStorage.MAX_SIZE_BYTES + 1)))
-                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+                new DocumentUploadRequest(DocumentType.RFP, "큰.pdf", DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.PROPOSAL_DOC, "큰.docx", DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        assertThatThrownBy(() -> uploader.requestUpload(7L,
+                new DocumentUploadRequest(DocumentType.SLIDES, "큰.pptx", DocumentStorage.MAX_SLIDES_BYTES + 1)))
+                .extracting("errorCode").isEqualTo(ErrorCode.SLIDES_TOO_LARGE);
         verify(documentStorage, never()).createUploadUrl(any(), anyLong());
+    }
+
+    @Test
+    void 크기_한도는_종류마다_다름_RFP_제안서_80MB_엔진과_같음_발표_자료_300MB() {
+        assertThat(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES).isEqualTo(80L * 1024 * 1024); // 엔진 server.py extract_text와 같은 값
+        assertThat(DocumentStorage.MAX_SLIDES_BYTES).isEqualTo(300L * 1024 * 1024);
+        long between = DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1; // RFP·제안서는 안 되고 발표 자료는 되는 크기
+        when(documentStorage.newUploadKey(any(), any(), any())).thenReturn(KEY);
+        when(documentStorage.createUploadUrl(eq(KEY), anyLong())).thenReturn(
+                new PresignedUpload("https://s3/put", Map.of(), Instant.now()));
+
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.SLIDES, "발표.pptx", between));
+        uploader.requestUpload(7L, new DocumentUploadRequest(DocumentType.RFP, "공고문.pdf",
+                DocumentStorage.MAX_TEXT_DOCUMENT_BYTES)); // 딱 한도까지는 됨
+
+        verify(documentStorage).createUploadUrl(KEY, between);
+    }
+
+    @Test
+    void 업로드_완료_RFP는_80MB를_넘으면_종류에_맞는_문구로_거절() {
+        uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
+
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
+        verify(documentStorage).delete(KEY);
     }
 
     private static final String VERIFIED = "proposals/7/RFP/0f8c1a2b-0000-4000-8000-000000000001/original.pdf";
@@ -121,22 +189,25 @@ class DocumentUploaderTest {
         when(documentStorage.verifiedKeyOf(key)).thenReturn(verified);
         when(documentService.findCurrent(7L, type, verified)).thenReturn(Optional.empty());
         when(documentStorage.findSize(key)).thenReturn(Optional.of(1000L));
-        when(documentStorage.read(key)).thenReturn(new byte[]{1});
-        when(documentStorage.putVerified(verified, new byte[]{1})).thenReturn(true);
+        stored(key, (byte) 1);
+        when(documentStorage.putVerified(eq(verified), withContent((byte) 1))).thenReturn(true);
     }
 
     @Test
-    void 업로드_완료_확인한_내용을_최종_키에_저장하고_그_키로_기록한_뒤_업로드용_키를_지움() {
+    void 업로드_완료_확인한_내용을_최종_키에_저장하고_그_키로_기록한_뒤_업로드용_키를_지움() throws IOException {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
-        when(documentPageCounter.count("공고문.pdf", new byte[]{1})).thenReturn(12);
+        when(documentPageCounter.count(eq("공고문.pdf"), withContent((byte) 1))).thenReturn(12);
 
         uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
 
         var order = inOrder(documentStorage, documentService);
-        order.verify(documentStorage).putVerified(VERIFIED, new byte[]{1}); // 센 그 내용 그대로
+        order.verify(documentStorage).readToTempFile(KEY); // 한 번만 받아서
+        order.verify(documentStorage).putVerified(eq(VERIFIED), any()); // 센 그 임시 파일 그대로 저장 (uploaded의 withContent)
         order.verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", VERIFIED, 12);
         order.verify(documentStorage).delete(KEY);
         verify(slidePreviewQueue, never()).request(any());
+        verify(documentStorage, org.mockito.Mockito.times(1)).readToTempFile(any());
+        assertTempFilesDeleted(); // 받은 임시 파일은 다 쓰고 지움
     }
 
     @Test
@@ -148,7 +219,7 @@ class DocumentUploaderTest {
 
         assertThat(uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
                 .isEqualTo(done);
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
         verify(documentStorage, never()).putVerified(any(), any());
     }
 
@@ -160,7 +231,7 @@ class DocumentUploaderTest {
         assertThatThrownBy(() -> uploader.completeUpload(7L,
                 new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", other)))
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT);
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
     }
 
     @Test
@@ -186,15 +257,15 @@ class DocumentUploaderTest {
     }
 
     @Test
-    void 업로드_완료_너무_크거나_못_여는_파일은_저장소에서_지우고_거절() {
+    void 업로드_완료_너무_크거나_못_여는_파일은_저장소에서_지우고_거절() throws IOException {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
-        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_SIZE_BYTES + 1));
+        when(documentStorage.findSize(KEY)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
         assertThatThrownBy(() -> uploader.completeUpload(7L,
                 new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
-                .extracting("errorCode").isEqualTo(ErrorCode.DOCUMENT_TOO_LARGE);
+                .extracting("errorCode").isEqualTo(ErrorCode.TEXT_DOCUMENT_TOO_LARGE);
 
         when(documentStorage.findSize(KEY)).thenReturn(Optional.of(1000L));
-        when(documentPageCounter.count("공고문.pdf", new byte[]{1}))
+        when(documentPageCounter.count(eq("공고문.pdf"), withContent((byte) 1)))
                 .thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
         assertThatThrownBy(() -> uploader.completeUpload(7L,
                 new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
@@ -203,6 +274,22 @@ class DocumentUploaderTest {
         verify(documentStorage, org.mockito.Mockito.times(2)).delete(KEY);
         verify(documentStorage, never()).putVerified(any(), any());
         verify(documentService, never()).completeUpload(anyLong(), any(), any(), any(), any());
+        assertTempFilesDeleted(); // 못 여는 파일이어도 임시 파일은 지움
+    }
+
+    @Test
+    void 업로드_완료_발표_자료는_80MB를_넘어도_되고_300MB를_넘으면_거절() {
+        String key = "proposals/staging/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001.pptx";
+        String verified = "proposals/7/SLIDES/0f8c1a2b-0000-4000-8000-000000000001/original.pptx";
+        uploaded(key, verified, "발표.pptx", DocumentType.SLIDES);
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_TEXT_DOCUMENT_BYTES + 1));
+        uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key));
+        verify(documentService).completeUpload(eq(7L), eq(DocumentType.SLIDES), eq("발표.pptx"), eq(verified), any());
+
+        when(documentStorage.findSize(key)).thenReturn(Optional.of(DocumentStorage.MAX_SLIDES_BYTES + 1));
+        assertThatThrownBy(() -> uploader.completeUpload(7L,
+                new DocumentCompleteRequest(DocumentType.SLIDES, "발표.pptx", key)))
+                .extracting("errorCode").isEqualTo(ErrorCode.SLIDES_TOO_LARGE);
     }
 
     @Test
@@ -238,28 +325,32 @@ class DocumentUploaderTest {
         verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", verified, 3);
 
         objects.put(key, "바꿔치기".getBytes(), "application/pdf"); // 주소가 살아 있는 동안 같은 주소로 다시 PUT
-        assertThat(storage.read(verified)).isEqualTo("확인한 원본".getBytes()); // 기록된 문서(최종 키)는 그대로
-        storage.putVerified(verified, "바꿔치기".getBytes()); // 완료가 다시 와도 처음 것만 남음
-        assertThat(storage.read(verified)).isEqualTo("확인한 원본".getBytes());
+        try (DocumentTempFile file = storage.readToTempFile(verified)) {
+            assertThat(file.path()).hasContent("확인한 원본"); // 기록된 문서(최종 키)는 그대로
+        }
+        storage.putVerified(verified, Files.writeString(dir.resolve("swap.pdf"), "바꿔치기")); // 완료가 다시 와도 처음 것만 남음
+        try (DocumentTempFile file = storage.readToTempFile(verified)) {
+            assertThat(file.path()).hasContent("확인한 원본");
+        }
     }
 
     @Test
     void DB_기록_재시도는_이미_저장된_원본의_쪽_수를_쓴다() {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
         when(documentStorage.findSize(VERIFIED)).thenReturn(Optional.of(2L));
-        when(documentStorage.read(VERIFIED)).thenReturn(new byte[]{2, 3});
-        when(documentPageCounter.count("공고문.pdf", new byte[]{2, 3})).thenReturn(7);
+        stored(VERIFIED, (byte) 2, (byte) 3);
+        when(documentPageCounter.count(eq("공고문.pdf"), withContent((byte) 2, (byte) 3))).thenReturn(7);
         uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
         verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", VERIFIED, 7);
-        verify(documentStorage, never()).read(KEY);
+        verify(documentStorage, never()).readToTempFile(KEY);
     }
 
     @Test
     void 조건부_저장에서_다른_요청이_먼저_저장하면_그_원본으로_쪽_수를_다시_센다() {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
-        when(documentStorage.putVerified(VERIFIED, new byte[]{1})).thenReturn(false);
-        when(documentStorage.read(VERIFIED)).thenReturn(new byte[]{2});
-        when(documentPageCounter.count("공고문.pdf", new byte[]{2})).thenReturn(9);
+        when(documentStorage.putVerified(eq(VERIFIED), any())).thenReturn(false);
+        stored(VERIFIED, (byte) 2);
+        when(documentPageCounter.count(eq("공고문.pdf"), withContent((byte) 2))).thenReturn(9);
         uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY));
         verify(documentService).completeUpload(7L, DocumentType.RFP, "공고문.pdf", VERIFIED, 9);
     }
@@ -268,7 +359,7 @@ class DocumentUploaderTest {
     void 크기_확인과_읽기_사이_임시파일이_정리되면_완료된_문서를_반환한다() {
         uploaded(KEY, VERIFIED, "공고문.pdf", DocumentType.RFP);
         DocumentResponse done = new DocumentResponse(1L, DocumentType.RFP, "공고문.pdf", 1, 12, ExtractStatus.DONE);
-        when(documentStorage.read(KEY)).thenThrow(new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
+        when(documentStorage.readToTempFile(KEY)).thenThrow(new BusinessException(ErrorCode.DOCUMENT_NOT_FOUND));
         when(documentService.findCurrent(7L, DocumentType.RFP, VERIFIED))
                 .thenReturn(Optional.empty(), Optional.of(done));
         assertThat(uploader.completeUpload(7L, new DocumentCompleteRequest(DocumentType.RFP, "공고문.pdf", KEY)))
@@ -277,17 +368,18 @@ class DocumentUploaderTest {
     }
 
     @Test
-    void 목록을_볼_때_예전에_올린_파일은_한_번_세서_완료나_실패로_바꿈() {
+    void 목록을_볼_때_예전에_올린_파일은_한_번_세서_완료나_실패로_바꿈() throws IOException {
         when(documentService.findUncounted(7L)).thenReturn(List.of(
                 new UncountedDocument(1L, 1, "발표.pptx", "proposals/7/SLIDES/v1.pptx"),
                 new UncountedDocument(2L, 1, "망가짐.pdf", "proposals/7/RFP/v1.pdf"),
                 new UncountedDocument(3L, 2, "제안서.pdf", "proposals/7/PROPOSAL_DOC/v2.pdf")));
-        when(documentStorage.read("proposals/7/SLIDES/v1.pptx")).thenReturn(new byte[]{1});
-        when(documentStorage.read("proposals/7/RFP/v1.pdf")).thenReturn(new byte[]{2});
-        when(documentStorage.read("proposals/7/PROPOSAL_DOC/v2.pdf"))
+        stored("proposals/7/SLIDES/v1.pptx", (byte) 1);
+        stored("proposals/7/RFP/v1.pdf", (byte) 2);
+        when(documentStorage.readToTempFile("proposals/7/PROPOSAL_DOC/v2.pdf"))
                 .thenThrow(new BusinessException(ErrorCode.DOCUMENT_READ_FAILED));
-        when(documentPageCounter.count("발표.pptx", new byte[]{1})).thenReturn(18);
-        when(documentPageCounter.count("망가짐.pdf", new byte[]{2})).thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
+        when(documentPageCounter.count(eq("발표.pptx"), withContent((byte) 1))).thenReturn(18);
+        when(documentPageCounter.count(eq("망가짐.pdf"), withContent((byte) 2)))
+                .thenThrow(new BusinessException(ErrorCode.DOCUMENT_BROKEN));
 
         uploader.getDocuments(7L);
 
@@ -297,6 +389,7 @@ class DocumentUploaderTest {
         verify(documentService, never()).saveCount(eq(3L), anyInt(), any());
         verify(documentService, never()).saveCountFailed(eq(3L), anyInt());
         verify(documentService).getDocuments(7L);
+        assertTempFilesDeleted();
     }
 
     @Test
@@ -305,7 +398,7 @@ class DocumentUploaderTest {
 
         uploader.getDocuments(7L);
 
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
         verify(documentService).getDocuments(7L);
     }
 

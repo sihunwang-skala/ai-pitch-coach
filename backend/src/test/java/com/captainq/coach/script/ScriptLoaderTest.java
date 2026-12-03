@@ -9,7 +9,11 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.script.dto.ScriptView;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -37,9 +41,17 @@ class ScriptLoaderTest {
 
     private static final DocumentRef SOURCE = new DocumentRef(3L, 2);
 
+    @TempDir
+    Path tempDir;
+
+    // 저장소에서 받아 둔 임시 파일 (findLatestFile이 주는 것처럼)
+    private Path slidesFile() throws IOException {
+        return Files.write(tempDir.resolve("document-1.pptx"), new byte[]{1, 2, 3});
+    }
+
     @Test
-    void 줄이_지금_자료와_안_맞으면_자료를_읽어_다시_만듦() {
-        byte[] content = {1, 2, 3};
+    void 줄이_지금_자료와_안_맞으면_자료를_읽어_다시_만듦() throws IOException {
+        Path content = slidesFile();
         List<SlideContent> contents = List.of(new SlideContent(1, "표지", null, null));
         when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
         when(scriptService.isUpToDate(7L, SOURCE)).thenReturn(false);
@@ -50,6 +62,7 @@ class ScriptLoaderTest {
 
         assertThat(loader.getScript(7L)).isSameAs(view);
         verify(scriptService).replaceSlides(7L, SOURCE, contents);
+        assertThat(content).doesNotExist(); // 다 읽으면 임시 파일을 지움
     }
 
     @Test
@@ -75,8 +88,8 @@ class ScriptLoaderTest {
     }
 
     @Test
-    void 자료를_못_열면_빈_스크립트로_보여_줌() {
-        byte[] content = {1, 2, 3};
+    void 자료를_못_열면_빈_스크립트로_보여_줌() throws IOException {
+        Path content = slidesFile();
         when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
         when(scriptService.isUpToDate(7L, SOURCE)).thenReturn(false);
         when(documentService.findLatestFile(7L, DocumentType.SLIDES))
@@ -86,6 +99,7 @@ class ScriptLoaderTest {
 
         assertThat(loader.getScript(7L)).isSameAs(view);
         verify(scriptService).replaceSlides(7L, SOURCE, List.of());
+        assertThat(content).doesNotExist(); // 못 열어도 임시 파일은 지움
     }
 
     @Test

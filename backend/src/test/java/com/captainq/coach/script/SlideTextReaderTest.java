@@ -11,23 +11,29 @@ import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xslf.usermodel.XSLFSlideLayout;
 import org.apache.poi.xslf.usermodel.XSLFTextShape;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
-// 실제 pptx·PDF를 시험 안에서 만들어 읽음
+// 실제 pptx·PDF를 시험 안에서 만들어 임시 폴더에 두고 읽음 (읽는 쪽은 파일 그대로 엶)
 class SlideTextReaderTest {
 
     private final SlideTextReader reader = new SlideTextReader();
 
+    @TempDir
+    Path tempDir;
+
     @Test
     void pptx는_장마다_제목_글_노트를_읽음() throws IOException {
-        byte[] file = pptx(
+        Path file = pptx(
                 new Slide("구축 방식", "3단계 구축 로드맵", "구축은 3단계로 진행합니다.", false),
                 new Slide("일정", "전체 6개월", null, false));
 
@@ -40,7 +46,7 @@ class SlideTextReaderTest {
 
     @Test
     void pptx의_숨긴_슬라이드는_빼고_번호를_다시_매김() throws IOException {
-        byte[] file = pptx(
+        Path file = pptx(
                 new Slide("표지", null, null, false),
                 new Slide("숨긴 장", null, null, true),
                 new Slide("맺음말", null, null, false));
@@ -61,8 +67,9 @@ class SlideTextReaderTest {
     }
 
     @Test
-    void 열_수_없는_파일이면_DOCUMENT_BROKEN() {
-        assertThatThrownBy(() -> reader.read("발표.pptx", new byte[]{1, 2, 3, 4}))
+    void 열_수_없는_파일이면_DOCUMENT_BROKEN() throws IOException {
+        Path broken = file(new byte[]{1, 2, 3, 4});
+        assertThatThrownBy(() -> reader.read("발표.pptx", broken))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.DOCUMENT_BROKEN);
@@ -71,7 +78,11 @@ class SlideTextReaderTest {
     private record Slide(String title, String body, String notes, boolean hidden) {}
 
     // 제목 + 본문 배치로 장을 만들고, 노트가 있으면 발표자 노트에 적음
-    private byte[] pptx(Slide... slides) throws IOException {
+    private Path file(byte[] content) throws IOException {
+        return Files.write(Files.createTempFile(tempDir, "document-", ".tmp"), content);
+    }
+
+    private Path pptx(Slide... slides) throws IOException {
         try (XMLSlideShow show = new XMLSlideShow(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             XSLFSlideLayout layout = show.getSlideMasters().get(0).getLayout(SlideLayout.TITLE_AND_CONTENT);
             for (Slide each : slides) {
@@ -88,18 +99,18 @@ class SlideTextReaderTest {
                 }
             }
             show.write(out);
-            return out.toByteArray();
+            return file(out.toByteArray());
         }
     }
 
     // 글자가 없는 빈 쪽 pages개
-    private byte[] pdf(int pages) throws IOException {
+    private Path pdf(int pages) throws IOException {
         try (PDDocument pdf = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             for (int i = 0; i < pages; i++) {
                 pdf.addPage(new PDPage());
             }
             pdf.save(out);
-            return out.toByteArray();
+            return file(out.toByteArray());
         }
     }
 }

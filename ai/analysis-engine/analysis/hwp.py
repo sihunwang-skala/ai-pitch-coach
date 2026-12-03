@@ -160,14 +160,23 @@ def _guard(kind):
     return deco
 
 
+def _src(data):
+    """파일 바이트 또는 열린 파일(seek 되는 것) → 읽을 수 있는 파일 객체.
+    왜: /api/extract가 300MB까지 받게 되면서(12/3 #294 한도 통일) 파일을 통째로 메모리에 올리지 않고 임시 파일 그대로 넘긴다"""
+    if isinstance(data, (bytes, bytearray)):
+        return io.BytesIO(data)
+    data.seek(0)
+    return data
+
+
 @_guard("hwp")
 def hwp_text(data):
-    """hwp(5.0) 파일 바이트 → 글자(문단마다 줄바꿈, 표는 한 행을 " | "로). 못 읽으면 ValueError."""
+    """hwp(5.0) 파일 바이트(또는 열린 파일) → 글자(문단마다 줄바꿈, 표는 한 행을 " | "로). 못 읽으면 ValueError."""
     import olefile
-    if not olefile.isOleFile(data):
+    if not olefile.isOleFile(_src(data)):
         raise ValueError("한글(hwp) 파일이 아님 (hwp 3.0 이하 예전 형식이면 한글에서 다시 저장해 주세요)")
     try:
-        ole = olefile.OleFileIO(io.BytesIO(data))
+        ole = olefile.OleFileIO(_src(data))
     except Exception:
         raise ValueError("hwp 파일을 열지 못함 (파일이 깨졌을 수 있음)")
     with ole:
@@ -208,10 +217,10 @@ def _local(tag):
 
 @_guard("hwpx")
 def hwpx_text(data):
-    """hwpx 파일 바이트 → 글자(hwp_text와 같은 모양). 못 읽으면 ValueError."""
+    """hwpx 파일 바이트(또는 열린 파일) → 글자(hwp_text와 같은 모양). 못 읽으면 ValueError."""
     import xml.etree.ElementTree as ET
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(_src(data))
     except zipfile.BadZipFile:
         raise ValueError("hwpx 파일이 아님")
     names = z.namelist()
