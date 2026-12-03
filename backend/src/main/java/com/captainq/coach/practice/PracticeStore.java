@@ -38,6 +38,7 @@ import java.util.UUID;
 public class PracticeStore {
 
     static final int MAX_DONE = 3;                              // 같은 회차·메시지의 완료 상한 (F5)
+    static final int MAX_TRIES = 10;                            // 같은 회차·메시지의 만들기 상한 (안 올림·실패 포함) — 업로드 주소를 끝없이 주지 않게
     static final long MAX_AUDIO_BYTES = 10L * 1024 * 1024;      // 10MB
     static final Duration LEASE = Duration.ofSeconds(180);      // 분석 접수 임대 (엔진 호출 제한 120초 + 여유)
     static final int OWNER_LOCK_SPACE = 31_002;                 // 사용자 잠금 공간 (회차 분석 시작 잠금 31_0001과 다름)
@@ -57,7 +58,7 @@ public class PracticeStore {
     private final ObjectStorage objectStorage;
     private final JsonMapper jsonMapper;
 
-    // 만들기: 회차 잠금 안에서 번호를 정함 (UNIQUE(attempt_id, message_id, try_no)). 실패·미전송은 횟수에 안 들어감
+    // 만들기: 회차 잠금 안에서 번호를 정함 (UNIQUE(attempt_id, message_id, try_no)). 실패·미전송은 완료 3회에 안 들어가고, 전체 만들기는 10번까지
     public PracticeCreateResponse create(Long proposalId, Long attemptId, PracticeCreateRequest request) {
         Attempt attempt = attemptRepository.findByIdForUpdate(attemptId)
                 .filter(found -> found.getProposal().getId().equals(proposalId))
@@ -79,6 +80,9 @@ public class PracticeStore {
             throw new BusinessException(ErrorCode.PRACTICE_LIMIT);
         }
         int tryNo = practiceRepository.findLastTryNo(attemptId, request.messageId()) + 1;
+        if (tryNo > MAX_TRIES) { // 완료 3건은 위에서, 여기는 안 올리거나 실패한 것까지 센 전체 (번호는 지우지 않아 빈틈없이 늘어남)
+            throw new BusinessException(ErrorCode.PRACTICE_TRY_LIMIT);
+        }
         Practice practice = practiceRepository.save(Practice.requested(attempt, request.messageId(), tryNo,
                 request.line(), request.sizeBytes()));
         practice.assignAudioKey(extension);
