@@ -153,6 +153,116 @@ def time_info(project, duration, messages):
             "messages_at": at}
 
 
+# [설계값] 대본 추정(그 장의 첫 대사 시각)이 영상 전환보다 이만큼 이르게 잡혀도 그 구간의 장으로 본다
+SCRIPT_PAGE_SLACK = 1.0
+
+
+def pick_slide_marks(timeline, video_marks, estimated):
+    """영상에서 찾은 장 표시(slide_video)를 쓸지 정하고, 쪽을 못 알아본 구간은 대본 추정 장 번호로 채운다.
+
+    왜: 리포트 장별 막대 숫자는 발표 PPT 장 번호여야 하는데, 영상 장 찾기 결과가 대본 추정을 늘 덮어써서 PPT 화면이 안 찍힌
+        영상은 "?" 한 칸, 쪽을 못 알아본 구간은 "?"로 나왔다 (12/3 인서)
+    입력: timeline (분석 요청), video_marks (slide_video.detect 결과, source="video"), estimated (script.slide_marks: [{"n","t"}] 또는 None)
+    출력: (slide_info에 넘길 timeline, 경고 문장 또는 None). video_marks는 고치지 않고 복사본을 고친다
+      ① 표시가 없으면 timeline 그대로
+      ② 표시가 0초 하나뿐이고 쪽도 못 알아봤고 실측 끝(end)도 없으면(PPT가 안 찍힌 영상) 쓸 수 있는 대본 추정(시각 있음)이 있을 때만
+         대본 추정으로. 실측 끝이 있으면 그 구간을 지키고 그 안의 대사로만 장 번호를 본다 (#348 지원)
+      ③ 실제 전환이 잡혔으면 쪽을 못 알아봐도 영상 구간 경계·slide_id(다시 돌아간 장)는 그대로 둔다 (#348 지원)
+      ④ 못 알아본 구간은 그 구간 안(m.t − SCRIPT_PAGE_SLACK ≤ 첫 대사 < 다음 표시)에서 말하기 시작한 대본 장으로만 채운다
+         → 장을 넘기고 몇 초 뒤에 말을 시작해도 앞 장 번호로 채우지 않음 (#348 은주·지원)
+         전환 직전 1초 안의 대사는 앞·뒤 구간 어느 쪽 것인지 정할 수 있을 때만 한 번 쓴다 (_script_page_in)
+         구간 끝은 다음 표시와 그 구간의 실측 끝(m.end, PPT가 사라진 시각) 중 이른 쪽 — slide_info와 같은 끝 (#348 지원)
+      ⑤ 같은 slide_id(다시 돌아간 장)는 쪽이 갈리지 않게: 영상이 알아본 쪽이 있으면 그것을, 없으면 앞선 방문의 추정을 따르고,
+         앞선 추정과 이번 대본 추정이 다르면 채우지 않는다 (#348 지원)
+      ⑥ 채울 번호가 바로 앞·뒤 구간의 장 번호와 같으면 채우지 않는다 — 다른 장이라고 볼 근거가 없음 (#348 은주)
+      채운 구간은 page_estimated=True. 근거가 없으면 그대로 None ("?")
+    """
+    if not video_marks:
+        return timeline, None
+    known = sorted((e for e in estimated or [] if e.get("t") is not None), key=lambda e: e["t"])
+    marks = [dict(m) for m in video_marks]
+    # 실측 끝(end)이 있으면 영상이 "여기까지 PPT가 보였다"를 잰 것이라 표시 하나여도 버리지 않는다 (#348 지원)
+    if len(marks) == 1 and marks[0].get("page") is None and marks[0].get("end") is None and known:
+        return timeline, "영상에서 발표 자료의 쪽을 알아보지 못해 장 구분은 대본으로 추정했습니다"
+    # 같은 slide_id(영상에서 같은 장으로 본 구간)의 쪽: 영상이 직접 알아본 쪽이 있으면 그것이 기준 (어느 방문이든)
+    confirmed = {m["slide_id"]: m["page"] for m in reversed(marks)
+                 if m.get("slide_id") is not None and m.get("page") is not None}
+    guessed = {}  # slide_id → 앞선 방문에서 대본 추정으로 채운 쪽
+    ends = [_segment_end(marks, i) for i in range(len(marks))]
+    # 대사 하나가 서로 떨어진(사이에 다른 구간이 낀) 쪽 미상 구간 여러 곳의 후보면 — 빠른 전환으로 짧은 구간이 끼었을 때 —
+    # 어느 곳에도 쓰지 않는다 (#348 지원). 바로 이웃한 두 구간은 _script_page_in이 옆 구간 쪽으로 정한다
+    claims = {}
+    for i, m in enumerate(marks):
+        if m.get("page") is None:
+            for k, e in enumerate(known):
+                if m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < ends[i]:
+                    claims.setdefault(k, []).append(i)
+    shared = {k for k, segments in claims.items() if max(segments) - min(segments) > 1}
+    for i, m in enumerate(marks):
+        if m.get("page") is not None:
+            continue
+        page = _script_page_in(marks, i, ends[i], known, shared)
+        sid = m.get("slide_id")
+        if sid in confirmed:
+            page = confirmed[sid]  # 영상이 알아본 쪽이 대본 추정보다 먼저 — 같은 장의 방문끼리 쪽이 갈리지 않게 (#348 지원)
+        elif sid in guessed:
+            # 앞선 방문도 추정이었음: 이번 추정이 없으면 앞선 것을 따르고, 서로 다르면 어느 쪽도 믿을 근거가 없어 보류
+            page = guessed[sid] if page in (None, guessed[sid]) else None
+        neighbors = {marks[j].get("page") for j in (i - 1, i + 1) if 0 <= j < len(marks)}
+        if page is not None and page not in neighbors:
+            m["page"] = page
+            m["page_estimated"] = True
+            if sid is not None:
+                guessed.setdefault(sid, page)
+    return {**timeline, "slides": marks}, None
+
+
+def number_check_marks(timeline, video_marks):
+    """슬라이드 숫자 대조(slide_check.check)에 넘길 장 표시 — 영상에서 찾은 원래 표시(채우기 전), 없으면 요청에 온 표시.
+
+    pick_slide_marks가 대본 추정으로 채운 쪽(page_estimated)은 시간표용이다. slide_check는 page_estimated를 읽지 않아
+    영상에서 확인하지 않은 장을 정식 숫자 비교로 셈 → 원래 표시를 넘긴다 (#348 지원)
+    """
+    return video_marks or timeline.get("slides")
+
+
+def _segment_end(marks, i):
+    """i번째 영상 구간의 끝 = 다음 표시와 이 구간의 실측 끝(PPT가 화면에서 사라진 시각) 중 이른 쪽 — slide_info가 자르는 끝과 같게 (#348 지원)"""
+    end = marks[i + 1]["t"] if i + 1 < len(marks) else float("inf")
+    if marks[i].get("end") is not None:
+        end = min(end, marks[i]["end"])
+    return end
+
+
+def _script_page_in(marks, i, end, known, shared=frozenset()):
+    """i번째 영상 구간 안에서 말하기 시작한 첫 대본 장 번호. 없거나 어느 구간 것인지 정할 수 없으면 None.
+    shared: 서로 떨어진 쪽 미상 구간 여러 곳의 후보인 대사(known의 순번) — 만나면 정할 수 없어 None
+
+    전환 직전 SCRIPT_PAGE_SLACK초 안의 대사는 앞·뒤 두 구간의 후보가 된다 (#348 지원). 그런 대사는 한 번만 쓴다:
+      - 옆 구간의 쪽을 알고 그 쪽이 이 대사의 장과 같으면 → 옆 구간 것 (건너뜀)
+      - 옆 구간의 쪽을 알고 다르면 → 이 구간 것
+      - 옆 구간의 쪽을 모르면 → 정할 수 없음 (None, 뒤의 대사도 보지 않음)
+    """
+    m = marks[i]
+    next_t = marks[i + 1]["t"] if i + 1 < len(marks) else None
+    for k, e in enumerate(known):
+        if not m["t"] - SCRIPT_PAGE_SLACK <= e["t"] < end:
+            continue
+        if k in shared:
+            return None
+        if e["t"] < m["t"] and i > 0:  # 앞 구간과 겹치는 대사
+            other = marks[i - 1].get("page")
+        elif next_t is not None and e["t"] >= next_t - SCRIPT_PAGE_SLACK:  # 뒤 구간과 겹치는 대사
+            other = marks[i + 1].get("page")
+        else:
+            return e["n"]
+        if other is None:
+            return None
+        if other != e["n"]:
+            return e["n"]
+    return None
+
+
 def slide_info(timeline, duration, messages, findings, project, words=None):
     """슬라이드별 시간 표를 만든다: 언제 시작해 몇 초 썼나, 그 안에서 전달한 메시지, 고칠 점 수, 말하지 않은 슬라이드.
 
@@ -197,6 +307,8 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
             identity = {"source": "video", "visit": visit, "page": m.get("page")}
             if "slide_id" in m:
                 identity["slide_id"] = m["slide_id"]
+            if m.get("page_estimated"):
+                identity["page_estimated"] = True  # 영상에서 쪽을 못 알아봐 대본 추정 장 번호로 채움 (pick_slide_marks)
             if identity["page"] is None:
                 title = ""
         out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
@@ -600,7 +712,12 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
             warnings.append(f"영상 슬라이드 감지를 완료하지 못했습니다: {exc}")
         finally:
             timer.stop("slide_video")  # OCR 시간 초과·실패도 포함
-    slide_timeline = {**timeline, "slides": video_marks} if video_marks else timeline
+    # 쪽을 못 알아본 구간은 대본 추정 장 번호로, 하나도 못 알아봤으면 대본 추정으로 (막대 숫자 = PPT 장 번호)
+    estimated = (S.slide_marks(timeline.get("script") or (project or {}).get("script_text", ""), words)
+                 if video_marks and words else [])
+    slide_timeline, slide_warning = pick_slide_marks(timeline, video_marks, estimated)
+    if slide_warning:
+        warnings.append(slide_warning)
     slides = slide_info(slide_timeline, dur, messages, findings, project, words)
     for slide in slides or []:
         if slide["start"] is None:
@@ -662,7 +779,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         report["slide_number_checks"] = None
         try:
             report["slide_number_checks"] = slide_check.check(
-                project, sents, words, slide_timeline.get("slides"), dur, video_source=bool(video_marks),
+                project, sents, words, number_check_marks(timeline, video_marks), dur, video_source=bool(video_marks),
                 reread=lambda times: slide_video.reread_number_frames(media, dur, times))
         except Exception as exc:  # 선택 지표의 실패는 기본 리포트에 영향을 주지 않는다.
             warnings.append(f"슬라이드 숫자 대조를 완료하지 못했습니다 ({type(exc).__name__}).")
