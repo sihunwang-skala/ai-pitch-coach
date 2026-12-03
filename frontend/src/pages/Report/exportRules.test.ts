@@ -261,7 +261,7 @@ const FULL = MOCK_REPORT;
 
 describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
   it('말·시선·행동 칸: 첫 줄 → [칩] 문제 → 고칠 것, 화면 박스와 같은 순서', () => {
-    const text = overallText(FULL, 'CORPORATE');
+    const text = overallText(FULL, 'PERSUASIVE');
     const delivery = deliveryVerdict(FULL);
     expect(text.split('\n').slice(0, 3)).toEqual([
       '종합 평가',
@@ -274,10 +274,10 @@ describe('종합 평가 — 글자만 복사 (#305 뒤)', () => {
     });
   });
 
-  it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)는 기업 발표에서도 짚음', () => {
-    const text = overallText(FULL, 'CORPORATE');
-    expect(text).toContain('[전략별 · 기업 발표]');
-    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(text.indexOf('[전략별 · 기업 발표]'));
+  it('전략별 칸: 고른 전략 이름으로, 시간 초과(분석 때 48초 넘김)도 짚음', () => {
+    const text = overallText(FULL, 'PERSUASIVE');
+    expect(text).toContain('[전략별 · 공격적·설득형 발표]');
+    expect(text.indexOf('[말 · 시선 · 행동]')).toBeLessThan(text.indexOf('[전략별 · 공격적·설득형 발표]'));
     expect(text).toContain('48초');
   });
 
