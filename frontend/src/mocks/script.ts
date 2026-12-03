@@ -73,6 +73,8 @@ function toView(slides: ScriptSlide[]): ScriptView {
       : KEYWORD_TEXTS.map((text, index) => ({
           id: index + 1,
           text,
+          // 엔진 고정 ID 예시 — 지운 번호를 다시 쓰지 않아 M3이 비어 있음 (첫 키워드는 엔진 ID를 아직 못 받은 옛 키워드)
+          messageId: index === 0 ? null : `M${index < 2 ? index + 1 : index + 2}`,
           slideNos: slides.filter((item) => item.text.includes(text)).map((item) => item.slideNo),
         }));
   return {
@@ -87,6 +89,20 @@ function toView(slides: ScriptSlide[]): ScriptView {
 function findSlide(proposalId: number, slideNo: number): ScriptSlide | undefined {
   return (byProposal[proposalId] ?? []).find((item) => item.slideNo === slideNo);
 }
+
+// 사전 코칭 가짜 데이터(mocks/coachingPlans.ts)가 대본 판본을 알아채려고 그 장의 지금 글을 읽음
+export function mockSlideText(proposalId: number, slideNo: number): string | null {
+  return findSlide(proposalId, slideNo)?.text ?? null;
+}
+
+// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드와 같은 순서·같은 장
+export function mockKeywordSlides(proposalId: number, text: string): number[] {
+  return (byProposal[proposalId] ?? [])
+    .filter((item) => item.text.includes(text))
+    .map((item) => item.slideNo);
+}
+
+export const MOCK_KEYWORD_TEXTS = KEYWORD_TEXTS;
 
 export function mockGetScript(proposalId: number): Promise<ScriptView> {
   return Promise.resolve(toView(byProposal[proposalId] ?? []));

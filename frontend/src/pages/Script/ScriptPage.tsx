@@ -28,6 +28,7 @@ import {
 } from '@/queries/coach';
 import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode, ScriptView } from '@/types/api';
 import { parseId } from '@/utils/params';
+import { CoachingPlanSection } from './components/CoachingPlanSection';
 import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard } from './components/KeywordCheckCard';
 import { getInsertBlockReason } from './insertGuard';
@@ -359,6 +360,9 @@ function Script({ proposalId }: { proposalId: number }) {
             onNext={handleNext}
             onImageError={handleImageError}
             inserted={inserted?.slideNo === current.slideNo ? inserted : null}
+            coaching={
+              <CoachingPlanSection proposalId={proposalId} slide={current} keywords={keywords} />
+            }
           />
           <div className={styles.side}>
             <KeywordCheckCard
