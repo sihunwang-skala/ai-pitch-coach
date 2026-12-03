@@ -172,6 +172,25 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
     expect(result.cards.map((item) => item.key)).toEqual(['plan-M1', 'scene-a', 'scene-b']);
   });
 
+  it('장면 없이 목표대로 한(OBSERVED) 선택 결과는 엔진 장면 뒤로 — 고칠 장면을 밀어내지 않음 (#327 은주 님)', () => {
+    const outcome = (messageId: string): CoachingOutcome => ({
+      messageId,
+      selectedPlan: PAUSE,
+      planObservation: OBSERVED,
+      t0: 10,
+      t1: 15,
+    });
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M4', 50), card('b', 'M5', 90)],
+          coachingOutcomes: [outcome('M1'), outcome('M2'), outcome('M3')],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-b', 'plan-M1']);
+  });
+
   it('메시지가 같으면 한 번만 — 장면 두 장·emphasis와 outcome이 같은 메시지여도', () => {
     const result = coachingCards(
       report({
@@ -187,8 +206,9 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
         }),
       }),
     );
-    expect(result.cards.map((item) => item.key)).toEqual(['plan-M3', 'scene-a']);
-    expect(result.cards[0].t0).toBe(70);
+    // M3는 목표대로 해서(OBSERVED) 장면 뒤로, 그래도 한 장만
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'plan-M3']);
+    expect(result.cards[1].t0).toBe(70);
   });
 
   it('메시지 없는 장면은 구간이 같을 때만 한 번으로', () => {

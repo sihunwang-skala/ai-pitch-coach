@@ -31,15 +31,16 @@ const persuasive = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
 const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 
 describe('첫 화면', () => {
-  it('카드 3장 — 고른 목표(M1·M3)가 먼저, 그다음 엔진 장면', () => {
+  it('카드 3장 — 판단 보류인 고른 목표(M3)가 먼저, 그다음 엔진 장면, 목표대로 한 M1은 밀려남', () => {
     const html = cards(persuasive);
     expect(html.match(/<li class="[^"]*card/g)).toHaveLength(3);
-    expect(html.indexOf('M1')).toBeLessThan(html.indexOf('반복 문의 62%'));
+    expect(html.indexOf('M3')).toBeLessThan(html.indexOf('반복 문의 62%'));
     expect(html).toContain('고른 목표');
-    expect(html).toContain('목표대로 했어요 · 0.7초');
+    expect(html).toContain('판단 보류 · 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
     // M3는 시각이 없어서 만들지 않고 없다고만
     expect(html).toContain('시각을 찾지 못했어요');
-    expect(html).not.toContain('도입 15초');
+    expect(html).toContain('도입 15초');
+    expect(html).not.toContain('목표대로 했어요');
   });
 
   it('총점·단서 세 숫자를 보여 주지 않음', () => {
@@ -50,13 +51,13 @@ describe('첫 화면', () => {
 
   it('메시지가 있는 카드만 "이 문장 다시 말하기" — 모의 질의응답 버튼과 이름이 다름', () => {
     const html = cards(persuasive);
-    // M1·M3(고른 목표) · M5(장면) — 메시지 없는 도입 장면은 3장 밖으로 밀려남
-    expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(3);
+    // M3(고른 목표) · M5(장면) — 메시지 없는 도입 장면에는 버튼이 없음
+    expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(2);
     expect(html).not.toContain('질의응답');
   });
 
   it('시각은 누르면 재생하는 버튼, 영상이 없으면 글자만', () => {
-    expect(cards(persuasive)).toMatch(/<button[^>]*aria-label="00:43 ~ 00:47 장면 재생"/);
+    expect(cards(persuasive)).toMatch(/<button[^>]*aria-label="03:22 ~ 03:27 장면 재생"/);
     expect(cards(persuasive, false)).not.toContain('장면 재생');
   });
 
@@ -110,6 +111,8 @@ describe('상세', () => {
   it('메시지별 결과 — 장면 카드 없는 M3도 보류 사유와 다시 말하기', () => {
     const html = detail(persuasive, true);
     expect(html).toContain('메시지별 결과');
+    // 첫 화면에서 밀려난 M1의 '목표대로 했어요'는 상세에서 봄
+    expect(html).toContain('목표대로 했어요 · 0.7초');
     expect(html).toContain('발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
     // M1~M5 다섯 줄 모두 다시 말하기
     expect(html.match(/이 문장 다시 말하기/g)).toHaveLength(5);

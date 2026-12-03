@@ -1,6 +1,7 @@
 // pages/Report/coachingRules.ts — 리포트 첫 화면 코칭 카드(최대 3장)와 접힌 상세의 규칙 (W-F2, 작업 명세 F3·C5·C9)
 // 첫 화면: 무엇·언제·다음 행동이 있는 카드 최대 세 장
 //   ① 사전 코칭에서 고른 목표와 연결된 엔진 장면 → 장면 카드가 없으면 같은 메시지의 선택 결과가 한 자리
+//      (장면 없이 목표대로 한(OBSERVED) 선택 결과는 ② 뒤로)
 //   ② 그 밖의 엔진 장면 (엔진이 준 순서)
 //   ③ 장면·목표가 하나도 없으면(옛 리포트 포함) 기존 요약 규칙(overallRules.deliveryVerdict)을 세 장 안에서
 //   근거가 없으면 0장 → 화면은 빈 상태
@@ -213,9 +214,12 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   }
 
   // ① 고른 목표 — 같은 메시지의 엔진 장면이 있으면 그 장면, 없으면 선택 결과
+  //   단 장면 없이 '목표대로 했어요'(OBSERVED)인 선택 결과는 ② 뒤로 — 잘한 카드가 고칠 장면을 밀어내지 않게 (#327 은주 님)
+  const observedOnly: PlanResult[] = [];
   for (const result of results) {
     const scene = scenes.cards.find((card) => card.messageId === result.messageId);
     if (scene !== undefined) push(sceneCard(scene, report, result), scene.id);
+    else if (result.observation?.status === 'OBSERVED') observedOnly.push(result);
     else push(planCard(result, report), null);
   }
   // ② 그 밖의 엔진 장면
@@ -226,6 +230,7 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
     const plan = scene.messageId === null ? null : (planByMessage.get(scene.messageId) ?? null);
     push(sceneCard(scene, report, plan), scene.id);
   }
+  for (const result of observedOnly) push(planCard(result, report), null);
 
   // ③ 카드가 하나도 없으면 요약 규칙
   if (cards.length === 0) return summaryScreen(report, holds);
