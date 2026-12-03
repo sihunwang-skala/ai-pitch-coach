@@ -25,6 +25,7 @@ public class KeyMessageController {
 
     private final KeyMessageService keyMessageService;
     private final KeyMessageSuggester keyMessageSuggester;
+    private final EngineMessageIds engineMessageIds;
 
     @Operation(summary = "꼭 전달할 메시지 목록 (화면 순서)")
     @GetMapping
@@ -37,7 +38,9 @@ public class KeyMessageController {
     @PutMapping
     public List<KeyMessageResponse> updateMessages(@PathVariable Long proposalId,
                                                    @Valid @RequestBody KeyMessagesUpdateRequest request) {
-        return keyMessageService.updateMessages(proposalId, request);
+        List<KeyMessageResponse> saved = keyMessageService.updateMessages(proposalId, request);
+        engineMessageIds.push(proposalId); // 저장(트랜잭션)이 끝난 뒤 엔진에 보냄 → 새 메시지도 바로 엔진 ID가 생김 (#330 사전 코칭)
+        return saved;
     }
 
     // 엔진 AI가 발표 자료·스크립트에서 3~5개를 뽑음. 오래 걸릴 수 있음(최대 2분). 발표 자료가 없으면 409 KEY_MESSAGE_NEEDS_SLIDES
