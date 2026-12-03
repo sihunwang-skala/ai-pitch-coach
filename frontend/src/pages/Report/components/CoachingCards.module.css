@@ -1,40 +1,7 @@
-/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 근거 카드 셋(EvidenceCards.module.css)과 같은 카드 모양 */
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.heading {
-  font-size: var(--font-card-title);
-  font-weight: var(--font-weight-bold);
-}
-
-.headline {
-  font-size: var(--font-md);
-  color: var(--color-text-sub);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
+/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 영상 다시 보기와 같은 흰 카드 한 장, 안은 줄 목록 */
 .card {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-5);
@@ -43,23 +10,10 @@
   box-shadow: 0 8px 24px var(--color-shadow);
 }
 
-/* 제목 위 짧은 색 막대 */
-.accent {
-  width: var(--size-evidence-accent);
-  height: var(--space-1);
-  border-radius: var(--radius-pill);
-}
-
-.accentDanger {
-  background: var(--color-danger);
-}
-
-.accentWarn {
-  background: var(--color-warning);
-}
-
-.accentPrimary {
-  background: var(--color-primary);
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 
 .title {
@@ -67,10 +21,14 @@
   font-weight: var(--font-weight-bold);
 }
 
-.sub,
+.count,
 .muted {
   font-size: var(--font-sm);
-  line-height: var(--line-height);
+  color: var(--color-text-sub);
+}
+
+.headline {
+  font-size: var(--font-md);
   color: var(--color-text-sub);
 }
 
@@ -79,76 +37,104 @@
   color: var(--color-text-sub);
 }
 
-/* 근거 카드의 상자와 같게 — 메시지 인용 · 목표 · 다음 연습 · 장면 보기 */
-.box {
+.list {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-3-5) var(--space-4);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-softer);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.quote {
-  font-size: var(--font-title);
+/* 한 줄 — 번호 · 내용 · 오른쪽(장·시각, 다시 말하기). 줄 사이는 얇은 선 */
+.row {
+  display: grid;
+  grid-template-columns: var(--space-6) minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.order {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  font-size: var(--font-md);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
 }
 
-/* 내가 고른 목표와 결과 칩 */
-.plan {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
+.what {
+  font-size: var(--font-sm);
+  line-height: var(--line-height);
+  color: var(--color-text-sub);
 }
 
-.planHead {
-  font-size: var(--font-md);
+.next {
+  font-size: var(--font-sm);
   line-height: var(--line-height);
 }
 
-.planLabel {
+.nextLabel {
   margin-right: var(--space-1-5);
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
 }
 
-/* → 다음 연습 */
-.next {
-  font-size: var(--font-md);
-  line-height: var(--line-height);
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1-5);
 }
 
-.foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-  width: 100%;
-  margin-top: auto;
+.where,
+.whereText {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.where {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .practice {
-  margin-left: auto;
   padding: var(--button-sm-pad-y) var(--space-3);
-  border: var(--border-width) solid var(--color-primary);
+  border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-icon);
   background: var(--color-surface);
   font: inherit;
   font-size: var(--font-sm);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  white-space: nowrap;
   cursor: pointer;
 }
 
+.where:focus-visible,
 .practice:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
+  border-radius: var(--radius-sm);
 }
 
 .holds {
@@ -168,9 +154,17 @@
   color: var(--color-text-sub);
 }
 
-@media (max-width: 1100px) {
+/* 좁은 화면 — 오른쪽 칸을 내용 아래로 */
+@media (max-width: 640px) {
   .row {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: var(--space-6) minmax(0, 1fr);
+  }
+
+  .side {
+    grid-column: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
   }
 }
 

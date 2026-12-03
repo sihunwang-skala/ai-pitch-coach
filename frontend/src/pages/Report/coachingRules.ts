@@ -25,6 +25,8 @@ export const MAX_COACHING_CARDS = 3;
 export interface CoachingCard {
   key: string;
   title: string; // 'N장 · 무엇' (장을 모르면 무엇만)
+  label: string; // 무엇만 (예 '작아진 목소리') — 메시지가 없는 줄의 굵은 글
+  slideNo: number | null; // 그 시각에 발표하던 장. 모르면 null
   source: 'plan' | 'scene' | 'summary'; // 고른 목표의 결과 / 엔진 장면 / 기존 요약 규칙
   messageId: string | null; // 있으면 '이 문장 다시 말하기'를 열 수 있음
   messageText: string | null;
@@ -187,6 +189,8 @@ function sceneCard(
     // 엔진 id는 종류 이름이라 같은 종류가 두 장일 수 있음 → 시각을 붙여 겹치지 않게
     key: `scene-${sceneKey(card)}`,
     title: titleWith(slideAt(report, card.t0), SCENE_TITLE[card.id] ?? '전달'),
+    label: SCENE_TITLE[card.id] ?? '전달',
+    slideNo: slideAt(report, card.t0),
     source: 'scene',
     messageId: card.messageId,
     messageText:
@@ -213,6 +217,8 @@ function planCard(result: PlanResult, report: ReportWithScenes): CoachingCard {
       slideAt(report, result.t0),
       result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
     ),
+    label: result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
+    slideNo: slideAt(report, result.t0),
     source: 'plan',
     messageId: result.messageId,
     messageText,
@@ -240,6 +246,8 @@ function summaryScreen(report: ReportWithScenes, holds: string[]): CoachingFirst
     .map((line) => ({
       key: `summary-${line.key}`,
       title: SUMMARY_TITLE[line.key] ?? line.tag,
+      label: SUMMARY_TITLE[line.key] ?? line.tag,
+      slideNo: null,
       source: 'summary',
       messageId: null,
       messageText: null,

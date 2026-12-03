@@ -33,10 +33,10 @@ const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 describe('첫 화면', () => {
   it('카드 3장 — 판단 보류인 고른 목표가 먼저, 그다음 엔진 장면, 목표대로 한 목표는 밀려남', () => {
     const html = cards(persuasive);
-    expect(html.match(/<li class="[^"]*card/g)).toHaveLength(3);
+    expect(html.match(/<li class="[^"]*row/g)).toHaveLength(3);
     // 판단 보류인 보안 인증 목표 → 반복 문의 62% 장면 순서
     expect(html.indexOf('보안 인증(ISMS-P) 확보')).toBeLessThan(html.indexOf('반복 문의 62%'));
-    expect(html).toContain('내가 고른 목표');
+    expect(html).toContain('고른 목표');
     expect(html).toContain('판단 보류 · 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
     expect(html).toContain('도입 15초');
     expect(html).not.toContain('목표대로 했어요');
@@ -64,8 +64,10 @@ describe('첫 화면', () => {
   });
 
   it('시각은 누르면 재생하는 버튼, 영상이 없으면 글자만', () => {
-    expect(cards(persuasive)).toMatch(/<button[^>]*>.*장면 보기 · <\/span>03:22<\/button>/);
-    expect(cards(persuasive, false)).not.toContain('장면 보기');
+    // 장·시각 '9장 · 03:22' — 장 번호는 장별 시간에서 그 시각으로 찾음
+    expect(cards(persuasive)).toMatch(/<button[^>]*>▶ 9장 · 03:22<\/button>/);
+    expect(cards(persuasive, false)).toContain('9장 · 03:22');
+    expect(cards(persuasive, false)).not.toContain('▶ 9장');
   });
 
   it('측정 보류 이유를 남김', () => {
