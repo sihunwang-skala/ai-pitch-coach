@@ -12,6 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -199,6 +202,37 @@ try:
 finally:
     P.A.transcribe = real_transcribe
     P.A.filler_sounds = real_fs
+
+# ⑭ 준비 구간의 음량만 바뀌어도 발표 구간의 목소리 감지 기준과 채점은 그대로여야 한다.
+def sine(seconds, amplitude):
+    samples = np.arange(seconds * P.A.SR)
+    return (amplitude * np.sin(samples * (2 * np.pi * 220 / P.A.SR))).astype(np.float32)
+
+
+real_pitch_track = P.A.pitch_track
+try:
+    with tempfile.TemporaryDirectory() as d:
+        talk = np.concatenate([sine(7, 0.004), np.zeros(2 * P.A.SR, dtype=np.float32)] * 3 + [sine(7, 0.004)])
+        ws = words_of([(0.5, "마이크 됐나요?")]) + [
+            {"word": "발표합니다" + ("." if i % 5 == 4 else ""), "start": 20.0 + i, "end": 20.4 + i, "prob": 0.9}
+            for i in range(33)
+        ]
+        P.A.transcribe = lambda *a, **k: [dict(x) for x in ws]
+        P.A.pitch_track = lambda audio: np.full(len(audio) // 320, np.nan)  # 높낮이 모델과 무관하게 음량 기준만 검증
+        reports = []
+        for name, prep in (("quiet", np.zeros(20 * P.A.SR, dtype=np.float32)), ("loud", sine(20, 0.9))):
+            wav = Path(d) / f"{name}.wav"
+            sf.write(wav, np.concatenate((prep, talk)), P.A.SR, subtype="FLOAT")
+            reports.append(P.analyze(wav, {"exclude_restarts": False}, "시험", use_llm=False, log=lambda s: None))
+        quiet, loud = reports
+        check("⑭ 발표 시작 20초, 녹화 시각 유지", (loud["pre_talk"]["end"], loud["words"][0]["start"]), (20.0, 20.0))
+        for name in ("spm", "hesitation_per_min", "quiet_ratio", "trailing_drop_db"):
+            check(f"⑭ 준비 음량과 무관한 {name}", loud["metrics"][name]["value"], quiet["metrics"][name]["value"])
+        check("⑭ 준비 음량과 무관한 실제 총점", (loud["total_100"], isinstance(quiet["total_100"], int)), (quiet["total_100"], True))
+        check("⑭ 점검 대화 필터를 적용한 점수는 1.0과 다른 버전", loud["rubric_version"] != "1.0", True)
+finally:
+    P.A.transcribe = real_transcribe
+    P.A.pitch_track = real_pitch_track
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

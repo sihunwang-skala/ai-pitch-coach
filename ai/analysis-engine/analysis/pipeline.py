@@ -408,7 +408,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # 단계별 시간(초): 소리·몸·대본·AI 판정을 따로 남긴다 (피드백대응 C5 "지연의 당위성", 고도화 28번, 구현기록 111·123)
     # 예전엔 stt·llm(코칭)만 있어서 리포트가 늦을 때 어느 단계 때문인지 몰랐다
     timer.start("audio")
-    levels = A.voiced_mask(wav)
+    levels = A.voiced_mask(wav, start=talk0)
     prosody = {"pitch_range_st": None}
     am, aser, aev, dur = A.analyze_audio(wav, words, rubric, script=timeline.get("script"), levels=levels, prosody=prosody,
                                          start=talk0)
