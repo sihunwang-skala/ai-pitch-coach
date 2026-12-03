@@ -56,6 +56,20 @@ const HERO = {
 
 const IMAGE_REFETCH_GAP_MS = 10000; // 장표 그림 때문에 스크립트를 다시 받는 최소 간격
 
+// 받는 동안의 화면 — 머리(제목)는 그대로, 카드 자리는 회색. 필수 자료 확인 틀(RequireDocuments)도 이걸 그려서
+// 확인 → 스크립트 받기로 넘어가는 동안 도는 표시 없이 같은 회색 자리가 이어짐 (12/3 인서 님)
+export function ScriptPageSkeleton({ proposalId }: { proposalId: number }) {
+  return (
+    <PageHero
+      eyebrow={<ProposalSwitch proposalId={proposalId} />}
+      title={HERO.title}
+      subtitle={HERO.subtitle}
+    >
+      <ScriptLoading />
+    </PageHero>
+  );
+}
+
 export function ScriptPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return <NotFoundPage />;
@@ -125,17 +139,7 @@ function Script({ proposalId }: { proposalId: number }) {
 
   // 훅을 모두 부른 뒤에 돌려줌 (받는 중 · 못 받음)
   // 받는 동안: 도는 표시 대신 머리(제목)와 카드 자리를 회색으로 — 받고 나면 같은 자리에 카드가 들어옴
-  if (isPending) {
-    return (
-      <PageHero
-        eyebrow={<ProposalSwitch proposalId={proposalId} />}
-        title={HERO.title}
-        subtitle={HERO.subtitle}
-      >
-        <ScriptLoading />
-      </PageHero>
-    );
-  }
+  if (isPending) return <ScriptPageSkeleton proposalId={proposalId} />;
   if (error) return <p className={shared.error}>{error.message}</p>;
 
   const { slides, keywords } = script;

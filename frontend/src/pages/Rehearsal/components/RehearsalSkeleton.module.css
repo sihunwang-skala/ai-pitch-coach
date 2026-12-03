@@ -1,0 +1,12 @@
+/* 발표 리허설 회색 자리 — 큰 영상 칸 + 오른쪽 확인 카드 */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-7);
+}
+
+@media (max-width: 900px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
