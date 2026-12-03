@@ -52,6 +52,14 @@ try:
         check("① 200·PAUSE 후보 1개", (r.status_code, [x["kind"] for x in j["candidates"]]), (200, ["PAUSE"]))
         check("① 후보 대사는 그 장 대본의 실제 두 문장", j["candidates"][0]["anchor_text"] in SCRIPT, True)
         check("① 판본·장 그대로 돌려줌", (j["revision"], j["slide_no"]), ("r1", 4))
+        # W-B8(#347) 계약: 대본 전체·장표 글을 보내면 엔진이 근거·대본 인용을 골라 돌려줌
+        r = c.post(url, json={"message_id": "M1", "message_text": PROJECT["messages"][0]["text"], "slide_no": 4, "revision": "r2",
+                              "script_text": "안녕하십니까. " + SCRIPT + " 다음은 비용입니다.", "source_text": "정답률 95% 이상"})
+        j = r.json()
+        check("#347 계약: 후보 PAUSE·근거는 등록 문서 문장·대본 인용은 두 대사", ([x["kind"] for x in j["candidates"]], j["source_quote"], j["script_quote"]),
+              (["PAUSE"], SOURCE, SCRIPT))
+        r = c.post(url, json={"message_id": "M3", "message_text": "상담사 2명이 매주 검토", "script_text": SCRIPT, "source_text": ""})
+        check("#347 계약: 등록 문서에 근거 없는 메시지 → 후보·인용 없음", (r.json()["candidates"], r.json()["source_quote"]), ([], None))
         r = c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": "문서에 없는 근거 정답률 95% 이상 미달 항목"})
         check("① 근거가 발표 건 문서에 없으면 []", r.json()["candidates"], [])
         check("① 다른 제안의 메시지 → 404", c.post(url, json={"message_id": "M9", "script_quote": SCRIPT, "source_quote": SOURCE}).status_code, 404)

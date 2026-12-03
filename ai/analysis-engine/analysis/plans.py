@@ -32,18 +32,47 @@ def _plan(p):
             "anchor_text": str(p.get("anchor_text") or "")[:600]}
 
 
-def suggest(project, message_id, script_quote, source_quote):
-    """행동 후보 [{kind, instruction, anchor_text}] — 근거가 없으면 [].
+_DOC_SENT = re.compile(r"(?<=[.?!。])\s+|\n+")
 
-    project 발표 건, message_id 그 발표 건의 메시지 ID(W-E1 고정 ID), script_quote 그 장 대본(백엔드 판본),
-    source_quote 그 메시지의 원문 근거(제안서·RFP·발표 자료 구절). 메시지가 발표 건에 없으면 None(→ 404).
+
+def pick_source(message_text, project):
+    """메시지의 원문 근거 문장 — 발표 건에 등록된 문서(제안서 → RFP → 발표 자료)에서 메시지와 낱말이 가장 많이 겹치고
+    메시지의 숫자(값·단위)를 모두 가진 문장. 없으면 None. 등록된 문서에서만 고르므로 지어낸 근거가 나오지 않는다(C9)."""
+    want = coaching_plan.terms(message_text or "")
+    nums = {(v, u) for v, u, _ in crosscheck.numbers_in(message_text or "")}
+    best, top = None, 0
+    for key in ("proposal_text", "rfp_text", "slides_text"):
+        for raw in _DOC_SENT.split(str((project or {}).get(key) or "")):
+            sent = re.sub(r"^[\s\-•·*]+", "", raw).strip()
+            if not sent or sent.startswith("[슬라이드"):
+                continue
+            common = len(coaching_plan.terms(sent) & want)
+            if common <= top:
+                continue
+            if nums and not nums <= {(v, u) for v, u, _ in crosscheck.numbers_in(sent)}:
+                continue
+            best, top = sent, common
+    return best
+
+
+def suggest(project, message_id, script_text, source_quote=None, message_text=None):
+    """행동 후보와 근거 인용 {candidates, source_quote, script_quote} — 근거가 없으면 candidates [].
+
+    W-B8(#347) 계약: 백엔드는 그 장 대본 전체(script_text)를 보내고, 엔진이 원문 근거(source_quote)와 대본 인용(script_quote)을
+    골라 돌려준다(작업문서 C9 "엔진은 candidates와 인용을 반환"). source_quote를 직접 보내면(예전 모양) 그 구절을 검사해서 쓴다.
+    메시지가 발표 건에 없으면 None(→ 404).
     """
     msg = next((m for m in (project or {}).get("messages") or [] if m.get("id") == message_id), None)
     if msg is None:
         return None
-    if not (source_quote or "").strip() or not _grounded(source_quote, project):
-        return []  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
-    return coaching_plan.pause_candidates(msg.get("text") or "", script_quote or "", source_quote)
+    text = msg.get("text") or message_text or ""
+    quote = source_quote if (source_quote or "").strip() else pick_source(text, project)
+    empty = {"candidates": [], "source_quote": None, "script_quote": None}
+    if not quote or not _grounded(quote, project):
+        return empty  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
+    candidates = coaching_plan.pause_candidates(text, script_text or "", quote)
+    return {"candidates": candidates, "source_quote": quote,
+            "script_quote": candidates[0]["anchor_text"] if candidates else None}
 
 
 _RAW_NUM = re.compile(r"[-+−]?\d+(?:\.\d+)?\s*%?")

@@ -1636,24 +1636,30 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
 @app.post("/api/projects/{pid}/coaching-plan/suggest", tags=["발표 건"], summary="문장별 사전 코칭 — 메시지 하나의 행동 후보(W-E8)",
           responses={400: {"description": "입력 오류"}, 404: {"description": "발표 건 또는 메시지 없음"}})
 def coaching_plan_suggest(pid: str, body: dict = Body(..., examples=[{
-        "message_id": "M1", "slide_no": 4, "revision": "r-12",
-        "script_quote": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
-        "source_quote": "시범 운영 기간의 답변 정답률은 95% 이상이어야 하며, 기준에 못 미치는 항목은 확대 적용하지 않는다."}])):
-    """메시지 하나에 고를 수 있는 전달 행동 후보(작업문서 C9). 이번 시연 범위는 PAUSE(두 대사 사이 쉼).
+        "message_id": "M1", "message_text": "정답률 95% 이상, 미달 항목 확대 제외", "slide_no": 4, "revision": "r-12",
+        "script_text": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
+        "source_text": "정답률 95% 이상 항목만 확대"}])):
+    """메시지 하나에 고를 수 있는 전달 행동 후보와 근거 인용(작업문서 C9). 이번 시연 범위는 PAUSE(두 대사 사이 쉼).
 
-    백엔드(W-B8)가 소유권을 확인한 뒤 그 판본의 대본·근거를 보낸다. 엔진은 저장하지 않는다(선택 저장·회차 스냅샷은 백엔드).
-    요청: {message_id(W-E1 고정 ID), slide_no, revision, script_quote(그 장 대본 0~5000자), source_quote(원문 근거 0~2000자)}
-    응답: {message_id, slide_no, revision, candidates: [{kind, instruction, anchor_text}]} — 근거가 발표 건 문서에 없으면 candidates []"""
+    백엔드(W-B8 #347)가 소유권을 확인한 뒤 그 판본을 보낸다. 엔진은 저장하지 않는다(선택 저장·회차 스냅샷은 백엔드).
+    요청: {message_id(W-E1 고정 ID), message_text, slide_no, revision, script_text(그 장 대본 ≤5000자),
+           source_text(그 장 장표 글, 참고만 — 근거는 발표 건에 등록된 문서에서 고름)}
+          예전 모양 script_quote·source_quote(근거 구절을 직접 지정)도 받는다
+    응답: {message_id, slide_no, revision, candidates: [{kind, instruction, anchor_text}], source_quote, script_quote}
+          근거가 발표 건 문서에 없으면 candidates [] · source_quote·script_quote null"""
     b_ = body if isinstance(body, dict) else {}
     mid = str(b_.get("message_id") or "")
-    script_q, source_q = b_.get("script_quote") or "", b_.get("source_quote") or ""
-    if not isinstance(script_q, str) or not isinstance(source_q, str) or len(script_q) > 5000 or len(source_q) > 2000:
-        raise HTTPException(400, "script_quote는 5000자, source_quote는 2000자 이하 글")
+    script_t = b_.get("script_text") if b_.get("script_text") is not None else (b_.get("script_quote") or "")
+    source_q = b_.get("source_quote") or ""
+    msg_t = b_.get("message_text") or ""
+    for v, limit in ((script_t, 5000), (source_q, 2000), (msg_t, 300), (b_.get("source_text") or "", 5000)):
+        if not isinstance(v, str) or len(v) > limit:
+            raise HTTPException(400, "script_text 5000자·source_quote 2000자·message_text 300자·source_text 5000자 이하 글")
     pr = get_project(pid)
-    candidates = plans.suggest(pr, mid, script_q, source_q)
-    if candidates is None:
+    got = plans.suggest(pr, mid, script_t, source_q, msg_t)
+    if got is None:
         raise HTTPException(404, "발표 건에 없는 메시지")
-    return {"message_id": mid, "slide_no": b_.get("slide_no"), "revision": b_.get("revision"), "candidates": candidates}
+    return {"message_id": mid, "slide_no": b_.get("slide_no"), "revision": b_.get("revision"), **got}
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
