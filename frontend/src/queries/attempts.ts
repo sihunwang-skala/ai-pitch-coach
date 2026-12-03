@@ -236,7 +236,10 @@ export async function submitRehearsal(
   } catch (error) {
     if (error instanceof AnalysisStartError) throw error;
     if (uploadConfirmed && !input.externalAiConsent) {
-      throw new Error('영상은 저장했지만 기기 지표를 저장하지 못했어요. 영상 올리기 화면에서 이 회차를 선택해 분석할 수 있어요.');
+      throw new Error(
+        '영상은 저장했지만 기기 지표를 저장하지 못했어요. 영상 올리기 화면에서 이 회차를 선택해 분석할 수 있어요.',
+        { cause: error },
+      );
     }
     if (
       input.source === 'RECORDING' &&
