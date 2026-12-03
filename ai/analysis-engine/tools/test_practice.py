@@ -193,17 +193,26 @@ try:
             return f
         for i, (name, exc, code) in enumerate((("주소 만료", server.MediaUrlExpired("만료"), 503),
                                               ("네트워크·S3 오류", RuntimeError("영상 받기 실패: HTTP 500 (주소)"), 503),
-                                              ("크기 초과", RuntimeError("영상이 3584MB를 넘음"), 400),
-                                              ("빈 파일", RuntimeError("받은 영상이 비어 있음 (주소)"), 400))):
+                                              ("크기 초과", server.MediaRejected("영상이 3584MB를 넘음"), 400),
+                                              ("빈 파일", server.MediaRejected("받은 영상이 비어 있음 (주소)"), 400),
+                                              ("문구만 같은 일반 오류(형식으로 나눔)", RuntimeError("…넘음…"), 503),
+                                              ("임시 파일 쓰기 실패", OSError(28, "No space left on device"), 503))):
             server._download = fail_with(exc)
             r = post(f"dl{i}", words=said(good))
             check(f"#350 받기 {name} → {code}", (r.status_code, r.headers.get("retry-after") if code == 503 else None),
                   (code, "5" if code == 503 else None))
         server._download = lambda url, dest: dest.write_bytes(b"x")
         real_load = A.load_audio
-        A.load_audio = lambda p: (_ for _ in ()).throw(RuntimeError("ffmpeg 실패"))
-        check("#350 못 읽는 음원 → 400", post("bad-audio", words=said(good)).status_code, 400)
+        import subprocess as _sp
+        A.load_audio = lambda p: (_ for _ in ()).throw(_sp.CalledProcessError(1, ["ffmpeg"]))
+        check("#350 해석할 수 없는 음원(ffmpeg 실패) → 400", post("bad-audio", words=said(good)).status_code, 400)
+        # #353 지원 님 리뷰: 서버 디스크 부족은 사용자 파일 문제가 아님 → 503, 그 뒤 같은 practice_id 정상 처리
+        A.load_audio = lambda p: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        r = post("disk1", words=said(good))
+        check("#353 읽는 중 디스크 부족 → 503·Retry-After 5", (r.status_code, r.headers.get("retry-after")), (503, "5"))
         A.load_audio = real_load
+        r = post("disk1", line=good, words=said(good))
+        check("#353 같은 practice_id 다시 → 정상 결과", (r.status_code, r.json().get("practice_id"), r.json()["content"]["ok"]), (200, "disk1", True))
 
         # ⑨ 분석 중
         assert server.lock.acquire(blocking=False)

@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import subprocess
 import tempfile
 import media_archive as archive
 import threading
@@ -232,6 +233,12 @@ class MediaUrlExpired(RuntimeError):
     """presigned 주소 만료(또는 거부). 백엔드는 저장한 객체 키로 주소를 다시 발급해 새로 요청한다."""
 
 
+class MediaRejected(RuntimeError):
+    """받은 파일 자체가 쓸 수 없음(크기 한도 초과·빈 파일) — 같은 파일로 다시 해도 같다(확정 실패).
+    RuntimeError를 상속해 예전처럼 RuntimeError로 잡는 곳(리허설 분석 _run 등)은 그대로 동작한다.
+    다시 말하기(practice_clip)는 문구가 아니라 이 형식으로 400을 나눈다(#353 승민 님 리뷰)"""
+
+
 def _url_expired(url):
     """presigned 주소의 X-Amz-Date + X-Amz-Expires가 지났나. 표시가 없으면 False(받아 보고 403으로 판단)."""
     from urllib.parse import parse_qs
@@ -263,12 +270,12 @@ def _download(url, dest):
             except ValueError:
                 declared = 0
             if declared > limit:
-                raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
             with dest.open("wb") as f:
                 for chunk in r.iter_bytes(1024 * 1024):
                     got += len(chunk)
                     if got > limit:
-                        raise RuntimeError(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
+                        raise MediaRejected(f"영상이 {MEDIA_MAX_MB}MB를 넘음")
                     f.write(chunk)
     except httpx.HTTPError as e:
         dest.unlink(missing_ok=True)
@@ -278,7 +285,7 @@ def _download(url, dest):
         raise
     if got == 0:
         dest.unlink(missing_ok=True)
-        raise RuntimeError(f"받은 영상이 비어 있음 ({_safe_url(url)})")
+        raise MediaRejected(f"받은 영상이 비어 있음 ({_safe_url(url)})")
 
 
 def _write_result(path, result):
@@ -1170,15 +1177,18 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
                 _download(url, clip)
             except MediaUrlExpired as e:
                 raise HTTPException(503, f"녹음 주소가 만료됨 — 새 주소로 다시 ({e})"[:300], headers={"Retry-After": "5"})
-            except RuntimeError as e:
-                msg = str(e)
-                if "넘음" in msg or "비어 있음" in msg:
-                    raise HTTPException(400, msg[:300])
-                raise HTTPException(503, f"녹음을 받지 못함 — 잠시 뒤 다시 ({msg})"[:300], headers={"Retry-After": "5"})
+            except MediaRejected as e:  # 크기 초과·빈 파일 — 문구가 아니라 형식으로 나눔(#353 승민 님)
+                raise HTTPException(400, str(e)[:300])
+            except (RuntimeError, OSError) as e:  # 네트워크·S3 일시 오류, 임시 파일 쓰기 실패 — 다시 하면 됨
+                raise HTTPException(503, f"녹음을 받지 못함 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
+            # 400은 ffmpeg가 음원을 해석하지 못했다고 확인된 경우만(CalledProcessError). 디스크 부족·임시 파일 오류 같은
+            # 서버 입출력 실패(OSError 등)는 503 — 예전엔 모두 400이라 서버 문제도 사용자 파일 오류로 확정됐다(#353 지원 님 리뷰)
             try:
                 audio = A.load_audio(clip)
-            except Exception as e:  # ffmpeg가 못 읽는 음원 — 같은 파일로 다시 해도 같음
-                raise HTTPException(400, f"녹음 파일을 읽지 못함 ({type(e).__name__})")
+            except subprocess.CalledProcessError:
+                raise HTTPException(400, "녹음 파일을 읽지 못함 (해석할 수 없는 음원)")
+            except Exception as e:
+                raise HTTPException(503, f"녹음을 읽는 중 서버 오류 — 잠시 뒤 다시 ({type(e).__name__})", headers={"Retry-After": "5"})
         dur = len(audio) / A.SR
         if dur > practice.MAX_SEC + 0.5:  # 0.5초: 녹음기가 60초에서 멈출 때 생기는 여유
             raise HTTPException(400, f"녹음이 {practice.MAX_SEC:g}초를 넘음({dur:.1f}초)")
