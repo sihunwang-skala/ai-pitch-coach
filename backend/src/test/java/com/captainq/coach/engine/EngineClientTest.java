@@ -17,6 +17,9 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.List;
@@ -43,7 +46,29 @@ class EngineClientTest {
     private final RestClient restClient = builder.build();
     private final EngineClient engineClient = new EngineClient(restClient, restClient);
 
-    private final DocumentFile rfp = new DocumentFile("제안요청서.pdf", 1, new byte[]{1});
+    private final DocumentFile rfp = new DocumentFile("제안요청서.pdf", 1, tempFile("RFP 원본"));
+
+    // 저장소에서 받아 둔 임시 파일처럼 (엔진에는 이 파일에서 읽어 보냄). 시험이 끝나면 지워짐
+    private static Path tempFile(String content) {
+        try {
+            Path path = Files.createTempFile("engine-client-test-", ".tmp");
+            path.toFile().deleteOnExit();
+            return Files.writeString(path, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Test
+    void 글_뽑기는_임시_파일_내용을_확장자만_살린_이름으로_보냄() {
+        server.expect(requestTo("http://engine/api/extract"))
+                .andExpect(request -> assertThat(((MockClientHttpRequest) request).getBodyAsString())
+                        .contains("filename=\"document.pdf\"").contains("RFP 원본"))
+                .andRespond(withSuccess("{\"text\": \"본문\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(engineClient.extractText(rfp)).isEqualTo("본문");
+        server.verify();
+    }
 
     @Test
     void 글_뽑기_성공하면_text를_돌려줌() {
@@ -76,7 +101,18 @@ class EngineClientTest {
 
     // ── 발표 자료 올리기 (#100: 망가진 파일·글꼴이 깨진 PDF는 엔진 400) ──
 
-    private final DocumentFile slides = new DocumentFile("발표자료.pdf", 2, new byte[]{1});
+    private final DocumentFile slides = new DocumentFile("발표자료.pdf", 2, tempFile("발표 자료 원본"));
+
+    @Test
+    void 발표_자료는_임시_파일_내용을_확장자만_살린_이름으로_보냄() {
+        server.expect(requestTo("http://engine/api/projects/p1/slides?replace_script=true"))
+                .andExpect(request -> assertThat(((MockClientHttpRequest) request).getBodyAsString())
+                        .contains("filename=\"slides.pdf\"").contains("발표 자료 원본"))
+                .andRespond(withSuccess());
+
+        engineClient.uploadSlides("p1", slides);
+        server.verify();
+    }
 
     @Test
     void 발표_자료_엔진_400이면_사용자_파일_문제라_DOCUMENT_TEXT_UNREADABLE() { // 망가진 파일·글꼴이 깨진 PDF

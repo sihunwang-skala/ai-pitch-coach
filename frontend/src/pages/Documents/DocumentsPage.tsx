@@ -53,7 +53,7 @@ function Documents({ proposalId }: { proposalId: number }) {
   function handleUpload(type: DocumentType, file: File) {
     setRowError(null); // 지난 실패 문장을 지우고 다시 올림
     // 너무 큰 파일은 업로드 주소도 받지 않고 바로 알림
-    const sizeError = checkDocumentSize(file.size);
+    const sizeError = checkDocumentSize(type, file.size);
     if (sizeError !== null) {
       setRowError({ type, message: sizeError });
       return;

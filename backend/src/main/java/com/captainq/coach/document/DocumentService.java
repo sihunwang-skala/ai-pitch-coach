@@ -9,6 +9,7 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -233,12 +234,16 @@ public class DocumentService {
     /**
      * 그 제안에 올린 그 종류 문서의 최신 파일 (같은 종류는 한 줄이고 다시 올리면 버전만 올라가서, 그 한 줄이 최신).
      * 올린 적 없으면 빈 Optional. 엔진 발표 건에 발표 자료(SLIDES)를 보낼 때 씀 (안건 6 ②)
-     * DB 줄만 읽고 파일은 DocumentStorage가 읽음 → 나중에 저장소를 S3로 바꿔도 이 메서드는 그대로
+     * DB 줄만 읽고 파일은 DocumentStorage가 임시 파일로 받음 (300MB까지라 메모리에 올리지 않음). 받은 DocumentFile은 꼭 close로 지움.
+     * 트랜잭션 없이 돎(NOT_SUPPORTED): 큰 파일을 받는 동안 DB 연결을 붙잡지 않게
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Optional<DocumentFile> findLatestFile(Long proposalId, DocumentType type) {
         return documentRepository.findByProposalIdAndType(proposalId, type)
-                .map(document -> new DocumentFile(document.getFileName(), document.getVersion(),
-                        documentStorage.read(document.getStorageKey())));
+                .map(document -> {
+                    DocumentTempFile content = documentStorage.readToTempFile(document.getStorageKey());
+                    return new DocumentFile(document.getFileName(), document.getVersion(), content.path());
+                });
     }
 
     // 올릴 수 있는 파일인지 검사. 문제가 있으면 예외를 던져서 업로드를 멈춘다 (DocumentUploader가 쪽 수를 세기 전에 부름)

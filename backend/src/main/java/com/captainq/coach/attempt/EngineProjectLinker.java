@@ -119,17 +119,18 @@ public class EngineProjectLinker {
             if (latestFile.isEmpty()) { // 버전을 본 뒤 그 사이 문서가 지워짐 (드묾)
                 return;
             }
-            DocumentFile file = latestFile.get();
-            if (Objects.equals(file.version(), sentSlidesVersion)) {
-                if (reextractRequired) {
-                    // 읽을 수 없는 원본이면 엔진이 해당 슬라이드만 비우고 처리 완료를 기록한다.
-                    // 일반 clearSlides는 사용자가 고친 대본까지 지우므로 여기서는 호출하지 않는다.
-                    engineClient.reextractSlides(engineProjectId, file);
+            try (DocumentFile file = latestFile.get()) { // 임시 파일은 다 보내면 지움
+                if (Objects.equals(file.version(), sentSlidesVersion)) {
+                    if (reextractRequired) {
+                        // 읽을 수 없는 원본이면 엔진이 해당 슬라이드만 비우고 처리 완료를 기록한다.
+                        // 일반 clearSlides는 사용자가 고친 대본까지 지우므로 여기서는 호출하지 않는다.
+                        engineClient.reextractSlides(engineProjectId, file);
+                    }
+                    return;
                 }
-                return;
+                uploadSlidesOrClear(proposalId, engineProjectId, file);
+                attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
             }
-            uploadSlidesOrClear(proposalId, engineProjectId, file);
-            attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
         } catch (BusinessException e) {
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
@@ -193,10 +194,11 @@ public class EngineProjectLinker {
             if (latestFile.isEmpty()) {
                 return;
             }
-            DocumentFile file = latestFile.get();
-            String text = extractTextOrEmpty(proposalId, type, file);
-            engineClient.updateProjectText(engineProjectId, type, text);
-            attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
+            try (DocumentFile file = latestFile.get()) { // 임시 파일은 글을 뽑으면 지움
+                String text = extractTextOrEmpty(proposalId, type, file);
+                engineClient.updateProjectText(engineProjectId, type, text);
+                attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
+            }
         } catch (BusinessException e) {
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());

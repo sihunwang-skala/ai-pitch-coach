@@ -92,7 +92,7 @@ def docx_text(data):
 
     왜: RFP·제안서를 백엔드가 아닌 엔진 한 곳에서 읽기로 함(백엔드 요청 11/25). 엔진에는 pdf(pypdf)만 있었다.
         pptx처럼 zip을 직접 읽어 python-docx를 따로 넣지 않았다.
-    입력: docx 파일 바이트 / 출력: 글자(문단마다 줄바꿈, 표는 한 행을 " | "로 이어 한 줄)
+    입력: docx 파일 바이트 또는 열린 파일(/api/extract가 300MB까지 임시 파일 그대로 넘김, 12/3) / 출력: 글자(문단마다 줄바꿈, 표는 한 행을 " | "로 이어 한 줄)
     읽는 법
     - word/document.xml의 본문(<w:body>) 바로 아래를 위에서부터: 문단(<w:p>)·표(<w:tbl>)·내용 컨트롤(<w:sdt>) 순서대로
     - 문단: 글자(<w:t>)를 잇고, 탭(<w:tab/>)은 공백, 줄바꿈(<w:br/>·<w:cr/>)은 줄바꿈
@@ -105,8 +105,10 @@ def docx_text(data):
     실패: zip이 아니거나 word/document.xml이 없거나 너무 크거나 압축·XML이 깨졌거나 암호가 걸려 있으면 ValueError(문장은 화면에 그대로 보여도 되는 말)
     """
     import io
+    if not isinstance(data, (bytes, bytearray)):
+        data.seek(0)
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
     except zipfile.BadZipFile:
         raise ValueError("docx 파일이 아님 (예전 형식 .doc이면 워드에서 .docx나 PDF로 다시 저장해 주세요)")
     try:

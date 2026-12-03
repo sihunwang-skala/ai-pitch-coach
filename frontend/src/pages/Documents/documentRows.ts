@@ -15,9 +15,15 @@ export interface UploadRowMeta {
   unit: string; // 분량 단위
 }
 
-// 올릴 수 있는 파일 크기(MB) — 백엔드 DocumentStorage.MAX_SIZE_BYTES와 같음
+// 올릴 수 있는 파일 크기(MB, 1MB = 1024 × 1024 바이트) — 종류마다 다름 (12/3 인서 님)
+// 백엔드 DocumentStorage.MAX_TEXT_DOCUMENT_BYTES · MAX_SLIDES_BYTES와 같음. 바꾸면 같이 바꾸기
+// RFP·제안서 80MB: 엔진 글 뽑기가 80MB 넘는 파일을 거절해서 그 값과 같게 둠 (엔진 한도를 올리면 같이 올리기)
 // 서버도 업로드 주소를 줄 때 막지만, 보내기 전에 화면에서 먼저 알려 줌 (파일은 S3로 바로 가서 인그레스 한도와는 상관없음)
-export const MAX_DOCUMENT_MB = 50;
+export const MAX_DOCUMENT_MB: Record<DocumentType, number> = {
+  PROPOSAL_DOC: 80,
+  RFP: 80,
+  SLIDES: 300,
+};
 
 // 화면에 그리는 순서 — 제안서 → RFP → 발표 자료 (11/30 피그마)
 // accept는 서버 DocumentService의 허용 확장자와 같음. .hwp·.hwpx는 엔진이 글을 뽑음 (12/1 은주 님, 배포용·암호 문서는 못 읽음)
@@ -54,10 +60,12 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
   },
 ];
 
-// 올리기 전에 크기 확인. 너무 크면 줄 아래에 보여 줄 문장, 괜찮으면 null
-export function checkDocumentSize(sizeBytes: number): string | null {
-  if (sizeBytes <= MAX_DOCUMENT_MB * 1024 * 1024) return null;
-  return `파일이 너무 커요. ${MAX_DOCUMENT_MB}MB까지 올릴 수 있어요`;
+// 올리기 전에 크기 확인. 너무 크면 줄 아래에 보여 줄 문장, 괜찮으면 null (문장은 서버 오류 문구와 같음)
+export function checkDocumentSize(type: DocumentType, sizeBytes: number): string | null {
+  const maxMb = MAX_DOCUMENT_MB[type];
+  if (sizeBytes <= maxMb * 1024 * 1024) return null;
+  const kind = type === 'SLIDES' ? '발표 자료는' : 'RFP·제안서는';
+  return `파일이 너무 커요. ${kind} ${maxMb}MB까지 올릴 수 있어요`;
 }
 
 // 상태 칩의 글과 색 (색 이름은 Rehearsal/shared.module.css의 칩 색)

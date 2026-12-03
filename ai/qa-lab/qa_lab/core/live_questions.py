@@ -556,8 +556,11 @@ class LiveQuestions:
         The model writes the sentence; code decides whether it may be asked. -> how many questions were added."""
         from .delivery import parse_delivery, SYS as DSYS, prompt_rows, usable
         from .prepared_answers import _figures
+        from .delivery import ground_quote
         items, _ = parse_delivery(data)
         items = [i for i in items if i["key"] not in self.delivery_seen]
+        for i in items: i["quote"] = ground_quote(i["quote"], self.talk)          # the engine's wording may differ a little from what was heard here
+        items = [i for i in items if i["quote"]]
         if not items: return 0
         for i in items: self.delivery_seen.add(i["key"])
         self.delivery += items; t = time.monotonic()

@@ -77,13 +77,13 @@ public class LocalObjectStorage implements ObjectStorage {
     }
 
     @Override
-    public boolean putIfAbsent(String key, byte[] content, String contentType) {
+    public boolean putIfAbsent(String key, Path source, String contentType) {
         Path target = resolve(key);
         try {
             Files.createDirectories(target.getParent());
             Path temp = Files.createTempFile(target.getParent(), ".upload-", ".tmp");
             try {
-                Files.write(temp, content);
+                Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
                 // Publish the complete bytes atomically without replacing an existing file.
                 Files.createLink(target, temp);
                 return true;
@@ -101,6 +101,18 @@ public class LocalObjectStorage implements ObjectStorage {
     public byte[] get(String key) {
         try {
             return Files.readAllBytes(resolve(key));
+        } catch (NoSuchFileException e) {
+            throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
+        } catch (IOException e) {
+            log.error("로컬 읽기 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public void download(String key, Path target) {
+        try {
+            Files.copy(resolve(key), target, StandardCopyOption.REPLACE_EXISTING);
         } catch (NoSuchFileException e) {
             throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (IOException e) {

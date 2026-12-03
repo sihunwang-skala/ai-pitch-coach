@@ -86,7 +86,7 @@ docker build -f deploy/Dockerfile -t qa-service .            # ai/qa-lab에서
 {"talk_id": "…", "findings": [{"code": "SLOW_SPEECH", "type": "improve", "start": 12.0, "end": 22.0, "slide": 3, "value": 180,
                                 "quote": "기본 단계에 35퍼센트를 배정하고 …"}]}
 ```
-- `findings`는 엔진 리포트의 `findings[]` 그대로입니다. **`quote`(그 구간에 말하던 문장)가 있어야 질문이 됩니다.** 엔진 리포트에는 아직 `quote` 칸이 없어서, 백엔드가 `words[]`의 시각으로 그 구간의 문장을 붙여 보내거나 엔진이 칸을 더해야 합니다.
+- `findings`는 엔진 리포트의 `findings[]` 그대로입니다. 질문이 되려면 그 구간에 말하던 문장이 필요합니다. **`quote`를 붙여 보내면 그것을 쓰고, 안 붙이면 시각(`start`)으로 찾습니다**: 발표 조각을 `start`·`end`(초)와 함께 보낸 **실시간 녹화**는 서버가 받은 조각에서 그 시각의 문장을 찾습니다(조각 안의 같은 상대 위치의 문장이라 정확히 그 문장과 다를 수 있음). **영상 업로드**처럼 조각의 시각이 없는 발표는 `quote`가 없으면 질문이 되지 않으니(`ignored`), 백엔드가 `words[]`의 시각으로 문장을 붙여 보내거나 엔진이 `quote` 칸을 더해야 합니다.
 - 질문이 되는 것: `FAST_SPEECH`·`SLOW_SPEECH`·`MID_PAUSE`·`LONG_SILENCE`·`FILLER`·`QUIET_VOICE`·`TRAILING_DROP` 중 `type`이 `improve`인 것. 시선·몸짓·손짓·얼굴 가림, `hold`는 소리 내어 물을 수 없어 `ignored`로 셉니다.
 - 응답: `{"received": 질문으로 쓸 수 있는 수, "ignored": 건너뛴 수, …상태}`. 질문은 뒤에서 만들어지며 `GET /api/live_questions`에서 `kind: "발표보완"`, `delivery: {code, label, slide, start, end}`로 보입니다. 순위는 2(중요)이고 한 바퀴에 두 번 나옵니다.
 - 질문의 모양: 그 순간을 가볍게 한 번 짚고(훈계 없이) **그 부분의 핵심 한 가지**(근거·수치·방법)를 묻습니다. 장 전체를 다시 설명하라고 하지 않습니다. 예: "단계별 차시 비중을 말씀하실 때 말씀이 느려지셨는데, 기본 단계에 35%를 배정한 기준은 무엇인가요?"
