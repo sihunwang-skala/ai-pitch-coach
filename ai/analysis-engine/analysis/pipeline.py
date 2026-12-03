@@ -25,7 +25,8 @@ import time
 from pathlib import Path
 
 from . import audio as A
-from . import clock
+from . import clock, timeline as timeline_schema
+from .timeline import valid_frames
 from . import crosscheck, goals, habits, impressions, llm, motion, pause_context, qa, restarts, rules, scoring
 from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
@@ -102,12 +103,6 @@ def with_project_script(timeline, project):
     if not (timeline.get("script") or "").strip() and (project or {}).get("script_text"):
         return {**timeline, "script": project["script_text"]}
     return timeline
-
-
-def valid_frames(raw_frames):
-    """시각(t)이 숫자이고 인원(people)이 없거나 숫자인 프레임만. analyze·rescore가 같은 프레임을 보게 (구현기록 218)."""
-    return [f for f in raw_frames or [] if isinstance(f, dict) and isinstance(f.get("t"), (int, float))
-            and (f.get("people") is None or isinstance(f["people"], (int, float)))]
 
 
 def score_version(rubric, live=False, exclude_restarts=False):
@@ -296,7 +291,8 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
     # ── 3) 장별 발표 구간에서 메시지와 고칠 점을 센다. 빠르게 넘긴 구간은 제외한다.
     out = []
     for i, m in enumerate(marks):
-        end = marks[i + 1]["t"] if i + 1 < len(marks) else duration
+        start = min(duration, m["t"])  # a video stream can outlast its audio track
+        end = min(duration, marks[i + 1]["t"]) if i + 1 < len(marks) else duration
         if m.get("source") == "video" and "end" in m:
             end = min(end, m["end"])
         visit = m.get("n", i + 1)
@@ -311,8 +307,8 @@ def slide_info(timeline, duration, messages, findings, project, words=None):
                 identity["page_estimated"] = True  # 영상에서 쪽을 못 알아봐 대본 추정 장 번호로 채움 (pick_slide_marks)
             if identity["page"] is None:
                 title = ""
-        out.append({**identity, "n": n, "title": title, "start": round(m["t"], 1),
-                    "end": round(end, 1), "dur": round(end - m["t"], 1),
+        out.append({**identity, "n": n, "title": title, "start": round(start, 1),
+                    "end": round(end, 1), "dur": round(end - start, 1),
                     "messages": [c["id"] for c in (messages or {}).get("checks", [])
                                  if c["pass"] and c["t"] is not None and m["t"] <= c["t"] < end],
                     "improve": sum(1 for f in findings if f["type"] == "improve" and m["t"] <= f["start"] < end)})
@@ -521,7 +517,7 @@ class StageTimer:
 
 
 def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=True, log=print, words=None,
-            project=None, prev=None, reuse_words=False, live=None, stage=None):
+            project=None, prev=None, reuse_words=False, live=None, stage=None, video_seconds=None):
     """리허설 하나를 처음부터 끝까지 분석해 리포트 하나를 만든다. 엔진의 중심 함수.
 
     words를 주면(사람이 고친 SRT) 전사를 건너뛴다. timeline["context"]는 발표자가 고른 상황 목록.
@@ -549,6 +545,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     stage("TRANSCRIBING")
     log("음성 읽는 중")
     wav = A.load_audio(media)
+    if video_seconds is None:  # CLI runs and deployments with container probing disabled
+        timeline_schema.validate(timeline, len(wav) / A.SR, stored=True)
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None

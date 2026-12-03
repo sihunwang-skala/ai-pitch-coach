@@ -43,6 +43,13 @@ public class LiveSession extends BaseTimeEntity {
 
     private Long attemptId; // 녹화가 끝나 분석을 시작하면 그 회차 (리포트의 질문 재료를 같은 발표로 보내려고)
 
+    private LocalDateTime externalAiConsentedAt;
+    private boolean engineReady;
+
+    void markEngineReady() {
+        engineReady = true;
+    }
+
     private boolean qaStarted; // Q&A에 발표 시작(/api/talk/start)을 알렸는지 — 조각 글은 그 뒤에만 보냄 (Q&A 쪽 순서)
 
     private double nextSince; // Q&A로 넘긴 글의 끝(초). 엔진에 "이 뒤로 새로 확정된 문장"을 물을 때 씀
@@ -57,6 +64,7 @@ public class LiveSession extends BaseTimeEntity {
     private LiveSession(Proposal proposal, String engineLiveId) {
         this.proposal = proposal;
         this.engineLiveId = engineLiveId;
+        this.externalAiConsentedAt = LocalDateTime.now();
     }
 
     // 녹화 시작: 엔진 받아쓰기 세션을 연 뒤

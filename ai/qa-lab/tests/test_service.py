@@ -213,3 +213,50 @@ def test_a_deleted_talk_schedules_no_grading_when_its_connection_closes_late(cli
     talk.finish_practice([{"question": "근거는 무엇입니까?", "answer": "측정했습니다."}])      # what the closing socket does
     assert talk.practices == 0 and talk.grading is None and not talk.tasks
     assert talk.run(asyncio.sleep(0)) is None                          # nothing new starts on a deleted talk
+
+def test_talk_deletion_cancels_question_helpers_and_preserves_another_talk():
+    async def check():
+        store = TalkStore(caller=fake_caller)
+        store.start(start("first"))
+        store.start(start("second"))
+        first = store.talks["first"]
+        second = store.talks["second"]
+        release = asyncio.Event()
+        first.lq.dedupe = release.wait
+        second.lq.dedupe = release.wait
+        first.lq._dedupe_later()
+        second.lq._dedupe_later()
+        helper = next(iter(first.lq.dedupe_tasks))
+        other = next(iter(second.lq.dedupe_tasks))
+        materials = first.lq._background(release.wait())
+        await asyncio.sleep(0)
+        store.delete("first")
+        await asyncio.sleep(0)
+        assert helper.cancelled() and materials.cancelled()
+        assert not other.done()
+        store.delete("second")
+        await asyncio.sleep(0)
+    asyncio.run(check())
+
+
+def test_full_talk_backlog_preserves_sequence_and_leaves_room_for_other_talks(monkeypatch):
+    from qa_lab.service import talks
+    monkeypatch.setattr(talks, "MAX_PENDING_PER_TALK", 1)
+    monkeypatch.setattr(talks, "MAX_PENDING_INGEST", 2)
+    async def check():
+        store = TalkStore(caller=fake_caller)
+        release = asyncio.Event()
+        for tid in ("first", "second"):
+            store.start(start(tid))
+            store.talks[tid].lq.feed = lambda _text: release.wait()
+        assert store.chunk({"talk_id": "first", "seq": 0, "text": "시작"})[0] == 200
+        assert store.chunk({"talk_id": "first", "seq": 1, "text": "다음"})[0] == 429
+        assert store.talks["first"].next_seq == 1
+        assert store.chunk({"talk_id": "second", "seq": 0, "text": "시작"})[0] == 200
+        release.set()
+        await asyncio.gather(*list(store.pending_ingest))
+        assert store.chunk({"talk_id": "first", "seq": 1, "text": "다음"})[0] == 200
+        for tid in ("first", "second"):
+            store.delete(tid)
+        await asyncio.sleep(0)
+    asyncio.run(check())

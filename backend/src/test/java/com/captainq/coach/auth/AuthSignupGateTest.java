@@ -26,7 +26,7 @@ class AuthSignupGateTest {
 
     private static AuthService service(boolean required, boolean signupEnabled) {
         AuthProperties.Client off = new AuthProperties.Client("", "");
-        AuthProperties props = new AuthProperties("http://localhost:5173", "", Duration.ofDays(7), required, signupEnabled, "",
+        AuthProperties props = new AuthProperties("http://localhost:5173", "", Duration.ofDays(7), required, signupEnabled,
                 new AuthProperties.Cookie("captainq_auth", true),
                 new AuthProperties.OAuth2("http://localhost:5173", off));
         UserRepository users = mock(UserRepository.class);
@@ -37,7 +37,7 @@ class AuthSignupGateTest {
         when(users.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(encoder.encode(anyString())).thenReturn("hash");
-        return new AuthService(users, socials, encoder, props);
+        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(false));
     }
 
     @ParameterizedTest(name = "required={0}, signupEnabled={1} → 열림 {2}")

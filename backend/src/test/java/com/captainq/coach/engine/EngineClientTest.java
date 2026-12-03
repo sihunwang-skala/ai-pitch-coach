@@ -449,10 +449,10 @@ class EngineClientTest {
 
     @Test
     void 받아쓰기_세션을_열면_live_id를_돌려줌() {
-        server.expect(requestTo("http://engine/api/live/sessions")).andExpect(method(HttpMethod.POST))
+        server.expect(requestTo("http://engine/api/live/sessions?request_id=abc123def456")).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("{\"live_id\": \"abc123def456\"}", MediaType.APPLICATION_JSON));
 
-        assertThat(engineClient.openLiveSession()).isEqualTo("abc123def456");
+        assertThat(engineClient.openLiveSession("abc123def456")).isEqualTo("abc123def456");
     }
 
     @Test

@@ -68,7 +68,7 @@ public class Proposal extends BaseTimeEntity {
     private Integer engineProposalDocVersion;
 
     // 주인 (users.id). 목록·조회는 내 것만 (ProposalAccess). 회차·문서·리포트·질의응답은 제안을 따라감.
-    // null = 로그인 전에 만든 제안 → 서버가 켜질 때 계정 user1에게 줌 (DemoAccountSeeder)
+    // null = 소유자가 확인되지 않은 제안. 확인된 이관 전까지 일반 사용자의 조회에서 제외한다.
     @Column(name = "owner_id")
     private Long ownerId;
 

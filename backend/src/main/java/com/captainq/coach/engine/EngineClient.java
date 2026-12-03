@@ -140,18 +140,8 @@ public class EngineClient {
      * 이미 없으면(404) 지운 것과 같음. 엔진이 아직 분석 중이면 409를 주는데, 우리는 분석 중인 회차를 지우지 않으므로
      * 드문 경우(분석 제한 시간이 지나 실패 처리했는데 엔진은 아직 도는 등)라 로그만 남기고 넘어간다.
      */
-    public void deleteReport(String engineReportId) {
-        try {
-            engineRestClient.delete()
-                    .uri("/api/reports/{id}", engineReportId)
-                    .retrieve()
-                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
-                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
-                    })
-                    .toBodilessEntity();
-        } catch (RestClientException e) {
-            log.warn("엔진 리포트를 지우지 못함: engineReportId={} reason={}", engineReportId, e.getMessage());
-        }
+    public boolean deleteReport(String id) {
+        return deleteResource("/api/reports/{id}", id);
     }
 
     // ── 엔진 발표 건 (제안 하나의 "정답지": 꼭 전달할 메시지·슬라이드·스크립트·제한 시간) ──
@@ -483,17 +473,19 @@ public class EngineClient {
     }
 
     // 발표 건 지우기 (DELETE /api/projects/{id}). deleteReport와 같이 커밋 뒤 정리 작업이라 실패해도 로그만
-    public void deleteProject(String engineProjectId) {
+    public boolean deleteProject(String id) {
+        return deleteResource("/api/projects/{id}", id);
+    }
+
+    private boolean deleteResource(String route, String id) {
         try {
-            engineRestClient.delete()
-                    .uri("/api/projects/{id}", engineProjectId)
-                    .retrieve()
-                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
-                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
-                    })
+            var response = engineRestClient.delete().uri(route, id).retrieve()
+                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, ignored) -> {})
                     .toBodilessEntity();
+            return response.getStatusCode().is2xxSuccessful() || response.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND);
         } catch (RestClientException e) {
-            log.warn("엔진 발표 건을 지우지 못함: engineProjectId={} reason={}", engineProjectId, e.getMessage());
+            log.warn("엔진 삭제 재시도 필요: route={} error={}", route, e.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -648,14 +640,14 @@ public class EngineClient {
     // ── 실시간 받아쓰기 (Q&A 연동, 12/1 시훈 님). 녹화 중 음성 조각 → 엔진 받아쓰기 ──
 
     // 녹화 시작: 엔진 받아쓰기 세션을 열고 번호(live_id)를 받음. 엔진이 분석 때 이 세션의 단어를 다시 씀(timeline.live_caption.live_id)
-    public String openLiveSession() {
+    public String openLiveSession(String requestId) {
         try {
             Map<?, ?> response = engineRestClient.post()
-                    .uri("/api/live/sessions")
+                    .uri("/api/live/sessions?request_id={requestId}", requestId)
                     .retrieve()
                     .body(Map.class);
             Object liveId = response == null ? null : response.get("live_id");
-            if (!(liveId instanceof String id) || id.isBlank()) {
+            if (!(liveId instanceof String id) || !requestId.equals(id)) {
                 throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
             }
             return id;

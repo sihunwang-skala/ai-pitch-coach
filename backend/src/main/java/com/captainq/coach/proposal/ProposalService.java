@@ -8,10 +8,11 @@ import com.captainq.coach.document.Document;
 import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.document.DocumentRepository;
 import com.captainq.coach.document.DocumentType;
-import com.captainq.coach.engine.EngineClient;
+import com.captainq.coach.attempt.AnalysisProperties;
+import com.captainq.coach.attempt.AttemptService;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.global.transaction.AfterCommit;
+import java.time.LocalDateTime;
 import com.captainq.coach.keymessage.KeyMessageRepository;
 import com.captainq.coach.live.LiveSessionRepository;
 import com.captainq.coach.live.QaReportRepository;
@@ -53,7 +54,7 @@ public class ProposalService {
     private final QaReportRepository qaReportRepository;       // 질의응답 리포트 (줄은 DB가 같이 지움, 발표 번호만 읽음)
     private final PracticeRepository practiceRepository;       // 부분 연습 (줄은 DB가 같이 지움, 녹음 폴더 회차만 읽음)
     private final ProposalCleanup proposalCleanup; // 지울 파일·Q&A 발표를 기록하고 커밋 뒤 지움 (실패하면 다시 시도)
-    private final EngineClient engineClient;       // 회차의 엔진 리포트 지우기 (커밋 뒤에만)
+    private final AnalysisProperties analysisProperties;
     private final ProposalAccess proposalAccess;   // 내 제안인지 (주소의 제안은 ProposalAccessInterceptor가 먼저 막음)
 
     // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
@@ -108,12 +109,15 @@ public class ProposalService {
     // 제안 삭제 — 분석 중인 회차가 있으면 409. 딸린 줄을 먼저 지우고(FK), 파일·엔진·Q&A 쪽은 커밋 뒤에 지움(파일·Q&A는 실패하면 다시). 없는 제안이면 404
     @Transactional
     public void deleteProposal(Long id) {
-        Proposal proposal = getProposalEntity(id);
+        attemptRepository.lockAnalysisStart(AttemptService.ANALYSIS_START_LOCK);
+        Proposal proposal = proposalRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
 
         // 분석 중인 회차가 있으면 지우지 않음 — 지우면 엔진 결과를 돌려줄 회차가 없어짐 (회차 취소와 같은 규칙)
         List<Attempt> attempts = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(id);
         boolean analyzing = attempts.stream()
-                .anyMatch(attempt -> attempt.getStatus() == AttemptStatus.ANALYZING);
+                .anyMatch(attempt -> attempt.getStatus() == AttemptStatus.ANALYZING
+                        || attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now()));
         if (analyzing) {
             throw new BusinessException(ErrorCode.PROPOSAL_ANALYZING);
         }
@@ -194,17 +198,13 @@ public class ProposalService {
         talkIds.forEach(talkId -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.QA_TALK, talkId)));
         engineLiveIds.forEach(liveId ->
                 cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_LIVE_SESSION, liveId)));
+        engineReportIds.forEach(report -> cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_REPORT, report)));
+        if (engineProjectId != null) {
+            cleanupTasks.add(ProposalCleanupTask.of(id, ProposalCleanupKind.ENGINE_PROJECT, engineProjectId));
+        }
         proposalCleanup.schedule(cleanupTasks);
-        proposalCleanup.scheduleLater(lateVideoTasks); // 처음 정리 때 같은 폴더를 지웠어도 따로 남김
-
-        // 엔진 리포트·발표 건은 지금처럼 커밋 뒤 한 번 (deleteReport·deleteProject가 실패를 알려 주지 않아 정리 작업에 넣지 않음)
-        AfterCommit.run(() -> {
-            engineReportIds.forEach(engineClient::deleteReport); // 실패해도 로그만 (EngineClient.deleteReport)
-            if (engineProjectId != null) { // 엔진 발표 건(정답지)도 지움 — 첫 분석 전이면 연결이 없어 null
-                engineClient.deleteProject(engineProjectId);
-            }
-        });
-
+        proposalCleanup.scheduleLater(lateVideoTasks);
+        proposalCleanup.scheduleStagingRecheck(id);
     }
 
     // 다른 메서드(수정·삭제)에서도 재사용할 "엔티티 꺼내기" 도우미

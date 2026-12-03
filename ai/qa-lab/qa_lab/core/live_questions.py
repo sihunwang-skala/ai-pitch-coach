@@ -502,23 +502,33 @@ class LiveQuestions:
             await asyncio.gather(first(), documents()); self.stage = "발표 대기"
         self._dedupe_later(); self._agents_later()
 
+    def _background(self, coro):
+        tasks = self.__dict__.setdefault("background_tasks", set())
+        task = asyncio.ensure_future(coro)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return task
+
     def _agents_later(self):
         """The six evaluator agents, after the first questions exist: nothing the practice waits for."""
         if not getattr(self, "panel", False) or self.__dict__.get("agents_task") is not None: return
         from .panel import all_agents
         async def run():
             await all_agents(self); await self.dedupe()
-        self.agents_task = asyncio.ensure_future(run())
+        self.agents_task = self._background(run())
 
     def _hear(self, text: str):
         self.talk = (self.talk + " " + text).strip(); self.pool.docs["발표"] = norm(self.talk); self.pool.spoken = self.talk
 
     def _dedupe_later(self):
-        task = asyncio.ensure_future(self.dedupe()); self.__dict__.setdefault("dedupe_tasks", []).append(task)
+        tasks = self.__dict__.setdefault("dedupe_tasks", set())
+        task = self._background(self.dedupe())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     async def _dedupe_done(self):
         await asyncio.gather(*self.__dict__.get("dedupe_tasks", []), return_exceptions=True)
-        await self.dedupe(); self.dedupe_tasks = []
+        await self.dedupe()
 
     async def feed(self, sentences_: list[str] | str, label: str = ""):
         """One chunk of the talk: new questions, and the waiting ones re-checked against what was just said."""
@@ -722,7 +732,7 @@ class LiveQuestions:
             if talk and len(norm(talk)) >= 0.8 * len(norm(self.talk)):       # the final transcript wins over the pieces (it has the last words, spliced)
                 self.talk = ""; self._hear(" ".join(msentences(talk)))
             if self.proposal_missing and self.talk: self.proposal = self.talk; self.pool.docs["제안서"] = norm(self.talk); self.pool.no_proposal = True          # the questions' quotes are checked against it
-            early = asyncio.ensure_future(self.add_materials()) if self.materials else None      # rows already here: checked beside the sentence check
+            early = self._background(self.add_materials()) if self.materials else None      # rows already here: checked beside the sentence check
             if self.talk:
                 self.stage = "발표 후 검수"; await self._audit(); await self._confirm("틀린 점 재확인(검수)")
                 shown = {q["id"] for q in self.pool.live()}

@@ -21,12 +21,14 @@ import java.io.IOException;
 public class JwtCookieAuthenticationFilter extends OncePerRequestFilter {
 
     private final AuthTokenService tokenService;
+    private final AuthService authService;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         tokenService.readCookie(request)
                 .flatMap(tokenService::parse)
+                .filter(principal -> authService.canUseSession(principal.userId()))
                 .ifPresent(principal -> {
                     var authentication = UsernamePasswordAuthenticationToken.authenticated(
                             principal, null, AuthorityUtils.createAuthorityList("ROLE_USER"));

@@ -41,10 +41,11 @@ public class DocumentUploader {
     // 개요 화면 - 문서 업로드. 저장하기 전에 열어 봄: 못 여는 파일이면 DOCUMENT_BROKEN으로 멈춰서 이전에 올린 파일이 그대로 남음
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         DocumentService.validateFile(type, file);
-        Integer pageCount;
-        try (DocumentTempFile content = copyToTempFile(file)) {
-            pageCount = documentPageCounter.count(file.getOriginalFilename(), content.path());
-        }
+        Integer pageCount = DocumentWorker.admitted(() -> {
+            try (DocumentTempFile content = copyToTempFile(file)) {
+                return documentPageCounter.count(file.getOriginalFilename(), content.path());
+            }
+        });
         DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
         if (type == DocumentType.SLIDES) {
             slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
@@ -89,7 +90,7 @@ public class DocumentUploader {
 
         Integer pageCount;
         try {
-            pageCount = verifyAndCount(type, fileName, uploadKey, verifiedKey);
+            pageCount = DocumentWorker.admitted(() -> verifyAndCount(type, fileName, uploadKey, verifiedKey));
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.DOCUMENT_NOT_FOUND
                     || e.getErrorCode() == ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE) {

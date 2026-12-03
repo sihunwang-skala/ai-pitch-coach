@@ -20,6 +20,8 @@ import struct
 import zipfile
 import zlib
 
+from .document_limits import DocumentArchive, check_pages
+
 # 풀었을 때 크기 한도 — docx와 같은 50MB(messages.DOCX_MAX_XML). 압축을 풀면 수백 배로 커지는 파일(zip bomb)을 막는다.
 # 300쪽 RFP도 본문은 보통 수 MB 안(시험: 한컴 규격서 hwp 342KB → 본문 1.4MB)
 MAX_UNPACKED = 50 * 1024 * 1024
@@ -182,6 +184,8 @@ def hwp_text(data):
     with ole:
         if not ole.exists("FileHeader"):
             raise ValueError("한글(hwp) 파일이 아님 (FileHeader 없음)")
+        if ole.get_size("FileHeader") > 1024 * 1024:
+            raise ValueError("한글 파일 머리말이 너무 큼")
         head = ole.openstream("FileHeader").read()
         if not head.startswith(b"HWP Document File"):
             raise ValueError("한글(hwp) 파일이 아님")
@@ -193,11 +197,14 @@ def hwp_text(data):
         compressed = bool(flags & 0x1)
         sections = sorted((p for p in ole.listdir() if len(p) == 2 and p[0] == "BodyText" and re.fullmatch(r"Section\d+", p[1])),
                           key=lambda p: int(p[1][7:]))
+        check_pages(len(sections))
         if not sections:
             raise ValueError("hwp 본문(BodyText)이 없음")
         lines, total = [], 0
         try:
             for p in sections:
+                if ole.get_size(p) > MAX_UNPACKED:
+                    raise ValueError("한글 본문이 너무 큼")
                 raw = ole.openstream(p).read()
                 body = _inflate(raw) if compressed else raw
                 total += len(body)
@@ -220,11 +227,12 @@ def hwpx_text(data):
     """hwpx 파일 바이트(또는 열린 파일) → 글자(hwp_text와 같은 모양). 못 읽으면 ValueError."""
     import xml.etree.ElementTree as ET
     try:
-        z = zipfile.ZipFile(_src(data))
+        z = DocumentArchive(_src(data))
     except zipfile.BadZipFile:
         raise ValueError("hwpx 파일이 아님")
     names = z.namelist()
     sections = sorted((n for n in names if re.fullmatch(r"Contents/section\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[0]))
+    check_pages(len(sections))
     if not sections:
         raise ValueError("hwpx 본문(Contents/section0.xml)이 없음")
     if "META-INF/manifest.xml" in names and b"encryption" in z.read("META-INF/manifest.xml"):

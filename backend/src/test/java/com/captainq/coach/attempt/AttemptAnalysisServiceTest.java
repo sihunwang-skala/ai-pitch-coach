@@ -519,6 +519,22 @@ class AttemptAnalysisServiceTest {
         assertThat(sent.getValue()).contains("my-live");
     }
 
+    @Test
+    void 보관한_영상은_엔진_호출_없이_저장하고_같은_회차로_나중에_분석() {
+        Attempt attempt = uploadedAttemptWithVideo();
+        when(attemptRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(attempt));
+        assertThat(service.saveRecording(7L, 5L, 12L, timeline()).status()).isEqualTo(AttemptStatus.UPLOADING);
+        String key = "videos/5/12/timeline.json";
+        verify(objectStorage).put(eq(key), any(), eq("application/json"));
+        verifyNoInteractions(engineProjectLinker, engineClient, liveQaRelay);
+        when(objectStorage.get(key)).thenReturn("{\"fps\":10}".getBytes(StandardCharsets.UTF_8));
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl(anyString())).thenReturn("https://storage.example/video");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("token"));
+        service.startAnalysis(7L, 5L, 12L, null);
+        verify(engineClient).requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString());
+    }
+
     private static MockMultipartFile timeline() {
         return new MockMultipartFile("timeline", "timeline.json", "application/json",
                 "{\"fps\": 10}".getBytes(StandardCharsets.UTF_8));

@@ -14,10 +14,12 @@ export function useLiveCaption(
   proposalId: number,
   stream: MediaStream | null,
   recorderState: RecorderState,
+  externalAiConsent: boolean,
 ): {
   finish: () => Promise<LiveCaptionSummary | null>;
   snapshot: () => LiveAudioSnapshot | null;
 } {
+  const requestId = useRef<string | null>(null);
   const captureRef = useRef<LiveCapture | null>(null);
 
   // 장치가 켜지면 소리 잡기를 준비함. 화면을 떠나거나 장치가 바뀌면 멈춤
@@ -34,15 +36,15 @@ export function useLiveCaption(
   // 녹화를 시작·멈춤·이어 할 때 따라감
   useEffect(() => {
     if (recorderState !== 'recording' && recorderState !== 'paused') return;
-    captureRef.current?.setRecording(recorderState === 'recording', {
-      open: () => openLiveSession(proposalId),
+    captureRef.current?.setRecording(recorderState === 'recording', externalAiConsent ? {
+      open: () => openLiveSession(proposalId, requestId.current ??= crypto.randomUUID()),
       send: async (liveId, offset, pcm) => {
         const words = await sendLiveChunk(proposalId, liveId, offset, pcm);
         captureRef.current?.addWords(offset, offset + pcm.byteLength / PCM_BYTES_PER_SEC, words);
       },
       end: (liveId, skipped) => endLiveSession(proposalId, liveId, skipped),
-    });
-  }, [recorderState, proposalId]);
+    } : undefined);
+  }, [recorderState, proposalId, externalAiConsent]);
 
   const finish = useCallback(async () => {
     const capture = captureRef.current;

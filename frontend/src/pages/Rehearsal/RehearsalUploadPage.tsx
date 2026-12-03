@@ -2,6 +2,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { MAX_VIDEO_BYTES, MAX_VIDEO_MIN } from '@/api/videos';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { startAnalysis } from '@/api/attempts';
+import { queryKeys } from '@/api/queryKeys';
+import { ExternalAiChoice, externalAiNotice } from './ExternalAiChoice';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { resumeWatching, stopWatching, watchAnalysis } from '@/lib/analysisWatch';
@@ -66,10 +70,17 @@ export function RehearsalUploadPage() {
   const params = useParams();
   const proposalId = parseId(params.proposalId);
   if (proposalId === null) return <NotFoundPage />;
-  return <Upload proposalId={proposalId} />;
+  return <Upload key={proposalId} proposalId={proposalId} />;
 }
 
 function Upload({ proposalId }: { proposalId: number }) {
+  const [externalAiConsent, setExternalAiConsent] = useState(false);
+  const client = useQueryClient();
+  const savedAnalysis = useMutation({
+    mutationFn: (attempt: AttemptSummary) => startAnalysis(proposalId, attempt.attemptId, attempt.savedVideoId!, null),
+    onSuccess: (_result, attempt) => handleShowAnalysis(attempt),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) }),
+  });
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const [isDragging, setIsDragging] = useState(false); // 파일을 칸 위로 끌고 온 동안 true
@@ -97,7 +108,7 @@ function Upload({ proposalId }: { proposalId: number }) {
   useEffect(() => () => detectAbortRef.current?.abort('skip'), []);
 
   const history = sortNewestFirst(attempts ?? []); // 최근 회차가 위로
-  const isBusy = detecting !== null || submit.isPending || restart.isPending;
+  const isBusy = savedAnalysis.isPending || detecting !== null || submit.isPending || restart.isPending;
   const isUploading = submit.isPending && uploadRatio < 1; // 영상을 올리는 중 (감지는 같이 돌 수 있음)
   // 둘 중 하나만 오류를 가짐 (새로 올리거나 다시 시작할 때 다른 쪽을 비움)
   const failure = restart.error ?? submit.error;
@@ -172,9 +183,11 @@ function Upload({ proposalId }: { proposalId: number }) {
     // 올리기가 먼저 실패하면 아무도 timeline을 기다리지 않음 → 거절돼도 처리 안 된 오류로 남지 않게
     timeline.catch(() => undefined);
     // 고른 파일을 바로 올리고, 성공하면 분석 중 창을 띄움
+    setExternalAiConsent(false);
     submit.mutate(
       {
         source: 'UPLOAD',
+        externalAiConsent,
         video: file,
         fileName: file.name,
         contentType: getVideoType(file),
@@ -182,8 +195,9 @@ function Upload({ proposalId }: { proposalId: number }) {
         onUploadProgress: setUploadRatio,
       },
       {
-        onSuccess: (attempt) =>
-          setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' }),
+        onSuccess: (attempt) => {
+          if (externalAiConsent) setAnalyzing({ attemptId: attempt.attemptId, videoSec, source: 'UPLOAD' });
+        },
         // 올리기가 먼저 실패하면 감지도 그만둠
         onError: () => {
           detectAbortRef.current?.abort('failed');
@@ -197,7 +211,7 @@ function Upload({ proposalId }: { proposalId: number }) {
   function handleRestart(info: AnalysisRestart) {
     submit.reset(); // 다시 시작이 실패하면 그 오류만 보이게
     restart.mutate(info, {
-      onSuccess: (attempt) =>
+      onSuccess: (attempt) => !info.storeOnly &&
         setAnalyzing({
           attemptId: attempt.attemptId,
           videoSec: videoSecRef.current,
@@ -302,6 +316,8 @@ function Upload({ proposalId }: { proposalId: number }) {
             </p>
           )}
 
+          <ExternalAiChoice checked={externalAiConsent} disabled={isBusy} onChange={setExternalAiConsent} />
+          {savedAnalysis.error && <p role="alert">{savedAnalysis.error.message}</p>}
           <div className={shared.actions}>
             {/* 영상은 다 올렸는데 감지가 오래 걸릴 때: 그만두고 바로 분석 (리포트에 시선·몸짓 지표는 빠짐) */}
             {!isUploading && detecting !== null && (
@@ -320,7 +336,7 @@ function Upload({ proposalId }: { proposalId: number }) {
                 disabled={isBusy}
                 onClick={() => handleRestart(restartInfo)}
               >
-                분석 다시 시작
+                {restartInfo.storeOnly ? '저장 다시 시도' : '분석 다시 시작'}
               </button>
             )}
             <button
@@ -392,9 +408,15 @@ function Upload({ proposalId }: { proposalId: number }) {
                     )}
                   </span>
                   <span className={`${shared.chip} ${shared[STATUS_CHIP[attempt.status].tone]}`}>
-                    {STATUS_CHIP[attempt.status].text}
+                    {attempt.savedVideoId ? '저장 완료' : STATUS_CHIP[attempt.status].text}
                   </span>
                   {/* 끝난 회차는 리포트로, 분석 중인 회차는 분석 중 창으로. 올리는 중·실패한 회차는 버튼 없음 (실패 이유는 위 설명 글에) */}
+                  {attempt.savedVideoId && attempt.status === 'UPLOADING' && (
+                    <button type="button" className={shared.outline} disabled={isBusy}
+                      onClick={() => {
+                        if (window.confirm(`${externalAiNotice} 이 회차를 분석할까요?`)) savedAnalysis.mutate(attempt);
+                      }}>외부 AI 분석 시작</button>
+                  )}
                   {attempt.status === 'DONE' && (
                     <button
                       type="button"

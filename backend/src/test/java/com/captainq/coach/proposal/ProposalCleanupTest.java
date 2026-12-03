@@ -142,9 +142,22 @@ class ProposalCleanupTest {
     }
 
     @Test
+    void 엔진_리포트_재시도_성공시_영수증을_남긴다() {
+        ProposalCleanupTask task = saved(11L, ProposalCleanupKind.ENGINE_REPORT, "report");
+        when(engineClient.deleteReport("report")).thenReturn(false, true);
+        cleanup.schedule(List.of(task));
+        assertThat(task.getAttempts()).isEqualTo(1);
+        verify(repository, never()).recordCompletion(11L);
+        cleanup.run(11L);
+        var order = org.mockito.Mockito.inOrder(repository);
+        order.verify(repository).recordCompletion(11L);
+        order.verify(repository).deleteById(11L);
+    }
+
+    @Test
     void 주기_작업은_때가_된_작업을_다시_해서_성공하면_지움() {
         ProposalCleanupTask task = saved(7L, ProposalCleanupKind.OBJECT_FOLDER, "proposals/7/");
-        when(repository.findDueIds(anyInt(), any(LocalDateTime.class), any(Pageable.class))).thenReturn(List.of(7L));
+        when(repository.findDueIds(any(LocalDateTime.class), any(Pageable.class))).thenReturn(List.of(7L));
 
         cleanup.retryDue();
 

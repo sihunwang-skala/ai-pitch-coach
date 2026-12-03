@@ -12,6 +12,7 @@ import {
   getAttempts,
   getAttemptStatus,
   startAnalysis,
+  saveRecording,
 } from '@/api/attempts';
 import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
@@ -20,6 +21,7 @@ import { queryClient } from '@/lib/queryClient';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
 
 export interface SubmitRehearsalInput {
+  externalAiConsent?: boolean;
   source: VideoSource; // 'RECORDING' = 실시간 발표로 녹화 / 'UPLOAD' = 파일 올리기
   video: Blob; // 녹화한 영상 또는 고른 파일
   fileName: string;
@@ -33,6 +35,7 @@ export interface SubmitRehearsalInput {
 
 // 분석 시작만 다시 할 때 필요한 것 — 영상은 이미 서버로 보내서 다시 올리지 않음
 export interface AnalysisRestart {
+  storeOnly?: boolean;
   attemptId: number;
   videoId: number;
   timeline: Blob;
@@ -165,6 +168,7 @@ async function startOrKeep(
 ): Promise<AttemptStatusResponse> {
   if (restart.checkUpload) await completeOrKeep(restart);
   try {
+    if (restart.storeOnly) return await saveRecording(proposalId, restart.attemptId, restart.videoId, restart.timeline);
     return await startAnalysis(proposalId, restart.attemptId, restart.videoId, restart.timeline);
   } catch (error) {
     const kind = getRestartKind(error);
@@ -187,7 +191,7 @@ export async function submitRehearsal(
     }
   }
   // 1) 회차 만들기
-  const attempt = await createAttempt(proposalId, input.source).catch((error: unknown) => {
+  const attempt = await createAttempt(proposalId, input.source, !input.externalAiConsent).catch((error: unknown) => {
     // 아직 서버가 발급한 회차 ID가 없더라도, 네트워크 오류 때문에 녹화본을 버리지 않는다.
     if (input.source === 'RECORDING' && isTransient(error)) throw new RecordingUploadError(error);
     throw error;
@@ -211,6 +215,7 @@ export async function submitRehearsal(
       (error: unknown) => error,
     );
     const restart: AnalysisRestart = {
+      ...(!input.externalAiConsent && { storeOnly: true }),
       ...(input.source === 'RECORDING' && { recording: true }),
       attemptId: attempt.attemptId,
       videoId: upload.videoId,

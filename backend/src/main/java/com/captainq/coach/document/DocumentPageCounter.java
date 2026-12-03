@@ -33,6 +33,10 @@ public class DocumentPageCounter {
      * pptx는 숨긴 슬라이드를 빼고 셈 — 엔진도 숨긴 슬라이드를 빼고 장 번호를 매김
      */
     public Integer count(String fileName, Path content) {
+        return DocumentWorker.count(fileName, content);
+    }
+
+    Integer parse(String fileName, Path content) {
         String lowerName = fileName.toLowerCase();
         try {
             if (lowerName.endsWith(".pdf")) {

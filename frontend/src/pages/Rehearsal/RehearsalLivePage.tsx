@@ -25,6 +25,7 @@ import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
 import { getNextAttemptNo } from './nextAttemptNo';
 import { useCountdown } from './useCountdown';
+import { ExternalAiChoice } from './ExternalAiChoice';
 import { useLiveCaption } from './useLiveCaption';
 import { useLiveMetrics } from './useLiveMetrics';
 import { useLiveVision } from './useLiveVision';
@@ -61,7 +62,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const navigate = useNavigate();
   const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
-  const liveCaption = useLiveCaption(proposalId, stream, recorder.state); // 녹화 중 음성을 받아쓰기 서버로
+  const [externalAiConsent, setExternalAiConsent] = useState(false);
+  const liveCaption = useLiveCaption(proposalId, stream, recorder.state, externalAiConsent); // 녹화 중 음성을 받아쓰기 서버로
   const liveVision = useLiveVision(videoRef, recorder.state); // 녹화 중 카메라 화면에서 시선·몸짓을 감지
   // 위 두 훅이 모은 소리·장면으로 2초마다 오른쪽 실시간 지표를 새로 만듦
   const liveMetrics = useLiveMetrics(recorder.state, {
@@ -153,6 +155,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           videoSec,
           input: {
             source: 'RECORDING',
+            externalAiConsent,
             video,
             contentType,
             fileName: `rehearsal.${extension}`,
@@ -173,7 +176,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       if (mounted.current) {
         recording.current = null;
         submit.reset();
-        setAnalyzing({ attemptId: attempt.attemptId, videoSec });
+        if (input.externalAiConsent) setAnalyzing({ attemptId: attempt.attemptId, videoSec });
+        else navigate(paths.rehearsalUpload(proposalId));
       }
     } catch (error) {
       if (!(error instanceof RecordingUploadError) && getAnalysisRestart(error) === null) {
@@ -199,7 +203,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       if (mounted.current) {
         recording.current = null;
         restart.reset();
-        setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec });
+        if (info.storeOnly) navigate(paths.rehearsalUpload(proposalId));
+        else setAnalyzing({ attemptId: attempt.attemptId, videoSec: recorder.elapsedSec });
       }
     } catch (error) {
       if (!(error instanceof RecordingUploadError) && getAnalysisRestart(error) === null) {
@@ -309,7 +314,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                       disabled={restart.isPending}
                       onClick={() => restartInfo !== null && handleRestart(restartInfo)}
                     >
-                      {restart.isPending ? '분석 준비 중…' : '분석 다시 시작'}
+                      {restartInfo?.storeOnly ? '저장 다시 시도' : restart.isPending ? '분석 준비 중…' : '분석 다시 시작'}
                     </button>
                   ) : (
                     <button
@@ -326,7 +331,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                         ? '마무리 중…'
                         : submit.isPending
                           ? uploadRatio >= 1
-                            ? '분석 준비 중…' // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
+                            ? (externalAiConsent ? '분석 준비 중…' : '저장 중…') // 다 올린 뒤에도 업로드 완료 → 분석 시작이 남음
                             : `올리는 중… ${Math.round(uploadRatio * 100)}%`
                           : failure instanceof RecordingUploadError
                             ? '녹화본 다시 올리기'
@@ -364,9 +369,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
           <LiveMetrics metrics={liveMetrics} isMeasuring={isRecording} />
         </div>
 
-        <p className={styles.footnote}>
-          카메라와 마이크 권한이 필요해요. 녹화본은 사내 클라우드에만 저장돼요.
-        </p>
+        <ExternalAiChoice checked={externalAiConsent} onChange={setExternalAiConsent} disabled={hasStarted || isCounting} />
       </div>
 
       {analyzing !== null && (

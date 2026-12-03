@@ -80,9 +80,9 @@ try:
         TL = {"coaching_plans": [{"message_id": "M1", "kind": None, "source_quote": MSG},
                                  {"message_id": "M2", "kind": None, "source_quote": "반복 문의의 절반을 맡으면 하루 약 380통이 줄어든다"}]}
         (Path(d) / REPORT["id"] / "timeline.json").write_text(json.dumps(TL, ensure_ascii=False))
-        server._download = lambda url, dest: dest.write_bytes(b"x")
+        server._download = lambda url, dest, **kwargs: dest.write_bytes(b"x")
         server._probe_audio = lambda p: True  # 가짜 받기(b"x")는 실제 ffprobe가 못 읽음 — 해석 단계는 따로 시험
-        A.load_audio = lambda p: np.zeros(int(state["sec"] * A.SR), dtype=np.float32)
+        A.load_audio = lambda p, **kwargs: np.zeros(int(state["sec"] * A.SR), dtype=np.float32)
 
         def fake_stt(audio, *a, **k):
             state["stt"] += 1
@@ -189,7 +189,7 @@ try:
 
         # #350 연결: 받기 일시 실패·주소 만료는 503(다시), 녹음 자체 문제는 400(확정)
         def fail_with(exc):
-            def f(url, dest):
+            def f(url, dest, **kwargs):
                 raise exc
             return f
         for i, (name, exc, code) in enumerate((("주소 만료", server.MediaUrlExpired("만료"), 503),
@@ -202,7 +202,7 @@ try:
             r = post(f"dl{i}", words=said(good))
             check(f"#350 받기 {name} → {code}", (r.status_code, r.headers.get("retry-after") if code == 503 else None),
                   (code, "5" if code == 503 else None))
-        server._download = lambda url, dest: dest.write_bytes(b"x")
+        server._download = lambda url, dest, **kwargs: dest.write_bytes(b"x")
         real_load = A.load_audio
         server._probe_audio = lambda p: True  # 가짜 받기는 b"x"라 실제 ffprobe는 못 읽음 — 받기·읽기 단계 시험에서는 통과로
         import subprocess as _sp
@@ -211,7 +211,7 @@ try:
         check("#350 해석할 수 없는 음원(ffprobe 실패) → 400", post("bad-audio", words=said(good)).status_code, 400)
         server._probe_audio = lambda p: True
         # #353 2차: 정상 음원인데 ffmpeg가 임시 wav를 못 씀(CalledProcessError) → 서버 문제 503
-        A.load_audio = lambda p: (_ for _ in ()).throw(_sp.CalledProcessError(1, ["ffmpeg"], stderr=b"No space left on device"))
+        A.load_audio = lambda p, **kwargs: (_ for _ in ()).throw(_sp.CalledProcessError(1, ["ffmpeg"], stderr=b"No space left on device"))
         r = post("wavfail", words=said(good))
         check("#353 정상 음원인데 임시 wav 쓰기 실패 → 503·Retry-After 5", (r.status_code, r.headers.get("retry-after")), (503, "5"))
         A.load_audio = real_load
@@ -222,7 +222,7 @@ try:
             _sp.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(wav)], check=True)
             check("#353 실제 ffprobe: 망가진 파일 False·정상 wav True", (real_probe(junk), real_probe(wav)), (False, True))
         # #353 지원 님 리뷰: 서버 디스크 부족은 사용자 파일 문제가 아님 → 503, 그 뒤 같은 practice_id 정상 처리
-        A.load_audio = lambda p: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        A.load_audio = lambda p, **kwargs: (_ for _ in ()).throw(OSError(28, "No space left on device"))
         r = post("disk1", words=said(good))
         check("#353 읽는 중 디스크 부족 → 503·Retry-After 5", (r.status_code, r.headers.get("retry-after")), (503, "5"))
         A.load_audio = real_load

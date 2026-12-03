@@ -27,10 +27,11 @@ const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 export function createAttempt(
   proposalId: number,
   videoSource: VideoSource,
+  storeOnly = false,
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockCreateAttempt(videoSource);
   const body: AttemptCreateRequest = { videoSource };
-  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts`, {
+  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts${storeOnly ? "?storeOnly=true" : ""}`, {
     method: 'POST',
     body: JSON.stringify(body),
   });
@@ -48,15 +49,26 @@ export function startAnalysis(
   proposalId: number,
   attemptId: number,
   videoId: number,
-  timeline: Blob,
+  timeline: Blob | null,
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockStartAnalysis(attemptId);
   const form = new FormData();
   form.append('videoId', String(videoId));
-  form.append('timeline', timeline, 'timeline.json');
+  if (timeline !== null) form.append('timeline', timeline, 'timeline.json');
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}/analyze`, {
     method: 'POST',
+    headers: { 'X-External-AI-Consent': 'true' },
     body: form,
+  });
+}
+
+export function saveRecording(proposalId: number, attemptId: number, videoId: number, timeline: Blob) {
+  if (USE_MOCK) return mockGetAttemptStatus(attemptId);
+  const form = new FormData();
+  form.append('videoId', String(videoId));
+  form.append('timeline', timeline, 'timeline.json');
+  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}/recording`, {
+    method: 'POST', body: form,
   });
 }
 

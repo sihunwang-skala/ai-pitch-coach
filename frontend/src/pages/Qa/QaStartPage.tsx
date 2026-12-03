@@ -44,7 +44,7 @@ export function QaStartPage() {
   const params = useParams();
   const proposalId = parseId(params.proposalId);
   if (proposalId === null) return <NotFoundPage />;
-  return <QaStart proposalId={proposalId} />;
+  return <QaStart key={proposalId} proposalId={proposalId} />;
 }
 
 function QaStart({ proposalId }: { proposalId: number }) {
@@ -72,13 +72,15 @@ function QaStart({ proposalId }: { proposalId: number }) {
   const [editText, setEditText] = useState(''); // 고치는 중인 글
   // 한 줄을 고치는 중인지. 고치는 동안에는 질문 추가와 다른 줄의 수정·삭제를 꺼 둠
   // (저장할 때마다 서버가 id를 새로 매겨서, 그때 다른 줄을 저장하면 고치던 칸과 적던 글이 사라짐)
-  const isEditing = editingId !== null;
+  const isEditing = editingId !== null && questions.some((question) => question.id === editingId);
+  const canSave = myQuestions.isSuccess && !save.isPending;
+  const expectedIds = questions.map((question) => question.id);
 
   // 새 질문 추가 (입력 칸에서 Enter를 누르거나 '질문 추가'를 눌렀을 때)
   function handleAdd() {
     const text = draft.trim();
-    if (text === '' || isFull) return;
-    save.mutate(withAdded(questions, text), { onSuccess: () => setDraft('') });
+    if (!canSave || text === '' || isFull || isEditing) return;
+    save.mutate({ expectedIds, questions: withAdded(questions, text) }, { onSuccess: () => setDraft('') });
   }
 
   // 새 질문 입력 칸의 글이 바뀔 때. 지난 저장 실패 문구가 남아 있으면 지움
@@ -95,10 +97,10 @@ function QaStart({ proposalId }: { proposalId: number }) {
 
   // 고치던 줄에서 '저장'을 눌렀을 때
   function handleSaveEdit() {
-    if (editingId === null) return;
+    if (!canSave || !isEditing || editingId === null) return;
     const text = editText.trim();
     if (text === '') return;
-    save.mutate(withEdited(questions, editingId, text), { onSuccess: () => setEditingId(null) });
+    save.mutate({ expectedIds, questions: withEdited(questions, editingId, text) }, { onSuccess: () => setEditingId(null) });
   }
 
   // 고치던 줄에서 '취소'를 눌렀을 때. 지난 저장 실패 문구도 같이 지움
@@ -109,7 +111,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
 
   // '삭제'를 눌렀을 때
   function handleRemove(question: MyQuestion) {
-    save.mutate(withRemoved(questions, question.id));
+    if (!canSave) return;
+    save.mutate({ expectedIds, questions: withRemoved(questions, question.id) });
   }
 
   // 위 제목 줄은 받는 중에도 그대로 보여 줌
@@ -186,19 +189,14 @@ function QaStart({ proposalId }: { proposalId: number }) {
               value={draft}
               onChange={(event) => handleDraftChange(event.target.value)}
               placeholder="연습 중에 꼭 받고 싶은 질문을 적어 주세요. 예) 전담 PM의 유사 사업 경험은 몇 건인가요?"
+              disabled={!myQuestions.isSuccess}
               aria-label="추가할 질문"
               maxLength={MAX_QUESTION_LENGTH}
             />
             <button
               type="submit"
               className={shared.primary}
-              disabled={
-                draft.trim() === '' ||
-                isFull ||
-                save.isPending ||
-                myQuestions.isPending ||
-                isEditing
-              }
+              disabled={!canSave || draft.trim() === '' || isFull || isEditing}
             >
               질문 추가
             </button>
@@ -213,7 +211,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
             {/* 목록을 못 받았을 때 / 저장을 못 했을 때 (서버가 준 문장을 그대로 보여 줌) */}
             {myQuestions.isError && (
               <p className={shared.error} role="alert">
-                {myQuestions.error.message}
+                {myQuestions.error.message}{' '}
+                <button type="button" onClick={() => void myQuestions.refetch()}>다시 불러오기</button>
               </p>
             )}
             {save.isError && (
@@ -265,7 +264,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
                           className={`${styles.iconButton} ${styles.save}`}
                           aria-label="고친 질문 저장"
                           title="저장"
-                          disabled={save.isPending || editText.trim() === ''}
+                          disabled={!canSave || editText.trim() === ''}
                         >
                           <CheckIcon />
                         </button>
@@ -281,7 +280,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
                           aria-label="질문 수정"
                           title="수정"
                           onClick={() => handleStartEdit(question)}
-                          disabled={isEditing}
+                          disabled={!canSave || isEditing}
                         >
                           <EditIcon />
                         </button>
@@ -290,7 +289,7 @@ function QaStart({ proposalId }: { proposalId: number }) {
                           className={`${styles.iconButton} ${styles.danger}`}
                           aria-label="질문 삭제"
                           title="삭제"
-                          disabled={save.isPending || isEditing}
+                          disabled={!canSave || isEditing}
                           onClick={() => handleRemove(question)}
                         >
                           <TrashIcon />

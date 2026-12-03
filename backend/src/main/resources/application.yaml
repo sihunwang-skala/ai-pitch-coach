@@ -91,7 +91,6 @@ auth: # 로그인 (12/2). 값은 환경 변수(배포는 k8s Secret)로만. 배�
   session-ttl: 7d                   # 로그인 유지 시간
   required: ${AUTH_REQUIRED:true}   # /api/**에 로그인 필요 (12/2 인서 님: 기본으로 켬). 옛 프론트(계정 5개를 브라우저에서만 로그인)를 잠깐 살려야 할 때만 false
   signup-enabled: ${AUTH_SIGNUP_ENABLED:true}    # 새 계정 만들기(이메일 가입·간편 로그인 첫 로그인). required도 켜져 있어야 열림 — 로그인 강제 전에는 로그인 없는 요청이 모든 제안을 봐서. 막아야 할 때 false
-  demo-password: ${AUTH_DEMO_PASSWORD:}   # 운영의 계정 5개 비밀번호 (k8s Secret). 계정을 처음 만들 때만 씀 (바꿔도 있는 계정 비밀번호는 그대로). 비면 운영에서는 안 만듦. 로컬·시험은 개발용 captainqN!
   allowed-origins: ${AUTH_ALLOWED_ORIGINS:}   # CSRF 막기: /api의 POST·PUT·PATCH·DELETE를 받을 화면 주소 (쉼표로 여러 개, scheme·host·포트까지 같아야 함). front-url은 늘 허용, 로컬(S3 안 씀)은 localhost:5173·5174·8080도
   cookie:
     name: captainq_auth

@@ -75,7 +75,7 @@ class QaTalkClientTest {
 
     @Test
     void 시작은_토큰_헤더와_함께_보내고_비어_있는_llm_helper는_안_보냄() {
-        assertThat(client.start("abc123", "RFP", "제안서", List.of("메시지"), null, 1)).isEqualTo(QaResult.OK);
+        assertThat(client.start(42L, "abc123", "RFP", "제안서", List.of("메시지"), null, 1)).isEqualTo(QaResult.OK);
 
         assertThat(requests).hasSize(1);
         assertThat(requests.getFirst()).startsWith("/api/talk/start secret-token-1234 ")
@@ -85,7 +85,7 @@ class QaTalkClientTest {
 
     @Test
     void 제안서_글이_없어도_빈_글로_시작을_보냄() { // Q&A가 RFP·발표 전사로 질문을 만듦 (#272)
-        assertThat(client.start("abc123", "RFP", null, List.of(), null, 1)).isEqualTo(QaResult.OK);
+        assertThat(client.start(42L, "abc123", "RFP", null, List.of(), null, 1)).isEqualTo(QaResult.OK);
 
         assertThat(requests).hasSize(1);
         assertThat(requests.getFirst()).contains("\"proposal_text\":\"\"");
@@ -117,7 +117,7 @@ class QaTalkClientTest {
 
     @Test
     void 시작할_때_다시_출제_기록이_있으면_그대로_넘김() { // 안 넘기면 새 발표에서 틀렸던 질문이 다시 안 나옴 (#188)
-        assertThat(client.start("abc123", "RFP", "제안서", List.of(), JSON.readTree("{\"practice\": 3, \"items\": {}}"), 1))
+        assertThat(client.start(42L, "abc123", "RFP", "제안서", List.of(), JSON.readTree("{\"practice\": 3, \"items\": {}}"), 1))
                 .isEqualTo(QaResult.OK);
 
         assertThat(requests.getFirst()).contains("\"review_state\":{\"practice\":3,\"items\":{}}");

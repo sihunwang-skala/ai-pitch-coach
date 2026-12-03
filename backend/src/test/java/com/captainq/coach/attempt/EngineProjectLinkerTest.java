@@ -44,8 +44,9 @@ class EngineProjectLinkerTest {
     private final DocumentService documentService = mock(DocumentService.class); // 기본: 발표 자료 없음(빈 Optional)
     private final KeyMessageService keyMessageService = mock(KeyMessageService.class); // 기본: 메시지 없음(빈 목록)
     private final ScriptService scriptService = mock(ScriptService.class); // 기본: 보낼 스크립트 없음(빈 Optional)
+    private final com.captainq.coach.proposal.ProposalCleanup cleanup = mock(com.captainq.coach.proposal.ProposalCleanup.class);
     private final EngineProjectLinker linker = new EngineProjectLinker(
-            proposalRepository, attemptService, engineClient, documentService, keyMessageService, scriptService);
+            proposalRepository, attemptService, engineClient, documentService, keyMessageService, cleanup, scriptService);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -67,7 +68,7 @@ class EngineProjectLinkerTest {
         when(attemptService.saveEngineProjectId(7L, "p1")).thenReturn("p1");
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
-        verify(engineClient, never()).deleteProject(anyString());
+        verify(cleanup, never()).engineProject(any(), anyString());
     }
 
     @Test
@@ -96,7 +97,7 @@ class EngineProjectLinkerTest {
         when(attemptService.saveEngineProjectId(7L, "p9")).thenReturn("p1"); // 먼저 저장된 번호
 
         assertThat(linker.ensureProject(7L)).isEqualTo("p1");
-        verify(engineClient).deleteProject("p9");
+        verify(cleanup).engineProject(7L, "p9");
     }
 
     @Test
@@ -109,7 +110,7 @@ class EngineProjectLinkerTest {
         assertThatThrownBy(() -> linker.ensureProject(7L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
-        verify(engineClient).deleteProject("p1");
+        verify(cleanup).engineProject(7L, "p1");
     }
 
     // ── 발표 자료 (안건 6 ②): 분석을 시작할 때 최신 발표 자료를 엔진 발표 건에 보냄 ──

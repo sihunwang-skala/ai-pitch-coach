@@ -79,7 +79,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(unauthorized())
                         .accessDeniedHandler((request, response, denied) -> writeUnauthorized(response)))
                 .addFilterBefore(new OriginCheckFilter(allowedOrigins), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, authService), UsernamePasswordAuthenticationFilter.class)
                 .oauth2Login(oauth -> oauth
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestResolver(onlyConfigured(registrations))

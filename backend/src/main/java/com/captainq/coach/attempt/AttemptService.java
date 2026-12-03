@@ -39,13 +39,13 @@ public class AttemptService {
     private final ReportAssembler reportAssembler;
     private final VideoRepository videoRepository;
     private final ObjectStorage objectStorage;
-    private final EngineClient engineClient; // 커밋 뒤 엔진 리포트 정리에만 씀 (트랜잭션 안에서 엔진을 부르지 않음)
+    private final com.captainq.coach.proposal.ProposalCleanup cleanup;
     private final AnalysisProperties analysisProperties;
     private final DailyUsageLimiter dailyUsageLimiter;
     private final CoachingPlanSnapshot coachingPlanSnapshot; // 회차를 만들 때 고른 사전 코칭을 고정 (W-B8 C9, 엔진을 안 부름)
 
     // 분석 시작 잠금 번호 (pg_advisory_xact_lock). 앱 안에서 이 잠금만 쓰므로 아무 고정 값이면 됨
-    static final long ANALYSIS_START_LOCK = 31_0001L;
+    public static final long ANALYSIS_START_LOCK = 31_0001L;
     // 사용자별 분석 한도(보안 점검 #37)의 안내. 코드는 화면이 이미 '시작만 다시'로 다루는 ANALYSIS_QUEUE_FULL을 그대로 씀 —
     // 새 코드를 쓰면 배포 때 이미 열려 있던 탭(옛 화면)이 다시 못 하는 실패로 보고 올린 영상까지 지움 (#291 리뷰)
     static final String USER_BUSY_MESSAGE = "이미 분석 중인 영상이 있어요. 그 분석이 끝난 뒤 다시 시도해 주세요";
@@ -97,8 +97,10 @@ public class AttemptService {
         if (!proposalRepository.existsById(proposalId)) {
             throw new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND);
         }
+        var saved = new java.util.HashMap<Long, Long>();
+        videoRepository.savedRecordings(proposalId).forEach(row -> saved.put(row.getAttemptId(), row.getVideoId()));
         return attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId).stream()
-                .map(attempt -> AttemptSummaryResponse.from(attempt, reportAssembler.totalItems(attempt)))
+                .map(attempt -> AttemptSummaryResponse.from(attempt, reportAssembler.totalItems(attempt), saved.get(attempt.getId())))
                 .toList();
     }
 
@@ -230,10 +232,11 @@ public class AttemptService {
                 && previousEngineReportId.equals(attempt.getEngineReportId())) {
             attempt.markReanalyzing(engineReportId);
             // 실패한 예전 엔진 리포트는 더 안 씀 → 커밋 뒤에 엔진에서 지움
-            AfterCommit.run(() -> engineClient.deleteReport(previousEngineReportId));
-        } else {
-            // 다른 확인이 먼저 다시 요청함 → 방금 만든 중복 요청은 아무도 안 읽음. 엔진이 아직 분석 중이면 409라 로그만 남음
-            AfterCommit.run(() -> engineClient.deleteReport(engineReportId));
+            if (!previousEngineReportId.equals(engineReportId)) {
+                cleanup.engineReport(attempt.getProposal().getId(), previousEngineReportId);
+            }
+        } else if (!engineReportId.equals(attempt.getEngineReportId())) {
+            cleanup.engineReport(attempt.getProposal().getId(), engineReportId);
         }
         return AttemptStatusResponse.from(attempt);
     }
@@ -263,9 +266,10 @@ public class AttemptService {
     // 회차 취소 — 영상 올리기를 중간에 그만뒀거나 실패한 회차를 지움. 그 회차의 영상 줄과 저장된 파일도 같이
     @Transactional
     public void cancelAttempt(Long proposalId, Long attemptId) {
+        attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
         Attempt attempt = getAttemptEntity(proposalId, attemptId);
         // 분석 중인 회차를 지우면 엔진 결과를 돌려줄 곳이 없어지고, 완료된 회차를 지우면 리포트·비교가 깨짐
-        if (!attempt.isCancellable()) {
+        if (!attempt.isCancellable() || attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now())) {
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
 
@@ -283,12 +287,10 @@ public class AttemptService {
         }
         // 실패한 회차는 엔진에도 실패 리포트가 남아 있음 (업로드 중이던 회차는 엔진 리포트가 없음)
         String engineReportId = attempt.getEngineReportId();
-        AfterCommit.run(() -> { // 커밋 뒤에 파일·엔진 리포트 지우기
-            keys.forEach(objectStorage::delete);
-            if (engineReportId != null) {
-                engineClient.deleteReport(engineReportId);
-            }
-        });
+        if (engineReportId != null) {
+            cleanup.engineReport(proposalId, engineReportId);
+        }
+        AfterCommit.run(() -> keys.forEach(objectStorage::delete));
     }
 
     // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1

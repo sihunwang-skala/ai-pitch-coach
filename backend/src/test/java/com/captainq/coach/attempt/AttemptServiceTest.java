@@ -43,14 +43,14 @@ class AttemptServiceTest {
     private final ReportAssembler reportAssembler = mock(ReportAssembler.class);
     private final VideoRepository videoRepository = mock(VideoRepository.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
-    private final EngineClient engineClient = mock(EngineClient.class);
+    private final com.captainq.coach.proposal.ProposalCleanup cleanup = mock(com.captainq.coach.proposal.ProposalCleanup.class);
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
             new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5));
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final CoachingPlanSnapshot coachingPlanSnapshot = mock(CoachingPlanSnapshot.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
-            videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter, coachingPlanSnapshot);
+            videoRepository, objectStorage, cleanup, analysisProperties, dailyUsageLimiter, coachingPlanSnapshot);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -152,7 +152,7 @@ class AttemptServiceTest {
         verify(videoRepository).deleteAll(List.of(video));
         verify(attemptRepository).delete(uploading);
         verify(objectStorage).delete("videos/3/12/original.mp4");
-        verify(engineClient, never()).deleteReport(anyString()); // 업로드 중이던 회차는 엔진 리포트가 없음
+        verify(cleanup, never()).engineReport(any(), anyString()); // 업로드 중이던 회차는 엔진 리포트가 없음
     }
 
     @Test
@@ -166,7 +166,7 @@ class AttemptServiceTest {
         service.cancelAttempt(7L, 3L);
 
         verify(attemptRepository).delete(failed);
-        verify(engineClient).deleteReport("r1");
+        verify(cleanup).engineReport(7L, "r1");
     }
 
     @Test
@@ -191,8 +191,8 @@ class AttemptServiceTest {
 
         assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
         assertThat(analyzing.getAnalysisRequestCount()).isEqualTo(2);
-        verify(engineClient).deleteReport("r3"); // 늦은 쪽이 만든 중복 요청은 정리
-        verify(engineClient, never()).deleteReport("r2");
+        verify(cleanup).engineReport(proposal.getId(), "r3"); // 늦은 쪽이 만든 중복 요청은 정리
+        verify(cleanup, never()).engineReport(proposal.getId(), "r2");
     }
 
     @Test
@@ -204,7 +204,7 @@ class AttemptServiceTest {
         service.saveReanalysis(3L, "r1", "r2");
 
         assertThat(analyzing.getEngineReportId()).isEqualTo("r2");
-        verify(engineClient).deleteReport("r1");
+        verify(cleanup).engineReport(proposal.getId(), "r1");
     }
 
     @Test

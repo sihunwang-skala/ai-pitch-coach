@@ -2,7 +2,7 @@
 // 서버 호출(api/attempts, api/videos)은 가짜로 바꾸고, 어떤 호출이 몇 번·어떤 순서로 불렸는지로 확인
 // 남김 = 회차·영상을 지우지 않고 '분석 다시 시작' 정보를 줌 / 지움 = cancelAttempt(DELETE)를 부르고 원래 오류를 그대로 던짐
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
+import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis, saveRecording } from '@/api/attempts';
 import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import type { AttemptStatusResponse } from '@/types/api';
@@ -21,6 +21,7 @@ vi.mock('@/api/attempts', () => ({
   getAttempts: vi.fn(),
   getAttemptStatus: vi.fn(),
   startAnalysis: vi.fn(),
+  saveRecording: vi.fn(),
 }));
 vi.mock('@/api/videos', () => ({
   completeVideoUpload: vi.fn(),
@@ -44,6 +45,7 @@ const bodiless = (status: number) => new ApiError(status, null, FALLBACK_MESSAGE
 const networkDown = () => new TypeError('Failed to fetch');
 
 const input = {
+  externalAiConsent: true,
   source: 'UPLOAD' as const,
   video: new Blob(['video']),
   fileName: 'a.mp4',
@@ -148,6 +150,23 @@ beforeEach(() => {
 });
 
 describe('처음 올리기', () => {
+  it('기본 녹화는 S3 완료 후 감지 결과만 저장한다', async () => {
+    vi.mocked(saveRecording).mockResolvedValue(attemptStatus('UPLOADING'));
+    await submitRehearsal(PROPOSAL_ID, { ...input, source: 'RECORDING', externalAiConsent: undefined });
+    expect(putVideoToS3).toHaveBeenCalledOnce();
+    expect(completeVideoUpload).toHaveBeenCalledWith(VIDEO_ID);
+    expect(saveRecording).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID, VIDEO_ID, input.timeline);
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('저장 전용 회차의 완료 확인을 다시 시도해도 분석은 시작하지 않는다', async () => {
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(networkDown());
+    const retry = getAnalysisRestart(await settle(submitRehearsal(PROPOSAL_ID, { ...input, externalAiConsent: false })));
+    await restartAnalysis(PROPOSAL_ID, retry!);
+    expect(saveRecording).toHaveBeenCalledOnce();
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
   it('잘 되면 회차 만들기 → 업로드 주소 → S3 PUT → 업로드 완료 → 분석 시작 순서로 한 번씩 부르고 지우지 않음', async () => {
     await expect(submitRehearsal(PROPOSAL_ID, input)).resolves.toMatchObject({
       status: 'ANALYZING',

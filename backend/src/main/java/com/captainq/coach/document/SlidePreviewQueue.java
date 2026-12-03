@@ -27,10 +27,12 @@ public class SlidePreviewQueue {
     private final DocumentStorage documentStorage;
     private final ObjectStorage objectStorage;
     private final SlidePreviewRenderer renderer;
-    private final Set<String> attempted = ConcurrentHashMap.newKeySet(); // "문서 번호-버전"
+    private final Set<String> pending = ConcurrentHashMap.newKeySet();
+    private final java.util.LinkedHashSet<String> recent = new java.util.LinkedHashSet<>();
 
     // 실행기 하나 = 한 번에 하나. 서버가 꺼질 때 붙잡지 않게 데몬 스레드
-    Executor executor = Executors.newSingleThreadExecutor(runnable -> {
+    Executor executor = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(8), runnable -> {
         Thread thread = new Thread(runnable, "slide-preview");
         thread.setDaemon(true);
         return thread;
@@ -55,10 +57,27 @@ public class SlidePreviewQueue {
                 return;
             }
             SlidePreview preview = source.get().preview();
-            if (!attempted.add(preview.documentId() + "-" + preview.version())) {
-                return; // 이미 줄 세웠거나 해 본 파일
+            String key = preview.documentId() + "-" + preview.version();
+            synchronized (recent) {
+                if (recent.contains(key) || !pending.add(key)) return;
             }
-            executor.execute(() -> build(source.get()));
+            try {
+                executor.execute(() -> {
+                    try {
+                        DocumentWorker.admitted(() -> { build(source.get()); return null; });
+                        synchronized (recent) {
+                            recent.add(key);
+                            if (recent.size() > 256) recent.removeFirst();
+                        }
+                    } catch (com.captainq.coach.global.exception.BusinessException busy) {
+                        // A foreground conversion owns the single slot. A later preview request can retry.
+                    } finally {
+                        pending.remove(key);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException full) {
+                pending.remove(key);
+            }
         } catch (RuntimeException e) {
             log.warn("장표 그림 만들기를 줄 세우지 못함: proposalId={}", proposalId, e);
         }

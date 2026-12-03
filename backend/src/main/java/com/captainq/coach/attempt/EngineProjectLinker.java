@@ -35,6 +35,7 @@ public class EngineProjectLinker {
     private final EngineClient engineClient;
     private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
     private final KeyMessageService keyMessageService; // 꼭 전달할 메시지
+    private final com.captainq.coach.proposal.ProposalCleanup cleanup;
     private final ScriptService scriptService; // 스크립트 화면에서 고친 스크립트
 
     // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌
@@ -251,11 +252,11 @@ public class EngineProjectLinker {
                     ? attemptService.saveEngineProjectId(proposalId, createdId)
                     : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
         } catch (RuntimeException e) {
-            engineClient.deleteProject(createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
+            cleanup.engineProject(proposalId, createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
             throw e;
         }
         if (!createdId.equals(keptId)) {
-            engineClient.deleteProject(createdId);
+            cleanup.engineProject(proposalId, createdId);
         }
         return keptId;
     }

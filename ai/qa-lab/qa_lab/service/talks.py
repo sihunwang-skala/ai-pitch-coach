@@ -2,7 +2,7 @@
 Every operation returns (HTTP status, body). Resending the same request is harmless; a request that contradicts an earlier one is refused.
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
-import asyncio, hashlib, json, os, re, secrets, time
+import asyncio, hashlib, json, os, re, secrets, time, weakref
 from datetime import datetime, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
@@ -21,6 +21,20 @@ LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "open
 def _hash(*parts) -> str: return hashlib.sha256("\x00".join(str(p) for p in parts).encode()).hexdigest()
 def _no(status: int, code: str, error: str, **more) -> tuple[int, dict]: return status, {"ok": False, "code": code, "error": error, **more}
 
+MAX_PENDING_INGEST = 32
+MAX_PENDING_PER_TALK = 6
+MAX_PENDING_PER_ACCOUNT = 8
+MAX_TALKS_PER_ACCOUNT = 8
+MAX_VOICES_PER_ACCOUNT = 2
+
+
+class AccountBudget:
+    def __init__(self):
+        self.ingest_tasks = set()
+        self.stt_slots = asyncio.Semaphore(3)
+        self.model_slots = asyncio.Semaphore(4)
+
+
 class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
@@ -28,6 +42,7 @@ class Talk:
         self.ledger = Ledger(None); self.practices = 0; self.practiced_at: dict[int, str] = {}; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
+        self.ingest_tasks: set = set()
         self.tasks: set = set(); self.used = time.monotonic(); self.deleted = False
 
     def run(self, coro):
@@ -36,7 +51,7 @@ class Talk:
             try: await coro
             except asyncio.CancelledError: raise
             except Exception as ex: self.lq.errors.append(f"처리: {type(ex).__name__}")
-        t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); return t
+        t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); t.add_done_callback(lambda done: coro.close() if done.cancelled() else None); return t
 
     # ---------- the report of one practice, and what comes back next time ----------
     def reserve_report(self) -> int:
@@ -117,21 +132,29 @@ class Talk:
         return {"ok": True, "talk_id": self.id, "next_seq": self.next_seq, "ended": ended, "ready": ready, "missing_pieces": self.missing, "proposal_missing": self.lq.proposal_missing, **s, **more}
 
     def close(self):
-        for t in [*self.tasks, getattr(self.lq, "agents_task", None)]:
+        for t in [*self.tasks, *getattr(self.lq, "background_tasks", ())]:
             if t is not None: t.cancel()
 
 class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
         self.talks: dict[str, Talk] = {}; self.tickets: dict = {}; self.max_talks = max_talks; self.idle_s = idle_s
+        self.pending_ingest: set = set()
+        self.accounts = weakref.WeakValueDictionary()
+        self.model_slots = asyncio.Semaphore(16)
         self.caller = caller            # tests pass their own; the default calls OpenAI
 
-    def _caller(self, spec: str):
-        return self.caller(spec) if self.caller else CloudAsk(spec.split(":", 1)[1])
+    def _caller(self, spec: str, account: AccountBudget):
+        provider = self.caller(spec) if self.caller else CloudAsk(spec.split(":", 1)[1])
+        async def ask(system, user):
+            async with account.model_slots, self.model_slots:
+                return await provider(system, user)
+        return ask
 
     def _expire(self):
         now = time.monotonic()
         for k, t in list(self.talks.items()):
-            if now - t.used > self.idle_s: t.close(); del self.talks[k]
+            if now - t.used > self.idle_s:
+                self.delete(k)
 
     def _find(self, body: dict):
         tid = str(body.get("talk_id") or "")
@@ -151,26 +174,52 @@ class TalkStore:
         messages = body.get("messages") or []
         if not isinstance(messages, list) or len(messages) > 20: return _no(422, "bad_messages", "messages는 글 20개 이내의 목록이에요")
         core = "\n".join(str(m)[:500] for m in messages)
+        owner = body.get("account_id", "legacy")
+        if not isinstance(owner, str) or not (owner == "legacy" or re.fullmatch(r"[0-9]{1,19}", owner)):
+            return _no(422, "bad_account", "계정 식별자가 올바르지 않아요")
         docs = _hash(rfp, proposal, llm, helper, core)
         self._expire()
         old = self.talks.get(tid)
         if old is not None:
+            if old.owner != owner: return _no(409, "talk_exists", "다른 계정의 발표예요")
             old.used = time.monotonic()
             return (200, old.status(duplicate=True)) if old.docs_hash == docs else _no(409, "talk_exists", "같은 talk_id가 다른 자료로 이미 시작됐어요")
+        if sum(t.owner == owner for t in self.talks.values()) >= MAX_TALKS_PER_ACCOUNT:
+            return _no(429, "account_limit", "이 계정의 질의응답 발표 한도에 도달했어요")
         if len(self.talks) >= self.max_talks: return _no(429, "too_many_talks", "동시에 처리할 수 있는 발표 수를 넘었어요")
         if self.caller is None and not os.environ.get("OPENAI_API_KEY"): return _no(503, "no_model_key", "서버에 OpenAI 키가 없어요")
         passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + (f"[제안서: proposal]\n{proposal}" if proposal.strip() else "")
         got = from_materials_text(passage)
         crit = got[3] if got else []
         check = llm if helper == "same" else helper
-        lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm), self._caller(check), crit=crit, core_text=core,
+        account = self.accounts.get(owner)
+        if account is None:
+            account = self.accounts[owner] = AccountBudget()
+        lq = LiveQuestions(rfp.strip(), proposal.strip(), self._caller(llm, account), self._caller(check, account), crit=crit, core_text=core,
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
         lq.panel = os.environ.get("QA_PANEL", "1") != "0"              # six evaluator agents; QA_PANEL=0 turns them off
         lq.external = lq.panel and os.environ.get("QA_EXTERNAL", "1") != "0"      # papers for the external advisor's questions (prepared ahead); QA_EXTERNAL=0 turns it off
-        talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper; talk.run(lq.prepare())
+        talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper
+        talk.owner = owner; talk.account = account
+        talk.run(lq.prepare())
         if body.get("review_state") is not None:                      # the record of earlier practices, as this service returned it last time
             talk.ledger = Ledger(None, body["review_state"]); talk.practices = talk.ledger.practice
         return 200, talk.status(duplicate=False)
+
+    def can_open_voice(self, talk):
+        others = sum(t is not talk and t.owner == talk.owner and t.voice is not None for t in self.talks.values())
+        return others < MAX_VOICES_PER_ACCOUNT
+
+    def _can_ingest(self, talk):
+        return (len(talk.ingest_tasks) < MAX_PENDING_PER_TALK
+                and len(talk.account.ingest_tasks) < MAX_PENDING_PER_ACCOUNT
+                and len(self.pending_ingest) < MAX_PENDING_INGEST)
+
+    def _ingest(self, talk, coro):
+        task = talk.run(coro)
+        for pending in (talk.ingest_tasks, talk.account.ingest_tasks, self.pending_ingest):
+            pending.add(task)
+            task.add_done_callback(pending.discard)
 
     def chunk(self, body: dict) -> tuple[int, dict]:
         t, err = self._find(body)
@@ -184,8 +233,9 @@ class TalkStore:
             return (200, t.status(duplicate=True)) if t.chunk_hashes[seq] == h else _no(409, "seq_conflict", "이미 받은 seq인데 내용이 달라요", expected_seq=t.next_seq)
         if t.end_hash is not None: return _no(409, "ended", "이미 종료된 발표예요")
         if seq > t.next_seq: return _no(409, "out_of_order", "앞 조각이 아직 오지 않았어요", expected_seq=t.next_seq)
+        if text.strip() and not self._can_ingest(t): return _no(429, "backlog_full", "질문 생성 대기 중이에요. 잠시 뒤 다시 시도해 주세요")
         t.next_seq += 1; t.chunk_hashes.append(h)
-        if text.strip(): t.run(t.lq.feed(text.strip()))
+        if text.strip(): self._ingest(t, t.lq.feed(text.strip()))
         return 200, t.status(duplicate=False)
 
     def _chunk_by_span(self, t: Talk, body: dict, text: str, h: str) -> tuple[int, dict]:
@@ -197,12 +247,13 @@ class TalkStore:
         if span in t.spans:
             return (200, t.status(duplicate=True)) if t.spans[span] == h else _no(409, "chunk_conflict", "같은 구간이 다른 내용으로 왔어요")
         if t.end_hash is not None: return _no(409, "ended", "이미 종료된 발표예요")
-        t.spans[span] = h
         new = text.strip()
         before = t.by_start.get(span[0])                     # the relay resends a piece it could not confirm as the SAME start with a later end, with more text
         if before and span[1] > before[0] and new.startswith(before[1]): new = new[len(before[1]):].strip()      # only what was not heard yet
+        if new and not self._can_ingest(t): return _no(429, "backlog_full", "질문 생성 대기 중이에요. 잠시 뒤 다시 시도해 주세요")
+        t.spans[span] = h
         if not before or span[1] > before[0]: t.by_start[span[0]] = (span[1], text.strip())
-        if new: t.run(t.lq.feed(new))
+        if new: self._ingest(t, t.lq.feed(new))
         return 200, t.status(duplicate=False)
 
     def end(self, body: dict) -> tuple[int, dict]:
@@ -230,7 +281,8 @@ class TalkStore:
         raw = body.get("qa_materials")
         if not isinstance(raw, list) or len(raw) > LIMITS["rows"]: return _no(422, "bad_materials", "qa_materials는 엔진이 준 목록 그대로예요")
         rows = parse_materials(raw)
-        if rows: t.run(t.lq.add_materials(raw))             # rows already read (same key) are only completed with what was said
+        if rows and not self._can_ingest(t): return _no(429, "backlog_full", "질문 생성 대기 중이에요. 잠시 뒤 다시 시도해 주세요")
+        if rows: self._ingest(t, t.lq.add_materials(raw))             # rows already read (same key) are only completed with what was said
         return 200, t.status(received=len(rows), ignored=len(raw) - len(rows))
 
     def delivery(self, body: dict) -> tuple[int, dict]:
@@ -242,7 +294,8 @@ class TalkStore:
         from ..core.delivery import parse_delivery, fill_quotes
         raw = fill_quotes(raw, t.by_start)                      # a live recording: the sentence at that second comes from the pieces we already received
         items, ignored = parse_delivery(raw)
-        if items: t.run(t.lq.add_delivery(raw))
+        if items and not self._can_ingest(t): return _no(429, "backlog_full", "질문 생성 대기 중이에요. 잠시 뒤 다시 시도해 주세요")
+        if items: self._ingest(t, t.lq.add_delivery(raw))
         return 200, t.status(received=len(items), ignored=ignored)
 
     def questions(self, talk_id: str) -> tuple[int, dict]:

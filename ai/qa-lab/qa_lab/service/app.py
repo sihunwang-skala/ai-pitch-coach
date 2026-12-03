@@ -110,6 +110,8 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 await asyncio.shield(talk.voice.begin_ending())
             if talk.deleted:
                 return await fail("삭제된 발표예요")
+            if not talks.can_open_voice(talk):
+                return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
             session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
             while True:
                 m = await asyncio.wait_for(ws.receive(), IDLE_S)

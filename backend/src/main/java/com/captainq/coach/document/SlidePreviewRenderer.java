@@ -55,6 +55,10 @@ public class SlidePreviewRenderer {
      * expectedPages = 올릴 때 센 장 수(숨긴 슬라이드 제외). 바꾼 PDF의 쪽 수가 다르면 장 번호가 어긋나므로 만들지 않고 실패
      */
     public int render(String fileName, Path content, Integer expectedPages, PageSink onPage) {
+        return DocumentWorker.preview(fileName, content, expectedPages, properties, onPage);
+    }
+
+    int parse(String fileName, Path content, Integer expectedPages, PageSink onPage) {
         String lowerName = fileName.toLowerCase();
         if (lowerName.endsWith(".pdf")) {
             return renderPdf(content, expectedPages, onPage);
@@ -97,7 +101,12 @@ public class SlidePreviewRenderer {
     }
 
     private void runLibreOffice(List<String> command, Path workDir) throws IOException {
-        Process process = new ProcessBuilder(command)
+        var limited = new java.util.ArrayList<String>();
+        if (System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("linux")) {
+            limited.addAll(List.of("/usr/bin/prlimit", "--as=536870912", "--cpu=60", "--fsize=134217728", "--"));
+        }
+        limited.addAll(command);
+        Process process = new ProcessBuilder(limited)
                 .directory(workDir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)

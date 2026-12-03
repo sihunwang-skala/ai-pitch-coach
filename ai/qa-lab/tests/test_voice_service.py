@@ -564,3 +564,35 @@ def test_an_answer_is_cut_in_on_at_most_twice_in_a_row(voice, monkeypatch):
         s.send("START_ANSWER")                                              # an answer given through to the button starts the count again
         for _ in range(5): ws.send_bytes(LOUD)
         s.until(lambda e: e["type"] == "USER_SPEAKING"); assert len(calls) == 3
+
+def test_audio_credit_expires_after_idle_and_transcription_is_fair(monkeypatch):
+    from types import SimpleNamespace
+    from qa_lab.service import voice as protocol
+
+    async def check():
+        release = asyncio.Event()
+        class BlockingSTT:
+            def __init__(self):
+                self.calls = 0
+            async def transcribe(self, pcm, hint):
+                self.calls += 1
+                await release.wait()
+                return "문장"
+        talk = SimpleNamespace(passage="연습")
+        stt = BlockingSTT()
+        first = protocol.VoiceSession(talk, None, stt, None, None, None)
+        second = protocol.VoiceSession(talk, None, stt, None, None, None)
+        first.state = "listening"
+        first.pace_at -= 600
+        await first.audio(SILENT * 4)
+        assert not first.buf
+        jobs = [asyncio.create_task(first._hear(LOUD)) for _ in range(4)]
+        await asyncio.sleep(0)
+        assert stt.calls == protocol.STT_PER_SESSION
+        jobs.append(asyncio.create_task(second._hear(LOUD)))
+        await asyncio.sleep(0)
+        assert stt.calls == protocol.STT_PER_SESSION + 1
+        release.set()
+        await asyncio.gather(*jobs)
+
+    asyncio.run(check())
