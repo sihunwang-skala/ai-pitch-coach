@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import audio as A
 from . import clock, timeline as timeline_schema
-from .timeline import valid_frames
+from .timeline import valid_frames as valid_frames  # offline callers imported this from pipeline
 from . import crosscheck, goals, habits, impressions, llm, motion, pause_context, qa, restarts, rules, scoring
 from . import qa_materials as QM
 from . import coverage, registry, strategy  # 배점 커버리지·4축 레지스트리 (구현기록 139)
@@ -544,9 +544,11 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     stage = stage or (lambda _s: None)  # 도구(remotion·reanalyze 등)는 stage를 안 넘긴다
     stage("TRANSCRIBING")
     log("음성 읽는 중")
+    if video_seconds is not None:
+        timeline = timeline_schema.normalize(timeline, video_seconds, stored=True)
     wav = A.load_audio(media)
-    if video_seconds is None:  # CLI runs and deployments with container probing disabled
-        timeline_schema.validate(timeline, len(wav) / A.SR, stored=True)
+    if video_seconds is None:
+        timeline = timeline_schema.normalize(timeline, len(wav) / A.SR, stored=True)
     # words: 사람이 고친 SRT(srt=True), 또는 이전 분석의 전사를 그대로 다시 쓰기(reuse_words, 발표 건만 바꿔 재채점)
     srt = words is not None and not reuse_words
     live_gaps = None
@@ -583,11 +585,10 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
     # ── ⑤ 몸 지표 (시선·흔들림·손짓·얼굴 만지기·미소), 얼굴이 안 보이면 판단 보류
     log("모션 지표 계산 중")
     timer.start("motion")
-    raw_frames = timeline.get("frames") or []
-    frames = valid_frames(raw_frames)
+    frames = timeline.get("frames") or []
     mm, mser, mev, warnings = motion.analyze_motion(frames, rubric, dur, start=talk0)
-    if len(raw_frames) != len(frames):
-        warnings.append(f"시각·인원 형식이 잘못된 모션 프레임 {len(raw_frames) - len(frames)}개를 제외했습니다.")
+    if timeline.get(timeline_schema.ADJUSTED):
+        warnings.append(timeline_schema.WARNING)
     timer.stop("motion")
     deck = deck_messages.parse_slides_text((project or {}).get("slides_text") or "", (project or {}).get("slide_titles"))
     empty_pages = [str(s["n"]) for s in deck if not s["text"]]
@@ -1034,12 +1035,15 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     # analyze와 같은 입력으로(구현기록 218): 대본이 비면 발표 건 스크립트, 형식이 잘못된 프레임은 뺌.
     # 예전엔 timeline 대본만 봐서 발표 건 스크립트로 분석한 회차를 다시 채점하면 대본 태그 지표(톤앤매너)가 측정 불가가 됐다
     timeline = with_project_script(timeline, project)
-    script, events, sm = S.analyze_script(timeline.get("script", ""), report["words"], valid_frames(timeline.get("frames")),
+    timeline = timeline_schema.normalize(timeline, report["duration"], stored=True)
+    script, events, sm = S.analyze_script(timeline.get("script", ""), report["words"], timeline.get("frames") or [],
                                           report["duration"])
     raw = dict(report.get("metrics_raw") or {k: v["value"] for k, v in report["metrics"].items()})
     raw.update(sm)
     # ── 2) 구성 체크: 이미 물어본 LLM 체크는 그대로 쓰고 새로 생긴 것만 묻는다
     warnings = [w for w in report.get("warnings", []) if not w.startswith("구성·메시지")]
+    if timeline.get(timeline_schema.ADJUSTED) and timeline_schema.WARNING not in warnings:
+        warnings.append(timeline_schema.WARNING)
     old_checks = {c["id"]: c for c in report["items"].get("structure", {}).get("checks", []) if c.get("method") == "llm"}
     structure = None
     if old_checks or report["models"].get("llm"):  # 처음에 LLM 없이 분석한 리포트는 그대로 측정 불가

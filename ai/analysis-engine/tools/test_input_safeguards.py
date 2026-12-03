@@ -22,20 +22,49 @@ from analysis import audio, document_limits, document_worker, hwp, messages, tim
 class InputSafeguardsTest(unittest.TestCase):
     def test_frame_and_slide_clocks(self):
         rows = [{"t": i / 10} for i in range(12)]
-        timeline.validate({"frames": rows, "slides": [{"n": 1, "t": 0}]}, 2)
-        for data in ({"frames": [{"t": 1}, {"t": 0}]}, {"slides": [{"t": 4}]},
-                     {"frames": [{"t": float("nan")}]}, {"frames": [{"t": 0, "ls": [1]}]}):
+        self.assertEqual(timeline.normalize({"frames": rows}, 2), {"frames": rows})
+        for data in ({"frames": [{"t": 1}, {"t": 0}]}, {"frames": [{"t": float("nan")}]},
+                     {"slides": [{"t": 4, "end": float("inf")}]}, {"frames": [{"t": 7201, "hd": [1]}]},
+                     {"slides": [{"t": 4, "end": 7201}]}, {"slides": [{"t": 4, "end": 3}]}):
             with self.subTest(data=data), self.assertRaises(ValueError):
-                timeline.validate(data, 1)
-        with patch.object(timeline, "MAX_FRAMES_PER_SECOND", 2):
-            with self.assertRaises(ValueError):
-                timeline.validate({"frames": rows})
+                timeline.normalize(data, 1)
+        # Even rows dropped for their shape or for being past EOF count towards admission.
+        crowded = [{"t": 3 + i / 10, "ls": [1]} for i in range(3)]
+        with patch.object(timeline, "MAX_FRAMES_PER_SECOND", 2), self.assertRaises(ValueError):
+            timeline.normalize({"frames": crowded}, 1)
+        with patch.object(timeline, "MAX_FRAMES", 2), self.assertRaises(ValueError):
+            timeline.normalize({"frames": crowded}, 1)
         client = TestClient(server.app, raise_server_exceptions=False)
         with patch.object(server, "_queue") as submit:
             response = client.post("/api/analyze", files={"file": ("audio.wav", b"x")},
                                        data={"timeline": json.dumps({"slides": [{"t": -1}]})})
             self.assertEqual(response.status_code, 400)
             submit.assert_not_called()
+
+    def test_camera_shapes_and_recording_tail_are_local_adjustments(self):
+        hand = [.1, .2, .3, .4, .5]
+        first = {"t": 0, "hd": [hand] * 3}
+        last = {"t": 2, "hd": [hand] * 4}
+        slides = [{"t": 0, "n": 1, "end": 2.5}, {"t": 2.2, "n": 2}]
+        raw = {"frames": [first, {"t": .5, "hd": [hand] * 5},
+                          {"t": 1, "ls": ["private-coordinate", 1]}, {"t": 1.5, "hd": [[1, 2]]},
+                          last, {"t": 2.1}], "slides": slides, "script": "대본"}
+        client = TestClient(server.app)
+        with patch.object(server, "_queue", return_value="sid") as submit:
+            response = client.post("/api/analyze", files={"file": ("audio.wav", b"x")},
+                                   data={"timeline": json.dumps(raw)})
+        self.assertEqual(response.status_code, 200)
+        accepted = submit.call_args.args[2]
+        self.assertEqual(accepted["frames"], [first, last, {"t": 2.1}])
+        self.assertEqual(accepted["slides"], slides)
+        measured = timeline.normalize(accepted, 2, stored=True)
+        self.assertEqual(measured["frames"], [first, last])
+        self.assertEqual(measured["slides"], [{"t": 0, "n": 1, "end": 2}])
+        self.assertEqual(measured["script"], "대본")
+        self.assertTrue(measured[timeline.ADJUSTED])
+        self.assertEqual(timeline.normalize(measured, 2, stored=True), measured)
+        self.assertEqual(slides[0]["end"], 2.5)  # retrying does not mutate the source
+        self.assertNotIn(timeline.ADJUSTED, timeline.normalize({timeline.ADJUSTED: True}))
 
     def test_decoder_exact_boundary_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"MEDIA_TMP_DIR": tmp}):

@@ -328,7 +328,6 @@ def _run(sid, media, timeline, title, url=None):
         # 길이 확인은 lock 밖·받아 적기 전에: 긴 영상이 앞 작업을 기다리게 하거나 GPU·LLM을 쓰기 전에 끝낸다
         job.update(step="영상 길이 확인 중")
         duration = _check_length(media)
-        timeline_schema.validate(timeline, duration, stored=True)
         project = load_project(timeline.get("project_id"))
         with lock:
             # 앞 회차는 lock 안에서 찾는다: 두 회차를 한꺼번에 넣으면 앞 회차 리포트가 저장되기 전에 찾게 된다 (구현기록 15)
@@ -814,7 +813,7 @@ async def _accept_analysis(form):
     title = str(form.get("title") or "").strip() or "제목 없음"
     try:
         timeline = json.loads(str(form.get("timeline") or "{}"))
-        timeline_schema.validate(timeline)
+        timeline = timeline_schema.normalize(timeline)
     except (ValueError, RecursionError) as exc:
         raise HTTPException(400, f"timeline 입력 오류: {str(exc)[:120]}") from exc
     if form.get("attempt_id"):  # 백엔드의 연습 ID. 리포트의 attemptId로 그대로 돌려준다 (팀 요청 3절)
