@@ -40,7 +40,7 @@ public class PracticeService {
     }
 
     public PracticeUploadUrlResponse reissueUploadUrl(Long proposalId, Long attemptId, Long practiceId) {
-        return practiceStore.reissueUploadUrl(proposalId, attemptId, practiceId, LocalDateTime.now());
+        return practiceStore.reissueUploadUrl(proposalId, attemptId, practiceId);
     }
 
     public List<PracticeView> list(Long proposalId, Long attemptId, String messageId) {
@@ -53,12 +53,48 @@ public class PracticeService {
     }
 
     /**
+     * 녹음 고정 → 접수. 처음 접수면 올린 녹음을 새 키로 복사해 두고(저장소 호출이라 트랜잭션 밖) 접수 때 그 키를 고정함.
+     * 처음 준 PUT 주소가 아직 유효해 원본이 덮어써져도, 엔진이 받은 녹음과 다시 듣는 녹음이 같게 (#350 지원 님).
+     * 복사본을 쓰지 않았으면(접수가 안 됨·다른 요청이 먼저 고정함) 지움. 못 지워도 제안 삭제 때 폴더째 지워짐
+     */
+    PracticeClaim freezeAndClaim(Long proposalId, Long attemptId, Long practiceId) {
+        FrozenAudio frozen = practiceStore.freezeSource(proposalId, attemptId, practiceId, LocalDateTime.now())
+                .map(this::copyForAnalysis)
+                .orElse(null);
+        PracticeClaim claim;
+        try {
+            claim = practiceStore.claim(proposalId, attemptId, practiceId, frozen, LocalDateTime.now());
+        } catch (RuntimeException e) {
+            discard(frozen);
+            throw e;
+        }
+        if (frozen != null && !frozen.key().equals(claim.audioKey())) {
+            discard(frozen);
+        }
+        return claim;
+    }
+
+    private FrozenAudio copyForAnalysis(String audioKey) {
+        String key = Practice.analyzedKeyCandidate(audioKey);
+        if (!objectStorage.copy(audioKey, key)) {
+            throw new BusinessException(ErrorCode.PRACTICE_AUDIO_NOT_UPLOADED);
+        }
+        return new FrozenAudio(key, objectStorage.findSize(key).orElse(-1L));
+    }
+
+    private void discard(FrozenAudio frozen) {
+        if (frozen != null) {
+            objectStorage.delete(frozen.key());
+        }
+    }
+
+    /**
      * 분석: 접수(임대·토큰) → 엔진 (트랜잭션 밖) → 토큰이 맞을 때만 저장. 돌려준 view가 ANALYZING이면 202.
      * 엔진 바쁨(503)·연결 실패는 UPLOADING으로 되돌리고 에러 (같은 녹음으로 다시). 시간 초과는 결과 미확정이라
      * 임대가 끝날 때까지 ANALYZING (202) — 만료 뒤 다시 접수하면 같은 멱등 키로 엔진 캐시부터 봄
      */
     public PracticeView analyze(Long proposalId, Long attemptId, Long practiceId) {
-        PracticeClaim claim = practiceStore.claim(proposalId, attemptId, practiceId, LocalDateTime.now());
+        PracticeClaim claim = freezeAndClaim(proposalId, attemptId, practiceId);
         if (!claim.started()) {
             return claim.view();
         }

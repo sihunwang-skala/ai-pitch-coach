@@ -72,6 +72,22 @@ public class LocalObjectStorage implements ObjectStorage {
     }
 
     @Override
+    public boolean copy(String sourceKey, String targetKey) {
+        Path source = resolve(sourceKey);
+        Path target = resolve(targetKey);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (NoSuchFileException e) {
+            return false;
+        } catch (IOException e) {
+            log.error("로컬 복사 실패: sourceKey={} targetKey={}", sourceKey, targetKey, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
     public void put(String key, byte[] content, String contentType) {
         Path file = resolve(key);
         try {

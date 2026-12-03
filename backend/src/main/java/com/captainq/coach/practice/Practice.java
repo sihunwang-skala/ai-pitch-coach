@@ -21,6 +21,7 @@ import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 /**
  * 부분 연습 한 번 (이 문장 다시 말하기, 작업 문서 W3 C6). 분석이 끝난 회차의 메시지 하나를 음성만 다시 녹음함.
@@ -62,6 +63,10 @@ public class Practice extends BaseTimeEntity {
     @Column(nullable = false, length = 300)
     private String audioKey;
 
+    // 처음 분석 접수 때 audioKey를 복사해 고정한 녹음. 엔진·다시 듣기는 이것만 씀 (#350 지원 님). 접수 전이면 null
+    @Column(length = 300)
+    private String analyzedKey;
+
     @Column(nullable = false)
     private long sizeBytes;
 
@@ -91,6 +96,30 @@ public class Practice extends BaseTimeEntity {
     // 키는 서버가 만든 값만으로: practices/{회차}/{연습}.{확장자} (C6)
     void assignAudioKey(String extension) {
         this.audioKey = "practices/" + attempt.getId() + "/" + id + "." + extension;
+    }
+
+    // 고정할 복사본 키 후보: practices/{회차}/{연습}-{임의}.{확장자} — 같은 폴더라 제안 삭제 정리가 같이 지움.
+    // 접수할 때마다 새 이름이라, 동시에 온 다른 요청의 복사가 이미 고정한 녹음을 덮어쓰지 않음
+    static String analyzedKeyCandidate(String audioKey) {
+        int dot = audioKey.lastIndexOf('.');
+        return audioKey.substring(0, dot) + "-" + UUID.randomUUID() + audioKey.substring(dot);
+    }
+
+    // 처음 한 번만 고정 (엔진은 practice_id로 결과를 캐시해서, 한 번 보낸 녹음을 바꾸면 다른 녹음에 옛 결과가 붙음)
+    void freezeAudio(String key) {
+        if (analyzedKey == null) {
+            this.analyzedKey = key;
+        }
+    }
+
+    // 업로드 주소를 다시 줄 수 있는지: 실제로 올리는 중이고 아직 엔진에 보낸 적이 없음 (#350 인서 님 — 임대가 끝난 접수는 같은 녹음으로 analyze만)
+    public boolean acceptsUpload() {
+        return status == PracticeStatus.UPLOADING && analyzedKey == null;
+    }
+
+    // 다시 듣기 키: 고정한 녹음, 아직 접수 전이면 올린 원본
+    public String playbackKey() {
+        return analyzedKey != null ? analyzedKey : audioKey;
     }
 
     // 업로드 주소를 다시 줌 — 늦게 도착하는 녹음을 제안 삭제 때 한 번 더 치우는 기준 시각(updatedAt)을 바꿈

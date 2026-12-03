@@ -104,6 +104,8 @@ class PracticeIntegrationTest {
     @Autowired
     PracticeStore practiceStore;
     @Autowired
+    PracticeService practiceService;
+    @Autowired
     ObjectStorage objectStorage;
     @Autowired
     JdbcTemplate jdbcTemplate;
@@ -292,9 +294,9 @@ class PracticeIntegrationTest {
     @Test
     void 임대가_끝난_뒤_다시_접수했으면_이전_호출의_늦은_응답은_버림() throws Exception {
         long practiceId = uploadedPractice("M1");
-        PracticeClaim old = practiceStore.claim(proposalId, attemptId, practiceId, LocalDateTime.now());
+        PracticeClaim old = practiceService.freezeAndClaim(proposalId, attemptId, practiceId);
         expireLease(practiceId);
-        PracticeClaim current = practiceStore.claim(proposalId, attemptId, practiceId, LocalDateTime.now());
+        PracticeClaim current = practiceService.freezeAndClaim(proposalId, attemptId, practiceId);
         assertThat(current.started()).isTrue();
 
         practiceStore.complete(practiceId, old.token(), RESULT, LocalDateTime.now()); // 늦게 온 이전 응답
@@ -310,7 +312,7 @@ class PracticeIntegrationTest {
     void 같은_사람의_다른_부분_연습이_분석_중이면_ANALYSIS_QUEUE_FULL() throws Exception {
         long running = uploadedPractice("M1");
         long next = uploadedPractice("M2");
-        assertThat(practiceStore.claim(proposalId, attemptId, running, LocalDateTime.now()).started()).isTrue();
+        assertThat(practiceService.freezeAndClaim(proposalId, attemptId, running).started()).isTrue();
 
         analyze(next).andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("ANALYSIS_QUEUE_FULL"));
         assertThat(stateOf(next)).isEqualTo("UPLOADING");
@@ -331,6 +333,36 @@ class PracticeIntegrationTest {
     }
 
     @Test
+    void 시간_초과로_임대가_끝난_접수에는_업로드_주소를_다시_주지_않음() throws Exception { // #350 인서 님
+        long practiceId = uploadedPractice("M1");
+        when(engineClient.requestPractice(anyString(), any())).thenThrow(new BusinessException(ErrorCode.ENGINE_TIMEOUT));
+        analyze(practiceId).andExpect(status().isAccepted());
+        expireLease(practiceId); // 화면에는 UPLOADING으로 보이지만 엔진은 이미 이 녹음을 받았을 수 있음
+
+        mvc.perform(post(practicesPath() + "/" + practiceId + "/upload-url").cookie(owner))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ATTEMPT_INVALID_STATUS"));
+    }
+
+    @Test
+    void 분석에_보낸_녹음은_고정돼서_처음_주소로_덮어써도_엔진과_다시_듣기가_같은_녹음() throws Exception { // #350 지원 님
+        long practiceId = uploadedPractice("M1");
+        analyze(practiceId).andExpect(jsonPath("$.status").value("DONE"));
+        String analyzedKey = jdbcTemplate.queryForObject("select analyzed_key from practice where id = ?", String.class,
+                practiceId);
+        assertThat(analyzedKey).startsWith("practices/" + attemptId + "/" + practiceId + "-").endsWith(".webm");
+
+        // 처음 받은 PUT 주소가 아직 유효해서 다른 녹음으로 덮어씀
+        objectStorage.put("practices/" + attemptId + "/" + practiceId + ".webm", new byte[]{9, 9}, "audio/webm");
+
+        assertThat(objectStorage.get(analyzedKey)).isEqualTo(AUDIO);
+        ArgumentCaptor<EnginePracticeRequest> sent = ArgumentCaptor.forClass(EnginePracticeRequest.class);
+        verify(engineClient).requestPractice(anyString(), sent.capture());
+        assertThat(sent.getValue().audioUrl()).isEqualTo(objectStorage.createDownloadUrl(analyzedKey));
+        mvc.perform(get(practicesPath() + "/" + practiceId + "/audio").cookie(owner))
+                .andExpect(jsonPath("$.url").value(objectStorage.createDownloadUrl(analyzedKey)));
+    }
+
+    @Test
     void 제안을_지우면_연습_줄과_녹음_파일이_지워짐() throws Exception {
         long done = uploadedPractice("M1");
         analyze(done).andExpect(jsonPath("$.status").value("DONE"));
@@ -341,6 +373,7 @@ class PracticeIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("select count(*) from practice where attempt_id = ?", Long.class,
                 attemptId)).isZero();
         assertThat(objectStorage.findSize("practices/" + attemptId + "/" + done + ".webm")).isEmpty();
+        assertThat(objectStorage.latestModified("practices/" + attemptId + "/")).isEmpty(); // 고정한 복사본까지
         assertThat(objectStorage.findSize("practices/" + attemptId + "/" + uploading + ".webm")).isEmpty();
         // 올리는 중이던 녹음은 주소가 끝난 뒤 한 번 더 지움 (늦게 도착하는 녹음)
         assertThat(jdbcTemplate.queryForList("select target from proposal_cleanup_task where proposal_id = ?",

@@ -14,6 +14,7 @@ import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
@@ -143,6 +144,28 @@ public class S3ObjectStorage implements ObjectStorage {
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         } catch (SdkException e) {
             log.error("파일 확인 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    @Override
+    public boolean copy(String sourceKey, String targetKey) {
+        try {
+            s3Client.copyObject(CopyObjectRequest.builder()
+                    .sourceBucket(bucket).sourceKey(sourceKey)
+                    .destinationBucket(bucket).destinationKey(targetKey)
+                    .build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            log.error("파일 복사 실패: sourceKey={} targetKey={}", sourceKey, targetKey, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        } catch (SdkException e) {
+            log.error("파일 복사 실패: sourceKey={} targetKey={}", sourceKey, targetKey, e);
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
     }

@@ -14,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,16 +38,21 @@ class PracticeServiceTest {
     private final PracticeView analyzing = view(PracticeStatus.ANALYZING);
     private final PracticeView done = view(PracticeStatus.DONE);
 
+    private static final String UPLOAD_KEY = "practices/5/12.webm";
+    private String frozenKey; // 분석에 보내려고 복사해 고정한 키 (서비스가 정함)
+
     @BeforeEach
     void claimed() {
-        Practice practice = mock(Practice.class);
-        when(practice.getId()).thenReturn(12L);
-        when(practice.getAudioKey()).thenReturn("practices/5/12.webm");
-        when(practice.getMessageId()).thenReturn("M1");
-        when(practice.getLine()).thenReturn("기준은 95% 이상입니다");
-        PracticeClaim claim = PracticeClaim.started("t1", practice, "r1");
-        when(store.claim(eq(7L), eq(5L), eq(12L), any())).thenReturn(claim);
-        when(objectStorage.createDownloadUrl("practices/5/12.webm", Duration.ofSeconds(300))).thenReturn("https://s3/get");
+        when(store.freezeSource(eq(7L), eq(5L), eq(12L), any())).thenReturn(Optional.of(UPLOAD_KEY));
+        when(objectStorage.copy(eq(UPLOAD_KEY), anyString())).thenAnswer(call -> {
+            frozenKey = call.getArgument(1);
+            return true;
+        });
+        when(objectStorage.findSize(anyString())).thenReturn(Optional.of(4L));
+        when(store.claim(eq(7L), eq(5L), eq(12L), any(), any()))
+                .thenAnswer(call -> started(call.<FrozenAudio>getArgument(3).key()));
+        when(objectStorage.createDownloadUrl(anyString(), eq(Duration.ofSeconds(300))))
+                .thenAnswer(call -> "https://s3/get/" + call.getArgument(0));
     }
 
     @Test
@@ -59,8 +65,47 @@ class PracticeServiceTest {
 
         ArgumentCaptor<EnginePracticeRequest> sent = ArgumentCaptor.forClass(EnginePracticeRequest.class);
         verify(engineClient).requestPractice(eq("r1"), sent.capture());
-        assertThat(sent.getValue()).isEqualTo(
-                new EnginePracticeRequest("https://s3/get", "M1", "기준은 95% 이상입니다", "12", "practice-12"));
+        assertThat(frozenKey).startsWith("practices/5/12-").endsWith(".webm");
+        assertThat(sent.getValue()).isEqualTo(new EnginePracticeRequest("https://s3/get/" + frozenKey, "M1",
+                "기준은 95% 이상입니다", "12", "practice-12"));
+        verify(store).claim(eq(7L), eq(5L), eq(12L), eq(new FrozenAudio(frozenKey, 4L)), any());
+        verify(objectStorage, never()).delete(anyString());
+    }
+
+    @Test
+    void 녹음이_아직_없으면_고정하지_못하고_접수도_안_함() {
+        when(objectStorage.copy(eq(UPLOAD_KEY), anyString())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.analyze(7L, 5L, 12L))
+                .extracting("errorCode").isEqualTo(ErrorCode.PRACTICE_AUDIO_NOT_UPLOADED);
+        verify(store, never()).claim(any(), any(), any(), any(), any());
+        verifyNoInteractions(engineClient);
+    }
+
+    @Test
+    void 이미_고정한_연습은_다시_복사하지_않고_고정한_녹음으로() { // 임대가 끝나 다시 접수·엔진 바쁨 뒤 다시
+        when(store.freezeSource(eq(7L), eq(5L), eq(12L), any())).thenReturn(Optional.empty());
+        when(store.claim(eq(7L), eq(5L), eq(12L), eq(null), any())).thenReturn(started("practices/5/12-first.webm"));
+        when(engineClient.requestPractice(eq("r1"), any())).thenThrow(new BusinessException(ErrorCode.ENGINE_TIMEOUT));
+        when(store.find(eq(7L), eq(5L), eq(12L), any())).thenReturn(analyzing);
+
+        service.analyze(7L, 5L, 12L);
+
+        verify(objectStorage, never()).copy(anyString(), anyString());
+        verify(objectStorage).createDownloadUrl("practices/5/12-first.webm", Duration.ofSeconds(300));
+    }
+
+    @Test
+    void 접수가_안_됐거나_다른_요청이_먼저_고정했으면_복사본을_지움() { // 쓰레기 파일은 제안 삭제 때도 폴더째 지워짐
+        when(store.claim(eq(7L), eq(5L), eq(12L), any(), any())).thenReturn(PracticeClaim.answered(analyzing));
+        service.analyze(7L, 5L, 12L);
+        verify(objectStorage).delete(frozenKey);
+
+        when(store.claim(eq(7L), eq(5L), eq(12L), any(), any()))
+                .thenThrow(new BusinessException(ErrorCode.PRACTICE_LIMIT));
+        assertThatThrownBy(() -> service.analyze(7L, 5L, 12L))
+                .extracting("errorCode").isEqualTo(ErrorCode.PRACTICE_LIMIT);
+        verify(objectStorage).delete(frozenKey);
     }
 
     @Test
@@ -92,7 +137,7 @@ class PracticeServiceTest {
 
     @Test
     void 받기_주소를_못_만들어도_되돌림() {
-        when(objectStorage.createDownloadUrl("practices/5/12.webm", Duration.ofSeconds(300)))
+        when(objectStorage.createDownloadUrl(anyString(), eq(Duration.ofSeconds(300))))
                 .thenThrow(new BusinessException(ErrorCode.STORAGE_UNAVAILABLE));
 
         assertThatThrownBy(() -> service.analyze(7L, 5L, 12L))
@@ -112,7 +157,7 @@ class PracticeServiceTest {
 
     @Test
     void 이미_끝났거나_분석_중이면_엔진을_부르지_않고_그대로() {
-        when(store.claim(eq(7L), eq(5L), eq(13L), any())).thenReturn(PracticeClaim.answered(done));
+        when(store.claim(eq(7L), eq(5L), eq(13L), any(), any())).thenReturn(PracticeClaim.answered(done));
 
         assertThat(service.analyze(7L, 5L, 13L)).isSameAs(done);
         verifyNoInteractions(engineClient);
@@ -125,6 +170,10 @@ class PracticeServiceTest {
 
         assertThatThrownBy(() -> service.analyze(7L, 5L, 12L))
                 .extracting("errorCode").isEqualTo(ErrorCode.PRACTICE_NOT_FOUND);
+    }
+
+    private static PracticeClaim started(String analyzedKey) {
+        return new PracticeClaim(true, null, "t1", 12L, "r1", analyzedKey, "M1", "기준은 95% 이상입니다");
     }
 
     private static PracticeView view(PracticeStatus status) {

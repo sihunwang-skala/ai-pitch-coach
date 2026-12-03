@@ -24,6 +24,7 @@ import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -86,12 +87,12 @@ public class PracticeStore {
                 LocalDateTime.ofInstant(upload.expiresAt(), SEOUL));
     }
 
-    // 업로드 주소 재발급: 아직 올리는 중(UPLOADING, 임대가 끝난 접수 포함)인 연습에만
-    public PracticeUploadUrlResponse reissueUploadUrl(Long proposalId, Long attemptId, Long practiceId,
-                                                      LocalDateTime now) {
+    // 업로드 주소 재발급: 실제로 올리는 중이고 아직 분석에 보낸 적 없는 연습에만 (#350 인서 님).
+    // 임대가 끝난 접수·엔진 바쁨으로 되돌린 접수는 엔진이 이미 그 녹음을 받았을 수 있어서 같은 녹음으로 analyze만 다시
+    public PracticeUploadUrlResponse reissueUploadUrl(Long proposalId, Long attemptId, Long practiceId) {
         attempt(proposalId, attemptId);
         Practice practice = practiceForUpdate(attemptId, practiceId);
-        if (practice.visibleStatus(now) != PracticeStatus.UPLOADING) {
+        if (!practice.acceptsUpload()) {
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
         practice.uploadUrlReissued();
@@ -102,10 +103,24 @@ public class PracticeStore {
     }
 
     /**
-     * 분석 접수 (C6: 사용자·회차 순서로 잠그고 완료 수·활성 분석을 확인한 뒤 180초 임대와 토큰을 기록).
-     * 이미 DONE(또는 FAILED)이면 한도 확인보다 먼저 그대로, 같은 연습이 분석 중이면 그대로(202)
+     * 분석 접수 전에 녹음을 고정해야 하면 복사할 원본 키 (아직 고정 전이고 끝나지도 분석 중이지도 않음). 아니면 empty.
+     * 복사(저장소 호출)는 PracticeService가 트랜잭션 밖에서 함
      */
-    public PracticeClaim claim(Long proposalId, Long attemptId, Long practiceId, LocalDateTime now) {
+    @Transactional(readOnly = true)
+    public Optional<String> freezeSource(Long proposalId, Long attemptId, Long practiceId, LocalDateTime now) {
+        attempt(proposalId, attemptId);
+        Practice practice = practice(attemptId, practiceId);
+        boolean answered = practice.getStatus() == PracticeStatus.DONE || practice.getStatus() == PracticeStatus.FAILED
+                || practice.isAnalyzing(now);
+        return answered || practice.getAnalyzedKey() != null ? Optional.empty() : Optional.of(practice.getAudioKey());
+    }
+
+    /**
+     * 분석 접수 (C6: 사용자·회차 순서로 잠그고 완료 수·활성 분석을 확인한 뒤 180초 임대와 토큰을 기록).
+     * 이미 DONE(또는 FAILED)이면 한도 확인보다 먼저 그대로, 같은 연습이 분석 중이면 그대로(202).
+     * 처음 접수면 frozen(트랜잭션 밖에서 복사해 둔 녹음)을 고정하고, 이미 고정했으면 그 녹음 그대로 (frozen은 안 씀)
+     */
+    public PracticeClaim claim(Long proposalId, Long attemptId, Long practiceId, FrozenAudio frozen, LocalDateTime now) {
         Long ownerId = attempt(proposalId, attemptId).getProposal().getOwnerId();
         if (ownerId != null) { // 주인 없는 옛 제안(로그인 전)은 사용자 슬롯 없이 (회차 분석 한도와 같은 규칙)
             practiceRepository.lockOwner(OWNER_LOCK_SPACE, Long.hashCode(ownerId));
@@ -117,9 +132,8 @@ public class PracticeStore {
                 || practice.isAnalyzing(now)) {
             return PracticeClaim.answered(view(practice, now));
         }
-        long size = objectStorage.findSize(practice.getAudioKey())
-                .orElseThrow(() -> new BusinessException(ErrorCode.PRACTICE_AUDIO_NOT_UPLOADED));
-        if (size != practice.getSizeBytes()) { // 끝까지 안 올라감 (S3는 서명 크기와 다르면 막지만 로컬 저장소는 안 막음)
+        // 끝까지 안 올라감 (S3는 서명 크기와 다르면 막지만 로컬 저장소는 안 막음). 크기는 복사본에서 잠그기 전에 잼 (#350 인서 님)
+        if (practice.getAnalyzedKey() == null && (frozen == null || frozen.size() != practice.getSizeBytes())) {
             throw new BusinessException(ErrorCode.PRACTICE_AUDIO_NOT_UPLOADED);
         }
         if (doneCount(practice) >= MAX_DONE) {
@@ -128,6 +142,7 @@ public class PracticeStore {
         if (ownerId != null && practiceRepository.countAnalyzingByOwner(ownerId, practice.getId(), now) > 0) {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL, OWNER_BUSY_MESSAGE);
         }
+        practice.freezeAudio(frozen == null ? null : frozen.key()); // 이미 고정했으면 그대로
         String token = UUID.randomUUID().toString();
         practice.claim(token, now.plus(LEASE));
         return PracticeClaim.started(token, practice, attempt.getEngineReportId());
@@ -182,11 +197,11 @@ public class PracticeStore {
         return practices.stream().map(practice -> view(practice, done, now)).toList();
     }
 
-    // 녹음 키 (다시 듣기 주소는 PracticeService가 발급)
+    // 다시 듣기 키: 분석에 보낸(고정한) 녹음. 아직 접수 전이면 올린 원본 (다시 듣기 주소는 PracticeService가 발급)
     @Transactional(readOnly = true)
     public String audioKey(Long proposalId, Long attemptId, Long practiceId) {
         attempt(proposalId, attemptId);
-        return practice(attemptId, practiceId).getAudioKey();
+        return practice(attemptId, practiceId).playbackKey();
     }
 
     private Practice lockedWithAttempt(Long practiceId) {
