@@ -11,6 +11,7 @@ import {
   lockOf,
   lockText,
   currentLock,
+  strongerLock,
   recordView,
   retryOf,
   latestDone,
@@ -306,16 +307,30 @@ describe('완료 n/3과 잠금', () => {
       ),
     });
     const outcome = await submitPractice(d, INPUT);
-    const lock = currentLock(nine, outcome); // 목록은 그대로 9번 (다시 받기 실패)
+    expect(outcome.kind === 'limit' && outcome.lock).toBe('tries');
+    const lock = currentLock(nine, outcome.kind === 'limit' ? outcome.lock : null); // 목록은 그대로 9번 (다시 받기 실패)
     expect(lock).toBe('tries');
     expect(recordView(lock, retryOf(outcome), true)).toBe('lock'); // 녹음·전송 칸 대신 잠금 문구
   });
 
-  it('목록의 잠금이 한도 응답보다 먼저 — 완료 3번이면 done', () => {
+  it('목록이든 한도 응답이든 완료 3번(done)이 먼저 (#365 지원 님 P3)', () => {
     const three = [view({ tryNo: 3, status: 'DONE', completedCount: 3 })];
-    expect(currentLock(three, { kind: 'limit', lock: 'tries', message: '' })).toBe('done');
-    expect(currentLock([], { kind: 'limit', lock: 'done', message: '' })).toBe('done');
-    expect(currentLock([], { kind: 'error', practiceId: null, message: '' })).toBeNull();
+    expect(currentLock(three, 'tries')).toBe('done');
+    expect(currentLock([], 'done')).toBe('done');
+    expect(currentLock([], null)).toBeNull();
+    // 역방향: 목록은 만들기 10번·완료 2번(tries)인데 서버가 분석 접수에 PRACTICE_LIMIT(done)을 줌 → done
+    const tenTwoDone = Array.from({ length: 10 }, (_, i) =>
+      view({ tryNo: i + 1, status: i < 2 ? 'DONE' : 'FAILED', completedCount: 2 }),
+    );
+    expect(lockOf(tenTwoDone)).toBe('tries');
+    expect(currentLock(tenTwoDone, 'done')).toBe('done');
+    expect(currentLock(tenTwoDone, null)).toBe('tries');
+  });
+
+  it('한도 응답 보관: done은 tries로 덮지 않음', () => {
+    expect(strongerLock(undefined, 'tries')).toBe('tries');
+    expect(strongerLock('tries', 'done')).toBe('done');
+    expect(strongerLock('done', 'tries')).toBe('done');
   });
 
   it('잠금 문구는 이유별로, 끝난 결과가 없으면 아래 결과 말을 뺌', () => {

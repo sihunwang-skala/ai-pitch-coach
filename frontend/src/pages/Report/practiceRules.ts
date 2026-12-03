@@ -196,13 +196,24 @@ export function lockOf(practices: PracticeView[]): PracticeLock | null {
   return lastTry >= MAX_PRACTICE_TRIES ? 'tries' : null;
 }
 
-// 지금 문장의 잠금 — 목록으로 안 보여도 서버가 한도 응답으로 확정했으면 잠금 (#364 지원 님 3)
+// 지금 문장의 잠금 — 목록으로 안 보여도 서버가 한도 응답으로 확정했으면(known) 잠금 (#364 지원 님 3)
 // 예: 이 탭에 9번 목록이 캐시된 사이 다른 탭이 10번째를 만들고, 이 탭의 만들기가 409를 받은 뒤 목록 다시 받기도 실패한 때
+// 어느 쪽이든 완료 3번(done)이면 그 이유가 먼저 — 서버도 완료 3번을 먼저 봄 (#365 지원 님 P3)
 export function currentLock(
   practices: PracticeView[],
-  outcome: PracticeOutcome | null,
+  known: PracticeLock | null,
 ): PracticeLock | null {
-  return lockOf(practices) ?? (outcome?.kind === 'limit' ? outcome.lock : null);
+  const fromList = lockOf(practices);
+  if (fromList === 'done' || known === 'done') return 'done';
+  return fromList ?? known;
+}
+
+// 한도 응답을 보관할 때 — 완료 3번(done)은 만들기 10번(tries)으로 덮지 않음
+export function strongerLock(
+  known: PracticeLock | null | undefined,
+  next: PracticeLock,
+): PracticeLock {
+  return known === 'done' ? 'done' : next;
 }
 
 export function isLocked(practices: PracticeView[]): boolean {
