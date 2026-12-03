@@ -32,4 +32,20 @@ public interface ObjectStorage {
 
     // 지우기 (회차 취소, 문서 교체). 지우지 못해도 예외를 던지지 않고 경고 로그만 — 쓰레기 파일 하나 때문에 요청이 실패하면 안 됨
     void delete(String key);
+
+    // 지우기 — delete와 같지만 못 지우면 StorageDeleteException (제안 삭제의 정리 작업이 실패를 알고 다시 시도하려고). 없는 파일은 성공
+    void deleteOrThrow(String key);
+
+    /**
+     * 이 폴더(접두어) 아래 파일을 모두 지움 — 제안 삭제 때 DB에 키가 안 남은 파일(옛 버전 장표 그림, 끝내지 않은 업로드 등)까지 치우려고.
+     * 접두어는 "/"로 끝나야 함 ("proposals/1"이면 proposals/10/…까지 지워짐). 아니면 아무것도 안 지우고 StorageDeleteException.
+     * 목록을 못 받거나(S3는 ListBucket 권한 필요) 일부라도 못 지우면 StorageDeleteException — 부르는 쪽이 기록해 두고 다시 시도
+     */
+    void deleteAll(String prefix);
+
+    // deleteAll에 넘겨도 되는 접두어인지: 비어 있지 않고 "/"로 끝나며 "/"로 시작하지 않고 ".."이 없음
+    static boolean isFolderPrefix(String prefix) {
+        return prefix != null && prefix.length() > 1 && prefix.endsWith("/") && !prefix.startsWith("/")
+                && !prefix.contains("..");
+    }
 }

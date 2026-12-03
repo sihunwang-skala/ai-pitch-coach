@@ -6,6 +6,7 @@ import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
 import { useDocumentsQuery } from '@/queries/documents';
 import { useProposalQuery } from '@/queries/proposals';
+import skeleton from '@/styles/skeleton.module.css';
 import { parseId } from '@/utils/params';
 import { useDeviceCheck, type DeviceStatus } from './useDeviceCheck';
 import styles from './DeviceCheckPage.module.css';
@@ -24,16 +25,25 @@ interface CheckRowProps {
   text: string;
   tone: ChipTone;
   chip: string;
+  isLoading?: boolean; // 값을 아직 받는 중이면 설명과 칩 자리를 회색 막대로 (잘못된 '없음'이 잠깐 보이지 않게)
 }
 
-function CheckRow({ title, text, tone, chip }: CheckRowProps) {
+function CheckRow({ title, text, tone, chip, isLoading = false }: CheckRowProps) {
   return (
-    <li className={styles.check}>
+    <li className={styles.check} aria-busy={isLoading}>
       <div className={styles.checkBody}>
         <p className={styles.checkTitle}>{title}</p>
-        <p className={styles.checkText}>{text}</p>
+        {isLoading ? (
+          <span className={`${skeleton.bone} ${styles.boneText}`} aria-hidden="true" />
+        ) : (
+          <p className={styles.checkText}>{text}</p>
+        )}
       </div>
-      <span className={`${styles.chip} ${styles[tone]}`}>{chip}</span>
+      {isLoading ? (
+        <span className={`${skeleton.bone} ${styles.boneChip}`} aria-hidden="true" />
+      ) : (
+        <span className={`${styles.chip} ${styles[tone]}`}>{chip}</span>
+      )}
     </li>
   );
 }
@@ -48,8 +58,9 @@ export function DeviceCheckPage() {
 function DeviceCheck({ proposalId }: { proposalId: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const { status, stream, cameraLabel, micLabel, micLevel, retry } = useDeviceCheck();
-  const { data: documents } = useDocumentsQuery(proposalId);
-  const { data: proposal } = useProposalQuery(proposalId);
+  // 받는 중(isPending)에는 발표 자료 · 제한 시간 줄을 회색으로. 못 받으면 '없음' · '–'으로 보여 줌
+  const { data: documents, isPending: isDocumentsPending } = useDocumentsQuery(proposalId);
+  const { data: proposal, isPending: isProposalPending } = useProposalQuery(proposalId);
   const limitMinutes = proposal?.presentationMinutes ?? null; // 제안에 넣어 둔 발표 시간(분)
   const navigate = useNavigate();
 
@@ -128,12 +139,14 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
                   }
                   tone={slides === undefined ? 'neutral' : 'good'}
                   chip={slides === undefined ? '없음' : '준비됨'}
+                  isLoading={isDocumentsPending}
                 />
                 <CheckRow
                   title="제한 시간"
                   text="넘으면 화면에 알려 드려요"
                   tone={limitMinutes === null ? 'neutral' : 'good'}
                   chip={limitMinutes === null ? '–' : `${limitMinutes}분`}
+                  isLoading={isProposalPending}
                 />
               </ul>
 

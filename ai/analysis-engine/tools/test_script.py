@@ -1,10 +1,8 @@
-"""대본 태그 판정 확인: 정해 둔 상황마다 기대한 판정이 나오는지, 그리고
-서버(analysis/script.py)와 브라우저(web/js/gestures.js)가 같은 판정을 내는지 대조한다.
+"""대본 태그 판정 확인: 정해 둔 상황마다 기대한 판정(analysis/script.py)이 나오는지 본다.
+(12/2: 브라우저 쪽 web/js/gestures.js 대조는 엔진 개발 화면을 지우며 뺌 — 팀 앱은 엔진 판정을 리포트로 받음)
 
-실행: .venv/bin/python tools/test_script.py   (node 필요)
+실행: .venv/bin/python tools/test_script.py
 """
-import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -51,18 +49,10 @@ def main():
     w, f = words(), frames()
     py, _ = evaluate_script(parse_script(SCRIPT), w, f, 22.0)
     got = {r["id"]: r["status"] for r in py}
-    node = subprocess.run(["node", "--input-type=module", "-e", f"""
-import {{ parseScript, evaluateScript }} from "{(ROOT / 'web/js/gestures.js').as_uri()}";
-const r = evaluateScript(parseScript({json.dumps(SCRIPT)}), {json.dumps(w)}, {json.dumps(f)}, 22);
-console.log(JSON.stringify(Object.fromEntries(r.map((x) => [x.id, x.status]))));"""], capture_output=True, text=True)
-    if node.returncode:
-        print(node.stderr)
-        sys.exit(1)
-    js = json.loads(node.stdout)
     ok = True
     for k, want in EXPECT.items():
-        line = f"{k} 기대 {want:15s} 파이썬 {got.get(k)!s:15s} 브라우저 {js.get(k)}"
-        good = got.get(k) == want == js.get(k)
+        line = f"{k} 기대 {want:15s} 파이썬 {got.get(k)!s:15s}"
+        good = got.get(k) == want
         ok &= good
         print(("✓ " if good else "✗ ") + line)
     report, events, metrics = analyze_script(SCRIPT, w, f, 22.0)

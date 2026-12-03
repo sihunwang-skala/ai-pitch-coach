@@ -24,19 +24,18 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 import numpy as np
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 
 from analysis import audio as A
 from analysis import clock
 from analysis.clock import KST, kst
-from analysis import compare as C
 from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목록 칸 나누기(규정 점검 입력칸, 구현기록 140)
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
+from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
 from analysis import messages as M
-from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze, rescore
-from analysis.scoring import CONTEXTS
+from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
 ROOT = Path(__file__).resolve().parent
@@ -256,13 +255,30 @@ def _download(url, dest):
         raise RuntimeError(f"받은 영상이 비어 있음 ({_safe_url(url)})")
 
 
+def _write_result(path, result):
+    """같은 디렉터리의 임시 파일에 저장을 마친 뒤 결과를 한 번에 공개한다."""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+            tmp = Path(stream.name)
+            json.dump(result, stream, ensure_ascii=False, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp.replace(path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
 def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
     live_f = DATA / sid / "live_words.json"  # 녹화 중 받아 적은 단어가 있으면 그것을 쓰고 빠진 구간만 다시 (2단계 A)
-    archived_name = archive.archived(DATA / sid)
+    archived_name = None
     temporary_media = None
     try:
+        archived_name = archive.archived(DATA / sid)
         if archived_name:
             url = archive.download_url(DATA / sid, archived_name)
         if url:
@@ -286,14 +302,14 @@ def _run(sid, media, timeline, title, url=None):
         rep["created"] = job["created"]  # 회차 순서는 분석이 끝난 시각이 아니라 접수 시각
         rep["media"] = media.name if not url else f"media{media.suffix}"
         rep["sample"] = timeline.get("sample", False)
-        (DATA / sid / "report.json").write_text(json.dumps(rep, ensure_ascii=False))
+        _write_result(DATA / sid / "report.json", rep)
         job.update(status="done", step="완료", stage=None)  # stage는 running일 때만 값이 있다
     except Exception as e:
         traceback.print_exc()
         job.update(status="error", step=str(e), stage=None)
         # 실패도 파일로 남긴다: 서버를 다시 켜도 백엔드가 실패 이유를 받을 수 있게 (팀 요청 3절, 구현기록 35)
         # report.json이 아니라 error.json에 쓴다 — report.json을 읽는 다른 곳(목록·비교·도구)이 깨지지 않게
-        (DATA / sid / "error.json").write_text(json.dumps(_failed(sid, title, job["created"], timeline, e), ensure_ascii=False))
+        _write_result(DATA / sid / "error.json", _failed(sid, title, job["created"], timeline, e))
     finally:
         if temporary_media:
             temporary_media.unlink(missing_ok=True)
@@ -402,6 +418,18 @@ def _write_text(p, text):
         f.write(text)
 
 
+def _save_live_words(d, timeline):
+    """녹화 중 받아 적은 단어를 회차 폴더 live_words.json으로 옮긴다(서버를 다시 켜도 다시 분석할 수 있게). 옮겼으면 True.
+    만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다 — 접수 전에 청소부터(지원 님 #269 재리뷰:
+    2시간 1초 지난 세션을 접수하면 전사가 다시 저장됐음, 구현기록 212)"""
+    _sweep_live()
+    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
+    if not (live and live["covered"]):
+        return False
+    (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    return True
+
+
 def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     if url:  # 받기는 작업 줄에서, 임시 디스크로 한다(접수는 바로 돌려줌, 실패는 error.json으로). 여기서는 확장자만 정함
         media = d / f"media{_check_media_url(url)}"
@@ -432,9 +460,9 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
     # 녹화 중 받아 적은 단어를 세션 폴더에 옮겨 둔다(서버를 다시 켜도 다시 분석할 수 있게).
     # 세션은 메모리에 남겨 둔다(예전엔 여기서 지웠음): 꼬리 질문(Q&A)이 영상 업로드·분석 접수 뒤에도 최종 전사를
     # GET /api/live/sessions/{id}/transcript?final=1로 받을 수 있게 (구현기록 186). 2시간 안 쓰이면 live_session()이 지운다
-    live = live_sessions.get(str((timeline.get("live_caption") or {}).get("live_id") or ""))
-    if live and live["covered"]:
-        (d / "live_words.json").write_text(json.dumps({"words": live["words"], "covered": live["covered"]}, ensure_ascii=False))
+    # 만료(LIVE_TTL_SEC 넘게 안 쓰인) 세션은 청소가 아직 안 돌았어도 복사하지 않는다(지원 님 #269 재리뷰 — 2시간 1초 지난 세션을
+    #   접수하면 전사가 live_words.json에 다시 저장됐음, 구현기록 212). 접수 전에 청소부터
+    _save_live_words(d, timeline)
     created = clock.now()
     meta = {"title": title, "created": created, "project_id": timeline.get("project_id"), "consent": timeline.get("consent")}
     if url:
@@ -454,6 +482,9 @@ def _worker():
         args = work_q.get()
         try:
             _run(*args)
+        except Exception:
+            # 결과 기록이나 임시 파일 정리까지 실패한 회차 뒤에도 다음 요청을 처리한다.
+            logging.exception("리허설 작업 처리 실패: %s", args[0])
         finally:
             work_q.task_done()
 
@@ -479,7 +510,10 @@ def _resume_unfinished():
                 raise ValueError("meta.json 형식 오류")
             if meta.get("source_url"):
                 continue  # S3 다운로드 주소 재발급은 백엔드 담당
-            title = meta.get("title") or title
+            saved_title = meta.get("title")
+            if isinstance(saved_title, str) and saved_title:
+                saved_title.encode("utf-8")
+                title = saved_title
             created = _session_created(d, meta)
             media = next(d.glob("media.*"), None)
             name = archive.archived(d)
@@ -496,10 +530,8 @@ def _resume_unfinished():
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
             try:
-                tmp = d / "error.json.tmp"
-                tmp.write_text(json.dumps(failure, ensure_ascii=False))
-                tmp.replace(d / "error.json")
-            except OSError:
+                _write_result(d / "error.json", failure)
+            except (OSError, ValueError, TypeError, RecursionError):
                 logging.exception("리허설 복구 실패 기록 저장 불가: %s", d.name)
 
 
@@ -613,9 +645,7 @@ def _delete_media(d, why, research=True):
             if not isinstance(r, dict):
                 raise ValueError("report.json 형식 오류")
             r["media_deleted"] = {"at": clock.now(), "why": why}
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(r, ensure_ascii=False))
-            tmp.replace(p)
+            _write_result(p, r)
 
 
 # 백엔드는 엔진 내부 API를 호출할 때 같은 토큰을 X-Engine-Token에 넣는다.
@@ -705,70 +735,110 @@ async def analyze_upload(request: Request):
     return {"id": sid}
 
 
-EXAMPLE_TITLE = "한빛시 AI 민원 안내 제안 (예시)"
+def _report_number(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("리포트에 유한하지 않은 숫자가 있음")
+    return number
 
 
-def example_project():
-    """예시 발표 건 (web/samples/hanbit_*.txt). 이미 있으면 그것을 쓴다."""
-    for p in PROJECTS.glob("*.json"):
-        pr = json.loads(p.read_text())
-        if pr.get("title") == EXAMPLE_TITLE:
-            return pr
-    rd = lambda f: (ROOT / "web" / "samples" / f).read_text()
-    pr = {"id": uuid.uuid4().hex[:8], "created": clock.now(), "messages": []}
-    _apply_project(pr, {
-        "title": EXAMPLE_TITLE, "bid_type": "조달청", "domain": "공공", "time_limit_min": 3.5,
-        "rfp_text": rd("hanbit_rfp.txt"), "company_text": rd("hanbit_company.txt"),
-        "competitor_text": rd("hanbit_competitor.txt"), "proposal_text": rd("hanbit_proposal.txt"),
-        "terms": "한빛시 AI 민원 안내 서비스",
-        "messages": [{"text": t, "source": "예시"} for t in (
-            "여섯 달 안에 반복 민원 문의를 24시간 바로 답하는 서비스로 바꾼다",
-            "모든 답에 조례·안내문 근거를 붙이고, 근거가 없으면 상담사에게 연결한다",
-            "개인정보는 한빛시 전산실 밖으로 보내지 않는다",
-            "시범 운영 부서 한 곳과 상담사 두 명의 매주 두 시간 검토를 요청한다")]})
-    save_project(pr)
-    return pr
+def _list_meta(d):
+    try:
+        meta = _meta(d)
+        if isinstance(meta, dict):
+            json.dumps(meta, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            return meta
+    except (ValueError, OSError, RecursionError):
+        pass
+    return {}
 
 
-@app.post("/api/projects/example")
-def make_example_project():
-    return example_project()
+def _failed_row(result):
+    return {k: result.get(k) for k in ("id", "title", "created", "project_id", "status", "error")}
 
 
-@app.post("/api/samples")
-def analyze_samples(kind: str = ""):
-    """예시 데이터(tools/make_sample.py로 만든 1·2회차)를 분석 작업으로 넣는다.
-    kind=hanbit: 한빛시 예시 발표 건과 함께 (메시지 전달·숫자 점검·다시 하기·시간·목표·회차 비교를 시연)."""
-    ids = []
-    names = ("sample_hanbit_first", "sample_hanbit_second") if kind == "hanbit" else ("sample_first", "sample_second")
-    pr = example_project() if kind == "hanbit" else None
-    for name in names:
-        d = ROOT / "samples" / name
-        if not (d / "audio.wav").exists():
-            raise HTTPException(404, f"{d} 없음: tools/make_sample.py --variant {name[7:]}를 먼저 실행")
-    for i, name in enumerate(names):
-        if i:
-            time.sleep(1.1)  # 접수 시각(회차 순서)이 겹치지 않게
-        d = ROOT / "samples" / name
-        tl = json.loads((d / "timeline.json").read_text())
-        tl.update(sample=True, vision="합성 모션(예시 데이터)")
-        if pr:
-            tl.update(project_id=pr["id"], exclude_restarts=True,
-                      slides=[{"n": k + 2, "t": t} for k, t in enumerate((20, 60, 100, 140, 175))])
-        ids.append(_queue(d / "audio.wav", None, tl, pr["title"] if pr else "[예시] 회의록 자동화 제안"))
-    return {"ids": ids}
+def _success_row(r):
+    if (r.get("status") or "DONE") != "DONE":
+        raise ValueError("성공 리포트 상태 오류")
+    messages = r.get("messages") or {}
+    goals = r.get("goal_results") or []
+    return {"id": r["id"], "status": "DONE", "attemptId": r.get("attemptId"),
+            "title": r["title"], "created": r["created"], "duration": r["duration"],
+            "total": r["total"], "total_100": r["total_100"], "sample": r.get("sample", False),
+            "project_id": r.get("project_id"),
+            "messages": [messages["delivered"], messages["total"]] if messages else None,
+            "goals": [sum(g["status"] == "달성" for g in goals), len(goals)] if goals else None,
+            "media_deleted": bool(r.get("media_deleted")),
+            "items": {k: v["score"] for k, v in r["items"].items()}}
+
+
+class ReportCorrupted(ValueError):
+    """저장된 회차 결과를 읽을 수 없음."""
+
+
+def _saved_result(d):
+    """결과와 목록 행을 검증한다. 정상 실패 기록이 있으면 손상된 성공 리포트보다 우선한다."""
+    damaged = False
+    for filename in ("report.json", "error.json"):
+        try:
+            with (d / filename).open(encoding="utf-8") as stream:
+                raw = stream.read()
+            r = json.loads(raw, parse_float=_report_number, parse_constant=_report_number)
+            # JSON 문자열의 고립된 서로게이트는 읽히지만 응답을 UTF-8로 내보낼 수 없다.
+            if re.search(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}", raw):
+                json.dumps(r, ensure_ascii=False).encode("utf-8")
+            if not isinstance(r, dict) or r.get("id") != d.name:
+                raise ValueError("리포트 회차 ID 오류")
+            _times(r)
+            if datetime.fromisoformat(r["created"]).tzinfo is None:
+                raise ValueError("리포트 접수 시각에 시간대가 없음")
+            if filename == "report.json":
+                # 1.3 이전 리포트는 읽을 때 저장된 점수로 100점 칸을 채운다.
+                if "total_100" not in r:
+                    r["total_100"] = scoring.total_100(r["total"])
+                    scoring.add_score_100(r["items"])
+                row = _success_row(r)
+            else:
+                if r["status"] != "FAILED" or not {"code", "message"} <= r["error"].keys():
+                    raise ValueError("실패 리포트 형식 오류")
+                row = _failed_row(r)
+            D.ReportRow.model_validate(row, strict=True)
+            return r, row
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
+            damaged = True
+            logging.warning("저장된 리허설 결과를 읽을 수 없음: %s/%s (%s)", d.name, filename, type(exc).__name__)
+    if damaged:
+        meta = _list_meta(d)
+        title = meta.get("title")
+        try:
+            created = _session_created(d, meta)
+        except (ValueError, OverflowError, OSError):
+            created = clock.now()
+        failure = _failed(d.name, title if isinstance(title, str) and title else "제목 없음", created, {},
+                          ReportCorrupted("저장된 리포트를 읽을 수 없어요."))
+        return failure, _failed_row(failure)
+    return None
 
 
 @app.get("/api/jobs/{sid}", tags=["분석"], summary="분석 진행 상태", responses={200: {"model": D.Job}},
          description="done이 되면 GET /api/reports/{id}로 받는다. 실패하면 error와 이유. "
                      "stage는 화면용 단계 코드: running이면 QUEUED / TRANSCRIBING / MEASURING / REPORTING, done·error면 null")
 def job(sid: str):
-    if sid in jobs:
-        return jobs[sid]
-    if (DATA / sid / "report.json").exists():
-        return {"status": "done", "step": "완료", "stage": None}  # 서버를 다시 켜 메모리에 작업이 없을 때(파일로 판단)
-    if (DATA / sid / "error.json").exists():
-        return {"status": "error", "step": json.loads((DATA / sid / "error.json").read_text())["error"]["message"], "stage": None}
+    active = jobs.get(sid)
+    if active and active["status"] == "running":
+        return active
+    saved = _saved_result(DATA / sid)
+    if saved is not None:
+        _, row = saved
+        if row["status"] == "FAILED":
+            return {"status": "error", "step": row["error"]["message"], "stage": None}
+        if active and active["status"] == "done":
+            return active
+        return {"status": "done", "step": "완료", "stage": None}
+    if active and active["status"] == "error":
+        return active
     raise HTTPException(404)
 
 
@@ -777,28 +847,18 @@ def job(sid: str):
 def reports():
     out = []
     for d in sorted(DATA.iterdir()):
-        p = d / "report.json"
-        if p.exists():
-            r = json.loads(p.read_text())
-            m = r.get("messages") or {}
-            gr = r.get("goal_results") or []
-            # status는 모든 행에 넣는다(예전엔 성공 행에 없었음 — "없으면 성공"이 헷갈린다는 팀 요청, 구현기록 48)
-            out.append({"id": r["id"], "status": r.get("status") or "DONE", "attemptId": r.get("attemptId"),
-                        "title": r["title"], "created": kst(r["created"]),
-                        "duration": r["duration"], "total": r["total"], "sample": r.get("sample", False),
-                        # 100점 칸(형식 1.4, 구현기록 100). 1.3 이전 리포트는 칸이 없어 총점으로 바로 계산
-                        "total_100": r.get("total_100", scoring.total_100(r["total"])),
-                        "project_id": r.get("project_id"), "split": _meta(d).get("split"),
-                        "messages": [m["delivered"], m["total"]] if m else None,
-                        "goals": [sum(g["status"] == "달성" for g in gr), len(gr)] if gr else None,
-                        "media_deleted": bool(r.get("media_deleted")),
-                        "items": {k: v["score"] for k, v in r["items"].items()}})
-        elif d.name in jobs and jobs[d.name]["status"] == "running":
-            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": jobs[d.name]["step"],
-                        "stage": jobs[d.name].get("stage")})
-        elif (d / "error.json").exists():
-            f = json.loads((d / "error.json").read_text())
-            out.append({k: f.get(k) for k in ("id", "title", "created", "project_id", "status", "error")} | {"created": kst(f.get("created"))})
+        if not d.is_dir():
+            continue
+        saved = _saved_result(d)
+        active = jobs.get(d.name)
+        if saved is not None:
+            _, row = saved
+            if row["status"] == "DONE":
+                row["split"] = _list_meta(d).get("split")
+            out.append(row)
+        elif active and active["status"] == "running":
+            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": active["step"],
+                        "stage": active.get("stage")})
     return out
 
 
@@ -806,17 +866,10 @@ def reports():
          responses={200: {"model": D.Report | D.FailedReport, "description": "성공이면 report.json 전체(Report), 실패한 분석이면 FailedReport"},
                     404: {"description": "없는 세션"}})
 def report(sid: str):
-    p = DATA / sid / "report.json"
-    if not p.exists():
-        e = DATA / sid / "error.json"
-        if e.exists():  # 실패한 분석: status "FAILED"와 error만 든 리포트
-            return _times(json.loads(e.read_text()))
+    saved = _saved_result(DATA / sid)
+    if saved is None:
         raise HTTPException(404)
-    r = json.loads(p.read_text())
-    if "total_100" not in r and "total" in r:  # 형식 1.3 이전 리포트: 저장된 점수로 100점 칸만 채움(total_basis는 기준표가 필요해 안 채움, 구현기록 100)
-        r["total_100"] = scoring.total_100(r["total"])
-        scoring.add_score_100(r.get("items") or {})
-    return _times(r)
+    return saved[0]
 
 
 def _times(r):
@@ -830,6 +883,15 @@ def _times(r):
 # 녹화 중 실시간 받아 적기 세션 (2단계 A, 결정기록 23): live_id → {"words", "covered", "t"}. 메모리에만 두고,
 # 분석 접수(_queue) 때 세션 폴더의 live_words.json으로 옮긴다. 2시간 넘게 안 쓰인 세션은 지운다
 live_sessions: dict[str, dict] = {}
+LIVE_TTL_SEC = 7200  # 안 쓰인 세션을 지우는 시간(초) [설계값: 녹화 15분 + 업로드·분석·질의응답 최종 전사까지 넉넉히]
+
+
+def _sweep_live(now=None):
+    """오래 안 쓰인 실시간 세션을 메모리에서 지운다. 예전엔 새 세션을 열 때만 돌아서, 새 녹화가 없으면 엔진을 다시 켤 때까지
+    전사가 메모리에 남았다(보안 점검표 3번 "삭제 뒤에도 전사가 남을 수 있음", 승민 님 12/2 → 구현기록 209). 세션 요청마다 돈다"""
+    now = now or time.time()
+    for k in [k for k, v in live_sessions.items() if now - v["t"] > LIVE_TTL_SEC]:
+        live_sessions.pop(k, None)
 
 
 @app.post("/api/live/sessions", tags=["분석"], summary="실시간 받아 적기 세션 열기",
@@ -837,8 +899,7 @@ live_sessions: dict[str, dict] = {}
                       "분석을 올릴 때 timeline.live_caption.live_id로 넘기면 최종 분석이 그 단어를 다시 쓴다")
 def live_session():
     now = time.time()
-    for k in [k for k, v in live_sessions.items() if now - v["t"] > 7200]:
-        live_sessions.pop(k, None)
+    _sweep_live(now)
     lid = uuid.uuid4().hex[:12]
     live_sessions[lid] = {"words": [], "covered": [], "t": now}
     return {"live_id": lid}
@@ -852,6 +913,7 @@ async def live_transcribe(request: Request, offset: float = 0.0, live_id: str = 
     if len(body) < 6400 or len(body) > 34 * 32000 or len(body) % 2 or not 0 <= offset <= 3600:
         raise HTTPException(400, "0.2~34초 PCM16 음성만 받음")  # 조각 30초 + 앞 조각과 겹친 2.5초 (구현기록 56)
     audio = np.frombuffer(body, dtype="<i2").astype(np.float32) / 32768.0
+    _sweep_live()
     t0 = time.time()
     from starlette.concurrency import run_in_threadpool
     words = await run_in_threadpool(A.transcribe, audio, A.STT_MODEL, offset)
@@ -890,6 +952,17 @@ def _merge_spans(spans):
     return out
 
 
+@app.delete("/api/live/sessions/{live_id}", tags=["분석"], summary="실시간 받아 적기 세션 지우기(메모리의 녹화 중 전사)",
+            responses={200: {"description": "{live_id, deleted} — 없던 세션이어도 200(deleted false), 여러 번 불러도 됨"}})
+def delete_live_session(live_id: str):
+    """제안·회차를 지울 때 백엔드가 부른다(보안 점검표 3번, 승민 님 질문·#256 제안 삭제 정리 — 구현기록 209).
+
+    녹화 중 받아 적은 전사는 메모리 세션에만 있고, 분석 접수 때 회차 폴더 live_words.json으로 복사된다. 회차(리포트)를 지우면
+    폴더째 지워지지만 메모리 세션은 남았다(질의응답이 업로드 뒤에도 최종 전사를 받아 가도록 일부러 남김, 구현기록 186).
+    이 주소가 그 메모리 세션을 바로 지운다. 음성은 원래 저장하지 않는다."""
+    return {"live_id": live_id, "deleted": live_sessions.pop(live_id, None) is not None}
+
+
 @app.get("/api/live/sessions/{live_id}/transcript", tags=["분석"], summary="녹화 중 받아 적은 글 꺼내기(확정된 문장, 최종 전사)",
          responses={404: {"description": "없는 세션(2시간 안 쓰여 지워졌거나 엔진을 다시 켬)"}})
 def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
@@ -901,6 +974,7 @@ def live_transcript(live_id: str, since: float = 0.0, final: bool = False):
            전송 실패. 둘은 엔진이 구분 못 함 → 전송 실패 수는 보내는 쪽이 셈, 승민 #154 리뷰 12/1),
            quiet[[시작, 끝]](받았는데 LIVE_QUIET초 넘게 단어가 없는 구간 — 침묵이거나 받아 적기가 건너뜀), last_chunk_ms}
     final에서 녹화 길이를 엔진은 모른다: 녹화 끝부분 조각이 아예 안 왔으면 received_until이 녹화 길이보다 짧다 → 부르는 쪽이 비교."""
+    _sweep_live()
     sess = live_sessions.get(live_id)
     if sess is None:
         raise HTTPException(404, "없는 실시간 세션")
@@ -1087,55 +1161,47 @@ def coach_opener(pid: str, sid: str | None = None):
     return coach_chat.opener(coach_chat.message_streaks(history, project.get("messages") or []))
 
 
-@app.get("/api/reports/{sid}/srt")
-def report_srt(sid: str):
-    r = _report(sid)
-    return PlainTextResponse(A.to_srt(r["transcript"]), headers={
-        "Content-Disposition": f'attachment; filename="{sid}.srt"'})
+@app.post("/api/projects/{pid}/script/rewrite", tags=["발표 건"], summary="스크립트 한 장을 AI로 고치기(다시 쓰기·더 짧게·말투 바꾸기, 저장 안 함)",
+          responses={400: {"description": "장 번호·mode·글이 잘못됨"}, 401: {"description": "엔진 토큰이 없거나 다름"},
+                     403: {"description": "엔진 토큰(ENGINE_TOKEN)이 설정되지 않아 꺼져 있음"}, 404: {"description": "없는 발표 건"},
+                     413: {"description": "입력이 모델 한도를 넘음"}, 503: {"description": "AI(LLM)가 지금 고치지 못함 — 잠시 뒤 다시"}})
+def rewrite_script_slide(pid: str, body: dict = Body(..., examples=[{"slide_no": 3, "text": "현행 시스템은 유지 비용이 해마다 늘고 있습니다.", "mode": "SHORTER"}])):
+    """스크립트 화면 'AI로 고치기' 버튼(analysis/script_rewrite.py). 발표 건 자료(그 장 슬라이드 글·메시지·RFP·제안서)를 근거로 고친다.
 
-
-@app.post("/api/reports/{sid}/srt")
-def upload_srt(sid: str, body: dict = Body(...)):
-    """사람이 고친 SRT 자막으로 다시 분석한다 (전사만 바꾸고 나머지는 처음부터)."""
-    r = _report(sid)
+    백엔드 흐름: POST /api/proposals/{id}/script/slides/{n}/rewrite → ensureProject로 자료를 맞춘 뒤 저장된 그 장 글을 이 주소로.
+    요청: {"slide_no": 1부터, "text": 그 장의 지금 글(0~5000자, REWRITE만 빈 글 가능 — 슬라이드 글로 새로 씀), "mode": "REWRITE"|"SHORTER"|"TONE"}
+    응답: {"text": 고친 글, "unverified_numbers": 근거 글에 없는 숫자 조각, "missing_marks": 빠진 [동작]·끊어 읽기 표시,
+          "shortened_ratio": SHORTER일 때 고친 글 ÷ 지금 글 길이(그 밖 null), "retried", "materials_trimmed", "model"}
+          (숫자·표시·덜 줄어듦은 한 번 다시 고친 뒤에도 남은 것)
+    엔진 토큰·사용량 한도·lock은 /api/projects/{pid}/ask와 같다(ENGINE_TOKEN이 없으면 403, 한도는 백엔드가 셈)"""
+    if not ENGINE_TOKEN:  # 유료 LLM을 백엔드(소유권·한도)를 거치지 않고 부르지 못하게(코치와 같은 이유, #125 리뷰)
+        raise HTTPException(403, "AI로 고치기는 백엔드를 거칠 때만 열립니다(엔진 토큰 ENGINE_TOKEN이 설정되지 않음)")
+    b = body if isinstance(body, dict) else {}
+    mode, text, n = b.get("mode"), b.get("text"), b.get("slide_no")
+    if mode not in script_rewrite.MODES:
+        raise HTTPException(400, f"mode는 {', '.join(script_rewrite.MODES)} 중 하나여야 합니다")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise HTTPException(400, "slide_no는 1 이상의 정수여야 합니다")
+    if text is None:
+        text = ""
+    if not isinstance(text, str) or len(text) > script_rewrite.MAX_TEXT:
+        raise HTTPException(400, f"text는 {script_rewrite.MAX_TEXT}자 이하의 글이어야 합니다")
+    if not text.strip() and mode != "REWRITE":
+        raise HTTPException(400, "고칠 글이 비어 있습니다")
     try:
-        words = A.srt_to_words(body.get("srt", ""))
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    d = DATA / sid
-    name = archive.archived(d)
-    source = d / name if name else next(d.glob("media.*"), None)
-    if source is None:
-        raise HTTPException(404, "원본 영상 없음")
-    (d / "srt_words.json").write_text(json.dumps(words, ensure_ascii=False))
-    _start(sid, source, json.loads((d / "timeline.json").read_text()), r["title"], r["created"])
-    return {"ok": True}
-
-
-@app.get("/api/reports/{sid}/script")
-def get_script(sid: str):
-    _report(sid)
-    tl = json.loads((DATA / sid / "timeline.json").read_text())
-    return {"script": tl.get("script", ""), "context": tl.get("context", [])}
-
-
-@app.post("/api/reports/{sid}/script", tags=["리포트"], summary="스크립트·발표 상황 바꿔 다시 채점(받아 적기 재사용)")
-def update_script(sid: str, body: dict = Body(...)):
-    """대본·상황을 바꿔 태그 판정과 점수를 다시 계산한다 (전사·코칭 생략, 새 구성 체크만 LLM)."""
-    with lock:
-        r = _report(sid)
-        d = DATA / sid
-        tl = json.loads((d / "timeline.json").read_text())
-        if "script" in body:
-            tl["script"] = str(body["script"])[:20000]
-        if "context" in body:
-            tl["context"] = [c for c in CONTEXTS if c in (body["context"] or [])]
-        if "exclude_restarts" in body:
-            tl["exclude_restarts"] = bool(body["exclude_restarts"])
-        (d / "timeline.json").write_text(json.dumps(tl))
-        r = rescore(r, tl, project=load_project(r.get("project_id")))
-        (d / "report.json").write_text(json.dumps(r, ensure_ascii=False))
-    return {"ok": True}
+        project = load_project(pid)
+    except (ValueError, OSError) as e:  # 깨진 발표 건 파일 → 503(코치와 같음)
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
+    if not isinstance(project, dict):
+        raise HTTPException(404)
+    try:
+        return script_rewrite.rewrite(project, n, text, mode)
+    except llm.InputTooLong as e:
+        raise HTTPException(413, f"스크립트가 AI 입력 한도를 넘었습니다. 글을 줄여 주세요 ({e})"[:300])
+    except Exception as e:  # 연결 실패·시간 초과·빈 답: 다시 누르면 됨, 원인은 로그에
+        traceback.print_exc()
+        raise HTTPException(503, f"AI가 지금 스크립트를 고치지 못했습니다. 잠시 뒤 다시 시도해 주세요 ({type(e).__name__})")
 
 
 @app.get("/api/media/{sid}", tags=["리포트"], summary="영상 파일", responses={200: {"content": {"video/mp4": {}}}, 404: {"description": "영상이 지워졌거나 없음"}})
@@ -1174,48 +1240,6 @@ def delete_session(sid: str):
     shutil.rmtree(d)
     jobs.pop(sid, None)
     return {"ok": True}
-
-
-@app.get("/api/reports/{sid}/ratings")
-def report_ratings(sid: str):
-    """리포트 화면용: 이 리허설의 전문가(팀원) 채점. 채점 화면(rate.html)은 이 API를 쓰지 않는다."""
-    d = _sid_dir(sid) / "ratings"
-    return [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))] if d.exists() else []
-
-
-@app.post("/api/sessions/{sid}/split")
-def set_split(sid: str, body: dict = Body(...)):
-    """검증 화면: 리허설을 기준표 보정용 / 검증용으로 나눈다."""
-    d = _sid_dir(sid)
-    m = _meta(d)
-    split = body.get("split")
-    m["split"] = split if split in ("보정", "검증") else None
-    (d / "meta.json").write_text(json.dumps(m, ensure_ascii=False))
-    return {"ok": True}
-
-
-@app.get("/api/compare")
-def compare(a: str, b: str):
-    return C.align(_times(_report(a)), _times(_report(b)))
-
-
-@app.get("/api/rubrics")
-def rubrics():
-    return sorted(p.name for p in ROOT.glob("rubric*.json"))
-
-
-@app.get("/api/verify")
-def verify(rubric: str = ""):
-    """검증 결과 화면(기능 5): tools/agreement.py와 같은 계산을 JSON으로."""
-    from tools import agreement
-    new = None
-    if rubric:
-        if rubric not in rubrics():
-            raise HTTPException(400, "모르는 기준표 파일")
-        new = json.loads((ROOT / rubric).read_text())
-    sessions, ratings = agreement.load(DATA, None)
-    splits = {d.name: _meta(d).get("split") for d in DATA.iterdir()}
-    return agreement.compute(sessions, ratings, new, splits)
 
 
 # ── 발표 건 API ──────────────────────────────────────────────
@@ -1554,238 +1578,3 @@ async def extract_text(file: UploadFile = File(...)):
     except UnicodeDecodeError:
         text = data.decode("cp949", errors="replace")  # 한글 윈도우 텍스트 파일
     return {"text": text, "pages": None, "chars": len(text)}
-
-
-@app.get("/api/personas")
-def personas():
-    return qa.load_personas()
-
-
-@app.get("/api/llm")
-def llm_info():
-    return {"provider": llm.PROVIDER, "model": llm.LLM_MODEL, "ctx": llm.CTX_TOKENS, "votes": llm.VOTES,
-            "retention_days": RETENTION_DAYS}
-
-
-# ── 질의응답 연습 ────────────────────────────────────────────
-qa_save_lock = threading.Lock()
-
-
-def _qa_path(qid):
-    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", qid):
-        raise HTTPException(404)
-    p = QA / qid / "session.json"
-    if not p.exists():
-        raise HTTPException(404)
-    return p
-
-
-def _latest_report(pid):
-    best = None
-    for d in DATA.iterdir():
-        p = d / "report.json"
-        if p.exists():
-            r = json.loads(p.read_text())
-            if r.get("project_id") == pid and (best is None or kst(r["created"]) > kst(best["created"])):
-                best = r
-    return best
-
-
-@app.get("/api/qa")
-def qa_list(project_id: str = ""):
-    out = []
-    for p in sorted(QA.glob("*/session.json")):
-        s = json.loads(p.read_text())
-        if project_id and s.get("project_id") != project_id:
-            continue
-        out.append({"id": s["id"], "project_id": s.get("project_id"), "title": s.get("title"), "created": kst(s["created"]),
-                    "done": s.get("done", False), "turns": len(s.get("turns", [])),
-                    "overall": (s.get("summary") or {}).get("overall")})
-    return out
-
-
-@app.post("/api/qa")
-def qa_start(body: dict = Body(...)):
-    """질문 목록을 만들고 연습을 시작한다 (LLM, 수십 초)."""
-    pr = get_project(body.get("project_id", ""))
-    n = max(3, min(10, int(body.get("n", 6))))
-    last = _latest_report(pr["id"])
-    warn = []
-    with lock:
-        made = qa.make_questions(pr, last, n, warn)
-    if not made["questions"]:
-        raise HTTPException(500, "질문을 만들지 못함: " + "; ".join(warn))
-    qid = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
-    (QA / qid).mkdir()
-    s = {"id": qid, "project_id": pr["id"], "title": pr["title"], "created": clock.now(),
-         "from_report": (last or {}).get("id"), **made, "turns": [], "done": False}
-    (QA / qid / "session.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
-    return s
-
-
-@app.get("/api/qa/{qid}")
-def qa_get(qid: str):
-    s = json.loads(_qa_path(qid).read_text())
-    s["created"] = kst(s.get("created"))
-    return s
-
-
-@app.post("/api/qa/{qid}/answer")
-async def qa_answer(qid: str, request: Request, qi: int, depth: int = 0, q: str = ""):
-    """대답 녹음(브라우저가 질문 읽기를 마친 순간부터 녹음)을 받아 받아쓰고 평가한다. 꼬리 질문이 있으면 함께 돌려준다."""
-    p = _qa_path(qid)
-    s = json.loads(p.read_text())
-    question = next((x for x in s["questions"] if x["i"] == qi), None)
-    if question is None or not 0 <= depth <= qa.MAX_DEPTH:
-        raise HTTPException(400, "질문 번호가 잘못됨")
-    asked = q.strip()[:500] or question["q"]
-    body = await request.body()
-    if len(body) < 2000 or len(body) > 60 * 1024 * 1024:
-        raise HTTPException(400, "녹음이 너무 짧거나 김")
-    n = len(s["turns"])
-    media = QA / qid / f"answer_{n:02d}.webm"
-    from starlette.concurrency import run_in_threadpool
-
-    if archive.TOKEN:
-        media = p.parent / f"answer_{uuid.uuid4().hex}.webm"
-
-    def work():
-        if archive.TOKEN:
-            MEDIA_TMP.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=MEDIA_TMP, suffix=".webm") as tmp:
-                tmp.write(body)
-                tmp.flush()
-                wav = A.load_audio(Path(tmp.name))
-        else:
-            media.write_bytes(body)
-            wav = A.load_audio(media)
-        words = A.transcribe(wav)
-        history = [{"q": t["q"], "answer": t["eval"]["answer"]} for t in s["turns"] if t["qi"] == qi]
-        warn = []
-        with lock:
-            ev = qa.evaluate({**question, "q": asked}, words, get_project(s["project_id"]), depth, history, warn, audio=wav)
-        return words, ev, warn, len(wav) / A.SR
-    words, ev, warn, dur = await run_in_threadpool(work)
-    turn = {"n": n, "qi": qi, "depth": depth, "q": asked, "persona": question["persona_name"],
-            "media": media.name, "duration": round(dur, 1), "words": words, "eval": ev, "warnings": warn}
-    if archive.TOKEN:
-        import io
-        await run_in_threadpool(archive.save, p.parent, media.name, io.BytesIO(body))
-    def save_turn():
-        with qa_save_lock:
-            s = json.loads(p.read_text())
-            turn["n"] = len(s["turns"])
-            s["turns"].append(turn)
-            tmp = p.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(s, ensure_ascii=False, indent=1))
-            tmp.replace(p)
-
-    try:
-        await run_in_threadpool(save_turn)
-    except Exception:
-        if archive.TOKEN:
-            await run_in_threadpool(archive.request, "DELETE", p.parent, media.name)
-        raise
-    return turn
-
-
-@app.post("/api/qa/{qid}/finish")
-def qa_finish(qid: str):
-    p = _qa_path(qid)
-    s = json.loads(p.read_text())
-    s["summary"] = qa.summarize(s)
-    s["done"] = True
-    p.write_text(json.dumps(s, ensure_ascii=False, indent=1))
-    return s
-
-
-@app.get("/api/qa/{qid}/media/{name}")
-async def qa_media(qid: str, name: str, request: Request):
-    p = _qa_path(qid)
-    if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
-        if not any(t.get("media") == name for t in json.loads(p.read_text())["turns"]):
-            raise HTTPException(404)
-        return await archive.playback(p.parent, name, request.headers.get("range"))
-    if not re.fullmatch(r"answer_\d{2}\.webm", name):
-        raise HTTPException(404)
-    f = _qa_path(qid).parent / name
-    if not f.exists():
-        raise HTTPException(404)
-    return FileResponse(f)
-
-
-@app.get("/api/qa/{qid}/written")
-def qa_written(qid: str):
-    """연습한 질문·답을 "4-8-1 질의 응답(서면 등)" 답변서 초안(마크다운 파일)으로 내려준다 (결정기록 15)."""
-    from urllib.parse import quote
-    s = json.loads(_qa_path(qid).read_text())
-    name = quote(f"서면답변서_{qid}.md")
-    return PlainTextResponse(qa.written_answers(s), media_type="text/markdown; charset=utf-8",
-                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
-
-
-@app.delete("/api/qa/{qid}")
-def qa_delete(qid: str):
-    with qa_save_lock:
-        p = _qa_path(qid)
-        for turn in json.loads(p.read_text())["turns"]:
-            name = turn.get("media", "")
-            if re.fullmatch(r"answer_[0-9a-f]{32}\.webm", name):
-                archive.request("DELETE", p.parent, name)
-        shutil.rmtree(p.parent)
-    return {"ok": True}
-
-
-# ── 전문가(팀원) 독립 채점 ──────────────────────────────────────────
-# 이 API들은 AI 점수를 절대 돌려주지 않는다. 채점 화면은 report.json을 읽지 않는다.
-def item_ids():
-    return tuple(json.loads(RUBRIC_PATH.read_text())["items"])
-
-
-def _rater_file(sid: str, rater: str) -> Path:
-    name = re.sub(r"[^0-9A-Za-z가-힣_-]", "", rater)[:30]
-    if not name or not (DATA / sid).is_dir():
-        raise HTTPException(400, "채점자 이름 또는 세션이 잘못됨")
-    return DATA / sid / "ratings" / f"{name}.json"
-
-
-@app.get("/api/sessions")
-def sessions(rater: str = ""):
-    """채점할 세션 목록: 제목·길이·누가 채점했는지만 (점수 없음)."""
-    out = []
-    for d in sorted(DATA.iterdir()):
-        p = d / "report.json"
-        if not p.exists():
-            continue
-        r = json.loads(p.read_text())
-        raters = sorted(f.stem for f in (d / "ratings").glob("*.json")) if (d / "ratings").exists() else []
-        out.append({"id": d.name, "title": r["title"], "created": kst(r["created"]), "duration": r["duration"],
-                    "sample": r.get("sample", False), "raters": raters,
-                    "mine": bool(rater) and _rater_file(d.name, rater).exists()})
-    return out
-
-
-@app.get("/api/ratings/{sid}/{rater}")
-def my_rating(sid: str, rater: str):
-    f = _rater_file(sid, rater)
-    if not f.exists():
-        raise HTTPException(404)
-    return json.loads(f.read_text())
-
-
-@app.post("/api/ratings/{sid}")
-def submit_rating(sid: str, body: dict = Body(...)):
-    f = _rater_file(sid, body.get("rater", ""))
-    if f.exists():
-        raise HTTPException(409, "이미 제출함 (제출하면 잠김)")
-    scores = body.get("scores", {})
-    ids = item_ids()
-    if set(scores) != set(ids) or not all(isinstance(v, int) and 1 <= v <= 5 for v in scores.values()):
-        raise HTTPException(400, f"{len(ids)}개 항목 모두 1~5 정수로")
-    f.parent.mkdir(exist_ok=True)
-    f.write_text(json.dumps({
-        "rater": body["rater"], "scores": scores, "reasons": body.get("reasons", {}),
-        "notes": body.get("notes", []), "submitted": clock.now(),
-        "rubric_version": json.loads(RUBRIC_PATH.read_text())["version"],
-    }, ensure_ascii=False, indent=1))
-    return {"ok": True}

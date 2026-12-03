@@ -24,7 +24,7 @@ public record CompareView(
             Long attemptId,
             int attemptNo,          // 1부터 시작
             LocalDateTime date,     // 실제로 연습한 시각 (한국 시간). 예 "2026-11-09T11:45:00"
-            Double score            // 발표 점수, 5점 만점 (예 3.9). 측정 못 했으면 null
+            Double score            // 발표 점수 100점 (예 73, 발표 리포트의 total100과 같은 값). 측정 못 했으면 null
     ) {}
 
     // 회차별 지표 표의 한 줄
