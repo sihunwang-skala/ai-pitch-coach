@@ -30,6 +30,7 @@ TTS_RETRY_S = 0.4
 MAX_PACE = 1.5                       # sound arriving faster than this multiple of real time is dropped (a client cannot start many transcriptions by sending a long answer at once)
 PACE_BURST_S = 3.0                   # ... after this much head start
 STT_AT_ONCE = 8                      # transcriptions running at the same time, all practices together
+MAX_IJ_STREAK = 2                    # answers cut in on in a row: after two, the next answer is not interrupted (until one is answered through to the button)
 INTRO_WAIT_S = 1.0                   # how long a first appearance waits for the evaluator's introduction (made ahead; it is dropped, and tried again next time, if it is not ready)
 UNHEARD_LIMIT = 3                    # answers in a row with nothing heard: the microphone is the problem, say so
 END_STT_S = 8.0                      # how long the end of a practice waits for the last words
@@ -422,6 +423,14 @@ class VoiceSession:
         got = await asyncio.gather(*self.pieces, return_exceptions=True)
         return heal_spacing(" ".join(x for x in got if isinstance(x, str) and x).strip(), self.vocab)
 
+    def _interjection_streak(self) -> int:
+        """How many of the latest answers, counted backwards without a break, ended in an interruption."""
+        n = 0
+        for t in reversed(self.turns):
+            if not t.get("interrupted"): break
+            n += 1
+        return n
+
     async def _partial(self):
         """What has been said so far: used for the interruption rules and to prepare a follow-up before the answer ends."""
         pieces, cut = list(self.pieces), self.cut; t0 = self.answer_t0
@@ -436,6 +445,7 @@ class VoiceSession:
         await self._event({"type": "USER_SPEAKING", "partial": text})
         if self.warm_on: return                                           # no follow-up or interruption in the practice questions
         self.e.speculate_followup(text)
+        if self._interjection_streak() >= MAX_IJ_STREAK: return              # two interruptions in a row are enough: let this answer be given
         d = await self.e.should_interject(text, time.monotonic() - t0)
         if not d.interject or self.state != "listening" or t0 != self.answer_t0: return
         q = await self.e.make_interjection(d.kind, text, d.reason)
