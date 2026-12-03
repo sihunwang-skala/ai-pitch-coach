@@ -1,12 +1,12 @@
-// pages/Report/components/CoachingCards.tsx — 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2, 작업 명세 F3)
-// 흰 카드 한 장 안에 최대 세 줄의 할 일 목록 (12/3 인서 님 피드백: 상자를 겹치지 말고 짧게, 문제 구간 목록과 겹치지 않게)
-//   줄 = 꼭 전할 문장(따옴표) 또는 무엇 · 고른 목표 결과 칩 / 엔진이 본 것(회색) / 다음엔 어떻게
-//        오른쪽: '7장 · 02:41'(누르면 그 장면부터 재생) · 확실도 · 이 문장 다시 말하기
-// 메시지 ID(M1)·엔진 용어(측정/관찰)·총점·단서 개수는 여기 쓰지 않음
+// pages/Report/components/CoachingCards.tsx — 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2, 작업 명세 F3, 시안 B)
+// 흰 카드 한 장 안에 '가장 먼저' 하나를 크게(진한 청록), 나머지(최대 둘)는 오른쪽에 작게 (12/3 인서 님: 시니컬하고 직설적으로)
+//   큰 칸: 가장 먼저 · 꼭 전할 문장 또는 무엇 · 직설 한 줄 · 고른 목표 결과 · 엔진이 본 것 · ▶ 장·시각 듣기 · 이 문장 다시 말하기
+//   작은 칸: 문장 또는 무엇 · 직설 한 줄 · ▶ 장·시각 · 이 문장 다시 말하기
+// 메시지 ID(M1)·엔진 용어(측정/관찰)·단서 개수는 쓰지 않음. 직설 문구는 장면 종류별 규칙(coachingRules), LLM 안 씀
 import { useId } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { formatClock } from '@/utils/duration';
-import { type CoachingCard, coachingCards, observationText } from '../coachingRules';
+import { type CoachingCard, coachingCards } from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
 import styles from './CoachingCards.module.css';
 
@@ -20,6 +20,7 @@ interface CoachingCardsProps {
 export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingCardsProps) {
   const titleId = useId();
   const screen = coachingCards(report);
+  const [first, ...rest] = screen.cards;
 
   return (
     <section className={styles.card} aria-labelledby={titleId}>
@@ -27,24 +28,27 @@ export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingC
         <h2 id={titleId} className={styles.title}>
           이번 회차에서 고칠 것
         </h2>
-        {screen.cards.length > 0 && <span className={styles.count}>{screen.cards.length}가지</span>}
+        {screen.headline !== null && <p className={styles.headline}>{screen.headline}</p>}
       </header>
-      {screen.headline !== null && <p className={styles.headline}>{screen.headline}</p>}
-      {screen.cards.length === 0 ? (
+      {first === undefined ? (
         <p className={styles.empty}>이번 회차에서 짚을 장면을 찾지 못했어요.</p>
       ) : (
-        <ol className={styles.list}>
-          {screen.cards.map((card, index) => (
-            <FixRow
-              key={card.key}
-              card={card}
-              order={index + 1}
-              canSeek={canSeek}
-              onSeek={onSeek}
-              onPractice={onPractice}
-            />
-          ))}
-        </ol>
+        <div className={`${styles.row} ${rest.length === 0 ? styles.single : ''}`}>
+          <FirstFix card={first} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
+          {rest.length > 0 && (
+            <ol className={styles.rest}>
+              {rest.map((card) => (
+                <SmallFix
+                  key={card.key}
+                  card={card}
+                  canSeek={canSeek}
+                  onSeek={onSeek}
+                  onPractice={onPractice}
+                />
+              ))}
+            </ol>
+          )}
+        </div>
       )}
       {screen.holds.length > 0 && (
         <ul className={styles.holds} aria-label="측정 보류">
@@ -60,61 +64,67 @@ export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingC
   );
 }
 
-// 결과 칩의 색 — 목표대로 했으면 초록, 안 보였으면 주황, 판단 보류는 회색
-const RESULT_TONE = { OBSERVED: 'good', NOT_OBSERVED: 'warn', UNAVAILABLE: 'neutral' } as const;
-
-function FixRow({
-  card,
-  order,
-  canSeek,
-  onSeek,
-  onPractice,
-}: {
-  card: CoachingCard;
-  order: number;
-  canSeek: boolean;
-  onSeek: (sec: number) => void;
-  onPractice: ((messageId: string) => void) | null;
-}) {
-  const { messageId } = card;
-  // 장·시각 '7장 · 02:41' — 장을 모르면 시각만, 시각이 없으면 장만
-  const where = [
+// '7장 · 02:41' — 장을 모르면 시각만, 시각이 없으면 장만
+function whereOf(card: CoachingCard): string {
+  return [
     card.slideNo === null ? null : `${card.slideNo}장`,
     card.t0 === null ? null : formatClock(Math.round(card.t0)),
   ]
     .filter((part) => part !== null)
     .join(' · ');
-  const t0 = card.t0;
+}
 
+function leadOf(card: CoachingCard): string {
+  return card.messageText === null ? card.label : `“${card.messageText}”`;
+}
+
+interface FixProps {
+  card: CoachingCard;
+  canSeek: boolean;
+  onSeek: (sec: number) => void;
+  onPractice: ((messageId: string) => void) | null;
+}
+
+// 가장 먼저 — 크게
+function FirstFix({ card, canSeek, onSeek, onPractice }: FixProps) {
+  const where = whereOf(card);
+  const { t0, messageId } = card;
   return (
-    <li className={styles.row}>
-      <span className={styles.order} aria-hidden="true">
-        {order}
-      </span>
-      <div className={styles.body}>
-        <p className={styles.lead}>
-          {card.messageText === null ? card.label : `“${card.messageText}”`}
-          {card.observation !== null && (
-            <span className={`${shared.chip} ${shared[RESULT_TONE[card.observation.status]]}`}>
-              {observationText(card.observation)}
-            </span>
+    <article className={styles.first}>
+      <p className={styles.eyebrow}>가장 먼저{where !== '' && ` · ${where}`}</p>
+      <h3 className={styles.firstLead}>{leadOf(card)}</h3>
+      <p className={styles.blunt}>{card.blunt}</p>
+      {card.planVerdict !== null && <p className={styles.verdict}>{card.planVerdict}</p>}
+      {card.next !== null && <p className={styles.firstNext}>다음엔 {card.next}</p>}
+      {(t0 !== null || (messageId !== null && onPractice !== null)) && (
+        <div className={styles.actions}>
+          {t0 !== null && canSeek && (
+            <button type="button" className={styles.listen} onClick={() => onSeek(t0)}>
+              ▶ {where} 듣기
+            </button>
           )}
-        </p>
-        {card.what !== '' && <p className={styles.what}>{card.what}</p>}
-        {card.plan !== null && (
-          <p className={styles.next}>
-            <span className={styles.nextLabel}>고른 목표</span>
-            {card.plan.instruction}
-          </p>
-        )}
-        {card.next !== null && (
-          <p className={styles.next}>
-            <span className={styles.nextLabel}>다음엔</span>
-            {card.next}
-          </p>
-        )}
-      </div>
-      <div className={styles.side}>
+          {messageId !== null && onPractice !== null && (
+            <button type="button" className={styles.again} onClick={() => onPractice(messageId)}>
+              이 문장 다시 말하기
+            </button>
+          )}
+        </div>
+      )}
+      {card.confidence !== null && <p className={styles.firstMuted}>{card.confidence}</p>}
+    </article>
+  );
+}
+
+// 나머지 — 작게
+function SmallFix({ card, canSeek, onSeek, onPractice }: FixProps) {
+  const where = whereOf(card);
+  const { t0, messageId } = card;
+  return (
+    <li className={styles.small}>
+      <p className={styles.smallLead}>{leadOf(card)}</p>
+      <p className={styles.smallBlunt}>{card.blunt}</p>
+      {card.planVerdict !== null && <p className={styles.smallVerdict}>{card.planVerdict}</p>}
+      <div className={styles.smallFoot}>
         {where !== '' &&
           (t0 !== null && canSeek ? (
             <button type="button" className={styles.where} onClick={() => onSeek(t0)}>
@@ -123,9 +133,8 @@ function FixRow({
           ) : (
             <span className={styles.whereText}>{where}</span>
           ))}
-        {card.confidence !== null && <span className={styles.muted}>{card.confidence}</span>}
         {messageId !== null && onPractice !== null && (
-          <button type="button" className={styles.practice} onClick={() => onPractice(messageId)}>
+          <button type="button" className={styles.link} onClick={() => onPractice(messageId)}>
             이 문장 다시 말하기
           </button>
         )}

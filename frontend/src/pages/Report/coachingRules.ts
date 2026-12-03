@@ -27,6 +27,8 @@ export interface CoachingCard {
   key: string;
   title: string; // 'N장 · 무엇' (장을 모르면 무엇만)
   label: string; // 무엇만 (예 '작아진 목소리') — 메시지가 없는 줄의 굵은 글
+  blunt: string; // 직설 한 줄 — 왜 문제인지 돌려 말하지 않고 (장면 종류별 문구 규칙, LLM 안 씀)
+  planVerdict: string | null; // 고른 목표의 결과를 한 줄로 (예 '직접 고른 목표인데 이번에도 안 했어요 · 0.2초'). 안 골랐으면 null
   slideNo: number | null; // 그 시각에 발표하던 장. 모르면 null
   source: 'plan' | 'scene' | 'summary'; // 고른 목표의 결과 / 엔진 장면 / 기존 요약 규칙
   messageId: string | null; // 있으면 '이 문장 다시 말하기'를 열 수 있음
@@ -151,6 +153,45 @@ const SUMMARY_TITLE: Record<string, string> = {
   BODY_SWAY: '몸 흔들림',
 };
 
+// 장면 종류 → 직설 한 줄 (12/3 인서 님: 돌려 말하지 말고 시니컬하게). 엔진 문장(observation)은 회색 근거로 따로 보여 줌
+const SCENE_BLUNT: Record<string, string> = {
+  filler_before_message: '제일 중요한 문장 바로 앞에서 “음”. 듣는 쪽은 그 숫자부터 의심해요.',
+  quiet_message: '꼭 전할 문장에서 목소리가 작아졌어요. 뒷줄 심사위원에겐 안 들렸어요.',
+  hedged_number: '숫자를 말하면서 “~것 같습니다”. 본인도 못 믿는 숫자를 누가 믿어요.',
+  promise: '“하겠습니다”라고 하면서 고개를 숙였어요. 약속이 아니라 변명처럼 보여요.',
+  reading: '슬라이드를 그대로 읽었어요. 그럴 거면 자료만 보내도 돼요.',
+  deictic_no_point: '“여기 보시면” 해 놓고 아무것도 안 가리켰어요. 청중은 어딜 봐야 할지 몰라요.',
+  MID_PAUSE: '문장 한가운데서 멈췄어요. 대본 떠올리는 게 다 보여요.',
+  FILLER: '“음·어”가 계속 나와요. 준비 안 된 발표로 들려요.',
+};
+
+function valueOf(observation: Observation): string {
+  return typeof observation.value === 'number'
+    ? ` · ${Math.round(observation.value * 10) / 10}${observation.unit ?? ''}`
+    : '';
+}
+
+// 장면 없이 목표 결과만 있는 카드의 직설 한 줄
+function planBlunt(observation: Observation | null): string {
+  if (observation === null) return '고른 목표의 결과가 없어요.';
+  if (observation.status === 'NOT_OBSERVED') {
+    return `직접 고르고도 안 했어요${valueOf(observation)}. 다음에도 이러면 고른 의미가 없어요.`;
+  }
+  if (observation.status === 'OBSERVED') {
+    return `고른 대로 했어요${valueOf(observation)}. 이 문장은 넘어가도 돼요.`;
+  }
+  return `확인할 수가 없었어요. ${observation.reason ?? '근거가 부족해요.'}`;
+}
+
+// 고른 목표의 결과 → 직설 한 줄 (장면 카드에 붙음)
+function planVerdictOf(observation: Observation | null): string | null {
+  if (observation === null) return null;
+  const value = valueOf(observation);
+  if (observation.status === 'OBSERVED') return `고른 목표는 지켰어요${value}`;
+  if (observation.status === 'NOT_OBSERVED') return `직접 고른 목표인데 이번에도 안 했어요${value}`;
+  return `고른 목표는 확인 못 했어요 · ${observation.reason ?? '근거가 부족해요'}`;
+}
+
 const CONFIDENCE_TEXT: Record<string, string> = { 상: '확실도 높음', 중: '확실도 보통' };
 
 export function confidenceText(badge: string | null): string | null {
@@ -197,6 +238,8 @@ function sceneCard(
     key: `scene-${sceneKey(card)}`,
     title: titleWith(slideAt(report, card.t0), SCENE_TITLE[card.id] ?? '전달'),
     label: SCENE_TITLE[card.id] ?? '전달',
+    blunt: SCENE_BLUNT[card.id] ?? card.observation,
+    planVerdict: planVerdictOf(plan?.observation ?? null),
     slideNo: slideAt(report, card.t0),
     source: 'scene',
     messageId: card.messageId,
@@ -225,6 +268,9 @@ function planCard(result: PlanResult, report: ReportWithScenes): CoachingCard {
       result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
     ),
     label: result.observation === null ? '고른 목표' : PLAN_TITLE[result.observation.status],
+    // 목표만 있는 카드는 결과가 곧 할 말 — 직설 한 줄에 결과를 담고 결과 줄은 따로 두지 않음
+    blunt: planBlunt(result.observation),
+    planVerdict: null,
     slideNo: slideAt(report, result.t0),
     source: 'plan',
     messageId: result.messageId,
@@ -254,6 +300,8 @@ function summaryScreen(report: ReportWithScenes, holds: string[]): CoachingFirst
       key: `summary-${line.key}`,
       title: SUMMARY_TITLE[line.key] ?? line.tag,
       label: SUMMARY_TITLE[line.key] ?? line.tag,
+      blunt: line.text, // 요약 규칙 문장은 이미 직설 (overallRules)
+      planVerdict: null,
       slideNo: null,
       source: 'summary',
       messageId: null,

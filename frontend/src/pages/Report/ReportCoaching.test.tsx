@@ -31,15 +31,23 @@ const persuasive = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
 const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 
 describe('첫 화면', () => {
-  it('카드 3장 — 판단 보류인 고른 목표가 먼저, 그다음 엔진 장면, 목표대로 한 목표는 밀려남', () => {
+  it('가장 먼저 하나를 크게, 나머지 둘은 작게 — 판단 보류인 고른 목표가 가장 먼저 (시안 B)', () => {
     const html = cards(persuasive);
-    expect(html.match(/<li class="[^"]*row/g)).toHaveLength(3);
-    // 판단 보류인 보안 인증 목표 → 반복 문의 62% 장면 순서
+    expect(html.match(/<article class="[^"]*first/g)).toHaveLength(1);
+    expect(html.match(/<li class="[^"]*small/g)).toHaveLength(2);
+    // 가장 먼저 = 판단 보류인 보안 인증 목표, 그다음 반복 문의 62% 장면
+    expect(html.indexOf('가장 먼저')).toBeLessThan(html.indexOf('보안 인증(ISMS-P) 확보'));
     expect(html.indexOf('보안 인증(ISMS-P) 확보')).toBeLessThan(html.indexOf('반복 문의 62%'));
-    expect(html).toContain('고른 목표');
-    expect(html).toContain('판단 보류 · 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요');
-    expect(html).toContain('도입 15초');
-    expect(html).not.toContain('목표대로 했어요');
+    expect(html).toContain(
+      '확인할 수가 없었어요. 발표에서 이 메시지를 말하지 않아 쉼을 잴 수 없어요',
+    );
+    expect(html).not.toContain('고른 목표는 지켰어요');
+  });
+
+  it('직설 한 줄은 장면 종류별 규칙 문구 (시니컬하게, LLM 안 씀)', () => {
+    const html = cards(persuasive);
+    expect(html).toContain('제일 중요한 문장 바로 앞에서 “음”. 듣는 쪽은 그 숫자부터 의심해요.');
+    expect(html).toContain('“음·어”가 계속 나와요. 준비 안 된 발표로 들려요.');
   });
 
   it('메시지 ID(M1)·엔진 용어(측정·관찰·정렬 확인)는 화면에 없음 (12/3 인서 님)', () => {
