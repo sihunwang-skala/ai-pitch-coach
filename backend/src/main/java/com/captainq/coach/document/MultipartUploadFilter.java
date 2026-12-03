@@ -21,6 +21,7 @@ import java.util.concurrent.Semaphore;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public final class MultipartUploadFilter extends OncePerRequestFilter {
+    private static final String SLOT = MultipartUploadFilter.class.getName() + ".slot";
     private final Semaphore uploads = new Semaphore(2);
     private final JsonMapper json;
 
@@ -44,11 +45,24 @@ public final class MultipartUploadFilter extends OncePerRequestFilter {
             json.writeValue(response.getOutputStream(), ErrorResponse.of(ErrorCode.MULTIPART_UPLOAD_BUSY));
             return;
         }
+        request.setAttribute(SLOT, uploads);
         try {
             chain.doFilter(request, response);
         } finally {
-            releaseWhenComplete(request);
+            if (request.getAttribute(SLOT) != null) releaseWhenComplete(request);
         }
+    }
+
+    /** 분석 요청의 본문을 메모리로 읽은 뒤, 임시 파일까지 지운 다음에만 자리를 돌려준다. */
+    public static void releaseConsumedParts(HttpServletRequest request) {
+        if (!(request.getAttribute(SLOT) instanceof Semaphore slot)) return;
+        try {
+            for (var part : request.getParts()) part.delete();
+        } catch (IOException | ServletException e) {
+            throw new IllegalStateException("분석 요청의 임시 파일을 정리하지 못했습니다", e);
+        }
+        request.removeAttribute(SLOT);
+        slot.release();
     }
 
     private void releaseWhenComplete(HttpServletRequest request) {

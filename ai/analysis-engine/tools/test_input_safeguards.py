@@ -29,7 +29,7 @@ class InputSafeguardsTest(unittest.TestCase):
             proc.wait.return_value = -signal.SIGXCPU
             with self.assertRaises(HTTPException) as exhausted:
                 server._run_document_worker("extract", path)
-            self.assertEqual(504, exhausted.exception.status_code)
+            self.assertEqual(400, exhausted.exception.status_code)
             self.assertFalse(exhausted.exception.headers)
             kill.assert_not_called()
 

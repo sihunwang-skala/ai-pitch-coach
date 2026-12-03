@@ -69,21 +69,21 @@ class RetiredDemoAccountIntegrationTest {
     }
 
     @Test
-    void productionRejectsSharedCredentialsAndAlreadyIssuedSessions() throws Exception {
-        assertThat(users.findByEmail("user1@captainq.dev")).isEmpty();
-        User legacy = users.saveAndFlush(User.withPassword("user1@captainq.dev", "시연 계정",
-                encoder.encode("old-test-password")));
-        Cookie oldCookie = new Cookie("captainq_auth", tokens.issue(legacy.getId(), AuthProvider.EMAIL));
-        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"user1@captainq.dev\",\"password\":\"old-test-password\"}"))
-                .andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/proposals").cookie(oldCookie)).andExpect(status().isUnauthorized());
+    void productionAcceptsExistingDemoCredentialsAndSessionsButNotRenamedRetiredIds() throws Exception {
+        for (String email : DemoAccountPolicy.EMAILS) {
+            assertThat(users.findByEmail(email)).isEmpty();
+            User legacy = users.saveAndFlush(User.withPassword(email, "시연 계정",
+                    encoder.encode("old-test-password")));
+            Cookie oldCookie = new Cookie("captainq_auth", tokens.issue(legacy.getId(), AuthProvider.EMAIL));
+            jdbc.update("insert into retired_demo_account (user_id) values (?)", legacy.getId());
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + email + "\",\"password\":\"old-test-password\"}"))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/api/proposals").cookie(oldCookie)).andExpect(status().isOk());
 
-        // A renamed legacy row still has the retirement marker set by the migration.
-        jdbc.update("insert into retired_demo_account (user_id) values (?)", legacy.getId());
-        jdbc.update("update users set email = ? where id = ?",
-                "retired@example.com", legacy.getId());
-        mvc.perform(get("/api/auth/me").cookie(oldCookie)).andExpect(status().isUnauthorized());
+            jdbc.update("update users set email = ? where id = ?", "retired-" + legacy.getId() + "@example.com", legacy.getId());
+            mvc.perform(get("/api/auth/me").cookie(oldCookie)).andExpect(status().isUnauthorized());
+        }
 
         User personal = users.saveAndFlush(User.withPassword("verified-owner@example.com", "개인 계정",
                 encoder.encode("individual-test-password")));

@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/** 운영 시연 계정은 소유권을 확인한 개별 사용자에게 자료를 이관할 때까지 격리한다. */
+/** 운영에서는 시연 주소를 신규 가입에 사용할 수 없고, 기존 계정만 로그인한다. */
 @Component
 public record DemoAccountPolicy(boolean deployed) {
     static final List<String> EMAILS = List.of("user1@captainq.dev", "user2@captainq.dev",

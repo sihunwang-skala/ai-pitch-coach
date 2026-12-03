@@ -64,7 +64,7 @@ public class AuthService {
     }
 
     private boolean permits(User user) {
-        return !demoAccounts.deployed() || (!demoAccounts.reserved(user.getEmail()) && canUseSession(user.getId()));
+        return canUseSession(user.getId());
     }
 
     public boolean canUseSession(long userId) {

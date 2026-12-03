@@ -92,6 +92,11 @@ public class AttemptAnalysisService {
 
     // 분석 시작: 확인 → DB에서 선점 → timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
+        return startAnalysis(proposalId, attemptId, videoId, timeline, () -> {});
+    }
+
+    AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline,
+                                        Runnable releaseUpload) {
         Attempt attempt = getAttemptEntity(proposalId, attemptId);
         if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 같은 회차를 또 시작: 엔진을 다시 부르지 않고 지금 상태를 그대로
             return AttemptStatusResponse.from(attempt);
@@ -101,7 +106,9 @@ public class AttemptAnalysisService {
         if (saved.isPresent() && !saved.get().getId().equals(videoId)) {
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
         }
-        ObjectNode timelineObject = timeline == null ? savedTimeline(video) : readTimeline(timeline);
+        ObjectNode timelineObject = timeline == null ? null : readTimeline(timeline);
+        releaseUpload.run();
+        if (timelineObject == null) timelineObject = savedTimeline(video);
 
         // 엔진을 부르기 전에 DB에서 선점: 같은 회차 요청이 동시에 와도 한 요청만 엔진을 부름 + 팀 전체 동시 분석 수 제한
         AnalysisClaim claim = attemptService.claimAnalysis(attemptId);

@@ -66,6 +66,23 @@ class DocumentTempBudgetTest {
         assertThat(reusable).isTrue();
     }
 
+    @Test
+    void analysisReturnsItsSlotAfterDeletingPartsBeforeEngineWorkFinishes() throws Exception {
+        var filter = new MultipartUploadFilter(JsonMapper.builder().build());
+        var analysis = multipart();
+        var part = org.mockito.Mockito.mock(jakarta.servlet.http.Part.class);
+        org.mockito.Mockito.when(part.getName()).thenReturn("timeline");
+        analysis.addPart(part);
+        var admitted = new AtomicBoolean();
+        filter.doFilter(analysis, new MockHttpServletResponse(), (first, response) ->
+            filter.doFilter(multipart(), new MockHttpServletResponse(), (second, other) -> {
+                MultipartUploadFilter.releaseConsumedParts(analysis);
+                org.mockito.Mockito.verify(part).delete();
+                filter.doFilter(multipart(), new MockHttpServletResponse(), (third, result) -> admitted.set(true));
+            }));
+        assertThat(admitted).isTrue();
+    }
+
     private MockHttpServletRequest multipart() {
         var request = new MockHttpServletRequest("POST", "/api/attempts");
         request.setContentType("multipart/form-data; boundary=fixture");

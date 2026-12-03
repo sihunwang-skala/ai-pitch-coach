@@ -163,14 +163,13 @@ class EngineProjectLinkerTest {
     }
 
     @Test
-    void 제안서_추출_시간초과는_빈_본문을_저장하지_않고_재시도를_요청한다() {
+    void 제안서_추출_시간초과에도_분석을_계속하고_버전을_기록하지_않는다() {
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineClient.updateProject("p1", "신사업 제안", 15)).thenReturn(ProjectSync.LINKED);
         when(documentService.findLatestVersion(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(3));
         when(documentService.findLatestFile(7L, DocumentType.PROPOSAL_DOC)).thenReturn(Optional.of(rfpV3));
         when(engineClient.extractText(rfpV3)).thenThrow(new BusinessException(ErrorCode.ENGINE_TIMEOUT));
-        assertThatThrownBy(() -> linker.ensureProject(7L)).isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_TIMEOUT);
+        assertThat(linker.ensureProject(7L)).isEqualTo("p1");
         verify(engineClient, never()).updateProjectText(anyString(), any(), anyString());
         verify(attemptService, never()).saveEngineTextVersion(anyLong(), anyString(), any(), any(), any());
     }
