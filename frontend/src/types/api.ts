@@ -825,3 +825,15 @@ export interface QaNextRoundRequest {
   add: string[];
   remove: string[];
 }
+
+// ── 녹화 중 실시간 받아쓰기 조각 (POST /api/proposals/{proposalId}/live/{liveId}/chunks) — #15 ──
+// 이 조각에서 받아 적은 단어. 시각은 녹화 시작부터 초. 화면은 실시간 지표의 채움말 세기에만 씀
+export interface LiveWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface LiveChunkResponse {
+  words: LiveWord[];
+}
