@@ -1548,6 +1548,8 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
                 current.get("messages"), [{k: v for k, v in m.items() if k != "id"} for m in r["messages"]],
                 current.get("message_id_seq"))
             save_project(current)
+            # 응답에도 저장한 ID를 그대로 — 응답과 다음 발표 건 조회의 ID가 같게(#325 지원 님 리뷰 2)
+            r["messages"] = [{**m, "id": c["id"]} for m, c in zip(r["messages"], current["messages"])]
     return r
 
 

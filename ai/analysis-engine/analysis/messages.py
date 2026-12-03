@@ -467,6 +467,20 @@ def _id_no(mid):
     return int(m.group(1)) if m else 0
 
 
+_ID_NUM = re.compile(r"\d+(?:\.\d+)?(?:\s*[~\-–]\s*\d+(?:\.\d+)?)?")  # 숫자·소수·범위("9.5", "10~20")
+
+
+def _id_key(text):
+    """같은 메시지인지 볼 비교 키 = 띄어쓰기·문장부호를 뺀 글(llm.norm) + 숫자 모양(소수점·범위 기호 포함).
+
+    llm.norm만 쓰면 소수점·범위 기호까지 지워 "9.5%"↔"95%", "10~20건"↔"1020건"이 같은 메시지가 돼, 다른 수치에 지난 코칭이 붙었다
+    (#325 지원 님 리뷰 1). 천 단위 쉼표("1,200")는 같은 수로 본다
+    """
+    t = re.sub(r"(?<=\d),(?=\d{3})", "", str(text or ""))
+    nums = [re.sub(r"\s+", "", n).replace("–", "~").replace("-", "~") for n in _ID_NUM.findall(t)]
+    return llm.norm(t) + "|" + "|".join(nums)
+
+
 def assign_ids(prev, items, seq=None):
     """새 메시지 목록에 고정 ID를 붙인다.
 
@@ -479,10 +493,10 @@ def assign_ids(prev, items, seq=None):
     free = {}  # 글 → 아직 안 쓴 기존 ID (앞에서부터)
     for m in prev:
         if _id_no(m.get("id")):
-            free.setdefault(llm.norm(str(m.get("text", ""))), []).append(m["id"])
+            free.setdefault(_id_key(m.get("text")), []).append(m["id"])
     out = []
     for m in items:
-        same = free.get(llm.norm(str(m.get("text", ""))))
+        same = free.get(_id_key(m.get("text")))
         if same:
             mid = same.pop(0)
         else:

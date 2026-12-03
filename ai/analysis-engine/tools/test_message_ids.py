@@ -56,6 +56,16 @@ check("⑤ 빈 글은 빼고 번호도 안 씀", save({"messages": []}, ["  ", A
 pr = {"messages": [{"id": "M1", "text": B}], "message_id_seq": 1}
 check("⑥ 띄어쓰기·문장부호만 달라도 같은 메시지", save(pr, ["정답률 기준은 95%이상입니다."])[0][0], "M1")
 
+# ⑥-2 숫자·소수점·범위가 다르면 다른 메시지(#325 지원 님 리뷰 1) — 띄어쓰기·문장 끝 부호 허용은 그대로
+pr = {"messages": [{"id": "M1", "text": "정답률 기준은 9.5%입니다"}, {"id": "M2", "text": "하루 10~20건을 줄입니다"}],
+      "message_id_seq": 2}
+got = dict((t, i) for i, t in save(pr, ["정답률 기준은 95%입니다", "하루 1020건을 줄입니다"]))
+check("⑥-2 9.5% → 95%는 새 ID", got["정답률 기준은 95%입니다"], "M3")
+check("⑥-2 10~20건 → 1020건은 새 ID", got["하루 1020건을 줄입니다"], "M4")
+pr = {"messages": [{"id": "M1", "text": "하루 10~20건을 줄입니다"}, {"id": "M2", "text": "평균 1,200통입니다"}], "message_id_seq": 2}
+check("⑥-2 범위 띄어쓰기·물결/붙임표 차이, 천 단위 쉼표는 같은 메시지",
+      [i for i, _ in save(pr, ["하루 10 - 20건을 줄입니다.", "평균 1200통입니다"])], ["M1", "M2"])
+
 pr = {"messages": []}
 server._apply_project(pr, {"messages": [{"id": "M9", "text": A}]})
 check("⑦ 보낸 id는 무시", pr["messages"][0]["id"], "M1")
@@ -77,10 +87,18 @@ try:
         server.save_project(pr)
         M.extract = lambda *a, **k: {"messages": [{"id": "M1", "text": B, "slide": 1}, {"text": C, "slide": 1}],
                                      "dropped": [], "model": "가짜", "warn": []}
-        server.auto_messages("abcd1234", save=True)
+        resp = server.auto_messages("abcd1234", save=True)
         got = [(m["id"], m["text"]) for m in server.load_project("abcd1234")["messages"]]
+        check("⑨ 응답의 ID = 저장된 ID(#325 지원 님 리뷰 2)", [(m["id"], m["text"]) for m in resp["messages"]], got)
         check("⑨ 자동 추출 저장: B는 M2 유지, C는 M3(추출이 붙인 id 무시)", got, [("M2", B), ("M3", C)])
         check("⑨ 다른 칸(slide) 보존", server.load_project("abcd1234")["messages"][0].get("slide"), 1)
+        # 지운 뒤 다시 추출: B를 지우고(C만 남김) 다시 추출하면 B는 새 번호, 응답과 조회가 같음
+        server._apply_project(pr2 := server.load_project("abcd1234"), {"messages": [{"text": C}]})
+        server.save_project(pr2)
+        resp = server.auto_messages("abcd1234", save=True)
+        got = [(m["id"], m["text"]) for m in server.load_project("abcd1234")["messages"]]
+        check("⑨ 지운 뒤 재추출: B는 새 번호 M4, C는 M3 그대로", got, [("M4", B), ("M3", C)])
+        check("⑨ 지운 뒤 재추출: 응답 ID = 조회 ID", [(m["id"], m["text"]) for m in resp["messages"]], got)
 finally:
     server.PROJECTS, M.extract = real
 
