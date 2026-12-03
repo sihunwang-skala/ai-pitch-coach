@@ -123,6 +123,11 @@ export function questionsToAdd(rows: QaNextRow[]): string[] {
   return rows.filter((row) => row.state === 'picked').map((row) => row.question);
 }
 
+// 칸 제목의 수: +·체크로 고르거나 넣은 질문만 셈 (처음엔 0, 답하지 못한 질문이라고 저절로 세지 않음 — 12/3 인서 님)
+export function pickedCount(rows: QaNextRow[]): number {
+  return rows.filter((row) => row.state !== 'none').length;
+}
+
 // '다음 연습에 다시 나오는 질문' 칸을 보여 줄지: 내가 넣은 질문이 있을 때만 (그때는 서버가 고른 질문도 같이 보임)
 // hasAddedNow: 이 화면에서 방금 넣었는지 — 서버 문구가 달라져도 넣은 직후에는 보이게
 export function showsComingBack(comingBack: QaComingBack, hasAddedNow: boolean): boolean {

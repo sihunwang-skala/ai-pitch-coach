@@ -12,6 +12,7 @@ import {
   isComingNext,
   itemHeading,
   nextRows,
+  pickedCount,
   afterAdd,
   findPracticeItem,
   isSamePractice,
@@ -168,6 +169,15 @@ describe('다음 연습 질문 (+ 버튼)', () => {
       ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
     ]);
     expect(pickState(picking, after, '보안 인증은요?')).toBe('added');
+  });
+
+  it("칸 제목의 수는 +로 고르거나 넣은 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
+    expect(pickedCount(nextRows(picking, NO_PICKS))).toBe(0);
+    let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
+    picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    expect(pickedCount(nextRows(picking, picks))).toBe(2);
+    const after = afterAdd(picks, ['교육은 몇 번 하나요?']);
+    expect(pickedCount(nextRows(picking, after))).toBe(1); // 넣은 줄도 셈 (+로 고른 줄은 넣으면 칸에서 빠짐)
   });
 
   it("'다시 나오는 질문' 칸은 내가 넣은 질문이 있을 때만 보인다", () => {

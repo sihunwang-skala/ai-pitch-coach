@@ -3,7 +3,13 @@
 // [다음 회차에 넣기 (n)]를 눌러야 서버에 넣음. 넣은 질문은 체크를 못 품
 // 다음 연습에 다시 나오는 질문: 내가 넣은 질문이 있을 때만 보임 (서버가 고른 '틀렸거나 부족했던 질문'도 그때 같이)
 import type { QaReport } from '@/types/api';
-import { nextRows, questionsToAdd, showsComingBack, type QaPicks } from '../qaReportRules';
+import {
+  nextRows,
+  pickedCount,
+  questionsToAdd,
+  showsComingBack,
+  type QaPicks,
+} from '../qaReportRules';
 import styles from './QaReport.module.css';
 
 interface QaNextRoundProps {
@@ -27,7 +33,6 @@ export function QaNextRound({
   const toAdd = questionsToAdd(rows);
   const isAllAdded = rows.length > 0 && rows.every((row) => row.state === 'added');
   const next = report.comingBack.next;
-  const missedCount = report.unanswered.length;
 
   return (
     <>
@@ -36,9 +41,7 @@ export function QaNextRound({
           <div className={styles.panelHead}>
             <div className={styles.panelText}>
               <h3 className={styles.panelTitle}>
-                {missedCount > 0
-                  ? `답하지 못한 질문 ${missedCount}개 · 다음 회차에서 다시 연습해요`
-                  : `고른 질문 ${rows.length}개 · 다음 회차에서 다시 연습해요`}
+                {`다음 회차에서 다시 질문할 질문 ${pickedCount(rows)}개`}
               </h3>
               <p className={styles.panelSub}>
                 넣으면 다음 질의응답 연습에서 평가위원이 이 질문을 다시 물어봐요.
