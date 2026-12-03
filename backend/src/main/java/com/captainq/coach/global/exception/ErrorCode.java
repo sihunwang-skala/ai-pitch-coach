@@ -23,6 +23,10 @@ public enum ErrorCode {
     KEY_MESSAGE_SOURCE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE,
             "자료가 길어서 메시지를 뽑지 못했어요. 슬라이드·대본·제안서를 줄여서 다시 올려 주세요"),
     SCRIPT_SLIDE_NOT_FOUND(HttpStatus.NOT_FOUND, "스크립트에서 그 장을 찾을 수 없어요"),
+    // 문장별 사전 코칭 (W3 C9, W-B8). 메시지 ID가 이 제안의 지금 메시지가 아님(지운 메시지·다른 제안 메시지·엔진에 아직 없음)
+    COACHING_MESSAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "그 메시지를 찾을 수 없어요. 메시지 목록을 다시 불러와 주세요"),
+    // 고를 때 본 판본과 지금 자료·대본이 다름 (C9 "자료나 대본이 바뀌면 409와 새로 선택하라는 안내") — 화면은 이 문구 그대로
+    COACHING_PLAN_STALE(HttpStatus.CONFLICT, "자료나 대본이 바뀌었어요. 추천을 다시 보고 새로 골라 주세요"),
     // AI로 고치기 (엔진 POST /api/projects/{id}/script/rewrite). 엔진 403·503·연결 실패·주소 없음(엔진 배포 전) 모두 "잠시 뒤 다시"
     SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI가 지금 스크립트를 고치지 못했어요. 잠시 뒤 다시 시도해 주세요"),
     // 엔진이 한 번 다시 고쳐도 근거(자료·지금 글)에 없는 숫자가 남음 → 고친 글을 버림 (숫자를 지어낸 글을 화면에 넣지 않게)

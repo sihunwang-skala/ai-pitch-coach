@@ -4,6 +4,8 @@ import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentType;
 import com.captainq.coach.engine.dto.EngineCoachAnswer;
 import com.captainq.coach.engine.dto.EngineCoachOpener;
+import com.captainq.coach.engine.dto.EngineCoachingPlanRequest;
+import com.captainq.coach.engine.dto.EngineCoachingPlanSuggestion;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineLiveText;
 import com.captainq.coach.engine.dto.EngineLiveTranscript;
@@ -755,6 +757,31 @@ public class EngineClient {
             return response == null ? null : response.path("qa_materials");
         } catch (RestClientException e) {
             log.warn("엔진 문서 질문 재료 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    /**
+     * 사전 코칭 후보 (POST /api/projects/{pid}/coaching-plan/suggest, W3 C9 · 엔진 W-E8).
+     * 엔진 404 = 아직 이 주소가 없는 엔진(W-E8 전)이거나 발표 건이 없음 → 비어 있음 (화면은 후보 없이, 저장도 안 함).
+     * 503 = 엔진이 분석 중 → ENGINE_BUSY. 그 밖의 실패는 ENGINE_UNAVAILABLE. 메시지·대본 글은 로그에 안 남김
+     */
+    public Optional<EngineCoachingPlanSuggestion> suggestCoachingPlan(String engineProjectId,
+                                                                     EngineCoachingPlanRequest request) {
+        try {
+            EngineCoachingPlanSuggestion response = engineRestClient.post()
+                    .uri("/api/projects/{pid}/coaching-plan/suggest", engineProjectId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve()
+                    .body(EngineCoachingPlanSuggestion.class);
+            return Optional.ofNullable(response);
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (HttpServerErrorException.ServiceUnavailable e) {
+            throw new BusinessException(ErrorCode.ENGINE_BUSY);
+        } catch (RestClientException e) {
+            log.warn("엔진 사전 코칭 후보 받기 실패: engineProjectId={} error={}", engineProjectId, e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

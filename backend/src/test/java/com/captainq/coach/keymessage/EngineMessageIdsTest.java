@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -123,6 +124,33 @@ class EngineMessageIdsTest {
         assertThat(engineMessageIds.idsFor(7L, Arrays.asList("가"))).containsExactly((String) null);
         engineMessageIds.push(7L);
         verify(engineClient, never()).updateProjectMessages(anyString(), any());
+    }
+
+    @Test
+    void 메시지_ID로_엔진의_메시지_글을_찾음() { // 사전 코칭 GET·PUT coaching-plan
+        linked("p1");
+        when(engineClient.fetchProjectMessages("p1")).thenReturn(List.of(
+                new EngineMessage("M2", "TCO 30% 절감"), new EngineMessage("M4", "무중단 전환")));
+
+        assertThat(engineMessageIds.textOf(7L, "M4")).contains("무중단 전환");
+        assertThat(engineMessageIds.textOf(7L, "M9")).isEmpty();
+    }
+
+    @Test
+    void 엔진에_연결되지_않은_제안의_메시지_ID는_없음() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+
+        assertThat(engineMessageIds.textOf(7L, "M1")).isEmpty();
+        verify(engineClient, never()).fetchProjectMessages(anyString());
+    }
+
+    @Test
+    void 메시지_ID로_찾을_때_엔진이_안_되면_ENGINE_UNAVAILABLE() { // 화면 목록과 달리 없다고 답하면 안 됨 (404로 오해)
+        linked("p1");
+        when(engineClient.fetchProjectMessages("p1")).thenThrow(new BusinessException(ErrorCode.ENGINE_UNAVAILABLE));
+
+        assertThatThrownBy(() -> engineMessageIds.textOf(7L, "M1"))
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
     }
 
     private void linked(String engineProjectId) {

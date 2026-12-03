@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
+import com.captainq.coach.coachingplan.CoachingPlanSnapshot;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineReportHeader;
@@ -50,6 +51,7 @@ public class AttemptAnalysisService {
     private final AnalysisProperties analysisProperties;
     private final EngineProjectLinker engineProjectLinker;
     private final LiveQaRelay liveQaRelay; // 실시간 받아쓰기 → Q&A: 회차 잇기·질문 재료 보내기 (실패해도 분석은 계속)
+    private final CoachingPlanSnapshot coachingPlanSnapshot; // 회차에 고정한 사전 코칭 → timeline.coaching_plans (W-B8 C9)
 
     // 분석 시작: 확인 → DB에서 선점 → timeline 저장 → 영상 받기 주소 발급 → 엔진에 요청 → 회차 ANALYZING
     public AttemptStatusResponse startAnalysis(Long proposalId, Long attemptId, Long videoId, MultipartFile timeline) {
@@ -102,13 +104,15 @@ public class AttemptAnalysisService {
         // 엔진 발표 건(정답지)과 연결하고, 엔진이 그걸로 채점하게 timeline에 번호를 넣음 (안건 6 A)
         // 브라우저(엔진 리허설 화면 등)가 project_id를 보냈어도 서버가 아는 번호로 덮어씀 — 우리 제안의 정답지로 채점해야 해서
         timelineObject.put("project_id", engineProjectLinker.ensureProject(proposalId));
+        // 사전 코칭 목표도 서버가 회차를 만들 때 고정한 값으로 덮어씀 (C9). 고른 것이 없는 회차·옛 회차는 [] → 엔진은 목표 없이 채점
+        timelineObject.set("coaching_plans", jsonMapper.valueToTree(coachingPlanSnapshot.timelinePlans(attempt.getId())));
         // 발표 유형을 엔진의 상황(context)으로 넣음 (W-B2, 계약 C1·C3). 브라우저가 보낸 context는 project_id처럼 덮어씀.
         // 이 클래스는 트랜잭션이 없어 attempt.getProposal()의 지연 로딩 대신 제안을 다시 읽음
         PresentationStrategy strategy = proposalRepository.findById(proposalId)
                 .map(Proposal::getPresentationStrategy).orElse(null);
         ArrayNode context = timelineObject.putArray("context");
         engineContext(strategy).forEach(context::add);
-        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건·같은 유형으로 채점됨 (회차별 기준 보존)
+        // 저장소에도 이 글자를 저장해서, 영상 주소 만료로 다시 요청할 때도 같은 발표 건·같은 유형·같은 사전 코칭 목표로 채점됨 (회차별 기준 보존)
         String timelineJson = jsonMapper.writeValueAsString(timelineObject);
         objectStorage.put(timelineKey, timelineJson.getBytes(StandardCharsets.UTF_8), "application/json");
 

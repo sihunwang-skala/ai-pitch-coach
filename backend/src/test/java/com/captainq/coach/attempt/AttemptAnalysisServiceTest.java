@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
+import com.captainq.coach.coachingplan.CoachingPlanSnapshot;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineJob;
 import com.captainq.coach.engine.dto.EngineReportHeader;
@@ -23,6 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,9 +63,11 @@ class AttemptAnalysisServiceTest {
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final EngineProjectLinker engineProjectLinker = mock(EngineProjectLinker.class);
     private final LiveQaRelay liveQaRelay = mock(LiveQaRelay.class);
+    private final CoachingPlanSnapshot coachingPlanSnapshot = mock(CoachingPlanSnapshot.class);
     private final AttemptAnalysisService service = new AttemptAnalysisService(attemptRepository, proposalRepository,
             videoRepository, attemptService, engineClient, objectStorage, JsonMapper.builder().build(),
-            new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay);
+            new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5)), engineProjectLinker, liveQaRelay,
+            coachingPlanSnapshot);
 
     private final Proposal proposal = mock(Proposal.class);
     private Attempt attempt;
@@ -324,7 +329,8 @@ class AttemptAnalysisServiceTest {
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), eq("proposal-7-attempt-5-video-12-0-1"));
-        assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10");
+        assertThat(sent.getValue()).contains("\"project_id\":\"p1\"").contains("\"fps\":10")
+                .contains("\"coaching_plans\":[]"); // 고른 사전 코칭이 없는 회차
         ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
         verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
         assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 다시 요청할 때도 같은 발표 건
@@ -403,6 +409,37 @@ class AttemptAnalysisServiceTest {
         service.refreshStatus(7L, 3L);
 
         verify(engineClient).requestAnalysis(eq("https://s3/new-url"), eq(storedTimeline), anyString(), eq(3L), anyString());
+    }
+
+    @Test
+    void 분석을_시작하면_회차에_고정한_사전_코칭을_timeline_coaching_plans로_보냄() { // W-B8 C9
+        Attempt uploading = Attempt.uploaded(proposal, 4);
+        ReflectionTestUtils.setField(uploading, "id", 5L);
+        when(attemptRepository.findById(5L)).thenReturn(Optional.of(uploading));
+        Video video = Video.requested(uploading, "video/mp4", 100);
+        ReflectionTestUtils.setField(video, "id", 12L);
+        video.assignStorageKey("videos/5/12/original.mp4");
+        video.markUploaded(100);
+        when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+        when(engineProjectLinker.ensureProject(7L)).thenReturn("p1");
+        when(objectStorage.createDownloadUrl("videos/5/12/original.mp4")).thenReturn("https://s3/get");
+        when(engineClient.requestAnalysis(anyString(), anyString(), anyString(), eq(5L), anyString())).thenReturn("r9");
+        when(attemptService.claimAnalysis(5L)).thenReturn(AnalysisClaim.acquired("t1"));
+        when(coachingPlanSnapshot.timelinePlans(5L)).thenReturn(List.of(Map.of(
+                "message_id", "M4", "kind", "PAUSE", "anchor_text", "무중단 전환")));
+        // 브라우저가 보낸 coaching_plans는 믿지 않고 서버가 고정한 값으로 덮어씀
+        MockMultipartFile timeline = new MockMultipartFile("timeline", "timeline.json", "application/json",
+                "{\"fps\": 10, \"coaching_plans\": [{\"message_id\": \"M9\"}]}".getBytes(StandardCharsets.UTF_8));
+
+        service.startAnalysis(7L, 5L, 12L, timeline);
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(engineClient).requestAnalysis(eq("https://s3/get"), sent.capture(), anyString(), eq(5L), anyString());
+        assertThat(sent.getValue()).contains("\"message_id\":\"M4\"").contains("\"kind\":\"PAUSE\"")
+                .doesNotContain("M9");
+        ArgumentCaptor<byte[]> stored = ArgumentCaptor.forClass(byte[].class);
+        verify(objectStorage).put(eq("videos/5/12/timeline.json"), stored.capture(), eq("application/json"));
+        assertThat(new String(stored.getValue(), StandardCharsets.UTF_8)).isEqualTo(sent.getValue()); // 재분석도 같은 목표
     }
 
     @Test

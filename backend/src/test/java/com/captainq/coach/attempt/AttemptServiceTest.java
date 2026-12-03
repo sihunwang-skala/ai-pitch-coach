@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
+import com.captainq.coach.coachingplan.CoachingPlanSnapshot;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
@@ -14,6 +15,8 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -45,8 +48,9 @@ class AttemptServiceTest {
     private final AnalysisProperties analysisProperties =
             new AnalysisProperties(Duration.ofHours(2), 2, 1, Duration.ofMinutes(5));
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
+    private final CoachingPlanSnapshot coachingPlanSnapshot = mock(CoachingPlanSnapshot.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
-            videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter);
+            videoRepository, objectStorage, engineClient, analysisProperties, dailyUsageLimiter, coachingPlanSnapshot);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -54,6 +58,27 @@ class AttemptServiceTest {
     void setUp() {
         when(proposal.getId()).thenReturn(7L);
         when(proposal.getTitle()).thenReturn("신사업 제안");
+    }
+
+    @Test
+    void 회차를_만들면_고른_사전_코칭을_그_회차에_고정함() { // W-B8 C9 회차 스냅샷 — 업로드·실시간 녹화 둘 다
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(attemptRepository.save(any(Attempt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.createAttempt(7L, VideoSource.RECORDING);
+
+        ArgumentCaptor<Attempt> frozen = ArgumentCaptor.forClass(Attempt.class);
+        verify(coachingPlanSnapshot).freeze(eq(7L), frozen.capture());
+        assertThat(frozen.getValue().getVideoSource()).isEqualTo(VideoSource.RECORDING);
+    }
+
+    @Test
+    void 회차_번호가_겹쳐_못_만들면_사전_코칭도_고정하지_않음() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(attemptRepository.save(any(Attempt.class))).thenThrow(new DataIntegrityViolationException("dup"));
+
+        assertError(() -> service.createAttempt(7L, VideoSource.UPLOAD), ErrorCode.ATTEMPT_CREATE_CONFLICT);
+        verify(coachingPlanSnapshot, never()).freeze(any(), any());
     }
 
     @Test

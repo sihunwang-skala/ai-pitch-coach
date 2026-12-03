@@ -1,6 +1,7 @@
 package com.captainq.coach.engine;
 
 import com.captainq.coach.document.DocumentFile;
+import com.captainq.coach.engine.dto.EngineCoachingPlanRequest;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.keymessage.KeyMessage;
@@ -545,6 +546,53 @@ class EngineClientTest {
         assertThat(engineClient.fetchProjectMessages("p1"))
                 .extracting("id", "text")
                 .containsExactly(tuple("M2", "TCO 30% 절감"), tuple("M4", "무중단 전환")); // ID 없는 줄은 뺌
+    }
+
+    // ── 사전 코칭 후보 (POST /api/projects/{pid}/coaching-plan/suggest, W3 C9 · 엔진 W-E8) ──
+
+    @Test
+    void 사전_코칭_후보는_메시지_장_판본_대본_장표_글을_보내고_후보와_인용을_받음() {
+        server.expect(requestTo("http://engine/api/projects/p1/coaching-plan/suggest")).andExpect(method(HttpMethod.POST))
+                .andExpect(content().json("""
+                        {"message_id": "M4", "message_text": "무중단 전환", "slide_no": 7, "revision": "r1",
+                         "script_text": "대본", "source_text": "장표"}
+                        """))
+                .andRespond(withSuccess("""
+                        {"candidates": [{"kind": "PAUSE", "instruction": "한 박자 쉬기", "anchor_text": "저희는 무중단 전환"}],
+                         "source_quote": "무중단 전환 절차 (제안서 4.2)", "script_quote": "저희는 무중단 전환 절차를 적용해"}
+                        """, MediaType.APPLICATION_JSON));
+
+        var suggestion = engineClient.suggestCoachingPlan("p1",
+                new EngineCoachingPlanRequest("M4", "무중단 전환", 7, "r1", "대본", "장표"))
+                .orElseThrow();
+
+        assertThat(suggestion.candidates()).extracting("kind", "instruction", "anchorText")
+                .containsExactly(tuple("PAUSE", "한 박자 쉬기", "저희는 무중단 전환"));
+        assertThat(suggestion.sourceQuote()).isEqualTo("무중단 전환 절차 (제안서 4.2)");
+        assertThat(suggestion.scriptQuote()).isEqualTo("저희는 무중단 전환 절차를 적용해");
+    }
+
+    @Test
+    void 사전_코칭_후보_주소가_엔진에_아직_없으면_비어_있음() { // 엔진 W-E8 전 — 화면은 후보 없이
+        server.expect(requestTo("http://engine/api/projects/p1/coaching-plan/suggest"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(engineClient.suggestCoachingPlan("p1",
+                new EngineCoachingPlanRequest("M4", "글", 7, "r1", "대본", null))).isEmpty();
+    }
+
+    @Test
+    void 사전_코칭_후보_엔진_503이면_ENGINE_BUSY_그_밖의_실패는_ENGINE_UNAVAILABLE() {
+        server.expect(requestTo("http://engine/api/projects/p1/coaching-plan/suggest"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(requestTo("http://engine/api/projects/p1/coaching-plan/suggest"))
+                .andRespond(withServerError());
+        var request = new EngineCoachingPlanRequest("M4", "글", 7, "r1", "대본", null);
+
+        assertThatThrownBy(() -> engineClient.suggestCoachingPlan("p1", request))
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_BUSY);
+        assertThatThrownBy(() -> engineClient.suggestCoachingPlan("p1", request))
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
     }
 
     @Test
