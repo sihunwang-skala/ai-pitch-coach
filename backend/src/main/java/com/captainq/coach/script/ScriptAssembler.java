@@ -1,6 +1,7 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.keymessage.KeyMessage;
+import com.captainq.coach.script.dto.ScriptImportedFile;
 import com.captainq.coach.script.dto.ScriptKeywordResponse;
 import com.captainq.coach.script.dto.ScriptSlideResponse;
 import com.captainq.coach.script.dto.ScriptView;
@@ -21,9 +22,10 @@ public class ScriptAssembler {
     static final int CHARS_PER_SEC = 5;
 
     // imageUrlOf: 스크립트 줄 → 그 장의 그림 주소 (없으면 null). 주소를 만드는 일은 저장소 일이라 밖(ScriptService)에서 받음
-    // slidesKey: 지금 올려 둔 발표 자료의 표시 (없으면 null) — 그대로 응답에 실음
+    // slidesKey: 지금 올려 둔 발표 자료의 표시 (없으면 null), importedFile: 마지막으로 올린 발표 대본 (없으면 null) — 둘 다 그대로 응답에 실음
     public ScriptView assemble(List<ScriptSlide> slides, List<KeyMessage> keyMessages, Integer presentationMinutes,
-                               Function<ScriptSlide, String> imageUrlOf, String slidesKey) {
+                               Function<ScriptSlide, String> imageUrlOf, String slidesKey,
+                               ScriptImportedFile importedFile) {
         Integer limitSec = presentationMinutes == null ? null : presentationMinutes * 60;
         Integer recommendedSec = recommendSec(limitSec, slides.size());
 
@@ -37,7 +39,7 @@ public class ScriptAssembler {
                         findSlideNos(slides, message.getText()), null)) // 엔진 ID는 ScriptKeywordIds가 트랜잭션 밖에서 붙임
                 .toList();
         int estimatedTotalSec = slideResponses.stream().mapToInt(ScriptSlideResponse::estimatedSec).sum();
-        return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec, slidesKey);
+        return new ScriptView(slideResponses, keywords, estimatedTotalSec, limitSec, slidesKey, importedFile);
     }
 
     // 글을 말하는 데 걸리는 예상 시간(초). 공백을 뺀 글자 수 ÷ 5, 올림. 빈 글이면 0

@@ -58,7 +58,7 @@ export const UPLOAD_ROWS: UploadRowMeta[] = [
     type: 'SLIDES',
     badge: 'PPT',
     label: '발표 자료',
-    hint: '스크립트 초안의 재료가 돼요',
+    hint: '발표 스크립트의 재료가 돼요',
     accept: '.pdf,.pptx',
     formats: 'PDF · PowerPoint(.pptx)',
     unit: '장',
@@ -169,7 +169,7 @@ export function requiredDocuments(
 const NEED_ENDINGS: Record<DocumentNeed, string> = {
   qa: '질의응답 연습을 할 수 있어요',
   rehearsal: '발표 리허설을 할 수 있어요',
-  script: '스크립트 초안을 만들 수 있어요',
+  script: '발표 스크립트를 수정할 수 있어요',
 };
 
 // 올렸고 읽기에 실패하지 않은 문서인지. 읽기에 실패한 문서(FAILED)는 글이 없어서 안 올린 것과 같음

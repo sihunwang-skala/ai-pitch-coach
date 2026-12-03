@@ -28,6 +28,7 @@ public class ScriptKeywordIds {
             ScriptKeywordResponse keyword = keywords.get(i);
             attached.add(new ScriptKeywordResponse(keyword.id(), keyword.text(), keyword.slideNos(), ids.get(i)));
         }
-        return new ScriptView(view.slides(), attached, view.estimatedTotalSec(), view.limitSec(), view.slidesKey());
+        return new ScriptView(view.slides(), attached, view.estimatedTotalSec(), view.limitSec(), view.slidesKey(),
+                view.importedFile());
     }
 }

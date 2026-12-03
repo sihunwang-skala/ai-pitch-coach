@@ -63,7 +63,8 @@ public class ProposalHomeService {
         boolean qaPracticed = qaReportRepository.existsByProposalId(proposalId);
 
         return new ProposalHomeView(
-                proposal.getPresentationMinutes(), slidePageCount, slides.isPresent(), analyzing, qaPracticed,
+                proposal.getPresentationMinutes(), slidePageCount, slides.isPresent(), proposal.isScriptImported(),
+                analyzing, qaPracticed,
                 digests.stream().map(ProposalHomeService::toHomeAttempt).toList(),
                 HomeTodoPlanner.plan(slides.isPresent(), analyzing, latest, proposal.getPresentationMinutes(), qaPracticed));
     }

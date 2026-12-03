@@ -18,6 +18,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 // DynamicUpdate: 바뀐 칸만 UPDATE (touch()가 updatedAt만 쓰게). 엔진에 보낸 버전·발표 건 번호는 다른 요청이 쿼리로 바꾸는 칸이라
 // 엔티티 전체를 쓰면 그 사이 바뀐 값을 예전 값으로 덮을 수 있음 (#149 인서 님)
@@ -72,6 +73,11 @@ public class Proposal extends BaseTimeEntity {
     @Column(name = "owner_id", updatable = false)
     private Long ownerId;
 
+    // 마지막으로 올린 발표 대본 파일 이름과 올린 때 (파일은 저장하지 않음, V13). 안 올렸거나 지웠으면 둘 다 null.
+    // 있으면 제안 홈·내 제안 카드의 ② 발표 스크립트가 완료
+    private String scriptFileName;
+    private LocalDateTime scriptImportedAt;
+
     @Builder
     private Proposal(String title, String clientName, LocalDate proposalDueDate,
                      LocalDate presentationDate, Integer presentationMinutes, Integer qaMinutes,
@@ -92,6 +98,22 @@ public class Proposal extends BaseTimeEntity {
             throw new IllegalStateException("제안 소유자는 생성 시 지정합니다");
         }
         this.ownerId = ownerId;
+    }
+
+    // 발표 대본을 올림 (다시 올리면 덮어씀)
+    public void recordScriptImport(String fileName, LocalDateTime importedAt) {
+        this.scriptFileName = fileName;
+        this.scriptImportedAt = importedAt;
+    }
+
+    // 발표 대본 기록을 지움 (대본 지우기에서만 — 발표 자료가 바뀌어 스크립트를 다시 만들어도 남김)
+    public void clearScriptImport() {
+        this.scriptFileName = null;
+        this.scriptImportedAt = null;
+    }
+
+    public boolean isScriptImported() {
+        return scriptImportedAt != null;
     }
 
     @Override

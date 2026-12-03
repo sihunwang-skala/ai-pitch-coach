@@ -96,6 +96,7 @@ export interface ProposalSummary {
   presentationDate: string | null; // 날짜만, 예 '2026-11-28'
   // 지금 단계 — 서버가 제안 홈과 같은 규칙으로 계산 (자료 없으면 1, 리허설 전이면 3, 리허설을 했으면 4. 스크립트는 선택이라 2가 되지 않음)
   currentStep: ProposalStep;
+  scriptImported: boolean; // 발표 대본을 올렸는지 — 카드의 ② 발표 스크립트에 ✓ (제안 홈 scriptImported와 같음)
   status: ProposalStatus; // 발표일이 지나면 COMPLETED ('지난 발표'). 발표 당일까지는 IN_PROGRESS
   latestScore: number | null; // 가장 최근 끝난 회차의 발표 점수(100점). 리허설 전이면 null
   supplementCount: number | null; // 제안서 점검(4단계) 전까지 null
@@ -419,6 +420,7 @@ export interface ProposalHomeView {
   presentationMinutes: number | null; // 제한 시간(분)
   slidePageCount: number | null; // 발표 자료 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
   slidesUploaded: boolean;
+  scriptImported: boolean; // 발표 대본을 올렸는지 — ② 완료. 대본을 지웠으면 false
   analyzing: boolean; // 분석 중인 회차가 있는지
   qaPracticed: boolean; // 질의응답 연습을 한 번이라도 했는지 (저장된 질의응답 리포트가 있음) — ④ 완료
   attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
@@ -616,6 +618,13 @@ export interface ScriptView {
   keywords: ScriptKeyword[];
   estimatedTotalSec: number;
   limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null
+  importedFile: ScriptImportedFile | null; // 마지막으로 올린 발표 대본. 안 올렸거나 지웠으면 null
+}
+
+// 마지막으로 올린 발표 대본 — 파일은 저장하지 않아서 이름과 올린 때만 (자료 올리기의 '발표 대본' 줄)
+export interface ScriptImportedFile {
+  fileName: string;
+  importedAt: string; // 날짜+시간, 예 '2026-12-04T14:20:00'
 }
 
 export interface ScriptSlideUpdateRequest {
@@ -630,7 +639,9 @@ export interface ScriptRewriteRequest {
 // 발표 대본 올리기 (자료 올리기의 '발표 대본 (선택)', 12/3)
 // POST /api/proposals/{proposalId}/script/import  multipart file(txt·md·docx·pdf) → 응답 ScriptImportResult
 //   대본 파일은 저장하지 않고 글만 장마다 나눠 스크립트에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로)
+//   파일 이름과 올린 때는 남김 → ScriptView.importedFile (다시 올리면 덮어씀, 발표 자료가 바뀌어도 남음)
 //   실패: 409 SCRIPT_IMPORT_NO_SLIDES(발표 자료 없음) · 400 SCRIPT_IMPORT_UNSUPPORTED · SCRIPT_IMPORT_EMPTY · DOCUMENT_BROKEN
+// DELETE /api/proposals/{proposalId}/script/import  → 204. 대본 기록을 지우고 모든 장의 스크립트 글을 비움 (되돌릴 수 없음)
 export interface ScriptImportResult {
   slideCount: number; // 발표 자료 장 수
   filledCount: number; // 대본 글을 넣은 장 수
