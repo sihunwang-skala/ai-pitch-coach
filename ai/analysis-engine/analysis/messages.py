@@ -267,6 +267,11 @@ def _table_text(table):
         yield " · ".join(unused)
 
 
+def table_lines(table):
+    """표 하나 → "머리글: 값 · …" 줄 목록(지원 님 W-J4 _table_text와 같은 줄). 대본 다시 쓰기 재료(W-E6)가 씀."""
+    return list(_table_text(table))
+
+
 def pptx_slides(path):
     """pptx를 풀어 슬라이드별 글자와 발표자 노트를 꺼낸다 (python-pptx 없이 XML에서 a:t).
 

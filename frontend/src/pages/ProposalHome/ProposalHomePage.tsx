@@ -4,7 +4,8 @@
 // 서버는 숫자만 주고, 문구·상태는 homeRules.ts가 정함
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Button, Loading, PageHero } from '@/components';
+import { Button, PageHero } from '@/components';
+import { ProposalHomeSkeleton } from './components/ProposalHomeSkeleton';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import { paths } from '@/paths';
@@ -50,7 +51,10 @@ function ProposalHome({ proposalId }: { proposalId: number }) {
   const attemptsQuery = useAttemptsQuery(proposalId);
   useQaReportSync(proposalId, needsQaSync(homeQuery.data)); // 질의응답을 마치고 바로 홈으로 왔을 때 ④ 반영
 
-  if (isPending || homeQuery.isPending || attemptsQuery.isPending) return <Loading />;
+  // 도는 표시 대신 회색 자리 — 받고 나면 같은 자리에 카드가 들어옴
+  if (isPending || homeQuery.isPending || attemptsQuery.isPending) {
+    return <ProposalHomeSkeleton proposalId={proposalId} />;
+  }
   if (isError) return <p>{error.message}</p>;
   if (homeQuery.isError) return <p>{homeQuery.error.message}</p>;
   if (attemptsQuery.isError) return <p>{attemptsQuery.error.message}</p>;

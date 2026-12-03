@@ -37,7 +37,7 @@ from analysis import coach_chat, llm, qa, rules, strategy  # rules: 이름 목�
 from analysis import qa_materials as QM  # 발표 전 문서끼리 질문 재료 API (구현기록 184)
 from analysis import coverage  # 리허설 전 배점 지도 API (구현기록 196)
 from analysis import script_rewrite  # 스크립트 한 장 AI로 고치기 (12/2 인서 요청)
-from analysis import messages as M, pdf_fonts, practice, slide_reference
+from analysis import messages as M, pdf_fonts, plans, practice, slide_reference
 from analysis.pipeline import RUBRIC_PATH, SCHEMA_VERSION, analyze
 from analysis import scoring  # 목록 행의 total_100 계산 (구현기록 100)
 
@@ -1408,6 +1408,7 @@ def create_project(body: dict = Body(..., examples=[D.PROJECT_BODY_EXAMPLE])):
 def _apply_project(pr, body):
     if "slides_text" in body and body["slides_text"] != pr.get("slides_text"):
         pr.pop("slide_visual_refs", None)
+        pr.pop("slide_tables", None)  # 발표 자료 글을 직접 바꾸면 파일에서 읽은 표와 어긋남(W-E6)
     for k in PROJECT_FIELDS:
         if k not in body:
             continue
@@ -1549,6 +1550,13 @@ def _extract_project_slides(pr, file, replace_script, refresh_only):
     else:
         pr.pop("slide_visual_refs", None)
     pr["slides_text"] = "\n\n".join(f"[슬라이드 {x['n']}]\n{x['text']}" for x in slides)
+    # 장별 표(W-E6, 작업문서 F8 — 지원 님 W-J4가 PPTX 표만 읽음). 대본 다시 쓰기 재료에 그 장의 표를 따로 넣으려고 저장.
+    # 엔진이 만드는 칸이라 PROJECT_FIELDS에 없음(백엔드가 보내지 않음). PDF·표 없는 자료면 지움
+    tables = {str(x["n"]): x["tables"] for x in slides if x.get("tables")}
+    if tables:
+        pr["slide_tables"] = tables
+    else:
+        pr.pop("slide_tables", None)
     titles = M.slide_titles(slides)
     pr["slide_titles"] = "\n".join(titles)
     # 발표자 노트를 대본으로 (팀 요청 5절 3번, 구현기록 38). 이미 적은 스크립트는 덮어쓰지 않는다 — replace_script=1이면 덮어씀
@@ -1631,6 +1639,35 @@ def auto_messages(pid: str, save: bool = False, runs: int = 1):
             # 응답에도 저장한 ID를 그대로 — 응답과 다음 발표 건 조회의 ID가 같게(#325 지원 님 리뷰 2)
             r["messages"] = [{**m, "id": c["id"]} for m, c in zip(r["messages"], current["messages"])]
     return r
+
+
+@app.post("/api/projects/{pid}/coaching-plan/suggest", tags=["발표 건"], summary="문장별 사전 코칭 — 메시지 하나의 행동 후보(W-E8)",
+          responses={400: {"description": "입력 오류"}, 404: {"description": "발표 건 또는 메시지 없음"}})
+def coaching_plan_suggest(pid: str, body: dict = Body(..., examples=[{
+        "message_id": "M1", "message_text": "정답률 95% 이상, 미달 항목 확대 제외", "slide_no": 4, "revision": "r-12",
+        "script_text": "시범 운영의 답변 정답률 기준은 95% 이상입니다. 이 기준에 미달한 항목은 확대 적용하지 않습니다.",
+        "source_text": "정답률 95% 이상 항목만 확대"}])):
+    """메시지 하나에 고를 수 있는 전달 행동 후보와 근거 인용(작업문서 C9). 이번 시연 범위는 PAUSE(두 대사 사이 쉼).
+
+    백엔드(W-B8 #347)가 소유권을 확인한 뒤 그 판본을 보낸다. 엔진은 저장하지 않는다(선택 저장·회차 스냅샷은 백엔드).
+    요청: {message_id(W-E1 고정 ID), message_text, slide_no, revision, script_text(그 장 대본 ≤5000자),
+           source_text(그 장 장표 글, 참고만 — 근거는 발표 건에 등록된 문서에서 고름)}
+          예전 모양 script_quote·source_quote(근거 구절을 직접 지정)도 받는다
+    응답: {message_id, slide_no, revision, candidates: [{kind, instruction, anchor_text}], source_quote, script_quote}
+          근거가 발표 건 문서에 없으면 candidates [] · source_quote·script_quote null"""
+    b_ = body if isinstance(body, dict) else {}
+    mid = str(b_.get("message_id") or "")
+    script_t = b_.get("script_text") if b_.get("script_text") is not None else (b_.get("script_quote") or "")
+    source_q = b_.get("source_quote") or ""
+    msg_t = b_.get("message_text") or ""
+    for v, limit in ((script_t, 5000), (source_q, 2000), (msg_t, 300), (b_.get("source_text") or "", 5000)):
+        if not isinstance(v, str) or len(v) > limit:
+            raise HTTPException(400, "script_text 5000자·source_quote 2000자·message_text 300자·source_text 5000자 이하 글")
+    pr = get_project(pid)
+    got = plans.suggest(pr, mid, script_t, source_q, msg_t)
+    if got is None:
+        raise HTTPException(404, "발표 건에 없는 메시지")
+    return {"message_id": mid, "slide_no": b_.get("slide_no"), "revision": b_.get("revision"), **got}
 
 
 @app.delete("/api/projects/{pid}", tags=["발표 건"], summary="발표 건 지우기")
