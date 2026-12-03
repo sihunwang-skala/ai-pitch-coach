@@ -14,7 +14,7 @@ from ..contracts import Question, Action
 
 TARGETS = {10: 20, 20: 40, 30: 60}
 # kind -> asking rank. The model names the kind; the CODE decides the rank, so the order cannot drift with the model's mood.
-KINDS = {"불일치": 1, "요건위반": 1, "핵심주장": 2, "짧게넘어감": 2, "실현가능성": 2, "위험대응": 2, "차별성": 2, "새약속": 2, "수치근거": 3, "남은영역": 4}
+KINDS = {"불일치": 1, "요건위반": 1, "발표보완": 2, "핵심주장": 2, "짧게넘어감": 2, "실현가능성": 2, "위험대응": 2, "차별성": 2, "새약속": 2, "수치근거": 3, "남은영역": 4}
 MIN_PER_KIND = 4                              # questions wanted for a 10 / 20 / 30 minute Q&A
 
 SYS = """당신은 제안 발표 뒤 질의응답을 준비하는 평가위원이다. [제안서]와 발표는 채점받는 내용이고 [RFP]는 채점 기준이다.
@@ -337,10 +337,11 @@ class Pool:
 
 # ---------- asking order (2026-12-01). A design choice informed by examination and questioning material; not itself tested by research. ----------
 FIRST_WRONG = 3                                           # at most this many wrong points in the first batch
-CYCLE = ("claim", "claim", "number", "number", "action", "edge")          # claim -> figures and basis -> doing it / what sets it apart
+CYCLE = ("claim", "delivery", "claim", "number", "delivery", "number", "action", "edge")          # delivery weak spots twice a round: the presentation evaluation comes back in the questions          # claim -> figures and basis -> doing it / what sets it apart
 
 def tier(q: dict) -> str:
     if q["rank"] == 1: return "wrong"
+    if q["kind"] == "발표보완": return "delivery"                     # a weak spot of the delivery, asked as the examiner would
     if q["kind"] == "핵심주장": return "claim"
     if q["kind"] == "수치근거" or q.get("core"): return "number"          # the figures that must get across belong with the figures
     if q["kind"] in ("실현가능성", "위험대응"): return "action"
@@ -361,7 +362,7 @@ def order(questions: list[dict], crit: list[tuple[str, int]], seed=0) -> list[di
     asked twice in a row when another can be."""
     quote = lambda q: q["proposal_quote"] or q["talk_quote"]
     wrong = sorted([q for q in questions if q["rank"] == 1], key=lambda q: (-q["points"], q["ready_at"]))
-    pools = {t: sorted([q for q in questions if tier(q) == t], key=lambda q: -draw_key(q, seed)) for t in ("claim", "number", "action", "edge", "rest")}
+    pools = {t: sorted([q for q in questions if tier(q) == t], key=lambda q: -draw_key(q, seed)) for t in ("claim", "delivery", "number", "action", "edge", "rest")}
     out: list[dict] = []
     def take(name: str) -> bool:
         pool = pools[name]
@@ -424,6 +425,7 @@ class LiveQuestions:
         self.pool = Pool(self.crit, self.rfp, proposal, ""); self.view = RfpView(self.rfp); self.rows: list[dict] = []; self.errors: list[str] = []
         self.pool.core_numbers = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", core_text) if len(n) >= 2}
         self.materials = parse_materials(materials); self.material_log: list[dict] = []; self.material_state: dict = {}
+        self.delivery: list[dict] = []; self.delivery_seen: set = set()          # weak spots of the delivery (presentation evaluation): asked, and mentioned in follow-ups
         self.on_change = on_change; self.log = log or (lambda m: None); self.said: list[str] = []; self.talk = ""
         self.stage = "대기"; self.done = False; self.t0 = time.monotonic(); self.lock = asyncio.Lock()
 
@@ -549,6 +551,38 @@ class LiveQuestions:
             self._changed({"stage": "빠른 질문", "call_s": round(time.monotonic() - t, 2), "added": added})
         await asyncio.gather(*[one(p) for p in pieces])
 
+    async def add_delivery(self, data) -> int:
+        """The presentation evaluation's weak spots (speech that slowed, sped up, stopped, filled, faded) become questions about THAT point.
+        The model writes the sentence; code decides whether it may be asked. -> how many questions were added."""
+        from .delivery import parse_delivery, SYS as DSYS, prompt_rows, usable
+        from .prepared_answers import _figures
+        from .delivery import ground_quote
+        items, _ = parse_delivery(data)
+        items = [i for i in items if i["key"] not in self.delivery_seen]
+        for i in items: i["quote"] = ground_quote(i["quote"], self.talk)          # the engine's wording may differ a little from what was heard here
+        items = [i for i in items if i["quote"]]
+        if not items: return 0
+        for i in items: self.delivery_seen.add(i["key"])
+        self.delivery += items; t = time.monotonic()
+        about = " ".join(i["quote"] for i in items); known = _figures(f"{self.rfp} {self.proposal} {self.talk}")
+        d = await self._safe(self.check, DSYS, f"[RFP]\n{self.view(about, 3, 9000) if self.rfp else '없음'}\n\n[제안서]\n{self.proposal}\n\n[발표 전체]\n{self.talk}\n\n[미흡한 순간]\n{prompt_rows(items)}")
+        rows = []
+        for v in d.get("items") if isinstance(d.get("items"), list) else []:
+            try: it = items[int(v["n"]) - 1]
+            except Exception: continue
+            if v.get("use") is not True: continue
+            q = " ".join(str(v.get("question", "")).split()); why = usable(q, it, known)
+            if why: self.pool.rejected.append({"why": "발표 미흡 연결: " + why, "question": q, "proposal_quote": "", "talk_quote": it["quote"], "stage": "발표 미흡 연결"}); continue
+            tq = str(v.get("talk_quote") or it["quote"]); tq = tq if grounded_in(tq, self.pool.docs["발표"]) else it["quote"]
+            rows.append({"kind": "발표보완", "question": q, "talk_quote": tq, "proposal_quote": "", "criterion": ""})
+        before = set(self.pool.q); n = self.pool.add({"questions": rows}, self.at(), "발표 미흡 연결")
+        for i in set(self.pool.q) - before:
+            r = self.pool.q[i]; src = next((it for it in items if norm(it["quote"])[:24] in norm(r["talk_quote"]) or norm(r["talk_quote"])[:24] in norm(it["quote"])), None)
+            if src: r["delivery"] = {k: src[k] for k in ("code", "label", "slide", "start", "end")}
+        if getattr(self, "panel", False):
+            from .panel import supervise
+            await supervise(self)
+        self._changed({"stage": "발표 미흡 연결", "call_s": round(time.monotonic() - t, 2), "added": n}); return n
     async def add_materials(self, data=None):
         """The analysis engine's rows are candidates: each is read against the originals, rewritten as an examiner would ask it, and
         anything it would call wrong is checked once more before it is asked that way."""
@@ -659,7 +693,7 @@ class LiveQuestions:
 
     async def _topup(self, target: int, rounds: int = 8):
         """Fill up to the target, and every kind that can honestly be asked up to MIN_PER_KIND. Wrong points and new promises are found, never filled in."""
-        fillable = [k for k, r in KINDS.items() if r > 1 and k != "새약속"]; talk = self.talk or "아직 발표 전이다."; empty = 0
+        fillable = [k for k, r in KINDS.items() if r > 1 and k not in ("새약속", "발표보완")]; talk = self.talk or "아직 발표 전이다."; empty = 0
         for r in range(1, rounds + 1):
             self.stage = "질문 보충"
             lack = {k: MIN_PER_KIND - sum(q["kind"] == k for q in self.pool.live()) for k in fillable}; lack = {k: v for k, v in lack.items() if v > 0}

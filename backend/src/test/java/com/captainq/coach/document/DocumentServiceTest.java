@@ -264,7 +264,7 @@ class DocumentServiceTest {
             assertThat(source.preview().pages()).isNull();
             assertThat(source.preview().key(3)).isEqualTo("slides/7/null-v1/3.jpg");
         });
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
     }
 
     private MockMultipartFile file(String name) {
@@ -301,18 +301,22 @@ class DocumentServiceTest {
     }
 
     @Test
-    void 최신_파일_올린_적_있으면_파일_이름_버전_내용을_돌려줌() {
+    void 최신_파일_올린_적_있으면_파일_이름_버전_임시_파일을_돌려주고_close하면_지움(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         Document slides = Document.uploaded(proposal, DocumentType.SLIDES, "발표자료.pptx", "proposals/7/SLIDES/v1.pptx");
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
-        when(documentStorage.read("proposals/7/SLIDES/v1.pptx")).thenReturn(new byte[]{1, 2});
+        java.nio.file.Path temp = java.nio.file.Files.write(dir.resolve("document-1.pptx"), new byte[]{1, 2});
+        when(documentStorage.readToTempFile("proposals/7/SLIDES/v1.pptx")).thenReturn(new DocumentTempFile(temp));
 
         Optional<DocumentFile> file = service.findLatestFile(7L, DocumentType.SLIDES);
 
         assertThat(file).hasValueSatisfying(found -> {
             assertThat(found.fileName()).isEqualTo("발표자료.pptx");
             assertThat(found.version()).isEqualTo(1);
-            assertThat(found.content()).isEqualTo(new byte[]{1, 2});
+            assertThat(found.path()).hasBinaryContent(new byte[]{1, 2});
         });
+        file.get().close(); // 쓰는 쪽이 다 쓰면 닫음 → 임시 파일이 지워짐
+        assertThat(temp).doesNotExist();
     }
 
     @Test
@@ -320,7 +324,7 @@ class DocumentServiceTest {
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.empty());
 
         assertThat(service.findLatestFile(7L, DocumentType.SLIDES)).isEmpty();
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
     }
 
     @Test
@@ -329,6 +333,6 @@ class DocumentServiceTest {
         when(documentRepository.findByProposalIdAndType(7L, DocumentType.SLIDES)).thenReturn(Optional.of(slides));
 
         assertThat(service.findLatestVersion(7L, DocumentType.SLIDES)).contains(1);
-        verify(documentStorage, never()).read(any());
+        verify(documentStorage, never()).readToTempFile(any());
     }
 }

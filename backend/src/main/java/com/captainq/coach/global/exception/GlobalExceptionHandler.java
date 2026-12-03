@@ -62,10 +62,11 @@ public class GlobalExceptionHandler {
         return toResponse(ErrorCode.INVALID_INPUT);
     }
 
-    // 올린 파일이 용량 제한을 넘음 (application.yaml의 multipart max-file-size) → 413
+    // 올린 파일이 용량 제한을 넘음 (application.yaml의 multipart max-file-size, 50MB) → 413
+    // 문서 올리기 한도(80MB·300MB)와 숫자가 달라서 문서 크기 오류가 아니라 MULTIPART_TOO_LARGE
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException e){
-        return toResponse(ErrorCode.DOCUMENT_TOO_LARGE);
+        return toResponse(ErrorCode.MULTIPART_TOO_LARGE);
     }
 
     // 그 외 Exception 전체 핸들러

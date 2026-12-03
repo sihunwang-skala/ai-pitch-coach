@@ -179,4 +179,5 @@ def build(turns_items: list[dict]) -> dict:
             view["ref"] = str(s["n"]) if view["kind"] == "question" else f"{s['n']}-{follow}"        # 3, 3-1, 3-2
             reason = ("받아쓰기 실패" if raw["stt_failed"] else "답변 없음") if not raw["answer"] else "답 못함" if view["verdict"] == "모름" else ""
             if reason: unanswered.append({"question": raw["question"], "kind": raw["kind"], "reason": reason, "ref": view["ref"], "evaluator": s["evaluator"]})
-    return {"sets": sets, "evaluators": cards, "summary": summary, "unanswered": unanswered}
+    roster = [{"key": ev.key, "name": ev.name, "looks_at": ev.looks_at, "voice": ev.voice, "asked": sum(1 for i in turns_items if i["evaluator"] == ev.key)} for ev in EVALUATORS]          # all six, always, in a fixed order (the cards above are only those who asked)
+    return {"sets": sets, "evaluators": cards, "roster": roster, "summary": summary, "unanswered": unanswered}

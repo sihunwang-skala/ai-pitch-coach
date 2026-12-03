@@ -59,6 +59,24 @@ class RefreshSlidesTest(unittest.TestCase):
         self.assertEqual(self.upload().status_code, 204)
         self.assertEqual(self.project()["slides_text"], "")
 
+    def test_version_one_pdf_refreshes_visual_refs_and_replacements_invalidate_them(self):
+        pid = "1234abcd"
+        project = server.load_project(pid)
+        project["slide_extractor_version"] = 1
+        server.save_project(project)
+        self.assertTrue(self.project()["slides_reextract_required"])
+        with patch.object(server.slide_reference, "pdf_references", return_value=["sample"]):
+            self.upload().raise_for_status()
+            self.assertEqual(server.load_project(pid)["slide_visual_refs"], ["sample"])
+            self.assertNotIn("slide_visual_refs", self.project())
+            self.assertEqual(self.project()["script_text"], "직접 편집한 대본")
+            self.assertEqual(self.upload().status_code, 204)
+            self.client.put(self.url, json={"slides_text": "교체된 본문"}).raise_for_status()
+            self.assertNotIn("slide_visual_refs", server.load_project(pid))
+            self.upload(query="").raise_for_status()
+            self.upload("new.pptx", make_pptx([("새 장", None)]), "").raise_for_status()
+            self.assertNotIn("slide_visual_refs", server.load_project(pid))
+
     def test_unreadable_source_clears_stale_body_but_preserves_script(self):
         self.assertEqual(self.upload(content=make_pdf(blank=True)).status_code, 400)
         project = self.project()

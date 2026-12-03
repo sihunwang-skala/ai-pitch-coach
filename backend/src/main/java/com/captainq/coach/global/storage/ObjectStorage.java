@@ -1,5 +1,6 @@
 package com.captainq.coach.global.storage;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -27,10 +28,20 @@ public interface ObjectStorage {
     // 서버가 직접 저장 (timeline JSON처럼 작은 파일)
     void put(String key, byte[] content, String contentType);
 
-    boolean putIfAbsent(String key, byte[] content, String contentType);
+    /**
+     * 서버가 직접 저장하되 이미 있으면 덮어쓰지 않음 (처음 한 번만, 저장했으면 true). 문서 원본(최대 300MB)용이라
+     * 내용을 메모리에 올리지 않고 내 컴퓨터의 파일(source)에서 바로 읽어 보냄
+     */
+    boolean putIfAbsent(String key, Path source, String contentType);
 
     // 서버가 직접 읽기 (재분석 때 timeline 다시 읽기). 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
     byte[] get(String key);
+
+    /**
+     * get과 같지만 내용을 메모리에 올리지 않고 target 파일에 바로 씀 (있으면 덮어씀). 문서 원본(최대 300MB)용.
+     * 없으면 404 STORAGE_OBJECT_NOT_FOUND, 저장소 장애면 502
+     */
+    void download(String key, Path target);
 
     // 지우기 (회차 취소, 문서 교체). 지우지 못해도 예외를 던지지 않고 경고 로그만 — 쓰레기 파일 하나 때문에 요청이 실패하면 안 됨
     void delete(String key);

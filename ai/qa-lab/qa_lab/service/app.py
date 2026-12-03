@@ -54,7 +54,7 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
             body, no = await read(request)
             return no or reply(op(body))
         app.add_api_route(path, handler, methods=["POST"], name=path)
-    post("/api/talk/start", talks.start); post("/api/talk/chunk", talks.chunk); post("/api/talk/end", talks.end); post("/api/qa_materials", talks.materials)
+    post("/api/talk/start", talks.start); post("/api/talk/chunk", talks.chunk); post("/api/talk/end", talks.end); post("/api/qa_materials", talks.materials); post("/api/talk/delivery", talks.delivery)
 
     @app.get("/api/live_questions")
     async def questions(request: Request, talk_id: str = ""):

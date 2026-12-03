@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -18,6 +19,7 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
@@ -31,6 +33,10 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -146,12 +152,13 @@ public class S3ObjectStorage implements ObjectStorage {
         }
     }
 
+    // 파일에서 바로 읽어 보냄 (RequestBody.fromFile) — 300MB 문서를 메모리에 올리지 않게. If-None-Match:* 로 이미 있으면 412
     @Override
-    public boolean putIfAbsent(String key, byte[] content, String contentType) {
+    public boolean putIfAbsent(String key, Path source, String contentType) {
         PutObjectRequest request = PutObjectRequest.builder().bucket(bucket).key(key)
                 .contentType(contentType).ifNoneMatch("*").build();
         try {
-            s3Client.putObject(request, RequestBody.fromBytes(content));
+            s3Client.putObject(request, RequestBody.fromFile(source));
             return true;
         } catch (S3Exception e) {
             if (e.statusCode() == 412) {
@@ -171,6 +178,20 @@ public class S3ObjectStorage implements ObjectStorage {
             throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
         } catch (SdkException e) {
             log.error("파일 읽기 실패: key={}", key, e);
+            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+        }
+    }
+
+    // 받은 내용을 조금씩 파일에 씀 — getObjectAsBytes처럼 통째로 메모리에 올리지 않음
+    @Override
+    public void download(String key, Path target) {
+        try (ResponseInputStream<GetObjectResponse> body =
+                     s3Client.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build())) {
+            Files.copy(body, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (NoSuchKeyException e) {
+            throw new BusinessException(ErrorCode.STORAGE_OBJECT_NOT_FOUND);
+        } catch (SdkException | IOException e) {
+            log.error("파일 받기 실패: key={}", key, e);
             throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
         }
     }

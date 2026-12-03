@@ -101,7 +101,9 @@ class DocumentCompleteRaceTest {
             Document saved = documentRepository.findByProposalIdAndType(proposalId, DocumentType.RFP).orElseThrow();
             assertThat(saved.getVersion()).isEqualTo(1);
             assertThat(saved.getStorageKey()).isEqualTo(documentStorage.verifiedKeyOf(uploadKey));
-            assertThat(documentStorage.read(saved.getStorageKey())).isEqualTo(PDF); // 커밋 뒤에도 원본이 읽힘
+            try (DocumentTempFile file = documentStorage.readToTempFile(saved.getStorageKey())) {
+                assertThat(file.path()).hasBinaryContent(PDF); // 커밋 뒤에도 원본이 읽힘
+            }
         }
     }
 
