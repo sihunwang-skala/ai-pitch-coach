@@ -1,6 +1,6 @@
 """The app that is deployed:  uvicorn qa_lab.service.app:app --host 0.0.0.0 --port 8080   (exactly one worker: talks live in memory)."""
 from __future__ import annotations
-import asyncio, json, os
+import asyncio, json, os, sqlite3
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -21,6 +21,8 @@ async def _guard(coro, fail, talk_id):
 
 AUTH_WAIT_S = 10.0
 IDLE_S = 10 * 60           # nothing at all from the screen for this long: the practice is over
+MAX_PRACTICE_S = 60 * 60   # absolute wall-clock limit, including time spent processing commands
+MAX_ANSWER_STARTS = 60     # includes interrupted answers and microphone warmups
 MAX_FRAME = 64_000         # 2 s of 16 kHz PCM16
 
 def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> FastAPI:
@@ -106,33 +108,52 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 eng = build_engine(talk, engine_llm(talk) if engine_llm else None)
             except Exception as ex:
                 print(f"[voice {talk.id}] start failed: {type(ex).__name__}", flush=True); return await fail("음성 서버를 준비하지 못했어요")
-            while talk.voice is not None and not talk.deleted:
-                await asyncio.shield(talk.voice.begin_ending())
-            if talk.deleted:
-                return await fail("삭제된 발표예요")
-            if not talks.can_open_voice(talk):
-                return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
-            session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
-            while True:
-                m = await asyncio.wait_for(ws.receive(), IDLE_S)
-                if m.get("type") == "websocket.disconnect" or talk.deleted: break
-                try: d = json.loads(m["text"]) if m.get("text") else None
-                except ValueError: d = None
-                if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
-                    # A replacement may have finalized THIS socket before its queued END was read.
-                    if session.state == "closed" and session.finalizer is None: break
-                    session.begin_ending()
-                    if d.get("report_ack") is True:
-                        await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
-                    break
-                if session.state in ("ending", "closed"): break
-                talk.used = __import__("time").monotonic()
-                if m.get("bytes") is not None:
-                    if len(m["bytes"]) <= MAX_FRAME: await session.audio(m["bytes"])
-                    continue
-                if not isinstance(d, dict): continue
-                if d.get("cmd") == "FINISH_ANSWER": session._bg(_guard(session.command(d), fail, talk.id))      # audio and END_SESSION keep being read
-                else: await _guard(session.command(d), fail, talk.id)
+            async with talk.voice_input_lock:
+                while talk.voice is not None and not talk.deleted:
+                    await asyncio.shield(talk.voice.begin_ending())
+                if talk.deleted:
+                    return await fail("삭제된 발표예요")
+                if not talks.can_open_voice(talk):
+                    return await fail("다른 질의응답 연습을 마친 뒤 다시 시작해 주세요")
+                session = talk.voice = VoiceSession(talk, eng, stt, tts, send_event, send_audio)
+            answer_starts = 0
+            async with asyncio.timeout(MAX_PRACTICE_S):
+                while True:
+                    m = await asyncio.wait_for(ws.receive(), IDLE_S)
+                    if m.get("type") == "websocket.disconnect" or talk.deleted: break
+                    try: d = json.loads(m["text"]) if m.get("text") else None
+                    except ValueError: d = None
+                    if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
+                        # A replacement may have finalized THIS socket before its queued END was read.
+                        if session.state == "closed" and session.finalizer is None: break
+                        session.begin_ending()
+                        if d.get("report_ack") is True:
+                            await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
+                        break
+                    if session.state in ("ending", "closed"): break
+                    talk.used = __import__("time").monotonic()
+                    if m.get("bytes") is not None:
+                        audio = m["bytes"]
+                        if audio and len(audio) <= MAX_FRAME and session.state == "listening":
+                            async with talk.voice_input_lock:
+                                if talk.deleted or session.state != "listening":
+                                    continue
+                                try:
+                                    admitted = await asyncio.to_thread(talks.voice_usage.admit, talk.owner, len(audio))
+                                except sqlite3.Error as ex:
+                                    print(f"[voice quota] {type(ex).__name__}", flush=True)
+                                    return await fail("음성 입력 사용량을 기록할 수 없어요. 잠시 후 다시 시도해 주세요")
+                                if not admitted:
+                                    return await fail("오늘 이 계정의 음성 입력 시간을 모두 사용했어요")
+                                await session.audio(audio)
+                        continue
+                    if not isinstance(d, dict): continue
+                    if d.get("cmd") == "START_ANSWER" and session.state in ("asking", "waiting"):
+                        if answer_starts >= MAX_ANSWER_STARTS:
+                            return await fail("한 번의 연습에서 답변할 수 있는 횟수를 모두 사용했어요")
+                        answer_starts += 1
+                    if d.get("cmd") == "FINISH_ANSWER": session._bg(_guard(session.command(d), fail, talk.id))      # audio and END_SESSION keep being read
+                    else: await _guard(session.command(d), fail, talk.id)
         except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError): pass
         finally:
             if session is not None:

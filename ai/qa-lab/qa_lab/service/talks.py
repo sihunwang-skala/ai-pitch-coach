@@ -3,7 +3,9 @@ Every operation returns (HTTP status, body). Resending the same request is harml
 State is in memory: ONE server process, and a restart forgets the talks."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time, weakref
-from datetime import datetime, timezone
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER
@@ -28,6 +30,33 @@ MAX_TALKS_PER_ACCOUNT = 8
 MAX_VOICES_PER_ACCOUNT = 2
 
 
+class DailyVoiceUsage:
+    """Durably charge PCM bytes before admitting them to voice processing."""
+    KST = timezone(timedelta(hours=9))
+
+    def __init__(self, seconds):
+        if seconds < 0:
+            raise ValueError("QA_DAILY_AUDIO_SECONDS must be non-negative")
+        self.limit = seconds * 16_000 * 2
+        self.path = os.environ.get("QA_VOICE_USAGE_DB", "qa-voice-usage.sqlite3")
+
+    def admit(self, owner, size):
+        if size > self.limit:
+            return False
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            day = datetime.now(self.KST).date().isoformat()
+            db.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
+                day TEXT, owner TEXT, used INTEGER NOT NULL, PRIMARY KEY (day, owner))""")
+            db.execute("DELETE FROM daily_usage WHERE day < ?", (day,))
+            charged = db.execute("""
+                INSERT INTO daily_usage (day, owner, used) VALUES (?, ?, ?)
+                ON CONFLICT(day, owner) DO UPDATE SET used = used + excluded.used
+                WHERE used + excluded.used <= ?
+            """, (day, owner, size, self.limit))
+            return charged.rowcount == 1
+
+
 class AccountBudget:
     def __init__(self):
         self.ingest_tasks = set()
@@ -39,6 +68,7 @@ class Talk:
     def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
         self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
+        self.voice_input_lock = asyncio.Lock()
         self.ledger = Ledger(None); self.practices = 0; self.practiced_at: dict[int, str] = {}; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
@@ -139,6 +169,7 @@ class TalkStore:
     def __init__(self, caller=None, max_talks: int = 40, idle_s: float = 6 * 3600):
         self.talks: dict[str, Talk] = {}; self.tickets: dict = {}; self.max_talks = max_talks; self.idle_s = idle_s
         self.pending_ingest: set = set()
+        self.voice_usage = DailyVoiceUsage(int(os.environ.get("QA_DAILY_AUDIO_SECONDS", "7200")))
         self.accounts = weakref.WeakValueDictionary()
         self.model_slots = asyncio.Semaphore(16)
         self.caller = caller            # tests pass their own; the default calls OpenAI
