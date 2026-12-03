@@ -1,0 +1,142 @@
+/* 리포트의 접힌 상세 (W-F2) */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.heading {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  font: inherit;
+  text-align: left;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.toggleHint {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.toggle:focus-visible,
+.practice:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.subheading {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-sub);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px var(--color-shadow);
+}
+
+.cardTitle {
+  font-size: var(--font-card-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.itemLabel {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.messageId {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.quote {
+  font-size: var(--font-md);
+}
+
+.sub {
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+.practice {
+  padding: var(--button-sm-pad-y) var(--space-3);
+  border: var(--border-width) solid var(--color-primary);
+  border-radius: var(--radius-icon);
+  background: var(--color-surface);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+/* 내보내기(종이)에서는 펼침 버튼·다시 말하기 버튼을 빼고 내용만 */
+@media print {
+  .toggle,
+  .practice {
+    display: none;
+  }
+}

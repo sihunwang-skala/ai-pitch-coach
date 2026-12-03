@@ -1,20 +1,21 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v3 '리포트 — 탭 1 발표 리포트')
-// 종합 평가(탭: 말·시선·행동 / 전략별) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 항목별 점수와 근거(펼치면 근거 카드 셋) → 다음 연습 배너
+// 고칠 것 최대 세 장(W-F2) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 접힌 상세(유형별 기준 · 메시지별 결과 · 근거 카드 · 점수 · 항목별 점수) → 다음 연습 배너
+// 카드·상세의 '이 문장 다시 말하기'는 같은 messageId로 PracticeDialog를 엶
 // 제목·탭·회차 고르기·내보내기는 바깥 틀(RehearsalLayout)의 머리에 있음. 내보내기(PDF·그림·글자)는 ExportDialog
 import { useRef, useState, type RefObject } from 'react';
 import { useParams } from 'react-router';
 import { useAttemptsQuery } from '@/queries/attempts';
-import { useProposalQuery } from '@/queries/proposals';
 import { isReportNotReady, useReportQuery } from '@/queries/report';
 import type { ReportView, VideoSource } from '@/types/api';
 import { useCoachTarget } from '@/layouts/coachTarget';
 import { parseId } from '@/utils/params';
-import { ItemScores } from './components/ItemScores';
+import { CoachingCards } from './components/CoachingCards';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
-import { OverallVerdict } from './components/OverallVerdict';
+import { PracticeDialog } from './components/PracticeDialog';
+import { ReportDetail } from './components/ReportDetail';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
-import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
+import { messageRows } from './coachingRules';
 import { pickProblems, printTitle } from './reportRules';
 import { usePrintTitle } from './usePrintTitle';
 import styles from './ReportPage.module.css';
@@ -53,6 +54,7 @@ export function ReportPage() {
 function Report({ proposalId, report }: { proposalId: number; report: ReportView }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoFailed, setVideoFailed] = useState(false); // 영상을 끝내 못 불러와 안내 문구를 보여 주는 중
+  const [practiceMessageId, setPracticeMessageId] = useState<string | null>(null); // 다시 말하기 창을 연 메시지
   const { data: attempts } = useAttemptsQuery(proposalId);
   const videoSource =
     attempts?.find((attempt) => attempt.attemptId === report.header.attemptId)?.videoSource ?? null;
@@ -78,7 +80,17 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
         report={report}
         videoSource={videoSource}
         video={{ ref: videoRef, failed: videoFailed, onFailedChange: setVideoFailed, onSeek: seek }}
+        onPractice={setPracticeMessageId}
       />
+      {practiceMessageId !== null && (
+        <PracticeDialog
+          messageId={practiceMessageId}
+          messageText={
+            messageRows(report).find((row) => row.messageId === practiceMessageId)?.text ?? null
+          }
+          onClose={() => setPracticeMessageId(null)}
+        />
+      )}
     </>
   );
 }
@@ -91,31 +103,28 @@ export interface ReportVideoControl {
   onSeek: (sec: number) => void;
 }
 
-// 리포트 본문: 종합 평가 → 영상 다시 보기 + 문제 구간 → 점수 → 항목별 점수와 근거 → 다음 연습 배너
-// 화면(Report)과 내보내기(ExportDocument)가 같이 씀
+// 리포트 본문: 고칠 것 세 장 → 영상 다시 보기 + 문제 구간 → 접힌 상세 → 다음 연습 배너
+// 화면(Report)과 내보내기(ExportDocument)가 같이 씀 — 내보내기는 상세를 펼친 채로, 다시 말하기 버튼 없이
 export function ReportSections({
   proposalId,
   report,
   videoSource,
   video,
+  onPractice = null,
 }: {
   proposalId: number;
   report: ReportView;
   videoSource: VideoSource | null; // 실시간 녹화·올린 영상 칩. 모르면 null
   video: ReportVideoControl | null;
+  onPractice?: ((messageId: string) => void) | null;
 }) {
   const { header } = report;
   const noop = () => undefined;
   const canSeek = video !== null && header.videoId !== null && !video.failed;
-  // 종합 평가의 '전략별' 탭에 쓸 제안 전략. 받기 전·못 받으면 null (전략을 고르라는 문구)
-  const { data: proposal } = useProposalQuery(proposalId);
+  const onSeek = video?.onSeek ?? noop;
   return (
     <div className={styles.page}>
-      <OverallVerdict
-        report={report}
-        strategy={proposal?.presentationStrategy ?? null}
-        printAll={video === null}
-      />
+      <CoachingCards report={report} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
       <VideoReview
         videoRef={video?.ref ?? null}
         videoId={video === null ? null : header.videoId}
@@ -125,16 +134,15 @@ export function ReportSections({
         videoSource={videoSource}
         problems={pickProblems(report.alerts)}
         slideTimeline={report.slideTimeline}
-        onSeek={video?.onSeek ?? noop}
+        onSeek={onSeek}
         showPlayer={video !== null}
       />
-      <ScoreSummary score={report.score} />
-      <ItemScores
-        items={report.items}
-        score={report.score}
-        evidence={report.evidence}
+      <ReportDetail
+        report={report}
         canSeek={canSeek}
-        onSeek={video?.onSeek ?? noop}
+        onSeek={onSeek}
+        onPractice={onPractice}
+        defaultOpen={video === null}
       />
       <NextPracticeBanner proposalId={proposalId} report={report} />
     </div>

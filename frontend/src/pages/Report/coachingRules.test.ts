@@ -1,0 +1,456 @@
+// 리포트 첫 화면 코칭 카드(최대 3장)와 상세의 규칙 (W-F2, 작업 명세 F3·C5·C9)
+import { describe, expect, it } from 'vitest';
+import { MOCK_REPORT } from '@/mocks/attempts';
+import type { ReportAlert } from '@/types/api';
+import {
+  checkRows,
+  coachingCards,
+  contextLabel,
+  messageRows,
+  observationText,
+} from './coachingRules';
+import type {
+  CoachingOutcome,
+  EmphasisRow,
+  Observation,
+  Plan,
+  ReportScenes,
+  ReportWithScenes,
+  SceneCard,
+  StructureCheck,
+} from './sceneTypes';
+
+const PAUSE: Plan = {
+  kind: 'PAUSE',
+  instruction: '"95% 이상"과 "미달 항목은" 사이에서 한 박자 쉬기',
+  anchorText: '95% 이상입니다',
+};
+
+function card(id: string, messageId: string | null, t0: number): SceneCard {
+  return {
+    id,
+    messageId,
+    t0,
+    t1: t0 + 5,
+    observation: `${id} 장면에서 말이 빨라졌어요`,
+    nextAction: `${id} 다음에는 숫자 앞에서 쉬세요`,
+    basis: null,
+    evidenceLevel: '측정',
+    confidenceBadge: '높음',
+  };
+}
+
+function emphasis(
+  messageId: string | null,
+  t0: number,
+  extra: Partial<EmphasisRow> = {},
+): EmphasisRow {
+  return {
+    messageId,
+    messageText: messageId === null ? null : `${messageId} 메시지 글`,
+    t0,
+    t1: t0 + 5,
+    cues: { loud: false, pauseAfter: true, pitch: null, gesture: null },
+    selectedPlan: null,
+    planObservation: null,
+    cuesExpected: 4,
+    cuesMeasurable: 2,
+    cuesObserved: 1,
+    observed: '문장 뒤에 쉬었어요',
+    loudDbDelta: 1.2,
+    pauseAfter: 0.6,
+    pitchDelta: null,
+    fillersBefore: 0,
+    rateRatio: 1.1,
+    pauseBefore: 0.4,
+    labels: [],
+    ...extra,
+  };
+}
+
+const OBSERVED: Observation = { status: 'OBSERVED', value: 0.7, unit: '초', reason: null };
+
+function scenes(partial: Partial<ReportScenes>): ReportScenes {
+  return {
+    coachingOutcomes: [],
+    cards: [],
+    emphasis: [],
+    captureCheck: null,
+    resolved: [],
+    ...partial,
+  };
+}
+
+function report(partial: Partial<ReportWithScenes>): ReportWithScenes {
+  return { ...MOCK_REPORT, ...partial };
+}
+
+const IMPROVE: ReportAlert = {
+  code: 'FAST_SPEECH',
+  type: 'improve',
+  item: 'speech_rate',
+  slide: 2,
+  startSec: 30,
+  endSec: 40,
+  text: null,
+  tip: null,
+};
+
+describe('coachingCards — 첫 화면 최대 3장', () => {
+  it('엔진 장면이 있으면 그 장면을 무엇·언제·다음 행동으로, 3장까지만', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [
+            card('a', 'M2', 10),
+            card('b', null, 50),
+            card('c', 'M4', 90),
+            card('d', 'M5', 120),
+          ],
+        }),
+      }),
+    );
+    expect(result.cards).toHaveLength(3);
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-b', 'scene-c']);
+    expect(result.cards[0]).toMatchObject({
+      source: 'scene',
+      messageId: 'M2',
+      t0: 10,
+      what: 'a 장면에서 말이 빨라졌어요',
+      next: 'a 다음에는 숫자 앞에서 쉬세요',
+      evidenceLevel: '측정',
+      confidenceBadge: '높음',
+    });
+  });
+
+  it('고른 목표와 연결된 장면을 먼저 — 그 장면에 목표와 관측을 붙임', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10), card('b', 'M1', 50)],
+          emphasis: [emphasis('M1', 50, { selectedPlan: PAUSE, planObservation: OBSERVED })],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-b', 'scene-a']);
+    expect(result.cards[0].plan).toEqual(PAUSE);
+    expect(result.cards[0].observation).toEqual(OBSERVED);
+    expect(result.cards[1].plan).toBeNull();
+  });
+
+  it('고른 목표에 장면 카드가 없으면 같은 메시지의 선택 결과가 한 자리 — 시각이 없으면 만들지 않음', () => {
+    const outcome: CoachingOutcome = {
+      messageId: 'M1',
+      selectedPlan: PAUSE,
+      planObservation: {
+        status: 'UNAVAILABLE',
+        value: null,
+        unit: null,
+        reason: '메시지 위치를 못 찾았어요',
+      },
+      t0: null,
+      t1: null,
+    };
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10), card('b', 'M4', 50), card('c', 'M5', 90)],
+          coachingOutcomes: [outcome],
+        }),
+      }),
+    );
+    expect(result.cards).toHaveLength(3);
+    expect(result.cards[0]).toMatchObject({
+      source: 'plan',
+      messageId: 'M1',
+      t0: null,
+      t1: null,
+      // 메시지 글은 리포트의 메시지 목록에서
+      messageText: '6개월 안에 전환',
+      next: PAUSE.instruction,
+    });
+    expect(result.cards.map((item) => item.key)).toEqual(['plan-M1', 'scene-a', 'scene-b']);
+  });
+
+  it('메시지가 같으면 한 번만 — 장면 두 장·emphasis와 outcome이 같은 메시지여도', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10), card('b', 'M2', 40)],
+          emphasis: [
+            emphasis('M3', 70, { selectedPlan: PAUSE, planObservation: OBSERVED }),
+            emphasis('M3', 75, { selectedPlan: PAUSE, planObservation: OBSERVED }),
+          ],
+          coachingOutcomes: [
+            { messageId: 'M3', selectedPlan: PAUSE, planObservation: OBSERVED, t0: 70, t1: 75 },
+          ],
+        }),
+      }),
+    );
+    expect(result.cards.map((item) => item.key)).toEqual(['plan-M3', 'scene-a']);
+    expect(result.cards[0].t0).toBe(70);
+  });
+
+  it('메시지 없는 장면은 구간이 같을 때만 한 번으로', () => {
+    const same = { ...card('b', null, 10) };
+    const result = coachingCards(
+      report({ scenes: scenes({ cards: [card('a', null, 10), same, card('c', null, 30)] }) }),
+    );
+    expect(result.cards.map((item) => item.key)).toEqual(['scene-a', 'scene-c']);
+  });
+
+  it('옛 리포트(scenes 없음)는 기존 요약 규칙(deliveryVerdict)을 3장 안에서', () => {
+    const result = coachingCards(
+      report({
+        scenes: undefined,
+        header: { ...MOCK_REPORT.header, overSec: 0 },
+        alerts: [
+          IMPROVE,
+          { ...IMPROVE, startSec: 60 },
+          { ...IMPROVE, code: 'FILLER', startSec: 80 },
+          { ...IMPROVE, code: 'GAZE_AWAY', startSec: 90 },
+          { ...IMPROVE, code: 'BODY_SWAY', startSec: 100 },
+        ],
+      }),
+    );
+    expect(result.cards.length).toBeLessThanOrEqual(3);
+    expect(result.cards.every((item) => item.source === 'summary')).toBe(true);
+    expect(result.cards[0].what).toContain('말이 빨라서 2번');
+    expect(result.cards[0].messageId).toBeNull();
+    expect(result.cards[0].t0).toBeNull();
+  });
+
+  it('장면 칸은 있어도 카드·목표가 없으면 요약 규칙으로', () => {
+    const result = coachingCards(
+      report({ scenes: scenes({ emphasis: [emphasis('M1', 10)] }), alerts: [IMPROVE] }),
+    );
+    expect(result.cards.length).toBeGreaterThan(0);
+    expect(result.cards.every((item) => item.source === 'summary')).toBe(true);
+    expect(result.cards.some((item) => item.what.includes('말이 빨라서 1번'))).toBe(true);
+  });
+
+  it('근거가 하나도 없으면 빈 상태 (카드 0장)', () => {
+    const result = coachingCards(
+      report({
+        scenes: null,
+        alerts: [],
+        header: { ...MOCK_REPORT.header, overSec: 0 },
+        metricRange: { ...MOCK_REPORT.metricRange, outside: [] },
+        evidence: { ...MOCK_REPORT.evidence, habits: null },
+      }),
+    );
+    expect(result.cards).toEqual([]);
+  });
+
+  it('찍기 점검에서 확인 안 된 것은 측정 보류 이유로 남김 (참고용은 뺌)', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10)],
+          captureCheck: {
+            badge: '일부 보류',
+            items: [
+              {
+                kind: 'face',
+                ok: false,
+                value: null,
+                message: '얼굴이 화면 밖이었어요',
+                informational: false,
+              },
+              {
+                kind: 'light',
+                ok: null,
+                value: null,
+                message: '조명은 참고만',
+                informational: true,
+              },
+              { kind: 'audio', ok: true, value: null, message: '소리 좋음', informational: false },
+            ],
+          },
+        }),
+      }),
+    );
+    expect(result.holds).toEqual(['얼굴이 화면 밖이었어요']);
+  });
+
+  it('화면 글자에 단서 세 숫자(4·2·0 같은 n/m)를 쓰지 않음', () => {
+    const result = coachingCards(
+      report({
+        scenes: scenes({
+          cards: [card('a', 'M2', 10)],
+          emphasis: [emphasis('M2', 10, { selectedPlan: PAUSE, planObservation: OBSERVED })],
+        }),
+      }),
+    );
+    const text = JSON.stringify(result.cards.map((item) => [item.what, item.next]));
+    expect(text).not.toMatch(/\d\/\d/);
+  });
+});
+
+describe('observationText — 고른 목표의 관측', () => {
+  it('관측됨·안 보임·판단 보류를 각각', () => {
+    expect(observationText(OBSERVED)).toBe('목표대로 했어요 · 0.7초');
+    expect(observationText({ status: 'NOT_OBSERVED', value: 0.21, unit: '초', reason: null })).toBe(
+      '이번에는 보이지 않았어요 · 0.2초',
+    );
+    expect(
+      observationText({
+        status: 'UNAVAILABLE',
+        value: null,
+        unit: null,
+        reason: '소리가 겹쳤어요',
+      }),
+    ).toBe('판단 보류 · 소리가 겹쳤어요');
+    expect(observationText({ status: 'UNAVAILABLE', value: null, unit: null, reason: null })).toBe(
+      '판단 보류 · 확인할 근거가 부족해요',
+    );
+    expect(observationText({ status: 'OBSERVED', value: true, unit: null, reason: null })).toBe(
+      '목표대로 했어요',
+    );
+  });
+});
+
+describe('contextLabel — 그 회차에 쓴 기준', () => {
+  it('request → 설득형, engagement → 청중 참여형, 그 밖·옛 리포트 → 공통', () => {
+    expect(contextLabel(['request'])).toBe('설득형 기준');
+    expect(contextLabel(['engagement'])).toBe('청중 참여형 기준');
+    expect(contextLabel([])).toBe('공통 기준');
+    expect(contextLabel(undefined)).toBe('공통 기준');
+  });
+});
+
+describe('checkRows — 유형별 확인 항목', () => {
+  const base: StructureCheck = {
+    id: 'P1',
+    label: '청중에게 질문',
+    pass: true,
+    quote: '여러분은 어떻게 생각하세요?',
+    rejected: '',
+    delivered: null,
+    total: null,
+  };
+
+  it('P1 뒤 쉼: 0초·양수·null을 각각 (0초도 잰 값)', () => {
+    const rows = checkRows(
+      report({
+        items: [
+          {
+            ...MOCK_REPORT.items[4],
+            checks: [
+              { ...base, waitAfterSec: 0 },
+              { ...base, id: 'P1b', waitAfterSec: 2.44 },
+              { ...base, id: 'P1c', waitAfterSec: null },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(rows.map((row) => row.wait)).toEqual([
+      '질문 뒤 바로 이어 말했어요 (0초)',
+      '질문 뒤 2.4초 기다렸어요',
+      '질문 뒤 쉼은 재지 못했어요',
+    ]);
+  });
+
+  it('P2 pass=null은 청중 반응 판단 보류, 감점 없음', () => {
+    const rows = checkRows(
+      report({
+        items: [
+          {
+            ...MOCK_REPORT.items[4],
+            checks: [{ ...base, id: 'P2', label: '청중 반응', pass: null }],
+          },
+        ],
+      }),
+    );
+    expect(rows[0]).toMatchObject({ status: '판단 보류', tone: 'neutral', wait: null });
+    expect(rows[0].note).toBe('혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.');
+  });
+
+  it('통과·안 됨·보류, 옛 리포트(checks 없음)는 빈 목록', () => {
+    const rows = checkRows(
+      report({
+        items: [
+          {
+            ...MOCK_REPORT.items[4],
+            checks: [
+              { ...base, id: 'R1', pass: true },
+              { ...base, id: 'R2', pass: false, quote: '' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(rows.map((row) => row.status)).toEqual(['확인됨', '안 됨']);
+    expect(rows[1].quote).toBeNull();
+    expect(checkRows(report({}))).toEqual([]);
+  });
+});
+
+describe('messageRows — 상세의 메시지별 결과', () => {
+  it('메시지마다 시각 또는 보류 사유, 고른 목표 — 단서 숫자는 없음', () => {
+    const rows = messageRows(
+      report({
+        scenes: scenes({
+          emphasis: [emphasis('M2', 96, { selectedPlan: PAUSE, planObservation: OBSERVED })],
+          coachingOutcomes: [
+            {
+              messageId: 'M1',
+              selectedPlan: PAUSE,
+              planObservation: {
+                status: 'UNAVAILABLE',
+                value: null,
+                unit: null,
+                reason: '정렬 실패',
+              },
+              t0: null,
+              t1: null,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(rows.map((row) => row.messageId)).toEqual(['M1', 'M2', 'M3', 'M4', 'M5']);
+    const [m1, m2, m3, m4] = rows;
+    // 목표의 관측은 보류여도, 메시지 판정이 찾은 말한 시각은 실제 값이라 그대로 씀
+    expect(m1).toMatchObject({ t0: 42.5, hold: null, plan: PAUSE });
+    expect(m1.observation?.reason).toBe('정렬 실패');
+    expect(m2).toMatchObject({ t0: 96, hold: null, observed: '문장 뒤에 쉬었어요', plan: PAUSE });
+    expect(m3).toMatchObject({ t0: null, hold: '말하지 않은 메시지예요' });
+    // emphasis가 없으면 메시지 판정의 말한 시각
+    expect(m4).toMatchObject({ t0: 150.2, observed: null, plan: null });
+  });
+
+  it('목표를 골랐는데 시각을 하나도 못 찾으면 그 관측의 보류 사유', () => {
+    const rows = messageRows(
+      report({
+        evidence: { ...MOCK_REPORT.evidence, messages: null },
+        scenes: scenes({
+          coachingOutcomes: [
+            {
+              messageId: 'M7',
+              selectedPlan: PAUSE,
+              planObservation: {
+                status: 'UNAVAILABLE',
+                value: null,
+                unit: null,
+                reason: '정렬 실패',
+              },
+              t0: null,
+              t1: null,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ messageId: 'M7', t0: null, hold: '정렬 실패' }),
+    ]);
+  });
+
+  it('메시지를 안 정했고 장면도 없으면 빈 목록', () => {
+    expect(
+      messageRows(report({ evidence: { ...MOCK_REPORT.evidence, messages: null }, scenes: null })),
+    ).toEqual([]);
+  });
+});
