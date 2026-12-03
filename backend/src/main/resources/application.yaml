@@ -36,6 +36,9 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+proposal-cleanup: # 제안 삭제 뒤 남은 정리 작업(파일·Q&A 발표 지우기 실패분) 다시 시도 (ProposalCleanup)
+  retry-interval-ms: 300000 # 5분마다 때가 된 작업을 집음
+
 storage: # 영상·timeline(그리고 나중에 문서) 저장소. 로컬은 폴더, 배포는 S3 (배포 환경 변수 STORAGE_S3_ENABLED=true)
   s3:
     enabled: ${STORAGE_S3_ENABLED:false}
