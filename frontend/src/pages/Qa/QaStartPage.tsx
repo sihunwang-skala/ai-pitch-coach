@@ -3,7 +3,7 @@
 // AI가 만든 질문 목록은 보여 주지 않음 — 미리 보면 외워서 답하게 됨 (11/24)
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { Loading, PageHero } from '@/components';
+import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -14,6 +14,7 @@ import { useProposalQuery } from '@/queries/proposals';
 import type { MyQuestion } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { QaLocked } from './components/QaLocked';
+import { QaStartSkeleton, QuestionRowsSkeleton } from './components/QaStartSkeleton';
 import styles from './QaStartPage.module.css';
 import {
   MAX_QUESTION_LENGTH,
@@ -96,17 +97,26 @@ function QaStart({ proposalId }: { proposalId: number }) {
     save.mutate(withRemoved(questions, question.id));
   }
 
-  // 회차 목록을 받는 동안에는 기다림 — 시작 전 화면이 잠깐 보였다가 잠김 화면으로 바뀌지 않게
-  if (attempts.isPending) return <Loading />;
+  // 위 제목 줄은 받는 중에도 그대로 보여 줌
+  const hero = {
+    eyebrow: <ProposalSwitch proposalId={proposalId} />,
+    title: '질의응답 연습',
+    subtitle: 'AI 평가위원이 음성으로 묻고, 발표자가 음성으로 답해요.',
+  };
+
+  // 회차 목록을 받는 동안에는 카드 자리를 회색으로 — 시작 전 화면이 잠깐 보였다가 잠김 화면으로 바뀌지 않게
+  if (attempts.isPending) {
+    return (
+      <PageHero {...hero}>
+        <QaStartSkeleton />
+      </PageHero>
+    );
+  }
   // 끝낸 발표 리허설이 없으면 시작 전 화면 대신 잠김 화면 (판단은 qaLock.ts)
   if (isQaLocked(attempts.data)) return <QaLocked proposalId={proposalId} />;
 
   return (
-    <PageHero
-      eyebrow={<ProposalSwitch proposalId={proposalId} />}
-      title="질의응답 연습"
-      subtitle="AI 평가위원이 음성으로 묻고, 발표자가 음성으로 답해요."
-    >
+    <PageHero {...hero}>
       <div className={styles.page}>
         {/* 진행 방법 */}
         <section className={styles.card}>
@@ -194,7 +204,8 @@ function QaStart({ proposalId }: { proposalId: number }) {
                 {save.error.message}
               </p>
             )}
-            {myQuestions.isPending && <p className={styles.empty}>질문을 불러오고 있어요.</p>}
+            {/* 받는 중: 질문 줄 자리를 회색으로 */}
+            {myQuestions.isPending && <QuestionRowsSkeleton />}
             {myQuestions.isSuccess && questions.length === 0 && (
               <p className={styles.empty}>아직 추가한 질문이 없어요.</p>
             )}
