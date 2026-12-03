@@ -24,10 +24,10 @@ import { formatClock } from '@/utils/duration';
 import { parseId } from '@/utils/params';
 import { AnalysisDialog } from './components/AnalysisDialog';
 import { LiveConfirmDialog } from './components/LiveConfirmDialog';
-import { ExternalAiChoice } from './ExternalAiChoice';
 import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
 import { RoundAction } from './components/RoundAction';
+import { ExternalAiChoice } from './ExternalAiChoice';
 import {
   getLiveControls,
   isTakeAtRisk,
