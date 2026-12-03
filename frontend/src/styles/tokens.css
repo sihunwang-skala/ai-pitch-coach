@@ -177,11 +177,11 @@
   --size-report-player: 560px; /* 다시 보기 영상 너비 (16:9) */
   --font-card-title: 17px; /* v4 카드 제목 */
   /* 리포트 첫 화면 '이번 회차에서 고칠 것' (12/3 인서 님 참고 화면) */
-  --font-coach-title: 24px; /* 카드 제목 */
-  --font-coach-headline: 28px; /* 칸의 굵은 행동 제목 */
-  --font-coach-meta: 18px; /* 분류·시각·다시 연습하기 */
-  --font-coach-body: 17px; /* 회색 한 문장·구간 듣기 */
-  --size-coach-icon: 28px; /* 분류 아이콘 */
+  --font-coach-title: 22px; /* 카드 제목 */
+  --font-coach-headline: 22px; /* 칸의 굵은 행동 제목 */
+  --font-coach-meta: 15px; /* 분류·시각·다시 연습하기 */
+  --font-coach-body: 15px; /* 회색 한 문장·구간 듣기 */
+  --size-coach-icon: 22px; /* 분류 아이콘 */
   --color-player-bg: #0f1217; /* 영상 칸 배경 */
   --size-select-icon: 16px; /* 회차 고르기 화살표 */
   --size-export-dialog: 520px; /* 리포트 내보내기 창 너비 */
