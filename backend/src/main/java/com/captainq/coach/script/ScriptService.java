@@ -181,14 +181,14 @@ public class ScriptService {
     /**
      * 발표 대본 올리기 (ScriptImporter): 장 번호 → 글을 그 장에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로).
      * 그 사이 자료를 다시 올려 장이 사라졌으면 그 장은 건너뜀. 넣은 장 수를 돌려줌.
-     * 대본 파일 이름과 올린 때를 제안에 남김 (다시 올리면 덮어씀) — 자료 올리기·제안 홈·내 제안 카드가 봄
+     * 한 장 이상 넣었을 때만 대본 파일 이름과 올린 때를 제안에 남김 (다시 올리면 덮어씀) — 자료 올리기·제안 홈·내 제안 카드가 봄.
+     * 0장이면(예: 3장짜리 자료에 [9장]만 있는 대본) 이전 기록을 그대로 둠 (#370 지원 님)
      */
     @Transactional
     public int importTexts(Long proposalId, String fileName, Map<Integer, String> texts) {
         // 제안을 잠금 — 스크립트를 다시 만드는 일(replaceSlides)·대본 지우기(clearImport)와 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-        proposal.recordScriptImport(fileName, LocalDateTime.now());
         int filled = 0;
         for (ScriptSlide slide : scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId)) {
             String text = texts.get(slide.getSlideNo());
@@ -196,6 +196,9 @@ public class ScriptService {
                 slide.edit(text);
                 filled += 1;
             }
+        }
+        if (filled > 0) {
+            proposal.recordScriptImport(fileName, LocalDateTime.now());
         }
         return filled;
     }

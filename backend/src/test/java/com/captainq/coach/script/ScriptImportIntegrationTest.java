@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 발표 대본 올리기 기록 (V13)을 진짜 Postgres에서: 올리면 파일 이름·올린 때가 남고(스크립트 importedFile · 제안 홈 · 내 제안 카드),
  * 다시 올리면 덮어쓰고, 지우면(DELETE …/script/import) 기록과 모든 장의 글이 비고, 발표 자료가 바뀌어 스크립트를 다시 만들어도 기록은 남음.
- * 남의 제안은 404. 엔진은 부르지 않음. Docker가 없으면 건너뜀
+ * 한 장도 못 넣은 대본(자료에 없는 장만)은 기록을 남기지 않고 이전 기록을 그대로 둠. 남의 제안은 404. 엔진은 부르지 않음. Docker가 없으면 건너뜀
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
@@ -145,6 +145,39 @@ class ScriptImportIntegrationTest {
         assertScriptImported(owner, id, true);
     }
 
+    @Test
+    void 한_장도_못_넣은_대본은_기록을_남기지_않고_이전_기록을_그대로_둠() throws Exception {
+        Cookie owner = login(5);
+        long id = proposalWithSlides(owner, "0장 대본");
+
+        // 처음부터 0장: 2장짜리 자료에 [9장]만 있는 대본 → 200이지만 기록 없음, ② 미완료
+        mvc.perform(multipart(importPath(id)).file(scriptFile("9장 대본.txt", "[9장]\n없는 장 대본")).cookie(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filledCount").value(0))
+                .andExpect(jsonPath("$.ignoredSlideNos[0]").value(9));
+        mvc.perform(get(scriptPath(id)).cookie(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.importedFile").isEmpty())
+                .andExpect(jsonPath("$.slides[0].text").value(""));
+        assertScriptImported(owner, id, false);
+
+        // 한 번 올린 뒤 0장 대본: 이전 기록(파일 이름·올린 때)과 글이 그대로
+        importScript(owner, id, "대본.txt", "[슬라이드 1]\n첫 장 대본");
+        String before = mvc.perform(get(scriptPath(id)).cookie(owner))
+                .andReturn().getResponse().getContentAsString();
+        String beforeAt = JsonPath.read(before, "$.importedFile.importedAt");
+
+        mvc.perform(multipart(importPath(id)).file(scriptFile("9장 대본.txt", "[9장]\n없는 장 대본")).cookie(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filledCount").value(0));
+        mvc.perform(get(scriptPath(id)).cookie(owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.importedFile.fileName").value("대본.txt"))
+                .andExpect(jsonPath("$.importedFile.importedAt").value(beforeAt))
+                .andExpect(jsonPath("$.slides[0].text").value("첫 장 대본"));
+        assertScriptImported(owner, id, true);
+    }
+
     // 발표 자료(2장, 그림은 만들지 않은 것으로 끝냄)와 그 자료로 만든 스크립트 줄 2개가 있는 제안
     private long proposalWithSlides(Cookie owner, String title) throws Exception {
         long id = createProposal(owner, title);
@@ -161,9 +194,11 @@ class ScriptImportIntegrationTest {
     }
 
     private void importScript(Cookie owner, long id, String fileName, String text) throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", fileName, MediaType.TEXT_PLAIN_VALUE,
-                text.getBytes(StandardCharsets.UTF_8));
-        mvc.perform(multipart(importPath(id)).file(file).cookie(owner)).andExpect(status().isOk());
+        mvc.perform(multipart(importPath(id)).file(scriptFile(fileName, text)).cookie(owner)).andExpect(status().isOk());
+    }
+
+    private static MockMultipartFile scriptFile(String fileName, String text) {
+        return new MockMultipartFile("file", fileName, MediaType.TEXT_PLAIN_VALUE, text.getBytes(StandardCharsets.UTF_8));
     }
 
     // 제안 홈과 내 제안 카드가 같은 값을 주는지
