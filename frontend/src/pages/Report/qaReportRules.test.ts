@@ -159,7 +159,7 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     ]);
   });
 
-  it('넣고 나면 +로 고른 줄은 칸에서 빠지고, 답하지 못한 질문은 넣었다고 표시', () => {
+  it('넣고 나면 +로 고른 줄도 답하지 못한 질문도 그 자리에 넣었다고 표시', () => {
     let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
     picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
     const after = afterAdd(picks, ['보안 인증은요?', '교육은 몇 번 하나요?']);
@@ -167,8 +167,21 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     expect(nextRows(picking, after).map((row) => [row.question, row.state, row.sub])).toEqual([
       ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
       ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
+      ['보안 인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
     ]);
     expect(pickState(picking, after, '보안 인증은요?')).toBe('added');
+  });
+
+  it('답하지 못한 질문이 없어도 +로 고른 질문을 넣은 뒤 그 줄이 남는다 (칸이 사라져 바뀐 것처럼 보였음)', () => {
+    const noMissed: QaReport = { ...picking, unanswered: [] };
+    const picks = togglePick(noMissed, NO_PICKS, '보안 인증은요?');
+    const after = afterAdd(picks, ['보안 인증은요?']);
+    const rows = nextRows(noMissed, after);
+    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
+      ['보안 인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
+    ]);
+    expect(questionsToAdd(rows)).toEqual([]);
+    expect(pickedCount(rows)).toBe(1);
   });
 
   it("칸 제목의 수는 +로 고르거나 넣은 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
@@ -177,7 +190,7 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
     expect(pickedCount(nextRows(picking, picks))).toBe(2);
     const after = afterAdd(picks, ['교육은 몇 번 하나요?']);
-    expect(pickedCount(nextRows(picking, after))).toBe(1); // 넣은 줄도 셈 (+로 고른 줄은 넣으면 칸에서 빠짐)
+    expect(pickedCount(nextRows(picking, after))).toBe(1); // 넣은 줄도 셈 (afterAdd가 넣지 않은 고르기는 비움)
   });
 
   it("'다시 나오는 질문' 칸은 내가 넣은 질문이 있을 때만 보인다", () => {

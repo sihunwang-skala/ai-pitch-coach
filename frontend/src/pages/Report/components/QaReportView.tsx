@@ -60,7 +60,7 @@ export function QaReportView({
       {
         onSuccess: (next) => {
           setComingBack(next);
-          setPicks((current) => afterAdd(current, questions)); // 넣은 줄은 '다시 나오는 질문'으로 감
+          setPicks((current) => afterAdd(current, questions)); // 넣은 줄은 그 자리에 넣은 상태로 남음
           showToast(`${questions.length}개를 다음 연습에 넣었어요`);
         },
         onError: (error) => showToast(error.message),
