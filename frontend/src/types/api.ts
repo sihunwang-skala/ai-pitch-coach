@@ -948,6 +948,25 @@ export interface LoginRequest {
   password: string;
 }
 
+// ── 계정 설정 (QA 피드백 16번) ──
+// PATCH /api/auth/me — 이름 바꾸기 (응답은 AuthUser). 빈 이름·50자 넘음은 400 INVALID_INPUT
+export interface UpdateMeRequest {
+  name: string;
+}
+
+// PUT /api/auth/me/password — 비밀번호 바꾸기 (204). 이메일로 가입한 계정만
+// 지금 비밀번호가 틀리면 400 PASSWORD_MISMATCH · 구글 계정은 409 PASSWORD_NOT_SET · 새 비밀번호 규칙은 가입과 같음(400 INVALID_INPUT)
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+// DELETE /api/auth/me — 회원 탈퇴 (204, 쿠키도 지움). 이메일 계정은 password를 보냄(틀리면 400 PASSWORD_MISMATCH)
+// 구글 계정은 password 없이. 분석 중인 회차가 있으면 409 ACCOUNT_ANALYZING
+export interface WithdrawRequest {
+  password?: string;
+}
+
 // ── 질의응답 리포트 (GET /api/proposals/{proposalId}/qa/report) — 백엔드 #193 · Q&A 서버 #188 ──
 // 마지막으로 분석이 끝난 회차의 발표에서 마지막 연습 하나. 채점 중이면 GRADING → 1~2초 뒤 다시 받음
 // READY: report 있음 · GRADING: 채점 중 · FAILED: 마지막 연습 리포트를 만들지 못함 · NONE: 끝난 연습이 아직 없음

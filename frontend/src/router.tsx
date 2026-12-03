@@ -6,7 +6,9 @@ import { ProposalLayout } from '@/layouts/ProposalLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { RequireAuth } from '@/layouts/RequireAuth';
 import { RootPage } from '@/layouts/RootPage';
+import { AccountSettingsPage } from '@/pages/Settings/AccountSettingsPage';
 import { AuthCallbackPage } from '@/pages/AuthCallback/AuthCallbackPage';
+import { NotificationSettingsPage } from '@/pages/Settings/NotificationSettingsPage';
 import { ComparePage } from '@/pages/Compare/ComparePage';
 import { DeviceCheckPage } from '@/pages/DeviceCheck/DeviceCheckPage';
 import { DocumentsPage } from '@/pages/Documents/DocumentsPage';
@@ -48,6 +50,8 @@ export const router = createBrowserRouter([
         element: <MainLayout />,
         children: [
           { path: '/proposals', element: <ProposalsPage /> }, // 승민
+          { path: '/settings/account', element: <AccountSettingsPage /> }, // 인서 — 계정 설정 (QA 피드백 16번)
+          { path: '/settings/notifications', element: <NotificationSettingsPage /> }, // 인서 — 알림 설정
           { path: '*', element: <NotFoundPage /> },
         ],
       },

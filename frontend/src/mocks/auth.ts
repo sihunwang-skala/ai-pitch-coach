@@ -1,7 +1,15 @@
 // 로그인·회원가입 개발용 가짜 데이터 — 백엔드 /api/auth 응답과 같은 모양 (새로 고치면 가입한 계정은 사라짐)
 import { ApiError } from '@/api/client';
 import { MOCK_ACCOUNTS } from '@/mocks/user';
-import type { AuthUser, LoginRequest, SignupRequest, SocialProvider } from '@/types/api';
+import type {
+  AuthUser,
+  ChangePasswordRequest,
+  LoginRequest,
+  SignupRequest,
+  SocialProvider,
+  UpdateMeRequest,
+  WithdrawRequest,
+} from '@/types/api';
 
 interface MockUser extends AuthUser {
   password: string | null; // 간편 로그인 계정은 비밀번호 없음
@@ -77,5 +85,71 @@ export function mockLogin(body: LoginRequest): Promise<AuthUser> {
 }
 
 export function mockLogout(): Promise<void> {
+  return delay(undefined);
+}
+
+// ── 계정 설정 ── 진짜 서버는 쿠키로 사용자를 앎. 가짜는 브라우저에 저장한 로그인(lib/session.ts와 같은 칸)을 읽음
+const SESSION_KEY = 'captainq.session';
+const UNAUTHORIZED = () => new ApiError(401, 'UNAUTHORIZED', '로그인이 필요해요');
+const PASSWORD_MISMATCH = () => new ApiError(400, 'PASSWORD_MISMATCH', '비밀번호가 맞지 않아요');
+
+function sessionUser(): AuthUser | null {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(SESSION_KEY) ?? 'null');
+    if (typeof value !== 'object' || value === null || !('user' in value)) return null;
+    return value.user as AuthUser;
+  } catch {
+    return null;
+  }
+}
+
+// 지금 로그인한 가짜 사용자. 새로 고쳐서 목록에 없는 계정(구글·새로 가입)은 로그인 정보로 다시 넣음 (비밀번호는 모름 = null)
+function currentMockUser(): MockUser | null {
+  const user = sessionUser();
+  if (user === null) return null;
+  const found = getUsers().find((item) => item.userId === user.userId);
+  if (found !== undefined) return found;
+  const restored: MockUser = { ...user, password: null };
+  users.push(restored);
+  return restored;
+}
+
+// 비밀번호를 모르는 이메일 계정(새로 고쳐서 가입 정보가 사라짐)은 아무 비밀번호나 맞다고 봄
+function passwordMatches(user: MockUser, password: string | undefined): boolean {
+  if (user.password === null) return password !== undefined && password !== '';
+  return user.password === password;
+}
+
+export function mockUpdateMe(body: UpdateMeRequest): Promise<AuthUser> {
+  const user = currentMockUser();
+  if (user === null) return Promise.reject(UNAUTHORIZED());
+  const name = body.name.trim();
+  if (name === '' || name.length > 50) {
+    return Promise.reject(new ApiError(400, 'INVALID_INPUT', '이름을 확인해 주세요'));
+  }
+  user.name = name;
+  return delay(toAuthUser(user));
+}
+
+export function mockChangePassword(body: ChangePasswordRequest): Promise<void> {
+  const user = currentMockUser();
+  if (user === null) return Promise.reject(UNAUTHORIZED());
+  if (user.provider !== 'EMAIL') {
+    return Promise.reject(
+      new ApiError(409, 'PASSWORD_NOT_SET', '구글로 가입한 계정은 비밀번호를 바꿀 수 없어요'),
+    );
+  }
+  if (!passwordMatches(user, body.currentPassword)) return Promise.reject(PASSWORD_MISMATCH());
+  user.password = body.newPassword;
+  return delay(undefined);
+}
+
+export function mockWithdraw(body: WithdrawRequest): Promise<void> {
+  const user = currentMockUser();
+  if (user === null) return Promise.reject(UNAUTHORIZED());
+  if (user.provider === 'EMAIL' && !passwordMatches(user, body.password)) {
+    return Promise.reject(PASSWORD_MISMATCH());
+  }
+  users.splice(users.indexOf(user), 1);
   return delay(undefined);
 }

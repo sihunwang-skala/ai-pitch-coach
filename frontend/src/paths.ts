@@ -17,6 +17,8 @@ export const paths = {
 
   // 제안 밖
   proposals: () => '/proposals',
+  accountSettings: () => '/settings/account', // 헤더 프로필 메뉴 '계정 설정'
+  notificationSettings: () => '/settings/notifications', // 헤더 프로필 메뉴 '알림 설정'
 
   // 제안 안 — 상단 메뉴 순서 (홈 · 자료 올리기 · 발표 스크립트 · 발표 리허설 · 질의응답 연습 · 리포트)
   home: (proposalId: number) => `/proposals/${proposalId}`,

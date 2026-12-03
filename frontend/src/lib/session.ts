@@ -11,6 +11,7 @@ import type { AuthUser } from '@/types/api';
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
 const STORAGE_KEY = 'captainq.session';
 const listeners = new Set<() => void>();
+let signedOutPath: string | null = null; // getSignedOutPath
 
 export type StoredSession = { kind: 'server'; user: AuthUser };
 
@@ -84,7 +85,9 @@ function save(session: StoredSession): boolean {
 }
 
 // 이 브라우저의 로그인 상태와 조회 결과를 지움 (서버 쿠키는 건드리지 않음)
-function clearSession() {
+// nextPath: 지운 뒤 RequireAuth가 보낼 곳 (null = 로그인 화면)
+function clearSession(nextPath: string | null = null) {
+  signedOutPath = nextPath;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
@@ -98,6 +101,25 @@ function clearSession() {
 export function saveServerSession(user: AuthUser): boolean {
   resetUserData();
   return save({ kind: 'server', user });
+}
+
+// 계정 설정에서 이름을 바꾼 뒤: 같은 사람이면 화면에 보일 정보만 최신으로 (조회 결과는 그대로 둠)
+// 그사이 다른 계정으로 바뀌었으면 덮지 않음
+export function updateSessionUser(user: AuthUser): void {
+  const stored = parseSession(getSessionRaw());
+  if (stored === null || stored.user.userId !== user.userId) return;
+  save({ kind: 'server', user });
+}
+
+// 서버에서 로그인이 이미 끝났을 때(회원 탈퇴 뒤, 계정 설정 요청이 401) 이 브라우저의 로그인과 조회 결과를 지움
+// nextPath: 로그인이 지워진 뒤 RequireAuth가 보낼 곳 (회원 탈퇴 = 랜딩). 없으면 로그인 화면
+export function forgetSession(nextPath?: string): void {
+  clearSession(nextPath ?? null);
+}
+
+// 로그인이 지워진 뒤 RequireAuth가 보낼 곳. null이면 로그인 화면 (다른 이유로 로그인이 지워지면 다시 null)
+export function getSignedOutPath(): string | null {
+  return signedOutPath;
 }
 
 export type SignInResult = 'ok' | 'wrong';
