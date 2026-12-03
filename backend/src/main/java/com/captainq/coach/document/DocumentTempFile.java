@@ -1,24 +1,62 @@
 package com.captainq.coach.document;
 
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * 저장소에서 받아 둔 문서 원본의 임시 파일 (DocumentStorage.readToTempFile). 다 쓰면 close로 지움 → try-with-resources로 씀.
- * 문서는 300MB까지라 byte[]로 메모리에 올리지 않고 디스크에 받아 둔 뒤 파일 그대로 열거나 보냄 (배포 백엔드 메모리 1536Mi)
- */
+/** A private file and, for downloaded documents, its reservation until the last consumer closes it. */
 @Slf4j
-public record DocumentTempFile(Path path) implements AutoCloseable {
+public final class DocumentTempFile implements AutoCloseable {
+    private static final Semaphore DOWNLOADS = new Semaphore(2);
+    private final Path path;
+    private final boolean reserved;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    public DocumentTempFile(Path path) {
+        this(path, false);
+    }
+
+    private DocumentTempFile(Path path, boolean reserved) {
+        this.path = path;
+        this.reserved = reserved;
+    }
+
+    public Path path() {
+        return path;
+    }
+
+    static DocumentTempFile download(String extension) {
+        if (!DOWNLOADS.tryAcquire()) {
+            throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        }
+        try {
+            return new DocumentTempFile(Files.createTempFile("document-", extension.isEmpty() ? ".tmp" : extension), true);
+        } catch (IOException | SecurityException e) {
+            DOWNLOADS.release();
+            throw new BusinessException(ErrorCode.DOCUMENT_READ_FAILED);
+        } catch (RuntimeException | Error e) {
+            DOWNLOADS.release();
+            throw e;
+        }
+    }
 
     @Override
     public void close() {
-        deleteQuietly(path);
+        if (closed.compareAndSet(false, true)) {
+            try {
+                deleteQuietly(path);
+            } finally {
+                if (reserved) DOWNLOADS.release();
+            }
+        }
     }
 
-    // 못 지워도 던지지 않음 — 임시 파일 하나 때문에 요청이 실패하면 안 됨 (컨테이너가 다시 뜨면 사라짐)
     static void deleteQuietly(Path path) {
         try {
             Files.deleteIfExists(path);

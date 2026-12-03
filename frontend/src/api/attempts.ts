@@ -9,6 +9,7 @@ import {
   mockGetReport,
   mockImportFromEngine,
   mockStartAnalysis,
+  mockSaveRecording,
 } from '@/mocks/attempts';
 import type {
   AttemptCreateRequest,
@@ -27,13 +28,17 @@ const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 export function createAttempt(
   proposalId: number,
   videoSource: VideoSource,
+  storeOnly = false,
 ): Promise<AttemptStatusResponse> {
-  if (USE_MOCK) return mockCreateAttempt(videoSource);
+  if (USE_MOCK) return mockCreateAttempt(videoSource, proposalId);
   const body: AttemptCreateRequest = { videoSource };
-  return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return api<AttemptStatusResponse>(
+    `/api/proposals/${proposalId}/attempts${storeOnly ? '?storeOnly=true' : ''}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 // 회차 목록 — 회차 번호순 (리포트의 회차 선택, 홈의 회차별 그래프)
@@ -48,16 +53,36 @@ export function startAnalysis(
   proposalId: number,
   attemptId: number,
   videoId: number,
-  timeline: Blob,
+  timeline: Blob | null,
 ): Promise<AttemptStatusResponse> {
   if (USE_MOCK) return mockStartAnalysis(attemptId);
   const form = new FormData();
   form.append('videoId', String(videoId));
-  form.append('timeline', timeline, 'timeline.json');
+  if (timeline !== null) form.append('timeline', timeline, 'timeline.json');
   return api<AttemptStatusResponse>(`/api/proposals/${proposalId}/attempts/${attemptId}/analyze`, {
     method: 'POST',
+    headers: { 'X-External-AI-Consent': 'true' },
     body: form,
   });
+}
+
+export function saveRecording(
+  proposalId: number,
+  attemptId: number,
+  videoId: number,
+  timeline: Blob,
+) {
+  if (USE_MOCK) return mockSaveRecording(attemptId, videoId);
+  const form = new FormData();
+  form.append('videoId', String(videoId));
+  form.append('timeline', timeline, 'timeline.json');
+  return api<AttemptStatusResponse>(
+    `/api/proposals/${proposalId}/attempts/${attemptId}/recording`,
+    {
+      method: 'POST',
+      body: form,
+    },
+  );
 }
 
 // 5단계: 상태 확인 — 분석 중 화면이 5초마다 부름. DONE이면 리포트로, FAILED면 failReason을 보여 줌

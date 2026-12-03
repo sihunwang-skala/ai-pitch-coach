@@ -14,6 +14,7 @@ public record ProposalSummaryResponse(
         String clientName,
         LocalDate presentationDate,
         int currentStep,        // 준비 단계 1~4 (ProposalProgress — 제안 홈과 같은 규칙)
+        boolean scriptImported, // 발표 대본을 올렸는지 (카드의 ② 발표 스크립트 ✓, 제안 홈 scriptImported와 같음)
         ProposalStatus status,  // 발표일이 지났으면 COMPLETED ('지난 발표'). 발표 당일까지는 IN_PROGRESS
         Integer latestScore,    // 가장 최근 끝난 회차의 발표 점수(100점). 리허설 전이면 null
         Integer supplementCount,
@@ -30,6 +31,7 @@ public record ProposalSummaryResponse(
                 proposal.getClientName(),
                 date,
                 progress.currentStep(),
+                proposal.isScriptImported(),
                 past ? ProposalStatus.COMPLETED : ProposalStatus.IN_PROGRESS,
                 progress.latestScore(),
                 null,

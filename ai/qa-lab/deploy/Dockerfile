@@ -7,8 +7,9 @@ COPY deploy/requirements-service.txt .
 RUN pip install --no-cache-dir -r requirements-service.txt
 # only the code: never .env, data/ or results/
 COPY qa_lab ./qa_lab
-RUN useradd --system --uid 10001 qa
+RUN useradd --system --uid 10001 qa && install -d -o qa /var/lib/qa-usage
 USER 10001
+ENV QA_VOICE_USAGE_DB=/var/lib/qa-usage/usage.sqlite3
 ENV PYTHONUNBUFFERED=1 QA_HOST=0.0.0.0 QA_PORT=8080 QA_USAGE_FILE=/tmp/openai_usage.json
 EXPOSE 8080
 CMD ["python", "-m", "qa_lab.service"]

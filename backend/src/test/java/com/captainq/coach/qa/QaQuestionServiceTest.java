@@ -44,7 +44,7 @@ class QaQuestionServiceTest {
     @Test
     void 목록_전체를_지우고_보낸_순서대로_앞뒤_공백을_빼서_저장함() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
-        QaQuestionsUpdateRequest request = new QaQuestionsUpdateRequest(List.of(
+        QaQuestionsUpdateRequest request = new QaQuestionsUpdateRequest(List.of(), List.of(
                 new Item("  전담 PM의 유사 사업 경험은 몇 건인가요?  "),
                 new Item("보안 인증은 언제 받나요?")));
 
@@ -67,10 +67,25 @@ class QaQuestionServiceTest {
     }
 
     @Test
+    void staleSnapshotDoesNotReplaceAnotherEditorsQuestions() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        QaQuestion stored = mock(QaQuestion.class);
+        when(stored.getId()).thenReturn(18L);
+        when(qaQuestionRepository.findAllByProposalIdOrderByOrderNoAsc(7L)).thenReturn(List.of(stored));
+
+        var stale = new QaQuestionsUpdateRequest(List.of(17L), List.of(new Item("늦은 저장")));
+        assertThatThrownBy(() -> service.updateQuestions(7L, stale))
+                .isInstanceOf(BusinessException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.QA_QUESTIONS_CHANGED);
+        verify(qaQuestionRepository, never()).deleteAllByProposalId(anyLong());
+        verify(qaQuestionRepository, never()).saveAll(anyList());
+    }
+
+    @Test
     void 빈_목록을_보내면_모두_지우고_빈_목록을_돌려줌() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
 
-        List<QaQuestionResponse> result = service.updateQuestions(7L, new QaQuestionsUpdateRequest(List.of()));
+        List<QaQuestionResponse> result = service.updateQuestions(7L, new QaQuestionsUpdateRequest(List.of(), List.of()));
 
         verify(qaQuestionRepository).deleteAllByProposalId(7L);
         assertThat(result).isEmpty();
@@ -80,7 +95,7 @@ class QaQuestionServiceTest {
     void 바꿀_때_없는_제안이면_PROPOSAL_NOT_FOUND이고_아무것도_지우지_않음() {
         when(proposalRepository.findByIdForUpdate(9L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.updateQuestions(9L, new QaQuestionsUpdateRequest(List.of())))
+        assertThatThrownBy(() -> service.updateQuestions(9L, new QaQuestionsUpdateRequest(List.of(), List.of())))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.PROPOSAL_NOT_FOUND);
         verify(qaQuestionRepository, never()).deleteAllByProposalId(anyLong());

@@ -45,7 +45,13 @@ uv pip install --python .venv-ocr/bin/python -r requirements-ocr.txt
 
 ```bash
 cd ai/analysis-engine
-.venv/bin/uvicorn server:app --port 8000
+ENGINE_LOCAL_NO_AUTH=1 .venv/bin/uvicorn server:app --host 127.0.0.1 --port 8000
+```
+
+로컬에서 API를 사용하는 시험 파일을 단독 실행할 때도 같은 설정을 한 명령에만 적용합니다.
+
+```bash
+ENGINE_LOCAL_NO_AUTH=1 .venv/bin/python tools/test_coaching_attach.py
 ```
 
 - 리허설 화면은 React 앱(`frontend/`)에서 제공한다.
@@ -94,7 +100,7 @@ cd ai/analysis-engine
 | `MEDIA_MAX_MB`, `MEDIA_TMP_DIR` | `3584`, `/tmp/engine-media` | `video_url`로 받을 때 크기 한도(MB=MiB, 백엔드 영상 3GiB + 여유 512MB)·임시 디스크. 3584는 임시 디스크(`engine-media`)가 8Gi 이상일 때 — 두 건이 동시에 받을 수 있어서. 디스크가 작으면 낮춰 둠 |
 | `EXTRACT_MAX_MB` | `320` | `/api/extract` RFP·제안서 크기 한도(MB=MiB, 백엔드 문서 300MB + 여유 20MB) |
 | `MAX_VIDEO_MIN` | `20` | 영상 길이 상한(분). 넘으면 받아 적기 전에 실패(`error.code` = `VideoTooLong`), `0`이면 끔 |
-| `ENGINE_TOKEN` | 없음(꺼짐) | 있으면 `/api/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). |
+| `ENGINE_TOKEN` | 배포 필수 | Kubernetes에서는 비어 있으면 시작을 거부한다. 로컬 무인증 개발은 루프백에서 ENGINE_LOCAL_NO_AUTH=1로 명시한다. 설정하면 `/api/` 요청에 `X-Engine-Token` 헤더가 같아야 함(다르거나 없으면 401). 예외: k8s 확인용 `GET /api/rubric`. 백엔드는 같은 값을 모든 엔진 호출에 붙임. 없으면 AI 코치 `POST /api/reports/{sid}/ask`는 403(꺼짐). |
 | `COVERAGE_LLM`, `COVERAGE_LLM_ROWS` | `on`, `40` | 배점 커버리지에서 요구사항 줄을 LLM으로 확인할지와 최대 줄 수. `off`면 낱말 비율로만 판정 |
 | `MORPH_TIMEOUT` | `60` | 말버릇 형태소 분석 제한 시간(초). 넘거나 실패하면 띄어쓰기 낱말로 대신 |
 

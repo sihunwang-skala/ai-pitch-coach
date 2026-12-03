@@ -6,6 +6,7 @@ const STARTED: ProposalHomeView = {
   presentationMinutes: 15,
   slidePageCount: 18,
   slidesUploaded: true,
+  scriptImported: true,
   analyzing: false,
   qaPracticed: false,
   attempts: [
@@ -63,6 +64,7 @@ const FRESH: ProposalHomeView = {
   presentationMinutes: 15,
   slidePageCount: null,
   slidesUploaded: false,
+  scriptImported: false,
   analyzing: false,
   qaPracticed: false,
   attempts: [],

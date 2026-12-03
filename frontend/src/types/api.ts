@@ -96,6 +96,7 @@ export interface ProposalSummary {
   presentationDate: string | null; // 날짜만, 예 '2026-11-28'
   // 지금 단계 — 서버가 제안 홈과 같은 규칙으로 계산 (자료 없으면 1, 리허설 전이면 3, 리허설을 했으면 4. 스크립트는 선택이라 2가 되지 않음)
   currentStep: ProposalStep;
+  scriptImported: boolean; // 발표 대본을 올렸는지 — 카드의 ② 발표 스크립트에 ✓ (제안 홈 scriptImported와 같음)
   status: ProposalStatus; // 발표일이 지나면 COMPLETED ('지난 발표'). 발표 당일까지는 IN_PROGRESS
   latestScore: number | null; // 가장 최근 끝난 회차의 발표 점수(100점). 리허설 전이면 null
   supplementCount: number | null; // 제안서 점검(4단계) 전까지 null
@@ -158,6 +159,7 @@ export interface AttemptStatusResponse {
 // 회차 목록의 한 줄 (GET /api/proposals/{proposalId}/attempts → 회차 번호순, 회차가 없으면 [])
 // 리포트의 회차 선택, 제안 홈의 회차별 막대·발표 시간 추이에 씀
 export interface AttemptSummary {
+  savedVideoId?: number | null;
   attemptId: number;
   attemptNo: number;
   status: AttemptStatus;
@@ -418,6 +420,7 @@ export interface ProposalHomeView {
   presentationMinutes: number | null; // 제한 시간(분)
   slidePageCount: number | null; // 발표 자료 장 수. 안 올렸거나 장 수를 모르면 null (올렸는지는 slidesUploaded)
   slidesUploaded: boolean;
+  scriptImported: boolean; // 발표 대본을 올렸는지 — ② 완료. 대본을 지웠으면 false
   analyzing: boolean; // 분석 중인 회차가 있는지
   qaPracticed: boolean; // 질의응답 연습을 한 번이라도 했는지 (저장된 질의응답 리포트가 있음) — ④ 완료
   attempts: HomeAttempt[]; // 분석이 끝난 회차, 회차 순
@@ -583,7 +586,11 @@ export type ScriptRewriteMode = 'REWRITE' | 'SHORTER' | 'TONE'; // 이 장 다�
 export interface ScriptKeyword {
   id: number;
   text: string; // 예 '무중단 전환'
-  slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열
+  slideNos: number[]; // 이 키워드가 들어간 장 번호. 어느 장에도 없으면 빈 배열 (키워드 확인 칸의 '들어 있음' 판정용)
+  // 사전 코칭을 띄울 장 (백엔드 #378). 글이 들어간 첫 장, 없으면 엔진이 메시지를 뽑을 때 정한 장(지금 대본에 있을 때만), 둘 다 아니면 null
+  // coaching-plan 응답의 slideNo와 같은 값. 엔진 메시지는 대본에 글자 그대로 없을 때가 많아서 slideNos로는 장을 못 정함
+  // 예전 백엔드(#378 전)는 이 칸이 없음(undefined) → slideNos로 정함. null은 '띄울 장 없음'
+  coachingSlideNo?: number | null;
   // 엔진 메시지 고정 ID('M3' 꼴 — 리포트·부분 연습·사전 코칭과 같은 ID). 백엔드 W-B8에서 더함 (#330 제안)
   // 예전 백엔드는 이 칸이 없음(undefined), 엔진 ID를 아직 못 받은 키워드는 null → 사전 코칭을 보여 주지 않음
   messageId?: string | null;
@@ -611,6 +618,13 @@ export interface ScriptView {
   keywords: ScriptKeyword[];
   estimatedTotalSec: number;
   limitSec: number | null; // 발표 제한 시간. 정하지 않았으면 null
+  importedFile: ScriptImportedFile | null; // 마지막으로 올린 발표 대본. 안 올렸거나 지웠으면 null
+}
+
+// 마지막으로 올린 발표 대본 — 파일은 저장하지 않아서 이름과 올린 때만 (자료 올리기의 '발표 대본' 줄)
+export interface ScriptImportedFile {
+  fileName: string;
+  importedAt: string; // 날짜+시간, 예 '2026-12-04T14:20:00'
 }
 
 export interface ScriptSlideUpdateRequest {
@@ -625,7 +639,9 @@ export interface ScriptRewriteRequest {
 // 발표 대본 올리기 (자료 올리기의 '발표 대본 (선택)', 12/3)
 // POST /api/proposals/{proposalId}/script/import  multipart file(txt·md·docx·pdf) → 응답 ScriptImportResult
 //   대본 파일은 저장하지 않고 글만 장마다 나눠 스크립트에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로)
+//   파일 이름과 올린 때는 남김 → ScriptView.importedFile (다시 올리면 덮어씀, 발표 자료가 바뀌어도 남음)
 //   실패: 409 SCRIPT_IMPORT_NO_SLIDES(발표 자료 없음) · 400 SCRIPT_IMPORT_UNSUPPORTED · SCRIPT_IMPORT_EMPTY · DOCUMENT_BROKEN
+// DELETE /api/proposals/{proposalId}/script/import  → 204. 대본 기록을 지우고 모든 장의 스크립트 글을 비움 (되돌릴 수 없음)
 export interface ScriptImportResult {
   slideCount: number; // 발표 자료 장 수
   filledCount: number; // 대본 글을 넣은 장 수
@@ -726,6 +742,7 @@ export interface MyQuestion {
 }
 
 export interface MyQuestionsUpdateRequest {
+  expectedIds: number[];
   questions: { text: string }[]; // id는 보내지 않음
 }
 

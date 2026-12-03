@@ -14,6 +14,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 SESS = ROOT / "data" / "sessions"
+sys.path.insert(0, str(ROOT))
+from analysis import timeline  # noqa: E402
 
 
 def norm(s):
@@ -62,7 +64,7 @@ def section_starts(words, secs):
 def summarize(sid, script_path):
     d = SESS / sid
     r = json.loads((d / "report.json").read_text())
-    tl = json.loads((d / "timeline.json").read_text())
+    tl = timeline.normalize(json.loads((d / "timeline.json").read_text()), r["duration"], stored=True)
     secs = load_script(script_path)
     starts = section_starts(r["words"], secs)
     dur = r["duration"]
@@ -72,12 +74,12 @@ def summarize(sid, script_path):
             nxt = next((x for x in starts[i + 1:] if x is not None), dur)
             starts[i] = (starts[i - 1] + nxt) / 2 if i else 0.0
     bounds = list(zip(starts, starts[1:] + [dur]))
-    ev, ser, frames = r["events"], r["series"], tl["frames"]
+    ev, ser, frames = r["events"], r["series"], tl.get("frames") or []
     rows = []
     for s, (a, b) in zip(secs, bounds):
         inn = lambda t: a <= t < b
         fr = [f for f in frames if inn(f["t"])]
-        face = np.mean([f["face"] for f in fr]) if fr else float("nan")
+        face = np.mean([bool(f.get("face")) for f in fr]) if fr else float("nan")
         away = sum(min(g["end"], b) - max(g["start"], a) for g in ev["gaze_away"] if g["end"] > a and g["start"] < b)
         sec = lambda key: [v for i, v in enumerate(ser[key]) if v is not None and inn(i + 0.5)]
         pitch = [p for p in sec("pitch") if p]

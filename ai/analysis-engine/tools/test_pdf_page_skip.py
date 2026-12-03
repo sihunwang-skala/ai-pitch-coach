@@ -11,7 +11,7 @@ from pypdf import PdfReader, PdfWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
-from analysis import pdf_fonts  # noqa: E402
+from analysis import pdf_fonts, document_worker  # noqa: E402
 
 
 def blank_pdf(pages):
@@ -30,7 +30,8 @@ def three_page_reader():
 def extract(pdf_bytes, fake_extract):
     client = TestClient(server.app)
     with mock.patch.object(pdf_fonts, "extract_page_text", side_effect=fake_extract), \
-            mock.patch.object(server.M, "hangul_garbled", return_value=None):
+            mock.patch.object(server.M, "hangul_garbled", return_value=None), \
+            mock.patch.object(server, "_run_document_worker", document_worker.process):
         return client.post("/api/extract", files={"file": ("document.pdf", pdf_bytes, "application/pdf")})
 
 

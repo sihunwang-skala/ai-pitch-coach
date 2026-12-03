@@ -55,27 +55,27 @@ class LiveSessionServiceTest {
     @Test
     void 넘긴_위치는_앞으로만_가고_끝은_한_번만() {
         Long proposalId = saveProposal();
-        service.open(proposalId, "live-1");
-        service.markQaStarted(proposalId, "live-1");
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
+        service.markQaStarted(proposalId, liveId);
 
-        service.recordChunk(proposalId, "live-1", 20.0);
-        service.markSent(proposalId, "live-1", 12.4);
-        service.recordChunk(proposalId, "live-1", 40.0);
-        service.markSent(proposalId, "live-1", 10.0); // 늦게 끝난 요청 → 뒤로 안 감
-        LiveSessionService.LiveState state = service.checkOpen(proposalId, "live-1");
+        service.recordChunk(proposalId, liveId, 20.0);
+        service.markSent(proposalId, liveId, 12.4);
+        service.recordChunk(proposalId, liveId, 40.0);
+        service.markSent(proposalId, liveId, 10.0); // 늦게 끝난 요청 → 뒤로 안 감
+        LiveSessionService.LiveState state = service.checkOpen(proposalId, liveId);
 
         assertThat(state.qaStarted()).isTrue();
         assertThat(state.nextSince()).isEqualTo(12.4);
 
-        LiveSessionService.LiveEnd first = service.end(proposalId, "live-1");
-        assertThat(service.currentState(proposalId, "live-1").nextSince()).isEqualTo(12.4); // 끝난 뒤에도 읽힘 (늦은 보내기용)
-        LiveSessionService.LiveEnd second = service.end(proposalId, "live-1");
+        LiveSessionService.LiveEnd first = service.end(proposalId, liveId);
+        assertThat(service.currentState(proposalId, liveId).nextSince()).isEqualTo(12.4); // 끝난 뒤에도 읽힘 (늦은 보내기용)
+        LiveSessionService.LiveEnd second = service.end(proposalId, liveId);
 
         assertThat(first.alreadyEnded()).isFalse();
         assertThat(first.chunkCount()).isEqualTo(2);
         assertThat(first.recordedSec()).isEqualTo(40.0);
         assertThat(second.alreadyEnded()).isTrue();
-        assertThatThrownBy(() -> service.checkOpen(proposalId, "live-1"))
+        assertThatThrownBy(() -> service.checkOpen(proposalId, liveId))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_ENDED);
     }
@@ -83,9 +83,9 @@ class LiveSessionServiceTest {
     @Test
     void 다른_제안의_세션은_없는_것처럼() {
         Long proposalId = saveProposal();
-        service.open(proposalId, "live-2");
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
 
-        assertThatThrownBy(() -> service.checkOpen(saveProposal(), "live-2"))
+        assertThatThrownBy(() -> service.checkOpen(saveProposal(), liveId))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_NOT_FOUND);
     }
@@ -93,36 +93,36 @@ class LiveSessionServiceTest {
     @Test
     void 분석_시작_때_이어_둔_회차로_세션을_찾음() {
         Long proposalId = saveProposal();
-        service.open(proposalId, "live-3");
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
 
-        assertThat(service.linkAttempt(proposalId, "live-3", 99L)).isTrue();
-        assertThat(service.linkAttempt(saveProposal(), "live-3", 100L)).isFalse(); // 다른 제안이 같은 번호를 넣어도 무시
+        assertThat(service.linkAttempt(proposalId, liveId, 99L)).isTrue();
+        assertThat(service.linkAttempt(saveProposal(), liveId, 100L)).isFalse(); // 다른 제안이 같은 번호를 넣어도 무시
 
-        assertThat(service.findLiveIdForAttempt(99L)).contains("live-3");
+        assertThat(service.findLiveIdForAttempt(99L)).contains(liveId);
         assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
     }
 
     @Test
     void 이미_다른_회차에_이어진_세션은_다시_잇지_않음() { // 보안 점검 #34 — 한 받아쓰기가 두 회차 리포트에 들어가지 않게
         Long proposalId = saveProposal();
-        service.open(proposalId, "live-6");
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
 
-        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue();
-        assertThat(service.linkAttempt(proposalId, "live-6", 99L)).isTrue(); // 같은 회차를 다시 시작하면 그대로
-        assertThat(service.linkAttempt(proposalId, "live-6", 100L)).isFalse();
+        assertThat(service.linkAttempt(proposalId, liveId, 99L)).isTrue();
+        assertThat(service.linkAttempt(proposalId, liveId, 99L)).isTrue(); // 같은 회차를 다시 시작하면 그대로
+        assertThat(service.linkAttempt(proposalId, liveId, 100L)).isFalse();
 
-        assertThat(service.findLiveIdForAttempt(99L)).contains("live-6");
+        assertThat(service.findLiveIdForAttempt(99L)).contains(liveId);
         assertThat(service.findLiveIdForAttempt(100L)).isEmpty();
     }
 
     @Test
     void 제안을_지우면_세션도_같이_지워짐() { // ON DELETE CASCADE
         Long proposalId = saveProposal();
-        service.open(proposalId, "live-4");
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
 
         app.getBean(ProposalRepository.class).deleteById(proposalId);
 
-        assertThat(app.getBean(LiveSessionRepository.class).findByEngineLiveId("live-4")).isEmpty();
+        assertThat(app.getBean(LiveSessionRepository.class).findByEngineLiveId(liveId)).isEmpty();
     }
 
     @Test
@@ -131,19 +131,19 @@ class LiveSessionServiceTest {
         Proposal proposal = app.getBean(ProposalRepository.class).findById(proposalId).orElseThrow();
         AttemptRepository attempts = app.getBean(AttemptRepository.class);
         Long recorded = attempts.save(Attempt.imported(proposal, 1, "engine-1", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 1}")).getId();
-        service.open(proposalId, "live-5");
-        service.linkAttempt(proposalId, "live-5", recorded);
+        String liveId = service.reserve(proposalId, java.util.UUID.randomUUID()).liveId();
+        service.linkAttempt(proposalId, liveId, recorded);
 
         assertThat(service.findLatestDoneTalk(proposalId)).get()
-                .extracting(LiveSessionService.QaTalkSource::talkId).isEqualTo("live-5");
+                .extracting(LiveSessionService.QaTalkSource::talkId).isEqualTo(liveId);
 
         Long uploaded = attempts.save(Attempt.imported(proposal, 2, "engine-2", "0.9", 4.0, 300.0, LocalDateTime.now(), "{\"n\": 2}")).getId();
         LiveSessionService.QaTalkSource latest = service.findLatestDoneTalk(proposalId).orElseThrow();
         assertThat(latest.talkId()).isEqualTo("attempt-" + uploaded); // 실시간 받아쓰기 없이 올린 영상
         assertThat(latest.reportJson()).isEqualTo("{\"n\": 2}");
         Long other = saveProposal();
-        assertThat(service.ownsDoneTalk(proposalId, "live-5")).isTrue();
-        assertThat(service.ownsDoneTalk(other, "live-5")).isFalse();
+        assertThat(service.ownsDoneTalk(proposalId, liveId)).isTrue();
+        assertThat(service.ownsDoneTalk(other, liveId)).isFalse();
         assertThat(service.ownsDoneTalk(proposalId, "attempt-" + uploaded)).isTrue();
         assertThat(service.ownsDoneTalk(other, "attempt-" + uploaded)).isFalse();
         assertThat(service.ownsDoneTalk(proposalId, "attempt-" + recorded)).isFalse();
@@ -164,6 +164,26 @@ class LiveSessionServiceTest {
         Long legacy = saveProposal();
         store.saveReport(legacy, "legacy", 1, "{\"practice\":1}");
         assertThat(store.findLatestReport(legacy)).contains("{\"practice\":1}");
+    }
+
+    @Test
+    void 멱등키와_계정_한도가_같은_사용자의_다른_제안에서도_원자적으로_적용됨() throws Exception {
+        var users = app.getBean(com.captainq.coach.auth.UserRepository.class);
+        Long owner = users.save(com.captainq.coach.auth.User.withPassword("live-limit@local.invalid", "연습", "hash")).getId();
+        var proposals = app.getBean(ProposalRepository.class);
+        Proposal a = Proposal.builder().title("첫 제안").build(), b = Proposal.builder().title("둘째 제안").build();
+        a.assignOwner(owner);
+        b.assignOwner(owner);
+        Long aid = proposals.save(a).getId(), bid = proposals.save(b).getId();
+        var key = java.util.UUID.randomUUID();
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> service.reserve(aid, key));
+            var second = workers.submit(() -> service.reserve(aid, key));
+            assertThat(first.get().liveId()).isEqualTo(second.get().liveId());
+        }
+        service.reserve(bid, java.util.UUID.randomUUID());
+        assertThatThrownBy(() -> service.reserve(aid, java.util.UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.LIVE_SESSION_LIMIT);
     }
 
     private static Long saveProposal() {

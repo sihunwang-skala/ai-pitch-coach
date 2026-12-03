@@ -18,7 +18,14 @@ function slide(slideNo: number, imageUrl: string | null): ScriptSlide {
 }
 
 function view(slides: ScriptSlide[], slidesKey: string | null = '11-v1'): ScriptView {
-  return { slides, slidesKey, keywords: [], estimatedTotalSec: 0, limitSec: null };
+  return {
+    slides,
+    slidesKey,
+    keywords: [],
+    estimatedTotalSec: 0,
+    limitSec: null,
+    importedFile: null,
+  };
 }
 
 describe('isWaitingForImages', () => {

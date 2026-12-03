@@ -11,13 +11,13 @@ import {
   formatMonthDay,
   formatTime,
 } from '@/utils/date';
+import { cardStepState } from '../proposalCardRules';
 import { DeleteProposalDialog } from './DeleteProposalDialog';
 import { EditProposalDialog } from './EditProposalDialog';
 import styles from './ProposalCard.module.css';
 
 // v4의 준비 단계 4개 (상단 메뉴 순서와 같음)
 const FLOW_STEPS = ['자료 올리기', '발표 스크립트', '발표 리허설', '질의응답 연습'];
-const OPTIONAL_STEP = 2; // 발표 스크립트 — 건너뛰어도 되는 단계
 
 interface ProposalCardProps {
   proposal: ProposalSummary;
@@ -67,19 +67,12 @@ export function ProposalCard({ proposal, isNearest = false }: ProposalCardProps)
         <ol className={styles.steps} aria-label={`${FLOW_STEPS.length}단계 중 ${flowStep}단계`}>
           {FLOW_STEPS.map((label, index) => {
             const stepNo = index + 1;
-            // 지나온 단계는 ✓. 발표 스크립트는 선택이고 썼는지 목록 API가 알려 주지 않아서 ✓를 붙이지 않음 (제안 홈과 같음)
-            const isPassed = stepNo < flowStep;
-            const isDone = isPassed && stepNo !== OPTIONAL_STEP;
-            const state = isDone
-              ? styles.done
-              : isPassed
-                ? styles.passed
-                : stepNo === flowStep
-                  ? styles.current
-                  : '';
+            // 지나온 단계는 ✓. 발표 스크립트는 선택이라 발표 대본을 올렸을 때만 ✓ (제안 홈과 같음, proposalCardRules)
+            const state = cardStepState(stepNo, proposal);
+            const stateClass = state === 'todo' ? '' : styles[state];
             return (
-              <li key={label} className={`${styles.step} ${state}`}>
-                {isDone ? '✓' : stepNo}
+              <li key={label} className={`${styles.step} ${stateClass}`}>
+                {state === 'done' ? '✓' : stepNo}
               </li>
             );
           })}

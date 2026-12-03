@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -19,8 +20,9 @@ from pathlib import Path
 import httpx
 import librosa
 import numpy as np
-import soundfile as sf
 from pydantic import BaseModel, ValidationError
+
+from .media_limits import MEDIA_INPUT_OPTIONS
 
 SR = 16000
 DB_FRAME_STEP_SEC = 0.01
@@ -107,14 +109,31 @@ class DropLog:
         return None
 
 
-def load_audio(media: Path) -> np.ndarray:
-    """영상·음성 파일을 16kHz 모노 float32로 읽는다 (ffmpeg로 변환)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        wav = Path(tmp) / "a.wav"
-        subprocess.run(["ffmpeg", "-y", "-i", str(media), "-vn", "-ar", str(SR), "-ac", "1", str(wav)],
-                       check=True, capture_output=True)
-        audio, _ = sf.read(wav, dtype="float32")
-    return audio
+class AudioTooLong(ValueError):
+    """The decoded PCM exceeded the caller's recording limit."""
+
+
+def load_audio(media: Path, *, max_seconds=None) -> np.ndarray:
+    """Decode at most the recording budget plus a sentinel sample to 16 kHz mono."""
+    if max_seconds is None:
+        configured = float(os.environ.get("MAX_VIDEO_MIN", "20")) * 60
+        max_seconds = configured if configured > 0 else 2 * 3600
+    limit = int(max_seconds * SR)
+    temp_root = Path(os.environ.get("MEDIA_TMP_DIR", "/tmp/engine-media"))
+    temp_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=temp_root) as tmp:
+        pcm = Path(tmp) / "audio.s16le"
+        # The extra sample distinguishes a recording at the limit from a truncated one.
+        cmd = [sys.executable, str(Path(__file__).with_name("media_limits.py")), str((limit + 1) * 2),
+               "-nostdin", "-v", "error", *MEDIA_INPUT_OPTIONS, "-threads", "1",
+               "-i", str(media), "-map", "0:a:0", "-vn", "-sn", "-dn", "-filter_threads", "1",
+               "-af", f"aresample={SR},atrim=end_sample={limit + 1}", "-ac", "1", "-ar", str(SR),
+               "-fs", str((limit + 1) * 2), "-f", "s16le", str(pcm)]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=min(180, max(30, max_seconds)))
+        if pcm.stat().st_size > limit * 2:
+            raise AudioTooLong(f"녹음이 {max_seconds:g}초를 넘음")
+        return np.fromfile(pcm, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def stt_device():

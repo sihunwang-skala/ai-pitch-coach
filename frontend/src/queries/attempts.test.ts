@@ -2,7 +2,13 @@
 // 서버 호출(api/attempts, api/videos)은 가짜로 바꾸고, 어떤 호출이 몇 번·어떤 순서로 불렸는지로 확인
 // 남김 = 회차·영상을 지우지 않고 '분석 다시 시작' 정보를 줌 / 지움 = cancelAttempt(DELETE)를 부르고 원래 오류를 그대로 던짐
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cancelAttempt, createAttempt, getAttemptStatus, startAnalysis } from '@/api/attempts';
+import {
+  cancelAttempt,
+  createAttempt,
+  getAttemptStatus,
+  startAnalysis,
+  saveRecording,
+} from '@/api/attempts';
 import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
 import type { AttemptStatusResponse } from '@/types/api';
@@ -21,6 +27,7 @@ vi.mock('@/api/attempts', () => ({
   getAttempts: vi.fn(),
   getAttemptStatus: vi.fn(),
   startAnalysis: vi.fn(),
+  saveRecording: vi.fn(),
 }));
 vi.mock('@/api/videos', () => ({
   completeVideoUpload: vi.fn(),
@@ -44,6 +51,7 @@ const bodiless = (status: number) => new ApiError(status, null, FALLBACK_MESSAGE
 const networkDown = () => new TypeError('Failed to fetch');
 
 const input = {
+  externalAiConsent: true,
   source: 'UPLOAD' as const,
   video: new Blob(['video']),
   fileName: 'a.mp4',
@@ -55,6 +63,8 @@ const input = {
 const KEEP_ON_START: Array<[string, () => unknown]> = [
   ['409 ANALYSIS_START_RETRY (접수 확정이 늦음, #153)', () => coded(409, 'ANALYSIS_START_RETRY')],
   ['429 ANALYSIS_QUEUE_FULL', () => coded(429, 'ANALYSIS_QUEUE_FULL')],
+  ['429 DOCUMENT_PROCESSING_BUSY', () => coded(429, 'DOCUMENT_PROCESSING_BUSY')],
+  ['429 MULTIPART_UPLOAD_BUSY', () => coded(429, 'MULTIPART_UPLOAD_BUSY')],
   ['502 ENGINE_UNAVAILABLE', () => coded(502, 'ENGINE_UNAVAILABLE')],
   ['503 ENGINE_BUSY', () => coded(503, 'ENGINE_BUSY')],
   ['504 ENGINE_TIMEOUT', () => coded(504, 'ENGINE_TIMEOUT')],
@@ -148,6 +158,38 @@ beforeEach(() => {
 });
 
 describe('처음 올리기', () => {
+  it('기본 녹화는 S3 완료 후 감지 결과만 저장한다', async () => {
+    vi.mocked(saveRecording).mockResolvedValue(attemptStatus('UPLOADING'));
+    await submitRehearsal(PROPOSAL_ID, {
+      ...input,
+      source: 'RECORDING',
+      externalAiConsent: undefined,
+    });
+    expect(putVideoToS3).toHaveBeenCalledOnce();
+    expect(completeVideoUpload).toHaveBeenCalledWith(VIDEO_ID);
+    expect(saveRecording).toHaveBeenCalledWith(PROPOSAL_ID, ATTEMPT_ID, VIDEO_ID, input.timeline);
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('보관 중 지표가 거절되어도 이미 올라간 영상은 남긴다', async () => {
+    vi.mocked(saveRecording).mockRejectedValue(coded(400, 'INVALID_INPUT'));
+    await expect(
+      submitRehearsal(PROPOSAL_ID, { ...input, externalAiConsent: false }),
+    ).rejects.toThrow('영상은 저장');
+    expect(cancelAttempt).not.toHaveBeenCalled();
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('저장 전용 회차의 완료 확인을 다시 시도해도 분석은 시작하지 않는다', async () => {
+    vi.mocked(completeVideoUpload).mockRejectedValueOnce(networkDown());
+    const retry = getAnalysisRestart(
+      await settle(submitRehearsal(PROPOSAL_ID, { ...input, externalAiConsent: false })),
+    );
+    await restartAnalysis(PROPOSAL_ID, retry!);
+    expect(saveRecording).toHaveBeenCalledOnce();
+    expect(startAnalysis).not.toHaveBeenCalled();
+  });
+
   it('잘 되면 회차 만들기 → 업로드 주소 → S3 PUT → 업로드 완료 → 분석 시작 순서로 한 번씩 부르고 지우지 않음', async () => {
     await expect(submitRehearsal(PROPOSAL_ID, input)).resolves.toMatchObject({
       status: 'ANALYZING',
@@ -458,4 +500,19 @@ describe('실시간 녹화본 재업로드', () => {
     expect(createAttempt).toHaveBeenCalledTimes(1);
     expect(startAnalysis).not.toHaveBeenCalled();
   });
+});
+
+it('개발 모드에서도 저장한 회차는 해당 제안에서 나중에 분석할 수 있다', async () => {
+  const { mockCreateAttempt, mockSaveRecording, mockGetAttempts, mockStartAnalysis } =
+    await import('@/mocks/attempts');
+  const { attemptId } = await mockCreateAttempt('RECORDING', 901);
+  await mockSaveRecording(attemptId, 913);
+  expect(
+    (await mockGetAttempts(901)).find((row) => row.attemptId === attemptId)?.savedVideoId,
+  ).toBe(913);
+  expect((await mockGetAttempts(902)).some((row) => row.attemptId === attemptId)).toBe(false);
+  await mockStartAnalysis(attemptId);
+  const row = (await mockGetAttempts(901)).find((item) => item.attemptId === attemptId);
+  expect(row?.status).toBe('ANALYZING');
+  expect(row?.savedVideoId).toBeUndefined();
 });

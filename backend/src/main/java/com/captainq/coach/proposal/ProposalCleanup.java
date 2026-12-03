@@ -1,5 +1,6 @@
 package com.captainq.coach.proposal;
 
+import org.springframework.transaction.annotation.Transactional;
 import com.captainq.coach.document.DocumentStorage;
 import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.global.storage.ObjectStorage;
@@ -11,6 +12,7 @@ import com.captainq.coach.live.QaTalkClient.QaResult;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoStatus;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -28,8 +30,7 @@ import java.util.Set;
  * 제안 삭제 뒤 정리 작업 (보안 점검표 3번, #256 지원 님 리뷰).
  * 지울 파일 키·폴더와 Q&A 발표를 제안 삭제와 같은 트랜잭션에서 proposal_cleanup_task에 적고(schedule), 커밋 뒤 바로 한 번 지움.
  * 성공한 줄은 지우고, 실패하면(S3 목록 권한 없음, DeleteObjects 일부 실패, Q&A 연결 실패 등) 횟수·오류 종류를 남겨 주기 작업(retryDue)이 다시 함.
- * MAX_ATTEMPTS번 실패한 줄은 표에 남겨 두고 더 집지 않음 (사람이 last_error를 보고 확인).
- * 엔진 받아쓰기 세션은 넣음(deleteLiveSession이 실패를 알려 줌). 엔진 리포트·발표 건은 아직 안 넣음 — deleteReport·deleteProject가 실패를 알려 주지 않음
+ * 반복 실패도 간격을 두고 재시도한다. 성공 영수증에는 파일 키나 외부 식별자를 저장하지 않는다.
  *
  * 커밋 뒤(afterCommit)에는 원래 트랜잭션이 끝나서 줄을 고치려면 새 트랜잭션(REQUIRES_NEW)이 필요함.
  * 바깥 요청(S3·Q&A)은 트랜잭션 밖에서 하고, 결과만 새 트랜잭션으로 저장. 같은 작업이 두 번 돌아도 지우기는 결과가 같아 괜찮음 (백엔드가 여러 개여도)
@@ -50,17 +51,20 @@ public class ProposalCleanup {
     private final DocumentStorage documentStorage;
     private final QaTalkClient qaTalkClient;
     private final EngineClient engineClient;
+    private final boolean deployed;
     private final Duration uploadUrlTtl; // 업로드 주소(presigned PUT) 유효 시간 (storage.upload-url-ttl, 15분)
     private final TransactionTemplate newTransaction;
 
     public ProposalCleanup(ProposalCleanupTaskRepository repository, ObjectStorage objectStorage,
                            DocumentStorage documentStorage, QaTalkClient qaTalkClient, EngineClient engineClient,
-                           StorageProperties storageProperties, PlatformTransactionManager transactionManager) {
+                           StorageProperties storageProperties, PlatformTransactionManager transactionManager,
+                           @Value("${auth.production:${storage.s3.enabled:false}}") boolean deployed) {
         this.repository = repository;
         this.objectStorage = objectStorage;
         this.documentStorage = documentStorage;
         this.qaTalkClient = qaTalkClient;
         this.engineClient = engineClient;
+        this.deployed = deployed;
         this.uploadUrlTtl = storageProperties.uploadUrlTtl();
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -124,11 +128,36 @@ public class ProposalCleanup {
         }
     }
 
+    @Transactional
+    public void engineReport(Long proposalId, String reportId) {
+        schedule(List.of(ProposalCleanupTask.of(proposalId, ProposalCleanupKind.ENGINE_REPORT, reportId)));
+    }
+
+    @Transactional
+    public void engineProject(Long proposalId, String projectId) {
+        schedule(List.of(ProposalCleanupTask.of(proposalId, ProposalCleanupKind.ENGINE_PROJECT, projectId)));
+    }
+
+    public void scheduleStagingRecheck(Long proposalId) {
+        LocalDateTime afterExpiry = LocalDateTime.now().plus(uploadUrlTtl).plus(LATE_UPLOAD_MARGIN);
+        scheduleLater(List.of(ProposalCleanupTask.notBefore(proposalId, ProposalCleanupKind.OBJECT_FOLDER,
+                "proposals/staging/" + proposalId + "/", afterExpiry)));
+    }
+
+    @Scheduled(initialDelay = 60000, fixedDelay = 900000)
+    public void reportBacklog() {
+        var backlog = repository.backlog(MAX_ATTEMPTS);
+        if (backlog.getPending() > 0) {
+            log.info("제안 정리 대기: pending={} repeatedFailures={} oldest={}",
+                    backlog.getPending(), backlog.getRepeatedFailures(), backlog.getOldest());
+        }
+    }
+
     // 남은 작업 다시 하기 (커밋 뒤 바로 한 번 한 것이 실패했거나, 그 전에 서버가 꺼진 것)
     @Scheduled(initialDelayString = "${proposal-cleanup.retry-interval-ms}", fixedDelayString = "${proposal-cleanup.retry-interval-ms}")
     public void retryDue() {
         List<Long> ids = newTransaction.execute(status ->
-                repository.findDueIds(MAX_ATTEMPTS, LocalDateTime.now(), PageRequest.of(0, BATCH_SIZE)));
+                repository.findDueIds(LocalDateTime.now(), PageRequest.of(0, BATCH_SIZE)));
         if (ids != null && !ids.isEmpty()) {
             log.info("남은 제안 정리 작업 다시 시도: count={}", ids.size());
             ids.forEach(this::runSafely);
@@ -152,13 +181,14 @@ public class ProposalCleanup {
         String error = execute(task);
         newTransaction.executeWithoutResult(status -> {
             if (error == null) {
+                repository.recordCompletion(id, LocalDateTime.now());
                 repository.deleteById(id);
                 return;
             }
             repository.findById(id).ifPresent(found -> {
                 found.recordFailure(error, LocalDateTime.now());
                 if (found.getAttempts() >= MAX_ATTEMPTS) {
-                    log.warn("제안 정리 작업을 그만둠 (사람이 확인): taskId={} proposalId={} kind={} error={}",
+                    log.warn("제안 정리 작업 반복 실패 (계속 재시도, 운영 확인 필요): taskId={} proposalId={} kind={} error={}",
                             id, found.getProposalId(), found.getKind(), error);
                 } else {
                     log.warn("제안 정리 작업 실패, 나중에 다시: taskId={} kind={} attempts={} error={}",
@@ -176,12 +206,18 @@ public class ProposalCleanup {
                 case OBJECT_FOLDER -> objectStorage.deleteAll(task.getTarget());
                 case DOCUMENT_KEY -> documentStorage.deleteOrThrow(task.getTarget());
                 case QA_TALK -> {
-                    // 끝: OK(지움·이미 없음 unknown_talk), DISABLED(Q&A 주소가 없는 서버 = 이 서버로 Q&A 발표를 만든 적 없음)
-                    // 실패로 남김: FAILED(연결 실패·5xx), REJECTED(403 토큰 거절 등 — 고친 뒤 다시 하면 지워지게, #256 지원 님 리뷰)
                     QaResult result = qaTalkClient.deleteTalk(task.getTarget());
-                    if (result != QaResult.OK && result != QaResult.DISABLED) {
+                    // 로컬 시연은 Q&A 서버 없이 쓸 수 있다. 배포에서는 주소 누락 시 삭제 확인을 보류한다.
+                    boolean localDisabled = !deployed && result == QaResult.DISABLED;
+                    if (result != QaResult.OK && !localDisabled) {
                         return "QA:" + result;
                     }
+                }
+                case ENGINE_REPORT -> {
+                    if (!engineClient.deleteReport(task.getTarget())) return "ENGINE:REPORT_FAILED";
+                }
+                case ENGINE_PROJECT -> {
+                    if (!engineClient.deleteProject(task.getTarget())) return "ENGINE:PROJECT_FAILED";
                 }
                 case ENGINE_LIVE_SESSION -> {
                     if (!engineClient.deleteLiveSession(task.getTarget())) {

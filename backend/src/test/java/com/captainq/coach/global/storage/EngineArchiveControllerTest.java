@@ -131,11 +131,18 @@ class EngineArchiveControllerTest {
     }
 
     @Test
+    void 저장소_삭제_실패는_재시도할_수_있게_502() throws Exception {
+        org.mockito.Mockito.doThrow(new StorageDeleteException("Denied")).when(storage).deleteOrThrow(anyString());
+        mvc.perform(delete(BASE + "media.mp4").header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isBadGateway());
+    }
+
+    @Test
     void 지워지면_200() throws Exception {
         when(storage.findSize(anyString())).thenReturn(Optional.empty());
 
         mvc.perform(delete(BASE + "media.mp4").header(EngineArchiveProperties.TOKEN_HEADER, TOKEN))
                 .andExpect(status().isOk());
-        verify(storage).delete("videos/engine-archive/20261203-101500-ab12/media.mp4");
+        verify(storage).deleteOrThrow("videos/engine-archive/20261203-101500-ab12/media.mp4");
     }
 }

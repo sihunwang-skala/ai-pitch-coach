@@ -20,6 +20,12 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 문서 올리기·목록 (DocumentController가 부름). 파일을 열어 쪽 수를 세는 일은 여기서 트랜잭션 밖에서 하고,
@@ -37,14 +43,18 @@ public class DocumentUploader {
     private final DocumentStorage documentStorage;
     private final DocumentPageCounter documentPageCounter;
     private final SlidePreviewQueue slidePreviewQueue;
+    private final DocumentCompletionLock completionLock;
+    private final ConcurrentHashMap<String, CompletableFuture<DocumentResponse>> completions = new ConcurrentHashMap<>();
+    private final Semaphore duplicateWaiters = new Semaphore(8);
 
     // 개요 화면 - 문서 업로드. 저장하기 전에 열어 봄: 못 여는 파일이면 DOCUMENT_BROKEN으로 멈춰서 이전에 올린 파일이 그대로 남음
     public DocumentResponse uploadDocument(Long proposalId, DocumentType type, MultipartFile file) {
         DocumentService.validateFile(type, file);
-        Integer pageCount;
-        try (DocumentTempFile content = copyToTempFile(file)) {
-            pageCount = documentPageCounter.count(file.getOriginalFilename(), content.path());
-        }
+        Integer pageCount = DocumentWorker.admitted(() -> {
+            try (DocumentTempFile content = copyToTempFile(file)) {
+                return documentPageCounter.count(file.getOriginalFilename(), content.path());
+            }
+        });
         DocumentResponse response = documentService.uploadDocument(proposalId, type, file, pageCount);
         if (type == DocumentType.SLIDES) {
             slidePreviewQueue.request(proposalId); // 저장(커밋)이 끝난 뒤. 장표 그림은 뒤에서 만들고 응답은 기다리지 않음
@@ -82,6 +92,42 @@ public class DocumentUploader {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
         String verifiedKey = documentStorage.verifiedKeyOf(uploadKey);
+        var result = new CompletableFuture<DocumentResponse>();
+        var existing = completions.putIfAbsent(verifiedKey, result);
+        if (existing != null) {
+            return awaitSameUpload(existing);
+        }
+        try (var lease = completionLock.acquire(verifiedKey)) {
+            DocumentResponse response = completeOnce(proposalId, type, fileName, uploadKey, verifiedKey);
+            result.complete(response);
+            return response;
+        } catch (RuntimeException | Error e) {
+            result.completeExceptionally(e);
+            throw e;
+        } finally {
+            completions.remove(verifiedKey, result);
+        }
+    }
+
+    private DocumentResponse awaitSameUpload(CompletableFuture<DocumentResponse> result) {
+        if (!duplicateWaiters.tryAcquire()) throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        try {
+            return result.get(100, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        } catch (TimeoutException e) {
+            throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) throw failure;
+            throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
+        } finally {
+            duplicateWaiters.release();
+        }
+    }
+
+    private DocumentResponse completeOnce(Long proposalId, DocumentType type, String fileName, String uploadKey,
+                                          String verifiedKey) {
         var done = documentService.findCurrent(proposalId, type, verifiedKey);
         if (done.isPresent()) {
             return done.get();
@@ -89,7 +135,7 @@ public class DocumentUploader {
 
         Integer pageCount;
         try {
-            pageCount = verifyAndCount(type, fileName, uploadKey, verifiedKey);
+            pageCount = DocumentWorker.admitted(() -> verifyAndCount(type, fileName, uploadKey, verifiedKey));
         } catch (BusinessException e) {
             if (e.getErrorCode() == ErrorCode.DOCUMENT_NOT_FOUND
                     || e.getErrorCode() == ErrorCode.DOCUMENT_UPLOAD_INCOMPLETE) {

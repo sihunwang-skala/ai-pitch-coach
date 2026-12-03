@@ -45,10 +45,12 @@ import tools.jackson.databind.JsonNode;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 // 분석 엔진 호출만 담당 — 서비스에서 트랜잭션 밖에서 부르기 (5절)
 @Slf4j
@@ -61,10 +63,10 @@ public class EngineClient {
     private final RestClient engineSlowRestClient;  // 오래 걸리는 호출 (응답 2분): 메시지 자동 추출, AI 코치, 문서 글 뽑기
 
     // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
-    public List<EngineReportRow> fetchReports() {
+    public List<EngineReportRow> fetchReports(String projectId) {
         try {
             List<EngineReportRow> rows = engineRestClient.get()
-                    .uri("/api/reports")
+                    .uri("/api/projects/{pid}/reports", projectId)
                     .retrieve()
                     .body(new ParameterizedTypeReference<List<EngineReportRow>>() {});
             return rows == null ? List.of() : rows;
@@ -140,18 +142,8 @@ public class EngineClient {
      * 이미 없으면(404) 지운 것과 같음. 엔진이 아직 분석 중이면 409를 주는데, 우리는 분석 중인 회차를 지우지 않으므로
      * 드문 경우(분석 제한 시간이 지나 실패 처리했는데 엔진은 아직 도는 등)라 로그만 남기고 넘어간다.
      */
-    public void deleteReport(String engineReportId) {
-        try {
-            engineRestClient.delete()
-                    .uri("/api/reports/{id}", engineReportId)
-                    .retrieve()
-                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
-                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
-                    })
-                    .toBodilessEntity();
-        } catch (RestClientException e) {
-            log.warn("엔진 리포트를 지우지 못함: engineReportId={} reason={}", engineReportId, e.getMessage());
-        }
+    public boolean deleteReport(String id) {
+        return deleteResource("/api/reports/{id}", id);
     }
 
     // ── 엔진 발표 건 (제안 하나의 "정답지": 꼭 전달할 메시지·슬라이드·스크립트·제한 시간) ──
@@ -229,14 +221,14 @@ public class EngineClient {
             }
         });
         try {
-            engineRestClient.post()
+            retryBusyDocument(() -> engineSlowRestClient.post()
                     .uri(builder -> builder.path("/api/projects/{id}/slides")
                             .queryParam(option, true)
                             .build(engineProjectId))
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)
                     .retrieve()
-                    .toBodilessEntity();
+                    .toBodilessEntity());
         } catch (HttpClientErrorException.BadRequest e) {
             log.warn("엔진이 발표 자료를 읽지 못함 (사용자 파일 문제): engineProjectId={}", engineProjectId);
             throw new BusinessException(ErrorCode.DOCUMENT_TEXT_UNREADABLE);
@@ -282,12 +274,12 @@ public class EngineClient {
         try {
             // 2분짜리로: 300MB까지 받게 되면서(#311) 큰 PDF·HWP는 쪽마다 뽑는 데 30초를 넘길 수 있음. 넘기면 ENGINE_UNAVAILABLE이라
             // 버전을 기록하지 않아 ensureProject를 부를 때마다(분석·질의응답 시작·코치…) 다시 받고 다시 보냄 (#311 승민 님)
-            Map<?, ?> extracted = engineSlowRestClient.post()
+            Map<?, ?> extracted = retryBusyDocument(() -> engineSlowRestClient.post()
                     .uri("/api/extract")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)
                     .retrieve()
-                    .body(Map.class);
+                    .body(Map.class));
             Object text = extracted == null ? null : extracted.get("text");
             if (text == null) {
                 throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
@@ -299,6 +291,30 @@ public class EngineClient {
         } catch (RestClientException e) {
             log.warn("엔진 문서 글자 뽑기 실패", e);
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+        }
+    }
+
+    // 엔진이 문서 처리 자리를 배정하기 전에 보낸 503만 한 번 다시 보낸다.
+    // 같은 임시 파일을 다시 열 수 있다. 타임아웃처럼 처리 여부가 모호한 경우에는 재전송하지 않는다.
+    private <T> T retryBusyDocument(Supplier<T> request) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return request.get();
+            } catch (HttpServerErrorException.GatewayTimeout timeout) {
+                throw new BusinessException(ErrorCode.ENGINE_TIMEOUT,
+                        "문서를 읽는 시간이 초과됐어요. 잠시 뒤 같은 자료로 다시 시도해 주세요.");
+            } catch (HttpServerErrorException.ServiceUnavailable busy) {
+                HttpHeaders headers = busy.getResponseHeaders();
+                String delay = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
+                if (delay == null || !delay.matches("[0-5]")) throw busy;
+                if (attempt == 2) throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+                try {
+                    Thread.sleep(Duration.ofSeconds(Integer.parseInt(delay)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new BusinessException(ErrorCode.DOCUMENT_PROCESSING_BUSY);
+                }
+            }
         }
     }
 
@@ -483,17 +499,19 @@ public class EngineClient {
     }
 
     // 발표 건 지우기 (DELETE /api/projects/{id}). deleteReport와 같이 커밋 뒤 정리 작업이라 실패해도 로그만
-    public void deleteProject(String engineProjectId) {
+    public boolean deleteProject(String id) {
+        return deleteResource("/api/projects/{id}", id);
+    }
+
+    private boolean deleteResource(String route, String id) {
         try {
-            engineRestClient.delete()
-                    .uri("/api/projects/{id}", engineProjectId)
-                    .retrieve()
-                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
-                        // 이미 없음 → 지울 것이 없으니 성공으로 봄
-                    })
+            var response = engineRestClient.delete().uri(route, id).retrieve()
+                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, ignored) -> {})
                     .toBodilessEntity();
+            return response.getStatusCode().is2xxSuccessful() || response.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND);
         } catch (RestClientException e) {
-            log.warn("엔진 발표 건을 지우지 못함: engineProjectId={} reason={}", engineProjectId, e.getMessage());
+            log.warn("엔진 삭제 재시도 필요: route={} error={}", route, e.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -508,16 +526,23 @@ public class EngineClient {
     // 리포트 전체 원본 — Attempt.reportJson에 그대로 저장할 문자열 (6절)
     // 엔진이 404면 "없는 리포트"(사용자가 고를 수 있는 문제)라 404로 구분하고, 그 밖의 실패(401·5xx·연결 실패·시간 초과)는 502
     public String fetchReport(String engineReportId) {
+        return readReport(engineRestClient.get().uri("/api/reports/{id}", engineReportId));
+    }
+
+    public String fetchProjectReport(String projectId, String reportId) {
+        return readReport(engineRestClient.get().uri("/api/projects/{pid}/reports/{id}", projectId, reportId));
+    }
+
+    private String readReport(RestClient.RequestHeadersSpec<?> requestSpec) {
         try {
-            return engineRestClient.get()
-                    .uri("/api/reports/{id}", engineReportId)
+            return requestSpec
                     .retrieve()
                     .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
                         throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
                     })
                     .body(String.class);
         } catch (RestClientException e) {
-            log.warn("엔진 리포트 원본 호출 실패: engineReportId={}", engineReportId, e); // 리포트 내용은 찍지 않음 (7절)
+            log.warn("엔진 리포트 원본 호출 실패", e); // 리포트 내용은 찍지 않음 (7절)
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }
@@ -648,14 +673,14 @@ public class EngineClient {
     // ── 실시간 받아쓰기 (Q&A 연동, 12/1 시훈 님). 녹화 중 음성 조각 → 엔진 받아쓰기 ──
 
     // 녹화 시작: 엔진 받아쓰기 세션을 열고 번호(live_id)를 받음. 엔진이 분석 때 이 세션의 단어를 다시 씀(timeline.live_caption.live_id)
-    public String openLiveSession() {
+    public String openLiveSession(String requestId) {
         try {
             Map<?, ?> response = engineRestClient.post()
-                    .uri("/api/live/sessions")
+                    .uri("/api/live/sessions?request_id={requestId}", requestId)
                     .retrieve()
                     .body(Map.class);
             Object liveId = response == null ? null : response.get("live_id");
-            if (!(liveId instanceof String id) || id.isBlank()) {
+            if (!(liveId instanceof String id) || !requestId.equals(id)) {
                 throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
             }
             return id;

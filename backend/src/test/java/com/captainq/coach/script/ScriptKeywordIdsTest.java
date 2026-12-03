@@ -1,11 +1,13 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.keymessage.EngineMessageIds;
+import com.captainq.coach.script.dto.ScriptImportedFile;
 import com.captainq.coach.script.dto.ScriptKeywordResponse;
 import com.captainq.coach.script.dto.ScriptSlideResponse;
 import com.captainq.coach.script.dto.ScriptView;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 
@@ -26,7 +28,7 @@ class ScriptKeywordIdsTest {
         ScriptView view = new ScriptView(List.of(slide),
                 List.of(new ScriptKeywordResponse(11L, "보안 인증", List.of(), 3, null),
                         new ScriptKeywordResponse(13L, "무중단 전환", List.of(7), 7, null)),
-                2, 600, "3-v1");
+                2, 600, "3-v1", new ScriptImportedFile("대본.docx", LocalDateTime.of(2026, 12, 4, 14, 20)));
         when(engineMessageIds.idsFor(5L, List.of("보안 인증", "무중단 전환"))).thenReturn(Arrays.asList(null, "M4"));
 
         ScriptView attached = scriptKeywordIds.attach(5L, view);
@@ -37,11 +39,12 @@ class ScriptKeywordIdsTest {
         assertThat(attached.estimatedTotalSec()).isEqualTo(2);
         assertThat(attached.limitSec()).isEqualTo(600);
         assertThat(attached.slidesKey()).isEqualTo("3-v1");
+        assertThat(attached.importedFile()).isEqualTo(view.importedFile()); // 올린 대본 기록도 그대로
     }
 
     @Test
     void 키워드가_없으면_그대로() {
-        ScriptView view = new ScriptView(List.of(), List.of(), 0, null, null);
+        ScriptView view = new ScriptView(List.of(), List.of(), 0, null, null, null);
         when(engineMessageIds.idsFor(5L, List.of())).thenReturn(List.of());
 
         assertThat(scriptKeywordIds.attach(5L, view)).isEqualTo(view);

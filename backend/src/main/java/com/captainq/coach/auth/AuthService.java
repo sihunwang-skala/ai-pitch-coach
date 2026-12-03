@@ -22,6 +22,7 @@ public class AuthService {
     private final UserSocialAccountRepository socialAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
+    private final DemoAccountPolicy demoAccounts;
 
     // 없는 이메일로 로그인해도 비밀번호 검사 시간을 똑같이 써서, 응답 시간으로 가입 여부를 알 수 없게 함
     private String dummyHash;
@@ -32,7 +33,7 @@ public class AuthService {
             throw new BusinessException(ErrorCode.SIGNUP_DISABLED);
         }
         String email = normalizeEmail(request.email());
-        if (userRepository.findByEmail(email).isPresent()) {
+        if (demoAccounts.reserved(email) || userRepository.findByEmail(email).isPresent()) {
             throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
         }
         try {
@@ -45,7 +46,7 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public User login(LoginRequest request) {
-        Optional<User> user = userRepository.findByEmail(normalizeEmail(request.email()));
+        Optional<User> user = userRepository.findByEmail(normalizeEmail(request.email())).filter(this::permits);
         String hash = user.map(User::getPasswordHash).orElse(null);
         if (hash == null) { // 없는 이메일이거나 간편 로그인으로만 가입한 계정
             passwordEncoder.matches(request.password(), dummyHash());
@@ -59,7 +60,16 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public Optional<User> find(long userId) {
-        return userRepository.findById(userId);
+        return userRepository.findById(userId).filter(this::permits);
+    }
+
+    private boolean permits(User user) {
+        return canUseSession(user.getId());
+    }
+
+    public boolean canUseSession(long userId) {
+        return !demoAccounts.deployed()
+                || userRepository.canAccessProduction(userId, DemoAccountPolicy.EMAILS);
     }
 
     /**
@@ -76,13 +86,20 @@ public class AuthService {
         Optional<UserSocialAccount> linked =
                 socialAccountRepository.findByProviderAndProviderId(profile.provider(), profile.providerId());
         if (linked.isPresent()) {
-            return linked.get().getUser();
+            User user = linked.get().getUser();
+            if (!permits(user)) {
+                throw new SocialLoginException("사용할 수 없는 계정이에요");
+            }
+            return user;
         }
         if (profile.email() == null) { // 서비스가 이메일을 주지 않음
             throw new SocialLoginException("서비스가 이메일을 주지 않았어요");
         }
         String email = normalizeEmail(profile.email());
         Optional<User> sameEmail = userRepository.findByEmail(email);
+        if (demoAccounts.reserved(email) || sameEmail.filter(user -> !permits(user)).isPresent()) {
+            throw new SocialLoginException("사용할 수 없는 계정이에요");
+        }
         if (sameEmail.isPresent() && !(sameEmail.get().isEmailVerified() && profile.emailVerified())) {
             throw new SocialLoginException("같은 이메일 계정이 있지만 양쪽 다 확인된 이메일이 아니라 연결하지 않아요");
         }

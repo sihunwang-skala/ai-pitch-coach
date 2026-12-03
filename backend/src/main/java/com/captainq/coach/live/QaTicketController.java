@@ -20,7 +20,9 @@ public class QaTicketController {
 
     @Operation(summary = "음성 문답 일회용 접속권 (마지막으로 분석이 끝난 회차의 발표, 120초 안에 한 번)")
     @PostMapping
-    public QaTicketResponse issue(@PathVariable Long proposalId) {
+    public QaTicketResponse issue(@PathVariable Long proposalId,
+                                  @org.springframework.web.bind.annotation.RequestHeader(name = ExternalAiConsent.HEADER, defaultValue = "false") boolean consent) {
+        ExternalAiConsent.require(consent);
         return qaTicketService.issue(proposalId);
     }
 }

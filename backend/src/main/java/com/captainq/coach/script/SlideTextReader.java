@@ -1,6 +1,7 @@
 package com.captainq.coach.script;
 
 import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.document.DocumentWorker;
 import com.captainq.coach.global.exception.ErrorCode;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
@@ -31,6 +32,10 @@ public class SlideTextReader {
 
     // 장 번호 순서대로. 열 수 없는 파일이면 DOCUMENT_BROKEN
     public List<SlideContent> read(String fileName, Path content) {
+        return DocumentWorker.slides(fileName, content);
+    }
+
+    public List<SlideContent> parse(String fileName, Path content) {
         String lowerName = fileName.toLowerCase();
         try {
             if (lowerName.endsWith(".pptx")) {
@@ -52,6 +57,7 @@ public class SlideTextReader {
         try {
             XMLSlideShow slideShow = new XMLSlideShow(officePackage);
             List<SlideContent> slides = new ArrayList<>();
+            if (slideShow.getSlides().size() > DocumentWorker.MAX_PAGES) throw new IOException("page count");
             int slideNo = 0;
             for (XSLFSlide slide : slideShow.getSlides()) {
                 if (slide.isHidden()) {
@@ -70,6 +76,7 @@ public class SlideTextReader {
     // pdf: 한 쪽이 한 장. 제목과 노트는 알 수 없어서 null
     private List<SlideContent> readPdf(Path content) throws IOException {
         try (PDDocument pdf = Loader.loadPDF(content.toFile(), IOUtils.createTempFileOnlyStreamCache())) {
+            if (pdf.getNumberOfPages() > DocumentWorker.MAX_PAGES) throw new IOException("page count");
             PDFTextStripper stripper = new PDFTextStripper();
             List<SlideContent> slides = new ArrayList<>();
             for (int pageNo = 1; pageNo <= pdf.getNumberOfPages(); pageNo++) {

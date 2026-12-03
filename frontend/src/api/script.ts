@@ -1,6 +1,7 @@
 // src/api/script.ts — 발표 스크립트 불러오기·저장·AI로 고치기 API 함수 (모양은 types/api.ts의 '발표 스크립트')
 // ※ 백엔드에 아직 없는 API. 지금은 가짜 데이터 모드(VITE_USE_MOCK=true)에서만 동작
 import {
+  mockDeleteScriptImport,
   mockGetScript,
   mockImportScript,
   mockRewriteScriptSlide,
@@ -62,4 +63,10 @@ export function importScript(proposalId: number, file: File): Promise<ScriptImpo
     method: 'POST',
     body,
   });
+}
+
+// 올린 발표 대본 지우기 — 대본 기록을 지우고 모든 장의 스크립트 글을 비움 (되돌릴 수 없음)
+export function deleteScriptImport(proposalId: number): Promise<void> {
+  if (USE_MOCK) return mockDeleteScriptImport(proposalId);
+  return api<void>(`/api/proposals/${proposalId}/script/import`, { method: 'DELETE' });
 }

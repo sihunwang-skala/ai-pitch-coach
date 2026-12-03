@@ -11,6 +11,7 @@ public enum ErrorCode {
     PROPOSAL_ANALYZING(HttpStatus.CONFLICT, "분석 중인 회차가 있어 지금 지울 수 없어요. 분석이 끝난 뒤 다시 시도해 주세요"),
     DOCUMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "문서를 찾을 수 없어요"),
     DOCUMENT_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 파일 형식이에요"),
+    DOCUMENT_PROCESSING_BUSY(HttpStatus.TOO_MANY_REQUESTS, "다른 문서를 처리하고 있어요. 잠시 뒤에 다시 시도해 주세요"),
     DOCUMENT_BROKEN(HttpStatus.BAD_REQUEST, "파일을 열지 못했어요. 망가졌거나 암호가 걸린 파일이 아닌지 확인해 주세요"),
     DOCUMENT_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 저장하지 못했어요"),
     DOCUMENT_READ_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일을 읽지 못했어요"),
@@ -26,6 +27,7 @@ public enum ErrorCode {
     // 문장별 사전 코칭 (W3 C9, W-B8). 메시지 ID가 이 제안의 지금 메시지가 아님(지운 메시지·다른 제안 메시지·엔진에 아직 없음)
     COACHING_MESSAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "그 메시지를 찾을 수 없어요. 메시지 목록을 다시 불러와 주세요"),
     // 고를 때 본 판본과 지금 자료·대본이 다름 (C9 "자료나 대본이 바뀌면 409와 새로 선택하라는 안내") — 화면은 이 문구 그대로
+    QA_QUESTIONS_CHANGED(HttpStatus.CONFLICT, "다른 곳에서 질문 목록을 바꿨어요. 최신 목록을 확인한 뒤 다시 저장해 주세요"),
     COACHING_PLAN_STALE(HttpStatus.CONFLICT, "자료나 대본이 바뀌었어요. 추천을 다시 보고 새로 골라 주세요"),
     // AI로 고치기 (엔진 POST /api/projects/{id}/script/rewrite). 엔진 403·503·연결 실패·주소 없음(엔진 배포 전) 모두 "잠시 뒤 다시"
     SCRIPT_REWRITE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI가 지금 스크립트를 고치지 못했어요. 잠시 뒤 다시 시도해 주세요"),
@@ -51,6 +53,7 @@ public enum ErrorCode {
     SLIDES_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요"),
     // 백엔드로 바로 보내는 multipart(예전 문서 올리기·분석 시작의 timeline)가 application.yaml 한도(50MB)를 넘음.
     // 문서 올리기 한도(300MB)와 숫자가 달라서 문서 크기 오류와 따로 둠 (화면의 문서 올리기는 S3로 바로 가서 여기 안 걸림)
+    MULTIPART_UPLOAD_BUSY(HttpStatus.TOO_MANY_REQUESTS, "다른 업로드를 받고 있어요. 잠시 뒤에 다시 시도해 주세요"),
     MULTIPART_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보낸 파일이 너무 커요. 서버로 바로 보내는 파일은 50MB까지예요"),
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
@@ -79,6 +82,7 @@ public enum ErrorCode {
     SCRIPT_REWRITE_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘 쓸 수 있는 AI로 고치기 횟수를 다 썼어요. 내일 다시 시도해 주세요"),
     REPORT_NOT_DONE(HttpStatus.CONFLICT, "분석이 끝난 리포트만 가져올 수 있어요"),
     ENGINE_PROJECT_NOT_LINKED(HttpStatus.CONFLICT, "이 제안은 아직 엔진 발표 건에 연결되지 않았어요"),
+    REPORT_ID_MISMATCH(HttpStatus.CONFLICT, "요청한 리포트와 응답의 ID가 달라요"),
     REPORT_PROJECT_MISMATCH(HttpStatus.CONFLICT, "다른 발표 건의 리포트예요"),
     UNSUPPORTED_SCHEMA(HttpStatus.UNPROCESSABLE_ENTITY, "지원하지 않는 리포트 형식이에요"),
     ENGINE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "엔진에서 리포트를 찾을 수 없어요"),
@@ -91,6 +95,9 @@ public enum ErrorCode {
     // 엔진 AI가 2분 안에 답을 못 줌. 엔진은 끝까지 만들고 있어서 하루 한도에서 돌려주지 않음 (#139 인서 님 2)
     ENGINE_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI가 답을 만드는 데 오래 걸려 기다리지 못했어요. 잠시 뒤 다시 시도해 주세요"),
     // 실시간 받아쓰기 (Q&A 연동)
+    EXTERNAL_AI_CONSENT_REQUIRED(HttpStatus.BAD_REQUEST, "이 작업에 외부 AI 처리를 허용해 주세요"),
+    QA_ACCOUNT_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "계정의 질의응답 발표 한도에 도달했어요. 잠시 뒤에 다시 시도해 주세요"),
+    LIVE_SESSION_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "실시간 받아쓰기 사용 한도에 도달했어요. 녹화만 하거나 잠시 뒤에 시도해 주세요"),
     LIVE_SESSION_NOT_FOUND(HttpStatus.NOT_FOUND, "실시간 받아쓰기를 찾을 수 없어요"),
     LIVE_SESSION_ENDED(HttpStatus.CONFLICT, "이미 끝난 실시간 받아쓰기예요"),
     // 질의응답 음성 접속권 (Q&A 서버)

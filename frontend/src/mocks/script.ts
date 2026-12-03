@@ -1,6 +1,7 @@
 // 발표 스크립트 개발용 가짜 데이터 — GET …/script, PUT …/script/slides/{slideNo}, POST …/rewrite와 같은 모양 (피그마 예시 값)
 // 메모리에만 들고 있어서 새로고침하면 처음 값으로 돌아감
 import type {
+  ScriptImportedFile,
   ScriptImportResult,
   ScriptKeyword,
   ScriptRewriteRequest,
@@ -17,7 +18,13 @@ const KEYWORD_TEXTS = [
   '24시간 관제',
   '3단계 구축',
   '전담 PM',
+  '전 구간 데이터 암호화', // 엔진이 고쳐 쓴 메시지 — 대본(11장)에 글자 그대로는 없음
 ];
+
+// 엔진이 메시지를 뽑을 때 정한 장 (백엔드 #378의 두 번째 기준). 글이 대본에 그대로 없을 때만 씀
+const ENGINE_SLIDE: Record<string, number> = {
+  '전 구간 데이터 암호화': 11,
+};
 
 // 장 하나 (글 · AI 초안 여부만 다르고 나머지는 글에서 계산)
 function slide(slideNo: number, title: string, text: string, aiDraft = true): ScriptSlide {
@@ -65,8 +72,19 @@ let byProposal: Record<number, ScriptSlide[]> = {
   ],
 };
 
+// 제안마다 마지막으로 올린 발표 대본 (없으면 null)
+let importedByProposal: Record<number, ScriptImportedFile | null> = {};
+
+// 사전 코칭을 띄울 장 — 백엔드 #378과 같은 순서: 글이 들어간 첫 장 → 엔진이 정한 장(지금 대본에 있을 때만) → null
+function coachingSlideNo(slides: ScriptSlide[], text: string): number | null {
+  const found = slides.find((item) => item.text.includes(text));
+  if (found !== undefined) return found.slideNo;
+  const engineSlide = ENGINE_SLIDE[text] ?? null;
+  return slides.some((item) => item.slideNo === engineSlide) ? engineSlide : null;
+}
+
 // 장 목록으로 화면 전체 값을 만듦 (키워드가 들어간 장 · 전체 예상 시간)
-function toView(slides: ScriptSlide[]): ScriptView {
+function toView(slides: ScriptSlide[], proposalId: number): ScriptView {
   const keywords: ScriptKeyword[] =
     slides.length === 0
       ? []
@@ -76,6 +94,7 @@ function toView(slides: ScriptSlide[]): ScriptView {
           // 엔진 고정 ID 예시 — 지운 번호를 다시 쓰지 않아 M3이 비어 있음 (첫 키워드는 엔진 ID를 아직 못 받은 옛 키워드)
           messageId: index === 0 ? null : `M${index < 2 ? index + 1 : index + 2}`,
           slideNos: slides.filter((item) => item.text.includes(text)).map((item) => item.slideNo),
+          coachingSlideNo: coachingSlideNo(slides, text),
         }));
   return {
     slides,
@@ -83,6 +102,7 @@ function toView(slides: ScriptSlide[]): ScriptView {
     slidesKey: slides.length === 0 ? null : 'mock-v1', // 가짜 데이터는 자료가 바뀌지 않음
     estimatedTotalSec: slides.reduce((sum, item) => sum + item.estimatedSec, 0),
     limitSec: 900,
+    importedFile: importedByProposal[proposalId] ?? null,
   };
 }
 
@@ -95,17 +115,15 @@ export function mockSlideText(proposalId: number, slideNo: number): string | nul
   return findSlide(proposalId, slideNo)?.text ?? null;
 }
 
-// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드와 같은 순서·같은 장
-export function mockKeywordSlides(proposalId: number, text: string): number[] {
-  return (byProposal[proposalId] ?? [])
-    .filter((item) => item.text.includes(text))
-    .map((item) => item.slideNo);
+// 사전 코칭 가짜 데이터가 메시지(M1…)를 장에 잇는 데 씀 — 스크립트 키워드의 coachingSlideNo와 같은 장
+export function mockCoachingSlideNo(proposalId: number, text: string): number | null {
+  return coachingSlideNo(byProposal[proposalId] ?? [], text);
 }
 
 export const MOCK_KEYWORD_TEXTS = KEYWORD_TEXTS;
 
 export function mockGetScript(proposalId: number): Promise<ScriptView> {
-  return Promise.resolve(toView(byProposal[proposalId] ?? []));
+  return Promise.resolve(toView(byProposal[proposalId] ?? [], proposalId));
 }
 
 // 서버처럼 그 장의 글만 바꾸고(AI 초안 표시는 꺼짐), 화면 전체 값을 다시 돌려줌
@@ -122,7 +140,7 @@ export function mockUpdateScriptSlide(
     item.slideNo === slideNo ? saved : item,
   );
   byProposal = { ...byProposal, [proposalId]: slides };
-  return new Promise((resolve) => setTimeout(() => resolve(toView(slides)), 300));
+  return new Promise((resolve) => setTimeout(() => resolve(toView(slides, proposalId)), 300));
 }
 
 // AI가 고친 글을 돌려줌 (저장은 하지 않음). 가짜라서 글을 간단히만 바꿈
@@ -167,6 +185,10 @@ export async function mockImportScript(
     index < blocks.length ? slide(item.slideNo, item.title ?? '', blocks[index], false) : item,
   );
   byProposal = { ...byProposal, [proposalId]: filled };
+  importedByProposal = {
+    ...importedByProposal,
+    [proposalId]: { fileName: file.name, importedAt: new Date().toISOString().slice(0, 19) },
+  };
   return {
     slideCount: slides.length,
     filledCount: Math.min(blocks.length, slides.length),
@@ -174,4 +196,14 @@ export async function mockImportScript(
     ignoredSlideNos: [],
     truncatedCount: 0,
   };
+}
+
+// 대본 지우기 흉내 — 서버처럼 기록을 지우고 모든 장의 글을 비움
+export function mockDeleteScriptImport(proposalId: number): Promise<void> {
+  const slides = (byProposal[proposalId] ?? []).map((item) =>
+    slide(item.slideNo, item.title ?? '', '', false),
+  );
+  byProposal = { ...byProposal, [proposalId]: slides };
+  importedByProposal = { ...importedByProposal, [proposalId]: null };
+  return Promise.resolve();
 }

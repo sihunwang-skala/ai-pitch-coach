@@ -70,7 +70,7 @@ class ScriptAssemblerTest {
         List<ScriptSlide> slides = List.of(slide(1, "가나다라마바"), slide(2, "전담 PM이 책임집니다."));
 
         ScriptView view = assembler.assemble(slides, List.of(message("전담 PM"), message("보안 인증")), 15,
-                slide -> slide.getSlideNo() == 1 ? "https://img/1.jpg" : null, "3-v2");
+                slide -> slide.getSlideNo() == 1 ? "https://img/1.jpg" : null, "3-v2", null);
         assertThat(view.slidesKey()).isEqualTo("3-v2");
         assertThat(view.slides()).extracting("imageUrl").containsExactly("https://img/1.jpg", null); // 그림이 없는 장은 null
 
@@ -89,7 +89,7 @@ class ScriptAssemblerTest {
         List<ScriptSlide> slides = List.of(slide(1, "가나다"), slide(2, "전담 PM이 책임집니다."), slide(4, "전담 PM 배치"));
 
         ScriptView view = assembler.assemble(slides, List.of(message("전담 PM", 1), message("보안 인증 확보", 4),
-                message("없는 장", 9), message("장 모름", null)), null, slide -> null, null);
+                message("없는 장", 9), message("장 모름", null)), null, slide -> null, null, null);
 
         assertThat(view.keywords())
                 .extracting("text", "slideNos", "coachingSlideNo")

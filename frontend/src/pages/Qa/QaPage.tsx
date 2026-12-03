@@ -194,6 +194,7 @@ function Qa({ proposalId }: { proposalId: number }) {
   const navigate = useNavigate();
   // 들어왔을 때 뜨는 마이크 확인 창을 닫았는지. 창이 열려 있는 동안만 마이크를 잡아 두고 소리 크기를 잼
   // (창은 연습을 시작하기 전에 닫히고 다시 열리지 않아서, 연습 녹음이 마이크를 잡을 때는 이미 꺼져 있음)
+  const [consent, setConsent] = useState(false);
   const [isMicClosed, setIsMicClosed] = useState(false);
   const mic = useMicCheck(IS_QA_AVAILABLE, !isMicClosed); // 쓸 수 없는 화면에서는 마이크 권한을 묻지 않음
   // 창에서 고른 마이크로 연습함
@@ -338,6 +339,17 @@ function Qa({ proposalId }: { proposalId: number }) {
                   </ul>
                 </div>
 
+                {phase === 'idle' && IS_QA_AVAILABLE && (
+                  <label className={styles.voiceConsent}>
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      onChange={(e) => setConsent(e.target.checked)}
+                    />
+                    이번 연습에서 음성, 전사와 제안 자료를 OpenAI에 보내 질문·평가를 생성하는 데
+                    동의해요. 외부 서비스의 보관 기간은 이 화면에서 확인할 수 없어요.
+                  </label>
+                )}
                 {/* 아래 줄 — 가운데: 시작 전에는 연습 시작하기(▶), 시작한 뒤에는 답변 끝내기(■) / 오른쪽 끝: 연습 끝내기 */}
                 <div className={styles.buttons}>
                   <p className={styles.notice} role="status">
@@ -355,7 +367,7 @@ function Qa({ proposalId }: { proposalId: number }) {
                     <button
                       type="button"
                       className={styles.round}
-                      disabled={!IS_QA_AVAILABLE || mic.status !== 'ready'}
+                      disabled={!consent || !IS_QA_AVAILABLE || mic.status !== 'ready'}
                       onClick={start}
                     >
                       <span className={styles.roundCircle}>

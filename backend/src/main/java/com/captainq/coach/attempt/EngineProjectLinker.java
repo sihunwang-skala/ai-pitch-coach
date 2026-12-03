@@ -1,5 +1,6 @@
 package com.captainq.coach.attempt;
 
+import com.captainq.coach.proposal.ProposalCleanup;
 import com.captainq.coach.document.DocumentFile;
 import com.captainq.coach.document.DocumentService;
 import com.captainq.coach.document.DocumentType;
@@ -35,6 +36,7 @@ public class EngineProjectLinker {
     private final EngineClient engineClient;
     private final DocumentService documentService; // 발표 자료 파일 꺼내기 (안건 6 ②)
     private final KeyMessageService keyMessageService; // 꼭 전달할 메시지
+    private final ProposalCleanup cleanup;
     private final ScriptService scriptService; // 스크립트 화면에서 고친 스크립트
 
     // 제안의 엔진 발표 건 번호. 없으면 만들고, 있으면 제목·제한 시간을 제안과 맞춘 뒤, 발표 자료도 최신으로 맞춰서 돌려줌
@@ -132,6 +134,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineSlidesVersion(proposalId, engineProjectId, sentSlidesVersion, file.version());
             }
         } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
             log.warn("발표 자료를 엔진에 보내지 못해 이번 분석은 자료 없이 진행: proposalId={} reason={}",
                     proposalId, e.getErrorCode());
         }
@@ -200,6 +203,7 @@ public class EngineProjectLinker {
                 attemptService.saveEngineTextVersion(proposalId, engineProjectId, type, sentVersion, file.version());
             }
         } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.DOCUMENT_PROCESSING_BUSY) throw e;
             log.warn("문서 글을 엔진에 보내지 못해 이번 분석은 그 글 없이 진행: proposalId={} type={} reason={}",
                     proposalId, type, e.getErrorCode());
         }
@@ -251,11 +255,15 @@ public class EngineProjectLinker {
                     ? attemptService.saveEngineProjectId(proposalId, createdId)
                     : attemptService.replaceEngineProjectId(proposalId, staleId, createdId);
         } catch (RuntimeException e) {
-            engineClient.deleteProject(createdId); // 엔진 오류는 deleteProject 안에서 로그만 남김 → 원래 에러를 가리지 않음
+            try {
+                cleanup.engineProject(proposalId, createdId);
+            } catch (RuntimeException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
             throw e;
         }
         if (!createdId.equals(keptId)) {
-            engineClient.deleteProject(createdId);
+            cleanup.engineProject(proposalId, createdId);
         }
         return keptId;
     }

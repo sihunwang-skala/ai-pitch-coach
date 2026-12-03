@@ -8,11 +8,15 @@ import com.captainq.coach.global.storage.ObjectStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -21,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -160,6 +165,60 @@ class SlidePreviewQueueTest {
         when(documentService.findSlidePreviewSource(7L)).thenThrow(new IllegalStateException("DB"));
 
         assertThatCode(() -> queue.request(7L)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void 가득_찬_큐에서_거절된_미리보기는_다음_요청에서_다시_접수한다() {
+        givenSource(null);
+        queue.executor = runnable -> { throw new java.util.concurrent.RejectedExecutionException(); };
+        queue.request(7L);
+        verify(documentStorage, never()).readToTempFile(any());
+        queue.executor = Runnable::run;
+        queue.request(7L);
+        verify(documentStorage).readToTempFile(any());
+    }
+
+    @Test
+    void 서버_종료시_진행중인_미리보기의_임시_원본과_부분_그림을_정리한다() throws Exception {
+        givenSource(null);
+        var rendering = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var interruptedDuringCleanup = new AtomicBoolean(true);
+        doAnswer(call -> {
+            interruptedDuringCleanup.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(objectStorage).delete("slides/7/5-v2/1.jpg");
+        try (var app = new AnnotationConfigApplicationContext(); var source = DocumentTempFile.download(".pptx")) {
+            when(documentStorage.readToTempFile("proposals/7/SLIDES/v2.pptx")).thenReturn(source);
+            when(renderer.render(any(), any(), any(), any())).thenAnswer(call -> {
+                PageSink sink = call.getArgument(3);
+                sink.accept(1, JPEG);
+                rendering.countDown();
+                try {
+                    release.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException shutdown) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new SlidePreviewException("변환 중단");
+            });
+            app.registerBean(SlidePreviewQueue.class,
+                    () -> new SlidePreviewQueue(documentService, documentStorage, objectStorage, renderer));
+            app.refresh();
+            try {
+                app.getBean(SlidePreviewQueue.class).request(7L);
+                assertThat(rendering.await(5, TimeUnit.SECONDS)).isTrue();
+                app.close();
+                assertThat(source.path()).doesNotExist();
+                verify(objectStorage).delete("slides/7/5-v2/1.jpg");
+                assertThat(interruptedDuringCleanup.get()).isFalse();
+                try (var first = DocumentTempFile.download(".pdf"); var second = DocumentTempFile.download(".pdf")) {
+                    assertThat(first.path()).exists();
+                    assertThat(second.path()).exists();
+                }
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     // 제안 7의 발표 자료: 문서 5번 v2, 4장. pages = 이미 만든 그림 수
