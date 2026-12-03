@@ -9,16 +9,22 @@ import java.util.regex.Pattern;
 
 /**
  * 발표 대본 글을 장마다 나눔 (자료 올리기의 '발표 대본 (선택)', 12/3).
- * 1. 장 표시가 있으면 그걸로: 줄 맨 앞의 "[슬라이드 3]" "[3장]" "슬라이드 3" "Slide 3:" "3장." "3페이지" 같은 것
+ * 1. 장 표시가 있으면 그걸로: 줄 맨 앞의 "[슬라이드 3]" "[3장] 제목" "슬라이드 3" "Slide 3:" "3장." "3페이지" 같은 것
+ *    (감싸지 않은 표시는 뒤에 구분 기호가 오거나 줄이 끝날 때만 — "2장의 그래프를 보시면"은 본문)
  *    (백엔드가 엔진에 보내는 "[슬라이드 N]" 모양과 같은 표시도 받음). 첫 표시 앞의 글(대본 제목 등)은 버림
  * 2. 표시가 없으면 문단(빈 줄로 나뉜 덩어리, 빈 줄이 없으면 줄)을 차례대로 장 수만큼 글자 수가 비슷하게 나눔
  * ※ "1. 서론" 같은 번호 목록은 장 표시로 보지 않음 (장·슬라이드·페이지 같은 말이 있어야 함)
  */
 public final class ScriptSplitter {
 
+    // 장 표시 한 덩어리: "슬라이드 3" "Slide #3" "3장" "3페이지" "3쪽"
+    private static final String MARK =
+            "(?:(?:슬라이드|장표|slide|page|페이지)\\s*#?\\s*(\\d{1,3})|(\\d{1,3})\\s*(?:장|페이지|쪽|번\\s*슬라이드))";
+    // 줄 맨 앞의 장 표시. 본문 문장("2장의 그래프를 보시면", "Slide 3 shows…")을 표시로 잡지 않게 (#306 승민 님·은주 님):
+    //  - 대괄호로 감싼 표시("[2장] 회사 소개", "[슬라이드 3]")는 뒤에 무엇이 와도 받음
+    //  - 감싸지 않은 표시는 뒤에 구분 기호(: . ) - –)가 오거나 줄이 끝날 때만 ("Slide 3:", "3장.", "슬라이드 3")
     private static final Pattern MARKER = Pattern.compile(
-            "^\\s*\\[?\\s*(?:(?:슬라이드|장표|slide|page|페이지)\\s*#?\\s*(\\d{1,3})|(\\d{1,3})\\s*(?:장|페이지|쪽|번\\s*슬라이드))"
-                    + "\\s*\\]?\\s*[:.)\\-–]?\\s*(.*)$",
+            "^\\s*(?:\\[\\s*" + MARK + "\\s*\\]\\s*[:.)\\-–]?|" + MARK + "\\s*(?:[:.)\\-–]|$))\\s*(.*)$",
             Pattern.CASE_INSENSITIVE);
 
     private ScriptSplitter() {
@@ -40,9 +46,10 @@ public final class ScriptSplitter {
         for (String line : normalized.split("\n", -1)) {
             Matcher matcher = MARKER.matcher(line);
             if (matcher.matches()) {
-                current = Integer.parseInt(matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
+                current = Integer.parseInt(firstNonNull(matcher.group(1), matcher.group(2), matcher.group(3),
+                        matcher.group(4)));
                 StringBuilder body = byMarker.computeIfAbsent(current, no -> new StringBuilder());
-                appendLine(body, matcher.group(3));
+                appendLine(body, matcher.group(5));
                 continue;
             }
             if (current != null) {
@@ -54,7 +61,10 @@ public final class ScriptSplitter {
             List<Integer> ignored = new ArrayList<>();
             byMarker.keySet().stream().sorted().forEach(no -> {
                 String body = byMarker.get(no).toString().strip();
-                if (no < 1 || no > slideCount) {
+                if (no < 1) {
+                    return; // "[0장]"은 표지 등으로 쓴 표시라 알리지 않고 버림 (#306 은주 님)
+                }
+                if (no > slideCount) {
                     ignored.add(no);
                 } else if (!body.isEmpty()) {
                     texts.put(no, body);
@@ -99,6 +109,15 @@ public final class ScriptSplitter {
             texts.merge(slideNo, body.toString(), (before, after) -> before + "\n\n" + after);
         }
         return texts;
+    }
+
+    private static String firstNonNull(String... values) {
+        for (String value : values) {
+            if (value != null) {
+                return value;
+            }
+        }
+        throw new IllegalStateException("장 번호가 없는 표시");
     }
 
     private static void appendLine(StringBuilder body, String line) {

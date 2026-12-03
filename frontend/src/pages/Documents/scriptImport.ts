@@ -1,5 +1,20 @@
 // pages/Documents/scriptImport.ts — 발표 대본 올리기 결과를 한 줄 문구로
-import type { ScriptImportResult } from '@/types/api';
+import type { ScriptImportResult, ScriptSlide } from '@/types/api';
+
+// 대본 파일 한도 — 백엔드 multipart 한도(application.yaml max-file-size 50MB)와 같게
+export const SCRIPT_MAX_MB = 50;
+
+// 너무 크면 줄 아래에 보여 줄 문장, 괜찮으면 null
+export function checkScriptSize(sizeBytes: number): string | null {
+  return sizeBytes <= SCRIPT_MAX_MB * 1024 * 1024
+    ? null
+    : `대본 파일이 너무 커요. ${SCRIPT_MAX_MB}MB까지 올릴 수 있어요`;
+}
+
+// 이미 글이 있는 장 수 (대본을 넣으면 덮어써질 수 있는 장)
+export function filledSlideCount(slides: ScriptSlide[]): number {
+  return slides.filter((slide) => slide.text.trim() !== '').length;
+}
 
 export function describeImport(result: ScriptImportResult): string {
   const parts = [

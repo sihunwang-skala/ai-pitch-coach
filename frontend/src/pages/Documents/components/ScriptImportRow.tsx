@@ -2,13 +2,15 @@
 // 대본 파일(txt·docx·pdf)의 글을 장마다 나눠 발표 스크립트에 넣음. 파일 자체는 저장하지 않아서 다시 열면 빈 칸으로 보임
 // 장 수를 알아야 나눌 수 있어서 발표 자료를 올린 뒤에만 누를 수 있음
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { getScript } from '@/api/script';
+import { queryKeys } from '@/api/queryKeys';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { useImportScriptMutation } from '@/queries/script';
 import type { ScriptImportResult } from '@/types/api';
-import { MAX_DOCUMENT_MB, checkDocumentSize } from '../documentRows';
-import { describeImport } from '../scriptImport';
+import { SCRIPT_MAX_MB, checkScriptSize, describeImport, filledSlideCount } from '../scriptImport';
 import styles from './cards.module.css';
 import { UploadIcon } from './icons';
 
@@ -26,14 +28,40 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
   const [sizeError, setSizeError] = useState<string | null>(null);
   const [done, setDone] = useState<{ fileName: string; result: ScriptImportResult } | null>(null);
   const importScript = useImportScriptMutation(proposalId);
-  const isDisabled = disabled || !hasSlides || importScript.isPending;
+  const queryClient = useQueryClient();
+  const [isChecking, setIsChecking] = useState(false); // 덮어쓸 글이 있는지 스크립트를 받는 중
+  const isDisabled = disabled || !hasSlides || importScript.isPending || isChecking;
 
-  function upload(file: File) {
+  async function upload(file: File) {
     setSizeError(null);
-    const tooBig = checkDocumentSize(file.size);
+    importScript.reset();
+    // 대본은 백엔드를 거치는 multipart라 서버 한도(50MB)로 따로 봄 — 문서 올리기 한도(#294)와 다를 수 있어서 (#306 지원 님)
+    const tooBig = checkScriptSize(file.size);
     if (tooBig !== null) {
       setSizeError(tooBig);
       return;
+    }
+    // 이미 글이 있는 장이 있으면 덮어써도 되는지 물어봄 — 대본을 넣으면 되돌릴 수 없어서 (#306 승민 님·은주 님)
+    setIsChecking(true);
+    try {
+      const script = await queryClient.fetchQuery({
+        queryKey: queryKeys.script(proposalId),
+        queryFn: () => getScript(proposalId),
+      });
+      const filled = filledSlideCount(script.slides);
+      if (
+        filled > 0 &&
+        !window.confirm(
+          `스크립트에 이미 글이 있는 장이 ${filled}장 있어요. 대본을 넣으면 대본에 있는 장의 글은 덮어써지고 되돌릴 수 없어요. 계속할까요?`,
+        )
+      ) {
+        return;
+      }
+    } catch (cause) {
+      setSizeError(cause instanceof Error ? cause.message : '스크립트를 확인하지 못했어요.');
+      return;
+    } finally {
+      setIsChecking(false);
     }
     importScript.mutate(file, {
       onSuccess: (result) => setDone({ fileName: file.name, result }),
@@ -43,14 +71,14 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (file !== undefined) upload(file);
+    if (file !== undefined) void upload(file);
   }
 
   function handleDrop(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     setIsDragOver(false);
     const file = event.dataTransfer.files[0];
-    if (!isDisabled && file !== undefined) upload(file);
+    if (!isDisabled && file !== undefined) void upload(file);
   }
 
   const errorMessage = sizeError ?? importScript.error?.message ?? null;
@@ -65,7 +93,7 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
           type="button"
           className={`${styles.slot} ${isDragOver ? styles.dragOver : ''}`}
           aria-label="발표 대본 올리기"
-          aria-busy={importScript.isPending}
+          aria-busy={importScript.isPending || isChecking}
           disabled={isDisabled}
           onClick={() => inputRef.current?.click()}
           onDragOver={(event) => {
@@ -85,7 +113,7 @@ export function ScriptImportRow({ proposalId, hasSlides, disabled }: ScriptImpor
             <strong className={styles.name}>발표 대본 (선택)</strong>
             <span className={styles.sub}>{hint}</span>
             <span className={styles.formats}>
-              텍스트(.txt) · Word(.docx) · PDF · {MAX_DOCUMENT_MB}MB까지
+              텍스트(.txt) · Word(.docx) · PDF · {SCRIPT_MAX_MB}MB까지
             </span>
           </span>
           {importScript.isPending ? (

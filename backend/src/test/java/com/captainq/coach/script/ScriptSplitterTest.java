@@ -70,4 +70,41 @@ class ScriptSplitterTest {
         assertThat(result.texts()).hasSize(3);
         assertThat(String.join("\n", result.texts().values()).replace("\n\n", "\n")).isEqualTo("a\nb\nc\nd\ne");
     }
+
+    // #306 승민 님·은주 님: "N장…"으로 시작하는 본문 문장은 장 표시가 아님 → 표시 없는 대본이 MARKER로 바뀌어 글이 버려지면 안 됨
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "2장의 그래프를 보시면 매출이 늘었습니다.",
+            "3쪽짜리 요약을 먼저 보겠습니다",
+            "10장 넘는 자료를 준비했습니다",
+            "Page 2 of the report shows",
+            "슬라이드 2에서 보신 것처럼 비용이 줄었습니다",
+            "Slide 3 shows our growth"})
+    void 장_번호로_시작하는_본문_문장은_장_표시가_아님(String sentence) {
+        String text = "첫 문단입니다.\n\n" + sentence + "\n\n마지막 문단입니다.";
+        ScriptSplitter.Result result = ScriptSplitter.split(text, 3);
+
+        assertThat(result.splitBy()).isEqualTo(ScriptSplitter.SplitBy.ORDER);
+        assertThat(result.texts()).containsExactly(
+                Map.entry(1, "첫 문단입니다."), Map.entry(2, sentence), Map.entry(3, "마지막 문단입니다."));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "[2장] 회사 소개입니다.", "[슬라이드 2]", "슬라이드 2", "Slide 2:", "2장.", "2장 - 회사 소개입니다.", "2페이지"})
+    void 구분_기호가_오거나_대괄호로_감싼_표시는_장_표시(String line) {
+        ScriptSplitter.Result result = ScriptSplitter.split(line + "\n회사 소개입니다.", 3);
+
+        assertThat(result.splitBy()).isEqualTo(ScriptSplitter.SplitBy.MARKER);
+        assertThat(result.texts()).containsOnlyKeys(2);
+        assertThat(result.texts().get(2)).endsWith("회사 소개입니다.");
+    }
+
+    @Test
+    void 영장_표시는_알리지_않고_버림() {
+        ScriptSplitter.Result result = ScriptSplitter.split("[0장]\n표지\n[1장]\n하나", 3);
+
+        assertThat(result.texts()).containsExactly(Map.entry(1, "하나"));
+        assertThat(result.ignored()).isEmpty();
+    }
 }

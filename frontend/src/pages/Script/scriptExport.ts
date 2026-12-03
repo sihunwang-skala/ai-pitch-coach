@@ -55,8 +55,13 @@ h2 span { font-weight: 400; color: #666; font-size: 12px; }
 
 // 숨긴 틀(iframe)에 문서를 넣고 인쇄 창을 엶 → 사용자가 'PDF로 저장'을 고름. 문서 제목이 PDF 파일 이름이 됨
 // 인쇄 창이 닫히면(afterprint) 틀을 지움 (인쇄 창이 열려 있는 동안 지우면 미리보기가 깨지는 브라우저가 있어서 시간으로는 안 지움)
+const FRAME_ATTR = 'data-script-print'; // 지난번에 남은 인쇄용 틀을 찾는 표시
+
 export function printAsPdf(title: string, slides: ScriptSlide[]) {
+  // afterprint를 안 보내는 브라우저(일부 사파리)에서 남은 틀을 먼저 지움 (#306 승민 님·은주 님)
+  document.querySelectorAll(`iframe[${FRAME_ATTR}]`).forEach((old) => old.remove());
   const frame = document.createElement('iframe');
+  frame.setAttribute(FRAME_ATTR, '');
   frame.setAttribute('aria-hidden', 'true');
   frame.style.position = 'fixed';
   frame.style.width = '0';

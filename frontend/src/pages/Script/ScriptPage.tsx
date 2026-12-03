@@ -34,6 +34,7 @@ import { getInsertBlockReason } from './insertGuard';
 import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
 import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
+import { MAX_DRAFT_SLIDES, describeDraft } from './draftBlank';
 import { buildExportText, downloadText, printAsPdf } from './scriptExport';
 import { PendingSaves } from './pendingSaves';
 import {
@@ -243,6 +244,16 @@ function Script({ proposalId }: { proposalId: number }) {
   const blankCount = slides.filter(isBlankSlide).length;
   async function handleDraftBlank() {
     if (isRewriting || isInsertBusy || blankCount === 0) return;
+    // 장마다 팀 하루 한도를 한 번씩 써서 먼저 물어봄. 한 번에 MAX_DRAFT_SLIDES장까지 (#306 승민 님·은주 님)
+    const count = Math.min(blankCount, MAX_DRAFT_SLIDES);
+    const ok = window.confirm(
+      `빈 장 ${count}장에 AI 초안을 써요. 장마다 팀의 하루 'AI로 고치기' 횟수를 1번씩 써요 (이번에 ${count}번).` +
+        (blankCount > count
+          ? ` 한 번에 ${MAX_DRAFT_SLIDES}장까지라 나머지 ${blankCount - count}장은 다시 눌러 주세요.`
+          : '') +
+        ' 계속할까요?',
+    );
+    if (!ok) return;
     setDraftError(null);
     setIsRewriting(true);
     try {
@@ -252,9 +263,12 @@ function Script({ proposalId }: { proposalId: number }) {
       }
       const latest =
         queryClient.getQueryData<ScriptView>(queryKeys.script(proposalId))?.slides ?? slides;
-      await draftBlank.mutateAsync(latest.filter(isBlankSlide).map((slide) => slide.slideNo));
+      const blankNos = latest.filter(isBlankSlide).map((slide) => slide.slideNo);
+      const targets = blankNos.slice(0, MAX_DRAFT_SLIDES);
+      const result = await draftBlank.mutateAsync(targets);
+      // 앞 장들은 이미 저장됨. 건너뛴 장·멈춘 이유·남은 장을 한 줄로
+      setDraftError(describeDraft(result, blankNos.length - targets.length));
     } catch (cause) {
-      // 앞 장들은 이미 저장됨. 서버 문구(하루 한도 등)를 그대로
       setDraftError(cause instanceof Error ? cause.message : 'AI 초안을 쓰지 못했어요.');
     } finally {
       setIsRewriting(false);

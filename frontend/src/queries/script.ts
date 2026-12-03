@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getScript, importScript, rewriteScriptSlide, updateScriptSlide } from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
+import { runDraft } from '@/pages/Script/draftBlank';
 import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 
 const IMAGE_POLL_MS = 5000; // 장표 그림을 기다리며 다시 받는 간격
@@ -107,26 +108,22 @@ export interface DraftProgress {
 }
 
 // 빈 장마다 AI 초안 쓰기 (스크립트 화면). 장표 글·제안서·RFP를 읽고 쓰는 '이 장 다시 쓰기'(REWRITE)를 빈 장에 차례로 부르고 저장
-// 한 장씩 차례로: 엔진 호출이 장마다 10초 안팎이라 한꺼번에 보내면 하루 한도·엔진 부하가 몰림. 실패하면 거기서 멈춤(앞 장들은 저장됨)
-// 장마다 하루 한도(SCRIPT_REWRITE, 팀 전체 100번)를 한 번씩 씀
+// 순서·건너뛰기·멈춤 규칙은 pages/Script/draftBlank.ts. 장마다 하루 한도(SCRIPT_REWRITE, 팀 전체 100번)를 한 번씩 씀
 export function useDraftBlankSlidesMutation(
   proposalId: number,
   onProgress: (progress: DraftProgress) => void,
 ) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (slideNos: number[]) => {
-      let done = 0;
-      onProgress({ done, total: slideNos.length });
-      for (const slideNo of slideNos) {
-        const drafted = await rewriteScriptSlide(proposalId, slideNo, 'REWRITE');
-        await queryClient.cancelQueries({ queryKey: queryKeys.script(proposalId) });
-        const saved = await updateScriptSlide(proposalId, slideNo, drafted.text);
-        queryClient.setQueryData(queryKeys.script(proposalId), saved);
-        done += 1;
-        onProgress({ done, total: slideNos.length });
-      }
-      return done;
-    },
+    mutationFn: (slideNos: number[]) =>
+      runDraft(slideNos, {
+        draft: async (slideNo) => (await rewriteScriptSlide(proposalId, slideNo, 'REWRITE')).text,
+        save: async (slideNo, text) => {
+          await queryClient.cancelQueries({ queryKey: queryKeys.script(proposalId) });
+          const saved = await updateScriptSlide(proposalId, slideNo, text);
+          queryClient.setQueryData(queryKeys.script(proposalId), saved);
+        },
+        onProgress: (done, total) => onProgress({ done, total }),
+      }),
   });
 }
