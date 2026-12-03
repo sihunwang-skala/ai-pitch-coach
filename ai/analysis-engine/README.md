@@ -48,6 +48,12 @@ cd ai/analysis-engine
 ENGINE_LOCAL_NO_AUTH=1 .venv/bin/uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
+로컬에서 API를 사용하는 시험 파일을 단독 실행할 때도 같은 설정을 한 명령에만 적용합니다.
+
+```bash
+ENGINE_LOCAL_NO_AUTH=1 .venv/bin/python tools/test_coaching_attach.py
+```
+
 - 리허설 화면은 React 앱(`frontend/`)에서 제공한다.
 - API 문서(Swagger): http://localhost:8000/docs
 - 분석 흐름: `POST /api/analyze` → `GET /api/jobs/{id}`가 `done` → `GET /api/reports/{id}`
