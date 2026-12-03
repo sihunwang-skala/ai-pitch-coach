@@ -70,6 +70,9 @@ describe('PracticeDialog', () => {
     expect(html).toContain('음성 녹음 시작 (최대 60초)');
     expect(html).toContain('음성만 녹음해 손짓·시선은 확인하지 않아요');
     expect(html).not.toContain('번째 녹음 결과');
+    // 메시지 ID(M1)는 보여 주지 않고 메시지 글만 (12/3 인서 님)
+    expect(html).toContain('“6개월 안에 전환”');
+    expect(html).not.toMatch(/>M\d/);
   });
 
   it('결과 비교표: 원문 조건은 바뀜(빨강), 대사는 그대로, 같은 경계 없음은 이번 초만', () => {
