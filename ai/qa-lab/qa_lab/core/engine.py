@@ -55,8 +55,8 @@ def spoken_condition(requirement: str, clauses: list | None = None, limit: int =
     return text.replace("'", "")
 
 # how each follow-up in a row narrows: basis -> what must hold -> when it fails and what then
-FU_DEPTH = ("근거: 왜 그렇게 말하는지, 무엇으로 확인했는지", "전제와 계산: 무엇이 맞아야 그렇게 되는지", "예외와 대안: 그렇게 안 되는 경우와 그때의 방법")
-MAX_FU = 3          # most follow-ups in a row on one question (sources: 1-3 typical; no research standard found)
+FU_DEPTH = ("근거: 왜 그렇게 말하는지, 무엇으로 확인했는지", "전제와 계산: 무엇이 맞아야 그렇게 되는지", "예외와 대안: 그렇게 안 되는 경우와 그때의 방법", "확인과 책임: 누가 어떻게 확인하고, 지켜지지 않을 때 누가 어떻게 책임지는지")
+MAX_FU = 4          # most follow-ups in a row on one question (the team asked for 4 on 2026-12-03; sources: 1-3 typical, no research standard found)
 
 class QAEngine:
     def __init__(self, fast: LLM, reqs: list[Requirement], deep: LLM | None = None, strategy="hybrid", interjection="hybrid", rfp_title="제안요청서"):

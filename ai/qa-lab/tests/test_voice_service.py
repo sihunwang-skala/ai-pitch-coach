@@ -187,7 +187,7 @@ def test_a_question_then_an_answer_then_the_next_question_in_the_screens_order(v
         assert got[:3] == ["AGENT_THINKING", "QUESTION_STARTED", "AGENT_SPEAKING:started"] and got[-2:] == ["AGENT_SPEAKING:synth_done", "AGENT_SPEAKING:done"] and "audio" in got
         s.answer(); got = s.until_done(); names = [x for x in kinds(got) if x != "USER_SPEAKING"]
         assert names.index("AGENT_THINKING") < names.index("ANSWER_COMPLETED") < names.index("QUESTION_STARTED") < names.index("AGENT_SPEAKING:started") < names.index("AGENT_SPEAKING:done")
-        q = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert q["fu_max"] == 3 and q["fu_depth"] == (1 if q["followup"] else 0) and q["repeat"] is False
+        q = next(e for e in got if e["type"] == "QUESTION_STARTED"); assert q["fu_max"] == 4 and q["fu_depth"] == (1 if q["followup"] else 0) and q["repeat"] is False
     turns = c.get("/api/talk/a1/answers", headers=H).json()["turns"]
     assert len(turns) == 1 and turns[0]["answer"] and turns[0]["next"] and turns[0]["first_audio_s"] >= 0
 
