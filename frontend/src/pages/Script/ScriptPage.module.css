@@ -22,6 +22,11 @@
   outline-offset: var(--focus-width);
 }
 
+/* 모든 장의 글이 비었을 때 카드들 위 안내 (발표자 노트가 없는 자료) */
+.notice {
+  margin-bottom: var(--space-4);
+}
+
 /* 세 카드의 높이를 가운데 카드에 맞춤 */
 .row {
   display: flex;
