@@ -1,11 +1,11 @@
-/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 12/3 인서 님 참고 화면 그대로
+/* 리포트 첫 화면: 이번 회차에서 고칠 것 (W-F2) — 12/3 인서 님 참고 화면 (세로는 줄임)
    흰 카드 · 머리(제목 + 다시 연습하기) · 얇은 세로선으로 나눈 세 칸 · 첫 칸만 왼쪽 굵은 청록 선 */
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-7);
+  gap: var(--space-4-5);
   min-width: 0;
-  padding: var(--space-8) var(--space-6);
+  padding: var(--space-5) var(--space-6);
   border-radius: var(--radius-card);
   background: var(--color-surface);
   box-shadow: 0 8px 24px var(--color-shadow);
@@ -24,7 +24,7 @@
 }
 
 .again {
-  padding: var(--space-3) var(--space-7);
+  padding: var(--space-2-5) var(--space-5);
   border: none;
   border-radius: var(--radius-icon);
   background: var(--color-header);
@@ -54,7 +54,7 @@
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
-  padding: var(--space-4) var(--space-7);
+  padding: var(--space-1) var(--space-6);
   border-left: var(--border-width) solid var(--color-border);
 }
 
@@ -89,14 +89,14 @@
 }
 
 .headline {
-  margin-top: var(--space-7);
+  margin-top: var(--space-3-5);
   font-size: var(--font-coach-headline);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-tight);
 }
 
 .description {
-  margin-top: var(--space-4);
+  margin-top: var(--space-2);
   font-size: var(--font-coach-body);
   line-height: var(--line-height);
   color: var(--color-text-sub);
@@ -104,7 +104,7 @@
 
 /* 고른 목표와 이번 결과 — 사전 코칭으로 고른 문장만 */
 .note {
-  margin-top: var(--space-2);
+  margin-top: var(--space-1-5);
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);
   color: var(--color-primary);
@@ -112,7 +112,7 @@
 
 .listen {
   margin-top: auto;
-  padding: var(--space-6) 0 0;
+  padding: var(--space-3-5) 0 0;
   border: none;
   background: none;
   font: inherit;
