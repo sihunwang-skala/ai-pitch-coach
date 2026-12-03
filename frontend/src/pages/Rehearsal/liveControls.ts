@@ -44,3 +44,9 @@ export function isTakeAtRisk(input: LiveControlInput): boolean {
   if (input.recorderState !== 'stopped' || input.isSending) return false;
   return input.isFinishing || input.hasTake;
 }
+
+// '다시 찍기'를 누르면 한 번 물을지 — 버릴 녹화(녹화 중이거나 끝낸 녹화본)가 있을 때만
+// 마무리 실패(failed)·다 올린 뒤(done)에는 버릴 것이 없어서 바로 새로 찍음
+export function shouldConfirmRetake(controls: LiveControls): boolean {
+  return controls === 'recording' || controls === 'review' || controls === 'retry';
+}

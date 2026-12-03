@@ -1,6 +1,11 @@
 // 실시간 발표 버튼 줄 규칙 — 상태마다 보일 버튼(getLiveControls), 나갈 때 물을지(isTakeAtRisk)
 import { describe, expect, it } from 'vitest';
-import { getLiveControls, isTakeAtRisk, type LiveControlInput } from './liveControls';
+import {
+  getLiveControls,
+  isTakeAtRisk,
+  shouldConfirmRetake,
+  type LiveControlInput,
+} from './liveControls';
 
 const BASE: LiveControlInput = {
   recorderState: 'idle',
@@ -56,6 +61,19 @@ describe('getLiveControls', () => {
 
   it('다 올려서 분석을 시작했으면 다시 찍기만', () => {
     expect(getLiveControls(input({ recorderState: 'stopped' }))).toBe('done');
+  });
+});
+
+describe('shouldConfirmRetake', () => {
+  it('녹화 중·끝낸 뒤 확인·올리기 실패 뒤에는 버릴 녹화가 있어서 한 번 물음', () => {
+    expect(shouldConfirmRetake('recording')).toBe(true);
+    expect(shouldConfirmRetake('review')).toBe(true);
+    expect(shouldConfirmRetake('retry')).toBe(true);
+  });
+
+  it('마무리 실패·다 올린 뒤에는 버릴 것이 없어서 바로 새로 찍음', () => {
+    expect(shouldConfirmRetake('failed')).toBe(false);
+    expect(shouldConfirmRetake('done')).toBe(false);
   });
 });
 

@@ -27,7 +27,7 @@ import { LiveConfirmDialog } from './components/LiveConfirmDialog';
 import { LiveMetrics } from './components/LiveMetrics';
 import { ModeBar } from './components/ModeBar';
 import { RoundAction } from './components/RoundAction';
-import { getLiveControls, isTakeAtRisk } from './liveControls';
+import { getLiveControls, isTakeAtRisk, shouldConfirmRetake } from './liveControls';
 import { getNextAttemptNo } from './nextAttemptNo';
 import {
   forgetPendingCleanup,
@@ -88,7 +88,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const [finishError, setFinishError] = useState<Error | null>(null);
   const [isFinishing, setIsFinishing] = useState(false); // 녹화를 멈추고 마지막 받아쓰기 조각을 보내는 중
   const [hasTake, setHasTake] = useState(false); // 끝낸 녹화본을 들고 있음 (recording.current를 화면에 알림)
-  const [isRetakeAsked, setIsRetakeAsked] = useState(false); // 녹화 중 '다시 찍기'를 눌러 묻는 창을 띄움
+  const [isRetakeAsked, setIsRetakeAsked] = useState(false); // '다시 찍기'를 눌러 묻는 창을 띄움 (버릴 녹화가 있을 때)
   // 값이 있으면 분석 중 창을 띄움 (videoSec는 진행 막대의 기준 시간)
   const [analyzing, setAnalyzing] = useState<{ attemptId: number; videoSec: number | null } | null>(
     null,
@@ -181,6 +181,12 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
       );
     }
     onNewTake();
+  }
+
+  // '다시 찍기' 버튼 — 버릴 녹화(녹화 중·끝낸 녹화본)가 있으면 한 번 묻고, 없으면 바로 새로 찍음
+  function handleRetake() {
+    if (shouldConfirmRetake(controls)) setIsRetakeAsked(true);
+    else handleNewTake();
   }
 
   // 발표 끝내기: 녹화를 멈추고 녹화본을 만들어 둠 → '이대로 올리기' · '다시 찍기' 중에서 고름
@@ -407,7 +413,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                         label="다시 찍기"
                         tone="soft"
                         disabled={isFinishing || isSending}
-                        onClick={handleNewTake}
+                        onClick={handleRetake}
                       />
                       <RoundAction
                         icon="upload"
@@ -428,7 +434,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                   )}
 
                   {(controls === 'failed' || controls === 'done') && (
-                    <RoundAction icon="retake" label="다시 찍기" onClick={handleNewTake} />
+                    <RoundAction icon="retake" label="다시 찍기" onClick={handleRetake} />
                   )}
                 </div>
 
@@ -439,7 +445,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                       label="다시 찍기"
                       tone="soft"
                       size="small"
-                      onClick={() => setIsRetakeAsked(true)}
+                      onClick={handleRetake}
                     />
                   )}
                 </div>
@@ -455,8 +461,8 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
         </p>
       </div>
 
-      {/* 녹화 중 '다시 찍기' — 잘못 눌러 녹화를 잃지 않게 한 번 물음 */}
-      {isRetakeAsked && controls === 'recording' && (
+      {/* 버릴 녹화가 있을 때 '다시 찍기' — 잘못 눌러 녹화를 잃지 않게 한 번 물음 */}
+      {isRetakeAsked && shouldConfirmRetake(controls) && (
         <LiveConfirmDialog
           title="지금 녹화를 버리고 다시 찍을까요?"
           confirmLabel="다시 찍기"
