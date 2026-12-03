@@ -1,4 +1,5 @@
 // src/paths.ts — 화면 주소를 만드는 함수 모음 (화면·틀에서는 주소 문자열을 직접 쓰지 않고 이것만 사용)
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 
 // 회원가입을 열었는지 - 기본은 엶. 빌드할 때 VITE_SIGNUP_ENABLED=false면 닫음 (백엔드 AUTH_SIGNUP_ENABLED와 같이)
 // 닫혀 있으면 '무료로 시작'은 로그인으로 가고 회원가입 링크·화면은 숨김
@@ -31,7 +32,7 @@ export const paths = {
   // 리포트 탭 (발표 리포트 · 질의응답 리포트 · 회차 비교)
   report: (proposalId: number, attemptId: number) =>
     `/proposals/${proposalId}/attempts/${attemptId}/report`,
-  qaReport: (proposalId: number, target?: { talkId: string; practice: number }) => {
+  qaReport: (proposalId: number, target?: QaReportTarget) => {
     const path = `/proposals/${proposalId}/qa-report`;
     if (!target) return path;
     return (

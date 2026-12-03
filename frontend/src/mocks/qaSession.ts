@@ -154,6 +154,7 @@ export function createMockQaTransport({ warmup = false }: { warmup?: boolean } =
       timers.add(timer);
     }
     if (command === 'END_SESSION') {
+      if (hasReportAnswer) hasPracticed = true;
       close();
       listener({
         type: 'SESSION_ENDING',

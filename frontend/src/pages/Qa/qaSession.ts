@@ -1,5 +1,6 @@
 // pages/Qa/qaSession.ts — 질의응답 연습의 상태와, 신호를 받을 때마다 상태를 바꾸는 규칙
 // 화면(QaPage)은 이 상태만 보고 그림. 서버 신호의 뜻은 types/qa.ts 참고
+import type { QaReportTarget } from '@/lib/qaReportTarget';
 import type { QaServerEvent, QuestionStartedEvent } from '@/types/qa';
 
 // 지금 무엇을 하는 중인지
@@ -28,7 +29,7 @@ export interface QaState {
   answeredCount: number; // 끝낸 답변 수
   interjectionCount: number; // AI가 끼어든 횟수
   error: string | null;
-  reportTarget: { talkId: string; practice: number } | null;
+  reportTarget: QaReportTarget | null;
 }
 
 export const INITIAL_QA_STATE: QaState = {

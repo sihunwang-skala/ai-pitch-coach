@@ -40,7 +40,8 @@ export function parseQaServerEvent(raw: string): QaServerEvent | null {
         data.practice === null ||
         (typeof data.practice === 'number' &&
           Number.isSafeInteger(data.practice) &&
-          data.practice > 0)
+          data.practice > 0 &&
+          data.practice <= 2147483647)
       ) {
         return { type: 'SESSION_ENDING', talk_id: data.talk_id, practice: data.practice };
       }
