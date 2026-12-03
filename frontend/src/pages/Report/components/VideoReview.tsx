@@ -2,6 +2,7 @@
 // 제목 옆에 발표 시간 칩: 제한 시간을 넘기면 빨강 (인서 님 #102 리뷰 1번)
 // 아래에 장별 시간 · 말 빠르기 (SlideSpeed)
 // 문제 구간 목록을 누르면 영상이 그 시각부터 재생됨 (영상 아래 구간 막대는 12/3에 뺌 — 영상 재생 막대와 겹쳐 헷갈림)
+// 아래 장 막대에서 장을 고르면 목록은 그 장 안의 구간만 (12/4 인서 님). 같은 칸을 다시 누르거나 '전체 보기'로 전체
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { videoDownloadUrl } from '@/api/videos';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -9,11 +10,12 @@ import type {
   ReportAlert,
   ReportAlertType,
   ReportHeader,
+  ReportSlideSpan,
   ReportSlideTimeline,
   VideoSource,
 } from '@/types/api';
 import { formatClock } from '@/utils/duration';
-import { pickTimeChip } from '../reportRules';
+import { pickTimeChip, problemsInSlide } from '../reportRules';
 import { SlideSpeed } from './SlideSpeed';
 import styles from '../ReportPage.module.css';
 
@@ -87,6 +89,10 @@ export function VideoReview({
   const [srcVersion, setSrcVersion] = useState(0); // 주소를 다시 받은 횟수 (주소 뒤 reload 값, 늘기만 함)
   const [failures, setFailures] = useState(0); // 연달아 실패한 횟수 (재생이 되면 0으로)
   const resumeRef = useRef<Resume | null>(null); // 다시 받은 뒤 돌아갈 곳
+  const [selectedOrder, setSelectedOrder] = useState<number | null>(null); // 장 막대에서 고른 장 칸
+  const selectedSlide =
+    slideTimeline?.slides.find((slide) => slide.order === selectedOrder) ?? null;
+  const shown = selectedSlide === null ? problems : problemsInSlide(problems, selectedSlide);
   const timeChip = pickTimeChip(header);
   const hasVideo = videoId !== null;
   const canSeek = hasVideo && !failed; // 영상이 있고 지금 보여 주는 중일 때만 구간을 눌러 옮길 수 있음
@@ -96,6 +102,16 @@ export function VideoReview({
     setFailures(0);
     setSrcVersion((version) => version + 1);
     onFailedChange(false);
+  }
+
+  // 장 칸을 누름: 고른 칸이면 풀고, 아니면 그 장을 고르고 영상이 있으면 그 장 시작부터 재생
+  function selectSlide(slide: ReportSlideSpan) {
+    if (slide.order === selectedOrder) {
+      setSelectedOrder(null);
+      return;
+    }
+    setSelectedOrder(slide.order);
+    if (canSeek && slide.startSec !== null) onSeek(slide.startSec);
   }
 
   // 지금 재생 위치가 이 구간 안인지 (재생·이동 전에는 어느 구간도 아님)
@@ -111,7 +127,7 @@ export function VideoReview({
   }
 
   // 재생하다 지금 구간이 바뀌면, 문제 구간 목록(자체 스크롤) 안에서 그 줄이 보이게 — 화면 전체는 움직이지 않음
-  const playingIndex = problems.findIndex(isPlaying);
+  const playingIndex = shown.findIndex(isPlaying);
   useEffect(() => {
     const list = listRef.current;
     if (list === null || playingIndex < 0) return;
@@ -209,8 +225,23 @@ export function VideoReview({
         )}
 
         <div className={styles.problems}>
-          <strong className={styles.problemsHead}>문제 구간 {problems.length}곳</strong>
-          {problems.length === 0 ? (
+          <div className={styles.problemsHeadRow}>
+            <strong className={styles.problemsHead}>
+              {selectedSlide === null
+                ? `문제 구간 ${problems.length}곳`
+                : `${selectedSlide.page ?? '?'}장 문제 구간 ${shown.length}곳`}
+            </strong>
+            {selectedSlide !== null && (
+              <button
+                type="button"
+                className={styles.showAll}
+                onClick={() => setSelectedOrder(null)}
+              >
+                전체 보기
+              </button>
+            )}
+          </div>
+          {shown.length === 0 ? (
             <p className={styles.empty}>짚을 구간이 없어요.</p>
           ) : (
             // 영상 옆에서는 목록이 영상 높이를 넘으면 목록 안에서 스크롤 (구간이 수십 곳이어도 화면이 길어지지 않게, 수정사항 #26).
@@ -219,9 +250,13 @@ export function VideoReview({
               ref={listRef}
               className={`${styles.problemList} ${showPlayer ? styles.problemListScroll : ''}`}
               tabIndex={showPlayer ? 0 : undefined}
-              aria-label={`문제 구간 ${problems.length}곳`}
+              aria-label={
+                selectedSlide === null
+                  ? `문제 구간 ${problems.length}곳`
+                  : `${selectedSlide.page ?? '?'}장 문제 구간 ${shown.length}곳`
+              }
             >
-              {problems.map((problem, index) => {
+              {shown.map((problem, index) => {
                 const { startSec } = problem;
                 const chip = chipOf(problem);
                 return (
@@ -253,7 +288,7 @@ export function VideoReview({
       </div>
 
       {slideTimeline !== null && (
-        <SlideSpeed timeline={slideTimeline} canSeek={canSeek} onSeek={onSeek} />
+        <SlideSpeed timeline={slideTimeline} selectedOrder={selectedOrder} onSelect={selectSlide} />
       )}
     </section>
   );

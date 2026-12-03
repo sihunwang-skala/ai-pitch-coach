@@ -1,14 +1,15 @@
 // pages/Report/components/SlideSpeed.tsx — 장별 시간 · 말 빠르기 (피그마 v5 영상 다시 보기 아래 div.slide-speed)
 // 칸 하나 = 한 장. 칸 너비 = 그 장에 쓴 시간, 칸 안 막대 높이 = 5초마다 말 빠르기(주황 = 기준보다 빠름)
-// 고칠 점이 있는 장은 칸 전체가 주황. 칸을 누르면 그 장 시작부터 재생 (영상이 있을 때만)
+// 고칠 점이 있는 장은 칸 전체가 주황. 칸을 누르면 그 장을 골라 위 문제 구간을 그 장 것만 보여 줌 (12/4 인서 님),
+// 고른 칸을 다시 누르면 전체로. 고를 때 영상이 있으면 그 장 시작부터 재생 (VideoReview가 처리)
 import type { ReportSlideSpan, ReportSlideTimeline } from '@/types/api';
 import { formatClock, formatDuration } from '@/utils/duration';
 import styles from './SlideSpeed.module.css';
 
 interface SlideSpeedProps {
   timeline: ReportSlideTimeline;
-  canSeek: boolean;
-  onSeek: (sec: number) => void;
+  selectedOrder: number | null; // 고른 장 칸 (ReportSlideSpan.order). 안 골랐으면 null
+  onSelect: (slide: ReportSlideSpan) => void;
 }
 
 const MAX_BAR_SPM = 450; // 막대 높이 100% = 분당 450음절 (엔진이 말이 빠르다고 보는 최대치 fast_abs_max)
@@ -32,12 +33,12 @@ function describe(slide: ReportSlideSpan): string {
     .join(' · ');
 }
 
-export function SlideSpeed({ timeline, canSeek, onSeek }: SlideSpeedProps) {
+export function SlideSpeed({ timeline, selectedOrder, onSelect }: SlideSpeedProps) {
   return (
     <div className={styles.wrap}>
       <ol className={styles.slides}>
         {timeline.slides.map((slide) => {
-          const { startSec } = slide;
+          const selected = slide.order === selectedOrder;
           const tone = slide.skipped ? styles.skipped : slide.improveCount > 0 ? styles.warn : '';
           return (
             <li
@@ -48,11 +49,11 @@ export function SlideSpeed({ timeline, canSeek, onSeek }: SlideSpeedProps) {
             >
               <button
                 type="button"
-                className={`${styles.slide} ${tone}`}
+                className={`${styles.slide} ${tone} ${selected ? styles.selected : ''}`}
                 title={describe(slide)}
                 aria-label={describe(slide)}
-                disabled={!canSeek || startSec === null}
-                onClick={() => startSec !== null && onSeek(startSec)}
+                aria-pressed={selected}
+                onClick={() => onSelect(slide)}
               >
                 <span className={styles.speed} aria-hidden="true">
                   {slide.speedBars.map((spm, index) => (
