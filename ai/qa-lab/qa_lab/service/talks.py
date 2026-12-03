@@ -13,6 +13,7 @@ TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
 DEFAULT_LLM = "openai:gpt-6-luna"
 TICKET_S = 120
+MAX_TICKETS = 5            # unused tickets per talk
 GRADE_WAIT_S = 3.0           # a new practice waits this long for the last one's judgement, then starts anyway
 KEEP_REPORTS = 20
 LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "openai:gpt-5.4-mini")
@@ -27,9 +28,10 @@ class Talk:
         self.ledger = Ledger(None); self.practices = 0; self.practiced_at: dict[int, str] = {}; self.reports: dict[int, dict] = {}; self.grading: asyncio.Task | None = None
         self.mine: dict[str, dict] = {}        # the person's added questions: asked wording -> {status, answer found in their materials}
         self.next_seq = 0; self.chunk_hashes: list[str] = []; self.spans: dict = {}; self.by_start: dict = {}; self.missing = 0; self.end_hash: str | None = None; self.end_task = None
-        self.tasks: set = set(); self.used = time.monotonic()
+        self.tasks: set = set(); self.used = time.monotonic(); self.deleted = False
 
     def run(self, coro):
+        if self.deleted: coro.close(); return None                      # a deleted talk starts nothing new (no grading, no model call)
         async def guarded():
             try: await coro
             except asyncio.CancelledError: raise
@@ -39,6 +41,7 @@ class Talk:
     # ---------- the report of one practice, and what comes back next time ----------
     def finish_practice(self, turns: list, typed: list = ()):
         """The voice practice ended. Its report is made in the background; practices nobody spoke in are not counted."""
+        if self.deleted: return
         self.answers += turns
         if not any(t.get("question") for t in turns): return
         self.practices += 1; p = self.practices
@@ -237,8 +240,8 @@ class TalkStore:
         t, err = self._find({"talk_id": talk_id})
         if err: return err
         now = time.monotonic()
-        for k, (_, until) in list(self.tickets.items()):
-            if until < now: del self.tickets[k]
+        self.tickets = {k: v for k, v in self.tickets.items() if v[1] >= now}
+        if sum(v[0] == talk_id for v in self.tickets.values()) >= MAX_TICKETS: return _no(429, "too_many_tickets", "아직 쓰지 않은 접속권이 너무 많아요. 잠시 뒤 다시 받아 주세요")
         value = secrets.token_urlsafe(32); self.tickets[value] = (talk_id, now + TICKET_S)
         return 200, {"ok": True, "talk_id": talk_id, "ticket": value, "expires_in": TICKET_S}
 
@@ -285,6 +288,7 @@ class TalkStore:
     def delete(self, talk_id: str) -> tuple[int, dict]:
         t = self.talks.pop(talk_id, None)
         if t is None: return _no(409, "unknown_talk", "없는 발표예요")
-        t.close()
-        if t.voice is not None: t.run(t.voice.close())              # a practice still running is stopped with it
+        t.deleted = True; t.close()
+        self.tickets = {k: v for k, v in self.tickets.items() if v[0] != talk_id}          # its unused tickets stop working
+        if t.voice is not None: asyncio.ensure_future(t.voice.close())              # a practice still running is stopped with it
         return 200, {"ok": True, "talk_id": talk_id}

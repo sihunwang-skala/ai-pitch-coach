@@ -7,7 +7,9 @@ import com.captainq.coach.document.SlidePreview;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.keymessage.KeyMessage;
 import com.captainq.coach.keymessage.KeyMessageRepository;
+import com.captainq.coach.keymessage.KeyMessageSource;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.script.dto.ScriptSlideUpdateRequest;
@@ -264,6 +266,33 @@ class ScriptServiceTest {
         when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L)).thenReturn(List.of());
         assertThat(service.findForEngine(7L)).isEmpty();
+    }
+
+    // ── AI로 고치기 (저장 안 함) ──
+
+    @Test
+    void AI가_고친_글로_그_장의_예상_시간과_키워드_수를_다시_세고_저장하지_않음() {
+        when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
+        when(proposal.getPresentationMinutes()).thenReturn(10);
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(slide(1, "표지", "안녕하십니까."), slide(2, "목차", "")));
+        when(keyMessageRepository.findAllByProposalIdOrderByOrderNoAsc(7L)).thenReturn(
+                List.of(KeyMessage.added(proposal, 0, "무중단 전환", KeyMessageSource.USER, null, null)));
+
+        var slide = service.previewRewritten(7L, 2, "무중단 전환으로 진행합니다");
+
+        assertThat(slide).extracting("slideNo", "title", "text", "aiDraft", "estimatedSec", "recommendedSec", "keywordCount")
+                .containsExactly(2, "목차", "무중단 전환으로 진행합니다", true, 3, 300, 1); // 공백 뺀 12자 ÷ 5 올림 = 3초
+        verify(scriptSlideRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void AI로_고칠_장이_없으면_SCRIPT_SLIDE_NOT_FOUND() {
+        when(scriptSlideRepository.findByProposalIdAndSlideNo(7L, 9)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getSlideText(7L, 9)).isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SCRIPT_SLIDE_NOT_FOUND);
     }
 
     private ScriptSlide slide(int slideNo, String title, String text) {
