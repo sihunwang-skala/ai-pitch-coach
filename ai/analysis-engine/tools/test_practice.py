@@ -267,5 +267,30 @@ SRC3, MSG3 = "서버의 목표 가동률은 99% 이상이다.", "서비스는 �
 check("리뷰2 엉뚱한 말 → false", P.content_check(SRC3, MSG3, "오늘 날씨가 좋습니다.")["ok"], False)
 check("리뷰2 메시지 그대로 → true", P.content_check(SRC3, MSG3, MSG3)["ok"], True)
 
+# #379 지원 님 리뷰: 다시 말하기 기본 대사가 고른 쉼 두 줄이면, 원래 구간도 그 경계까지 넓혀 비교(메시지 인용은 첫 문장뿐)
+def _w(text, a, b):
+    return {"word": text, "start": a, "end": b}
+ORIG = [_w("지금", 9.0, 9.4), _w("말씀드립니다.", 9.4, 10.0),
+        _w("기존", 10.5, 10.9), _w("업무는", 10.9, 11.4), _w("멈추지", 11.4, 11.9), _w("않습니다.", 11.9, 12.5),
+        _w("다음은", 13.17, 13.6), _w("전환", 13.6, 14.0), _w("일정입니다.", 14.0, 14.8)]
+REP_P = {"words": ORIG, "messages": {"checks": [{"id": "M7", "text": "기존 업무는 멈추지 않습니다.", "pass": True,
+                                                 "quote": "기존 업무는 멈추지 않습니다", "t": 10.5}]}}
+ANCHOR = "기존 업무는 / 멈추지 않습니다.\n[일정표 가리키기] 다음은 전환 일정입니다."
+CUR = [_w("기존", 0.2, 0.6), _w("업무는", 0.6, 1.1), _w("멈추지", 1.1, 1.6), _w("않습니다.", 1.6, 2.2),
+       _w("다음은", 3.03, 3.5), _w("전환", 3.5, 3.9), _w("일정입니다.", 3.9, 4.7)]
+got = P.analyze(REP_P, "M7", "기존 업무는 멈추지 않습니다.\n다음은 전환 일정입니다.", CUR, 5.0, "", ANCHOR)["pause_comparison"]
+check("#379 고른 쉼 두 줄 → 원래 0.67초·이번 0.83초 COMPARABLE +0.16",
+      (got["status"], got["original_sec"], got["current_sec"], got["delta_sec"]), ("COMPARABLE", 0.67, 0.83, 0.16))
+got = P.analyze(REP_P, "M7", "", CUR, 5.0, "", "")["pause_comparison"]
+check("#379 고른 쉼이 없으면 예전처럼 메시지 문장까지만 → NO_COMMON_BOUNDARY", got["status"], "NO_COMMON_BOUNDARY")
+far = [dict(w, start=w["start"] + 40, end=w["end"] + 40) for w in ORIG[2:]]
+REP_FAR = {"words": ORIG[:2] + [_w("기존", 10.5, 10.9), _w("업무는", 10.9, 11.4), _w("멈추지", 11.4, 11.9), _w("않습니다", 11.9, 12.5),
+                                _w("그리고", 12.6, 13.0), _w("마칩니다.", 13.0, 13.5)] + far,
+           "messages": REP_P["messages"]}
+got = P.analyze(REP_FAR, "M7", "", CUR, 5.0, "", ANCHOR)["pause_comparison"]
+check("#379 두 줄이 메시지 구간과 떨어진 곳(40초 뒤)에만 있으면 넓히지 않음", got["status"] == "COMPARABLE", False)
+check("#379 plan_of: PAUSE 스냅샷의 두 대사", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": "PAUSE", "anchor_text": ANCHOR}]}, "M7"), ANCHOR)
+check("#379 plan_of: 고른 목표 없음(kind null) → 빈 글", P.plan_of({"coaching_plans": [{"message_id": "M7", "kind": None, "anchor_text": None}]}, "M7"), "")
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

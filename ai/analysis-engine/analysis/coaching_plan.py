@@ -153,6 +153,23 @@ def _clean_boundary(parts, i1, j1, j2, lines):
     return at == edge
 
 
+def locate_pair(anchor_text, words):
+    """고른 두 대사(anchor_text)가 받아쓰기 words에서 붙어서 한 군데에만 나오면 그 구간의 (첫 단어, 끝 단어), 아니면 None.
+
+    observe_pause와 같은 규칙(유사도·숫자·붙은 쌍·겹치지 않는 중복 보류·조각 안 경계 보류). 다시 말하기에서 원래 녹화의 비교
+    구간을 고른 두 대사까지 넓힐 때 쓴다(#379 지원 님 리뷰)."""
+    lines = [normalized(m[0]) for m in sentences(anchor_text)]
+    if len(lines) != 2 or not all(lines):
+        return None
+    parts = _word_parts(words)
+    first, second = line_spans(lines[0], parts), line_spans(lines[1], parts)
+    pairs = [(r1 + r2, i1, j1, j2) for r1, i1, j1 in first for r2, i2, j2 in second if i2 == j1 + 1]
+    best = _unique(pairs, lambda c: (c[1], c[3])) if pairs else None
+    if best is None or not _clean_boundary(parts, best[1], best[2], best[3], lines):
+        return None
+    return parts[best[1]][1], parts[best[3]][1]
+
+
 def observe_pause(plan, words):
     """선택 구간의 양쪽 대사가 유일하게 정렬되고 그 경계의 단어 시각이 있을 때만 판정한다.
 

@@ -11,7 +11,7 @@
 """
 import re
 
-from . import audio as A, llm, meaning_guard
+from . import audio as A, coaching_plan, llm, meaning_guard
 
 MAX_SEC = 60.0  # 부분 연습 녹음 최대 길이(F5). 백엔드·화면도 60초에서 멈춤
 PAUSE_MIN = 0.3  # 쉼 목록에 넣는 최소 간격(초) — W-J2 계약값(작업문서 W5)
@@ -63,14 +63,54 @@ def message_check(report, message_id):
 SPAN_SENTS = 4  # 인용을 찾아볼 문장 수(t의 문장부터) [설계값: 메시지 하나는 한두 문장, 받아 적기가 잘게 끊는 것까지]
 
 
-def original_span(report, message_id):
+# [설계값] 고른 쉼 두 대사를 원래 녹화에서 찾아볼 범위(메시지 시각 앞뒤 초) — plans.SEARCH_BEFORE·SEARCH_AFTER와 같은 값
+PLAN_BEFORE, PLAN_AFTER = 5.0, 20.0
+
+
+def plan_of(timeline, message_id):
+    """그 회차 스냅샷에서 이 메시지에 고른 쉼 목표(PAUSE)의 두 대사(anchor_text). 없으면 ""."""
+    for p in (timeline or {}).get("coaching_plans") or []:
+        if (isinstance(p, dict) and str(p.get("message_id")) == message_id and p.get("kind") == "PAUSE"
+                and str(p.get("anchor_text") or "").strip()):
+            return str(p["anchor_text"])
+    return ""
+
+
+def _with_plan(report, c, span, anchor):
+    """메시지 구간(span)을 고른 쉼 두 대사의 구간까지 넓힘 — 두 대사가 메시지 구간과 겹치고 한 군데에서만 확인될 때만.
+
+    왜: 다시 말하기 기본 대사가 고른 쉼의 두 줄이 됐는데(#379), 원래 구간은 메시지 인용 문장까지라 두 줄 사이 경계가 원래 쪽에
+        없어 늘 NO_COMMON_BOUNDARY였다(#379 지원 님 리뷰). 못 찾거나 두 군데면 넓히지 않고 메시지 구간 그대로."""
+    t = c["t"]
+    near = [w for w in report.get("words") or [] if t - PLAN_BEFORE <= w["start"] <= t + PLAN_AFTER]
+    found = coaching_plan.locate_pair(anchor, near)
+    if found is None:
+        return span
+    p0, p1 = found[0]["start"], found[1]["end"]
+    t0, t1 = (span["t0"], span["t1"]) if span else (t, t)
+    if p0 > t1 + 0.05 or p1 < t0 - 0.05:
+        return span  # 메시지 구간과 떨어진 곳의 같은 두 대사 — 이 메시지 경계로 쓰지 않음
+    lo, hi = min(t0, p0), max(t1, p1)
+    words = [w for w in report.get("words") or [] if lo - 0.01 <= w["start"] and w["end"] <= hi + 0.01]
+    return {"quote": (span or {}).get("quote") or c.get("quote") or "", "t0": round(lo, 2), "t1": round(hi, 2), "words": words}
+
+
+def original_span(report, message_id, anchor=""):
     """그 회차의 같은 메시지 구간: messages.checks의 quote·t로 찾는다. 출력 {quote, t0, t1, words} 또는 None.
 
     인용 **전체**(llm.norm)가 t의 문장에서 시작해 이어진 문장(최대 SPAN_SENTS개) 안에서 끝나야 하고, 그 문장들을 구간으로 쓴다. 끝 몇 글자만 맞추면 "…않습니다"처럼 어미가 같은 다른 문장을 열었다(#332 지원 님 리뷰 2) — 못 찾으면 None(보류).
     """
     c = message_check(report, message_id)
-    want = llm.norm((c or {}).get("quote") or "")
-    if not c or c.get("t") is None or len(want) < 4:
+    if not c or c.get("t") is None:
+        return None
+    span = _quote_span(report, c)
+    return _with_plan(report, c, span, anchor) if anchor else span
+
+
+def _quote_span(report, c):
+    """메시지 인용 문장들의 구간(original_span 설명 참고). 못 찾으면 None."""
+    want = llm.norm(c.get("quote") or "")
+    if len(want) < 4:
         return None
     sents = [s for s in A.sentences(report.get("words") or []) if s]
     start = next((i for i, s in enumerate(sents) if s[0]["start"] - 0.05 <= c["t"] <= s[-1]["end"]), None)
@@ -192,11 +232,12 @@ def content_check(source, message, said):
     return {**base, "ok": not missing and not changed, "missing": missing, "changed": changed}
 
 
-def analyze(report, message_id, line, words, duration_sec, source=""):
+def analyze(report, message_id, line, words, duration_sec, source="", anchor=""):
     """부분 연습 결과 (C6 PracticeView.result와 같은 내용, snake_case).
 
     입력: report 그 회차 리포트, message_id, line 읽으려 한 대사, words 이번 녹음 받아 적기 단어, duration_sec 녹음 길이,
           source 그 회차에 고정한 원문 근거(source_of). 없으면 content는 ok null(보류)
+          anchor 그 회차에 고른 쉼 목표의 두 대사(plan_of). 있으면 원래 구간을 그 경계까지 넓혀 쉼을 비교
     출력: {said_text, duration_sec, content, line_check, pause_comparison, pauses, rate_sps, gesture, original}
     """
     said = " ".join((w.get("word") or "").strip() for w in words).strip()
@@ -204,7 +245,7 @@ def analyze(report, message_id, line, words, duration_sec, source=""):
     content = content_check(source, message, said)  # 근거 없음 → ok None. 메시지가 담지 않은 원문 사실은 요구 안 함
     line_check = meaning_guard.compare(line or "", said)
     m = measure_words(words)
-    span = original_span(report, message_id)
+    span = original_span(report, message_id, anchor)  # 고른 쉼 두 대사가 있으면 그 경계까지 포함(#379 리뷰)
     original = None
     if span:
         om = measure_words(span["words"])
