@@ -12,8 +12,9 @@
 판정: 고른 행동과의 일치만(OBSERVED·NOT_OBSERVED·UNAVAILABLE). 점수·findings에는 넣지 않는다(F14: 미선택·건너뛰기 점수 영향 0)
 """
 import re
+from unicodedata import normalize
 
-from . import coaching_plan, crosscheck, delivery_actions, messages as M
+from . import coaching_plan, crosscheck, delivery_actions, llm, messages as M
 
 KINDS = ("PAUSE", "VOLUME", "PITCH", "SLOWER", "GESTURE")
 SEARCH_BEFORE, SEARCH_AFTER = 5.0, 20.0  # 쉼 관측 때 메시지 구간 앞뒤로 찾아볼 초 [설계값: 고른 두 대사가 메시지 문장 뒤로 이어질 수 있어 뒤를 넉넉히]
@@ -46,8 +47,6 @@ def suggest(project, message_id, script_quote, source_quote):
 
 
 _RAW_NUM = re.compile(r"[-+−]?\d+(?:\.\d+)?\s*%?")
-_DOC_SENT = re.compile(r"(?<=[.?!。])\s+|\n+")
-GROUND_SPAN = 3  # 인용을 맞춰 볼 이어진 문장 수 [설계값: 근거 구절은 한두 문장, 줄바꿈으로 끊긴 것까지]
 
 
 def _nums(text):
@@ -61,25 +60,38 @@ def _in_order(want, have):
     return all(any(x == y for y in it) for x in want)
 
 
-def _grounded(quote, project):
-    """근거 구절이 발표 건 문서 **한 곳**(같은 문서의 이어진 1~3문장)에 글과 숫자·단위까지 순서대로 있나.
+_KEEP = re.compile(r"[0-9A-Za-z가-힣]")  # llm.norm이 남기는 글자
 
-    #342 지원 님 리뷰: 문서 전체에서 숫자를 모으면 RFP의 "만족도 목표 95%"가 제안서 "정답률 9.5%" 근거를 통과시켰다.
-    글은 quote_in(띄어쓰기·문장부호 무시)으로, 숫자는 그 구간 안에서만 (값, 단위)와 숫자 글자 모양을 순서대로 대조한다.
+
+def _passages(quote, doc):
+    """인용이 문서에서 실제로 맞은 원문 범위들(띄어쓰기·문장부호 무시, llm.norm과 같은 규칙).
+    출력: 원문 조각 목록 — 인용이 걸친 글자 범위만(앞뒤 문장·문단은 넣지 않음)."""
+    want = llm.norm(quote)
+    doc = normalize("NFC", doc or "")
+    pos = [i for i, ch in enumerate(doc) if _KEEP.match(ch)]
+    flat = "".join(doc[i] for i in pos)
+    out, at = [], flat.find(want) if want else -1
+    while at >= 0:
+        a, b = pos[at], pos[at + len(want) - 1]
+        while b + 1 < len(doc) and doc[b + 1] in "%％":  # 숫자 바로 뒤 %는 norm이 지우지만 단위라 범위에 넣음
+            b += 1
+        out.append(doc[a:b + 1])
+        at = flat.find(want, at + 1)
+    return out
+
+
+def _grounded(quote, project):
+    """근거 구절이 발표 건 문서에 그대로 있나 — 인용이 실제로 맞은 글자 범위 안에서 숫자·부호·단위를 순서대로 대조.
+
+    #342 지원 님 리뷰: 문서 전체(1차)·문장 창(2차)에서 숫자를 모으면 앞·뒤 문단의 다른 지표("만족도 목표 95%")가
+    "정답률 9.5%" 근거에 95%를 빌려 줬다. 이제 인용이 맞은 범위만 본다. 정확히 맞는 구절이 없으면 추천하지 않음(보류).
     """
     want_vu, want_raw = _nums(quote)
     for key in ("proposal_text", "rfp_text", "slides_text"):
-        sents = [x.strip() for x in _DOC_SENT.split(str((project or {}).get(key) or "")) if x.strip()]
-        for i in range(len(sents)):
-            for span in range(1, GROUND_SPAN + 1):
-                window = " ".join(sents[i:i + span])
-                if not M.quote_in(quote, window):
-                    continue
-                # 인용이 처음 맞는 가장 짧은 구간에서만 숫자를 본다 — 더 넓히면 다음 문단의 다른 지표 숫자가 들어온다(재리뷰)
-                have_vu, have_raw = _nums(window)
-                if _in_order(want_vu, have_vu) and _in_order(want_raw, have_raw):
-                    return True
-                break
+        for passage in _passages(quote, str((project or {}).get(key) or "")):
+            have_vu, have_raw = _nums(passage)
+            if want_vu == have_vu and want_raw == have_raw:
+                return True
     return False
 
 

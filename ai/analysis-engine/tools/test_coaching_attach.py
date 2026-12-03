@@ -67,6 +67,15 @@ try:
             server.save_project({**copy.deepcopy(PROJECT), "proposal_text": bad, **extra})
             check(f"재리뷰 {name} → 정답률 9.5% 근거로 95% 후보 없음",
                   c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"], [])
+        # 재재리뷰: 다른 지표 95%가 앞 문단 / 같은 문장 앞에 있을 때도 후보 없음
+        for name, text in (("앞 문단", "사용자 만족도 목표는 95%입니다.\n" + bad),
+                           ("같은 문장 앞", "만족도 95%와 함께 " + bad)):
+            server.save_project({**copy.deepcopy(PROJECT), "proposal_text": text})
+            check(f"재재리뷰 {name}의 다른 지표 95% → 후보 없음",
+                  c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"], [])
+        server.save_project({**copy.deepcopy(PROJECT), "proposal_text": "사용자 만족도 목표는 95%입니다.\n" + SOURCE})
+        check("재재리뷰 앞 문단에 다른 95%가 있어도 정상 95% 원문은 추천",
+              len(c.post(url, json={"message_id": "M1", "script_quote": SCRIPT, "source_quote": SOURCE}).json()["candidates"]), 1)
         server.save_project({**copy.deepcopy(PROJECT), "rfp_text": "별첨 사용자 만족도 목표는 95%입니다.",
                              "proposal_text": "개요입니다.\n" + SOURCE + "\n다음 문단입니다."})
         check("재리뷰 정상 95% 원문은 다른 문서·문단이 있어도 추천",
