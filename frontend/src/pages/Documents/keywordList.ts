@@ -20,6 +20,34 @@ export interface SourceChip {
   tone: 'recommend' | 'user';
 }
 
+// 서버에 있는 목록을 읽었는지 — ready일 때만 추천·추가·삭제를 저장함
+// 읽기 전·실패한 채로 저장하면 빈 목록에서 만든 새 목록을 통째로 보내 서버의 키워드가 지워짐 (#372 지원 님)
+// 다시 받기가 실패하면 React Query는 예전 data를 두지만 status가 error라 failed — 다시 불러오기 전에는 저장하지 않음
+export type KeywordList =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'ready'; items: KeyMessage[] };
+
+export function toKeywordList(query: {
+  status: 'pending' | 'error' | 'success';
+  data: KeyMessage[] | undefined;
+}): KeywordList {
+  if (query.status === 'error') return { state: 'failed' };
+  if (query.status === 'success' && query.data !== undefined) {
+    return { state: 'ready', items: query.data };
+  }
+  return { state: 'loading' };
+}
+
+// 저장할 새 목록 — 목록을 읽은 뒤에만 지금 목록으로 만들고, 읽기 전·실패면 null (저장하지 않음)
+export function nextKeywordSave<T>(
+  list: KeywordList,
+  build: (current: KeyMessage[]) => T,
+): T | null {
+  if (list.state !== 'ready') return null;
+  return build(list.items);
+}
+
 // 키워드 하나를 '맨 앞'에 더한 새 목록 (피그마: 직접 추가한 줄이 맨 위)
 export function withAdded(current: KeyMessage[], text: string): KeyMessageItem[] {
   return [{ text, source: 'USER', why: null, slide: null }, ...current.map(toItem)];

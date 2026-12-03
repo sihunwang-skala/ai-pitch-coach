@@ -31,6 +31,8 @@ import { useRequirementContext } from './useRequirementContext';
 import {
   NO_SUGGESTION_TEXT,
   NOTHING_NEW_SUGGESTION_TEXT,
+  nextKeywordSave,
+  toKeywordList,
   withAdded,
   withRemoved,
   withSuggestions,
@@ -97,38 +99,44 @@ function Documents({ proposalId }: { proposalId: number }) {
     setSlidesToReplace(null);
   }
 
-  // 핵심 키워드 — 받기 전에는 빈 목록. 더하거나 지울 때마다 목록을 통째로 저장
+  // 핵심 키워드 — 더하거나 지울 때마다 목록을 통째로 저장
+  // 서버 목록을 읽기 전·실패면 추천·추가·삭제를 막음 (빈 목록으로 저장하면 서버 키워드가 지워짐, #372 지원 님)
   const keyMessages = useKeyMessagesQuery(proposalId);
-  const keywords = keyMessages.data ?? [];
+  const keywordList = toKeywordList(keyMessages);
+  const keywords = keyMessages.data ?? []; // 보여 주기만 (저장은 keywordList로)
   const saveKeywords = useSaveKeyMessagesMutation(proposalId);
   const suggest = useSuggestKeyMessagesMutation(proposalId);
   // AI 추천으로 새로 넣을 키워드가 하나도 없을 때의 문장 (저장하지 않고 이 문장만 보여 줌)
   const [suggestNotice, setSuggestNotice] = useState<string | null>(null);
-  const keywordError =
-    keyMessages.error?.message ??
-    suggest.error?.message ??
-    saveKeywords.error?.message ??
-    suggestNotice;
+  const keywordError = suggest.error?.message ?? saveKeywords.error?.message ?? suggestNotice;
 
   function handleAddKeyword(text: string) {
+    const items = nextKeywordSave(keywordList, (current) => withAdded(current, text));
+    if (items === null) return;
     setSuggestNotice(null);
-    saveKeywords.mutate(withAdded(keywords, text));
+    saveKeywords.mutate(items);
   }
 
   function handleRemoveKeyword(id: number) {
+    const items = nextKeywordSave(keywordList, (current) => withRemoved(current, id));
+    if (items === null) return;
     setSuggestNotice(null);
-    saveKeywords.mutate(withRemoved(keywords, id));
+    saveKeywords.mutate(items);
   }
 
   // AI 추천·다시 추천: 후보를 받아 지금 목록(직접 추가·추천 줄 모두 그대로) 맨 아래에 새 추천만 덧붙이고 저장
   // (받는 동안 목록은 못 고침). 새로 넣을 추천이 없으면 저장하지 않고 이유만 보여 줌
   // — 엔진이 후보를 안 줌 / 후보가 다 이미 있는 글이거나 자리가 없음
   function handleDraftKeywords() {
+    if (keywordList.state !== 'ready') return;
     saveKeywords.reset(); // 지난 저장 실패 문장을 지움
     setSuggestNotice(null);
     suggest.mutate(undefined, {
       onSuccess: (suggestions) => {
-        const outcome = withSuggestions(keywords, suggestions);
+        const outcome = nextKeywordSave(keywordList, (current) =>
+          withSuggestions(current, suggestions),
+        );
+        if (outcome === null) return;
         if (outcome.kind === 'empty') {
           setSuggestNotice(NO_SUGGESTION_TEXT);
           return;
@@ -182,7 +190,10 @@ function Documents({ proposalId }: { proposalId: number }) {
           />
           <KeywordsCard
             keywords={keywords}
-            isSaving={saveKeywords.isPending || keyMessages.isPending || suggest.isPending}
+            listState={keywordList.state}
+            isReloading={keyMessages.isFetching}
+            onReload={() => void keyMessages.refetch()}
+            isSaving={saveKeywords.isPending || suggest.isPending}
             isDrafting={suggest.isPending}
             errorMessage={keywordError}
             onAdd={handleAddKeyword}

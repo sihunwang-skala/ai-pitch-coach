@@ -8,15 +8,19 @@ import {
   MAX_KEYWORDS,
   getSourceChip,
   hasNoRoomForSuggestions,
+  type KeywordList,
 } from '../keywordList';
 import styles from './cards.module.css';
 import { CloseIcon } from './icons';
 
 interface KeywordsCardProps {
   keywords: KeyMessage[];
+  listState: KeywordList['state']; // 서버 목록을 읽었는지 — ready가 아니면 추천·추가·지우기를 막음
+  isReloading: boolean; // 목록을 다시 받는 중
+  onReload: () => void; // 목록을 못 받았을 때 '다시 불러오기'
   isSaving: boolean; // 저장하는 중이면 추가·지우기를 잠깐 막음
   isDrafting: boolean; // AI 추천을 받는 중 (오래 걸릴 수 있음)
-  errorMessage: string | null; // 저장에 실패했을 때 서버가 준 문장
+  errorMessage: string | null; // 추천·저장에 실패했을 때 서버가 준 문장
   onAdd: (text: string) => void;
   onRemove: (id: number) => void;
   onDraft: () => void; // AI가 자료에서 키워드를 뽑아 새 추천 줄을 맨 아래에 덧붙임
@@ -24,6 +28,9 @@ interface KeywordsCardProps {
 
 export function KeywordsCard({
   keywords,
+  listState,
+  isReloading,
+  onReload,
   isSaving,
   isDrafting,
   errorMessage,
@@ -33,6 +40,7 @@ export function KeywordsCard({
 }: KeywordsCardProps) {
   const [text, setText] = useState(''); // 입력 칸에 쓰고 있는 글
   const isFull = keywords.length >= MAX_KEYWORDS; // 다 찼으면 더 추가할 수 없음
+  const isLocked = listState !== 'ready' || isSaving; // 목록을 읽기 전·실패·저장 중이면 고치지 못함
   // 추천 줄이 이미 있으면 '다시 추천' — 다시 눌러도 지금 줄(직접 추가·추천 모두)은 그대로, 새 추천만 덧붙음
   const hasSuggestions = keywords.some((keyword) => keyword.source === 'AUTO');
   const draftText = isDrafting ? '✦ 만드는 중…' : hasSuggestions ? '✦ 다시 추천' : '✦ AI 추천';
@@ -43,7 +51,7 @@ export function KeywordsCard({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); // 화면이 새로고침되지 않게
     const trimmed = text.trim();
-    if (trimmed === '' || isFull) return;
+    if (trimmed === '' || isFull || isLocked) return;
     onAdd(trimmed);
     setText('');
   }
@@ -64,19 +72,34 @@ export function KeywordsCard({
           aria-label="핵심 키워드"
           maxLength={MAX_KEYWORD_LENGTH}
         />
-        <button type="submit" className={styles.addButton} disabled={isSaving || isFull}>
+        <button type="submit" className={styles.addButton} disabled={isLocked || isFull}>
           추가
         </button>
         <button
           type="button"
           className={styles.draftButton}
-          disabled={isSaving || isDrafting || noRoom}
+          disabled={isLocked || isDrafting || noRoom}
           aria-busy={isDrafting}
           onClick={onDraft}
         >
           {draftText}
         </button>
       </form>
+
+      {listState === 'failed' && (
+        <div className={styles.keywordLoadFailed} role="alert">
+          <p className={shared.error}>핵심 키워드를 불러오지 못했어요.</p>
+          <button
+            type="button"
+            className={`${shared.outline} ${shared.small}`}
+            disabled={isReloading}
+            aria-busy={isReloading}
+            onClick={onReload}
+          >
+            다시 불러오기
+          </button>
+        </div>
+      )}
 
       {errorMessage !== null && (
         <p className={shared.error} role="alert">
@@ -95,7 +118,7 @@ export function KeywordsCard({
                 type="button"
                 className={styles.removeButton}
                 aria-label={`${keyword.text} 지우기`}
-                disabled={isSaving}
+                disabled={isLocked}
                 onClick={() => onRemove(keyword.id)}
               >
                 <CloseIcon />

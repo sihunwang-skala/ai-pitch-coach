@@ -1,11 +1,15 @@
 // 핵심 키워드 — AI 추천·다시 추천은 지금 줄을 그대로 두고 새 추천만 덧붙임
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { KeyMessage, KeyMessageSuggestion } from '@/types/api';
 import {
   MAX_KEYWORDS,
   MAX_KEYWORD_LENGTH,
   MAX_WHY_LENGTH,
   hasNoRoomForSuggestions,
+  nextKeywordSave,
+  toKeywordList,
+  withAdded,
+  withRemoved,
   withSuggestions,
 } from './keywordList';
 
@@ -108,5 +112,44 @@ describe('hasNoRoomForSuggestions', () => {
     );
     expect(hasNoRoomForSuggestions(full)).toBe(true);
     expect(hasNoRoomForSuggestions(full.slice(1))).toBe(false);
+  });
+});
+
+describe('toKeywordList', () => {
+  const saved = [row(1, '직접 쓴 글', 'USER')];
+
+  it('받는 중이면 loading, 못 받았으면 failed, 받았으면 ready', () => {
+    expect(toKeywordList({ status: 'pending', data: undefined })).toEqual({ state: 'loading' });
+    expect(toKeywordList({ status: 'error', data: undefined })).toEqual({ state: 'failed' });
+    expect(toKeywordList({ status: 'success', data: saved })).toEqual({
+      state: 'ready',
+      items: saved,
+    });
+  });
+
+  it('다시 받기가 실패하면 예전 data가 남아 있어도 failed', () => {
+    expect(toKeywordList({ status: 'error', data: saved })).toEqual({ state: 'failed' });
+  });
+});
+
+describe('nextKeywordSave', () => {
+  it('목록을 못 받았으면(GET 실패) 추가·지우기·추천 모두 저장할 목록을 만들지 않음 — PUT 안 함', () => {
+    for (const list of [{ state: 'failed' as const }, { state: 'loading' as const }]) {
+      const build = vi.fn((current: KeyMessage[]) => withAdded(current, '새 글'));
+      expect(nextKeywordSave(list, build)).toBeNull();
+      expect(nextKeywordSave(list, (current) => withRemoved(current, 1))).toBeNull();
+      expect(
+        nextKeywordSave(list, (current) => withSuggestions(current, [suggestion('새 추천')])),
+      ).toBeNull();
+      expect(build).not.toHaveBeenCalled();
+    }
+  });
+
+  it('목록을 받았으면 서버에 있던 줄을 그대로 두고 새 목록을 만듦', () => {
+    const list = toKeywordList({ status: 'success', data: [row(1, '직접 쓴 글', 'USER')] });
+    expect(nextKeywordSave(list, (current) => withAdded(current, '새 글'))).toEqual([
+      { text: '새 글', source: 'USER', why: null, slide: null },
+      { text: '직접 쓴 글', source: 'USER', why: null, slide: null },
+    ]);
   });
 });
