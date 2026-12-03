@@ -36,14 +36,14 @@ class AccountServiceTest {
 
     private User emailUser() {
         User user = User.withPassword("a@example.com", "이름", "hash");
-        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("right1234", "hash")).thenReturn(true);
         return user;
     }
 
     private User googleUser() {
         User user = User.social("g@example.com", "구글", true);
-        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         return user;
     }
 
@@ -55,7 +55,7 @@ class AccountServiceTest {
 
     @Test
     void 없는_계정이면_UNAUTHORIZED() {
-        when(userRepository.findById(7L)).thenReturn(Optional.empty());
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.updateName(7L, "새 이름"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.UNAUTHORIZED);

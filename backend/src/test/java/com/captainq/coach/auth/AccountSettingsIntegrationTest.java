@@ -11,15 +11,23 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -73,6 +81,12 @@ class AccountSettingsIntegrationTest {
     AttemptRepository attemptRepository;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    AccountService accountService;
+    @Autowired
+    PasswordEncoder passwordEncoder;
+    @Autowired
+    PlatformTransactionManager transactionManager;
 
     private static String uniqueEmail() {
         return "a" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
@@ -319,5 +333,110 @@ class AccountSettingsIntegrationTest {
                         .content("{\"currentPassword\":\"abcd1234\",\"newPassword\":\"efgh5678\"}"))
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/proposals").cookie(legacy)).andExpect(status().isUnauthorized());
+    }
+
+    // ── 계정 갱신이 겹쳐도 끝난 쿠키가 되살아나지 않음 (#371 재리뷰) ──
+
+    private static final long WAIT_SECONDS = 30;
+
+    /**
+     * first를 한 트랜잭션 안에서 실행하고 커밋하기 전에 멈춘 채, second를 다른 스레드에서 시작.
+     * second가 사용자 줄 잠금을 기다리는 것(pg_stat_activity의 Lock 대기)을 본 뒤에야 first를 커밋시키고 둘 다 끝날 때까지 기다림
+     */
+    private void overlap(Runnable first, Runnable second) throws Exception {
+        CountDownLatch firstHolds = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> firstDone = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+                first.run();
+                firstHolds.countDown();
+                try {
+                    if (!releaseFirst.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("앞 트랜잭션을 놓아 주지 않음");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            if (!firstHolds.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+                firstDone.get(1, TimeUnit.SECONDS); // 앞 트랜잭션의 예외를 그대로 보임
+            }
+            Future<?> secondDone = pool.submit(second);
+
+            awaitUserRowLockWait();
+            assertThat(secondDone.isDone()).as("뒤 요청은 앞 트랜잭션이 커밋할 때까지 기다려야 함").isFalse();
+
+            releaseFirst.countDown();
+            firstDone.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            secondDone.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            releaseFirst.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    // 다른 연결이 users 줄 잠금을 기다리는지 (넉넉히 30초까지 살펴봄)
+    private void awaitUserRowLockWait() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbc.queryForObject("""
+                    select count(*) from pg_stat_activity
+                    where datname = current_database() and pid <> pg_backend_pid()
+                      and wait_event_type = 'Lock' and query ilike '%users%'""", Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("뒤 요청이 사용자 줄 잠금을 기다리지 않음");
+    }
+
+    private void assertPasswordChangeKept(String email, long userId, String expectedName,
+                                          Cookie... oldCookies) throws Exception {
+        assertThat(jdbc.queryForObject("select token_version from users where id = ?", Integer.class, userId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select name from users where id = ?", String.class, userId)).isEqualTo(expectedName);
+        String hash = jdbc.queryForObject("select password_hash from users where id = ?", String.class, userId);
+        assertThat(passwordEncoder.matches("efgh5678", hash)).isTrue();
+
+        for (Cookie old : oldCookies) {
+            assertCleared(mvc.perform(get("/api/proposals").cookie(old)).andExpect(status().isUnauthorized()).andReturn());
+            mvc.perform(get("/api/auth/me").cookie(old)).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"abcd1234\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").cookie(login(email, "efgh5678")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value(expectedName));
+    }
+
+    @Test
+    void 이름_바꾸기가_먼저_읽으면_비밀번호_바꾸기는_그_커밋을_기다림() throws Exception {
+        String email = uniqueEmail();
+        Cookie phone = signup(email, "abcd1234");
+        Cookie laptop = login(email, "abcd1234");
+        long userId = userRepository.findByEmail(email).orElseThrow().getId();
+
+        // 이름 바꾸기가 예전 줄을 읽은 채 멈춘 사이 비밀번호 바꾸기가 와도 먼저 커밋하지 못하고, 뒤에서 이름이 바뀐 줄 위에 씀
+        overlap(() -> accountService.updateName(userId, "겹친 이름"),
+                () -> accountService.changePassword(userId, "abcd1234", "efgh5678"));
+
+        assertPasswordChangeKept(email, userId, "겹친 이름", phone, laptop);
+    }
+
+    @Test
+    void 비밀번호_바꾸기가_먼저_잠그면_이름_바꾸기는_새_값을_읽고_마지막에_커밋해도_되돌리지_않음() throws Exception {
+        String email = uniqueEmail();
+        Cookie phone = signup(email, "abcd1234");
+        Cookie laptop = login(email, "abcd1234");
+        long userId = userRepository.findByEmail(email).orElseThrow().getId();
+
+        // 이름 바꾸기가 마지막에 커밋하는 순서 — 예전 비밀번호·쿠키 판으로 덮어쓰면 끝난 쿠키가 되살아남
+        overlap(() -> accountService.changePassword(userId, "abcd1234", "efgh5678"),
+                () -> accountService.updateName(userId, "나중 이름"));
+
+        assertPasswordChangeKept(email, userId, "나중 이름", phone, laptop);
     }
 }

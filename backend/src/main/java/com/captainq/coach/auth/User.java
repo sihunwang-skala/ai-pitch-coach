@@ -11,8 +11,11 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.DynamicUpdate;
 
 // 사용자 (표는 V4__users.sql). 한 이메일에 계정 하나, 간편 로그인은 UserSocialAccount로 연결
+// DynamicUpdate: 바뀐 칸만 UPDATE (이름만 바꿨는데 비밀번호·쿠키 판까지 예전 값으로 다시 쓰지 않게, #371 리뷰). 차례는 AccountService가 줄 잠금으로 지킴
+@DynamicUpdate
 @Entity
 @Table(name = "users")
 @Getter

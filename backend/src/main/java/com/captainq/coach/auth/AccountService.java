@@ -80,8 +80,9 @@ public class AccountService {
         log.info("회원 탈퇴: userId={} proposals={}", userId, proposals.size());
     }
 
+    // 계정을 고치는 요청은 모두 사용자 줄을 잠그고 읽음 — 겹치면 뒤 요청이 앞 요청의 커밋을 기다렸다가 바뀐 값을 읽음 (#371 리뷰)
     private User findUser(long userId) {
-        return userRepository.findById(userId)
+        return userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
     }
 }
