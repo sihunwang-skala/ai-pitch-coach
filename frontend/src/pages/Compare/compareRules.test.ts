@@ -4,6 +4,7 @@ import { MOCK_COMPARE } from '@/mocks/compare';
 import type { CompareRound, CompareTargets } from '@/types/api';
 import {
   activeQuick,
+  labelSide,
   bestRound,
   fillerCompare,
   formatMinSec,
@@ -101,8 +102,14 @@ describe('발표 점수', () => {
     expect(bestRound([first, updated])).toBeNull();
     expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
     expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
-      [{ index: 0, score: 69 }, { index: 1, score: 74 }],
-      [{ index: 2, score: 78 }, { index: 3, score: 80 }],
+      [
+        { index: 0, score: 69 },
+        { index: 1, score: 74 },
+      ],
+      [
+        { index: 2, score: 78 },
+        { index: 3, score: 80 },
+      ],
     ]);
   });
 
@@ -258,5 +265,21 @@ describe('singleTiles', () => {
       '–',
       '–',
     ]);
+  });
+});
+
+describe('labelSide — 발표 시간 막대 글자 자리', () => {
+  it('멀면 왼쪽 점은 가운데, 오른쪽 점은 점에서 시작', () => {
+    expect(labelSide(30, 70)).toBe('center');
+    expect(labelSide(70, 30)).toBe('start');
+  });
+
+  it('가까우면(6:44 · 6:47) 왼쪽 점 글자는 점 왼쪽, 오른쪽 점 글자는 점 오른쪽으로 나눔', () => {
+    expect(labelSide(44.8, 45.2)).toBe('end');
+    expect(labelSide(45.2, 44.8)).toBe('start');
+  });
+
+  it('가까운데 왼쪽 끝이면 왼쪽 점 글자를 점 왼쪽으로 못 붙임', () => {
+    expect(labelSide(5, 8)).toBe('start');
   });
 });

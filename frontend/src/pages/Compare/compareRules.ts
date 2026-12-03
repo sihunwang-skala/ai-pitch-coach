@@ -84,12 +84,21 @@ function sameScoreStandard(from: CompareRound, to: CompareRound): boolean {
 
 export function sameTotalBasis(from: CompareRound, to: CompareRound): boolean {
   const items = from.totalItems;
-  return sameScoreStandard(from, to) && Boolean(items?.length) && items.length === to.totalItems?.length
-    && items.every((item, index) => item === to.totalItems[index]);
+  return (
+    sameScoreStandard(from, to) &&
+    Boolean(items?.length) &&
+    items.length === to.totalItems?.length &&
+    items.every((item, index) => item === to.totalItems[index])
+  );
 }
 
 export function scoreDelta(pair: ComparePair): DeltaChip | null {
-  if (pair.from.total100 === null || pair.to.total100 === null || !sameTotalBasis(pair.from, pair.to)) return null;
+  if (
+    pair.from.total100 === null ||
+    pair.to.total100 === null ||
+    !sameTotalBasis(pair.from, pair.to)
+  )
+    return null;
   return deltaChip(pair.to.total100 - pair.from.total100, '점', true);
 }
 
@@ -106,7 +115,8 @@ export function itemScoreRows(pair: ComparePair): ItemScoreRow[] {
   const comparable = sameScoreStandard(pair.from, pair.to);
   return pair.to.items.map((item) => {
     const from = pair.from.items.find((other) => other.key === item.key)?.score100 ?? null;
-    const diff = !comparable || from === null || item.score100 === null ? null : item.score100 - from;
+    const diff =
+      !comparable || from === null || item.score100 === null ? null : item.score100 - from;
     return {
       key: item.key,
       label: item.label,
@@ -587,4 +597,23 @@ export function singleTiles(round: CompareRound, targets: CompareTargets): Singl
       warn: missed.length > 0 ? missedKeywordText(missed.map((keyword) => keyword.text)) : null,
     },
   ];
+}
+
+// ── 발표 시간 막대: 점 위 글자 자리 ──
+
+const LABEL_FLIP_AT = 85; // 점이 막대 오른쪽 끝에 가까우면 글자를 점 왼쪽으로 붙임 (칸 밖으로 나가지 않게)
+
+const LABEL_CLOSE_GAP = 16; // 두 점이 막대의 이 비율(%)보다 가까우면 글자를 양옆으로 나눔
+const LABEL_EDGE = 15; // 막대 왼쪽 끝에서 이 비율(%) 안이면 글자를 점 왼쪽으로 못 붙임 (칸 밖으로 나감)
+
+// 점 위 글자 자리: 더 왼쪽 점은 가운데, 더 오른쪽 점은 점에서 시작 (피그마와 같음)
+// 두 점이 가까우면(예: 6:44와 6:47) 가운데 글자와 오른쪽 글자가 겹쳐서 → 왼쪽 점 글자는 점 왼쪽으로, 오른쪽 점 글자는 점 오른쪽으로 (12/3)
+export function labelSide(at: number, other: number): 'center' | 'start' | 'end' {
+  const isLeft = at < other || (at === other && at <= 50);
+  if (Math.abs(at - other) < LABEL_CLOSE_GAP) {
+    if (isLeft) return at >= LABEL_EDGE ? 'end' : 'start';
+    return at > LABEL_FLIP_AT ? 'end' : 'start';
+  }
+  if (isLeft) return 'center';
+  return at > LABEL_FLIP_AT ? 'end' : 'start';
 }

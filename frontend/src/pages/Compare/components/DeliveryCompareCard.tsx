@@ -1,7 +1,13 @@
 // pages/Compare/components/DeliveryCompareCard.tsx — 발표 지표 비교 (피그마 v4 card.delivery-compare)
 // 위: 발표 시간 막대(제한 시간 안 · 초과) · 아래: 군말 · 시선 유지 · 핵심 키워드
 import type { CSSProperties } from 'react';
-import type { FillerCompare, GazeCompare, KeywordCompare, TimeCompare } from '../compareRules';
+import {
+  labelSide,
+  type FillerCompare,
+  type GazeCompare,
+  type KeywordCompare,
+  type TimeCompare,
+} from '../compareRules';
 import card from './compareCard.module.css';
 import styles from './DeliveryCompareCard.module.css';
 
@@ -47,13 +53,11 @@ interface RoundNos {
 
 // ── 발표 시간 ──
 
-const LABEL_FLIP_AT = 85; // 점이 막대 오른쪽 끝에 가까우면 글자를 점 왼쪽으로 붙임 (칸 밖으로 나가지 않게)
-
-// 점 위 글자 자리: 더 왼쪽 점은 가운데, 더 오른쪽 점은 점에서 시작 (두 점이 가까워도 글자가 겹치지 않게 — 피그마와 같음)
-function labelSide(at: number, other: number): string {
-  if (at <= other) return styles.labelCenter;
-  return at > LABEL_FLIP_AT ? styles.labelEnd : styles.labelStart;
-}
+const LABEL_CLASS = {
+  center: styles.labelCenter,
+  start: styles.labelStart,
+  end: styles.labelEnd,
+};
 
 function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
   const { fromAt, toAt } = time;
@@ -78,10 +82,10 @@ function TimeRow({ time, fromNo, toNo }: { time: TimeCompare } & RoundNos) {
           <div className={styles.connector} />
           <span className={styles.fromDot} />
           <span className={styles.toDot} />
-          <span className={`${styles.fromLabel} ${labelSide(fromAt, toAt)}`}>
+          <span className={`${styles.fromLabel} ${LABEL_CLASS[labelSide(fromAt, toAt)]}`}>
             {fromNo}회차 {time.fromText}
           </span>
-          <span className={`${styles.toLabel} ${labelSide(toAt, fromAt)}`}>
+          <span className={`${styles.toLabel} ${LABEL_CLASS[labelSide(toAt, fromAt)]}`}>
             {toNo}회차 {time.toText}
           </span>
         </div>
