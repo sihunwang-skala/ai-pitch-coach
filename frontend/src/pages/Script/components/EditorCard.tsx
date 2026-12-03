@@ -2,7 +2,7 @@
 // 위: 제목 + 'AI 초안' 칩 / 큰 장표 / 스크립트 입력 칸 + AI로 고치기 / 아래: 키워드 칩 · 저장 상태 · 다음 장
 // 장을 바꾸면 ScriptPage가 key를 바꿔 이 카드를 새로 만듦 → 쓰던 글(state)이 그 장의 글로 다시 시작됨
 // 저장: 글을 멈추고 AUTOSAVE_DELAY_MS 뒤 · 입력 칸에서 나갈 때 · 카드가 사라질 때(장을 바꾸거나 화면을 떠남). 저장 버튼은 따로 없음
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ScriptRewriteMode, ScriptSlide } from '@/types/api';
 import { caretAfter } from '../keywordCheck';
@@ -40,6 +40,7 @@ interface EditorCardProps {
   onNext: () => void;
   onImageError: () => void; // 장표 그림을 못 불러옴 (주소 만료 등)
   inserted: InsertedText | null; // 방금 이 장에 넣은 문장. 넣은 문장 끝에 커서를 둠
+  coaching?: ReactNode; // 스크립트 칸 아래 사전 코칭 (CoachingPlanSection, W-F6). 없으면 안 그림
 }
 
 export function EditorCard({
@@ -56,6 +57,7 @@ export function EditorCard({
   onNext,
   onImageError,
   inserted,
+  coaching,
 }: EditorCardProps) {
   const [draft, setDraft] = useState(slide.text);
   // AI가 고치기 바로 전의 글. null이 아니면 '되돌리기' 버튼을 보여 줌
@@ -235,6 +237,8 @@ export function EditorCard({
           </p>
         )}
       </section>
+
+      {coaching}
 
       {notice !== null && errorMessage === null && (
         <p className={shared.text} role="status">

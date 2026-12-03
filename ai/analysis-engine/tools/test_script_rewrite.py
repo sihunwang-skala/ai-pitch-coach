@@ -177,8 +177,8 @@ with tempfile.TemporaryDirectory() as d:
     llm.call_llm = fake([{"text": "하루 상담이 많이 줄어요."}])
     r = c.post(url, headers=H, json=ok)
     check("200", r.status_code, 200)
-    check("응답 칸", sorted(r.json()), ["materials_trimmed", "missing_marks", "model", "retried", "shortened_ratio", "text",
-                                       "unverified_numbers"])
+    check("응답 칸", sorted(r.json()), ["changed_conditions", "materials_trimmed", "missing_marks", "model", "retried",
+                                       "shortened_ratio", "text", "unverified_numbers"])  # changed_conditions: W-E2·C7
     check("발표 건 파일 그대로(저장 안 함)", pf.read_text(), before)
 
     calls.clear()
@@ -212,6 +212,74 @@ with tempfile.TemporaryDirectory() as d:
     server.ENGINE_TOKEN = "s3cret"
     check("요청 토큰 없음 401", c.post(url, json=ok).status_code, 401)
     check("토큰 막힘은 LLM 0번", len(calls), 0)
+server.PROJECTS, server.ENGINE_TOKEN = orig
+
+# ── W-E6 표를 대본 재료로 (작업문서 F8 — 별도 PPTX, 한빛시 실측과 섞지 않음) ──
+import tempfile as _tf  # noqa: E402
+from zipfile import ZipFile as _Zip  # noqa: E402
+from fastapi.testclient import TestClient as _TC  # noqa: E402
+
+_NS = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+       'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"')
+
+
+def _p(t):
+    return f"<a:p><a:r><a:t>{t}</a:t></a:r></a:p>"
+
+
+def _row(*vals):
+    return "<a:tr>" + "".join(f"<a:tc><a:txBody>{_p(v)}</a:txBody></a:tc>" for v in vals) + "</a:tr>"
+
+
+_TABLE = ("<p:graphicFrame><a:graphic><a:graphicData><a:tbl>" + _row("항목", "기준", "미달 시 조치")
+          + _row("정답률", "95% 이상", "확대 제외") + _row("응답 시간", "3분 이내", "재측정") + "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
+orig = (server.PROJECTS, server.ENGINE_TOKEN)
+with _tf.TemporaryDirectory() as d:
+    server.PROJECTS = Path(d)
+    deck = Path(d) / "table.pptx"
+    with _Zip(deck, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", f"<p:sld {_NS}><p:sp><p:txBody>{_p('시범 운영 기준')}</p:txBody></p:sp>{_TABLE}</p:sld>")
+        z.writestr("ppt/slides/slide2.xml", f"<p:sld {_NS}><p:sp><p:txBody>{_p('기대 효과')}</p:txBody></p:sp></p:sld>")
+    tc = _TC(server.app)
+    pid = tc.post("/api/projects", json={"title": "표 시험"}).json()["id"]
+    with deck.open("rb") as f:
+        r = tc.post(f"/api/projects/{pid}/slides", files={"file": ("table.pptx", f, "application/vnd.openxmlformats-officedocument.presentationml.presentation")})
+    check("W-E6 표 있는 pptx 올림 200", r.status_code, 200)
+    pr = server.load_project(pid)
+    check("W-E6 slide_tables는 표 있는 장만", sorted(pr.get("slide_tables") or {}), ["1"])
+    mat, _ = SR.materials(pr, 1, "", 4000)
+    check("W-E6 표 있는 장: 재료에 [이 장의 표]와 머리글·셀 줄", ("[이 장의 표]" in mat, "항목: 정답률 · 기준: 95% 이상 · 미달 시 조치: 확대 제외" in mat),
+          (True, True))
+    check("W-E6 표 줄은 슬라이드 글에 한 번만(중복 없음)", mat.count("기준: 95% 이상"), 1)
+    mat2, _ = SR.materials(pr, 2, "", 4000)
+    check("W-E6 표 없는 장: 그대로(표 칸 없음)", ("[이 장의 표]" in mat2, "기대 효과" in mat2), (False, True))
+    long_ = dict(pr, slides_text="[슬라이드 1]\n" + "가" * 700 + "\n" + pr["slides_text"].split("\n", 2)[2])
+    mat3, _ = SR.materials(long_, 1, "", 4000)
+    check("W-E6 본문이 600자를 넘어도 표는 빠지지 않음", "기준: 3분 이내" in mat3, True)
+    # #344 지원 님 리뷰: 1200자 경계에서 "95%"·"확대하지 않는다"가 중간에서 잘리면 안 됨 — 줄째 빼고 trimmed
+    for cut_at, tail in (("9", "항목: 정답률 · 기준: 95% 이상"), ("확대하", "항목: 정답률 · 미달 시 조치: 확대하지 않는다")):
+        end = tail.index(cut_at) + len(cut_at)       # 예전 방식이면 tail의 이 글자까지만 들어감
+        need = SR.TABLE_CHARS - 1 - end              # 앞 줄들 길이(줄바꿈 포함) = 1200 − (줄바꿈 1) − end
+        filler = ["가" * 99] * (need // 100)
+        rest = need - len("\n".join(filler)) - (1 if filler else 0)
+        if rest > 0:
+            filler.append("다" * rest)
+        lines = filler + [tail]
+        check(f"리뷰 '{cut_at}' 경계 맞춤(예전 방식이면 '{cut_at}'에서 잘림)", "\n".join(lines)[:SR.TABLE_CHARS].endswith(cut_at), True)
+        orig_lines = SR.M.table_lines
+        SR.M.table_lines = lambda t, _l=lines: list(_l)
+        try:
+            mat, trimmed = SR.materials({"slides_text": "[슬라이드 1]\n본문", "slide_tables": {"1": [{}]}}, 1, "", 20000)
+        finally:
+            SR.M.table_lines = orig_lines
+        check(f"리뷰 '{cut_at}': 그 줄은 통째로 빠지고 trimmed", (tail in mat, cut_at in mat.splitlines()[-1], trimmed), (False, False, True))
+        check(f"리뷰 '{cut_at}': 틀린 9%가 근거로 통과하지 않음", SR._bad_numbers("정답률은 9%입니다.", mat, 1), ["9%"])
+    # 슬라이드 본문: 앞 줄 5×99 + 84자 + 줄바꿈 → 예전 600자 자르기면 마지막 줄이 "정답률 기준은 9"에서 잘림
+    long_slide = {"slides_text": "[슬라이드 1]\n" + "\n".join(["가" * 99] * 5) + "\n" + "나" * 84 + "\n정답률 기준은 95% 이상입니다"}
+    mat, trimmed = SR.materials(long_slide, 1, "", 20000)
+    check("리뷰 슬라이드 본문 600자도 줄 단위·trimmed", ("정답률 기준은 9" in mat, trimmed), (False, True))
+    tc.put(f"/api/projects/{pid}", json={"slides_text": "[슬라이드 1]\n직접 고친 글"})
+    check("W-E6 발표 자료 글을 직접 바꾸면 slide_tables 지움", "slide_tables" in server.load_project(pid), False)
 server.PROJECTS, server.ENGINE_TOKEN = orig
 
 print("실패:", fails if fails else "없음")
