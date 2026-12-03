@@ -154,6 +154,21 @@ public class LiveSessionService {
         return Optional.empty();
     }
 
+    /**
+     * 분석 중인 가장 최근 회차 (질의응답을 리포트보다 먼저 시작할 때, 12/3). 없으면 빈 Optional.
+     * 실시간 발표였으면 talkId가 그 받아쓰기 세션(녹화하면서 Q&A가 이미 발표를 받음), 영상을 올렸으면 "attempt-{회차 id}"
+     */
+    public Optional<QaTalkSource> findLatestAnalyzingTalk(Long proposalId) {
+        List<Attempt> attempts = attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId);
+        for (int i = attempts.size() - 1; i >= 0; i--) {
+            Attempt attempt = attempts.get(i);
+            if (attempt.getStatus() == AttemptStatus.ANALYZING) {
+                return Optional.of(new QaTalkSource(attempt.getId(), talkIdFor(attempt.getId()), null));
+            }
+        }
+        return Optional.empty();
+    }
+
     private LiveSession getSession(Long proposalId, String liveId, boolean forUpdate) {
         Optional<LiveSession> found = forUpdate
                 ? liveSessionRepository.findByEngineLiveIdForUpdate(liveId)

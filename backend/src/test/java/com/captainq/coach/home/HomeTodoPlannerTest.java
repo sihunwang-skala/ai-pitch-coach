@@ -27,8 +27,15 @@ class HomeTodoPlannerTest {
     }
 
     @Test
-    void 분석_중이면_첫_리허설을_권하지_않음() {
-        assertThat(HomeTodoPlanner.plan(true, true, null, 15, false)).isEmpty();
+    void 첫_리허설을_분석하는_중이면_리허설_대신_질의응답을_권함() { // 12/3: 분석 중에 할 일이 비어 보였음
+        assertThat(HomeTodoPlanner.plan(true, true, null, 15, false))
+                .extracting(todo -> todo.target())
+                .containsExactly(HomeTodoTarget.QA);
+    }
+
+    @Test
+    void 분석_중이어도_질의응답을_이미_했으면_권하지_않음() {
+        assertThat(HomeTodoPlanner.plan(true, true, null, 15, true)).isEmpty();
     }
 
     @Test
