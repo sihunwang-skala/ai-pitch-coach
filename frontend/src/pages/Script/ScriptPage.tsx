@@ -2,7 +2,7 @@
 // 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 + AI 코치(늘 열려 있음) / 아래: 발표 리허설로 가는 버튼
 // AI 코치는 다른 화면의 오른쪽 아래 창과 같은 기능 (components/CoachChat) — 여기서는 카드로 늘 열려 있음
 // 키워드 반영 카드의 [빠진 키워드 한 번에 넣기]는 빠진 키워드마다 AI 코치에게 넣을 장과 문장을 물어 차례로 넣음. 추천이 없으면 틀 문장 (keywordCheck.ts)
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Menu, MenuItem, PageHero } from '@/components';
 import { queryKeys } from '@/api/queryKeys';
@@ -22,24 +22,20 @@ import {
   type DraftProgress,
 } from '@/queries/script';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import { askCoach } from '@/api/coach';
 import {
+  insertSuggestionInto,
   insertSuggestionKey,
-  useAskCoachMutation,
   useInsertSuggestionMutation,
 } from '@/queries/coach';
-import type { CoachAnswer, ScriptRewriteMode, ScriptView } from '@/types/api';
+import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { CoachingPlanSection } from './components/CoachingPlanSection';
 import { EditorCard, type InsertedText } from './components/EditorCard';
 import { KeywordCheckCard, type InsertAllProgress } from './components/KeywordCheckCard';
 import { getInsertBlockReason } from './insertGuard';
-import {
-  describeInsertAll,
-  isIncluded,
-  keywordQuestion,
-  pickKeywordInsert,
-  type InsertAllResult,
-} from './keywordCheck';
+import { describeInsertAll } from './keywordCheck';
+import { missingKeywords, runInsertAll } from './insertAll';
 import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
 import { MAX_DRAFT_SLIDES, describeDraft } from './draftBlank';
@@ -80,7 +76,8 @@ export function ScriptPageSkeleton({ proposalId }: { proposalId: number }) {
 export function ScriptPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return <NotFoundPage />;
-  return <Script proposalId={proposalId} />;
+  // 제안이 바뀌면 새로 그림 — 앞 제안에서 가던 일(빠진 키워드 한 번에 넣기)이 뒤 제안 화면에 이어지지 않게 (#414 지원 님 1)
+  return <Script key={proposalId} proposalId={proposalId} />;
 }
 
 function Script({ proposalId }: { proposalId: number }) {
@@ -108,7 +105,6 @@ function Script({ proposalId }: { proposalId: number }) {
   const rewrite = useRewriteSlideMutation(proposalId);
   // 빠진 키워드 넣기 — AI 코치에게 넣을 장과 문장을 묻고(오른쪽 코치 카드와 같은 근거 회차), 넣는 길은 코치의 [스크립트에 넣기]와 같음
   // (최신 글을 받아 after 뒤 또는 장 끝에 넣고 저장). 하루 한도는 AI 코치 질문과 같이 셈
-  const askKeyword = useAskCoachMutation(proposalId, coachBasis?.attemptId ?? null);
   const insertKeyword = useInsertSuggestionMutation(proposalId);
   // 방금 키워드 카드에서 넣은 문장 — 그 장 입력 칸이 커서를 넣은 문장 끝에 둠. polish면 '다듬어 주세요' 한 줄도 (EditorCard)
   // id: 같은 문장을 또 넣어도 다시 커서를 옮기게. 다른 장으로 가면 지움
@@ -116,6 +112,14 @@ function Script({ proposalId }: { proposalId: number }) {
   // 빠진 키워드 한 번에 넣기 진행 (넣기 전 저장을 기다리는 동안도 0/N). 가는 동안 다른 넣기를 막으려고 ref로도 들고 있음
   const [insertAll, setInsertAll] = useState<InsertAllProgress | null>(null);
   const insertingAll = useRef(false);
+  // 이 화면이 떠 있는지 — 떠나면(다른 화면 · 다른 제안) 한 번에 넣기는 온 답을 버리고 멈춤
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [insertAllResult, setInsertAllResult] = useState<string | null>(null);
   // 넣기(코치 · 키워드)가 겹치지 않게 (#257 은주 님 2) — 가는 중인 넣기 수(화면을 다시 그릴 때)와,
   // 코치 넣기가 저장을 기다리는 동안(handleBeforeCoachInsert)을 ref로. 막을 때는 queryClient에서 바로 셈
@@ -192,58 +196,53 @@ function Script({ proposalId }: { proposalId: number }) {
   // 추천 문장이 없거나 키워드가 빠졌거나 묻기에 실패하면 틀 문장 (pickKeywordInsert). 넣기 길은 코치의 [스크립트에 넣기]와 같음
   async function handleInsertAll() {
     if (insertingAll.current || isRewriting) return;
-    const missing = keywords.filter((keyword) => !isIncluded(keyword));
-    if (missing.length === 0) return;
+    const startId = proposalId; // 시작한 제안 — 묻기·저장은 끝까지 이 제안에만 (#414 지원 님 1)
+    const attemptId = coachBasis?.attemptId ?? null;
+    const scriptKey = queryKeys.script(startId);
+    const loaded = script;
+    if (loaded === undefined) return;
+    const latest = () => queryClient.getQueryData<ScriptView>(scriptKey) ?? loaded;
+    if (missingKeywords(latest()).length === 0) return;
     setKeywordError(null);
     setInsertAllResult(null);
     insertKeyword.reset();
-    setInsertAll({ done: 0, total: missing.length }); // 버튼을 바로 끔 (저장을 기다리는 동안 두 번 눌리지 않게)
+    setInsertAll({ done: 0, total: missingKeywords(latest()).length }); // 버튼을 바로 끔 (저장을 기다리는 동안 두 번 눌리지 않게)
     try {
       await handleBeforeCoachInsert();
     } catch (cause) {
-      setInsertAll(null);
-      setKeywordError(cause instanceof Error ? cause.message : '키워드를 넣지 못했어요.');
+      if (alive.current) {
+        setInsertAll(null);
+        setKeywordError(cause instanceof Error ? cause.message : '키워드를 넣지 못했어요.');
+      }
       return;
     }
+    if (!alive.current) return;
     insertingAll.current = true;
-    const result: InsertAllResult = { suggested: 0, template: 0, failed: 0, error: null };
-    let first: { slideNo: number; text: string; polish: boolean } | null = null;
     try {
-      for (const [index, keyword] of missing.entries()) {
-        let answer: CoachAnswer | null = null;
-        try {
-          answer = await askKeyword.mutateAsync(keywordQuestion(keyword.text));
-        } catch {
-          answer = null; // 묻기에 실패해도 틀 문장은 넣음
-        }
-        const latest =
-          queryClient.getQueryData<ScriptView>(queryKeys.script(proposalId))?.slides ?? slides;
-        const { suggestion, polish } = pickKeywordInsert(
-          keyword,
-          answer,
-          latest,
-          current?.slideNo ?? 1,
-        );
-        try {
-          await insertKeyword.mutateAsync(suggestion);
-          if (polish) result.template += 1;
-          else result.suggested += 1;
-          first ??= { slideNo: suggestion.slideNo, text: suggestion.text, polish };
-        } catch (cause) {
-          result.failed += 1;
-          result.error ??= cause instanceof Error ? cause.message : null;
-        }
-        setInsertAll({ done: index + 1, total: missing.length });
+      // 쓰던 글의 저장이 끝난 뒤의 최신 스크립트로 빠진 키워드를 다시 셈 (runInsertAll 안에서)
+      const outcome = await runInsertAll({
+        latest,
+        ask: (question) => askCoach(startId, attemptId, question),
+        insert: async (suggestion) => {
+          await queryClient.cancelQueries({ queryKey: scriptKey });
+          const saved = await insertSuggestionInto(startId, suggestion);
+          queryClient.setQueryData(scriptKey, saved);
+          return saved;
+        },
+        isCancelled: () => !alive.current,
+        currentNo: current?.slideNo ?? 1,
+        onProgress: (done, total) => setInsertAll({ done, total }),
+      });
+      if (outcome.cancelled) return;
+      setInsertAllResult(describeInsertAll(outcome.result));
+      // 처음 넣은 장을 보여 주고 넣은 문장 끝에 커서를 둠 (틀 문장이면 '다듬어 주세요')
+      if (outcome.first !== null) {
+        handleSelect(outcome.first.slideNo);
+        setInserted({ ...outcome.first, id: Date.now() });
       }
     } finally {
       insertingAll.current = false;
-      setInsertAll(null);
-    }
-    setInsertAllResult(describeInsertAll(result));
-    // 처음 넣은 장을 보여 주고 넣은 문장 끝에 커서를 둠 (틀 문장이면 '다듬어 주세요')
-    if (first !== null) {
-      handleSelect(first.slideNo);
-      setInserted({ ...first, id: Date.now() });
+      if (alive.current) setInsertAll(null);
     }
   }
 

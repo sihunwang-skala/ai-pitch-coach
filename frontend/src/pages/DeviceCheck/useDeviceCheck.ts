@@ -15,6 +15,7 @@ interface DeviceCheck {
   mics: MicDevice[]; // 고를 수 있는 마이크 (권한을 받은 뒤 채움. 에어팟을 나중에 연결해도 다시 읽음)
   micId: string; // 지금 켜 둔 마이크 (모르면 '')
   chooseMic: (deviceId: string) => void; // 다른 마이크로 바꿔 켬. 고른 것은 실시간 발표 화면도 씀
+  inputLost: boolean; // 켜 둔 카메라·마이크가 끊김(장치를 뽑음 등, 트랙 ended). 실시간 발표 화면은 이때 녹화를 끝냄
   release: () => void; // 녹화를 끝내고 이 화면에 남을 때 장치를 끔
   retry: () => void; // 권한을 바꾼 뒤 다시 확인
 }
@@ -22,13 +23,27 @@ interface DeviceCheck {
 const LEVEL_GAIN = 4; // 말소리가 막대의 절반쯤 차도록 키우는 배수
 const LEVEL_INTERVAL_MS = 100; // 소리 막대를 바꾸는 간격 — 매 프레임 바꾸면 화면 전체가 초당 60번 다시 그려짐
 
-export function useDeviceCheck(): DeviceCheck {
+// 장치를 꽂거나 뺐을 때 켤 마이크 — 따라가지 않으면(녹화 화면) 그대로, 따라가면 고른 마이크가 빠졌을 때 기본 마이크('')로
+export function micAfterDeviceChange(
+  chosen: string,
+  devices: MicDevice[],
+  followDevices: boolean,
+): string {
+  return followDevices ? keepChosenMic(chosen, devices) : chosen;
+}
+
+// followDevices: 장치를 꽂거나 뺄 때 목록을 다시 읽고 고른 마이크가 빠지면 기본 마이크로 다시 켬 (장치 확인 화면)
+// 실시간 발표 화면은 false — 녹화 중에 켜 둔 장치를 바꿔 켜면 녹화 중인 트랙이 모두 꺼짐 (#414 지원 님 2)
+export function useDeviceCheck({
+  followDevices = true,
+}: { followDevices?: boolean } = {}): DeviceCheck {
   const [status, setStatus] = useState<DeviceStatus>('checking');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [retryCount, setRetryCount] = useState(0); // 값이 바뀌면 아래 effect가 다시 돎
   const [chosenMic, setChosenMic] = useState(loadRehearsalMic); // 고른 마이크 ('' = 브라우저 기본)
   const [mics, setMics] = useState<MicDevice[]>([]);
+  const [lostStream, setLostStream] = useState<MediaStream | null>(null); // 트랙이 끊긴 스트림
 
   // 1) 카메라·마이크 켜기. 화면을 떠나거나 다시 확인할 때는 반드시 끔
   useEffect(() => {
@@ -65,13 +80,13 @@ export function useDeviceCheck(): DeviceCheck {
   // 1-1) 마이크 목록 — 권한을 받은 뒤에 이름이 보임. 장치를 꽂거나 뺄 때(에어팟 연결 등) 다시 읽음
   //      고른 마이크가 빠지면 브라우저 기본 마이크로 돌아감
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (status !== 'ready' || !followDevices) return;
     let cancelled = false;
     async function refresh() {
       const devices = await listMicDevices(navigator.mediaDevices).catch(() => []);
       if (cancelled) return;
       setMics(devices);
-      setChosenMic((prev) => keepChosenMic(prev, devices));
+      setChosenMic((prev) => micAfterDeviceChange(prev, devices, followDevices));
     }
     void refresh();
     navigator.mediaDevices.addEventListener('devicechange', refresh);
@@ -79,7 +94,16 @@ export function useDeviceCheck(): DeviceCheck {
       cancelled = true;
       navigator.mediaDevices.removeEventListener('devicechange', refresh);
     };
-  }, [status]);
+  }, [status, followDevices]);
+
+  // 1-2) 켜 둔 카메라·마이크가 끊겼는지 (뽑힘 등). 이 화면이 끈 것(release·다시 켜기)은 ended가 오지 않음
+  useEffect(() => {
+    if (stream === null) return;
+    const tracks = stream.getTracks();
+    const handleEnded = () => setLostStream(stream);
+    tracks.forEach((track) => track.addEventListener('ended', handleEnded));
+    return () => tracks.forEach((track) => track.removeEventListener('ended', handleEnded));
+  }, [stream]);
 
   // 2) 마이크 소리 크기 재기 (0.1초에 한 번)
   useEffect(() => {
@@ -137,6 +161,7 @@ export function useDeviceCheck(): DeviceCheck {
     mics,
     micId: stream?.getAudioTracks()[0]?.getSettings().deviceId ?? chosenMic,
     chooseMic,
+    inputLost: stream !== null && lostStream === stream,
     release,
     retry,
   };
