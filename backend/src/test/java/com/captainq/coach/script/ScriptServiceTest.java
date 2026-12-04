@@ -189,6 +189,25 @@ class ScriptServiceTest {
     }
 
     @Test
+    void 같은_판본이라도_장_준비가_안_됐으면_대본_가져오기를_멈춤() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        DocumentRef current = new DocumentRef(SOURCE.documentId(), SOURCE.version() + 1);
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(current));
+        ScriptSlide previous = slide(1, "표지", "기존 대본");
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(), List.of(previous));
+
+        for (int check = 0; check < 2; check++) {
+            assertThatThrownBy(() -> service.importTexts(7L, current, "대본.txt", java.util.Map.of(1, "새 대본")))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.SCRIPT_SLIDES_NOT_READY);
+        }
+        assertThat(previous.getText()).isEqualTo("기존 대본");
+        verify(scriptSlideRepository, never()).deleteAllByProposalId(7L);
+    }
+
+    @Test
     void 자료를_지웠으면_줄만_지움() {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))

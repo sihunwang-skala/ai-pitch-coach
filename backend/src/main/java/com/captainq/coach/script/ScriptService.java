@@ -194,7 +194,7 @@ public class ScriptService {
         requireCurrentSource(proposalId, source);
         List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
         if (source == null || slides.isEmpty() || slides.stream().anyMatch(slide -> !slide.isFrom(source))) {
-            throw new BusinessException(ErrorCode.SCRIPT_SOURCE_CHANGED);
+            throw new BusinessException(ErrorCode.SCRIPT_SLIDES_NOT_READY);
         }
         int filled = 0;
         for (ScriptSlide slide : slides) {

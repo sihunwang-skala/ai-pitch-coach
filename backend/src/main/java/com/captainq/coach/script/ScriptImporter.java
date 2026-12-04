@@ -41,7 +41,10 @@ public class ScriptImporter {
                 .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES));
         int slideCount = scriptLoader.getScript(proposalId).slides().size();
         if (slideCount == 0) {
-            throw new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES);
+            if (documentService.findLatestRef(proposalId, DocumentType.SLIDES).filter(source::equals).isEmpty()) {
+                throw new BusinessException(ErrorCode.SCRIPT_SOURCE_CHANGED);
+            }
+            throw new BusinessException(ErrorCode.SCRIPT_SLIDES_NOT_READY);
         }
         String text = DocumentWorker.admitted(() -> readFile(file));
         if (text.isBlank()) {
