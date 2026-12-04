@@ -13,6 +13,8 @@ import {
   contextLabel,
   messageRows,
   observationText,
+  strategyRows,
+  strategyScene,
 } from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
 import { EvidenceCards, SeekButton } from './EvidenceCards';
@@ -53,7 +55,7 @@ export function ReportDetail({
       </h2>
       {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
       <div id={panelId} className={styles.panel} hidden={!isOpen}>
-        <StrategyChecks report={report} />
+        <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} />
         <MessageList report={report} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
         <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
         <EvidenceCards evidence={report.evidence} canSeek={canSeek} onSeek={onSeek} />
@@ -71,15 +73,26 @@ export function ReportDetail({
 }
 
 // ① 유형별 확인 항목 — 지금 제안의 유형이 아니라 그 회차를 분석할 때 쓴 기준(report.context)
-// 결과(아이콘 + 충족·미충족·판단 보류) · 확인 항목 · 근거(잡은 말 또는 충족이 아닌 이유) 세 칸 표. 머리 오른쪽에 상태별 개수
-function StrategyChecks({ report }: { report: ReportWithScenes }) {
-  const rows = checkRows(report);
+// 결과(아이콘 + 충족·미충족·판단 보류) · 확인 항목 · 근거(잡은 말 또는 충족이 아닌 이유) 세 칸 표. 머리 오른쪽에 상태별 개수 (12/4 QA 25번)
+// summary: 첫 화면의 '유형 · 핵심 결과'(설득형 R1·R2 / 청중 참여형 P1·P2만, 발언 듣기 버튼) — 접힌 상세에는 나머지 공통 항목 (#409 W-F2)
+export function StrategyChecks({
+  report,
+  canSeek,
+  onSeek,
+  summary = false,
+}: Pick<ReportDetailProps, 'report' | 'canSeek' | 'onSeek'> & { summary?: boolean }) {
   const titleId = useId();
+  const strategy = strategyRows(report);
+  const ids = new Set(strategy.map((row) => row.id));
+  const rows = summary ? strategy : checkRows(report).filter((row) => !ids.has(row.id));
+  if (summary && !report.context?.some((context) => ['request', 'engagement'].includes(context)))
+    return null;
+  if (!summary && rows.length === 0 && strategy.length > 0) return null;
   return (
     <section className={styles.card} aria-labelledby={titleId}>
       <header className={styles.checkHead}>
         <h3 id={titleId} className={styles.cardTitle}>
-          {contextLabel(report.context)} 확인 항목
+          {summary ? `${contextLabel(report.context)} · 핵심 결과` : '공통 기준 확인 항목'}
         </h3>
         {rows.length > 0 && (
           <ul className={styles.checkSummary}>
@@ -104,30 +117,51 @@ function StrategyChecks({ report }: { report: ReportWithScenes }) {
           </thead>
           <tbody>
             {/* 같은 항목(P1 질문 여러 번)이 여러 줄일 수 있어서 순서를 붙임 */}
-            {rows.map((row, index) => (
-              <tr key={`${index}-${row.id}`}>
-                <td className={styles.checkResult}>
-                  <span className={`${styles.checkStatus} ${styles[row.tone]}`}>
-                    <CheckIcon tone={row.tone} />
-                    {row.status}
-                  </span>
-                </td>
-                <th scope="row" className={styles.checkLabel}>
-                  {row.label}
-                </th>
-                <td className={styles.checkEvidence}>
-                  <div className={styles.evidenceLines}>
-                    {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
-                    {row.reason !== null && <p className={styles.sub}>{row.reason}</p>}
-                    {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
-                    {row.note !== null && <p className={styles.sub}>{row.note}</p>}
-                    {[row.quote, row.reason, row.wait, row.note].every((part) => part === null) && (
-                      <p className={styles.sub}>–</p>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {rows.map((row, index) => {
+              const scene = summary ? strategyScene(report, row) : null;
+              return (
+                <tr key={`${index}-${row.id}`}>
+                  <td className={styles.checkResult}>
+                    <span className={`${styles.checkStatus} ${styles[row.tone]}`}>
+                      <CheckIcon tone={row.tone} />
+                      {row.status}
+                    </span>
+                  </td>
+                  <th scope="row" className={styles.checkLabel}>
+                    {row.label}
+                  </th>
+                  <td className={styles.checkEvidence}>
+                    <div className={styles.evidenceLines}>
+                      {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
+                      {row.reason !== null && <p className={styles.sub}>{row.reason}</p>}
+                      {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
+                      {row.note !== null && <p className={styles.sub}>{row.note}</p>}
+                      {[row.quote, row.reason, row.wait, row.note].every(
+                        (part) => part === null,
+                      ) && <p className={styles.sub}>–</p>}
+                      {scene && (
+                        <>
+                          <SeekButton
+                            sec={scene.startSec}
+                            label="발언 듣기"
+                            canSeek={canSeek}
+                            onSeek={onSeek}
+                          />
+                          {scene.gesture && (
+                            <p className={styles.sub}>
+                              이 발언 구간에서 손 움직임을 감지했어요.{' '}
+                              {row.id === 'P1'
+                                ? '질문을 건넨 순간과 동작이 맞는지 영상에서 확인해 보세요.'
+                                : '요청을 설명한 순간과 동작이 맞는지 영상에서 확인해 보세요.'}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

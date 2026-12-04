@@ -371,6 +371,10 @@ def _posture_sway(pose, spans, step, sw, rules):
     return (float(np.mean(values) / sw) if values else None), events
 
 
+def wrist_visible(frame, side, threshold):
+    return bool(frame.get(side)) and (frame.get(side + "Vis") or 0) >= threshold
+
+
 def analyze_motion(frames, rules, duration, start=0.0):
     """영상 감지 결과(프레임 목록)로 몸·얼굴 지표, 1초 그래프, 사건 목록, 경고를 만든다.
 
@@ -436,7 +440,8 @@ def analyze_motion(frames, rules, duration, start=0.0):
     step = frame_step(frames)
     min_obs = MIN_OBS_SEC / step  # 감지 간격에 맞춘 최소 프레임 수(구현기록 221)
     m["gaze_front_ratio"] = (sum(front(f) for f in looked) / len(looked)) if len(looked) >= min_obs else None
-    m["smile_ratio"] = (sum(f["smile"] > r["smile_threshold"] for f in face) / len(face)) if len(face) >= min_obs else None
+    smiles = [f["smile"] for f in face if f.get("smile") is not None]
+    m["smile_ratio"] = sum(v > r["smile_threshold"] for v in smiles) / len(smiles) if len(smiles) >= min_obs else None
 
     # ── 2) 상반신: 어깨 둘 다 잡힌 프레임만. 모든 거리는 어깨너비(sw)로 나눠서 카메라 거리와 상관없게 한다
     pose = [f for f in frames if f.get("pose") and f.get("ls") and f.get("rs")]
@@ -445,7 +450,7 @@ def analyze_motion(frames, rules, duration, start=0.0):
     if len(pose) >= 20:
         sw = np.median([_dist(f["ls"], f["rs"]) for f in pose]) or 0.2
         # 손이 보였나(구현기록 220): 손목이 보인 비율이 낮으면 얼굴 만지기·손짓은 "0"이 아니라 측정 불가. 예전엔 경고만 하고 0회·0%를 냈다
-        wrist_seen = sum(f.get(sd + "Vis", 0) >= r["wrist_visibility"] for f in pose for sd in ("lw", "rw"))
+        wrist_seen = sum(wrist_visible(f, sd, r["wrist_visibility"]) for f in pose for sd in ("lw", "rw"))
         hands_seen = wrist_seen >= MIN_HAND_SHARE * 2 * len(pose)
         # 몸이 안 보였거나 프레임이 끊긴 구간 양쪽의 위치를 한 창에 섞지 않는다.
         pose_spans = list(_observation_spans(pose))
@@ -474,7 +479,7 @@ def analyze_motion(frames, rules, duration, start=0.0):
             # 옛 손목 규칙에서는 영상 끝까지 계속된 상태는 세지 않는다.
             touches = [dict(touch, kind="near") for touch in _runs(pose, near_face, 0.5, close_final=False)]
         # 분모 = 손목이 보인 상반신 시간(구현기록 221). 예전엔 영상 전체 길이라 상반신이 60초만 보인 600초 영상의 3회가 0.3회/분(4.2점)
-        hand_vis = lambda f: any(f.get(sd + "Vis", 0) >= r["wrist_visibility"] for sd in ("lw", "rw"))  # noqa: E731
+        hand_vis = lambda f: any(wrist_visible(f, sd, r["wrist_visibility"]) for sd in ("lw", "rw"))  # noqa: E731
         hand_sec = observed_seconds(pose, hand_vis)
         m["face_touch_per_min"] = len(touches) / (max(hand_sec, 1.0) / 60) if hands_seen else None
         sl = slide_events(pose, r)
@@ -513,11 +518,11 @@ def analyze_motion(frames, rules, duration, start=0.0):
             for side in ("lw", "rw"):
                 speeds = [0.0] * len(observed)
                 for i, (prev, f) in enumerate(zip(observed, observed[1:]), start=1):
-                    ok = f.get(side + "Vis", 0) >= vis_thr and prev.get(side + "Vis", 0) >= vis_thr
+                    ok = wrist_visible(f, side, vis_thr) and wrist_visible(prev, side, vis_thr)
                     if ok and f["t"] > prev["t"] and raised(f, side):
                         speeds[i] = _dist(f[side], prev[side]) / sw / (f["t"] - prev["t"])
                 for i, f in enumerate(observed):
-                    if np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(f):
+                    if wrist_visible(f, side, vis_thr) and np.mean(speeds[max(0, i - 2):i + 3]) > r["gesture_speed"] and not touching(f):
                         active[first + i] = True
             # 손짓 크기는 같은 관측 구간 안에서 시작 뒤 1.5초까지 움직인 거리다.
             last_on = float("-inf")
@@ -531,7 +536,7 @@ def analyze_motion(frames, rules, duration, start=0.0):
                         if g["t"] > f["t"] + 1.5:
                             break
                         for side in ("lw", "rw"):
-                            if g.get(side + "Vis", 0) >= vis_thr and f.get(side + "Vis", 0) >= vis_thr:
+                            if wrist_visible(g, side, vis_thr) and wrist_visible(f, side, vis_thr):
                                 size = max(size, _dist(g[side], f[side]) / sw)
                     gestures.append({"t": f["t"], "size": round(size, 2)})
                 last_on = f["t"]
@@ -561,11 +566,11 @@ def analyze_motion(frames, rules, duration, start=0.0):
             buckets[i].append(f)
     series["gaze"] = [round(sum(front(f) for f in b if seen(f)) / max(sum(1 for f in b if seen(f)), 1), 2)
                       if any(seen(f) for f in b) else None for b in buckets]
-    series["smile"] = [round(float(np.mean([f["smile"] for f in b if f.get("face")])), 2)
-                       if any(f.get("face") for f in b) else None for b in buckets]
+    smile_buckets = ([f["smile"] for f in bucket if f.get("face") and f.get("smile") is not None] for bucket in buckets)
+    series["smile"] = [round(float(np.mean(values)), 2) if values else None for values in smile_buckets]
     act = [[] for _ in range(n)]
     for i, f in enumerate(pose):
-        if 0 <= int(f["t"]) < n:
+        if m["gesture_ratio"] is not None and 0 <= int(f["t"]) < n and hand_vis(f):
             act[int(f["t"])].append(active[i])
     series["gesture"] = [round(sum(a) / len(a), 2) if a else None for a in act]
 

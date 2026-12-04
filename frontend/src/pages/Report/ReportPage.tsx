@@ -12,7 +12,7 @@ import { parseId } from '@/utils/params';
 import { CoachingCards } from './components/CoachingCards';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { PracticeDialog } from './components/PracticeDialog';
-import { ReportDetail } from './components/ReportDetail';
+import { ReportDetail, StrategyChecks } from './components/ReportDetail';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
 import { VideoReview } from './components/VideoReview';
 import { messageRows } from './coachingRules';
@@ -146,6 +146,8 @@ export function ReportSections({
         onSeek={onSeek}
         showPlayer={video !== null}
       />
+      {/* 유형별 핵심 결과는 첫 화면에 (#409 W-F2). 모양은 접힌 상세의 확인 항목 표와 같음 (12/4 QA 25번) */}
+      <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} summary />
       <ReportDetail
         report={report}
         canSeek={canSeek}

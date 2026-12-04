@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from analysis import audio as A, motion  # noqa: E402
+from analysis import audio as A, motion, pipeline, timeline as T  # noqa: E402
 
 fails = []
 
@@ -63,6 +63,29 @@ check("② 경고", any("끊긴 구간" in w for w in warns), True)
 fs = frames(0, 2) + frames(2, 60, face=False)
 m, _, _, _ = motion.analyze_motion(fs, RUB, 60.0)
 check("③ 얼굴 3초 미만: 시선·미소 None", (m["gaze_front_ratio"], m["smile_ratio"]), (None, None))
+
+# 표정 계수를 받지 못한 얼굴도 시선에는 쓸 수 있다.
+fs = frames(0, 8)
+for f in fs:
+    del f["smile"]
+rows = T.normalize({"frames": fs})["frames"]
+m, se, _, _ = motion.analyze_motion(rows, RUB, 8.0)
+check("시선만 관측", (len(rows), m["gaze_front_ratio"], m["smile_ratio"], se["smile"]), (80, 1.0, None, [None] * 8))
+for f in rows[40:]:
+    f["smile"] = 0.0
+m, se, _, _ = motion.analyze_motion(rows, RUB, 8.0)
+check("측정한 0과 결측 구분", (m["smile_ratio"], se["smile"]), (0.0, [None] * 4 + [0.0] * 4))
+for f in rows[60:]:
+    f["smile"] = .9
+m, _, _, _ = motion.analyze_motion(rows, RUB, 8.0)
+check("미소 분모는 유효 표정만", m["smile_ratio"], .5)
+_, se, _, _ = motion.analyze_motion(frames(0, 4, hands=False) + frames(4, 8), RUB, 8.0)
+check("손 없는 초와 정지한 초", se["gesture"], [None] * 4 + [0.0] * 4)
+
+check("표정 계수 누락은 평균에서 제외", pipeline.face_summary([
+    {"face": True, "fc": {"jawOpen": .1, "mouthSmileLeft": .8}},
+    {"face": True, "fc": {"jawOpen": .3, "mouthSmileRight": 0}},
+])["mean"], {"jawOpen": .2, "mouthSmileLeft": .8, "mouthSmileRight": 0})
 
 # ④ 대기 시간
 check("④ 실시간 30초 조각 15초", A.stt_timeout(30 * A.SR, live=True), A.LIVE_STT_TIMEOUT)

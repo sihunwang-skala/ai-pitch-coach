@@ -1,8 +1,9 @@
 // pages/Report/components/ScoreSummary.tsx — 이번 발표 점수 (리포트 첫 화면 '이번 회차에서 고칠 것' 카드의 맨 왼쪽 칸)
-// 100점 도넛 · 바로 앞 회차보다 몇 점 · 몇 개 항목 평균
+// 100점 도넛 · 바로 앞 회차보다 몇 점 · 총점에 반영한 항목
 // 회차별 종합 점수 꺾은선은 뺌 — 회차끼리는 회차 비교 화면에서 봄 (12/4 QA 24번 인서 님)
-import type { ReportScore } from '@/types/api';
-import { pickScoreTrend } from '../reportRules';
+// 제목은 총점 항목이 말하기 항목뿐이면 '말하기 점수' (#409 W-F2)
+import type { ReportItem, ReportScore } from '@/types/api';
+import { pickScoreTrend, speakingScoreLabel } from '../reportRules';
 import styles from './ScoreSummary.module.css';
 
 const DONUT_SIZE = 112;
@@ -10,15 +11,20 @@ const DONUT_STROKE = 12;
 const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE) / 2;
 const DONUT_LENGTH = 2 * Math.PI * DONUT_RADIUS; // 원 둘레 = 다 찬 고리 길이
 
-export function ScoreSummary({ score }: { score: ReportScore }) {
+export function ScoreSummary({ score, items }: { score: ReportScore; items: ReportItem[] }) {
   const total = score.total100;
   const { previous } = pickScoreTrend(score);
+  const title = `이번 ${speakingScoreLabel(items)}`;
+  const labels = items
+    .filter((item) => item.inTotal && item.score100 !== null && item.label)
+    .map((item) => item.label)
+    .join(' · ');
   // 고리를 점수만큼만 그림: 선을 "점수 길이만큼 그리고 나머지는 비움"으로 끊어서 표현 (strokeDasharray)
   const filled = total === null ? 0 : (DONUT_LENGTH * total) / 100;
 
   return (
-    <section className={styles.score} aria-label="이번 발표 점수">
-      <h3 className={styles.title}>이번 발표 점수</h3>
+    <section className={styles.score} aria-label={title}>
+      <h3 className={styles.title}>{title}</h3>
       <div className={styles.donut}>
         <svg
           width={DONUT_SIZE}
@@ -50,7 +56,12 @@ export function ScoreSummary({ score }: { score: ReportScore }) {
         </p>
       </div>
       {previous !== null && <DeltaChip {...previous} />}
-      <p className={styles.basis}>측정한 {score.basisUsed}개 항목 평균</p>
+      <p className={styles.basis}>
+        {total === null
+          ? '이번 회차는 점수 산출을 보류했어요'
+          : `총점에 반영한 항목 ${score.basisUsed}개`}
+        {total !== null && labels && ` · ${labels}`}
+      </p>
     </section>
   );
 }

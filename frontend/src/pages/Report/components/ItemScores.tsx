@@ -52,7 +52,7 @@ export function ItemScores({
         >
           <span className={styles.title}>
             {withEvidence ? '항목별 점수와 근거' : '항목별 점수'}
-            {isOpen && score.total100 !== null && ` · ${score.total100}점은 이렇게 나왔어요`}
+            {isOpen && score.total100 !== null && ` · 말하기와 참고 지표`}
           </span>
           {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
           {!isOpen && (
@@ -63,7 +63,9 @@ export function ItemScores({
                   className={`${styles.pill} ${styles[pickItemStatus(item).tone]}`}
                 >
                   <span className={styles.pillLabel}>{item.label}</span>
-                  <span className={styles.pillScore}>{item.score100 ?? '–'}</span>
+                  <span className={styles.pillScore}>
+                    {item.inTotal ? (item.score100 ?? '–') : '참고용'}
+                  </span>
                 </span>
               ))}
             </span>
@@ -113,12 +115,24 @@ function ItemTile({ item }: { item: ReportItem }) {
       </div>
       <span className={`${shared.chip} ${CHIP_TONE[status.tone]}`}>{status.chip}</span>
       <div className={styles.evidence}>
+        {item.metrics.length + item.unmeasured.length > 0 && (
+          <p className={styles.note}>
+            세부 지표 {item.metrics.length + item.unmeasured.length}개 중 {item.metrics.length}개
+            측정
+          </p>
+        )}
         {item.metrics.length > 0 && (
           <dl className={styles.metrics}>
             {/* 지표 이름(metric)은 null일 수 있어서 순서를 붙여 겹치지 않게 (인서 님 #105 리뷰 3번) */}
             {item.metrics.map((metric, index) => (
               <div key={`${index}-${metric.metric ?? ''}`} className={styles.metric}>
-                <dt className={styles.metricLabel}>{metric.label}</dt>
+                <dt className={styles.metricLabel}>
+                  {metric.metric === 'clarity'
+                    ? '전사 인식 신뢰도'
+                    : metric.metric === 'gaze_front_ratio'
+                      ? '카메라 기준 정면 추정 비율'
+                      : metric.label}
+                </dt>
                 <dd
                   className={`${styles.metricValue} ${metric.inRange ? '' : styles.metricOutside}`}
                 >

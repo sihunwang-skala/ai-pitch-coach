@@ -498,14 +498,18 @@ export function checkRows(report: ReportWithScenes): CheckRow[] {
     label: check.label,
     status: checkStatus(check.pass),
     tone: CHECK_TONE[checkStatus(check.pass)],
-    quote: check.quote.trim() === '' ? null : check.quote,
+    // 근거로 잡은 말은 충족일 때만 (#409 — 미충족·보류의 인용은 판정 근거가 아님)
+    quote: check.pass === true && check.quote.trim() !== '' ? check.quote : null,
     reason: check.pass === true || check.rejected.trim() === '' ? null : check.rejected,
     // 칸이 아예 없으면(undefined) 그 항목은 쉼을 재는 항목이 아님
-    wait: check.waitAfterSec === undefined ? null : waitText(check.waitAfterSec),
+    wait:
+      check.pass === true && check.waitAfterSec !== undefined ? waitText(check.waitAfterSec) : null,
     note:
       check.id === 'P2' && check.pass === null
         ? '혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.'
-        : null,
+        : check.id === 'R2' && check.pass === null
+          ? '요청 발언을 확인하지 못해 요청의 구체성은 판단을 보류했어요.'
+          : null,
   }));
 }
 
@@ -520,6 +524,30 @@ export function checkSummary(
       count: rows.filter((row) => row.status === status).length,
     }))
     .filter((part) => part.count > 0);
+}
+
+export function strategyRows(report: ReportWithScenes) {
+  const ids = new Set<string>();
+  if (report.context?.includes('request')) for (const id of ['R1', 'R2']) ids.add(id);
+  if (report.context?.includes('engagement')) for (const id of ['P1', 'P2']) ids.add(id);
+  return checkRows(report).filter((row) => ids.has(row.id));
+}
+
+export function strategyScene(report: ReportWithScenes, row: CheckRow) {
+  // 이 API에는 구성 체크 시각이 없다. 같은 실제 발언이 한 번만 확인된 경우에만 연결한다.
+  if (row.status !== '충족' || !row.quote) return null;
+  const matches =
+    report.evidence.messages?.delivered.filter(
+      (message) => message.quote?.trim() === row.quote?.trim(),
+    ) ?? [];
+  if (matches.length !== 1 || matches[0].startSec === null) return null;
+  const { id, startSec } = matches[0];
+  const spans =
+    report.scenes?.emphasis.filter(
+      (span) => id !== null && span.messageId === id && span.t0 <= startSec && startSec < span.t1,
+    ) ?? [];
+  const gesture = spans.length === 1 && spans[0].cues.gesture === true;
+  return { startSec, gesture };
 }
 
 // ── 상세: 메시지별 결과 (메시지마다 시각 또는 보류 사유, 고른 목표, '이 문장 다시 말하기') ──

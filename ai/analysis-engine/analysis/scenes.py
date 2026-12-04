@@ -128,10 +128,13 @@ def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
         selected[key] = dict(rubric["items"][key], parts=parts)
     alt = dict(rubric, items=selected)
     items = scoring.score_items(observed, alt)
+    # 비교 실험의 기존 후보 기준표는 5점 척도에서 소수 한 자리로 반올림한다.
+    for item in items.values():
+        item["score"] = item["rule_score"] = scoring.round1(item["rule_score"])
     if not mic_ok:
         # 음량을 신뢰할 수 없으면 군말·멈춤은 보여 주되, 두 신호만으로 전달력을 단정하지 않는다.
         items["delivery"].update(score=None, rule_score=None, focus=None, status="마이크 품질 확인 필요")
-    total = scoring.total(items, alt) if all(i["score"] is not None for i in items.values()) else None
+    total = scoring.round1(scoring.total(items, alt)) if all(i["score"] is not None for i in items.values()) else None
     return dict(version=config["version"], items=scoring.add_score_100(items), total=total,
                 total_100=scoring.total_100(total), total_items=scoring.total_items(items, alt),
                 total_basis=scoring.total_basis(items, alt), evaluated_at=report.get("created"),
@@ -288,7 +291,11 @@ def build(report, rubric, frames=(), wav=None, levels=None, previous=None, proje
         local_pitch = st_range(band(pitch, start, end))
         base_pitch = st_range(band(pitch, max(a, start-5), math.floor(start)) + band(pitch, math.ceil(end), min(b, end+5)))
         pitch_delta = local_pitch - base_pitch if local_pitch is not None and base_pitch is not None else None
-        gesture = any(start <= e["t"] <= end for e in report.get("events", {}).get("gestures", [])) if visible else None
+        # 한 문장의 손 움직임을 보고할 때는 그 문장의 손목 관측도 필요하다.
+        gesture = None
+        if visible and all(any(motion.wrist_visible(f, side, rubric["motion_rules"]["wrist_visibility"])
+                               for side in ("lw", "rw")) for f in local):
+            gesture = any(start <= e["t"] < end for e in report.get("events", {}).get("gestures", []))
         gaze = mean(band(series.get("gaze", []), start, end)) if visible else None
         if msg or num:
             # [설계값] 주변 5초보다 3 dB 크거나 0.5~1초 쉬거나 반음 폭이 2 이상 증가하면 강조 단서다.

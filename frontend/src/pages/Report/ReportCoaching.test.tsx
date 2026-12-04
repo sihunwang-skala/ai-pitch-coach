@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { MOCK_REPORT } from '@/mocks/attempts';
 import { withMockScenes } from '@/mocks/reportScenes';
 import { CoachingCards } from './components/CoachingCards';
-import { ReportDetail } from './components/ReportDetail';
+import { ReportDetail, StrategyChecks } from './components/ReportDetail';
 import type { ReportWithScenes } from './sceneTypes';
 
 const noop = () => undefined;
@@ -111,8 +111,10 @@ describe('상세', () => {
   });
 
   it('그 회차 기준의 확인 항목 — 설득형 R1·R2', () => {
-    const html = detail(persuasive, true);
-    expect(html).toContain('설득형 기준 확인 항목');
+    const html = renderToStaticMarkup(
+      <StrategyChecks report={persuasive} canSeek onSeek={noop} summary />,
+    );
+    expect(html).toContain('설득형 기준 · 핵심 결과');
     expect(html).toContain('요청을 분명히 말함');
     // 결과 · 확인 항목 · 근거 세 칸 표, 머리 오른쪽에 상태별 개수, 내부 ID(R1·R2)는 안 보임
     expect(html).toContain('<table');
@@ -124,8 +126,10 @@ describe('상세', () => {
   });
 
   it('청중 참여형 P1 뒤 0초·양수·못 잼, P2 판단 보류', () => {
-    const html = detail(engagement, true);
-    expect(html).toContain('청중 참여형 기준 확인 항목');
+    const html = renderToStaticMarkup(
+      <StrategyChecks report={engagement} canSeek onSeek={noop} summary />,
+    );
+    expect(html).toContain('청중 참여형 기준 · 핵심 결과');
     expect(html).toContain('질문 뒤 2.4초 기다렸어요');
     expect(html).toContain('질문 뒤 바로 이어 말했어요 (0초)');
     expect(html).toContain('질문 뒤 쉼은 재지 못했어요');
