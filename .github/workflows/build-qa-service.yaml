@@ -100,7 +100,7 @@ jobs:
           push: true
           tags: ghcr.io/skala4finalg3-1/qa-service:${{ github.sha }}
           cache-from: type=gha,scope=qa-service
-          cache-to: type=gha,scope=qa-service,mode=max
+          cache-to: type=gha,scope=qa-service,mode=max,ignore-error=true
 
   update-manifests:
     needs: build
