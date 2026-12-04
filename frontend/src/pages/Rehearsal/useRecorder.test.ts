@@ -1,6 +1,6 @@
 // 녹화본 만들기 — 카메라·마이크가 끊겨 녹화기가 이미 멈췄어도 모은 조각을 돌려주는지 (#414 지원 님 리뷰)
 import { describe, expect, it } from 'vitest';
-import { finishRecording } from './useRecorder';
+import { canRecord, finishRecording } from './useRecorder';
 
 function fakeRecorder(state: RecordingState) {
   const recorder = {
@@ -32,5 +32,23 @@ describe('녹화본 만들기', () => {
     const blob = await finishRecording(recorder, [new Blob(['abc'], { type: 'video/webm' })]);
     expect(recorder.stopCalls).toBe(0);
     expect(blob.size).toBe(3);
+  });
+});
+
+describe('녹화를 시작할 수 있는지', () => {
+  const stream = (...states: MediaStreamTrackState[]) => ({
+    getTracks: () => states.map((readyState) => ({ readyState }) as MediaStreamTrack),
+  });
+
+  it('모든 트랙이 살아 있으면 시작한다', () => {
+    expect(canRecord(stream('live', 'live'))).toBe(true);
+  });
+
+  it('시작 전에 트랙 하나가 끊겼으면 시작하지 않는다', () => {
+    expect(canRecord(stream('live', 'ended'))).toBe(false);
+  });
+
+  it('트랙이 없으면 시작하지 않는다', () => {
+    expect(canRecord(stream())).toBe(false);
   });
 });

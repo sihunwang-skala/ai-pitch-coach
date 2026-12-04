@@ -43,7 +43,7 @@ export function useRecorder(stream: MediaStream | null): Recorder {
   }, [state]);
 
   function start() {
-    if (stream === null || recorderRef.current !== null) return;
+    if (stream === null || recorderRef.current !== null || !canRecord(stream)) return;
     const chunks: Blob[] = [];
     chunksRef.current = chunks;
     setElapsedSec(0);
@@ -101,4 +101,10 @@ export function finishRecording(recorder: FinishableRecorder, chunks: Blob[]): P
     recorder.onstop = () => resolve(toBlob());
     recorder.stop();
   });
+}
+
+// 녹화를 시작할 수 있는 스트림인지 — 끊긴 트랙(ended)이 있으면 MediaRecorder.start()가 오류를 냄 (#414 지원 님 리뷰)
+export function canRecord(stream: Pick<MediaStream, 'getTracks'>): boolean {
+  const tracks = stream.getTracks();
+  return tracks.length > 0 && tracks.every((track) => track.readyState === 'live');
 }

@@ -32,6 +32,12 @@ export function micAfterDeviceChange(
   return followDevices ? keepChosenMic(chosen, devices) : chosen;
 }
 
+// 화면에 보일 장치 상태 — 켜 둔 카메라·마이크가 끊겼으면(트랙 ended) 'ready'여도 쓸 수 없음으로 봄
+// → 녹화 시작 전·카운트다운 중에 끊기면 시작을 막고 장치를 다시 확인하게 함 (#414 지원 님 리뷰)
+export function effectiveDeviceStatus(status: DeviceStatus, inputLost: boolean): DeviceStatus {
+  return inputLost && status === 'ready' ? 'unavailable' : status;
+}
+
 // followDevices: 장치를 꽂거나 뺄 때 목록을 다시 읽고 고른 마이크가 빠지면 기본 마이크로 다시 켬 (장치 확인 화면)
 // 실시간 발표 화면은 false — 녹화 중에 켜 둔 장치를 바꿔 켜면 녹화 중인 트랙이 모두 꺼짐 (#414 지원 님 2)
 export function useDeviceCheck({
@@ -152,8 +158,9 @@ export function useDeviceCheck({
 
   // TODO: 확인 중에 장치를 뽑았을 때 다시 확인 (track의 ended 이벤트)
 
+  const inputLost = stream !== null && lostStream === stream;
   return {
-    status,
+    status: effectiveDeviceStatus(status, inputLost),
     stream,
     cameraLabel: stream?.getVideoTracks()[0]?.label ?? null,
     micLabel: stream?.getAudioTracks()[0]?.label ?? null,
@@ -161,7 +168,7 @@ export function useDeviceCheck({
     mics,
     micId: stream?.getAudioTracks()[0]?.getSettings().deviceId ?? chosenMic,
     chooseMic,
-    inputLost: stream !== null && lostStream === stream,
+    inputLost,
     release,
     retry,
   };

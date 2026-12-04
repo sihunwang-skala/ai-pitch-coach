@@ -30,6 +30,7 @@ import { RoundAction } from './components/RoundAction';
 import { ExternalAiChoice } from './ExternalAiChoice';
 import {
   getLiveControls,
+  isCountingDown,
   isTakeAtRisk,
   shouldConfirmRetake,
   shouldWarnBeforeUnload,
@@ -134,7 +135,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
 
   // '발표 시작하기'를 눌러야 5초를 세고, 다 세면 녹화를 시작함 (화면에 들어오자마자 혼자 세지 않음)
   const [isArmed, setIsArmed] = useState(false); // 발표 시작하기를 눌렀는지
-  const isCounting = isArmed && status === 'ready' && recorder.state === 'idle';
+  const isCounting = isCountingDown(isArmed, status, recorder.state);
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
