@@ -44,6 +44,7 @@ public class DocumentUploader {
     private final DocumentPageCounter documentPageCounter;
     private final SlidePreviewQueue slidePreviewQueue;
     private final DocumentCompletionLock completionLock;
+    private final DocumentUploadReservations reservations;
     private final ConcurrentHashMap<String, CompletableFuture<DocumentResponse>> completions = new ConcurrentHashMap<>();
     private final Semaphore duplicateWaiters = new Semaphore(8);
 
@@ -64,7 +65,7 @@ public class DocumentUploader {
 
     /**
      * 자료 올리기 1단계 — 업로드 주소 발급. 브라우저가 이 주소로 S3에 직접 PUT 함 (백엔드를 거치지 않음, 12/1 인서 님)
-     * DB에는 아직 아무것도 쓰지 않음: 다 올린 뒤 completeUpload에서 기록. 형식·크기는 여기서 먼저 막음
+     * 계정별 예약을 기록하고, 다 올린 뒤 completeUpload에서 문서를 확정함. 형식·크기는 여기서 먼저 막음
      */
     public DocumentUploadResponse requestUpload(Long proposalId, DocumentUploadRequest request) {
         documentService.requireProposal(proposalId);
@@ -72,6 +73,7 @@ public class DocumentUploader {
         DocumentStorage.requireSize(request.type(), request.sizeBytes()); // RFP·제안서·발표 자료 모두 300MB
         String key = documentStorage.newUploadKey(proposalId, request.type(), request.fileName());
         PresignedUpload upload = documentStorage.createUploadUrl(key, request.sizeBytes());
+        reservations.reserve(proposalId, key, request.sizeBytes(), upload.expiresAt());
         return new DocumentUploadResponse(key, upload.url(), upload.headers(),
                 LocalDateTime.ofInstant(upload.expiresAt(), SEOUL));
     }

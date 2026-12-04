@@ -88,17 +88,17 @@ public class LiveQaRelay {
      */
     public LiveChunkResponse receiveChunk(Long proposalId, String liveId, double offset, byte[] pcm) {
         if (pcm == null || pcm.length < MIN_BYTES || pcm.length > MAX_BYTES || pcm.length % 2 != 0
-                || offset < 0 || offset > 3600) {
+                || !Double.isFinite(offset) || offset < 0 || offset > 3600) {
             throw new BusinessException(ErrorCode.LIVE_AUDIO_INVALID);
         }
-        liveSessionService.checkOpen(proposalId, liveId);
         double end = offset + (double) pcm.length / BYTES_PER_SECOND;
+        liveSessionService.reserveChunk(proposalId, liveId, offset, end, pcm.length);
 
         EngineLiveTranscript transcribed;
         try {
             transcribed = engineClient.transcribeLive(liveId, offset, pcm);
-        } catch (BusinessException e) {
-            liveSessionService.recordFailure(proposalId, liveId);
+        } catch (RuntimeException e) {
+            liveSessionService.recordFailure(proposalId, liveId, end);
             throw e;
         }
         liveSessionService.recordChunk(proposalId, liveId, end);

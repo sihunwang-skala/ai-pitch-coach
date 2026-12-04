@@ -8,7 +8,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
-from ..core.ledger import Ledger, RETIRE_AFTER
+from ..core.ledger import Ledger, RETIRE_AFTER, MAX_ITEMS, qkey
 from ..core.live_questions import LiveQuestions, CloudAsk, pick_view, parse_materials, from_materials_text, READY_N
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
@@ -41,7 +41,14 @@ class DailyVoiceUsage:
         self.path = os.environ.get("QA_VOICE_USAGE_DB", "qa-voice-usage.sqlite3")
 
     def admit(self, owner, size):
-        if size > self.limit:
+        return self._charge(owner, size, self.limit)
+
+    def admit_start(self, owner):
+        # Prefix is disjoint from authenticated numeric IDs and the legacy owner.
+        return self._charge("voice-start:" + owner, 1, 60)
+
+    def _charge(self, owner, size, limit):
+        if size > limit:
             return False
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -53,7 +60,7 @@ class DailyVoiceUsage:
                 INSERT INTO daily_usage (day, owner, used) VALUES (?, ?, ?)
                 ON CONFLICT(day, owner) DO UPDATE SET used = used + excluded.used
                 WHERE used + excluded.used <= ?
-            """, (day, owner, size, self.limit))
+            """, (day, owner, size, limit))
             return charged.rowcount == 1
 
 
@@ -378,6 +385,10 @@ class TalkStore:
         add, remove = body.get("add") or [], body.get("remove") or []
         if not all(isinstance(x, list) and len(x) <= 20 and all(isinstance(q, str) and 0 < len(q.strip()) <= 500 for q in x) for x in (add, remove)):
             return _no(422, "bad_questions", "add·remove는 500자 이내 질문 20개까지의 목록이에요")
+        removed = {qkey(" ".join(q.split())) for q in remove}
+        added = {qkey(" ".join(q.split())) for q in add}
+        if len((set(t.ledger.items) - removed) | added) > MAX_ITEMS:
+            return _no(429, "review_limit", "저장한 질문 일부를 지운 뒤 추가해 주세요")
         for q in remove: t.ledger.drop(" ".join(q.split()))
         asked_by = {x.get("question"): x.get("evaluator") for x in t.answers}
         for q in add:

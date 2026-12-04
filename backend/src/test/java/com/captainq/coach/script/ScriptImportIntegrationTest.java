@@ -141,6 +141,10 @@ class ScriptImportIntegrationTest {
 
         mvc.perform(get(scriptPath(id)).cookie(owner))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slides[0].text").value("대본 글"));
+
+        mvc.perform(post(scriptPath(id) + "/sync").cookie(owner))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.importedFile.fileName").value("대본.txt"));
         assertScriptImported(owner, id, true);
     }

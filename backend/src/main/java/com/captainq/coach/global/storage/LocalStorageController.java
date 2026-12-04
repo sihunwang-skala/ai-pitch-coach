@@ -34,24 +34,36 @@ public class LocalStorageController {
 
     // S3 PUT 흉내: 본문 = 파일 그대로
     @PutMapping
-    public ResponseEntity<Void> upload(@RequestParam String key, HttpServletRequest request) throws IOException {
+    public ResponseEntity<Void> upload(@RequestParam String key, @RequestParam long expires,
+                                       @RequestParam long size, @RequestParam String signature, HttpServletRequest request) throws IOException {
+        if (!localObjectStorage.accepts("PUT", key, expires, size, signature)) return ResponseEntity.status(403).build();
         Path path = Path.of(key).normalize();
-        if (path.isAbsolute() || (path.startsWith("videos") && path.getFileName().toString().startsWith("confirmed."))) {
+        Path name = path.getFileName();
+        if (path.isAbsolute() || (path.startsWith("videos") && name != null && name.toString().startsWith("confirmed."))) {
             return ResponseEntity.status(403).build();
         }
-        localObjectStorage.write(key, request.getInputStream());
+        if (request.getContentLengthLong() >= 0 && request.getContentLengthLong() != size) return ResponseEntity.badRequest().build();
+        localObjectStorage.write(key, request.getInputStream(), size);
         return ResponseEntity.ok().build();
     }
 
     // S3 GET 흉내: 영상은 Resource로 돌려주면 Spring이 구간 요청(Range)도 처리해서 <video>에서 앞뒤로 넘기기가 됨
     @GetMapping
-    public ResponseEntity<Resource> download(@RequestParam String key) {
+    public ResponseEntity<Resource> download(@RequestParam String key, @RequestParam long expires,
+                                             @RequestParam long size, @RequestParam String signature) {
+        if (!localObjectStorage.accepts("GET", key, expires, size, signature)) return ResponseEntity.status(403).build();
         Path file = localObjectStorage.resolve(key);
         if (!Files.exists(file)) {
             return ResponseEntity.notFound().build();
         }
         Resource resource = new FileSystemResource(file);
         MediaType mediaType = MediaTypeFactory.getMediaType(resource).orElse(MediaType.APPLICATION_OCTET_STREAM);
-        return ResponseEntity.ok().contentType(mediaType).body(resource);
+        var response = ResponseEntity.ok().header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "sandbox; default-src 'none'");
+        if (!java.util.Set.of("video/mp4", "video/webm", "audio/webm", "image/jpeg", "image/png").contains(mediaType.toString())) {
+            response.header("Content-Disposition", "attachment");
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        return response.contentType(mediaType).body(resource);
     }
 }

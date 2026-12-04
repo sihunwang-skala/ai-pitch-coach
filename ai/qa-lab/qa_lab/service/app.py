@@ -122,6 +122,12 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
                     return await fail("접속권이 없거나 만료됐어요. 연습을 다시 시작해 주세요")
             from .voice import VoiceSession, build_engine
             try:
+                admitted = await asyncio.to_thread(talks.voice_usage.admit_start, talk.owner)
+            except sqlite3.Error:
+                return await fail("음성 연습 시작 횟수를 확인할 수 없어요")
+            if not admitted:
+                return await fail("오늘 이 계정의 음성 연습 시작 한도에 도달했어요")
+            try:
                 stt, tts = (speech or _default_speech)()
                 eng = build_engine(talk, engine_llm(talk) if engine_llm else None)
             except Exception as ex:

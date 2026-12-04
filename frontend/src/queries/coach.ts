@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { askCoach, getCoachOpener } from '@/api/coach';
 import { queryKeys } from '@/api/queryKeys';
-import { getScript, updateScriptSlide } from '@/api/script';
+import { syncScript, updateScriptSlide } from '@/api/script';
 import { insertSentence } from '@/components/CoachChat/coachRules';
 import type { CoachSuggestion } from '@/types/api';
 
@@ -40,7 +40,7 @@ export function useInsertSuggestionMutation(proposalId: number) {
   return useMutation({
     mutationKey: insertSuggestionKey(proposalId),
     mutationFn: async (suggestion: CoachSuggestion) => {
-      const script = await getScript(proposalId);
+      const script = await syncScript(proposalId);
       const slide = script.slides.find((item) => item.slideNo === suggestion.slideNo);
       if (slide === undefined) throw new Error(`${suggestion.slideNo}장을 찾지 못했어요`);
       return updateScriptSlide(

@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
  */
 class AuthSignupGateTest {
 
-    private static AuthService service(boolean required, boolean signupEnabled) {
+    private static AuthService service(boolean required, boolean signupEnabled, boolean production) {
         AuthProperties.Client off = new AuthProperties.Client("", "");
         AuthProperties props = new AuthProperties("http://localhost:5173", "", Duration.ofDays(7), required, signupEnabled,
                 new AuthProperties.Cookie("captainq_auth", true),
@@ -37,7 +37,18 @@ class AuthSignupGateTest {
         when(users.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(encoder.encode(anyString())).thenReturn("hash");
-        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(false, false));
+        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(production, false));
+    }
+
+    @org.junit.jupiter.api.Test
+    void productionSignupRequiresVerifiedGoogleIdentity() {
+        AuthService service = service(true, true, true);
+        assertThatThrownBy(() -> service.signup(new SignupRequest("이름", "new@example.com", "abcd1234", true)))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.SIGNUP_DISABLED);
+        assertThatThrownBy(() -> service.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g1", "new@example.com", false, "이름")))
+                .isInstanceOf(AuthService.SocialLoginException.class);
+        assertThat(service.loginWithSocial(new SocialProfile(AuthProvider.GOOGLE, "g1", "new@example.com", true, "이름")).getEmail())
+                .isEqualTo("new@example.com");
     }
 
     @ParameterizedTest(name = "required={0}, signupEnabled={1} → 열림 {2}")
@@ -48,7 +59,7 @@ class AuthSignupGateTest {
             "false, false, false",
     })
     void 두_스위치가_다_켜져야_새_계정을_만듦(boolean required, boolean signupEnabled, boolean open) {
-        AuthService service = service(required, signupEnabled);
+        AuthService service = service(required, signupEnabled, false);
         SignupRequest signup = new SignupRequest("이름", "new@example.com", "abcd1234", true);
         SocialProfile social = new SocialProfile(AuthProvider.GOOGLE, "g-1", "new2@example.com", true, "구글");
 
