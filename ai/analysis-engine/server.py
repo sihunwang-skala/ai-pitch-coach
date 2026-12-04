@@ -296,15 +296,54 @@ def _download(url, dest, max_mb=None):
         raise MediaRejected(f"받은 영상이 비어 있음 ({_safe_url(url)})")
 
 
+# 리포트 전송의 백엔드 상한(EngineClient.MAX_REPORT_BYTES)과 같이 조정한다.
+MAX_REPORT_BYTES = 32 * 1024 * 1024
+
+
+class ReportSizeExceeded(ValueError):
+    def __init__(self):
+        super().__init__("리포트가 저장·조회할 수 있는 크기 한도를 넘었어요.")
+
+
+class _ReportWriter:
+    def __init__(self, stream):
+        self.stream = stream
+        self.count = 0
+
+    def write(self, chunk):
+        data = chunk.encode("utf-8")
+        self.count += len(data)
+        if self.count > MAX_REPORT_BYTES:
+            raise ReportSizeExceeded()
+        self.stream.write(data)
+
+    def flush(self):
+        self.stream.flush()
+
+
+def _read_report_text(path):
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > MAX_REPORT_BYTES:
+            raise ReportSizeExceeded()
+        raw = stream.read(min(size + 1, MAX_REPORT_BYTES + 1))
+        if len(raw) > MAX_REPORT_BYTES:
+            raise ReportSizeExceeded()
+        if len(raw) != size:
+            raise ValueError("읽는 중에 리포트의 크기가 바뀌었어요.")
+    return raw.decode("utf-8")
+
+
 def _write_result(path, result):
     """같은 디렉터리의 임시 파일에 저장을 마친 뒤 결과를 한 번에 공개한다."""
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent,
                                          prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
             tmp = Path(stream.name)
-            json.dump(result, stream, ensure_ascii=False, allow_nan=False)
-            stream.flush()
+            writer = _ReportWriter(stream)
+            json.dump(result, writer, ensure_ascii=False, allow_nan=False)
+            writer.flush()
             os.fsync(stream.fileno())
         tmp.replace(path)
     finally:
@@ -640,7 +679,7 @@ def previous(sid, project_id, title, created):
         if d.name == sid or not p.exists():
             continue
         try:
-            r = json.loads(p.read_text())
+            r = json.loads(_read_report_text(p))
             if not isinstance(r, dict) or r.get("id") != d.name:
                 raise ValueError("회차 리포트 ID 오류")
             same = (r.get("project_id") == project_id) if project_id else (r["title"] == title and not r.get("project_id"))
@@ -707,7 +746,7 @@ def _delete_media(d, why, research=True):
     p = d / "report.json"
     if p.exists():
         with lock:  # 주기 정리와 대본 재채점이 서로의 리포트 변경을 덮어쓰지 않도록 한다.
-            r = json.loads(p.read_text())
+            r = json.loads(_read_report_text(p))
             if not isinstance(r, dict):
                 raise ValueError("report.json 형식 오류")
             r["media_deleted"] = {"at": clock.now(), "why": why}
@@ -979,11 +1018,10 @@ class ReportCorrupted(ValueError):
 
 def _saved_result(d):
     """결과와 목록 행을 검증한다. 정상 실패 기록이 있으면 손상된 성공 리포트보다 우선한다."""
-    damaged = False
+    damage = None
     for filename in ("report.json", "error.json"):
         try:
-            with (d / filename).open(encoding="utf-8") as stream:
-                raw = stream.read()
+            raw = _read_report_text(d / filename)
             r = json.loads(raw, parse_float=_report_number, parse_constant=_report_number)
             # JSON 문자열의 고립된 서로게이트는 읽히지만 응답을 UTF-8로 내보낼 수 없다.
             if re.search(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}", raw):
@@ -1008,9 +1046,12 @@ def _saved_result(d):
         except FileNotFoundError:
             continue
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
-            damaged = True
+            if isinstance(exc, ReportSizeExceeded):
+                damage = exc
+            elif damage is None:
+                damage = ReportCorrupted("저장된 리포트를 읽을 수 없어요.")
             logging.warning("저장된 리허설 결과를 읽을 수 없음: %s/%s (%s)", d.name, filename, type(exc).__name__)
-    if damaged:
+    if damage is not None:
         meta = _list_meta(d)
         title = meta.get("title")
         try:
@@ -1018,7 +1059,7 @@ def _saved_result(d):
         except (ValueError, OverflowError, OSError):
             created = clock.now()
         failure = _failed(d.name, title if isinstance(title, str) and title else "제목 없음", created, {},
-                          ReportCorrupted("저장된 리포트를 읽을 수 없어요."))
+                          damage)
         return failure, _failed_row(failure)
     return None
 
@@ -1237,7 +1278,7 @@ def _report(sid):
     p = DATA / sid / "report.json"
     if not p.exists():
         raise HTTPException(404)
-    return json.loads(p.read_text())
+    return json.loads(_read_report_text(p))
 
 
 @app.post("/api/reports/{sid}/ask", tags=["리포트"], summary="AI 코치에게 묻기(리포트 근거, 질문 하나에 답 하나, 저장 안 함)",
@@ -1267,7 +1308,7 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
         raise HTTPException(404)
     try:
         # 읽기도 try 안(#리뷰 4): 깨진 report.json·발표 건 파일이면 예전처럼 503(처리 안 된 500이 아니게)
-        report = json.loads(p.read_text())
+        report = json.loads(_read_report_text(p))
         if not isinstance(report, dict):
             raise ValueError("리포트 형식 오류")
         # 발표 건 자료(메시지·장별 스크립트·RFP·제안서)와 같은 발표 건의 이 회차까지 리포트(메시지 연속 빠짐)를 같이 넣는다(결정기록 42).
@@ -1280,6 +1321,8 @@ def ask_coach(sid: str, body: dict = Body(..., examples=[{"question": "어디를
             logging.warning("코치 회차 기록 건너뜀: %s (%s)", sid, type(exc).__name__)
             history = None
         return coach_chat.ask(report, q, project=project, history=history)
+    except ReportSizeExceeded as exc:
+        raise HTTPException(413, str(exc)) from None
     except llm.InputTooLong as e:
         raise HTTPException(413, f"리포트와 질문이 AI 입력 한도를 넘었습니다. 질문을 줄여 주세요 ({e})"[:300])
     except Exception as e:  # 연결 실패·시간 초과·응답 형식 오류: 사용자는 다시 물으면 됨. 원인은 로그에
@@ -1345,7 +1388,10 @@ def practice_clip(sid: str, body: dict = Body(..., examples=[{
     with project_lock(sid):
         if not rp.is_file():
             raise HTTPException(404, "리포트 없음")
-        report = json.loads(rp.read_text())
+        try:
+            report = json.loads(_read_report_text(rp))
+        except ReportSizeExceeded as exc:
+            raise HTTPException(400, str(exc)) from None
         if practice.message_check(report, mid) is None:
             raise HTTPException(404, "그 회차 리포트에 없는 메시지")
         if out.exists():
@@ -1433,7 +1479,7 @@ def _project_reports(pid, until=None, sid=None):
         if not p.exists():
             continue
         try:
-            r = json.loads(p.read_text())
+            r = json.loads(_read_report_text(p))
             if not isinstance(r, dict) or r.get("project_id") != pid:
                 continue
             at = datetime.fromisoformat(kst(r["created"]))
@@ -1441,7 +1487,7 @@ def _project_reports(pid, until=None, sid=None):
             logging.warning("발표 건 회차 리포트 건너뜀: %s (%s)", d.name, type(exc).__name__)
             continue
         if cutoff is None or at < cutoff or (sid is not None and r.get("id") == sid):
-            rows.append((at, r))
+            rows.append((at, {"messages": r.get("messages")}))
     return [r for _, r in sorted(rows, key=lambda x: x[0])]
 
 
@@ -1494,7 +1540,7 @@ def coach_opener(pid: str, sid: str | None = None):
         # 회차 id 모양만(점 없음 — ".."로 data 밖 파일을 읽지 않게)
         p = DATA / sid / "report.json" if re.fullmatch(r"[\w-]+", sid) else None
         try:
-            report = json.loads(p.read_text()) if p and p.exists() else None
+            report = json.loads(_read_report_text(p)) if p and p.exists() else None
         except (ValueError, OSError):  # 깨진 리포트 → 첫 말 없이(화면 기본 인사). 첫 말은 없어도 되는 기능이라 오류로 안 막음
             return None
         if not isinstance(report, dict) or report.get("project_id") != pid:
