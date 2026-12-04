@@ -4,7 +4,8 @@
 // 가짜 데이터 모드(VITE_USE_MOCK=true)에서는 api/auth.ts가 서버 대신 src/mocks/auth.ts로 대조함
 import { getMe, login, logout } from '@/api/auth';
 import { ApiError, setUnauthorizedHandler } from '@/api/client';
-import { queryClient } from '@/lib/queryClient';
+import { resetWatchedAnalyses } from '@/lib/analysisWatch';
+import { resetQueryClient } from '@/lib/queryClient';
 import type { AuthUser } from '@/types/api';
 
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (api/auth.ts와 같은 규칙)
@@ -70,8 +71,8 @@ export function subscribeSession(listener: () => void): () => void {
 // 계정이 바뀔 때 이전 사용자의 조회 결과를 버림
 // 진행 중인 요청을 먼저 취소해서, 늦게 온 이전 사용자의 응답이 새 사용자 화면에 들어가지 않게 함
 function resetUserData() {
-  void queryClient.cancelQueries();
-  queryClient.clear();
+  resetQueryClient();
+  resetWatchedAnalyses();
 }
 
 function save(session: StoredSession): boolean {
@@ -93,8 +94,8 @@ function clearSession(nextPath: string | null = null) {
   } catch {
     // 저장소를 못 쓰면 지울 것도 없음
   }
-  notify();
   resetUserData();
+  notify();
 }
 
 // 서버 로그인(이메일 가입·간편 로그인)이 끝나면 부름. 이전 사용자의 조회 결과는 먼저 버림

@@ -57,3 +57,9 @@ export function dismissWatching(attemptId: number) {
   dismissed.add(attemptId);
   stopWatching(attemptId);
 }
+
+export function resetWatchedAnalyses() {
+  watched = [];
+  dismissed.clear();
+  notify();
+}
