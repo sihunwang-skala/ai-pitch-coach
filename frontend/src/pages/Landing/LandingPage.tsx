@@ -1,52 +1,29 @@
-// pages/Landing/LandingPage.tsx — 랜딩 페이지 (로그인 전 첫 주소 '/', 피그마 v3-C '랜딩 페이지')
-// 처음 화면(제목 · 시작 버튼 · 흐름 데모) → 사용 방법(네 단계) → 기능(세 가지) → 리포트 소개 → 시작하기 → 바닥글
+// pages/Landing/LandingPage.tsx — 랜딩 페이지 (로그인 전 첫 주소 '/') · 시안 D '하늘색 첫 화면 + 받침대 위 화면'
+// 처음 화면(위에 알약 줄, 가운데 제목, 받침대 위 리포트 화면 — 스크롤하면 화면이 올라와 섬) → 점선 아래 한눈에 보기
+// → 사용 방법(왼쪽 글을 내리면 오른쪽 화면이 단계마다 바뀜) → 올리고 · 말해 보고 · 고쳐요(스크롤하면 원이 그려짐)
+// → 기능(크기가 다른 카드) → 질문 예시 → 시작하기 → 바닥글
 // 헤더 메뉴의 '사용 방법' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴 (PublicLayout)
+// 화면 예시 안의 제안·키워드·숫자·질문은 모두 가상 예시 (실제 자료 아님)
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
 import glassQ from '@/assets/glass-q.png';
 import { paths } from '@/paths';
-import { FlowDemo } from './FlowDemo';
+import { FeatureIcon } from './FeatureIcon';
+import { ReportPreview } from './ReportPreview';
+import { ScrollStory } from './ScrollStory';
 import styles from './LandingPage.module.css';
 
-const STEPS = [
-  { title: '자료 올리기', text: 'PPT와 예상 질문을 올리고, 꼭 말할 키워드를 직접 적어요.' },
-  {
-    title: '발표 스크립트 (선택)',
-    // 초안은 PPT 발표자 노트에서 가져옴 — 장표를 읽고 AI가 쓰는 초안은 엔진 API가 아직 없음 (수정사항 #22)
-    text: 'PPT의 발표자 노트를 장표별 스크립트 초안으로 가져와요. 내 말투로 고치면 돼요.',
-  },
-  {
-    title: '발표 리허설',
-    text: '실시간으로 발표하거나 영상을 올리면 키워드 · 시간 · 전달 지표를 리포트로 보여줘요.',
-  },
-  {
-    title: '질의응답 연습',
-    text: 'AI 평가위원이 음성으로 물어요. 발표 리허설을 한 번 끝내면 열려요.',
-  },
-];
+const QA_ROLES = ['사업·관리', '기술', '보안·법규', '가격·구매', '인력·지원', '외부 자문'];
 
-const FEATURES = [
-  {
-    icon: 'doc',
-    title: 'PPT로 시작하는 스크립트',
-    text: '발표자 노트를 장표마다 초안으로 가져와요. 키워드가 들어갔는지 보면서 AI 코치와 같이 다듬어요.',
-  },
-  {
-    icon: 'lines',
-    title: '핵심 키워드 확인',
-    text: '직접 적은 키워드가 스크립트와 발표 영상에 모두 들어갔는지 확인하고, 빠진 곳을 알려 줘요.',
-  },
-  {
-    icon: 'mic',
-    title: 'AI 평가위원 질의응답',
-    text: '발표에서 빠뜨린 내용이 질문으로 나와요. 음성으로 묻고 음성으로 답해요.',
-  },
-] as const;
+// 처음 화면 위 알약 줄 — 가운데는 하는 일 네 가지 (리허설이 짙게)
+const TASKS = ['스크립트', '리허설', '질의응답', '리포트'];
 
-const REPORT_POINTS = [
-  '발표 리포트 · 100점 만점 발표 점수, 키워드, 시간, 전달 지표',
-  '질의응답 리포트 · 질문별 답변 확인',
-  '회차 비교 · 회차마다 달라진 점',
+// 점선 아래 한눈에 보기
+const FACTS = [
+  { label: '진행', value: '네 단계' },
+  { label: 'AI 평가위원', value: '6명' },
+  { label: '발표 점수', value: '100점 만점' },
+  { label: '무료', value: '첫 분석 2회' },
 ];
 
 export function LandingPage() {
@@ -59,122 +36,251 @@ export function LandingPage() {
     document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [hash, key]);
 
-  function showDemo() {
-    document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  function showHow() {
+    document.getElementById('how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   return (
     <div className={styles.page}>
-      <div className={styles.heroBg} aria-hidden="true" />
-      <img className={styles.glassQ} src={glassQ} alt="" aria-hidden="true" />
+      <section className={styles.sky}>
+        <div className={styles.tagRow} aria-hidden="true">
+          <span className={styles.tagGroup}>
+            <span className={styles.tag}>제안 발표</span>
+            <span className={styles.tag}>혼자 연습</span>
+          </span>
+          <span className={styles.segment}>
+            {TASKS.map((task) => (
+              <span
+                key={task}
+                className={task === '리허설' ? styles.segmentOn : styles.segmentItem}
+              >
+                {task}
+              </span>
+            ))}
+          </span>
+          <span className={styles.tagGroup}>
+            <span className={styles.tag}>AI 평가위원</span>
+            <span className={styles.tag}>회차 비교</span>
+          </span>
+        </div>
 
-      <section className={styles.hero}>
-        <span className={styles.eyebrow}>✦ 제안 발표 리허설 도우미</span>
-        <h1 className={styles.heroTitle}>
-          제안 발표, 스크립트부터 질의응답까지
+        <div className={styles.heroMain}>
+          <h1 className={styles.heroTitle}>
+            <span className={styles.thin}>제안 발표 연습은 단순하게,</span>
+            <span className={styles.serif}>질문까지 한 번에.</span>
+          </h1>
+          <p className={styles.heroText}>
+            PPT를 올리면 발표자 노트로 스크립트 초안을 만들고, 꼭 말해야 할 키워드를 빠뜨리지
+            않았는지 발표 영상에서 확인해 드려요.
+          </p>
+          <div className={styles.heroActions}>
+            <Link className={styles.primary} to={paths.start()}>
+              무료로 시작하기
+            </Link>
+            <button type="button" className={styles.ghost} onClick={showHow}>
+              어떻게 쓰는지 보기
+            </button>
+          </div>
+          <p className={styles.note}>첫 분석 2회는 무료예요</p>
+        </div>
+
+        <ReportPreview />
+      </section>
+
+      <section className={styles.facts} aria-label="원큐 한눈에 보기">
+        <p className={styles.factsLead}>
+          원큐를
           <br />
-          혼자서도 끝까지 연습하세요
-        </h1>
-        <p className={styles.heroText}>
-          PPT를 올리면 발표자 노트로 스크립트 초안을 만들고,
-          <br />꼭 말해야 할 키워드를 빠뜨리지 않았는지 발표 영상에서 확인해 드려요.
+          한눈에 보면
         </p>
-        <div className={styles.heroActions}>
-          <Link className={styles.primaryLight} to={paths.start()}>
-            무료로 시작하기
-          </Link>
-          <button type="button" className={styles.glassButton} onClick={showDemo}>
-            어떻게 쓰는지 보기
-          </button>
-        </div>
-        <p className={styles.heroNote}>첫 분석 2회는 무료예요</p>
-        <div id="demo" className={styles.demo}>
-          <FlowDemo />
-        </div>
+        <dl className={styles.factList}>
+          {FACTS.map((fact) => (
+            <div key={fact.label} className={styles.fact}>
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
 
       <section id="how" className={styles.section}>
-        <hgroup className={styles.hgroup}>
-          <p className={styles.kicker}>사용 방법</p>
-          <h2 className={styles.sectionTitle}>네 단계로 진행돼요</h2>
-          <p className={styles.sectionText}>발표 스크립트와 자료 올리기는 언제든 오갈 수 있어요.</p>
-        </hgroup>
-        <ol className={styles.steps}>
-          {STEPS.map((step, index) => (
-            <li key={step.title} className={styles.step}>
-              <span className={styles.stepNo}>{index + 1}</span>
-              <h3 className={styles.cardTitle}>{step.title}</h3>
-              <p className={styles.cardText}>{step.text}</p>
-            </li>
-          ))}
-        </ol>
+        <div className={styles.sectionHead}>
+          <h2 className={styles.sectionTitle}>
+            <span className={styles.thin}>네 단계로 진행돼요.</span>
+            <span className={styles.serif}>순서는 오가도 괜찮아요.</span>
+          </h2>
+        </div>
+        <ScrollStory />
       </section>
 
-      <section id="features" className={`${styles.section} ${styles.tinted}`}>
-        <hgroup className={styles.hgroup}>
-          <p className={styles.kicker}>기능</p>
-          <h2 className={styles.sectionTitle}>발표 준비에 필요한 세 가지</h2>
-        </hgroup>
-        <ul className={styles.features}>
-          {FEATURES.map((feature) => (
-            <li key={feature.title} className={styles.feature}>
-              <span className={styles.featureIcon} aria-hidden="true">
-                <FeatureIcon kind={feature.icon} />
+      <section className={styles.orbitSection}>
+        <div className={styles.orbit} aria-hidden="true">
+          <svg className={styles.arc} viewBox="0 0 400 400">
+            <circle className={styles.arcTrack} cx="200" cy="200" r="184" />
+            <circle className={styles.arcLine} cx="200" cy="200" r="184" pathLength={100} />
+          </svg>
+          <span className={styles.orbitCore}>
+            <img className={styles.orbitLogo} src={glassQ} alt="" />
+          </span>
+          <span className={`${styles.orbitChip} ${styles.orbitChipTop}`}>
+            <span className={styles.dot} />
+            키워드 4개 다 말함
+          </span>
+          <span className={`${styles.orbitChip} ${styles.orbitChipBottom}`}>
+            <span className={styles.dot} />
+            3회차 · +6점
+          </span>
+        </div>
+        <div className={styles.verbsSide}>
+          <h2 className={styles.verbs}>
+            <span className={`${styles.verb} ${styles.verb1} ${styles.serif}`}>올리고,</span>
+            <span className={`${styles.verb} ${styles.verb2}`}>말해 보고,</span>
+            <span className={`${styles.verb} ${styles.verb3}`}>고쳐요.</span>
+          </h2>
+          <p className={styles.verbsText}>
+            자료를 올리고, 리허설로 말해 보고, 리포트를 보고 고쳐서 다시 해 보면 돼요. 회차가 쌓이면
+            무엇이 나아졌는지 같이 보여 줘요.
+          </p>
+        </div>
+      </section>
+
+      <section id="features" className={styles.section}>
+        <ul className={styles.bento}>
+          <li className={`${styles.card} ${styles.cardWide} ${styles.rise}`}>
+            <span className={styles.cardLabel}>
+              <span className={styles.cardIcon} aria-hidden="true">
+                <FeatureIcon kind="lines" />
               </span>
-              <h3 className={styles.cardTitle}>{feature.title}</h3>
-              <p className={styles.cardText}>{feature.text}</p>
-            </li>
-          ))}
+              핵심 키워드 확인
+            </span>
+            <h3 className={styles.cardTitle}>
+              <span className={styles.thin}>스크립트에는 있는데</span>{' '}
+              <span className={styles.bold}>발표에선 빠진 말</span>
+            </h3>
+            <p className={styles.script}>
+              저희는 <mark className={styles.said}>상담 이력</mark>을 한 화면에 모아, 상담원이 고객
+              질문에 바로 답하게 합니다. 개인정보는{' '}
+              <mark className={styles.missed}>보안 인증(ISMS-P)</mark> 기준으로 관리하고, 구축은{' '}
+              <mark className={styles.said}>6개월</mark> 안에 마칩니다.
+            </p>
+            <p className={styles.cardNote}>
+              <span className={styles.dot} aria-hidden="true" /> ‘보안 인증(ISMS-P)’은 스크립트에
+              있지만 발표에서는 말하지 않았어요 · 예시
+            </p>
+          </li>
+
+          <li className={`${styles.card} ${styles.cardDark} ${styles.cardNarrow} ${styles.rise}`}>
+            <p className={styles.statement}>
+              <span className={styles.thin}>덜 더듬고,</span>
+              <span className={styles.serif}>더 또렷하게.</span>
+            </p>
+            <p className={styles.cardTextOnDark}>
+              군말 · 말 빠르기 · 시선 · 키워드를 장표마다 짚어 줘요. 고칠 점을 누르면 그 시각의 내
+              발표로 바로 가요.
+            </p>
+            <span className={styles.brandPill}>
+              <span className={styles.brandMark} aria-hidden="true">
+                <img className={styles.brandMarkImage} src={glassQ} alt="" />
+              </span>
+              원큐
+            </span>
+          </li>
+
+          <li className={`${styles.card} ${styles.cardHalf} ${styles.rise}`}>
+            <span className={styles.cardLabel}>
+              <span className={styles.cardIcon} aria-hidden="true">
+                <FeatureIcon kind="doc" />
+              </span>
+              PPT로 시작하는 스크립트
+            </span>
+            <p className={styles.before}>
+              <s>음,</s> 저희 시스템은 <s>어,</s> 상담 이력을 <s>그러니까</s> 통합해서…
+            </p>
+            <p className={styles.after}>→ 저희 시스템은 상담 이력을 한 화면에 모읍니다.</p>
+            <p className={styles.cardNote}>
+              발표자 노트를 장표마다 초안으로 가져오고, AI 코치와 같이 다듬어요 · 예시
+            </p>
+          </li>
+
+          <li id="report" className={`${styles.card} ${styles.cardHalf} ${styles.rise}`}>
+            <span className={styles.cardLabel}>
+              <span className={styles.dot} aria-hidden="true" />
+              회차 비교
+            </span>
+            <div
+              className={styles.rounds}
+              role="img"
+              aria-label="회차별 발표 점수 예시: 1회차 66점, 2회차 74점, 3회차 80점"
+            >
+              {[
+                { label: '1회차', score: 66 },
+                { label: '2회차', score: 74 },
+                { label: '3회차', score: 80 },
+              ].map((round, index) => (
+                <div key={round.label} className={styles.round}>
+                  <span className={styles.roundScore}>{round.score}</span>
+                  <span
+                    className={`${styles.roundBar} ${styles[`roundBar${index + 1}`]}`}
+                    style={{ height: `${(round.score - 40) * 3}px` }}
+                  />
+                  <span className={styles.roundLabel}>{round.label}</span>
+                </div>
+              ))}
+            </div>
+            <p className={styles.cardNote}>회차마다 점수와 항목이 어떻게 달라졌는지 봐요 · 예시</p>
+          </li>
         </ul>
       </section>
 
-      <section id="report" className={styles.section}>
-        <div className={styles.split}>
-          <div className={styles.splitText}>
-            <p className={styles.kicker}>리포트</p>
-            <h2 className={`${styles.sectionTitle} ${styles.left}`}>
-              100점 만점 점수와 함께,
-              <br />
-              먼저 고칠 곳을 알려 줘요
-            </h2>
-            <p className={`${styles.sectionText} ${styles.left}`}>
-              발표 점수를 100점 만점으로 보여 주고, 항목마다 무엇이 부족했는지 알려 줘요. 회차를
-              거듭하며 점수와 항목이 어떻게 나아졌는지도 비교해요.
+      <section id="qa" className={styles.section}>
+        <div className={styles.qa}>
+          <div className={`${styles.card} ${styles.cardDark} ${styles.rise}`}>
+            <span className={styles.cardLabelOnDark}>
+              <span className={styles.cardIconOnDark} aria-hidden="true">
+                <FeatureIcon kind="mic" />
+              </span>
+              AI 평가위원 질의응답
+            </span>
+            <p className={styles.bigCount}>
+              6<span className={styles.bigCountUnit}>명</span>
             </p>
-            <ul className={styles.checks}>
-              {REPORT_POINTS.map((point) => (
-                <li key={point}>
-                  <span className={styles.check} aria-hidden="true">
-                    ✓
-                  </span>
-                  {point}
-                </li>
+            <ul className={styles.roles} aria-label="AI 평가위원">
+              {QA_ROLES.map((role) => (
+                <li key={role}>{role}</li>
               ))}
             </ul>
-          </div>
-          <figure className={styles.insightCard} aria-label="리포트 예시 (가상)">
-            <span className={styles.badChip}>먼저 고칠 것</span>
-            <strong className={styles.insightTitle}>
-              ‘보안 인증(ISMS-P)’ 키워드를 말하지 않았어요
-            </strong>
-            <p className={styles.cardText}>
-              11장을 28초 만에 넘겼어요. 이 장에서 말이 가장 빨랐어요.
+            <p className={styles.cardTextOnDark}>
+              발표 내용과 관련 있는 위원이 음성으로 물어요. 리허설을 한 번 끝내면 열려요.
             </p>
-            <div className={styles.insightActions}>
-              <span className={styles.fakePrimary}>스크립트 11장 열기</span>
-              <span className={styles.fakeOutline}>질의응답 연습</span>
-            </div>
+          </div>
+
+          <figure className={`${styles.quoteCard} ${styles.rise}`}>
+            <span className={styles.quoteMark} aria-hidden="true">
+              ”
+            </span>
+            <figcaption className={styles.quoteWho}>보안·법규 위원 · 예시 질문</figcaption>
+            <blockquote className={styles.quote}>
+              개인정보를 보안 인증(ISMS-P) 기준으로 관리한다고 하셨는데, 구축이 끝난 뒤 운영
+              단계에서는 그 기준을 어떻게 지키나요?
+            </blockquote>
+            <p className={styles.cardNote}>
+              <span className={styles.dot} aria-hidden="true" /> 발표에서 빠뜨린 내용이 이렇게
+              질문으로 나와요. 음성으로 답하면 돼요.
+            </p>
           </figure>
         </div>
       </section>
 
       <section className={styles.ctaWrap}>
-        <div className={styles.cta}>
-          <h2 className={styles.ctaTitle}>다음 발표, 한 번 더 연습하고 들어가세요</h2>
-          <p className={styles.ctaText}>첫 분석 2회는 무료예요.</p>
-          <Link className={styles.primaryLight} to={paths.start()}>
+        <div className={`${styles.cta} ${styles.rise}`}>
+          <h2 className={styles.ctaTitle}>
+            <span className={styles.thin}>다음 발표,</span>
+            <span className={styles.serif}>한 번 더 연습하고 들어가세요.</span>
+          </h2>
+          <Link className={styles.sand} to={paths.start()}>
             무료로 시작하기
           </Link>
+          <span className={styles.ctaNote}>첫 분석 2회는 무료예요</span>
         </div>
       </section>
 
@@ -193,40 +299,5 @@ export function LandingPage() {
         </span>
       </footer>
     </div>
-  );
-}
-
-// 기능 카드의 작은 아이콘 (문서 · 글 줄 · 마이크)
-function FeatureIcon({ kind }: { kind: (typeof FEATURES)[number]['icon'] }) {
-  const common = {
-    width: 20,
-    height: 20,
-    viewBox: '0 0 20 20',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.6,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-  };
-  if (kind === 'doc') {
-    return (
-      <svg {...common}>
-        <path d="M5 2.5h6.5L15 6v11.5H5z" />
-        <path d="M11.5 2.5V6H15M7.5 10h5M7.5 13h5" />
-      </svg>
-    );
-  }
-  if (kind === 'lines') {
-    return (
-      <svg {...common}>
-        <path d="M4 6h12M4 10h9M4 14h6" />
-      </svg>
-    );
-  }
-  return (
-    <svg {...common}>
-      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
-      <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
-    </svg>
   );
 }

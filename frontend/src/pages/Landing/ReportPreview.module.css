@@ -1,0 +1,429 @@
+/* 랜딩 '발표 리포트' 화면 예시 — 짙은 초록 테두리 모니터 + 받침대, 안은 흰 타일 + 짙은 초록 타일 하나, 강조는 모래색 하나만 */
+.wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 var(--space-landing-x);
+}
+
+/* 모니터 테두리 */
+.monitor {
+  width: 100%;
+  max-width: var(--size-landing-board);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-landing-monitor);
+  background: var(--color-header);
+  box-shadow: var(--shadow-landing-board);
+  transform-origin: 50% 100%;
+}
+
+.screen {
+  position: relative;
+  padding: var(--space-6);
+  border-radius: var(--radius-landing-preview);
+  background: var(--color-bg);
+}
+
+/* 받침대 — 아래로 갈수록 흐려짐 */
+.stand {
+  width: var(--size-landing-stand);
+  height: var(--size-landing-stand-height);
+  background: linear-gradient(to bottom, var(--color-header), transparent);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4-5);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.proposal {
+  padding: var(--space-1-5) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-header);
+}
+
+.tabOn,
+.tab {
+  padding: var(--space-1-5) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-md);
+}
+
+.tabOn {
+  background: var(--color-header);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.tab {
+  color: var(--color-text-sub);
+}
+
+.meta {
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.tile {
+  padding: var(--space-4-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.tile p {
+  margin: 0;
+}
+
+.scoreTile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.label {
+  margin-bottom: var(--space-2) !important;
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+.score {
+  font-size: var(--font-landing-number);
+  font-weight: var(--font-weight-bold);
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+  color: var(--color-text);
+}
+
+.scoreMax {
+  font-size: calc(var(--font-landing-number) / 2);
+  font-weight: var(--font-weight-light);
+  letter-spacing: -0.03em;
+  color: var(--color-text-muted);
+}
+
+.delta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
+}
+
+.deltaValue {
+  font-size: var(--font-dialog-title);
+  color: var(--color-primary);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.statValue {
+  font-size: var(--font-landing-stat);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.02em;
+}
+
+.statLabel {
+  margin-top: var(--space-1) !important;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.paceHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3-5);
+}
+
+.paceTitle {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.legendDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-sand);
+}
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1-5);
+  height: 120px;
+}
+
+.bar {
+  flex: 1;
+  border-radius: var(--radius-xs) var(--radius-xs) 2px 2px;
+  background: var(--color-hero-light);
+  transform-origin: 50% 100%;
+}
+
+.barHot {
+  background: var(--color-sand);
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--color-text-sub);
+}
+
+/* 오른쪽 짙은 초록 타일 — 이번 회차에서 먼저 고칠 것 */
+.fixes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4-5);
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-header);
+  color: var(--color-on-primary);
+}
+
+.fixesTitle {
+  margin: 0;
+  font-size: var(--font-lead);
+  color: var(--color-hero-light);
+}
+
+.fix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding-bottom: var(--space-4-5);
+  border-bottom: var(--border-width) solid var(--color-on-primary-overlay);
+}
+
+.fixKind,
+.fixKindHot {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-hero-light);
+}
+
+.fixKindHot {
+  color: var(--color-sand);
+}
+
+.fixTitle {
+  font-size: var(--font-coach-title);
+}
+
+.fixTitleBig {
+  font-size: var(--font-dialog-title);
+  line-height: 1.4;
+}
+
+.fixText {
+  font-size: var(--font-md);
+  color: var(--color-hero-light);
+}
+
+.fakeButton {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: var(--space-2-5) var(--space-4-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-sand);
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-header);
+}
+
+/* 화면 밖으로 살짝 걸친 '고칠 점' 쪽지 두 장 */
+.note {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  width: 230px;
+  padding: var(--space-3-5) var(--space-4);
+  border-radius: var(--radius-xl);
+  font-size: var(--font-md);
+  line-height: 1.45;
+  box-shadow: var(--shadow-landing-note);
+}
+
+.noteDark {
+  bottom: calc(-1 * var(--space-5));
+  left: calc(-1 * var(--space-6));
+  background: var(--color-header);
+  color: var(--color-on-primary);
+}
+
+.noteLight {
+  top: 120px;
+  right: calc(-1 * var(--space-5));
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.noteKindOnDark,
+.noteKind {
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-sand);
+}
+
+.noteKind {
+  color: var(--color-sand-ink);
+}
+
+.noteTextOnDark {
+  color: var(--color-hero-light);
+}
+
+.noteText {
+  color: var(--color-text-sub);
+}
+
+/* 스크롤에 따라 — 기울어진 화면이 반듯해지고, 쪽지는 다른 속도로, 막대는 차오름 */
+@supports (animation-timeline: view()) {
+  .monitor {
+    animation: stand-up linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 40%;
+  }
+
+  .noteDark {
+    animation: drift-slow linear both;
+    animation-timeline: view();
+    animation-range: cover 0% cover 100%;
+  }
+
+  .noteLight {
+    animation: drift-fast linear both;
+    animation-timeline: view();
+    animation-range: cover 0% cover 100%;
+  }
+
+  .bar {
+    animation: grow linear both;
+    animation-timeline: view();
+    animation-range: entry 10% cover 40%;
+  }
+}
+
+@keyframes stand-up {
+  from {
+    opacity: 0.6;
+    transform: translateY(120px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes drift-slow {
+  from {
+    transform: translateY(80px);
+  }
+  to {
+    transform: translateY(-80px);
+  }
+}
+
+@keyframes drift-fast {
+  from {
+    transform: translateY(140px);
+  }
+  to {
+    transform: translateY(-60px);
+  }
+}
+
+@keyframes grow {
+  from {
+    transform: scaleY(0.15);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .monitor,
+  .noteDark,
+  .noteLight,
+  .bar {
+    animation: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .wrap {
+    padding: 0 var(--space-8);
+  }
+
+  .note {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .wrap {
+    padding: 0 var(--space-4);
+  }
+
+  .monitor {
+    padding: var(--space-2);
+    border-radius: var(--radius-landing-preview);
+  }
+
+  .screen {
+    padding: var(--space-4);
+    border-radius: var(--radius-xl);
+  }
+
+  .grid,
+  .stats {
+    grid-template-columns: 1fr;
+  }
+}

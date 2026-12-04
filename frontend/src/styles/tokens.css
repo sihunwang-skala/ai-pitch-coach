@@ -106,6 +106,7 @@
 
   /* 글자 */
   --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-family-serif: 'Noto Serif KR', serif; /* 랜딩 제목 강조 줄 */
   --font-2xs: 10px; /* 단계 번호 */
   --font-xs: 11px; /* 프로필 역할·이메일 */
   --font-sm: 12px; /* 칩·안내 문구 */
@@ -202,6 +203,35 @@
   --size-landing-demo: 1040px; /* 흐름 데모 너비 */
   --size-landing-stage: 300px; /* 흐름 데모 장면 높이 */
   --radius-landing-preview: 28px; /* 흐름 데모 · 시작하기 띠 모서리 */
+  --font-weight-light: 300; /* 랜딩 큰 제목의 가는 줄 */
+  --font-weight-heavy: 800; /* 랜딩 큰 제목의 굵은 줄 */
+  --color-sand-ink: #7a4a12; /* 모래색 바탕 위 글자 (빠진 키워드 표시) */
+  --size-landing-button: 48px; /* 랜딩 큰 버튼 높이 */
+  --font-landing-display: 68px; /* 처음 화면 큰 제목 */
+  --font-landing-display-sm: 42px; /* 휴대폰 처음 화면 큰 제목 */
+  --font-landing-section: 44px; /* 칸 제목 · 시작하기 제목 */
+  --font-landing-section-sm: 28px; /* 기능 카드 제목 · 휴대폰 칸 제목 */
+  --font-landing-number: 112px; /* 큰 점수 */
+  --font-landing-big: 64px; /* 큰 숫자 옆 단위 · 휴대폰 괄호 */
+  --size-landing-board: 1200px; /* 리포트 화면 예시 너비 */
+  --font-landing-stat: 28px; /* 리포트 예시 작은 숫자 */
+  --shadow-landing-board: 0 40px 80px -40px rgba(23, 63, 73, 0.35); /* 리포트 화면 예시 그림자 */
+  --shadow-landing-note: 0 24px 48px -24px rgba(23, 63, 73, 0.45); /* 고칠 점 쪽지 그림자 */
+  --size-landing-step: 600px; /* 사용 방법 단계 글 한 칸 높이 */
+  --size-landing-frame: 560px; /* 사용 방법 멈춘 화면 높이 */
+  --space-landing-sticky: 80px; /* 멈춘 화면 위 여백 */
+  --font-landing-step: 34px; /* 사용 방법 단계 제목 */
+  --font-landing-score: 64px; /* 단계 화면 안 점수 */
+  --radius-landing-monitor: 40px; /* 리포트 화면 예시 모니터 테두리 모서리 */
+  --size-landing-stand: 160px; /* 모니터 받침대 너비 */
+  --size-landing-stand-height: 96px; /* 모니터 받침대 높이 */
+  --size-landing-orbit: 420px; /* 올리고 · 말해 보고 · 고쳐요 원 크기 */
+  --size-landing-orbit-sm: 300px; /* 휴대폰 원 크기 */
+  --size-landing-orbit-core: 240px; /* 원 가운데 로고 동그라미 */
+  --font-landing-verb: 88px; /* 올리고 · 말해 보고 · 고쳐요 큰 낱말 */
+  --font-landing-verb-sm: 52px; /* 휴대폰 큰 낱말 */
+  --font-landing-quote-mark: 200px; /* 질문 예시 카드의 큰 따옴표 */
+  --shadow-landing-pill: 0 6px 14px -6px rgba(23, 63, 73, 0.45); /* 짙은 알약 · 버튼 그림자 */
   --size-pricing-card: 380px; /* 요금 카드 너비 */
   --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
 
