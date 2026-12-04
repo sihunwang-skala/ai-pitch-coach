@@ -57,6 +57,8 @@ jobs:
             --output-file /reports/lockfile-findings.json \
             -L /src/frontend/pnpm-lock.yaml \
             -L /src/ai/analysis-engine/requirements.lock.txt \
+            -L /src/ai/analysis-engine/requirements.txt \
+            -L /src/ai/analysis-engine/requirements-ocr.txt \
             -L /src/ai/qa-lab/deploy/requirements-service.txt || status=$?
           case "$status" in
             0) echo 'Source scan completed.' ;;
