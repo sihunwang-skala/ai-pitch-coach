@@ -60,14 +60,21 @@ export function HeroTour({ playing }: Props) {
       </div>
       <ol className={styles.route} aria-label="영상 속 화면 순서">
         {TOUR_ROUTE.map((stop, index) => (
-          <li
-            key={stop.label}
-            className={
-              index === current ? styles.routeOn : index < current ? styles.routeDone : undefined
-            }
-            aria-current={index === current ? 'step' : undefined}
-          >
-            {stop.label}
+          <li key={stop.label} className={styles.stop}>
+            {/* 화살표는 알약 밖에 — 지금 화면 알약에 같이 안 들어가게 */}
+            {index > 0 && (
+              <span className={styles.arrow} aria-hidden="true">
+                →
+              </span>
+            )}
+            <span
+              className={`${styles.pill} ${
+                index === current ? styles.pillOn : index < current ? styles.pillDone : ''
+              }`}
+              aria-current={index === current ? 'step' : undefined}
+            >
+              {stop.label}
+            </span>
           </li>
         ))}
       </ol>

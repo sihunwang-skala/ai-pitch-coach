@@ -10,7 +10,7 @@ interface LayoutProps {
   nav?: ReactNode; // 헤더 가운데 메뉴 (제안 안에서만)
   actions?: ReactNode; // 헤더 오른쪽 (알림·프로필 등)
   tabs?: ReactNode; // 헤더 아래쪽 줄 (지금은 쓰는 화면 없음)
-  light?: boolean; // 밝은 헤더 (랜딩) — 바탕과 같은 옅은 회색, 내리면 아래 선이 생김
+  light?: boolean; // 밝은 헤더 (랜딩 · 요금) — 바탕과 같은 옅은 회색, 내리면 아래 선이 생김
 }
 
 export function Layout({ children, homeTo, nav, actions, tabs, light = false }: LayoutProps) {

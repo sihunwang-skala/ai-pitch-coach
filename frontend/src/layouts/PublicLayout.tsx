@@ -3,14 +3,15 @@
 // '이용 흐름' · '기능'은 랜딩의 그 칸으로 (주소 끝 #how · #features → LandingPage가 내려 줌)
 // '무료로 시작'은 회원가입으로 (피그마 회원가입 프레임 제목이 '무료로 시작하기'). 랜딩의 같은 버튼도 같음
 // 회원가입을 닫아 둔 빌드(VITE_SIGNUP_ENABLED=false)에서는 로그인으로 (paths.start)
-// 랜딩('/')에서는 밝은 헤더(팀 시안 v4): 옅은 회색 바탕, 메뉴는 로고 옆, 로그인은 글자, 시작하기는 검정 알약
+// 랜딩('/') · 요금에서는 밝은 헤더(팀 시안 v4): 옅은 회색 바탕, 메뉴는 로고 옆, 로그인은 글자, 시작하기는 검정 알약
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { Layout } from '@/components';
 import { paths } from '@/paths';
 import styles from './PublicLayout.module.css';
 
 export function PublicLayout() {
-  const light = useLocation().pathname === paths.landing();
+  const { pathname } = useLocation();
+  const light = pathname === paths.landing() || pathname === paths.pricing();
   const lightClass = light ? styles.light : '';
 
   return (

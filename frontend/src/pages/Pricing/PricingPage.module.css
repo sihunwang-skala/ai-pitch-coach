@@ -1,178 +1,233 @@
-/* 요금 — 피그마 v3-C '요금' (짙은 배경 위 가운데 제목 + 카드 둘) */
+/* 요금 — 랜딩(팀 시안 v4)과 같은 모양: 옅은 회색 바탕, 검정 글자, 강조만 청록
+   큰 제목은 Wanted Sans 800, 나머지는 Pretendard. 무료는 흰 카드, PRO는 검정 카드 */
 .page {
-  position: relative;
   display: flex;
   flex-direction: column;
   flex-shrink: 0; /* 본문 칸(main)이 스크롤되게 — 줄어들면 넘친 아래쪽이 잘림 */
-  align-items: center;
-  gap: var(--space-7);
   min-height: 100%;
-  padding: var(--space-8) var(--space-5) var(--space-landing-section);
-  overflow: clip;
-  background: var(--color-surface);
+  background: var(--color-landing-bg);
+  color: var(--color-text);
+  word-break: keep-all;
 }
 
-.bg {
-  position: absolute;
-  inset: 0 0 auto;
-  height: var(--size-pricing-bg);
-  background: linear-gradient(
-    180deg,
-    var(--color-header) 0%,
-    var(--color-landing-hero) 70%,
-    var(--color-sand-soft) 92%,
-    var(--color-surface) 100%
-  );
-  pointer-events: none;
-}
-
-.glassQ {
-  position: absolute;
-  top: calc(-1 * var(--space-8) * 3);
-  right: calc(-1 * var(--space-8) * 5);
-  width: var(--size-landing-q);
-  opacity: 0.3;
-  pointer-events: none;
-  user-select: none;
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 56px;
+  width: min(var(--size-landing-wrap), 100% - 48px);
+  margin: 0 auto;
+  padding: 88px 0 120px;
 }
 
 .head {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-3);
-  color: var(--color-on-primary);
+  margin: 0;
   text-align: center;
 }
 
+.eyebrow {
+  margin: 0;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-sub);
+}
+
 .title {
-  font-size: var(--font-landing-title);
-  font-weight: var(--font-weight-bold);
+  margin: 18px 0 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-landing-section);
+  font-weight: var(--font-weight-heavy);
+  line-height: 1.18;
+  letter-spacing: -0.03em;
+}
+
+.line {
+  display: block;
+}
+
+.accent {
+  color: var(--color-primary);
 }
 
 .sub {
-  font-size: var(--font-lead);
-  color: var(--color-on-primary-sub);
+  margin: var(--space-4) 0 0;
+  font-size: var(--font-landing-body);
+  line-height: 1.6;
+  color: var(--color-text-sub);
 }
 
+/* 카드 둘 */
 .plans {
-  position: relative;
-  display: flex;
-  width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: stretch;
-  gap: var(--space-4-5);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  width: min(var(--size-pricing-plans), 100%);
 }
 
 .plan {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  width: min(var(--size-pricing-card), 100%);
-  padding: var(--space-6);
-  border-radius: var(--radius-card);
+  padding: var(--space-8) var(--space-7) var(--space-7);
+  border: var(--border-width) solid var(--color-landing-line);
+  border-radius: var(--radius-landing-tile);
   background: var(--color-surface);
-  box-shadow: 0 6px 20px var(--color-shadow);
+}
+
+/* PRO — 검정 카드 (랜딩 마지막 칸과 같은 색) */
+.pro {
+  border-color: var(--color-text);
+  background: var(--color-text);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-landing-frame);
 }
 
 .planName {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--font-lg);
-  font-weight: var(--font-weight-bold);
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--chip-pad-y) var(--space-2-5);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary-soft);
-  font-size: var(--font-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-primary);
-}
-
-.badge::before {
-  content: '';
-  width: var(--space-1-5);
-  height: var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: currentcolor;
-}
-
-.price {
-  font-size: var(--font-dialog-title);
-  font-weight: var(--font-weight-bold);
-}
-
-.note {
-  font-size: var(--font-base);
+  margin: 0;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-sub);
 }
 
+.pro .planName {
+  color: var(--color-landing-final-sub);
+}
+
+.badge {
+  padding: 2px var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-on-primary);
+}
+
+.price {
+  margin: var(--space-3) 0 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-pricing-price);
+  font-weight: var(--font-weight-heavy);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-md);
+  color: var(--color-text-sub);
+}
+
+.pro .note {
+  color: var(--color-landing-final-sub);
+}
+
+/* 할 수 있는 것 — 줄 앞 체크 */
 .features {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-3);
-  flex: 1;
-  margin: var(--space-3) 0 var(--space-4);
-  padding: 0;
+  margin: var(--space-6) 0 var(--space-7);
+  padding: var(--space-6) 0 0;
+  border-top: var(--border-width) solid var(--color-landing-line);
   list-style: none;
-  font-size: var(--font-md);
+  font-size: var(--font-lead);
+}
+
+.pro .features {
+  border-top-color: var(--color-landing-footer-line);
 }
 
 .features li {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2-5);
 }
 
-/* 줄 앞 점: 무료는 초록, PRO는 진한 청록 */
 .features li::before {
-  content: '';
   flex-shrink: 0;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-}
-
-.free li::before {
-  background: var(--color-success);
-}
-
-.outline,
-.primary {
-  padding: var(--space-3);
-  border-radius: var(--radius-icon);
-  font: inherit;
-  font-size: var(--font-md);
   font-weight: var(--font-weight-bold);
-  cursor: pointer;
+  color: var(--color-primary);
+  content: '✓';
+}
+
+.pro .features li::before {
+  color: var(--color-landing-accent-light);
+}
+
+/* 버튼 — 랜딩과 같은 둥근 알약 */
+.outline,
+.light {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 48px;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-semibold);
 }
 
 .outline {
-  border: var(--border-width) solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
+  border: var(--border-width) solid var(--color-landing-dot);
+  background: none;
+  color: var(--color-text-sub);
 }
 
 .outline:disabled {
   cursor: default;
 }
 
-.primary {
-  border: var(--border-width) solid var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-primary);
+.light {
+  border: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background-color 200ms;
 }
 
-.primary:focus-visible {
-  outline: var(--focus-width) solid var(--color-primary);
+.light:hover {
+  background: var(--color-landing-bar);
+}
+
+.light:focus-visible {
+  outline: var(--focus-width) solid var(--color-landing-accent-light);
   outline-offset: var(--focus-width);
+}
+
+.arrow {
+  transition: transform 200ms;
+}
+
+.light:hover .arrow {
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .light,
+  .arrow {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .content {
+    gap: 40px;
+    padding: 64px 0 88px;
+  }
+
+  .plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan {
+    padding: var(--space-6) var(--space-5) var(--space-5);
+  }
 }

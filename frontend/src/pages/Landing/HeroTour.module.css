@@ -47,37 +47,40 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-1) var(--space-0-5);
+  gap: var(--space-1) 0;
   margin: var(--space-4-5) 0 0;
   padding: 0 0 var(--space-8);
   list-style: none;
 }
 
-.route li {
-  padding: 6px 10px;
+.stop {
+  display: flex;
+  align-items: center;
+}
+
+/* 단계 사이 화살표 — 알약 밖, 옅은 회색 */
+.arrow {
+  margin: 0 var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--color-landing-dot);
+}
+
+.pill {
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
   font-size: var(--font-base);
   color: var(--color-text-muted);
   transition:
     color 300ms,
-    background-color 300ms;
+    background-color 300ms,
+    box-shadow 300ms;
 }
 
-.route li + li::before {
-  display: inline-block;
-  width: 14px;
-  height: 1px;
-  margin: 0 var(--space-2) 0 calc(-1 * var(--space-1));
-  background: var(--color-landing-line);
-  vertical-align: middle;
-  content: '';
-}
-
-.route .routeDone {
+.pillDone {
   color: var(--color-text-sub);
 }
 
-.route .routeOn {
+.pillOn {
   background: var(--color-surface);
   box-shadow: 0 0 0 var(--border-width) var(--color-landing-line);
   color: var(--color-text);
@@ -108,13 +111,12 @@
 }
 
 @media (max-width: 900px) {
-  .route li {
+  .pill {
     padding: 5px 8px;
     font-size: var(--font-sm);
   }
 
-  .route li + li::before {
-    width: 8px;
-    margin-right: var(--space-1);
+  .arrow {
+    margin: 0;
   }
 }

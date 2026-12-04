@@ -230,8 +230,8 @@
   --radius-landing-tile: 20px; /* 기능 카드 모서리 */
   --shadow-landing-frame:
     0 1px 0 rgba(0, 0, 0, 0.02), 0 40px 80px -40px rgba(17, 19, 20, 0.28); /* 브라우저 창 그림자 */
-  --size-pricing-card: 380px; /* 요금 카드 너비 */
-  --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
+  --size-pricing-plans: 820px; /* 요금 카드 둘 너비 */
+  --font-pricing-price: 36px; /* 요금 카드 가격 */
 
   /* 계정 설정 · 알림 설정 */
   --size-switch-w: 44px; /* 켜고 끄는 스위치 너비 */

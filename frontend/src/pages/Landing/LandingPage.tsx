@@ -12,6 +12,7 @@ import glassQ from '@/assets/glass-q.png';
 import { paths } from '@/paths';
 import { FlowSteps } from './FlowSteps';
 import { HeroTour } from './HeroTour';
+import { LandingFooter } from './LandingFooter';
 import { LandingIntro } from './LandingIntro';
 import { CLIPS, prefersReducedMotion, scrollRootOf } from './motion';
 import { ZoomClip } from './ZoomClip';
@@ -302,16 +303,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <footer className={styles.footer}>
-          <div className={`${styles.wrap} ${styles.footerRow}`}>
-            <span>© 2026 원큐</span>
-            <span className={styles.footerLinks}>
-              <span>이용약관</span>
-              <span>개인정보 처리방침</span>
-              <span>문의</span>
-            </span>
-          </div>
-        </footer>
+        <LandingFooter />
       </div>
     </>
   );

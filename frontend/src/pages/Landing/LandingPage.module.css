@@ -426,27 +426,6 @@
   color: var(--color-landing-final-sub);
 }
 
-.footer {
-  border-top: var(--border-width) solid var(--color-landing-footer-line);
-  background: var(--color-text);
-  font-size: var(--font-base);
-  color: var(--color-landing-footer);
-}
-
-.footerRow {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-6) 0;
-}
-
-.footerLinks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-5);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .page,
   .heroTitle .line > span,
