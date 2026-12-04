@@ -11,7 +11,7 @@ spring:
     multipart:
       # 대본·기존 문서 업로드·분석 timeline을 직접 받을 때 파일 하나의 상한은 50MiB.
       # 요청 전체에는 multipart 구분자와 헤더가 들어가므로 proposals Ingress와 같이 51MiB를 허용한다.
-      # 화면의 문서(300MiB)와 영상(1GiB)은 S3에 직접 올린다.
+      # 화면의 문서(300MiB)와 영상(3GiB)은 S3에 직접 올린다.
       max-file-size: 50MB
       max-request-size: 51MB
   flyway: # 스키마 변경은 db/migration에서 관리하고 Hibernate 기동 전에 적용

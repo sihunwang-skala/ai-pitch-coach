@@ -124,7 +124,7 @@ public enum ErrorCode {
     LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),
-    VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 1GB까지 올릴 수 있어요"),
+    VIDEO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "영상은 3GB까지 올릴 수 있어요"),
     VIDEO_UPLOAD_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "영상 업로드가 진행 중이에요. 기존 업로드를 마치거나 잠시 후 다시 시도해 주세요"),
     VIDEO_UPLOAD_INCOMPLETE(HttpStatus.CONFLICT, "영상이 끝까지 올라가지 않았어요. 다시 올려 주세요"),
     VIDEO_NOT_UPLOADED(HttpStatus.CONFLICT, "아직 올리기가 끝나지 않은 영상이에요"),
