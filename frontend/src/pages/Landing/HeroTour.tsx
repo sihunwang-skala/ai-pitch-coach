@@ -14,7 +14,7 @@ function routeIndexAt(seconds: number) {
 }
 
 interface Props {
-  playing: boolean; // 인트로가 끝났는지
+  playing: boolean; // 인트로가 끝났고, 영상 멈추기 버튼을 안 눌렀는지
 }
 
 export function HeroTour({ playing }: Props) {

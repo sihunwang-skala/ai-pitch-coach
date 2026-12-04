@@ -34,11 +34,17 @@
 }
 
 /* 인트로 다시 보기 — 왼쪽 아래 */
-.replay {
+/* 왼쪽 아래 고정 버튼 — 인트로 다시 보기 · 영상 멈추기 */
+.controls {
   position: fixed;
   bottom: var(--space-4-5);
   left: var(--space-4-5);
   z-index: 25;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.control {
   padding: 9px var(--space-3-5);
   border: var(--border-width) solid var(--color-landing-line);
   border-radius: var(--radius-pill);
@@ -50,12 +56,12 @@
   cursor: pointer;
 }
 
-.replay:hover {
+.control:hover {
   border-color: var(--color-landing-dot);
   color: var(--color-text);
 }
 
-.replay:focus-visible {
+.control:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
 }

@@ -52,7 +52,11 @@ const STEPS: Step[] = [
   },
 ];
 
-export function FlowSteps() {
+interface Props {
+  paused: boolean; // 영상 멈추기 버튼을 눌렀는지
+}
+
+export function FlowSteps({ paused }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const stepRefs = useRef<(HTMLLIElement | null)[]>([]);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
@@ -135,7 +139,7 @@ export function FlowSteps() {
       active.currentTime = 0;
       showProgress();
     }
-    if (!visible || prefersReducedMotion()) {
+    if (!visible || paused || prefersReducedMotion()) {
       active.pause();
       return;
     }
@@ -149,9 +153,9 @@ export function FlowSteps() {
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [current, visible]);
+  }, [current, visible, paused]);
 
-  // 좁은 화면: 글 아래 영상은 보일 때 불러와서 재생
+  // 좁은 화면: 글 아래 영상은 보일 때 불러와서 재생 (멈추기 버튼을 누르면 멈춤)
   useEffect(() => {
     const inline = [
       ...(rootRef.current?.querySelectorAll<HTMLVideoElement>(`.${styles.inlineVideo}`) ?? []),
@@ -161,7 +165,7 @@ export function FlowSteps() {
         entries.forEach(({ target, isIntersecting }) => {
           const video = target as HTMLVideoElement;
           if (getComputedStyle(video).display === 'none') return;
-          if (!isIntersecting) return video.pause();
+          if (!isIntersecting || paused) return video.pause();
           if (!video.src) video.src = video.dataset.src ?? '';
           if (!prefersReducedMotion()) playQuietly(video);
         }),
@@ -169,7 +173,7 @@ export function FlowSteps() {
     );
     inline.forEach((video) => observer.observe(video));
     return () => observer.disconnect();
-  }, []);
+  }, [paused]);
 
   return (
     <div ref={rootRef} className={styles.grid}>
@@ -239,7 +243,7 @@ export function FlowSteps() {
                 aria-hidden={index !== current}
                 onEnded={(event) => {
                   // 켜진 단계이고, 창이 보이고, 움직임 줄이기가 아닐 때만 처음부터 다시
-                  if (index !== current || !visible || prefersReducedMotion()) return;
+                  if (index !== current || !visible || paused || prefersReducedMotion()) return;
                   event.currentTarget.currentTime = 0;
                   playQuietly(event.currentTarget);
                 }}

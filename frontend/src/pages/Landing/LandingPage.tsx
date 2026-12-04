@@ -40,6 +40,8 @@ export function LandingPage() {
     introPlayedThisLoad || hash !== '' || prefersReducedMotion() ? 'done' : 'intro',
   );
   const [introRun, setIntroRun] = useState(0);
+  // 영상 멈추기 버튼 — 처음 화면 · 이용 흐름 · 기능 칸의 자동 재생 영상을 한꺼번에 멈추고 다시 틂
+  const [videosPaused, setVideosPaused] = useState(false);
   const [litWords, setLitWords] = useState(STATEMENT_WORD_COUNT);
 
   // 주소에 #how · #features가 있으면 그 칸으로 내려감 (헤더 메뉴). key도 같이 봐서 같은 메뉴를 다시 눌러도 내려감
@@ -107,9 +109,21 @@ export function LandingPage() {
           }}
         />
       )}
-      <button type="button" className={styles.replay} onClick={replayIntro}>
-        ↺ 인트로 다시 보기
-      </button>
+      <div className={styles.controls}>
+        <button type="button" className={styles.control} onClick={replayIntro}>
+          ↺ 인트로 다시 보기
+        </button>
+        {/* 움직임 줄이기 설정이면 영상이 처음부터 멈춰 있어서 버튼이 필요 없음 */}
+        {!prefersReducedMotion() && (
+          <button
+            type="button"
+            className={styles.control}
+            onClick={() => setVideosPaused((paused) => !paused)}
+          >
+            {videosPaused ? '▶ 영상 재생' : '❚❚ 영상 멈추기'}
+          </button>
+        )}
+      </div>
 
       <div
         ref={pageRef}
@@ -135,7 +149,7 @@ export function LandingPage() {
               </button>
             </div>
             <div className={`${styles.fade} ${styles.delay3}`}>
-              <HeroTour playing={phase === 'done'} />
+              <HeroTour playing={phase === 'done' && !videosPaused} />
             </div>
           </div>
         </header>
@@ -166,7 +180,7 @@ export function LandingPage() {
                 다섯 화면이 한 줄로 이어져 있어요. 앞 단계에서 만든 것이 다음 단계에 그대로 쓰여요.
               </p>
             </div>
-            <FlowSteps />
+            <FlowSteps paused={videosPaused} />
           </div>
         </section>
 
@@ -222,6 +236,7 @@ export function LandingPage() {
                   자리에서 바뀌어요.
                 </p>
                 <ZoomClip
+                  paused={videosPaused}
                   clip={CLIPS.compare}
                   x={0.01}
                   y={0.355}
@@ -239,6 +254,7 @@ export function LandingPage() {
                   발표하는 동안 말 빠르기, 시선, 목소리 크기, 채움말을 계속 재요.
                 </p>
                 <ZoomClip
+                  paused={videosPaused}
                   clip={CLIPS.live}
                   x={0.768}
                   y={0.205}
@@ -256,6 +272,7 @@ export function LandingPage() {
                   궁금한 걸 누르면 지난 연습 기록을 근거로 바로 답해 줘요.
                 </p>
                 <ZoomClip
+                  paused={videosPaused}
                   clip={CLIPS.script}
                   x={0.742}
                   y={0.272}
@@ -274,6 +291,7 @@ export function LandingPage() {
                   키워드를 기준으로 확인해요.
                 </p>
                 <ZoomClip
+                  paused={videosPaused}
                   clip={CLIPS.documents}
                   x={0.015}
                   y={0.5}
