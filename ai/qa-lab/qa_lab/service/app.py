@@ -23,11 +23,16 @@ AUTH_WAIT_S = 10.0
 IDLE_S = 10 * 60           # nothing at all from the screen for this long: the practice is over
 MAX_PRACTICE_S = 60 * 60   # absolute wall-clock limit, including time spent processing commands
 MAX_ANSWER_STARTS = 60     # includes interrupted answers and microphone warmups
+MAX_PENDING_HANDSHAKES = 16
+MAX_AUTH_MESSAGE = 2048
+MAX_COMMAND_MESSAGE = 32_000
+MAX_WS_MESSAGE = 65_536
 MAX_FRAME = 64_000         # 2 s of 16 kHz PCM16
 
-def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> FastAPI:
+def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, pending_handshake_limit=MAX_PENDING_HANDSHAKES) -> FastAPI:
     """speech: () -> (stt, tts); engine_llm: talk -> LLM. Tests pass fakes; the defaults call the configured providers."""
     talks = store or TalkStore()
+    pending_handshakes = asyncio.BoundedSemaphore(pending_handshake_limit)
     @asynccontextmanager
     async def lifespan(app):
         require_configured()
@@ -87,10 +92,14 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
     @app.websocket("/ws/voice")
     async def voice(ws: WebSocket):
         """The browser's connection. First message: {"cmd": "AUTH", "ticket": ...} (not in the address, so it is not logged)."""
-        from .voice import VoiceSession, build_engine
         allowed = [o.strip() for o in os.environ.get("QA_ALLOWED_ORIGINS", "").split(",") if o.strip()]
         if allowed and ws.headers.get("origin") not in allowed: await ws.close(code=1008); return
-        await ws.accept(); lock = asyncio.Lock(); session = None; talk = None
+        if pending_handshakes.locked():
+            await ws.close(code=1013)
+            return
+        lock = asyncio.Lock()
+        session = None
+        talk = None
         async def send_event(d):
             async with lock: await ws.send_json(d)
         async def send_audio(b):
@@ -99,10 +108,19 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
             try: await send_event({"type": "ERROR", "message": message}); await ws.close()
             except Exception: pass
         try:
-            try: first = json.loads((await asyncio.wait_for(ws.receive_text(), AUTH_WAIT_S)))
-            except (asyncio.TimeoutError, ValueError, KeyError): return await fail("접속 정보를 받지 못했어요")
-            talk = talks.redeem(first.get("ticket")) if isinstance(first, dict) and first.get("cmd") == "AUTH" else None
-            if talk is None: return await fail("접속권이 없거나 만료됐어요. 연습을 다시 시작해 주세요")
+            async with pending_handshakes:
+                await ws.accept()
+                try:
+                    raw = await asyncio.wait_for(ws.receive_text(), AUTH_WAIT_S)
+                    if len(raw) > MAX_AUTH_MESSAGE:
+                        return await fail("접속 정보가 너무 커요")
+                    first = json.loads(raw)
+                except (asyncio.TimeoutError, ValueError, KeyError):
+                    return await fail("접속 정보를 받지 못했어요")
+                talk = talks.redeem(first.get("ticket")) if isinstance(first, dict) and first.get("cmd") == "AUTH" else None
+                if talk is None:
+                    return await fail("접속권이 없거나 만료됐어요. 연습을 다시 시작해 주세요")
+            from .voice import VoiceSession, build_engine
             try:
                 stt, tts = (speech or _default_speech)()
                 eng = build_engine(talk, engine_llm(talk) if engine_llm else None)
@@ -121,7 +139,10 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None) -> 
                 while True:
                     m = await asyncio.wait_for(ws.receive(), IDLE_S)
                     if m.get("type") == "websocket.disconnect" or talk.deleted: break
-                    try: d = json.loads(m["text"]) if m.get("text") else None
+                    text = m.get("text")
+                    if text and len(text) > MAX_COMMAND_MESSAGE:
+                        return await fail("음성 연습 요청이 너무 커요")
+                    try: d = json.loads(text) if text else None
                     except ValueError: d = None
                     if isinstance(d, dict) and d.get("cmd") == "END_SESSION":
                         # A replacement may have finalized THIS socket before its queued END was read.
