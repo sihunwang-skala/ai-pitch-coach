@@ -450,10 +450,16 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
 
 // ── 고른 목표의 관측 문장 ──
 
+const relativeDb = new Intl.NumberFormat('ko-KR', {
+  maximumFractionDigits: 2,
+  roundingMode: 'trunc',
+  signDisplay: 'exceptZero',
+});
+
 function formatValue(value: number | boolean | null, unit: string | null): string | null {
   if (typeof value !== 'number') return null;
   const rounded = Math.round(value * 10) / 10;
-  if (unit === 'dB') return `주변 대비 ${value > 0 ? '+' : ''}${value} dB`;
+  if (unit === 'dB') return `주변 대비 ${relativeDb.format(value)} dB`;
   return `${rounded}${unit ?? ''}`;
 }
 
