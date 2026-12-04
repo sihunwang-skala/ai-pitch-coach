@@ -97,9 +97,9 @@ describe('planState — 메시지 한 줄의 상태', () => {
     expect(planState(plan({ slideNo: null }), 7, false)).toBe('hidden');
   });
 
-  it('근거·후보가 없으면 empty, 고른 게 있으면 selected, 아니면 open', () => {
-    expect(planState(plan({ candidates: [VOLUME] }), 7, false)).toBe('empty');
-    expect(planState(plan({ candidates: [] }), 7, false)).toBe('empty');
+  it('근거·후보가 없으면 숨김(hidden), 고른 게 있으면 selected, 아니면 open', () => {
+    expect(planState(plan({ candidates: [VOLUME] }), 7, false)).toBe('hidden');
+    expect(planState(plan({ candidates: [] }), 7, false)).toBe('hidden');
     expect(planState(plan({ selected: PAUSE }), 7, false)).toBe('selected');
     expect(planState(plan({}), 7, false)).toBe('open');
   });

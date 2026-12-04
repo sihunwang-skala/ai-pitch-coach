@@ -95,13 +95,6 @@
   border-bottom: none;
 }
 
-.itemHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .itemLabel {
   font-size: var(--font-md);
   font-weight: var(--font-weight-medium);
@@ -126,6 +119,137 @@
   font-weight: var(--font-weight-bold);
   color: var(--color-primary);
   cursor: pointer;
+}
+
+/* ── 유형별 확인 항목: 결과 · 확인 항목 · 근거 세 칸 표 (12/4 QA 25번) ── */
+.checkHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.checkSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0;
+  list-style: none;
+}
+
+.checkTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-md);
+}
+
+.checkTable th,
+.checkTable td {
+  padding: var(--space-3) var(--space-3);
+  border-bottom: var(--border-width) solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.checkTable tbody tr:last-child th,
+.checkTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.checkTable thead th {
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+  background: var(--color-bg);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.checkTable thead th:first-child {
+  border-top-left-radius: var(--radius-sm);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.checkTable thead th:last-child {
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+/* 결과 칸 — 아이콘 + 글자, 줄바꿈 없이 */
+.checkResult {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.checkStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-weight: var(--font-weight-bold);
+}
+
+.checkIcon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.good {
+  color: var(--color-success);
+}
+
+.bad {
+  color: var(--color-danger);
+}
+
+.neutral {
+  color: var(--color-neutral);
+}
+
+.checkLabel {
+  width: 30%;
+  font-weight: var(--font-weight-bold);
+}
+
+.evidenceLines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 좁은 화면 — 한 줄씩 쌓음 (머리 줄은 숨김) */
+@media (max-width: 720px) {
+  .checkTable thead {
+    display: none;
+  }
+
+  .checkTable tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-3);
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+
+  .checkTable tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .checkTable th,
+  .checkTable td {
+    border-bottom: none;
+  }
+
+  .checkResult,
+  .checkLabel {
+    width: auto;
+  }
+
+  .checkEvidence {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
 }
 
 /* 내보내기(종이)에서는 펼침 버튼·다시 말하기 버튼을 빼고 내용만 */

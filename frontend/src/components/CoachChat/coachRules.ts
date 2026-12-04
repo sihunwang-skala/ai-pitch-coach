@@ -63,3 +63,12 @@ export function shouldCloseOnPointerDown(
   if (target === null || panel === null || !target.isConnected) return false;
   return ![panel, ...keep].some((box) => box !== null && box.contains(target));
 }
+
+// ── 답 글을 한 글자씩 써 보이기 (useTypewriter) ──
+export const TYPE_TICK_MS = 20; // 한 번 쓰는 간격
+const TYPE_TOTAL_MS = 2000; // 긴 답도 이 시간 안에 다 쓰게
+
+// 한 번에 쓸 글자 수 — 짧은 답은 한 글자씩, 긴 답은 TYPE_TOTAL_MS 안에 끝나게 여러 글자씩
+export function typeStep(length: number): number {
+  return Math.max(1, Math.ceil(length / (TYPE_TOTAL_MS / TYPE_TICK_MS)));
+}

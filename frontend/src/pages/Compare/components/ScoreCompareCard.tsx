@@ -157,6 +157,7 @@ function RoundSelect({ label, value, options, onChange, filled = false }: RoundS
 const CHART_HEIGHT = 230;
 const TICK_TOP = 25.5; // 맨 위 눈금 선의 높이
 const TICK_SPAN = 155; // 맨 위 눈금 ~ 맨 아래 눈금 사이
+const SCROLL_AFTER = 4; // 회차가 이보다 많으면 꺾은선을 가로로 밀어 봄 (12/4 QA 16)
 
 function ScoreLine({ rounds, pair }: { rounds: CompareRound[]; pair: ComparePair }) {
   const ticks = scoreTicks(rounds);
@@ -170,55 +171,65 @@ function ScoreLine({ rounds, pair }: { rounds: CompareRound[]; pair: ComparePair
   const fromIndex = rounds.indexOf(pair.from);
   const toIndex = rounds.indexOf(pair.to);
 
+  // 회차가 넘치면(SCROLL_AFTER 넘게) 회차마다 일정한 너비를 주고 가로로 밀어 봄 — 다 보이되 점이 겹치지 않게
+  const isScroll = rounds.length > SCROLL_AFTER;
   return (
-    <div className={styles.chart}>
-      {ticks.map((tick) => (
-        <div key={tick} className={styles.grid} style={{ top: y(tick) }}>
-          <span className={styles.gridLabel}>{tick}</span>
-        </div>
-      ))}
-      {/* 비교하는 두 회차 사이를 옅게 칠함 */}
+    <div className={`${styles.chartScroll} ${isScroll ? styles.chartScrollOn : ''}`}>
       <div
-        className={styles.range}
-        style={{ '--x': x(fromIndex), '--span': x(toIndex) - x(fromIndex) } as CSSProperties}
-      />
-      {/* 선은 가로를 늘려도 되는 SVG(0~100 = %), 점·글자는 찌그러지면 안 돼서 HTML로 얹음 */}
-      <svg
-        className={styles.lineSvg}
-        viewBox={`0 0 100 ${CHART_HEIGHT}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
+        className={styles.chart}
+        style={isScroll ? ({ '--rounds': rounds.length } as CSSProperties) : undefined}
       >
-        {segments.map((segment) => (
-          <polyline
-            key={segment[0].index}
-            className={styles.line}
-            points={segment.map(({ index, score }) => `${x(index) * 100},${y(score)}`).join(' ')}
-            vectorEffect="non-scaling-stroke"
-          />
+        {ticks.map((tick) => (
+          <div key={tick} className={styles.grid} style={{ top: y(tick) }}>
+            <span className={styles.gridLabel}>{tick}</span>
+          </div>
         ))}
-      </svg>
-      <ol className={styles.points}>
-        {rounds.map((round, index) => {
-          const role = round === pair.from ? styles.from : round === pair.to ? styles.to : '';
-          return (
-            <li key={round.attemptId} className={role}>
-              {round.total100 !== null && (
-                <>
-                  <span className={styles.value} style={{ ...at(index), top: y(round.total100) }}>
-                    {round === best && '★ '}
-                    {round.total100}
-                  </span>
-                  <span className={styles.dot} style={{ ...at(index), top: y(round.total100) }} />
-                </>
-              )}
-              <span className={styles.roundLabel} style={at(index)}>
-                {round.attemptNo}회차
-              </span>
-            </li>
-          );
-        })}
-      </ol>
+        {/* 비교하는 두 회차 사이를 옅게 칠함 */}
+        <div
+          className={styles.range}
+          style={{ '--x': x(fromIndex), '--span': x(toIndex) - x(fromIndex) } as CSSProperties}
+        />
+        {/* 선은 가로를 늘려도 되는 SVG(0~100 = %), 점·글자는 찌그러지면 안 돼서 HTML로 얹음 */}
+        <svg
+          className={styles.lineSvg}
+          viewBox={`0 0 100 ${CHART_HEIGHT}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {/* 점수가 있는 회차는 모두 이음. 채점 기준이 바뀌는 곳은 점선 */}
+          {segments.map((segment) => (
+            <polyline
+              key={`${segment.points[0].index}-${segment.comparable}`}
+              className={`${styles.line} ${segment.comparable ? '' : styles.lineDashed}`}
+              points={segment.points
+                .map(({ index, score }) => `${x(index) * 100},${y(score)}`)
+                .join(' ')}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+        <ol className={styles.points}>
+          {rounds.map((round, index) => {
+            const role = round === pair.from ? styles.from : round === pair.to ? styles.to : '';
+            return (
+              <li key={round.attemptId} className={role}>
+                {round.total100 !== null && (
+                  <>
+                    <span className={styles.value} style={{ ...at(index), top: y(round.total100) }}>
+                      {round === best && '★ '}
+                      {round.total100}
+                    </span>
+                    <span className={styles.dot} style={{ ...at(index), top: y(round.total100) }} />
+                  </>
+                )}
+                <span className={styles.roundLabel} style={at(index)}>
+                  {round.attemptNo}회차
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </div>
   );
 }

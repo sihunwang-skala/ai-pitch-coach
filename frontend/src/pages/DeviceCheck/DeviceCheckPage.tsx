@@ -57,7 +57,8 @@ export function DeviceCheckPage() {
 
 function DeviceCheck({ proposalId }: { proposalId: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { status, stream, cameraLabel, micLabel, micLevel, retry } = useDeviceCheck();
+  const { status, stream, cameraLabel, micLabel, micLevel, mics, micId, chooseMic, retry } =
+    useDeviceCheck();
   // 받는 중(isPending)에는 발표 자료 · 제한 시간 줄을 회색으로. 못 받으면 '없음' · '–'으로 보여 줌
   const { data: documents, isPending: isDocumentsPending } = useDocumentsQuery(proposalId);
   const { data: proposal, isPending: isProposalPending } = useProposalQuery(proposalId);
@@ -149,6 +150,27 @@ function DeviceCheck({ proposalId }: { proposalId: number }) {
                   isLoading={isProposalPending}
                 />
               </ul>
+
+              {/* 마이크가 여러 개면(에어팟 등) 고르기. 고른 마이크로 녹화함 */}
+              {mics.length > 1 && (
+                <label className={styles.micSelect}>
+                  <span className={styles.checkText}>녹음할 마이크</span>
+                  <select
+                    className={styles.select}
+                    value={mics.some((mic) => mic.deviceId === micId) ? micId : ''}
+                    onChange={(event) => chooseMic(event.target.value)}
+                  >
+                    {!mics.some((mic) => mic.deviceId === micId) && (
+                      <option value="">{micLabel ?? '기본 마이크'}</option>
+                    )}
+                    {mics.map((mic) => (
+                      <option key={mic.deviceId} value={mic.deviceId}>
+                        {mic.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               <div className={styles.micLevel}>
                 <span className={styles.checkText}>마이크 소리 크기</span>

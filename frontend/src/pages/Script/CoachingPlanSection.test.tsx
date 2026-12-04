@@ -72,8 +72,8 @@ describe('CoachingPlanSection', () => {
     expect(html).not.toContain('건너뛰기');
   });
 
-  it('근거가 없어 후보가 없으면 그렇다고만', () => {
-    expect(render(plan({ candidates: [] }))).toContain('이 메시지는 추천할 행동이 없어요.');
+  it('후보가 없으면 그 메시지 칸을 숨김 — 다 숨으면 사전 코칭 칸도 없음 (12/4 QA 8번)', () => {
+    expect(render(plan({ candidates: [] }))).toBe('');
   });
 
   it('받는 중이면 찾는 중 표시', () => {

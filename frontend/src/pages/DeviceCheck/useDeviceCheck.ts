@@ -1,6 +1,7 @@
 // pages/DeviceCheck/useDeviceCheck.ts — 카메라·마이크를 켜서 쓸 수 있는지 확인하는 훅
 import { useCallback, useEffect, useState } from 'react';
-import { REHEARSAL_MEDIA_CONSTRAINTS } from '@/lib/media';
+import { keepChosenMic, listMicDevices, type MicDevice } from '@/lib/audio/micDevices';
+import { loadRehearsalMic, rehearsalMediaConstraints, saveRehearsalMic } from '@/lib/media';
 
 // checking: 권한을 묻는 중 / ready: 둘 다 켜짐 / denied: 권한이 막힘 / unavailable: 장치가 없거나 다른 문제
 export type DeviceStatus = 'checking' | 'ready' | 'denied' | 'unavailable';
@@ -11,6 +12,9 @@ interface DeviceCheck {
   cameraLabel: string | null; // 장치 이름 (예: 'FaceTime HD 카메라')
   micLabel: string | null;
   micLevel: number; // 마이크 소리 크기 0~1
+  mics: MicDevice[]; // 고를 수 있는 마이크 (권한을 받은 뒤 채움. 에어팟을 나중에 연결해도 다시 읽음)
+  micId: string; // 지금 켜 둔 마이크 (모르면 '')
+  chooseMic: (deviceId: string) => void; // 다른 마이크로 바꿔 켬. 고른 것은 실시간 발표 화면도 씀
   release: () => void; // 녹화를 끝내고 이 화면에 남을 때 장치를 끔
   retry: () => void; // 권한을 바꾼 뒤 다시 확인
 }
@@ -23,6 +27,8 @@ export function useDeviceCheck(): DeviceCheck {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [retryCount, setRetryCount] = useState(0); // 값이 바뀌면 아래 effect가 다시 돎
+  const [chosenMic, setChosenMic] = useState(loadRehearsalMic); // 고른 마이크 ('' = 브라우저 기본)
+  const [mics, setMics] = useState<MicDevice[]>([]);
 
   // 1) 카메라·마이크 켜기. 화면을 떠나거나 다시 확인할 때는 반드시 끔
   useEffect(() => {
@@ -32,7 +38,7 @@ export function useDeviceCheck(): DeviceCheck {
     async function open() {
       try {
         // 실제 녹화와 같은 설정으로 켜야 소리 막대가 녹화될 소리와 같음
-        const media = await navigator.mediaDevices.getUserMedia(REHEARSAL_MEDIA_CONSTRAINTS);
+        const media = await openMedia(chosenMic);
         if (cancelled) {
           media.getTracks().forEach((track) => track.stop());
           return;
@@ -54,7 +60,26 @@ export function useDeviceCheck(): DeviceCheck {
       cancelled = true;
       opened?.getTracks().forEach((track) => track.stop());
     };
-  }, [retryCount]);
+  }, [retryCount, chosenMic]);
+
+  // 1-1) 마이크 목록 — 권한을 받은 뒤에 이름이 보임. 장치를 꽂거나 뺄 때(에어팟 연결 등) 다시 읽음
+  //      고른 마이크가 빠지면 브라우저 기본 마이크로 돌아감
+  useEffect(() => {
+    if (status !== 'ready') return;
+    let cancelled = false;
+    async function refresh() {
+      const devices = await listMicDevices(navigator.mediaDevices).catch(() => []);
+      if (cancelled) return;
+      setMics(devices);
+      setChosenMic((prev) => keepChosenMic(prev, devices));
+    }
+    void refresh();
+    navigator.mediaDevices.addEventListener('devicechange', refresh);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices.removeEventListener('devicechange', refresh);
+    };
+  }, [status]);
 
   // 2) 마이크 소리 크기 재기 (0.1초에 한 번)
   useEffect(() => {
@@ -91,12 +116,16 @@ export function useDeviceCheck(): DeviceCheck {
     setStream(null);
   }
 
+  const chooseMic = useCallback((deviceId: string) => {
+    saveRehearsalMic(deviceId);
+    setChosenMic(deviceId);
+  }, []);
+
   const retry = useCallback(() => {
     setStatus('checking');
     setRetryCount((value) => value + 1);
   }, []);
 
-  // TODO: 장치가 여러 개일 때 고르는 칸 (enumerateDevices)
   // TODO: 확인 중에 장치를 뽑았을 때 다시 확인 (track의 ended 이벤트)
 
   return {
@@ -105,7 +134,22 @@ export function useDeviceCheck(): DeviceCheck {
     cameraLabel: stream?.getVideoTracks()[0]?.label ?? null,
     micLabel: stream?.getAudioTracks()[0]?.label ?? null,
     micLevel: stream === null ? 0 : micLevel,
+    mics,
+    micId: stream?.getAudioTracks()[0]?.getSettings().deviceId ?? chosenMic,
+    chooseMic,
     release,
     retry,
   };
+}
+
+// 고른 마이크로 켬. 고른 마이크가 빠져서 못 켜면 기본 마이크로 다시 켬 (질의응답 마이크와 같은 규칙)
+async function openMedia(micDeviceId: string): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia(rehearsalMediaConstraints(micDeviceId));
+  } catch (error) {
+    const name = error instanceof Object && 'name' in error ? error.name : '';
+    const missing = name === 'OverconstrainedError' || name === 'NotFoundError';
+    if (micDeviceId === '' || !missing) throw error;
+    return navigator.mediaDevices.getUserMedia(rehearsalMediaConstraints());
+  }
 }

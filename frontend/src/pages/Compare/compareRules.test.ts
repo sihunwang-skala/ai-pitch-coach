@@ -104,15 +104,29 @@ describe('발표 점수', () => {
     expect(itemScoreRows(pair)[0]).toMatchObject({ from: 66, to: 74, delta: null });
     expect(bestRound([first, updated])).toBeNull();
     expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
+    // 선은 끊지 않고, 기준이 바뀌는 곳만 점선 토막
     expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
-      [
-        { index: 0, score: 69 },
-        { index: 1, score: 74 },
-      ],
-      [
-        { index: 2, score: 78 },
-        { index: 3, score: 80 },
-      ],
+      {
+        comparable: true,
+        points: [
+          { index: 0, score: 69 },
+          { index: 1, score: 74 },
+        ],
+      },
+      {
+        comparable: false,
+        points: [
+          { index: 1, score: 74 },
+          { index: 2, score: 78 },
+        ],
+      },
+      {
+        comparable: true,
+        points: [
+          { index: 2, score: 78 },
+          { index: 3, score: 80 },
+        ],
+      },
     ]);
   });
 
@@ -122,7 +136,34 @@ describe('발표 점수', () => {
     expect(scoreDelta(pair)).toBeNull();
     expect(itemScoreRows(pair)[0].delta).toEqual({ text: '+8', tone: 'good' });
     expect(bestRound([first, partial])).toBeNull();
-    expect(scoreSegments([first, partial])).toEqual([]);
+    expect(scoreSegments([first, partial])).toEqual([
+      {
+        comparable: false,
+        points: [
+          { index: 0, score: 69 },
+          { index: 1, score: third.total100 },
+        ],
+      },
+    ]);
+  });
+});
+
+describe('scoreSegments', () => {
+  it('점수 없는 회차는 건너뛰고 앞뒤 점을 바로 이음', () => {
+    const middleMissing = [first, { ...second, total100: null }, third];
+    expect(scoreSegments(middleMissing)).toEqual([
+      {
+        comparable: true,
+        points: [
+          { index: 0, score: 69 },
+          { index: 2, score: third.total100 },
+        ],
+      },
+    ]);
+  });
+
+  it('점수가 하나뿐이면 선이 없음', () => {
+    expect(scoreSegments([first])).toEqual([]);
   });
 });
 

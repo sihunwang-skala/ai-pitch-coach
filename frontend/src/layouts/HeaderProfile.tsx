@@ -6,6 +6,7 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useToast } from '@/hooks/useToast';
 import { signOut } from '@/lib/session';
 import { paths } from '@/paths';
+import { NotificationSettingsDialog } from '@/pages/Settings/components/NotificationSettingsDialog';
 import { HeaderNotifications } from './HeaderNotifications';
 
 const LOGOUT_FAILED_MESSAGE = '로그아웃하지 못했어요. 다시 시도해 주세요';
@@ -15,6 +16,7 @@ export function HeaderProfile() {
   const navigate = useNavigate();
   const { toast, showToast } = useToast();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isNoticeOpen, setIsNoticeOpen] = useState(false); // 알림 설정 창
   if (user === null) return null;
 
   // 서버가 로그아웃을 확인해 준 뒤에만 로그인 화면으로 감. 실패하면 로그인된 채로 두고 다시 누를 수 있게
@@ -38,9 +40,12 @@ export function HeaderProfile() {
         role={user.role}
         email={user.email}
         accountSettingsTo={paths.accountSettings()}
-        notificationSettingsTo={paths.notificationSettings()}
+        onOpenNotificationSettings={() => setIsNoticeOpen(true)}
         onLogout={() => void handleLogout()}
       />
+      {isNoticeOpen && (
+        <NotificationSettingsDialog userId={user.userId} onClose={() => setIsNoticeOpen(false)} />
+      )}
       {toast !== null && <Toast message={toast} />}
     </>
   );

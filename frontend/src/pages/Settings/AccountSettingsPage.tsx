@@ -32,7 +32,7 @@ export function AccountSettings({ user }: { user: CurrentUser }) {
   const [isWithdrawing, setIsWithdrawing] = useState(false); // 탈퇴 확인 창이 열려 있는지
 
   return (
-    <PageHero title="계정 설정">
+    <PageHero title="계정 설정" centered>
       <div className={styles.column}>
         <ProfileSection user={user} onSaved={() => showToast('이름을 바꿨어요')} />
         {hasPassword(user.provider) && (

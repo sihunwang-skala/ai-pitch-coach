@@ -126,6 +126,13 @@
   background: var(--color-danger-bg);
 }
 
+/* 알림 설정 창의 스위치 묶음 (창 제목 아래) */
+.switchList {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-3);
+}
+
 /* 알림 설정 한 줄: 이름 + 오른쪽 스위치 */
 .switchRow {
   display: flex;

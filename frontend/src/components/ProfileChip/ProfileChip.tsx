@@ -10,7 +10,7 @@ interface ProfileChipProps {
   role: string;
   email: string;
   accountSettingsTo?: string; // '계정 설정' 화면 주소. 없으면 그 줄이 꺼진 채로 보임
-  notificationSettingsTo?: string; // '알림 설정' 화면 주소. 없으면 그 줄이 꺼진 채로 보임
+  onOpenNotificationSettings?: () => void; // '알림 설정' 창 열기. 없으면 그 줄이 꺼진 채로 보임
   onLogout?: () => void; // 없으면 로그아웃 줄이 꺼진 채로 보임
 }
 
@@ -19,7 +19,7 @@ export function ProfileChip({
   role,
   email,
   accountSettingsTo,
-  notificationSettingsTo,
+  onOpenNotificationSettings,
   onLogout,
 }: ProfileChipProps) {
   return (
@@ -40,7 +40,10 @@ export function ProfileChip({
       <MenuItem to={accountSettingsTo} disabled={accountSettingsTo === undefined}>
         계정 설정
       </MenuItem>
-      <MenuItem to={notificationSettingsTo} disabled={notificationSettingsTo === undefined}>
+      <MenuItem
+        onClick={onOpenNotificationSettings}
+        disabled={onOpenNotificationSettings === undefined}
+      >
         알림 설정
       </MenuItem>
       <MenuItem tone="danger" disabled={onLogout === undefined} onClick={onLogout}>

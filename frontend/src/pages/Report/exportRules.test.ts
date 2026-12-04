@@ -281,8 +281,10 @@ describe('종합 평가 — 글자만 복사 (W-B7)', () => {
     expect(text).not.toContain('4. ');
     expect(text).toContain('[측정 보류] 상체가 화면에 다 들어오지 않아 손짓은 재지 못했어요');
     expect(text).toContain('설득형 기준 확인 항목');
-    expect(text).toContain('- [확인됨] 요청을 분명히 말함\n  “이번 사업을 저희에게 맡겨 주십시오”');
-    expect(text).toContain('- [안 됨] 요청의 근거를 숫자로 댐');
+    expect(text).toContain('- [충족] 요청을 분명히 말함\n  “이번 사업을 저희에게 맡겨 주십시오”');
+    expect(text).toContain(
+      '- [미충족] 요청의 근거를 숫자로 댐\n  근거 숫자를 요청 앞뒤에서 찾지 못했어요',
+    );
   });
 
   it('청중 참여형: 질문 뒤 쉼 0초·양수·못 잼, P2 판단 보류 설명', () => {

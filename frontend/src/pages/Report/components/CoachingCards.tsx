@@ -3,12 +3,14 @@
 //   칸 = 아이콘 · 분류(핵심 문장·발표 톤·군말 …) · 시각 / 굵은 행동 제목 / 회색 한 문장 / (고른 목표 결과)
 //        / 엔진이 본 것 · 확실도(작은 회색 글씨) / 구간 듣기 >
 //   가장 먼저 고칠 첫 칸만 왼쪽에 굵은 청록 선. '다시 연습하기'는 첫 칸 문장을 다시 말하기(W-F4)로 엶
+// 맨 왼쪽 칸은 이번 발표 점수 (회차별 종합 점수 카드를 지우고 여기로 합침, 12/4 QA 24번 인서 님)
 // 메시지 ID(M1)·엔진 용어(측정/관찰)·단서 개수는 쓰지 않음. 제목·분류는 장면 종류별 규칙(coachingRules), LLM 안 씀
 import { useId, type ReactNode } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { formatClock } from '@/utils/duration';
 import { type CoachingCard, type CoachingIcon, coachingCards } from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
+import { ScoreSummary } from './ScoreSummary';
 import styles from './CoachingCards.module.css';
 
 interface CoachingCardsProps {
@@ -35,21 +37,24 @@ export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingC
           </button>
         )}
       </header>
-      {screen.cards.length === 0 ? (
-        <p className={styles.empty}>이번 회차에서 짚을 장면을 찾지 못했어요.</p>
-      ) : (
-        <ol className={styles.columns}>
-          {screen.cards.map((card, index) => (
-            <FixColumn
-              key={card.key}
-              card={card}
-              isFirst={index === 0}
-              canSeek={canSeek}
-              onSeek={onSeek}
-            />
-          ))}
-        </ol>
-      )}
+      <div className={styles.body}>
+        <ScoreSummary score={report.score} />
+        {screen.cards.length === 0 ? (
+          <p className={styles.empty}>이번 회차에서 짚을 장면을 찾지 못했어요.</p>
+        ) : (
+          <ol className={styles.columns}>
+            {screen.cards.map((card, index) => (
+              <FixColumn
+                key={card.key}
+                card={card}
+                isFirst={index === 0}
+                canSeek={canSeek}
+                onSeek={onSeek}
+              />
+            ))}
+          </ol>
+        )}
+      </div>
       {screen.holds.length > 0 && (
         <ul className={styles.holds} aria-label="측정 보류">
           {screen.holds.map((hold) => (

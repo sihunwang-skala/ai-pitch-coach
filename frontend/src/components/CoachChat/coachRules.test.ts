@@ -6,6 +6,7 @@ import {
   openerQuestion,
   refSourceLabel,
   shouldCloseOnPointerDown,
+  typeStep,
 } from './coachRules';
 
 describe('insertSentence', () => {
@@ -125,5 +126,16 @@ describe('shouldCloseOnPointerDown', () => {
     expect(shouldCloseOnPointerDown(null, panel)).toBe(false);
     expect(shouldCloseOnPointerDown(outside, null)).toBe(false);
     expect(shouldCloseOnPointerDown(removed, panel)).toBe(false);
+  });
+});
+
+describe('typeStep', () => {
+  it('짧은 답은 한 글자씩', () => {
+    expect(typeStep(30)).toBe(1);
+  });
+
+  it('긴 답은 정해진 시간 안에 끝나게 여러 글자씩', () => {
+    expect(typeStep(250)).toBe(3);
+    expect(typeStep(0)).toBe(1);
   });
 });

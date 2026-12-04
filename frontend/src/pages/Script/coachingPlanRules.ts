@@ -48,7 +48,7 @@ export function visibleCandidates(plan: CoachingPlanView): CoachingCandidate[] {
   );
 }
 
-export type PlanState = 'loading' | 'error' | 'hidden' | 'empty' | 'open' | 'selected';
+export type PlanState = 'loading' | 'error' | 'hidden' | 'open' | 'selected';
 
 export function planState(
   plan: CoachingPlanView | undefined,
@@ -58,6 +58,7 @@ export function planState(
   if (plan === undefined) return isError ? 'error' : 'loading';
   if (plan.slideNo !== slideNo) return 'hidden';
   if (plan.selected !== null) return 'selected';
-  if (visibleCandidates(plan).length === 0) return 'empty';
+  // 추천할 행동이 없으면 그 메시지 칸을 숨김 — '추천할 행동이 없어요'만 덩그러니 뜨던 것 (12/4 QA 8번)
+  if (visibleCandidates(plan).length === 0) return 'hidden';
   return 'open';
 }

@@ -179,7 +179,7 @@ export function mockCancelAttempt(attemptId: number): Promise<void> {
   return delay(undefined);
 }
 
-// 회차별 종합 점수 예시 (지금 회차 점은 mockGetReport가 붙임)
+// 회차별 종합 점수 예시 — 화면은 바로 앞 회차와의 차이(▲ 5점 2회차보다)만 씀 (지금 회차 점은 mockGetReport가 붙임)
 const MOCK_SCORE_HISTORY: ReportScorePoint[] = [
   { attemptId: 1, attemptNo: 1, total100: 69 },
   { attemptId: 2, attemptNo: 2, total100: 74 },

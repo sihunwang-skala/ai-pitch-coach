@@ -2,7 +2,7 @@
 // 맨 위 카드: '리포트 만드는 중' + 그동안 할 일 버튼 / 그 아래: 질의응답 리포트 카드들이 들어갈 자리를 회색으로 (빛이 지나감)
 // 마지막 연습의 답을 채점하는 동안(GRADING) 보여 줌. 채점이 끝나면 QaReportPage가 리포트로 바꿈
 // 회색 자리의 배치는 피그마 v5 '질의응답 리포트 · 채점 중 (GRADING)': 평가위원 카드 여섯 → 이번 질의응답 전체 →
-// 질문과 꼬리질문 (그 카드 안에 답하지 못한 질문 · 다음 연습에 다시 나오는 질문)
+// 질문과 꼬리질문 (그 카드 안에 답하지 못한 질문 · 다음 연습에 다시 나오는 질문 수 한 줄)
 import { useNavigate } from 'react-router';
 import { isQaLocked } from '@/pages/Qa/qaLock';
 import shared from '@/pages/Rehearsal/shared.module.css';
@@ -17,7 +17,6 @@ const QUESTION_ROWS = 4; // 왼쪽 질문 목록 줄 수 — 셋째 줄은 고�
 const SELECTED_ROW = 2;
 const LEGEND_BONES = 4; // 오른쪽 범례 (답변마다 · 맞음 · 부분 맞음 · 틀림 · 모름)
 const MISSED_ROWS = 2; // 답하지 못한 질문
-const COMING_ROWS = 3; // 다음 연습에 다시 나오는 질문
 // 오른쪽 대화: [위원 머리글 → 질문 말풍선 + 동그라미] → 답변 말풍선 → 판정 칩 · 시간, 두 번
 const TALK_TURNS: { ask: string; reply: string }[] = [
   { ask: '46%', reply: '68%' },
@@ -188,26 +187,22 @@ export function QaReportSkeleton() {
             <span className={`${skeleton.bone} ${styles.boneButton} ${styles.boneButtonEnd}`} />
           </div>
           {Array.from({ length: MISSED_ROWS }, (_, key) => (
-            <PanelRow key={key} withCheck />
-          ))}
-        </div>
-
-        <div className={styles.panel}>
-          <span className={`${skeleton.bone} ${styles.boneLine} ${styles.boneHalf}`} />
-          {Array.from({ length: COMING_ROWS }, (_, key) => (
             <PanelRow key={key} />
           ))}
         </div>
+
+        {/* 다음 연습에 다시 나오는 질문: 수만 알리는 한 줄 (12/4 QA 21번) */}
+        <span className={`${skeleton.bone} ${styles.boneLine} ${styles.boneHalf}`} />
       </div>
     </div>
   );
 }
 
-// 답하지 못한 질문 · 다시 나오는 질문의 흰 줄: (체크 칸) · 질문과 작은 글 · 오른쪽 칩
-function PanelRow({ withCheck = false }: { withCheck?: boolean }) {
+// 답하지 못한 질문의 흰 줄: 체크 칸 · 질문과 작은 글 · 오른쪽 칩
+function PanelRow() {
   return (
     <div className={styles.panelRow}>
-      {withCheck && <span className={`${skeleton.bone} ${styles.boneCheck}`} />}
+      <span className={`${skeleton.bone} ${styles.boneCheck}`} />
       <span className={styles.panelText}>
         <span className={`${skeleton.bone} ${styles.boneQuestion}`} />
         <span className={`${skeleton.bone} ${styles.boneMeta}`} />

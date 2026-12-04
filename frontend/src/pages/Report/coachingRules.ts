@@ -462,14 +462,27 @@ export function contextLabel(context: string[] | undefined): string {
 
 // ── 상세: 유형별 확인 항목 (structure 항목의 checks) ──
 
+export type CheckStatus = '충족' | '미충족' | '판단 보류';
+
 export interface CheckRow {
   id: string;
   label: string;
-  status: '확인됨' | '안 됨' | '판단 보류';
+  status: CheckStatus;
   tone: 'good' | 'bad' | 'neutral';
   quote: string | null; // 근거로 잡은 말. 없으면 null
+  reason: string | null; // 충족으로 보지 않은 이유 (엔진 rejected). 없으면 null
   wait: string | null; // P1: 질문 뒤 쉼. 그 칸이 없는 항목은 null
   note: string | null; // P2 보류 등 덧붙일 설명
+}
+
+const CHECK_TONE: Record<CheckStatus, CheckRow['tone']> = {
+  충족: 'good',
+  미충족: 'bad',
+  '판단 보류': 'neutral',
+};
+
+function checkStatus(pass: boolean | null): CheckStatus {
+  return pass === true ? '충족' : pass === false ? '미충족' : '판단 보류';
 }
 
 function waitText(sec: number | null): string {
@@ -483,9 +496,10 @@ export function checkRows(report: ReportWithScenes): CheckRow[] {
   return checks.map((check) => ({
     id: check.id,
     label: check.label,
-    status: check.pass === true ? '확인됨' : check.pass === false ? '안 됨' : '판단 보류',
-    tone: check.pass === true ? 'good' : check.pass === false ? 'bad' : 'neutral',
+    status: checkStatus(check.pass),
+    tone: CHECK_TONE[checkStatus(check.pass)],
     quote: check.quote.trim() === '' ? null : check.quote,
+    reason: check.pass === true || check.rejected.trim() === '' ? null : check.rejected,
     // 칸이 아예 없으면(undefined) 그 항목은 쉼을 재는 항목이 아님
     wait: check.waitAfterSec === undefined ? null : waitText(check.waitAfterSec),
     note:
@@ -493,6 +507,19 @@ export function checkRows(report: ReportWithScenes): CheckRow[] {
         ? '혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.'
         : null,
   }));
+}
+
+// 확인 항목 머리 오른쪽의 개수 (0개인 상태는 뺌) 예) 충족 1 · 미충족 1
+export function checkSummary(
+  rows: CheckRow[],
+): { status: CheckStatus; tone: CheckRow['tone']; count: number }[] {
+  return (Object.keys(CHECK_TONE) as CheckStatus[])
+    .map((status) => ({
+      status,
+      tone: CHECK_TONE[status],
+      count: rows.filter((row) => row.status === status).length,
+    }))
+    .filter((part) => part.count > 0);
 }
 
 // ── 상세: 메시지별 결과 (메시지마다 시각 또는 보류 사유, 고른 목표, '이 문장 다시 말하기') ──

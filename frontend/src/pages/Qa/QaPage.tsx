@@ -35,6 +35,8 @@ import {
   getEnding,
   getRemainingSec,
   isPracticeRunning,
+  isTimeShort,
+  shouldEndOnTimeUp,
   type QaEnding,
   type QaPhase,
 } from './qaSession';
@@ -237,9 +239,11 @@ function Qa({ proposalId }: { proposalId: number }) {
   const isTimeUp = remainingSec === 0;
 
   // 남은 시간이 0이 되면 연습을 자동으로 끝냄 (답하는 중이었어도 끝냄 — 실제 질의응답도 시간이 되면 끊김)
+  // AI 평가위원이 말하는 중이면 그 말이 끝난 뒤에 끝냄 (말 도중에 창이 뜨지 않게, 12/4 QA 20번)
+  const endsNow = shouldEndOnTimeUp(state, isTimeUp);
   useEffect(() => {
-    if (isRunning && isTimeUp) end();
-  }, [isRunning, isTimeUp, end]);
+    if (endsNow) end();
+  }, [endsNow, end]);
 
   // 연습 끝내기를 눌러 '정말 끝낼까요?' 창이 떠 있는지. 시작한 동안에만 열림 (시간이 다 돼 끝나면 창도 사라짐)
   const [isEndAsked, setIsEndAsked] = useState(false);
@@ -305,7 +309,9 @@ function Qa({ proposalId }: { proposalId: number }) {
                 <span className={`${shared.chip} ${shared.bad} ${styles.recChip}`}>녹음 중</span>
               )}
               {phase !== 'ended' && (
-                <span className={styles.timeLeft}>
+                <span
+                  className={`${styles.timeLeft} ${isRunning && isTimeShort(remainingSec) ? styles.timeShort : ''}`}
+                >
                   <TimeClock fraction={remainingSec / (practiceMin * 60)} />
                   <span className={styles.hidden}>남은 시간</span>
                   <strong>{formatClock(remainingSec)}</strong>
