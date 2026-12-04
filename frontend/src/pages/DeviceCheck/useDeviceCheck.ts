@@ -11,6 +11,7 @@ interface DeviceCheck {
   cameraLabel: string | null; // 장치 이름 (예: 'FaceTime HD 카메라')
   micLabel: string | null;
   micLevel: number; // 마이크 소리 크기 0~1
+  release: () => void; // 녹화를 끝내고 이 화면에 남을 때 장치를 끔
   retry: () => void; // 권한을 바꾼 뒤 다시 확인
 }
 
@@ -85,6 +86,11 @@ export function useDeviceCheck(): DeviceCheck {
     };
   }, [stream]);
 
+  function release() {
+    stream?.getTracks().forEach((track) => track.stop());
+    setStream(null);
+  }
+
   const retry = useCallback(() => {
     setStatus('checking');
     setRetryCount((value) => value + 1);
@@ -99,6 +105,7 @@ export function useDeviceCheck(): DeviceCheck {
     cameraLabel: stream?.getVideoTracks()[0]?.label ?? null,
     micLabel: stream?.getAudioTracks()[0]?.label ?? null,
     micLevel: stream === null ? 0 : micLevel,
+    release,
     retry,
   };
 }

@@ -65,7 +65,7 @@ public interface ObjectStorage {
             long written = 0;
             for (int count; (count = source.read(buffer)) != -1;) {
                 if (count > maxBytes - written) {
-                    throw new IOException("Document exceeds download limit");
+                    throw new java.io.EOFException("Object exceeds byte limit");
                 }
                 output.write(buffer, 0, count);
                 written += count;

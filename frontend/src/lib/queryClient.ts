@@ -1,11 +1,28 @@
-// src/lib/queryClient.ts — 앱 전체에서 하나만 쓰는 QueryClient와 기본 옵션
+// src/lib/queryClient.ts — 로그인 세션별 QueryClient와 기본 옵션
 import { QueryClient } from '@tanstack/react-query';
 
-export const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1, // 기본 3번 → 디버깅 헷갈려서 1번으로
-      refetchOnWindowFocus: false, // 창 돌아올 때 자동 재요청 끔
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        refetchOnWindowFocus: false,
+      },
     },
-  },
-});
+  });
+}
+
+export let queryClient = createQueryClient();
+let queryClientVersion = 0;
+
+export function getQueryClientVersion() {
+  return queryClientVersion;
+}
+
+export function resetQueryClient() {
+  const previous = queryClient;
+  queryClient = createQueryClient();
+  queryClientVersion += 1;
+  void previous.cancelQueries();
+  previous.clear();
+}

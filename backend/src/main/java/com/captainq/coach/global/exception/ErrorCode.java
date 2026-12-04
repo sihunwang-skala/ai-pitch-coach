@@ -53,6 +53,7 @@ public enum ErrorCode {
     SLIDES_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "파일이 너무 커요. 발표 자료는 300MB까지 올릴 수 있어요"),
     // 백엔드로 바로 보내는 multipart(예전 문서 올리기·분석 시작의 timeline)가 application.yaml 한도(50MB)를 넘음.
     // 문서 올리기 한도(300MB)와 숫자가 달라서 문서 크기 오류와 따로 둠 (화면의 문서 올리기는 S3로 바로 가서 여기 안 걸림)
+    UPLOAD_SIZE_MISMATCH(HttpStatus.PAYLOAD_TOO_LARGE, "발급된 업로드 용량을 초과했어요"),
     MULTIPART_UPLOAD_BUSY(HttpStatus.TOO_MANY_REQUESTS, "다른 업로드를 받고 있어요. 잠시 뒤에 다시 시도해 주세요"),
     MULTIPART_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보낸 파일이 너무 커요. 서버로 바로 보내는 파일은 50MB까지예요"),
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
@@ -61,6 +62,8 @@ public enum ErrorCode {
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 맞지 않아요"),
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
     FORBIDDEN_ORIGIN(HttpStatus.FORBIDDEN, "허용되지 않은 곳에서 온 요청이에요"), // CSRF 막기 (OriginCheckFilter)
+    LOGIN_RATE_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "잠시 뒤 다시 로그인해 주세요"),
+    DOCUMENT_UPLOAD_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "문서 업로드 예약 한도에 도달했어요"),
     SIGNUP_DISABLED(HttpStatus.FORBIDDEN, "지금은 새로 가입할 수 없어요"), // 운영에서 가입을 꺼 둠 (auth.signup-enabled)
     // 계정 설정 (QA 피드백 16번). 비밀번호 확인 실패는 401이 아니라 400 — 프론트가 401을 '로그인이 끝남'으로 읽지 않게
     PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "비밀번호가 맞지 않아요"),
@@ -113,6 +116,7 @@ public enum ErrorCode {
     QA_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "그 질의응답 연습의 리포트를 찾을 수 없어요"),
     QA_TALK_CHANGED(HttpStatus.CONFLICT, "발표가 바뀌었어요. 새 질의응답 리포트를 열고 다시 시도해 주세요"),
     QA_TALK_GONE(HttpStatus.CONFLICT, "질의응답 서버가 다시 켜져 이 연습을 잊었어요. 질의응답 연습을 한 번 더 시작하면 다음 연습 질문을 고를 수 있어요"),
+    LIVE_AUDIO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "음성 조각은 최대 34초까지 보낼 수 있어요"),
     LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),

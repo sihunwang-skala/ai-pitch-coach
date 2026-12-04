@@ -3,7 +3,7 @@ import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   deleteScriptImport,
-  getScript,
+  syncScript,
   importScript,
   rewriteScriptSlide,
   updateScriptSlide,
@@ -56,7 +56,7 @@ export function useScriptQuery(proposalId: number) {
   const wait = useRef<ImageWait | null>(null);
   return useQuery({
     queryKey: queryKeys.script(proposalId),
-    queryFn: () => getScript(proposalId),
+    queryFn: () => syncScript(proposalId),
     refetchInterval: (query) => {
       const next = nextImagePoll(query.state.data, wait.current, Date.now());
       wait.current = next.wait;

@@ -1,10 +1,13 @@
 package com.captainq.coach.live;
 
+import com.captainq.coach.global.exception.BusinessException;
+import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.live.dto.LiveChunkResponse;
 import com.captainq.coach.live.dto.LiveEndRequest;
 import com.captainq.coach.live.dto.LiveSessionResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -16,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
 
 // 녹화 중 실시간 받아쓰기 → Q&A (12/1 시훈 님). 제안 아래에 둠: 배포 인그레스가 /api/proposals/** 를 Spring으로 보냄
 @Tag(name = "실시간 받아쓰기")
@@ -40,7 +45,14 @@ public class LiveController {
     @Operation(summary = "녹화 중 음성 조각 하나 (offset = 녹화 시작부터 초) — 받아 적은 단어를 돌려줌")
     @PostMapping(value = "/{liveId}/chunks", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     public ResponseEntity<LiveChunkResponse> chunk(@PathVariable Long proposalId, @PathVariable String liveId,
-                                                   @RequestParam double offset, @RequestBody byte[] pcm) {
+                                                   @RequestParam double offset, HttpServletRequest request) throws IOException {
+        if (request.getContentLengthLong() > LiveQaRelay.MAX_BYTES) {
+            throw new BusinessException(ErrorCode.LIVE_AUDIO_TOO_LARGE);
+        }
+        byte[] pcm = request.getInputStream().readNBytes(LiveQaRelay.MAX_BYTES + 1);
+        if (pcm.length > LiveQaRelay.MAX_BYTES) {
+            throw new BusinessException(ErrorCode.LIVE_AUDIO_TOO_LARGE);
+        }
         return ResponseEntity.ok(liveQaRelay.receiveChunk(proposalId, liveId, offset, pcm));
     }
 

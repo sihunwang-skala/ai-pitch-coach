@@ -42,6 +42,17 @@ import static org.mockito.Mockito.when;
 // 녹화 중 받아쓰기 → Q&A 중계 (Q&A 순서: start·문서 재료 → chunk(구간) → end, 겹침 정리·문장 확정은 엔진 #154)
 class LiveQaRelayTest {
 
+    @Test
+    void sessionChargesOnceAndAllowsRecorderOverlap() {
+        var now = java.time.LocalDateTime.now();
+        var session = LiveSession.opened(null, "recorder");
+        assertThat(session.admitChunk(0, 30, 960000, now)).isTrue();
+        assertThat(session.admitChunk(27.5, 57.5, 960000, now)).isFalse();
+        session.finishChunk(30);
+        assertThat(session.admitChunk(0, 30, 960000, now)).isFalse();
+        assertThat(session.admitChunk(27.5, 57.5, 960000, now)).isTrue();
+    }
+
     private static final java.util.UUID REQUEST = java.util.UUID.randomUUID();
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final byte[] TEN_SECONDS = new byte[320_000]; // 16kHz 모노 PCM16 10초
@@ -241,7 +252,7 @@ class LiveQaRelayTest {
         assertThatThrownBy(() -> relay.receiveChunk(7L, "abc123", 0, TEN_SECONDS))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_UNAVAILABLE);
-        verify(liveSessionService).recordFailure(7L, "abc123");
+        verify(liveSessionService).recordFailure(eq(7L), eq("abc123"), anyDouble());
         verify(liveSessionService, never()).recordChunk(any(), any(), anyDouble());
     }
 

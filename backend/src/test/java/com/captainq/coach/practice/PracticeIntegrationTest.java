@@ -32,6 +32,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -371,9 +372,15 @@ class PracticeIntegrationTest {
         assertThat(objectStorage.get(analyzedKey)).isEqualTo(AUDIO);
         ArgumentCaptor<EnginePracticeRequest> sent = ArgumentCaptor.forClass(EnginePracticeRequest.class);
         verify(engineClient).requestPractice(anyString(), sent.capture());
-        assertThat(sent.getValue().audioUrl()).isEqualTo(objectStorage.createDownloadUrl(analyzedKey));
-        mvc.perform(get(practicesPath() + "/" + practiceId + "/audio").cookie(owner))
-                .andExpect(jsonPath("$.url").value(objectStorage.createDownloadUrl(analyzedKey)));
+        String playback = JsonPath.read(mvc.perform(get(practicesPath() + "/" + practiceId + "/audio").cookie(owner))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.url");
+        for (String url : List.of(sent.getValue().audioUrl(), playback)) {
+            byte[] audio = mvc.perform(get(URI.create(url)).cookie(owner))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(audio).isEqualTo(AUDIO);
+        }
     }
 
     @Test

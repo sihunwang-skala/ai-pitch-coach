@@ -20,10 +20,10 @@ import { api } from './client';
 // 개발 서버에서 .env에 VITE_USE_MOCK=true를 넣었을 때만 가짜 데이터 사용 (빌드 결과에는 들어가지 않음)
 const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true';
 
-// 장마다의 스크립트와 키워드. 발표 자료를 올리기 전이면 slides가 빈 배열
-export function getScript(proposalId: number): Promise<ScriptView> {
+// 저장된 스크립트를 현재 발표 자료와 맞춘 뒤 사용함.
+export function syncScript(proposalId: number): Promise<ScriptView> {
   if (USE_MOCK) return mockGetScript(proposalId);
-  return api<ScriptView>(`/api/proposals/${proposalId}/script`);
+  return api<ScriptView>(`/api/proposals/${proposalId}/script/sync`, { method: 'POST' });
 }
 
 // 한 장의 글을 text로 바꾸고, 바뀐 화면 전체 값을 돌려받음

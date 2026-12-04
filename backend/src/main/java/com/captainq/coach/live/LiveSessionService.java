@@ -87,10 +87,22 @@ public class LiveSessionService {
         return new LiveState(session.isQaStarted(), session.getNextSince());
     }
 
+    @Transactional
+    public void reserveChunk(Long proposalId, String liveId, double offset, double end, int bytes) {
+        LiveSession session = getSession(proposalId, liveId, true);
+        LocalDateTime now = LocalDateTime.now();
+        if (session.isEnded() || session.getExternalAiConsentedAt().isBefore(now.minusHours(1))) {
+            throw new BusinessException(ErrorCode.LIVE_SESSION_ENDED);
+        }
+        if (!session.admitChunk(offset, end, bytes, now)) throw new BusinessException(ErrorCode.LIVE_SESSION_LIMIT);
+    }
+
     // 받아 적은 조각 하나: 수·녹화 길이를 남김. 줄을 잠그고 함 (조각 요청이 겹쳐도 수가 맞게)
     @Transactional
     public void recordChunk(Long proposalId, String liveId, double chunkEnd) {
-        getSession(proposalId, liveId, true).recordChunk(chunkEnd);
+        LiveSession session = getSession(proposalId, liveId, true);
+        session.finishChunk(chunkEnd);
+        session.recordChunk(chunkEnd);
     }
 
     @Transactional
@@ -105,8 +117,10 @@ public class LiveSessionService {
     }
 
     @Transactional
-    public void recordFailure(Long proposalId, String liveId) {
-        getSession(proposalId, liveId, true).recordFailure();
+    public void recordFailure(Long proposalId, String liveId, double end) {
+        LiveSession session = getSession(proposalId, liveId, true);
+        session.finishChunk(end);
+        session.recordFailure();
     }
 
     /**
