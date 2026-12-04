@@ -1,5 +1,6 @@
-// pages/Landing/ScrollStory.tsx — 랜딩 '네 단계' 스크롤 장면 (시안 B)
-// 왼쪽 글을 내리는 동안 오른쪽 화면은 멈춰 있고, 단계가 바뀔 때마다 그 단계 화면으로 서서히 바뀜 (자료 → 스크립트 → 리허설 → 리포트)
+// pages/Landing/ScrollStory.tsx — 랜딩 '한 흐름' 스크롤 장면 (시안 D)
+// 왼쪽 글을 내리는 동안 오른쪽 화면은 멈춰 있고, 단계가 바뀔 때마다 그 단계 화면으로 서서히 바뀜
+// (자료 → 스크립트 → 리허설 → 질의응답 · 꼬리질문 → 리포트)
 // 움직임은 CSS(스크롤 타임라인)만 씀. 지원하지 않는 브라우저 · 움직임 줄이기 설정 · 좁은 화면에서는 단계마다 화면이 글 아래 그대로 나옴
 // 화면 안의 제안·파일·키워드·숫자는 모두 가상 예시 (목 데이터와 같은 내용)
 import type { ReactNode } from 'react';
@@ -49,7 +50,19 @@ const STEPS: Step[] = [
     screen: <RehearsalScreen />,
   },
   {
-    label: '4 · 리포트',
+    label: '4 · 질의응답 연습',
+    title: (
+      <>
+        AI 평가위원이 묻고
+        <br />
+        꼬리질문으로 파고들어요
+      </>
+    ),
+    text: '답이 부족하면 같은 위원이 더 자세히 · 근거 · 검증을 이어서 물어요. 음성으로 답하면 돼요.',
+    screen: <QaScreen />,
+  },
+  {
+    label: '5 · 리포트',
     title: (
       <>
         점수와 함께
@@ -189,6 +202,40 @@ export function RehearsalScreen() {
             <span className={styles.memoText}>개인정보는 ISMS-P 기준으로…</span>
           </div>
         </div>
+      </div>
+      <div className={`${styles.panel} ${styles.wave}`}>
+        {WAVE.map((value, index) => (
+          <span
+            key={index}
+            className={index % 3 === 0 ? styles.waveBarStrong : styles.waveBar}
+            style={{ height: `${value}%` }}
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
+// 질의응답 화면 — 목 데이터의 보안·법규 위원 문답과 같은 내용
+function QaScreen() {
+  return (
+    <>
+      <div className={`${styles.panel} ${styles.bar}`}>
+        <strong>질의응답 연습 · 보안·법규 위원</strong>
+        <span className={styles.rec}>
+          <span className={styles.recDot} />
+          듣는 중
+        </span>
+      </div>
+      <div className={styles.panel}>
+        <p className={styles.panelSub}>질문</p>
+        <p className={styles.panelTitle}>개인정보 보호 인증은 갖고 있나요?</p>
+        <p className={styles.answer}>나 · 네, 보안 인증을 보유하고 있고 매년 심사를 받습니다.</p>
+      </div>
+      <div className={`${styles.panel} ${styles.followup}`}>
+        <span className={styles.chipMissed}>꼬리질문 1 · 더 자세히</span>
+        <p className={styles.panelTitle}>접속 기록은 얼마나 보관하나요?</p>
+        <p className={styles.answer}>나 · 1년 보관합니다.</p>
       </div>
       <div className={`${styles.panel} ${styles.wave}`}>
         {WAVE.map((value, index) => (

@@ -1,5 +1,6 @@
-/* 랜딩 페이지 · 시안 D '하늘색 첫 화면 + 받침대 위 화면' — 흰 바탕, 첫 화면만 위에서 아래로 옅어지는 청록 하늘,
-   제목은 가는 글씨 + 명조 굵은 글씨, 짙은 초록 카드 두 장, 강조는 모래색 점 하나 */
+/* 랜딩 페이지 · 시안 D '발표부터 꼬리질문까지 원큐에' — 흰 바탕, 첫 화면만 위에서 아래로 옅어지는 청록 하늘,
+   글꼴은 본문과 같은 Noto Sans KR 하나만: 제목은 굵게(800) + 자간을 좁혀 한 덩어리로, 둘째 줄만 청록.
+   가는 글씨 · 명조를 섞지 않고, 숫자는 같은 폭(tabular). 짙은 초록 카드 두 장, 강조는 모래색 점 하나 */
 .page {
   position: relative;
   display: flex;
@@ -11,22 +12,29 @@
   word-break: keep-all;
 }
 
-.thin {
+.line {
   display: block;
-  font-weight: var(--font-weight-light);
 }
 
-.bold {
+/* 둘째 줄 — 청록 */
+.accent {
   display: block;
-  font-weight: var(--font-weight-heavy);
+  color: var(--color-primary);
 }
 
-/* 강조 줄 — 명조 굵은 글씨 */
-.serif {
-  display: block;
-  font-family: var(--font-family-serif);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: -0.04em;
+/* 글 안에서 한 구절만 청록 */
+.accentInline {
+  color: var(--color-primary);
+}
+
+/* 큰 제목 공통 — 굵게, 자간 좁게 */
+.heroTitle,
+.sectionTitle,
+.onecue,
+.statement,
+.ctaTitle {
+  font-size: var(--font-landing-section);
+  line-height: 1.25;
 }
 
 .dot {
@@ -77,55 +85,42 @@
   height: 240px;
 }
 
-/* 맨 위 알약 줄 — 양옆은 작은 태그, 가운데는 하는 일 네 가지 */
-.tagRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-4);
+/* 맨 위 알약 줄 — 한 흐름으로 이어지는 단계 다섯 개 */
+.flowRow {
+  display: flex;
+  justify-content: center;
   width: 100%;
   padding: 0 var(--space-landing-x);
   box-sizing: border-box;
 }
 
-.tagGroup {
+.flow {
   display: flex;
-  gap: var(--space-1-5);
-}
-
-.tagGroup:last-child {
-  justify-content: flex-end;
-}
-
-.tag {
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  font-size: var(--font-base);
-  color: var(--color-header);
-}
-
-.segment {
-  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
   gap: var(--space-1);
   padding: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
 }
 
-.segmentItem,
-.segmentOn {
+.flowItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   padding: var(--space-1) var(--space-3-5);
   border-radius: var(--radius-pill);
   font-size: var(--font-base);
+  font-weight: var(--font-weight-medium);
   color: var(--color-header);
 }
 
-.segmentOn {
-  background: var(--color-header);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-on-primary);
-  box-shadow: var(--shadow-landing-pill);
+/* 단계 사이 화살표 */
+.flowArrow {
+  align-self: center;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .heroMain {
@@ -139,11 +134,9 @@
 }
 
 .heroTitle {
-  margin: 0;
   font-size: var(--font-landing-display);
-  line-height: 1.12;
-  letter-spacing: -0.035em;
-  color: var(--color-header);
+  line-height: 1.15;
+  color: var(--color-text);
 }
 
 .heroText {
@@ -301,20 +294,54 @@
 }
 
 .sectionTitle {
-  margin: 0;
   font-size: var(--font-landing-section);
   line-height: 1.2;
-  letter-spacing: -0.03em;
-  color: var(--color-header);
+  color: var(--color-text);
 }
 
-/* 올리고 · 말해 보고 · 고쳐요 — 왼쪽 원(스크롤하면 그려짐) + 오른쪽 큰 낱말 세 줄 */
+/* 따로따로 vs 원큐 — 왼쪽 줄 그은 준비 목록 + 큰 한마디, 오른쪽 원(스크롤하면 그려지며 단계가 차례로 켜짐) */
 .orbitSection {
   display: grid;
-  grid-template-columns: var(--size-landing-orbit) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--size-landing-orbit);
   align-items: center;
   gap: var(--space-landing-gap);
   padding: var(--space-landing-section) var(--space-landing-x) 0;
+}
+
+.onecueSide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.scattered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-landing-lead);
+  color: var(--color-text-muted);
+}
+
+.scattered s {
+  text-decoration-color: var(--color-sand);
+  text-decoration-thickness: 2px;
+}
+
+.onecue {
+  font-size: var(--font-landing-verb);
+  line-height: 1.1;
+  color: var(--color-text);
+}
+
+.onecueText {
+  max-width: 520px;
+  margin: 0;
+  font-size: var(--font-landing-lead);
+  line-height: 1.7;
+  color: var(--color-text-sub);
 }
 
 .orbit {
@@ -346,10 +373,10 @@
 
 .arcLine {
   stroke: var(--color-header);
-  stroke-width: 6;
+  stroke-width: 5;
   stroke-linecap: round;
   stroke-dasharray: 100;
-  stroke-dashoffset: 28;
+  stroke-dashoffset: 0;
 }
 
 .orbitCore {
@@ -368,11 +395,9 @@
   height: auto;
 }
 
+/* 원 둘레의 단계 다섯 개 — 맨 위에서 시계 방향으로 72도씩 */
 .orbitChip {
   position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
   padding: var(--space-2) var(--space-3-5);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-pill);
@@ -382,45 +407,38 @@
   white-space: nowrap;
   color: var(--color-header);
   box-shadow: var(--shadow-landing-note);
+  transform: translate(-50%, -50%);
 }
 
-.orbitChipTop {
-  top: 0;
+.orbitChipKey {
+  border-color: var(--color-sand);
+  background: var(--color-sand-soft);
+  color: var(--color-sand-ink);
+}
+
+.orbitChip1 {
+  top: 4%;
   left: 50%;
-  transform: translate(-30%, -50%);
 }
 
-.orbitChipBottom {
-  top: 59%;
-  left: 5%;
-  transform: translate(-40%, -50%);
+.orbitChip2 {
+  top: 35.8%;
+  left: 93.7%;
 }
 
-.verbsSide {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
+.orbitChip3 {
+  top: 87.2%;
+  left: 77%;
 }
 
-.verbs {
-  margin: 0;
-  font-size: var(--font-landing-verb);
-  font-weight: var(--font-weight-light);
-  line-height: 1.08;
-  letter-spacing: -0.04em;
-  color: var(--color-header);
+.orbitChip4 {
+  top: 87.2%;
+  left: 23%;
 }
 
-.verb {
-  display: block;
-}
-
-.verbsText {
-  max-width: 520px;
-  margin: 0;
-  font-size: var(--font-landing-lead);
-  line-height: 1.7;
-  color: var(--color-text-sub);
+.orbitChip5 {
+  top: 35.8%;
+  left: 6.3%;
 }
 
 /* 기능 — 크기가 다른 카드 네 장 */
@@ -500,11 +518,6 @@
   letter-spacing: -0.02em;
 }
 
-.cardTitle .thin,
-.cardTitle .bold {
-  display: inline;
-}
-
 .script {
   margin: 0;
   padding: var(--space-4-5);
@@ -543,10 +556,13 @@
 
 /* 짙은 카드의 큰 한마디 + 원큐 알약 */
 .statement {
-  margin: 0;
   font-size: var(--font-landing-section);
   line-height: 1.15;
-  letter-spacing: -0.03em;
+}
+
+.cardDark .accent,
+.cta .accent {
+  color: var(--color-hero-light);
 }
 
 .cardTextOnDark {
@@ -664,7 +680,8 @@
 .bigCount {
   margin: 0;
   font-size: var(--font-landing-big);
-  font-weight: var(--font-weight-light);
+  font-weight: var(--font-weight-heavy);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   letter-spacing: -0.04em;
 }
@@ -710,7 +727,6 @@
   position: absolute;
   top: calc(-1 * var(--space-4));
   right: var(--space-6);
-  font-family: var(--font-family-serif);
   font-size: var(--font-landing-quote-mark);
   font-weight: var(--font-weight-bold);
   line-height: 1;
@@ -728,14 +744,55 @@
   color: var(--color-header);
 }
 
-.quote {
+/* 질문 → 내 답 → 꼬리질문 → 내 답 */
+.thread {
   position: relative;
-  max-width: 88%;
-  margin: auto 0 0;
-  font-size: var(--font-landing-section-sm);
-  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  max-width: 85%;
+  font-size: var(--font-dialog-title);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.45;
   letter-spacing: -0.02em;
-  color: var(--color-header);
+  color: var(--color-text);
+}
+
+.askFollow {
+  margin-top: var(--space-2);
+  padding-left: var(--space-4);
+  border-left: 3px solid var(--color-sand);
+}
+
+.askLabel,
+.askLabelFollow {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0;
+  color: var(--color-text-muted);
+}
+
+.askLabelFollow {
+  color: var(--color-sand-ink);
+}
+
+.reply {
+  align-self: flex-end;
+  max-width: 75%;
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  font-size: var(--font-lead);
+  color: var(--color-text-sub);
 }
 
 /* 시작하기 — 가운데 정렬 짙은 띠 */
@@ -808,7 +865,7 @@
   gap: var(--space-5);
 }
 
-/* 스크롤 연출 (지원하는 브라우저만) — 카드는 떠오르고, 원은 그려지고, 낱말은 차례로 짙어짐 */
+/* 스크롤 연출 (지원하는 브라우저만) — 카드는 떠오르고, 원이 그려지며 둘레의 단계가 차례로 켜짐 */
 @supports (animation-timeline: view()) {
   .rise {
     animation: rise linear both;
@@ -829,31 +886,37 @@
   .arcLine {
     animation: draw linear both;
     animation-timeline: --landing-orbit;
-    animation-range: entry 40% cover 55%;
+    animation-range: cover 10% cover 50%;
   }
 
-  .orbitChipBottom {
-    animation: chip-in linear both;
+  .orbitChip2,
+  .orbitChip3,
+  .orbitChip4,
+  .orbitChip5 {
+    animation: chip-on linear both;
     animation-timeline: --landing-orbit;
-    animation-range: entry 40% cover 55%;
   }
 
-  .verb {
-    animation: lit linear both;
-    animation-timeline: view();
+  .orbitChip2 {
+    animation-range: cover 10% cover 18%;
   }
 
-  .verb1 {
-    animation-range: entry 60% cover 35%;
+  .orbitChip3 {
+    animation-range: cover 10% cover 26%;
   }
 
-  .verb2 {
-    animation-range: cover 30% cover 45%;
+  .orbitChip4 {
+    animation-range: cover 10% cover 34%;
   }
 
-  .verb3 {
-    animation-range: cover 40% cover 55%;
+  .orbitChip5 {
+    animation-range: cover 10% cover 42%;
   }
+}
+
+/* 처음 화면 알약 — 2초씩 차례로 짙어짐 (시간으로 도는 것, 10초 한 바퀴) */
+.flowItem {
+  animation: flow-on 10s infinite;
 }
 
 @keyframes rise {
@@ -881,26 +944,30 @@
     stroke-dashoffset: 100;
   }
   to {
-    stroke-dashoffset: 28;
+    stroke-dashoffset: 0;
   }
 }
 
-@keyframes chip-in {
+@keyframes chip-on {
   0%,
-  80% {
-    opacity: 0;
+  85% {
+    opacity: 0.3;
   }
   100% {
     opacity: 1;
   }
 }
 
-@keyframes lit {
-  from {
-    opacity: 0.2;
+@keyframes flow-on {
+  0%,
+  18% {
+    background: var(--color-header);
+    color: var(--color-on-primary);
   }
-  to {
-    opacity: 1;
+  22%,
+  100% {
+    background: transparent;
+    color: var(--color-header);
   }
 }
 
@@ -908,8 +975,8 @@
   .rise,
   .roundBar,
   .arcLine,
-  .orbitChipBottom,
-  .verb {
+  .orbitChip,
+  .flowItem {
     animation: none;
   }
 
@@ -922,7 +989,7 @@
 
 /* 태블릿 이하 */
 @media (max-width: 1100px) {
-  .tagRow,
+  .flowRow,
   .section,
   .orbitSection,
   .ctaWrap {
@@ -939,22 +1006,13 @@
     padding: var(--space-6) var(--space-8);
   }
 
-  .tagRow {
-    display: flex;
-    justify-content: center;
-  }
-
-  .tagGroup {
-    display: none;
-  }
-
   .orbitSection {
     grid-template-columns: 1fr;
     justify-items: center;
     text-align: center;
   }
 
-  .verbsSide {
+  .onecueSide {
     align-items: center;
   }
 
@@ -971,7 +1029,7 @@
 
 /* 휴대폰 */
 @media (max-width: 760px) {
-  .tagRow,
+  .flowRow,
   .section,
   .orbitSection,
   .ctaWrap {
@@ -982,11 +1040,6 @@
   .facts {
     margin-right: var(--space-4);
     margin-left: var(--space-4);
-  }
-
-  .segment {
-    flex-wrap: wrap;
-    justify-content: center;
   }
 
   .heroMain {
@@ -1015,17 +1068,21 @@
     font-size: var(--font-base);
   }
 
-  .verbs {
+  .onecue {
     font-size: var(--font-landing-verb-sm);
+  }
+
+  .ask {
+    max-width: none;
+    font-size: var(--font-lg);
+  }
+
+  .reply {
+    max-width: 90%;
   }
 
   .quoteCard {
     padding: var(--space-6);
-  }
-
-  .quote {
-    max-width: none;
-    font-size: var(--font-landing-lead);
   }
 
   .cta {

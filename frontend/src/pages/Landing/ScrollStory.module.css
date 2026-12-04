@@ -1,9 +1,9 @@
-/* 랜딩 '네 단계' 스크롤 장면 — 왼쪽 글 네 칸(각 640px), 오른쪽은 멈춰 있는 화면 한 장에 단계 화면 네 겹 */
+/* 랜딩 '한 흐름' 스크롤 장면 — 왼쪽 글 다섯 칸, 오른쪽은 멈춰 있는 화면 한 장에 단계 화면 다섯 겹 */
 .story {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
   gap: 64px;
-  timeline-scope: --landing-s1, --landing-s2, --landing-s3, --landing-s4;
+  timeline-scope: --landing-s1, --landing-s2, --landing-s3, --landing-s4, --landing-s5;
 }
 
 .steps {
@@ -34,6 +34,10 @@
 
 .step4 {
   view-timeline-name: --landing-s4;
+}
+
+.step5 {
+  view-timeline-name: --landing-s5;
 }
 
 /* 단계 이름표 — 네모 점이 붙은 작은 알약 */
@@ -361,8 +365,28 @@
 
 .scoreMax {
   font-size: calc(var(--font-landing-score) / 2.2);
-  font-weight: var(--font-weight-light);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-muted);
+}
+
+/* 질의응답 화면 — 내 답변 · 꼬리질문 칸 */
+.answer {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.followup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin-left: var(--space-6);
+  border-color: var(--color-sand);
+}
+
+.followup .panelTitle {
+  margin: 0;
 }
 
 /* 스크롤 연출 — 단계 글이 화면 가운데를 지나는 동안 그 단계 화면이 보이고, 앞뒤 단계와 서서히 겹쳐 바뀜 */
@@ -383,8 +407,13 @@
   }
 
   .layer4 {
-    animation: show-last linear both;
+    animation: show linear both;
     animation-timeline: --landing-s4;
+  }
+
+  .layer5 {
+    animation: show-last linear both;
+    animation-timeline: --landing-s5;
   }
 
   .tick1 {
@@ -405,6 +434,11 @@
   .tick4 {
     animation: tick linear both;
     animation-timeline: --landing-s4;
+  }
+
+  .tick5 {
+    animation: tick linear both;
+    animation-timeline: --landing-s5;
   }
 }
 
@@ -461,6 +495,26 @@
     width: 18px;
     background: var(--color-primary-border);
   }
+}
+
+/* 질의응답 화면 — 내 답변 · 꼬리질문 칸 */
+.answer {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.followup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin-left: var(--space-6);
+  border-color: var(--color-sand);
+}
+
+.followup .panelTitle {
+  margin: 0;
 }
 
 /* 스크롤 연출이 없으면(지원 안 함 · 움직임 줄이기 · 좁은 화면) 멈춘 화면 대신 단계마다 글 아래에 화면 */

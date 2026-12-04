@@ -106,7 +106,6 @@
 
   /* 글자 */
   --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
-  --font-family-serif: 'Noto Serif KR', serif; /* 랜딩 제목 강조 줄 */
   --font-2xs: 10px; /* 단계 번호 */
   --font-xs: 11px; /* 프로필 역할·이메일 */
   --font-sm: 12px; /* 칩·안내 문구 */
@@ -203,7 +202,6 @@
   --size-landing-demo: 1040px; /* 흐름 데모 너비 */
   --size-landing-stage: 300px; /* 흐름 데모 장면 높이 */
   --radius-landing-preview: 28px; /* 흐름 데모 · 시작하기 띠 모서리 */
-  --font-weight-light: 300; /* 랜딩 큰 제목의 가는 줄 */
   --font-weight-heavy: 800; /* 랜딩 큰 제목의 굵은 줄 */
   --color-sand-ink: #7a4a12; /* 모래색 바탕 위 글자 (빠진 키워드 표시) */
   --size-landing-button: 48px; /* 랜딩 큰 버튼 높이 */
