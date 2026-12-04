@@ -176,7 +176,8 @@ public class AttemptService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
         video.assignTimelineKey(timelineKey);
         attempt.markAnalyzing(engineReportId);
-        dailyUsageLimiter.recordUsed(UsageFeature.ANALYSIS); // 실제로 접수된 것만 셈 (같은 트랜잭션이라 저장이 실패하면 같이 되돌아감)
+        dailyUsageLimiter.recordUsed(UsageFeature.ANALYSIS);
+        dailyUsageLimiter.recordAnalysisForAccount(attempt.getProposal().getOwnerId());
         return AttemptStatusResponse.from(attempt);
     }
 
@@ -207,6 +208,10 @@ public class AttemptService {
         }
         // 한 사람이 팀 전체 자리를 다 차지하지 않게 사용자별로도 셈 (보안 점검 #37). 주인 없는 옛 제안(로그인 전)은 팀 한도만
         Long ownerId = attempt.getProposal().getOwnerId();
+        if (ownerId != null) {
+            dailyUsageLimiter.checkAnalysisForAccount(ownerId, attemptRepository.countFreshClaimsByOwner(
+                    ownerId, AttemptStatus.UPLOADING, now.minus(claimTimeout)));
+        }
         if (ownerId != null && attemptRepository.countAnalysesInFlightByOwner(ownerId, AttemptStatus.ANALYZING,
                 AttemptStatus.UPLOADING, now.minus(claimTimeout)) >= analysisProperties.maxInFlightPerUser()) {
             throw new BusinessException(ErrorCode.ANALYSIS_QUEUE_FULL, USER_BUSY_MESSAGE);

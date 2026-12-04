@@ -48,6 +48,7 @@ class DailyUsageLimiterTest {
                         "--spring.jpa.show-sql=false",
                         "--analysis.poll-interval-ms=3600000", // 시험 중에 서버 주기 확인(엔진 호출)이 돌지 않게
                         "--usage.daily-limit.coach=2",
+                        "--usage.account-daily-limit.coach=1",
                         "--usage.daily-limit.key-message-auto=0");
         limiter = app.getBean(DailyUsageLimiter.class);
     }
@@ -117,6 +118,28 @@ class DailyUsageLimiterTest {
 
         limiter.refundIfNotRunning(UsageFeature.COACH, day, new BusinessException(ErrorCode.COACH_UNAVAILABLE));
         assertThat(limiter.usedOn(UsageFeature.COACH, day)).isEqualTo(1);
+    }
+
+    @Test
+    void accountExhaustionLeavesTeamUsageAvailableToOtherAccounts() {
+        var context = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            context.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                    new com.captainq.coach.auth.AuthPrincipal(701L, com.captainq.coach.auth.AuthProvider.EMAIL),
+                    null, List.of()));
+            LocalDate day = limiter.use(UsageFeature.COACH);
+            assertThatThrownBy(() -> limiter.use(UsageFeature.COACH))
+                    .isInstanceOf(BusinessException.class).hasMessage("이 계정의 오늘 AI 사용 한도를 모두 썼어요");
+            assertThat(limiter.usedOn(UsageFeature.COACH, day)).isEqualTo(1);
+
+            context.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                    new com.captainq.coach.auth.AuthPrincipal(702L, com.captainq.coach.auth.AuthProvider.EMAIL),
+                    null, List.of()));
+            limiter.use(UsageFeature.COACH);
+            assertThat(limiter.usedOn(UsageFeature.COACH, day)).isEqualTo(2);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 
     private static int rejectedOn(UsageFeature feature, LocalDate day) {
