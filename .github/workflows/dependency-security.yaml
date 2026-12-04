@@ -1,0 +1,139 @@
+name: Dependency Security
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'frontend/pnpm-lock.yaml'
+      - 'ai/**/requirements*.txt'
+      - 'backend/**/*.gradle*'
+      - '**/Dockerfile*'
+      - '.github/workflows/dependency-security.yaml'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'frontend/pnpm-lock.yaml'
+      - 'ai/**/requirements*.txt'
+      - 'backend/**/*.gradle*'
+      - '**/Dockerfile*'
+      - '.github/workflows/dependency-security.yaml'
+  schedule:
+    - cron: '17 21 * * 0'
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'Optional team GHCR image reference pinned to its SHA-256 digest'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  OSV_SCANNER_IMAGE: ghcr.io/google/osv-scanner:v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0
+
+  SYFT_IMAGE: docker.io/anchore/syft:v1.40.0@sha256:11a68ff5cd49a1579e1f05b061a96edf0a5add161ea5f38d62fc979704c46918
+
+jobs:
+  source:
+    name: Lockfile vulnerability report
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Scan npm and Python dependencies
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-reports"
+          report_dir="$RUNNER_TEMP/dependency-reports"
+          status=0
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$report_dir:/reports" \
+            "$OSV_SCANNER_IMAGE" scan source --no-resolve --format json \
+            --output-file /reports/lockfile-findings.json \
+            -L /src/frontend/pnpm-lock.yaml \
+            -L /src/ai/analysis-engine/requirements.lock.txt \
+            -L /src/ai/qa-lab/deploy/requirements-service.txt || status=$?
+          case "$status" in
+            0) echo 'Source scan completed.' ;;
+            1) echo '::warning title=Dependency findings::Review the lockfile report artifact.' ;;
+            *) exit "$status" ;;
+          esac
+          test -s "$report_dir/lockfile-findings.json"
+
+      - name: Upload report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lockfile-vulnerability-report
+          path: ${{ runner.temp }}/dependency-reports/lockfile-findings.json
+          retention-days: 14
+
+  image:
+    name: Image vulnerability report and SBOM
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.image != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Download team image by digest
+        id: archive
+        shell: bash
+        env:
+          TEAM_IMAGE: ${{ inputs.image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ ! "$TEAM_IMAGE" =~ ^ghcr\.io/skala4finalg3-1/(backend|frontend|analysis-engine|qa-service|whisper-gpu)@sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::Provide a team image matching the required digest format.'
+            exit 1
+          fi
+          docker_config="$(mktemp -d)"
+          trap 'rm -rf "$docker_config"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker --config "$docker_config" login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+          docker --config "$docker_config" pull --platform linux/amd64 "$TEAM_IMAGE"
+          docker image save -o "$RUNNER_TEMP/team-image.tar" "$TEAM_IMAGE"
+
+      - name: Scan image
+        shell: bash
+        run: |
+          report_dir="$RUNNER_TEMP/image-reports"
+          mkdir -p "$report_dir"
+          status=0
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/team-image.tar:/image.tar:ro" -v "$report_dir:/reports" \
+            "$OSV_SCANNER_IMAGE" scan image --archive /image.tar \
+            --format json --output-file /reports/image-findings.json || status=$?
+          case "$status" in
+            0) ;;
+            1) echo '::warning title=Image dependency findings::Review the image report artifact.' ;;
+            *) exit "$status" ;;
+          esac
+          test -s "$report_dir/image-findings.json"
+
+      - name: Generate CycloneDX inventory
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        shell: bash
+        run: |
+          report_dir="$RUNNER_TEMP/image-reports"
+          mkdir -p "$report_dir"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --tmpfs /scratch:rw,nosuid,nodev,mode=1777 -e TMPDIR=/scratch -e XDG_CACHE_HOME=/scratch \
+            -e SYFT_CHECK_FOR_APP_UPDATE=false \
+            -v "$RUNNER_TEMP/team-image.tar:/image.tar:ro" -v "$report_dir:/reports" \
+            "$SYFT_IMAGE" scan docker-archive:/image.tar -o cyclonedx-json=/reports/image.cdx.json
+          test -s "$report_dir/image.cdx.json"
+
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-vulnerability-report-and-sbom
+          path: ${{ runner.temp }}/image-reports/
+          retention-days: 14
