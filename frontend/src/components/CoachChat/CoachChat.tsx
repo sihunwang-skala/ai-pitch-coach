@@ -25,6 +25,7 @@ import { useLocation } from 'react-router';
 import { MAX_COACH_QUESTION } from '@/api/coach';
 import { Toast } from '@/components/Toast/Toast';
 import { useToast } from '@/hooks/useToast';
+import { coachDataNotice } from '@/lib/aiDataNotice';
 import { COACH_SUGGESTIONS } from '@/pages/Report/reportRules';
 import {
   useAskCoachMutation,
@@ -80,6 +81,7 @@ export function CoachChat({
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const isLocked = proposalId === null;
+  const dataNoticeId = useId();
   const ask = useAskCoachMutation(proposalId ?? 0, attemptId); // 잠겼으면 부르지 않음
   const insert = useInsertSuggestionMutation(proposalId ?? 0);
   const { toast, showToast } = useToast();
@@ -293,6 +295,7 @@ export function CoachChat({
   // 500자는 서버·엔진 한도
   const form = (
     <form onSubmit={handleSubmit}>
+      <p id={dataNoticeId} className={styles.dataNotice}>{coachDataNotice(attemptId !== null)}</p>
       <div className={styles.inputBox}>
         <input
           ref={inputRef}
@@ -302,6 +305,7 @@ export function CoachChat({
           maxLength={MAX_COACH_QUESTION}
           placeholder={placeholder}
           aria-label="AI 코치에게 물을 질문"
+          aria-describedby={dataNoticeId}
           disabled={isLocked}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={handleKeyDown}

@@ -10,6 +10,7 @@ import { CoachChat } from '@/components/CoachChat/CoachChat';
 import { findLatestDone } from '@/components/CoachChat/coachRules';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
+import { scriptDataNotice } from '@/lib/aiDataNotice';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { paths } from '@/paths';
 import { useAttemptsQuery } from '@/queries/attempts';
@@ -256,7 +257,7 @@ function Script({ proposalId }: { proposalId: number }) {
         (blankCount > count
           ? ` 한 번에 ${MAX_DRAFT_SLIDES}장까지라 나머지 ${blankCount - count}장은 다시 눌러 주세요.`
           : '') +
-        ' 계속할까요?',
+        ` ${scriptDataNotice} 계속할까요?`,
     );
     if (!ok) return;
     setDraftError(null);
@@ -374,6 +375,7 @@ function Script({ proposalId }: { proposalId: number }) {
               slides={slides}
               currentNo={current.slideNo}
               advice={keywordAdvice}
+              hasReport={coachBasis !== null}
               isBusy={isInsertBusy || isRewriting}
               errorMessage={keywordError ?? insertKeyword.error?.message ?? null}
               onAsk={handleAskKeyword}

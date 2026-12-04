@@ -5,6 +5,7 @@
 // 키워드 글자만 넣는 [N장에 키워드만 넣기]
 // 묻기와 넣기는 ScriptPage가 함. 이 카드는 받은 상태(advice)를 그리기만 함
 import { useState } from 'react';
+import { coachDataNotice, scriptDataNotice } from '@/lib/aiDataNotice';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { CoachSuggestion, ScriptKeyword, ScriptSlide } from '@/types/api';
 import {
@@ -23,6 +24,7 @@ interface KeywordCheckCardProps {
   keywords: ScriptKeyword[];
   slides: ScriptSlide[];
   currentNo: number; // 지금 쓰는 장 (추천을 못 받았을 때 넣을 장을 못 찾으면 여기에)
+  hasReport: boolean;
   advice: KeywordAdvice | null; // 마지막으로 물은 키워드의 추천 상태
   isBusy: boolean; // 넣는 중이거나 AI가 고치는 중이면 넣기 버튼을 끔
   errorMessage: string | null; // 넣지 못했을 때 문구
@@ -32,6 +34,7 @@ interface KeywordCheckCardProps {
 }
 
 export function KeywordCheckCard({
+  hasReport,
   keywords,
   slides,
   currentNo,
@@ -126,6 +129,11 @@ export function KeywordCheckCard({
         </span>
       </header>
 
+      {showPlaces && hasMissing && (
+        <p className={styles.dataNotice}>
+          {coachDataNotice(hasReport)} ‘키워드만 넣기’로 다듬을 때는 {scriptDataNotice}
+        </p>
+      )}
       <ul className={styles.checks}>
         {sortMissingFirst(keywords).map((keyword) => {
           const included = isIncluded(keyword);

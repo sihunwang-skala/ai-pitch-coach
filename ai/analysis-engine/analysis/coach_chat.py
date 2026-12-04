@@ -22,6 +22,7 @@ from .script import GESTURES
 
 MAX_QUESTION = 500  # 질문 글자 수 상한: 대화창 한 칸에 쓰는 질문 길이로 넉넉히. 근거 기록 없음(설계값)
 MAX_REFS = 3        # 답 하나에 붙이는 발표자 말 인용 수. 화면에서 카드 3개 안쪽. 설계값
+MAX_PROMPT_TOKENS = 8_000
 OUT_TOKENS = 800    # 답 길이 상한(3~6문장 + 인용 3개에 충분). 설계값
 MAX_IMPROVE = 8     # 리포트 요약에 넣는 고칠 점 구간 수(많으면 질문과 무관한 것이 답을 흐림). 설계값
 MAX_SUGGESTION = 300  # 추천 문장 글자 수 상한: 한 장에 넣을 1~2문장(약 60초 분량 300자 = 1초 5자 기준)이면 충분. 설계값
@@ -490,7 +491,7 @@ def ask(report, question, warn=None, project=None, history=None):
     head = "\n".join([summary(report)] + _history_lines(streaks))
     # 칸 이름을 글 바꾸기(replace)로 채우지 않는다(#리뷰 3): 질문·제목에 "[발표 자료]"가 들어 있으면 자료가 질문 칸에 들어간다
     fixed = f"[리포트 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n\n[전사문]\n"  # 토큰 셈용(자료·전사문 빼고 같은 글)
-    room = llm.budget(OUT_TOKENS, SYSTEM) - llm.est_tokens(fixed)
+    room = min(MAX_PROMPT_TOKENS, llm.budget(OUT_TOKENS, SYSTEM)) - llm.est_tokens(fixed)
     if room <= 0:
         raise llm.InputTooLong("리포트 요약과 질문만으로 입력 한도를 넘음")
     # 발표 건 자료는 남는 자리의 MATERIAL_SHARE까지(전사문이 없으면 전부), 쓰고 남은 자리를 전사문에
@@ -619,7 +620,7 @@ def ask_project(project, question, warn=None, history=None):
     streaks = message_streaks(history or [], project.get("messages") or [])
     head = project_summary(project, streaks)
     fixed = f"[발표 건 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n"
-    room = llm.budget(OUT_TOKENS, SYSTEM_PROJECT) - llm.est_tokens(fixed)
+    room = min(MAX_PROMPT_TOKENS, llm.budget(OUT_TOKENS, SYSTEM_PROJECT)) - llm.est_tokens(fixed)
     if room <= 0:
         raise llm.InputTooLong("발표 건 요약과 질문만으로 입력 한도를 넘음")
     mat, mat_trimmed, sources = materials(project, question, room)
