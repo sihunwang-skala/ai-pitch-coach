@@ -123,7 +123,7 @@ jobs:
           push: true
           tags: ghcr.io/skala4finalg3-1/${{ matrix.service }}:${{ github.sha }}
           cache-from: type=gha,scope=g3-1-${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=g3-1-${{ matrix.service }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=g3-1-${{ matrix.service }}
 
   update-manifests:
     needs: build
