@@ -43,7 +43,7 @@ class CoachingPlanServiceTest {
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final MessageCoachingPlanRepository planRepository = mock(MessageCoachingPlanRepository.class);
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
-    private final CoachingPlanStore store = new CoachingPlanStore(planRepository, proposalRepository, jsonMapper);
+    private final CoachingPlanStore store = new CoachingPlanStore(planRepository, proposalRepository, jsonMapper, contextReader);
     private final CoachingPlanService service =
             new CoachingPlanService(engineMessageIds, contextReader, engineClient, proposalRepository, store);
 
@@ -51,12 +51,29 @@ class CoachingPlanServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(proposalRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(proposal));
         when(proposalRepository.findById(5L)).thenReturn(Optional.of(proposal));
         when(proposalRepository.getReferenceById(5L)).thenReturn(proposal);
         when(proposal.getEngineProjectId()).thenReturn("p1");
         when(engineMessageIds.textOf(5L, "M4")).thenReturn(Optional.of("무중단 전환"));
         when(contextReader.read(5L, "M4", "무중단 전환")).thenReturn(Optional.of(CONTEXT));
         when(planRepository.save(any(MessageCoachingPlan.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void 늦은_이전_판본의_후보가_새_선택을_덮지_않음() {
+        CoachingContext newer = new CoachingContext("무중단 전환", 7, SCRIPT, "전환 절차", "r2");
+        MessageCoachingPlan saved = saved(newer, CoachingPlanKind.PAUSE);
+        when(contextReader.read(5L, "M4", "무중단 전환"))
+                .thenReturn(Optional.of(CONTEXT), Optional.of(newer));
+        engineSuggests(new Candidate("PAUSE", "한 박자 쉬기", "저희는 무중단 전환 절차를"));
+
+        assertThatThrownBy(() -> service.get(5L, "M4"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.COACHING_PLAN_STALE);
+        assertThat(saved.getRevision()).isEqualTo("r2");
+        assertThat(saved.getSelectedKind()).isEqualTo(CoachingPlanKind.PAUSE);
     }
 
     // ── 조회 ──

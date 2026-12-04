@@ -45,6 +45,8 @@ public enum ErrorCode {
     SCRIPT_REWRITE_REJECTED(HttpStatus.BAD_REQUEST, "AI가 이 장의 글을 고칠 수 없어요. 글이 비었거나 너무 길지 않은지 확인해 주세요"),
     SCRIPT_REWRITE_TOO_LONG(HttpStatus.CONTENT_TOO_LARGE, "스크립트가 AI가 한 번에 읽을 수 있는 길이를 넘었어요. 글을 줄여 주세요"),
     // 발표 대본 올리기 (12/3): 장을 나눌 발표 자료가 없음 · 읽을 수 없는 형식 · 글이 없음
+    SCRIPT_SOURCE_CHANGED(HttpStatus.CONFLICT, "발표 자료가 바뀌었어요. 화면을 새로 열고 다시 저장해 주세요"),
+    SCRIPT_SLIDES_NOT_READY(HttpStatus.CONFLICT, "발표 자료의 장을 아직 준비하지 못했어요. 자료를 확인한 뒤 대본을 다시 올려 주세요"),
     SCRIPT_IMPORT_NO_SLIDES(HttpStatus.CONFLICT, "발표 자료(PPT·PDF)를 먼저 올려 주세요. 대본을 장마다 나눠 넣으려면 장 수가 필요해요"),
     SCRIPT_IMPORT_UNSUPPORTED(HttpStatus.BAD_REQUEST, "발표 대본은 txt · docx · pdf 파일만 올릴 수 있어요"),
     SCRIPT_IMPORT_EMPTY(HttpStatus.BAD_REQUEST, "대본 파일에서 글을 찾지 못했어요. 글자가 들어 있는 파일인지 확인해 주세요"),

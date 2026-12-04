@@ -1,5 +1,10 @@
 package com.captainq.coach.script;
 
+import com.captainq.coach.document.DocumentRef;
+import com.captainq.coach.document.DocumentService;
+import com.captainq.coach.document.DocumentTempFile;
+import com.captainq.coach.document.DocumentType;
+import com.captainq.coach.document.DocumentWorker;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.script.dto.ScriptImportResponse;
@@ -9,8 +14,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import com.captainq.coach.document.DocumentWorker;
-import com.captainq.coach.document.DocumentTempFile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -28,14 +31,20 @@ public class ScriptImporter {
 
     private static final int MAX_FILE_NAME_LENGTH = 255; // proposal.script_file_name 칸 길이 (V13)
 
+    private final DocumentService documentService;
     private final ScriptLoader scriptLoader;
     private final ScriptService scriptService;
     private final ScriptFileReader scriptFileReader;
 
     public ScriptImportResponse importScript(Long proposalId, MultipartFile file) {
+        DocumentRef source = documentService.findLatestRef(proposalId, DocumentType.SLIDES)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES));
         int slideCount = scriptLoader.getScript(proposalId).slides().size();
         if (slideCount == 0) {
-            throw new BusinessException(ErrorCode.SCRIPT_IMPORT_NO_SLIDES);
+            if (documentService.findLatestRef(proposalId, DocumentType.SLIDES).filter(source::equals).isEmpty()) {
+                throw new BusinessException(ErrorCode.SCRIPT_SOURCE_CHANGED);
+            }
+            throw new BusinessException(ErrorCode.SCRIPT_SLIDES_NOT_READY);
         }
         String text = DocumentWorker.admitted(() -> readFile(file));
         if (text.isBlank()) {
@@ -52,7 +61,7 @@ public class ScriptImporter {
             }
             texts.put(entry.getKey(), body);
         }
-        int filled = scriptService.importTexts(proposalId, recordName(file.getOriginalFilename()), texts);
+        int filled = scriptService.importTexts(proposalId, source, recordName(file.getOriginalFilename()), texts);
         return new ScriptImportResponse(slideCount, filled, split.splitBy().name(), split.ignored(), truncated);
     }
 
