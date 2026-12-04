@@ -30,6 +30,12 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
             + "order by case when v.timelineKey is null then 0 else 1 end, v.id")
     List<SavedRecording> savedRecordings(@org.springframework.data.repository.query.Param("proposalId") Long proposalId);
 
+    // 회차마다 분석에 쓴 영상 (timeline이 붙은 것 중 가장 최근 — 리포트 영상 다시 보기와 같은 기준)
+    // 제안 홈 '최근 연습' 썸네일에 첫 화면을 보여 주려고 회차 목록에 같이 줌 (12/4 인서 님)
+    @Query("select v.attempt.id as attemptId, max(v.id) as videoId from Video v "
+            + "where v.attempt.proposal.id = :proposalId and v.timelineKey is not null group by v.attempt.id")
+    List<SavedRecording> analyzedVideos(@Param("proposalId") Long proposalId);
+
     // 회차 하나의 영상 전체 (회차 취소 때 같이 지우려고)
     List<Video> findAllByAttemptId(Long attemptId);
 

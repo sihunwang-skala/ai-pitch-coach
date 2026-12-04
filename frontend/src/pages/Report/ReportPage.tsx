@@ -146,8 +146,13 @@ export function ReportSections({
         onSeek={onSeek}
         showPlayer={video !== null}
       />
-      {/* 유형별 핵심 결과는 첫 화면에 (#409 W-F2). 모양은 접힌 상세의 확인 항목 표와 같음 (12/4 QA 25번) */}
-      <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} summary />
+      {/* 유형별 핵심 결과는 첫 화면에 (#409 W-F2), 펼치면 공통 기준이 이어서 (12/4 인서 님) */}
+      <StrategyChecks
+        report={report}
+        canSeek={canSeek}
+        onSeek={onSeek}
+        defaultOpen={video === null}
+      />
       <ReportDetail
         report={report}
         canSeek={canSeek}

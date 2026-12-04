@@ -4,6 +4,7 @@
 // 서버는 숫자만 주고, 문구·상태는 homeRules.ts가 정함
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { videoDownloadUrl } from '@/api/videos';
 import { Button, PageHero } from '@/components';
 import { ProposalHomeSkeleton } from './components/ProposalHomeSkeleton';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
@@ -35,6 +36,8 @@ import {
   type HomeTodoItem,
 } from './homeRules';
 import styles from './ProposalHomePage.module.css';
+
+const THUMB_FRAME_SEC = 0.1; // 썸네일로 보여 줄 장면 (맨 처음 화면)
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -182,6 +185,7 @@ function RecentCard({ proposalId, attempts }: { proposalId: number; attempts: At
               aria-label={`${attempt.attemptNo}회차 리포트 영상 보기`}
             >
               <span className={styles.thumb}>
+                {attempt.videoId != null && <VideoThumb videoId={attempt.videoId} />}
                 <span className={styles.play} aria-hidden="true" />
                 {attempt.durationSec !== null && (
                   <span className={styles.duration}>
@@ -200,6 +204,29 @@ function RecentCard({ proposalId, attempts }: { proposalId: number; attempts: At
         ))}
       </ul>
     </section>
+  );
+}
+
+// 썸네일 — 그 회차 영상의 맨 처음 화면 (12/4 인서 님). 영상 앞부분만 받아 첫 장면에서 멈춰 둠
+// 받지 못하면(주소 만료 등) 숨겨서 원래 어두운 바탕이 보임. 화면 읽기 프로그램에는 링크 이름만 읽힘
+function VideoThumb({ videoId }: { videoId: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <video
+      className={styles.thumbVideo}
+      src={videoDownloadUrl(videoId)}
+      preload="metadata"
+      muted
+      playsInline
+      tabIndex={-1}
+      aria-hidden="true"
+      // 메타데이터만 받으면 화면이 비어 있는 브라우저가 있어서 첫 장면으로 살짝 옮겨 그 장면을 그리게 함
+      onLoadedMetadata={(event) => {
+        event.currentTarget.currentTime = THUMB_FRAME_SEC;
+      }}
+      onError={() => setFailed(true)}
+    />
   );
 }
 

@@ -42,6 +42,8 @@ describe('insertSentence', () => {
 
   it('끝의 줄바꿈·공백은 정리하고 붙임', () => {
     expect(insertSentence('끝 문장입니다.\n\n', '새 문장.', null)).toBe('끝 문장입니다. 새 문장.');
+    // 앞 글이 문장 끝 부호 없이 끝나면 줄을 바꿔 붙임 — 앞 문장과 한 문장처럼 이어지지 않게 (12/4 인서 님)
+    expect(insertSentence('끝 문장입니다', '새 문장.', null)).toBe('끝 문장입니다\n새 문장.');
   });
 
   it('빈 장이면 문장만', () => {

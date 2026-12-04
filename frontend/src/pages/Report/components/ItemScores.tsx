@@ -14,8 +14,10 @@ interface ItemScoresProps {
   evidence: ReportEvidence; // 펼친 아래 근거 카드 셋
   canSeek: boolean; // 영상이 있고 보여 주는 중이면 true → 근거 카드의 시각 버튼을 누를 수 있음
   onSeek: (sec: number) => void;
-  // 펼친 아래 근거 카드 셋까지 그릴지. 리포트 상세(ReportDetail)는 근거 카드를 따로 먼저 보여 줘서 false (W-F2)
+  // 펼친 아래 근거 카드 셋까지 그릴지. 리포트 상세(ReportDetail)는 근거 카드를 따로 아래에 보여 줘서 false (W-F2)
   withEvidence?: boolean;
+  // false면 여닫는 버튼 없이 처음부터 펼친 채 — 리포트 상세를 펼치면 바로 항목 카드가 보이게 (12/4 인서 님)
+  collapsible?: boolean;
 }
 
 // 상태 → 칩 색 (발표 리허설 화면과 같은 칩)
@@ -36,45 +38,58 @@ export function ItemScores({
   canSeek,
   onSeek,
   withEvidence = true,
+  collapsible = true,
 }: ItemScoresProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [opened, setIsOpen] = useState(false);
+  const isOpen = opened || !collapsible;
   const panelId = useId();
 
   return (
     <section className={`${styles.card} ${isOpen ? styles.open : ''}`}>
-      <h2 className={styles.heading}>
-        <button
-          type="button"
-          className={styles.header}
-          aria-expanded={isOpen}
-          aria-controls={panelId}
-          onClick={() => setIsOpen((open) => !open)}
-        >
-          <span className={styles.title}>
-            {withEvidence ? '항목별 점수와 근거' : '항목별 점수'}
-            {isOpen && score.total100 !== null && ` · 말하기와 참고 지표`}
-          </span>
-          {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
-          {!isOpen && (
-            <span className={styles.pills}>
-              {items.map((item) => (
-                <span
-                  key={item.key}
-                  className={`${styles.pill} ${styles[pickItemStatus(item).tone]}`}
-                >
-                  <span className={styles.pillLabel}>{item.label}</span>
-                  <span className={styles.pillScore}>
-                    {item.inTotal ? (item.score100 ?? '–') : '참고용'}
-                  </span>
-                </span>
-              ))}
+      {!collapsible && (
+        <h2 className={styles.heading}>
+          <span className={`${styles.header} ${styles.static}`}>
+            <span className={styles.title}>
+              항목별 점수{score.total100 !== null && ` · 말하기와 참고 지표`}
             </span>
-          )}
-          <span className={styles.toggle}>
-            {isOpen ? '접기 ⌃' : withEvidence ? '근거 펼쳐 보기 ⌄' : '펼쳐 보기 ⌄'}
           </span>
-        </button>
-      </h2>
+        </h2>
+      )}
+      {collapsible && (
+        <h2 className={styles.heading}>
+          <button
+            type="button"
+            className={styles.header}
+            aria-expanded={isOpen}
+            aria-controls={panelId}
+            onClick={() => setIsOpen((open) => !open)}
+          >
+            <span className={styles.title}>
+              {withEvidence ? '항목별 점수와 근거' : '항목별 점수'}
+              {isOpen && score.total100 !== null && ` · 말하기와 참고 지표`}
+            </span>
+            {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
+            {!isOpen && (
+              <span className={styles.pills}>
+                {items.map((item) => (
+                  <span
+                    key={item.key}
+                    className={`${styles.pill} ${styles[pickItemStatus(item).tone]}`}
+                  >
+                    <span className={styles.pillLabel}>{item.label}</span>
+                    <span className={styles.pillScore}>
+                      {item.inTotal ? (item.score100 ?? '–') : '참고용'}
+                    </span>
+                  </span>
+                ))}
+              </span>
+            )}
+            <span className={styles.toggle}>
+              {isOpen ? '접기 ⌃' : withEvidence ? '근거 펼쳐 보기 ⌄' : '펼쳐 보기 ⌄'}
+            </span>
+          </button>
+        </h2>
+      )}
       {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
       <div id={panelId} className={styles.panel} hidden={!isOpen}>
         <ul className={styles.tiles}>

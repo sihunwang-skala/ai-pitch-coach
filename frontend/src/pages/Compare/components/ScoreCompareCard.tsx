@@ -7,7 +7,6 @@ import {
   activeQuick,
   bestRound,
   itemScoreRows,
-  sameTotalBasis,
   scoreDelta,
   scoreSegments,
   scoreTicks,
@@ -93,9 +92,6 @@ export function ScoreCompareCard({
               <span className={`${card.chip} ${card[delta.tone]}`}>{delta.text}</span>
             )}
           </div>
-          {!sameTotalBasis(from, to) && (
-            <p>채점 기준과 총점 항목이 같은 회차만 총점 변화를 표시해요.</p>
-          )}
           <ul className={styles.items}>
             {itemScoreRows(pair).map((row) => (
               <li key={row.key} className={styles.item}>

@@ -97,8 +97,11 @@ public class AttemptService {
         }
         var saved = new java.util.HashMap<Long, Long>();
         videoRepository.savedRecordings(proposalId).forEach(row -> saved.put(row.getAttemptId(), row.getVideoId()));
+        var analyzed = new java.util.HashMap<Long, Long>(); // 분석에 쓴 영상 (홈 '최근 연습' 썸네일)
+        videoRepository.analyzedVideos(proposalId).forEach(row -> analyzed.put(row.getAttemptId(), row.getVideoId()));
         return attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(proposalId).stream()
-                .map(attempt -> AttemptSummaryResponse.from(attempt, reportAssembler.totalItems(attempt), saved.get(attempt.getId())))
+                .map(attempt -> AttemptSummaryResponse.from(attempt, reportAssembler.totalItems(attempt),
+                        saved.get(attempt.getId()), analyzed.get(attempt.getId())))
                 .toList();
     }
 

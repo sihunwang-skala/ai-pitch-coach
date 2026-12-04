@@ -4,6 +4,7 @@ import { useBlocker, useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { watchAnalysis } from '@/lib/analysisWatch';
+import { beepFor, createCountdownBeeper, type CountdownBeeper } from '@/lib/countdownBeep';
 import { createTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
@@ -137,6 +138,25 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const [isArmed, setIsArmed] = useState(false); // 발표 시작하기를 눌렀는지
   const isCounting = isCountingDown(isArmed, status, recorder.state);
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
+
+  // 카운트다운 숫자에 맞춰 '띠' 소리. 소리 장치는 '발표 시작하기'를 누를 때 만듦 (12/4 인서 님)
+  const beeperRef = useRef<CountdownBeeper | null>(null);
+  function armCountdown() {
+    beeperRef.current ??= createCountdownBeeper();
+    setIsArmed(true);
+  }
+  useEffect(() => {
+    if (!isCounting) return;
+    const tone = beepFor(countdown);
+    if (tone !== null) beeperRef.current?.play(tone);
+  }, [isCounting, countdown]);
+  useEffect(
+    () => () => {
+      beeperRef.current?.close();
+      beeperRef.current = null;
+    },
+    [],
+  );
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
   const controlInput = {
@@ -424,7 +444,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                     type="button"
                     className={shared.primary}
                     disabled={status !== 'ready'}
-                    onClick={() => setIsArmed(true)}
+                    onClick={armCountdown}
                   >
                     발표 시작하기
                   </button>

@@ -28,6 +28,30 @@ function detail(report: ReportWithScenes, defaultOpen = false) {
 }
 
 const persuasive = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
+
+// 설득형 + 공통 기준 항목 하나 (구성 체크에 R1·R2 말고 다른 항목이 섞여 옴)
+const persuasiveWithCommon: ReportWithScenes = {
+  ...persuasive,
+  items: persuasive.items.map((item) =>
+    item.key === 'structure'
+      ? {
+          ...item,
+          checks: [
+            ...(item.checks ?? []),
+            {
+              id: 'C1',
+              label: '핵심 메시지를 말로 밝힘',
+              pass: true,
+              quote: '오늘 드릴 말씀은 하나입니다',
+              rejected: '',
+              delivered: null,
+              total: null,
+            },
+          ],
+        }
+      : item,
+  ),
+};
 const engagement = withMockScenes<ReportWithScenes>(MOCK_REPORT, 2);
 
 describe('첫 화면', () => {
@@ -111,9 +135,7 @@ describe('상세', () => {
   });
 
   it('그 회차 기준의 확인 항목 — 설득형 R1·R2', () => {
-    const html = renderToStaticMarkup(
-      <StrategyChecks report={persuasive} canSeek onSeek={noop} summary />,
-    );
+    const html = renderToStaticMarkup(<StrategyChecks report={persuasive} canSeek onSeek={noop} />);
     expect(html).toContain('설득형 기준 · 핵심 결과');
     expect(html).toContain('요청을 분명히 말함');
     // 결과 · 확인 항목 · 근거 세 칸 표, 머리 오른쪽에 상태별 개수, 내부 ID(R1·R2)는 안 보임
@@ -126,9 +148,7 @@ describe('상세', () => {
   });
 
   it('청중 참여형 P1 뒤 0초·양수·못 잼, P2 판단 보류', () => {
-    const html = renderToStaticMarkup(
-      <StrategyChecks report={engagement} canSeek onSeek={noop} summary />,
-    );
+    const html = renderToStaticMarkup(<StrategyChecks report={engagement} canSeek onSeek={noop} />);
     expect(html).toContain('청중 참여형 기준 · 핵심 결과');
     expect(html).toContain('질문 뒤 2.4초 기다렸어요');
     expect(html).toContain('질문 뒤 바로 이어 말했어요 (0초)');
@@ -148,14 +168,44 @@ describe('상세', () => {
   });
 
   it('옛 리포트 — 공통 기준, 확인 항목 없음 안내', () => {
-    const html = detail(MOCK_REPORT, true);
+    const html = renderToStaticMarkup(
+      <StrategyChecks report={MOCK_REPORT} canSeek onSeek={noop} defaultOpen />,
+    );
     expect(html).toContain('공통 기준 확인 항목');
     expect(html).toContain('이 회차에는 유형별 확인 항목이 없어요.');
   });
 
-  it('숫자 대조 근거와 점수는 상세 안에', () => {
+  it('핵심 결과 카드 아래 공통 기준은 접혀 있다가 펼쳐 보기로 같은 카드 안에 이어서 (12/4 인서 님)', () => {
+    const closed = renderToStaticMarkup(
+      <StrategyChecks report={persuasiveWithCommon} canSeek onSeek={noop} />,
+    );
+    expect(closed).toMatch(
+      /<button[^>]*aria-expanded="false"[^>]*>공통 기준 펼쳐 보기 ⌄<\/button>/,
+    );
+    expect(closed).toMatch(/<div[^>]*hidden=""[^>]*>.*공통 기준 확인 항목/);
+    const open = renderToStaticMarkup(
+      <StrategyChecks report={persuasiveWithCommon} canSeek onSeek={noop} defaultOpen />,
+    );
+    expect(open.indexOf('설득형 기준 · 핵심 결과')).toBeLessThan(
+      open.indexOf('공통 기준 확인 항목'),
+    );
+    expect(open).toContain('접기 ⌃');
+    // 공통 기준은 상세에서 빠짐
+    expect(detail(persuasiveWithCommon, true)).not.toContain('공통 기준 확인 항목');
+    // 유형 항목만 있으면 펼칠 것이 없음
+    expect(
+      renderToStaticMarkup(<StrategyChecks report={persuasive} canSeek onSeek={noop} />),
+    ).not.toContain('펼쳐 보기');
+  });
+
+  it('상세를 펼치면 항목별 점수가 따로 펼치지 않아도 위에, 근거 카드 셋이 그 아래 (12/4 인서 님)', () => {
     const html = detail(persuasive, true);
-    expect(html).toContain('숫자');
-    expect(html).toContain('항목별 점수');
+    expect(html).toContain('항목별 점수 · 말하기와 참고 지표');
+    // 항목별 점수 머리는 여닫는 버튼이 아님 (펼친 상세 안에서 다시 펼치지 않음)
+    expect(html).not.toMatch(/<button[^>]*>.{0,80}항목별 점수 · 말하기와 참고 지표/);
+    expect(html.indexOf('항목별 점수 · 말하기와 참고 지표')).toBeLessThan(
+      html.indexOf('근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇'),
+    );
+    expect(html.indexOf('근거 · 빠뜨린 메시지')).toBeLessThan(html.indexOf('메시지별 결과'));
   });
 });

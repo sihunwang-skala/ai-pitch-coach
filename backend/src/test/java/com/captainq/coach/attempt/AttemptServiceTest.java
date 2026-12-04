@@ -260,6 +260,24 @@ class AttemptServiceTest {
     }
 
     @Test
+    void 회차_목록에_분석에_쓴_영상을_같이_줌_제안_홈_썸네일() {
+        Attempt done = Attempt.imported(proposal, 1, "engine-1", "0.8", 3.2, 28.7, LocalDateTime.now(), "{}");
+        org.springframework.test.util.ReflectionTestUtils.setField(done, "id", 11L);
+        Attempt uploading = Attempt.uploaded(proposal, 2);
+        org.springframework.test.util.ReflectionTestUtils.setField(uploading, "id", 12L);
+        when(proposalRepository.existsById(7L)).thenReturn(true);
+        when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(7L)).thenReturn(List.of(done, uploading));
+        VideoRepository.SavedRecording row = mock(VideoRepository.SavedRecording.class);
+        when(row.getAttemptId()).thenReturn(11L);
+        when(row.getVideoId()).thenReturn(31L);
+        when(videoRepository.analyzedVideos(7L)).thenReturn(List.of(row));
+
+        List<AttemptSummaryResponse> attempts = service.getAttempts(7L);
+
+        assertThat(attempts).extracting(AttemptSummaryResponse::videoId).containsExactly(31L, null);
+    }
+
+    @Test
     void 회차가_없는_제안은_빈_목록() {
         when(proposalRepository.findById(7L)).thenReturn(Optional.of(proposal));
         when(proposalRepository.existsById(7L)).thenReturn(true);

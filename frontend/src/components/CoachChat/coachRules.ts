@@ -5,12 +5,14 @@ import type { CoachRef } from '@/types/api';
 // - after가 지금 글에 있으면 그 문장 바로 뒤 (같은 문장이 여러 번이면 처음 것)
 // - after가 null이거나 그 사이 글을 고쳐서 없으면 장 끝 (백엔드 #192와 같은 규칙)
 // 넣는 문장 앞에는 띄어쓰기 한 칸. 빈 장이면 문장만
+// 장 끝에 붙일 때 앞 글이 문장 끝 부호로 끝나지 않으면 줄을 바꿔 붙임 — 앞 문장과 한 문장처럼 이어지지 않게 (12/4 인서 님)
 export function insertSentence(slideText: string, sentence: string, after: string | null): string {
   const text = sentence.trim();
   const index = after === null || after === '' ? -1 : slideText.indexOf(after);
   if (after === null || index === -1) {
     const body = slideText.trimEnd();
-    return body === '' ? text : `${body} ${text}`;
+    if (body === '') return text;
+    return /[.!?。…"'”’)]$/.test(body) ? `${body} ${text}` : `${body}\n${text}`;
   }
   const cut = index + after.length;
   return `${slideText.slice(0, cut)} ${text}${slideText.slice(cut)}`;

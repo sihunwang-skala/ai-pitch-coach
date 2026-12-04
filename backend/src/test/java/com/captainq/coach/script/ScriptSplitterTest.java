@@ -107,4 +107,36 @@ class ScriptSplitterTest {
         assertThat(result.texts()).containsExactly(Map.entry(1, "하나"));
         assertThat(result.ignored()).isEmpty();
     }
+
+    @Test
+    void 자료_이름을_붙인_쪽_표시와_내보내기_모양도_장_표시이고_제목은_버림() {
+        String text = """
+                PDF 1쪽 · 제안 소개
+
+                안녕하세요. 워런 스트리트 40-50번지 개발 제안을 소개하겠습니다.
+
+                PDF 2쪽 · 사업 배경
+                지역 주민의 집입니다.
+                [3장 · 마무리]
+                감사합니다.
+                """;
+        ScriptSplitter.Result result = ScriptSplitter.split(text, 3);
+
+        assertThat(result.splitBy()).isEqualTo(ScriptSplitter.SplitBy.MARKER);
+        assertThat(result.texts()).containsExactly(
+                Map.entry(1, "안녕하세요. 워런 스트리트 40-50번지 개발 제안을 소개하겠습니다."),
+                Map.entry(2, "지역 주민의 집입니다."),
+                Map.entry(3, "감사합니다."));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "PDF 파일을 열어 보시면 됩니다",
+            "PDF 2쪽에 나와 있듯이 비용이 줄었습니다"})
+    void 자료_이름으로_시작하는_본문_문장은_장_표시가_아님(String sentence) {
+        String text = "첫 문단입니다.\n\n" + sentence + "\n\n마지막 문단입니다.";
+        ScriptSplitter.Result result = ScriptSplitter.split(text, 3);
+
+        assertThat(result.splitBy()).isEqualTo(ScriptSplitter.SplitBy.ORDER);
+    }
 }

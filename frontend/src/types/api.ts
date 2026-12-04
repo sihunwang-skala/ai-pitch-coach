@@ -97,6 +97,7 @@ export interface ProposalSummary {
   // 지금 단계 — 서버가 제안 홈과 같은 규칙으로 계산 (자료 없으면 1, 리허설 전이면 3, 리허설을 했으면 4. 스크립트는 선택이라 2가 되지 않음)
   currentStep: ProposalStep;
   scriptImported: boolean; // 발표 대본을 올렸는지 — 카드의 ② 발표 스크립트에 ✓ (제안 홈 scriptImported와 같음)
+  qaPracticed: boolean; // 질의응답 연습 리포트가 있는지 — 카드의 ④ 질의응답 연습에 ✓ (제안 홈 qaPracticed와 같음)
   status: ProposalStatus; // 발표일이 지나면 COMPLETED ('지난 발표'). 발표 당일까지는 IN_PROGRESS
   latestScore: number | null; // 가장 최근 끝난 회차의 발표 점수(100점). 리허설 전이면 null
   supplementCount: number | null; // 제안서 점검(4단계) 전까지 null
@@ -170,6 +171,9 @@ export interface AttemptSummary {
   totalScore: number | null; // 분석이 끝나야 채워짐
   rubricVersion: string | null; // 점수 비교는 같은 버전끼리만
   totalItems: string[]; // 총점에 들어간 항목 id. 이 목록이 같은 회차끼리만 총점을 이음 (리포트가 없으면 [])
+  // 분석에 쓴 영상 (리포트 영상 다시 보기와 같음) — 제안 홈 '최근 연습' 썸네일의 첫 화면. 엔진에서 가져온 회차·분석 전이면 null
+  // 예전 백엔드는 칸이 없음(undefined) — null과 같이 '없음'
+  videoId?: number | null;
 }
 
 // 업로드 주소 받기 (POST /api/videos/uploads)

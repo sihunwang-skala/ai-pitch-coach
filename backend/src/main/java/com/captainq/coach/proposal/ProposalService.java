@@ -59,13 +59,15 @@ public class ProposalService {
 
     // 내 제안 목록 (최근 작업순). 로그인 강제 전(auth.required=false)에 로그인 없이 부르면 예전처럼 전체
     // 카드의 준비 단계·최근 점수는 제안마다 발표 자료·회차를 보고 계산 (제안 홈과 같은 규칙, ProposalProgress)
+    // 질의응답 연습 ✓도 제안 홈과 같은 기준(리포트가 있는지)으로 — 홈 카드에만 ✓가 안 붙던 것 (12/4 인서 님)
     public List<ProposalSummaryResponse> getProposals(){
         List<Proposal> proposals = proposalAccess.currentUserId()
                 .map(proposalRepository::findAllByOwnerIdOrderByUpdatedAtDesc)
                 .orElseGet(() -> proposalAccess.anonymousAllowed() ? proposalRepository.findAllByOrderByUpdatedAtDesc() : List.of());
         LocalDate today = LocalDate.now(SEOUL);
         return proposals.stream()
-                .map(proposal -> ProposalSummaryResponse.from(proposal, progressOf(proposal), today))
+                .map(proposal -> ProposalSummaryResponse.from(proposal, progressOf(proposal),
+                        qaReportRepository.existsByProposalId(proposal.getId()), today))
                 .toList();
     }
 

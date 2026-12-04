@@ -45,6 +45,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
+  animation: motion-reveal var(--motion-base) var(--motion-ease); /* 펼칠 때마다 (styles/motion.css) */
 }
 
 .panel[hidden] {
@@ -128,6 +129,42 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
+}
+
+.checkHeadSub {
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+/* 공통 기준 확인 항목 — 같은 카드 안에서 펼침 */
+.commonPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  animation: motion-reveal var(--motion-base) var(--motion-ease);
+}
+
+.commonPanel[hidden] {
+  display: none;
+}
+
+.moreToggle {
+  align-self: flex-end;
+  padding: var(--space-1) 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.moreToggle:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
 }
 
 .checkSummary {

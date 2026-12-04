@@ -87,12 +87,13 @@ class ProposalServiceTest {
         Attempt uploading = Attempt.uploaded(Proposal.builder().title("t").build(), 2); // 분석 전 회차는 점수에 안 씀
         when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(1L)).thenReturn(List.of(done, uploading));
         when(attemptRepository.findAllByProposalIdOrderByAttemptNoAsc(2L)).thenReturn(List.of());
+        when(qaReportRepository.existsByProposalId(1L)).thenReturn(true); // 질의응답 연습까지 함 → 카드 ④ ✓
 
         List<ProposalSummaryResponse> list = listing.getProposals();
 
-        assertThat(list).extracting("currentStep", "latestScore", "status").containsExactly(
-                tuple(4, 75, ProposalStatus.IN_PROGRESS),
-                tuple(1, null, ProposalStatus.COMPLETED));
+        assertThat(list).extracting("currentStep", "latestScore", "status", "qaPracticed").containsExactly(
+                tuple(4, 75, ProposalStatus.IN_PROGRESS, true),
+                tuple(1, null, ProposalStatus.COMPLETED, false));
     }
 
     @Test
