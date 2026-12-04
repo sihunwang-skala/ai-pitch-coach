@@ -1,6 +1,6 @@
 """One entry per presentation (talk_id): its documents, its ranked questions, and what has already been received.
 Every operation returns (HTTP status, body). Resending the same request is harmless; a request that contradicts an earlier one is refused.
-State is in memory: ONE server process, and a restart forgets the talks."""
+Active talks live in one process. Recent grading results can survive a restart in the report archive."""
 from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time, weakref
 import sqlite3
@@ -10,6 +10,7 @@ from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
 from ..core.ledger import Ledger, RETIRE_AFTER, MAX_ITEMS, qkey
 from ..core.live_questions import LiveQuestions, CloudAsk, pick_view, parse_materials, from_materials_text, READY_N
+from .report_archive import KEEP_REPORTS, ReportArchive, log as archive_log
 
 TALK_ID = re.compile(r"[A-Za-z0-9_\-]{1,64}")
 LIMITS = {"rfp_text": 200_000, "proposal_text": 200_000, "chunk": 20_000, "final": 300_000, "rows": 500}
@@ -17,7 +18,6 @@ DEFAULT_LLM = "openai:gpt-6-luna"
 TICKET_S = 120
 MAX_TICKETS = 5            # unused tickets per talk
 GRADE_WAIT_S = 3.0           # a new practice waits this long for the last one's judgement, then starts anyway
-KEEP_REPORTS = 20
 LLMS = ("openai:gpt-6-luna", "openai:gpt-6.1-terra", "openai:gpt-6.2-sol", "openai:gpt-5.4-mini")
 
 def _hash(*parts) -> str: return hashlib.sha256("\x00".join(str(p) for p in parts).encode()).hexdigest()
@@ -72,7 +72,8 @@ class AccountBudget:
 
 
 class Talk:
-    def __init__(self, talk_id: str, lq, docs_hash: str, passage: str):
+    def __init__(self, talk_id: str, lq, docs_hash: str, passage: str, archive: ReportArchive | None = None):
+        self.archive = archive
         self.id = talk_id; self.lq = lq; self.docs_hash = docs_hash; self.passage = passage
         self.llm = DEFAULT_LLM; self.helper = "same"; self.voice = None; self.answers: list = []
         self.voice_input_lock = asyncio.Lock()
@@ -95,14 +96,34 @@ class Talk:
         """Publish the practice to report readers before waiting for its final speech-to-text."""
         self.practices += 1; p = self.practices
         self.ledger.d["practice"] = max(self.ledger.practice, p)
-        self.reports[p] = {"status": "grading"}; self.practiced_at[p] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        for old in sorted(self.reports)[:-KEEP_REPORTS]: del self.reports[old]
+        self.practiced_at[p] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.set_report(p, {"status": "grading"})
+        for old in sorted(self.reports)[:-KEEP_REPORTS]:
+            del self.reports[old]
+            del self.practiced_at[old]
         return p
+
+    def review_snapshot(self):
+        return {"coming_back": self.coming_back(), "review_state": self.ledger.d}
+
+    def set_report(self, practice: int, report: dict):
+        if self.deleted or practice not in self.practiced_at:
+            return
+        self.reports[practice] = report
+        if self.archive is not None:
+            review = self.review_snapshot() if report["status"] == "ready" else None
+            try:
+                self.archive.save_report(self.id, practice, self.practiced_at[practice], report, self.owner, review)
+            except (OSError, sqlite3.Error, ValueError) as error:
+                archive_log.warning("Q&A report archive write failed (%s)", type(error).__name__)
 
     def finish_practice(self, turns: list, typed: list = (), practice: int | None = None):
         if self.deleted: return
         self.answers += turns
-        if not any(t.get("question") for t in turns): return
+        if not any(t.get("question") for t in turns):
+            if practice is not None:
+                self.set_report(practice, {"status": "failed"})
+            return
         p = practice if practice is not None else self.reserve_report()
         mine = [q for q in typed if q not in {t.get("question") for t in turns}]
         before = self.grading
@@ -131,10 +152,11 @@ class Talk:
             for q in mine_not_asked:                                              # added by the person but there was no time: next practice
                 if q not in asked and not any(x["q"] == q for x in self.ledger.items.values()): self.ledger.add(q, p)
                 if q not in asked: built["unanswered"].append({"question": q, "kind": "question", "reason": "시간이 없어 묻지 못함"})
-            self.reports[p] = {"status": "ready", **built}
+            self.set_report(p, {"status": "ready", **built})
         except asyncio.CancelledError: raise
         except Exception as ex:
-            self.lq.errors.append(f"리포트: {type(ex).__name__}"); self.reports[p] = {"status": "failed"}
+            self.lq.errors.append(f"리포트: {type(ex).__name__}")
+            self.set_report(p, {"status": "failed"})
 
     async def wait_grading(self, seconds: float = GRADE_WAIT_S):
         if self.grading is not None and not self.grading.done(): await asyncio.wait([self.grading], timeout=seconds)
@@ -177,6 +199,8 @@ class TalkStore:
         self.talks: dict[str, Talk] = {}; self.tickets: dict = {}; self.max_talks = max_talks; self.idle_s = idle_s
         self.pending_ingest: set = set()
         self.voice_usage = DailyVoiceUsage(int(os.environ.get("QA_DAILY_AUDIO_SECONDS", "7200")))
+        report_db = os.environ.get("QA_REPORT_ARCHIVE_DB")
+        self.archive = ReportArchive(report_db) if report_db else None
         self.accounts = weakref.WeakValueDictionary()
         self.model_slots = asyncio.Semaphore(16)
         self.caller = caller            # tests pass their own; the default calls OpenAI
@@ -192,7 +216,7 @@ class TalkStore:
         now = time.monotonic()
         for k, t in list(self.talks.items()):
             if now - t.used > self.idle_s:
-                self.delete(k)
+                self._close_talk(k)
 
     def _find(self, body: dict):
         tid = str(body.get("talk_id") or "")
@@ -226,6 +250,15 @@ class TalkStore:
             return _no(429, "account_limit", "이 계정의 질의응답 발표 한도에 도달했어요")
         if len(self.talks) >= self.max_talks: return _no(429, "too_many_talks", "동시에 처리할 수 있는 발표 수를 넘었어요")
         if self.caller is None and not os.environ.get("OPENAI_API_KEY"): return _no(503, "no_model_key", "서버에 OpenAI 키가 없어요")
+        archived_dates, archived_review = {}, {}
+        if self.archive is not None:
+            try:
+                archived_owner, archived_review = self.archive.load_review(tid)
+                if archived_owner is not None and archived_owner != owner:
+                    return _no(409, "talk_exists", "다른 계정의 발표예요")
+                archived_dates = self.archive.practice_dates(tid)
+            except (OSError, sqlite3.Error, ValueError) as error:
+                return self._archive_unavailable(error)
         passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + (f"[제안서: proposal]\n{proposal}" if proposal.strip() else "")
         got = from_materials_text(passage)
         crit = got[3] if got else []
@@ -237,11 +270,15 @@ class TalkStore:
                            log=lambda m, k=tid: print(f"[talk {k}] {m}", flush=True))
         lq.panel = os.environ.get("QA_PANEL", "1") != "0"              # six evaluator agents; QA_PANEL=0 turns them off
         lq.external = lq.panel and os.environ.get("QA_EXTERNAL", "1") != "0"      # papers for the external advisor's questions (prepared ahead); QA_EXTERNAL=0 turns it off
-        talk = self.talks[tid] = Talk(tid, lq, docs, passage); talk.llm = llm; talk.helper = helper
+        talk = self.talks[tid] = Talk(tid, lq, docs, passage, self.archive)
+        talk.llm = llm; talk.helper = helper
         talk.owner = owner; talk.account = account
+        talk.ledger = Ledger(None, body.get("review_state"))
+        cached = Ledger(None, archived_review.get("review_state"))
+        if body.get("review_state") is None or cached.practice > talk.ledger.practice:
+            talk.ledger = cached
+        talk.practices = max(talk.ledger.practice, max(archived_dates, default=0))
         talk.run(lq.prepare())
-        if body.get("review_state") is not None:                      # the record of earlier practices, as this service returned it last time
-            talk.ledger = Ledger(None, body["review_state"]); talk.practices = talk.ledger.practice
         return 200, talk.status(duplicate=False)
 
     def can_open_voice(self, talk):
@@ -371,12 +408,44 @@ class TalkStore:
 
     def report(self, talk_id: str, practice: int = 0) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
-        if err: return err
-        p = practice or max(t.reports, default=0)
-        if p not in t.reports: return _no(404, "no_report", "끝난 연습의 리포트가 없어요")
-        r = t.reports[p]
-        more = {"coming_back": t.coming_back(), "review_state": t.ledger.d} if r["status"] == "ready" else {}
-        return 200, {"ok": True, "talk_id": talk_id, "practice": p, "practices": sorted(t.reports), "practiced_at": t.practiced_at.get(p), "practice_dates": {str(k): v for k, v in t.practiced_at.items() if k in t.reports}, **r, **more}
+        if t is None and (self.archive is None or err[0] != 409):
+            return err
+        dates = dict(t.practiced_at) if t is not None else {}
+        try:
+            if self.archive is not None:
+                dates = self.archive.practice_dates(talk_id) | dates
+            practices = sorted(dates)[-KEEP_REPORTS:]
+            p = practice or (practices[-1] if practices else 0)
+            r = t.reports.get(p) if t is not None else None
+            if r is None and self.archive is not None and p in practices:
+                r = self.archive.load_report(talk_id, p)
+            more = {}
+            if r is not None and r["status"] == "ready":
+                if t is not None:
+                    more = t.review_snapshot()
+                elif self.archive is not None:
+                    _, more = self.archive.load_review(talk_id)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            # A temporary disk failure must not block a report still in memory.
+            unavailable = self._archive_unavailable(error)
+            if t is None:
+                return unavailable
+            dates = t.practiced_at
+            practices = sorted(dates)
+            p = practice or (practices[-1] if practices else 0)
+            r = t.reports.get(p)
+            if r is None:
+                return unavailable
+            more = t.review_snapshot() if r["status"] == "ready" else {}
+        if r is None:
+            return err if not dates and t is None else _no(404, "no_report", "끝난 연습의 리포트가 없어요")
+        return 200, {"ok": True, "talk_id": talk_id, "practice": p, "practices": practices,
+                     "practiced_at": dates[p], "practice_dates": {str(k): dates[k] for k in practices}, **r, **more}
+
+    @staticmethod
+    def _archive_unavailable(error):
+        archive_log.warning("Q&A report archive unavailable (%s)", type(error).__name__)
+        return _no(503, "report_archive_unavailable", "질의응답 리포트 저장소에 연결할 수 없어요")
 
     def next_round(self, talk_id: str, body: dict) -> tuple[int, dict]:
         """{"add": [question...], "remove": [question...]} : the + button of the report, and taking it back."""
@@ -394,12 +463,29 @@ class TalkStore:
         for q in add:
             q = " ".join(q.split()); item = t.ledger.add(q, t.practices)
             if asked_by.get(q): item["ev"] = asked_by[q]
-        return 200, {"ok": True, "talk_id": talk_id, "coming_back": t.coming_back(), "review_state": t.ledger.d}
+        snapshot = t.review_snapshot()
+        if self.archive is not None:
+            try:
+                self.archive.update_review(talk_id, t.owner, snapshot)
+            except (OSError, sqlite3.Error, ValueError) as error:
+                return self._archive_unavailable(error)
+        return 200, {"ok": True, "talk_id": talk_id, **snapshot}
 
     def delete(self, talk_id: str) -> tuple[int, dict]:
+        removed_live = self._close_talk(talk_id)
+        try:
+            removed_archived = self.archive.delete(talk_id) if self.archive is not None else False
+        except (OSError, sqlite3.Error) as error:
+            return self._archive_unavailable(error)
+        if not removed_live and not removed_archived:
+            return _no(409, "unknown_talk", "없는 발표예요")
+        return 200, {"ok": True, "talk_id": talk_id}
+
+    def _close_talk(self, talk_id: str) -> bool:
         t = self.talks.pop(talk_id, None)
-        if t is None: return _no(409, "unknown_talk", "없는 발표예요")
+        if t is None:
+            return False
         t.deleted = True; t.close()
         self.tickets = {k: v for k, v in self.tickets.items() if v[0] != talk_id}          # its unused tickets stop working
         if t.voice is not None: asyncio.ensure_future(t.voice.close())              # a practice still running is stopped with it
-        return 200, {"ok": True, "talk_id": talk_id}
+        return True

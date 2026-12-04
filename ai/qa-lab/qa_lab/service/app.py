@@ -1,7 +1,7 @@
 """The app that is deployed:  uvicorn qa_lab.service.app:app --host 0.0.0.0 --port 8080   (exactly one worker: talks live in memory)."""
 from __future__ import annotations
 import asyncio, json, os, sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from .auth import token_ok, require_configured
@@ -33,11 +33,23 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
     """speech: () -> (stt, tts); engine_llm: talk -> LLM. Tests pass fakes; the defaults call the configured providers."""
     talks = store or TalkStore()
     pending_handshakes = asyncio.BoundedSemaphore(pending_handshake_limit)
+    async def expire_reports():
+        while True:
+            await asyncio.to_thread(talks.archive.expire)
+            await asyncio.sleep(300)
+
     @asynccontextmanager
     async def lifespan(app):
         require_configured()
-        yield
-        for t in list(talks.talks.values()): t.close()
+        cleanup = asyncio.create_task(expire_reports()) if talks.archive is not None else None
+        try:
+            yield
+        finally:
+            if cleanup is not None:
+                cleanup.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cleanup
+            for t in list(talks.talks.values()): t.close()
     app = FastAPI(title="qa-service", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.talks = talks
 

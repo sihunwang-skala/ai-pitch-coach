@@ -557,8 +557,8 @@ class VoiceSession:
                                    "stt_failed": bool(late) or len(heard) < len(pieces), "next": "", **self._meta()})
             self.talk.finish_practice(self.report(), self.typed, self.practice)
         except Exception:
-            if self.practice is not None and not self.talk.deleted:
-                self.talk.reports[self.practice] = {"status": "failed"}
+            if self.practice is not None:
+                self.talk.set_report(self.practice, {"status": "failed"})
             raise
         finally:
             if self.talk.voice is self:
