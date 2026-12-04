@@ -754,6 +754,11 @@ def closing_only(quote):
     return len(norm(CLOSING_PHRASES.sub("", quote))) < CLOSING_MIN_LEFT
 
 
+def disallowed_structure_quote(check, quote):
+    pattern = check.get("quote_disallow")
+    return bool(pattern and re.fullmatch(pattern, quote or ""))
+
+
 def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
     """구성 체크(결론 먼저·근거 차례·전환 알림·끝에서 반복 등)를 판정한다. 결과는 구성 점수가 되지만 종합 점수에는 넣지 않는다.
 
@@ -816,6 +821,8 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
                 # 기준표가 정한 표현이 인용에 없으면 거절 (구현기록 99). 예: R1 요청 — 8B가 "제가 상주하고 공유합니다" 같은
                 # 발표자 약속을 요청으로 통과시켜, 요청 표현(요청·부탁·승인·주시기 바랍니다 등)이 인용에 있어야 하게 함
                 why = c.get("quote_must_why", "기준 표현이 인용에 없음")
+            elif said and disallowed_structure_quote(c, x.get("quote")):
+                why = c["quote_disallow_why"]
             elif said and c["where"] == "start" and rel > 0.3:
                 why = f"앞 30%가 아님 ({t:.0f}초)"
             elif said and c["where"] == "end" and rel < 0.75:

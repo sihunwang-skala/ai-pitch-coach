@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from analysis import llm  # noqa: E402
+from analysis import llm, pipeline  # noqa: E402
 
 SENTS = [{"start": 0, "end": 5, "text": "오늘은 AI 민원 안내 서비스의 도입을 제안드립니다"},
          {"start": 5, "end": 20, "text": "현재 민원 응답에 평균 3일이 걸립니다"},
@@ -124,6 +124,33 @@ def main():
     assert llm.closing_only("감사합니다") and llm.closing_only("Thank you for listening.")
     assert not llm.closing_only("보안 감사 결과를 반영합니다") and not llm.closing_only("감사 결과 반영")
     print("6~9 통과: 약속은 요청 아님, R1 불통과면 R2도 불통과(흔들림 표시 없음), 감사(audit)는 거르지 않음")
+    # 모델이 모두 통과로 답해도 주제 소개만 담은 인용은 거른다.
+    s2 = next(check for check in rub["items"]["structure"]["checks"] if check["id"] == "S2")
+    CHECKS = [s2]
+    examples = [
+        ("워런스트리트 40, 50번째 개발 제안을 소개하겠습니다.", False),
+        ("오늘 주제는 워런스트리트 개발입니다.", False),
+        ("Today I will introduce the Warren Street proposal.", False),
+        ("워런스트리트 개발의 목표는 공공임대 40가구를 확보하는 것입니다.", True),
+        ("공공임대 40가구를 확보하기 위한 개발 제안을 소개하겠습니다.", True),
+        ("워런스트리트 개발 제안을 소개하겠습니다. 목표는 공공임대 40가구 확보입니다.", True),
+    ]
+    for quote, expected in examples:
+        quote_result = {**YES_S2, "quote": quote}
+        SENTS.insert(0, {"start": 0, "end": 2, "text": quote})
+        try:
+            res, _ = run({seed: [quote_result] for seed in (7, 8, 9)})
+            assert res["S2"]["pass"] is expected, (quote, res["S2"])
+        finally:
+            SENTS.pop(0)
+    CHECKS = saved
+    saved_quote = examples[0][0]
+    cached = {"S2": {**YES_S2, "quote": saved_quote, "votes": [True] * 3}}
+    rubric = {"items": {"structure": {"checks": [s2]}}}
+    sentences = [{"start": 0, "end": 3, "text": saved_quote}, *SENTS]
+    replay = pipeline.judge_structure(sentences, rubric, 60, "가상 발표", [], cached=cached)
+    assert replay["checks"][0]["pass"] is False and replay["rate"] == 0, replay
+    assert cached["S2"]["pass"] is True  # 저장된 입력 객체를 수정하지 않는다.
     print("통과")
 
 

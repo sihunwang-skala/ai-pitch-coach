@@ -932,6 +932,12 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None,
             warnings.append(f"구성·메시지 확인 실패, 측정 불가로 둠: {e}")
             return None
     res = [dict(rule.get(c["id"]) or got.get(c["id"]) or cached[c["id"]]) for c in checks]
+    for check, row in zip(checks, res):
+        if check["id"] in cached and row["pass"] is True and llm.disallowed_structure_quote(check, row.get("quote")):
+            row["pass"] = False
+            row.update(rejected=check["quote_disallow_why"], unstable=False)
+            if "votes" in row:
+                row["votes"] = [False] * len(row["votes"])
     llm.apply_prerequisites(checks, res)
     for c, r in zip(checks, res):
         if c.get("wait_after"):  # P1: 질문 끝 → 발표자의 다음 말까지 초(C5 wait_after_sec)
