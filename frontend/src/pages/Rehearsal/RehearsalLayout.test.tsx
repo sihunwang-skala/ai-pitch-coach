@@ -9,13 +9,21 @@ import type { QaReportStatus } from '@/types/api';
 import { RehearsalLayout } from './RehearsalLayout';
 
 // qaStatus: Q&A 서버에서 받아 둔 마지막 연습의 상태. undefined면 아직 못 받음(받는 중·실패)
-function render(qaPracticed: boolean, qaStatus?: QaReportStatus) {
+// failedAgain: 받아 둔 값은 그대로 두고, 그 뒤 다시 받기가 실패한 상태로 (예: Q&A 서버 503)
+function render(qaPracticed: boolean, qaStatus?: QaReportStatus, failedAgain = false) {
   // 화면을 그릴 때 다시 받지 않게 (받아 둔 값으로만 판단)
   const client = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } });
   client.setQueryData(queryKeys.attempts(17), []);
   client.setQueryData(queryKeys.proposalHome(17), { qaPracticed });
   if (qaStatus !== undefined) {
     client.setQueryData(queryKeys.qaReport(17), { status: qaStatus, report: null });
+  }
+  if (failedAgain) {
+    // TanStack Query는 다시 받기가 실패해도 전에 받은 data를 남겨 둠 → data NONE + 오류
+    client
+      .getQueryCache()
+      .find({ queryKey: queryKeys.qaReport(17), exact: true })
+      ?.setState({ status: 'error', error: new Error('503'), fetchStatus: 'idle' });
   }
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -55,6 +63,10 @@ it.each<QaReportStatus>(['READY', 'GRADING', 'FAILED'])(
 
 it('Q&A 서버에서 아직 못 받았으면(받는 중·실패) 막지 않는다', () => {
   expect(tab(render(false), '질의응답 리포트')).not.toContain('disabled');
+});
+
+it('전에 받아 둔 NONE이 있어도 다시 받기가 실패하면 막지 않는다', () => {
+  expect(tab(render(false, 'NONE', true), '질의응답 리포트')).not.toContain('disabled');
 });
 
 it('회차 비교를 못 여는 이유는 탭 줄에 따로 적지 않는다 (빈 화면 안내 줄에 같이 적음)', () => {
