@@ -38,7 +38,7 @@ check("① 메시지 있음", P.score_version(P.rubric_for([], MSG)), v + "+msg"
 check("① 결정 요청 + 메시지 + 실시간", P.score_version(P.rubric_for(["request"], MSG), live=True), v + "+request+msg+live")
 check("① 같은 조건이면 같은 문자", P.score_version(P.rubric_for([], MSG)) == P.score_version(P.rubric_for([], MSG)), True)
 check("① score_conditions 칸", P.score_conditions(P.rubric_for(["apology"], MSG), live=False),
-      {"rubric": v, "context": ["apology"], "messages": True, "live": False, "exclude_restarts": False})
+      {"rubric": v, "context": ["apology"], "messages": True, "live": False, "exclude_restarts": False, "filler_rule": None})
 
 
 def struct(passes):
@@ -89,12 +89,13 @@ try:
         P.A.transcribe = lambda *a, **k: [dict(x) for x in ws]
         rep = P.analyze(wav, {}, "시험", use_llm=False, log=lambda s: None)
         check("④ '다시' 빼기 기본 끔", rep["restarts"]["excluded"], False)
-        check("④ 버전 문자(조건 없음)", rep["rubric_version"], v)
+        # 새 분석은 군말을 앞뒤 모두 멈춤 규칙으로 재서 +filler-iso가 붙는다(#424)
+        check("④ 버전 문자(조건 없음)", rep["rubric_version"], v + "+filler-iso")
         check("④ score_conditions", rep["score_conditions"],
-              {"rubric": v, "context": [], "messages": False, "live": False, "exclude_restarts": False})
+              {"rubric": v, "context": [], "messages": False, "live": False, "exclude_restarts": False, "filler_rule": "isolated"})
         rep2 = P.analyze(wav, {"exclude_restarts": True}, "시험", use_llm=False, log=lambda s: None)
         check("④ 엔진 화면 스위치로 켜면 켜짐", rep2["restarts"]["excluded"], True)
-        check("④ '다시' 구간을 제외하면 비교 버전 분리", rep2["rubric_version"], v + "+exclude-restarts")
+        check("④ '다시' 구간을 제외하면 비교 버전 분리", rep2["rubric_version"], v + "+exclude-restarts+filler-iso")
         check("④ 제외 조건 기록", rep2["score_conditions"]["exclude_restarts"], True)
 finally:
     P.A.transcribe = real
