@@ -224,13 +224,28 @@
 
 /* ── 꺾은선 ── */
 /* 가로 자리: 양 끝 40px을 빼고 --x(0~1)만큼. 점·글자·선·옅은 칸이 모두 같은 식을 씀 */
+/* 꺾은선 바깥 칸 — 회차가 많으면(.chartScrollOn) 이 칸 안에서 가로로 밀어 봄 */
+.chartScroll {
+  flex: 1;
+  min-width: 0;
+}
+
+.chartScrollOn {
+  overflow-x: auto;
+  padding-bottom: var(--space-2); /* 가로 막대가 회차 이름을 가리지 않게 */
+}
+
 .chart {
   --pad: var(--size-compare-chart-pad);
   position: relative;
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   height: var(--size-compare-chart);
   line-height: normal;
+}
+
+/* 회차가 많으면 회차마다 일정한 너비 (칸보다 넓으면 가로 막대가 생김) */
+.chartScrollOn .chart {
+  min-width: calc(var(--rounds) * var(--size-compare-chart-step) + var(--size-compare-axis));
 }
 
 .grid {
@@ -274,6 +289,12 @@
   fill: none;
   stroke: var(--color-primary);
   stroke-width: 3;
+}
+
+/* 채점 기준이 바뀐 두 회차 사이 — 점수를 바로 견줄 수 없어 점선 */
+.lineDashed {
+  stroke-dasharray: 6 6;
+  opacity: 0.6;
 }
 
 .points {
@@ -354,7 +375,7 @@
     flex-basis: auto;
   }
 
-  .chart {
+  .chartScroll {
     flex: none;
   }
 }

@@ -319,13 +319,13 @@
 }
 
 .nextButton:disabled,
-.softButton:disabled {
+.insertAllButton:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
 .nextButton:focus-visible,
-.softButton:focus-visible {
+.insertAllButton:focus-visible {
   outline: var(--focus-width) solid var(--color-primary);
   outline-offset: var(--focus-width);
 }
@@ -386,61 +386,57 @@
   color: var(--color-danger);
 }
 
-/* 빠진 키워드 아래 [N장에 넣기] — 글 폭만큼만 */
-.insertButton {
-  align-self: flex-start;
-  margin-top: var(--space-1);
-}
-
 /* 키워드 틀 문장을 넣은 뒤 입력 칸 아래 한 줄 */
 .polishHint {
   font-size: var(--font-sm);
   color: var(--color-primary);
 }
 
-/* 코치가 추천한 'N장 · 문장' (또는 추천이 없을 때 안내) + 넣기 버튼 */
-.advice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-}
-
-.adviceText {
+.insertResult {
   font-size: var(--font-sm);
-  color: var(--color-text);
+  color: var(--color-text-sub);
   overflow-wrap: anywhere;
 }
 
-.adviceSlide {
-  font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
-}
-
-.adviceButtons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-
-.adviceButtons > .insertButton {
-  margin-top: 0;
-}
-
-.adviceNote {
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-}
-
-.softButton {
+/* [빠진 키워드 한 번에 넣기] — 피그마 자리(카드 맨 아래 꽉 찬 버튼) 그대로, 잘 보이게 진한 바탕 (12/4 QA 3번) */
+.insertAllButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   padding: var(--button-sm-pad-y) var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-primary-soft);
+  background: var(--color-accent);
   font-size: var(--font-base);
   font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
+  color: var(--color-on-primary);
   cursor: pointer;
+}
+
+.insertAllButton:hover:not(:disabled) {
+  background: var(--color-primary);
+}
+
+.spinner {
+  width: 0.875em;
+  height: 0.875em;
+  border: 2px solid var(--color-on-primary-muted);
+  border-top-color: var(--color-on-primary);
+  border-radius: var(--radius-pill);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }
 
 .dataNotice {

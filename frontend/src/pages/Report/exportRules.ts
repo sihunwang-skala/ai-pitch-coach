@@ -207,6 +207,7 @@ export function overallText(report: ReportWithScenes): string {
   rows.forEach((row) => {
     lines.push(`- [${row.status}] ${row.label}`);
     if (row.quote !== null) lines.push(`  “${row.quote}”`);
+    if (row.reason !== null) lines.push(`  ${row.reason}`);
     if (row.wait !== null) lines.push(`  ${row.wait}`);
     if (row.note !== null) lines.push(`  ${row.note}`);
   });

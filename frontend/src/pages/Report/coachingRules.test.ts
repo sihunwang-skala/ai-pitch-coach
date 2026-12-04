@@ -4,6 +4,7 @@ import { MOCK_REPORT } from '@/mocks/attempts';
 import type { ReportAlert } from '@/types/api';
 import {
   checkRows,
+  checkSummary,
   coachingCards,
   contextLabel,
   messageRows,
@@ -98,6 +99,31 @@ const IMPROVE: ReportAlert = {
 };
 
 describe('coachingCards — 첫 화면 최대 3장', () => {
+  it('다른 문장의 장면에는 음량을 붙이지 않고 선택 행 시각으로 이동한다', () => {
+    const plan: Plan = { kind: 'VOLUME', instruction: '조금 크게', anchorText: '두 번째 문장' };
+    const data = report({
+      scenes: scenes({
+        cards: [card('quiet_message', 'M1', 2)],
+        emphasis: [
+          emphasis('M1', 2),
+          emphasis('M1', 10, {
+            selectedPlan: plan,
+            observed: '선택 문장의 음량',
+            planObservation: { ...OBSERVED, value: 3.5, unit: 'dB' },
+          }),
+        ],
+      }),
+    });
+    expect(coachingCards(data).cards.map((c) => [c.t0, c.plan?.kind])).toEqual([
+      [2, undefined],
+      [10, 'VOLUME'],
+    ]);
+    expect(messageRows(data).find((m) => m.messageId === 'M1')).toMatchObject({
+      t0: 10,
+      observed: '선택 문장의 음량',
+    });
+  });
+
   it('엔진 장면이 있으면 그 장면을 무엇·언제·다음 행동으로, 3장까지만', () => {
     const result = coachingCards(
       report({
@@ -439,6 +465,15 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
 
 describe('observationText — 고른 목표의 관측', () => {
   it('관측됨·안 보임·판단 보류를 각각', () => {
+    expect(
+      observationText({ status: 'OBSERVED', value: 3.54, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 +3.54 dB');
+    expect(
+      observationText({ status: 'NOT_OBSERVED', value: -1.25, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 -1.25 dB');
+    expect(
+      observationText({ status: 'NOT_OBSERVED', value: 2.9996, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 +2.99 dB');
     expect(observationText(OBSERVED)).toBe('목표대로 했어요 · 0.7초');
     expect(observationText({ status: 'NOT_OBSERVED', value: 0.21, unit: '초', reason: null })).toBe(
       '이번에는 보이지 않았어요 · 0.2초',
@@ -552,23 +587,45 @@ describe('checkRows — 유형별 확인 항목', () => {
     expect(rows[0].note).toBe('혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.');
   });
 
-  it('통과·안 됨·보류, 옛 리포트(checks 없음)는 빈 목록', () => {
+  it('충족·미충족, 충족이 아니면 엔진이 인정하지 않은 이유, 옛 리포트(checks 없음)는 빈 목록', () => {
     const rows = checkRows(
       report({
         items: [
           {
             ...MOCK_REPORT.items[4],
             checks: [
-              { ...base, id: 'R1', pass: true },
-              { ...base, id: 'R2', pass: false, quote: '' },
+              { ...base, id: 'R1', pass: true, rejected: '쓰지 않는 글' },
+              { ...base, id: 'R2', pass: false, quote: '', rejected: '근거 숫자가 없어요' },
             ],
           },
         ],
       }),
     );
-    expect(rows.map((row) => row.status)).toEqual(['확인됨', '안 됨']);
-    expect(rows[1].quote).toBeNull();
+    expect(rows.map((row) => row.status)).toEqual(['충족', '미충족']);
+    expect(rows[0].reason).toBeNull(); // 충족이면 이유를 안 보임
+    expect(rows[1]).toMatchObject({ quote: null, reason: '근거 숫자가 없어요' });
     expect(checkRows(report({}))).toEqual([]);
+  });
+
+  it('머리의 상태별 개수 — 충족 · 미충족 · 판단 보류 순서, 0개는 뺌', () => {
+    const rows = checkRows(
+      report({
+        items: [
+          {
+            ...MOCK_REPORT.items[4],
+            checks: [
+              { ...base, pass: null },
+              { ...base, pass: true },
+              { ...base, pass: true },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(checkSummary(rows)).toEqual([
+      { status: '충족', tone: 'good', count: 2 },
+      { status: '판단 보류', tone: 'neutral', count: 1 },
+    ]);
   });
 });
 

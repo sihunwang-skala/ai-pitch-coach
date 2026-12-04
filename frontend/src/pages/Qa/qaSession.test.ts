@@ -4,7 +4,9 @@ import {
   getEnding,
   INITIAL_QA_STATE,
   isPracticeRunning,
+  isTimeShort,
   qaReducer,
+  shouldEndOnTimeUp,
   shouldWarmUp,
   type QaAction,
   type QaState,
@@ -172,5 +174,30 @@ describe('연습 질문 (첫 연습)', () => {
       { type: 'ERROR', message: '세 번 연속 답변을 듣지 못했어요' },
     ]);
     expect(getEnding(state)).toBe('notStarted');
+  });
+});
+
+describe('시간이 다 됐을 때', () => {
+  const base: QaState = { ...INITIAL_QA_STATE, warmup: false };
+
+  it('AI 평가위원이 말하는 중이면 끝내지 않고 기다린다', () => {
+    expect(shouldEndOnTimeUp({ ...base, phase: 'asking' }, true)).toBe(false);
+  });
+
+  it('말이 끝나 답하는 차례가 되면 끝낸다', () => {
+    expect(shouldEndOnTimeUp({ ...base, phase: 'answering' }, true)).toBe(true);
+    expect(shouldEndOnTimeUp({ ...base, phase: 'thinking' }, true)).toBe(true);
+  });
+
+  it('시간이 남았거나 연습 중이 아니면 끝내지 않는다', () => {
+    expect(shouldEndOnTimeUp({ ...base, phase: 'answering' }, false)).toBe(false);
+    expect(shouldEndOnTimeUp({ ...base, phase: 'ended' }, true)).toBe(false);
+    expect(shouldEndOnTimeUp({ ...base, phase: 'answering', warmup: true }, true)).toBe(false);
+  });
+
+  it('남은 시간이 1분 밑이면 빨간색으로 보일 때다', () => {
+    expect(isTimeShort(60)).toBe(false);
+    expect(isTimeShort(59)).toBe(true);
+    expect(isTimeShort(0)).toBe(true);
   });
 });

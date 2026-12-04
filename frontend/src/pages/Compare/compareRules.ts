@@ -152,23 +152,37 @@ export function bestRound(rounds: CompareRound[]): CompareRound | null {
   }, null);
 }
 
-// 같은 채점 기준과 총점 항목으로 점수를 낸 회차만 이음
+// 꺾은선의 점 하나 (index = 회차 순서)
 interface ScorePoint {
   index: number;
   score: number;
 }
 
-export function scoreSegments(rounds: CompareRound[]): ScorePoint[][] {
-  const segments: ScorePoint[][] = [];
-  let segment: ScorePoint[] = [];
-  for (const [index, round] of rounds.entries()) {
-    if (index > 0 && !sameTotalBasis(rounds[index - 1], round)) {
-      if (segment.length > 1) segments.push(segment);
-      segment = [];
+// 꺾은선 한 토막 — 점수가 있는 회차를 빠짐없이 이음 (선이 끊기지 않게, 12/4 QA 16)
+// comparable: 이웃한 두 점이 같은 채점 기준·총점 항목이면 true(실선), 아니면 false(점선 — 점수를 바로 견줄 수 없음)
+export interface ScoreSegment {
+  points: ScorePoint[];
+  comparable: boolean;
+}
+
+// 점수가 있는 회차를 차례로 이음. 점수 없는 회차는 건너뛰고 앞뒤 점을 바로 이음
+// 기준이 같은 이웃끼리는 한 토막(실선)으로 묶고, 기준이 바뀌는 곳은 두 점짜리 점선 토막으로 나눔
+export function scoreSegments(rounds: CompareRound[]): ScoreSegment[] {
+  const scored = rounds.flatMap((round, index) =>
+    round.total100 === null ? [] : [{ round, point: { index, score: round.total100 } }],
+  );
+  const segments: ScoreSegment[] = [];
+  for (let i = 1; i < scored.length; i++) {
+    const prev = scored[i - 1];
+    const cur = scored[i];
+    const comparable = sameTotalBasis(prev.round, cur.round);
+    const last = segments.at(-1);
+    if (comparable && last?.comparable === true) {
+      last.points.push(cur.point);
+    } else {
+      segments.push({ points: [prev.point, cur.point], comparable });
     }
-    if (round.total100 !== null) segment.push({ index, score: round.total100 });
   }
-  if (segment.length > 1) segments.push(segment);
   return segments;
 }
 

@@ -99,13 +99,3 @@
   font-size: var(--font-base);
   color: var(--color-danger);
 }
-
-.consent {
-  display: grid;
-  gap: 0.4rem;
-}
-.consent label {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}

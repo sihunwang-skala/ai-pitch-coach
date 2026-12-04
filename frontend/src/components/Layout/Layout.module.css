@@ -20,31 +20,31 @@
   gap: var(--space-4);
 }
 
-/* 로고 — 짙은 초록 네모 안에 유리 Q (서비스명 '원큐', 탭 아이콘과 같은 모양) */
+/* 로고 — 유리 Q + 서비스명 '원큐' (탭 아이콘과 같은 모양)
+   Q 고리의 높이를 '원큐' 글자 높이와 같게 맞춤 (12/4 QA 22번). 크기를 글자 크기(em)에 묶어 글자를 바꾸면 같이 바뀜
+   그림(640×504)에서 고리는 높이의 약 73%, 고리 가운데는 위에서 40% → 너비 1.4em이면 고리 높이 ≈ 0.8em(한글 높이) */
 .logo {
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-1-5);
   flex: 1; /* 로고와 오른쪽 묶음이 같은 너비를 가져서 메뉴가 정확히 가운데 옴 */
   font-size: var(--font-title);
   font-weight: var(--font-weight-bold);
+  line-height: 1;
   white-space: nowrap;
 }
 
 .mark {
   display: flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
-  width: var(--size-logo);
-  height: var(--size-logo);
-  border-radius: var(--radius-md);
-  background: var(--color-header);
+  width: 1.4em;
 }
 
 .markImage {
-  width: 90%;
+  width: 100%;
   height: auto;
+  /* 고리 가운데가 그림 가운데보다 위에 있어서, 고리와 글자의 세로 가운데가 맞게 조금 내림 */
+  transform: translateY(0.1em);
 }
 
 .logo:focus-visible {

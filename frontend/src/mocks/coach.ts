@@ -22,7 +22,7 @@ export function mockAskCoach(question: string): Promise<CoachAnswer> {
       suggestion: null,
     });
   }
-  // 넣을 문장을 묻는 질문 (코치 창의 칩 · 스크립트 화면 키워드 반영 카드의 [넣을 문장 추천])
+  // 넣을 문장을 묻는 질문 (코치 창의 칩 · 스크립트 화면 키워드 반영 카드의 [빠진 키워드 한 번에 넣기])
   if (question.includes('넣을 문장') || question.includes('스크립트에 넣고 싶어요')) {
     return later({
       answerable: true,

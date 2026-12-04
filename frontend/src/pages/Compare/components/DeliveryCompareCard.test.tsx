@@ -38,6 +38,12 @@ describe('DeliveryCompareCard — 못 잰 지표', () => {
     expect(html).toContain('군말');
   });
 
+  it('두 회차 다 키워드가 없어도 핵심 키워드 칸은 두고 없다고 알림', () => {
+    const html = render({ ...first, keywords: null }, { ...third, keywords: null });
+    expect(html).toContain('핵심 키워드');
+    expect(html).toContain('비교할 핵심 키워드가 없어요');
+  });
+
   it('두 회차 다 아무 지표도 못 쟀으면 카드를 뺌', () => {
     const empty = { durationSec: null, fillerCount: null, gazeRatio: null, keywords: null };
     expect(render({ ...first, ...empty }, { ...third, ...empty })).toBe('');

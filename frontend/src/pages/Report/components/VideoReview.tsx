@@ -104,12 +104,24 @@ export function VideoReview({
     onFailedChange(false);
   }
 
+  // 장을 고른 동안 문제 구간 칸의 높이를 고르기 전 높이로 묶어 둠. 목록이 줄어 카드가 짧아지면
+  // 바로 아래 장 칸이 누른 손 밑에서 위로 올라가 화면이 찝히듯 움직였음 (12/4 QA 12번)
+  const problemsRef = useRef<HTMLDivElement>(null);
+  const [lockedHeight, setLockedHeight] = useState<number | null>(null);
+
+  function clearSlide() {
+    setSelectedOrder(null);
+    setLockedHeight(null);
+  }
+
   // 장 칸을 누름: 고른 칸이면 풀고, 아니면 그 장을 고르고 영상이 있으면 그 장 시작부터 재생
   function selectSlide(slide: ReportSlideSpan) {
     if (slide.order === selectedOrder) {
-      setSelectedOrder(null);
+      clearSlide();
       return;
     }
+    // 처음 고를 때의 높이만 기억 (다른 장으로 바꿔 골라도 전체 목록 높이를 유지)
+    if (selectedOrder === null) setLockedHeight(problemsRef.current?.offsetHeight ?? null);
     setSelectedOrder(slide.order);
     if (canSeek && slide.startSec !== null) onSeek(slide.startSec);
   }
@@ -224,7 +236,15 @@ export function VideoReview({
           </div>
         )}
 
-        <div className={styles.problems}>
+        <div
+          ref={problemsRef}
+          className={styles.problems}
+          style={
+            selectedSlide !== null && lockedHeight !== null
+              ? { minHeight: lockedHeight }
+              : undefined
+          }
+        >
           <div className={styles.problemsHeadRow}>
             <strong className={styles.problemsHead}>
               {selectedSlide === null
@@ -232,11 +252,7 @@ export function VideoReview({
                 : `${selectedSlide.page ?? '?'}장 문제 구간 ${shown.length}곳`}
             </strong>
             {selectedSlide !== null && (
-              <button
-                type="button"
-                className={styles.showAll}
-                onClick={() => setSelectedOrder(null)}
-              >
+              <button type="button" className={styles.showAll} onClick={clearSlide}>
                 전체 보기
               </button>
             )}

@@ -105,6 +105,17 @@
   padding: var(--space-6) var(--space-7) var(--space-8);
 }
 
+/* 가운데 화면 — 제목과 본문 묶음을 가로 가운데로 (계정 설정, 12/4 QA 1번) */
+.centered .titles {
+  align-items: center;
+  padding-left: 0;
+  text-align: center;
+}
+
+.centered .body {
+  align-items: center;
+}
+
 /* 태블릿 이하 — 제목 오른쪽 묶음(검색·버튼)을 제목 아래로 */
 @media (max-width: 1100px) {
   .titleRow {

@@ -602,23 +602,26 @@ button.chip:focus-visible {
   color: var(--color-text-sub);
 }
 
-/* ── 답하지 못한 질문 · 다음에 다시 나오는 질문 ── */
-.missed,
-.comingBack {
+/* ── 다음 회차에서 다시 질문할 질문 · 다음 연습에 다시 나오는 질문 수 ── */
+.missed {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--pane-gap) var(--space-4-5);
-  border-radius: var(--radius-xl);
-}
-
-.missed {
   border: var(--border-width) solid var(--color-qa-miss-border);
+  border-radius: var(--radius-xl);
   background: var(--color-qa-miss-bg);
 }
 
+/* 내가 넣은 질문이 다음 연습에 다시 나온다는 한 줄 (목록 없이 수만) */
 .comingBack {
+  margin: 0;
+  padding: var(--space-3) var(--space-4-5);
+  border-radius: var(--radius-xl);
   background: var(--color-primary-softer);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
 }
 
 .panelHead {

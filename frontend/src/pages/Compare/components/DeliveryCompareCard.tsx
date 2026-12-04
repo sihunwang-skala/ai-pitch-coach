@@ -37,13 +37,12 @@ export function DeliveryCompareCard({
     <section className={card.card}>
       <h2 className={card.title}>발표 지표 비교</h2>
       {time !== null && <TimeRow time={time} {...rounds} />}
-      {(filler !== null || gaze !== null || keyword !== null) && (
-        <div className={card.row}>
-          {filler !== null && <FillerTile filler={filler} {...rounds} />}
-          {gaze !== null && <GazeTile gaze={gaze} {...rounds} />}
-          {keyword !== null && <KeywordTile keyword={keyword} {...rounds} />}
-        </div>
-      )}
+      {/* 핵심 키워드 칸은 늘 둠 — 키워드가 없으면 없다고 알림 (12/4 QA 17) */}
+      <div className={card.row}>
+        {filler !== null && <FillerTile filler={filler} {...rounds} />}
+        {gaze !== null && <GazeTile gaze={gaze} {...rounds} />}
+        <KeywordTile keyword={keyword} {...rounds} />
+      </div>
     </section>
   );
 }
@@ -273,7 +272,18 @@ function Mark({ delivered }: { delivered: boolean | null }) {
   );
 }
 
-function KeywordTile({ keyword, fromNo, toNo }: { keyword: KeywordCompare } & RoundNos) {
+// keyword가 null(두 회차 다 키워드 없이 분석)이거나 줄이 없으면 칸은 두고 없다는 한 줄만
+function KeywordTile({ keyword, fromNo, toNo }: { keyword: KeywordCompare | null } & RoundNos) {
+  if (keyword === null || keyword.rows.length === 0) {
+    return (
+      <div className={card.tile}>
+        <div className={card.tileHead}>
+          <h3 className={card.tileTitle}>핵심 키워드</h3>
+        </div>
+        <p className={styles.empty}>비교할 핵심 키워드가 없어요</p>
+      </div>
+    );
+  }
   return (
     <div className={card.tile}>
       <div className={card.tileHead}>

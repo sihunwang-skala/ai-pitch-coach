@@ -106,7 +106,7 @@ function PlanBody({
             <dd>{plan.sourceQuote}</dd>
           </div>
         )}
-        {plan.scriptQuote !== null && (
+        {candidates.length === 0 && plan.scriptQuote !== null && (
           <div className={styles.quote}>
             <dt className={styles.label}>내 대사</dt>
             <dd>{plan.scriptQuote}</dd>
@@ -114,9 +114,7 @@ function PlanBody({
         )}
       </dl>
 
-      {candidates.length === 0 ? (
-        <p className={styles.sub}>이 메시지는 추천할 행동이 없어요.</p>
-      ) : skipped ? (
+      {candidates.length === 0 ? null : skipped ? (
         <p className={styles.sub}>
           건너뛰었어요.{' '}
           <button type="button" className={styles.link} onClick={() => setSkipped(false)}>
@@ -147,6 +145,7 @@ function PlanBody({
                   <span className={styles.kind}>
                     {isSelected ? '✓ 적용함' : '적용'} · {KIND_LABEL[candidate.kind]}
                   </span>
+                  <span className={styles.sub}>내 대사 · {candidate.anchorText}</span>
                   <span>{candidate.instruction}</span>
                 </button>
               );

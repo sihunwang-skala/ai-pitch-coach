@@ -37,8 +37,16 @@
 }
 
 .empty {
+  align-self: center;
+  padding-left: var(--space-6);
   font-size: var(--font-coach-body);
   color: var(--color-text-sub);
+}
+
+/* 왼쪽 이번 발표 점수 칸 + 오른쪽 고칠 것 세 칸 */
+.body {
+  display: grid;
+  grid-template-columns: var(--size-score-card) minmax(0, 1fr);
 }
 
 .columns {
@@ -160,6 +168,15 @@
 
 /* 좁은 화면 — 세 칸을 한 줄씩, 세로선 대신 가로선 */
 @media (max-width: 900px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+
+  .empty {
+    padding-left: 0;
+  }
+
   .columns {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);

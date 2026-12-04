@@ -30,6 +30,7 @@ import { RoundAction } from './components/RoundAction';
 import { ExternalAiChoice } from './ExternalAiChoice';
 import {
   getLiveControls,
+  isCountingDown,
   isTakeAtRisk,
   shouldConfirmRetake,
   shouldWarnBeforeUnload,
@@ -76,7 +77,8 @@ export function RehearsalLivePage() {
 function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const navigate = useNavigate();
-  const { status, stream, release } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
+  // 장치 확인과 같은 설정(고른 마이크)으로 카메라·마이크를 켬. 녹화 중에는 장치를 꽂거나 빼도 켜 둔 장치를 바꾸지 않음 (#414)
+  const { status, stream, release, inputLost } = useDeviceCheck({ followDevices: false });
   const recorder = useRecorder(stream);
   const [externalAiConsent, setExternalAiConsent] = useState(false);
   const liveCaption = useLiveCaption(proposalId, stream, recorder.state, externalAiConsent); // 녹화 중 음성을 받아쓰기 서버로
@@ -133,7 +135,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
 
   // '발표 시작하기'를 눌러야 5초를 세고, 다 세면 녹화를 시작함 (화면에 들어오자마자 혼자 세지 않음)
   const [isArmed, setIsArmed] = useState(false); // 발표 시작하기를 눌렀는지
-  const isCounting = isArmed && status === 'ready' && recorder.state === 'idle';
+  const isCounting = isCountingDown(isArmed, status, recorder.state);
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
@@ -196,6 +198,15 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
     if (shouldConfirmRetake(controls)) setIsRetakeAsked(true);
     else handleNewTake();
   }
+
+  // 녹화 중에 카메라·마이크가 끊기면(장치를 뽑음 등) 녹화를 끝내 이미 찍은 부분을 녹화본으로 남김 → 올리기·다시 찍기 (#414 지원 님 2)
+  const lostWhileRecording =
+    inputLost && (recorder.state === 'recording' || recorder.state === 'paused');
+  const [endedByDevice, setEndedByDevice] = useState(false);
+  if (lostWhileRecording && !endedByDevice) setEndedByDevice(true);
+  useEffect(() => {
+    if (lostWhileRecording) void handleFinish();
+  });
 
   // 발표 끝내기: 녹화를 멈추고 녹화본을 만들어 둠 → '이대로 올리기' · '다시 찍기' 중에서 고름
   async function handleFinish() {
@@ -381,6 +392,11 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
               </div>
             </div>
 
+            {endedByDevice && (
+              <p className={shared.error} role="alert">
+                카메라나 마이크 연결이 끊겨 녹화를 끝냈어요.
+              </p>
+            )}
             {failure !== null && (
               <p className={shared.error} role="alert">
                 {failure.message}

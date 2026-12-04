@@ -21,11 +21,6 @@ const SUGGESTIONS: Record<string, MockSuggestion> = {
         instruction: '"서비스 중단일 텐데요"와 "저희는 무중단 전환" 사이에서 한 박자 쉬기',
         anchorText: '저희는 무중단 전환 절차를 적용해',
       },
-      {
-        kind: 'VOLUME',
-        instruction: '"업무가 멈추지 않습니다"를 앞 문장보다 크게',
-        anchorText: '업무가 멈추지 않습니다',
-      },
     ],
   },
   // 대본에 글자 그대로 없는 메시지 — 엔진이 정한 11장에 뜸 (백엔드 #378 coachingSlideNo)
@@ -47,6 +42,11 @@ const SUGGESTIONS: Record<string, MockSuggestion> = {
         kind: 'PAUSE',
         instruction: '"클라우드 전환으로"와 "TCO 30% 절감" 사이에서 한 박자 쉬기',
         anchorText: 'TCO 30% 절감을 목표로 합니다',
+      },
+      {
+        kind: 'VOLUME',
+        instruction: '이 문장을 주변 설명보다 조금 크게 말해 보세요.',
+        anchorText: '저희는 클라우드 전환으로 TCO 30% 절감을 목표로 합니다.',
       },
     ],
   },

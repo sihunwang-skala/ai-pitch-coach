@@ -91,47 +91,28 @@ export function afterAdd(picks: QaPicks, questions: string[]): QaPicks {
   return { picked: [], added: [...picks.added, ...questions] };
 }
 
-// '답하지 못한 질문' 칸의 한 줄
+// '다음 회차에서 다시 질문할 질문' 칸의 한 줄
 export interface QaNextRow {
   question: string;
   sub: string; // 질문 아래 작은 글
   reason: string | null; // 오른쪽 칩 (답하지 못한 이유). +로 고른 줄은 없음
-  state: QaPickState;
+  state: Exclude<QaPickState, 'added'>;
 }
 
-// 그 칸의 줄: 답하지 못한 질문 모두(처음엔 체크 안 됨) + 대화의 +로 고르거나 넣은 질문
-// 넣은 질문은 이 화면에서 넣은 것 + 서버의 다음 질문에 '내가 추가한 질문'으로 있는 것 (리포트를 닫았다 열어도 줄이 남게)
-// 넣고 나도 고른 줄은 그 자리에 넣은 상태로 남음 — 사라지면 넣은 게 아니라 바뀐 것처럼 보였음 (아래 '다시 나오는 질문' 칸에도 같이 보임)
+// 그 칸의 줄: 아직 넣지 않은 답하지 못한 질문(처음엔 체크 안 됨) + 대화의 +로 골라 둔 질문
+// 넣은 질문은 이 칸에서 빠지고 아래 '다음 연습에 질문 n개가 다시 나와요' 한 줄의 수로 옮겨 감 (12/4 QA 15·21번 인서 님)
 export function nextRows(report: QaReport, picks: QaPicks): QaNextRow[] {
-  const missed = report.unanswered.map((item) => {
-    const state = pickState(report, picks, item.question);
-    return {
+  const missed = report.unanswered
+    .filter((item) => !isAdded(report, picks, item.question))
+    .map((item) => ({
       question: item.question,
-      sub:
-        state === 'added' ? `${kindLabel(item.kind)} · 다음 회차에 넣었어요` : kindLabel(item.kind),
+      sub: kindLabel(item.kind),
       reason: item.reason,
-      state,
-    };
-  });
-  const savedAdded = report.comingBack.next
-    .filter((item) => item.reason === ADDED_REASON)
-    .map((item) => item.question);
-  // 넣은 질문이 먼저 (넣기 전에도 고른 차례대로 앞에 있었음), 같은 질문은 한 번만 (띄어쓰기 차이는 같은 질문)
-  const chosen = [...picks.added, ...savedAdded, ...picks.picked]
-    .filter(
-      (question, index, all) =>
-        all.findIndex((item) => squash(item) === squash(question)) === index,
-    )
-    .filter((question) => !isUnanswered(report, question))
-    .map((question) => {
-      const state = pickState(report, picks, question);
-      return {
-        question,
-        sub: state === 'added' ? '고른 질문 · 다음 회차에 넣었어요' : '고른 질문',
-        reason: null,
-        state,
-      };
-    });
+      state: has(picks.picked, item.question) ? ('picked' as const) : ('none' as const),
+    }));
+  const chosen = picks.picked
+    .filter((question) => !isUnanswered(report, question) && !isAdded(report, picks, question))
+    .map((question) => ({ question, sub: '고른 질문', reason: null, state: 'picked' as const }));
   return [...missed, ...chosen];
 }
 
@@ -140,16 +121,13 @@ export function questionsToAdd(rows: QaNextRow[]): string[] {
   return rows.filter((row) => row.state === 'picked').map((row) => row.question);
 }
 
-// 칸 제목의 수: +·체크로 고르거나 넣은 질문만 셈 (처음엔 0, 답하지 못한 질문이라고 저절로 세지 않음 — 12/3 인서 님)
-export function pickedCount(rows: QaNextRow[]): number {
-  return rows.filter((row) => row.state !== 'none').length;
-}
-
-// '다음 연습에 다시 나오는 질문' 칸을 보여 줄지: 내가 넣은 질문이 있을 때만 (그때는 서버가 고른 질문도 같이 보임)
-// hasAddedNow: 이 화면에서 방금 넣었는지 — 서버 문구가 달라져도 넣은 직후에는 보이게
-export function showsComingBack(comingBack: QaComingBack, hasAddedNow: boolean): boolean {
-  if (comingBack.next.length === 0) return false;
-  return hasAddedNow || comingBack.next.some((item) => item.reason === ADDED_REASON);
+// 내가 다음 연습에 넣은 질문 수 — 이 화면에서 넣은 것 + 서버의 다음 질문에 '내가 추가한 질문'으로 있는 것 (띄어쓰기 차이는 같은 질문)
+// 서버가 스스로 다시 내는 질문(틀렸거나 부족했던 질문)은 세지 않음
+export function addedCount(report: QaReport, picks: QaPicks): number {
+  const saved = report.comingBack.next
+    .filter((item) => item.reason === ADDED_REASON)
+    .map((item) => item.question);
+  return new Set([...picks.added, ...saved].map(squash)).size;
 }
 
 function squash(text: string): string {

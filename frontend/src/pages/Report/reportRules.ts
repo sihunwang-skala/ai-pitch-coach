@@ -39,33 +39,24 @@ export function problemsInSlide(problems: ReportAlert[], slide: ReportSlideSpan)
 
 // 점수 영역에 보여 줄 "얼마나 늘었나"
 export interface ScoreTrend {
-  // 꺾은선에 찍힌 회차 수 → "3개 회차 비교". 실제 연습 횟수와 다를 수 있어서(기준표가 바뀌었거나 영상만 올린 회차는 빠짐)
-  // "n회 연습"이 아니라 "n개 회차 비교"로 보여 줌 (인서 님 #102 리뷰 2번)
-  pointCount: number;
   previous: { attemptNo: number; diff: number } | null; // 바로 앞 점과의 차이 → "▲ 4점 2회차보다". 없으면 칩 안 보임
-  fromFirst: number | null; // 첫 점과의 차이 → "처음보다 +9점". 없으면 그 글은 안 보임
 }
 
 type ScoredPoint = ReportScorePoint & { total100: number };
 
-// 점수 영역의 "▲ 4점 2회차보다" · "3개 회차 비교 · 처음보다 +9점"
-// history는 서버가 이미 "나란히 둘 수 있는 회차"만 골라서 회차 순으로 줌 → 여기서는 차이만 계산
+// 이번 발표 점수 아래 "▲ 4점 2회차보다"
+// history는 서버가 이미 "나란히 둘 수 있는 회차"만 골라서 회차 순으로 줌 → 여기서는 바로 앞 점과의 차이만 계산
 export function pickScoreTrend(score: ReportScore): ScoreTrend {
-  const pointCount = score.history.length;
   const total = score.total100;
-  if (total === null) return { pointCount, previous: null, fromFirst: null }; // 이번 점수가 없으면 비교할 게 없음
+  if (total === null) return { previous: null }; // 이번 점수가 없으면 비교할 게 없음
 
   // 점수가 있는 점만 (총점이 없는 회차는 비교 대상이 아님). 마지막 점 = 이번 회차
   // `point is ScoredPoint`: "걸러 낸 뒤엔 total100이 number"라고 TS에 알려 줌 → 아래에서 null 검사를 또 안 해도 됨
   const scored = score.history.filter((point): point is ScoredPoint => point.total100 !== null);
   const before = scored.at(-2); // 이번 회차 바로 앞 점. 이번 회차뿐이면 undefined
-  const first = scored[0]; // 점이 하나뿐이면 이번 회차 자신
-
   return {
-    pointCount,
     previous:
       before === undefined ? null : { attemptNo: before.attemptNo, diff: total - before.total100 },
-    fromFirst: first === undefined || first === scored.at(-1) ? null : total - first.total100,
   };
 }
 

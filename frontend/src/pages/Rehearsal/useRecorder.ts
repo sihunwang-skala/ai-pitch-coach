@@ -43,7 +43,7 @@ export function useRecorder(stream: MediaStream | null): Recorder {
   }, [state]);
 
   function start() {
-    if (stream === null || recorderRef.current !== null) return;
+    if (stream === null || recorderRef.current !== null || !canRecord(stream)) return;
     const chunks: Blob[] = [];
     chunksRef.current = chunks;
     setElapsedSec(0);
@@ -76,17 +76,35 @@ export function useRecorder(stream: MediaStream | null): Recorder {
     // stop() 이후에도 마지막 dataavailable이 이 녹화의 chunks에 추가된다.
     recorderRef.current = null;
     chunksRef.current = [];
-    // 녹화기가 완전히 멈춘 뒤(마지막 조각까지 들어온 뒤)에 합쳐서 돌려줌
-    return new Promise((resolve) => {
-      recorder.onstop = () => {
-        const type = chunks.find((chunk) => chunk.type)?.type || recorder.mimeType;
-        recorder.ondataavailable = null;
-        recorder.onstop = null;
-        resolve(new Blob(chunks, { type }));
-      };
-      recorder.stop();
-    });
+    return finishRecording(recorder, chunks);
   }
 
   return { state, elapsedSec, start, togglePause, stop };
+}
+
+// 녹화기를 멈추고 모은 조각을 영상 하나로 돌려줌 — 녹화기가 완전히 멈춘 뒤(마지막 조각까지 들어온 뒤)에 합침
+// 카메라·마이크가 끊겨(트랙 ended) 녹화기가 이미 스스로 멈췄으면(inactive) stop 신호가 다시 오지 않아서 바로 합침 (#414 지원 님 2)
+type FinishableRecorder = Pick<
+  MediaRecorder,
+  'state' | 'mimeType' | 'stop' | 'onstop' | 'ondataavailable'
+>;
+
+export function finishRecording(recorder: FinishableRecorder, chunks: Blob[]): Promise<Blob> {
+  const toBlob = () => {
+    const type = chunks.find((chunk) => chunk.type)?.type || recorder.mimeType;
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    return new Blob(chunks, { type });
+  };
+  if (recorder.state === 'inactive') return Promise.resolve(toBlob());
+  return new Promise((resolve) => {
+    recorder.onstop = () => resolve(toBlob());
+    recorder.stop();
+  });
+}
+
+// 녹화를 시작할 수 있는 스트림인지 — 끊긴 트랙(ended)이 있으면 MediaRecorder.start()가 오류를 냄 (#414 지원 님 리뷰)
+export function canRecord(stream: Pick<MediaStream, 'getTracks'>): boolean {
+  const tracks = stream.getTracks();
+  return tracks.length > 0 && tracks.every((track) => track.readyState === 'live');
 }

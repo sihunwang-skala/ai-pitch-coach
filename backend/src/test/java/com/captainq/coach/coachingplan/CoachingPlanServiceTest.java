@@ -13,7 +13,10 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -117,6 +120,52 @@ class CoachingPlanServiceTest {
         assertThat(view.selected()).extracting("kind").isEqualTo(CoachingPlanKind.PAUSE);
         verify(engineClient, never()).suggestCoachingPlan(anyString(), any());
         assertThat(saved.getSelectedKind()).isEqualTo(CoachingPlanKind.PAUSE);
+    }
+
+    @Test
+    void 이전_규칙의_후보를_한번_갱신하고_선택과_기존_회차를_보존한다() {
+        MessageCoachingPlan saved = saved(CONTEXT, CoachingPlanKind.PAUSE);
+        ReflectionTestUtils.setField(saved, "candidateVersion", 1);
+        AttemptCoachingPlan oldAttempt = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
+        Candidate pause = new Candidate("PAUSE", "두 문장 사이에 쉬세요", "저희는 무중단 전환 절차를");
+        Candidate volume = new Candidate("VOLUME", "조금 크게 말하기", "업무가 멈추지 않습니다.");
+        when(engineClient.suggestCoachingPlan(eq("p1"), any())).thenReturn(Optional.of(
+                new EngineCoachingPlanSuggestion(List.of(pause, volume), "근거", "대사")));
+
+        CoachingPlanView updated = service.get(5L, "M4");
+        assertThat(updated.candidates()).extracting("kind").containsExactly(CoachingPlanKind.PAUSE, CoachingPlanKind.VOLUME);
+        assertThat(updated.selected().kind()).isEqualTo(CoachingPlanKind.PAUSE);
+        assertThat(updated.selected().instruction()).isEqualTo("한 박자 쉬기");
+        service.update(5L, "M4", new CoachingPlanUpdateRequest("r1", CoachingPlanKind.VOLUME));
+        AttemptCoachingPlan next = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
+        assertThat(next.getAnchorText()).isEqualTo(volume.anchorText());
+        assertThat(service.get(5L, "M4").selected().kind()).isEqualTo(CoachingPlanKind.VOLUME);
+        verify(engineClient).suggestCoachingPlan(eq("p1"), any());
+        assertThat(oldAttempt.getKind()).isEqualTo(CoachingPlanKind.PAUSE);
+        assertThat(oldAttempt.getAnchorText()).isEqualTo(pause.anchorText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 기존_선택의_대사나_근거가_바뀌면_한번만_조회하고_선택_해제_뒤_새_후보를_받는다(boolean changedAnchor) {
+        MessageCoachingPlan saved = saved(CONTEXT, CoachingPlanKind.PAUSE);
+        CoachingCandidate original = store.selectedCandidate(saved).orElseThrow();
+        Candidate volume = new Candidate("VOLUME", "조금 크게 말하기", "업무가 멈추지 않습니다.");
+        ReflectionTestUtils.setField(saved, "candidateVersion", 1);
+        Candidate pause = new Candidate("PAUSE", original.instruction(),
+                changedAnchor ? "업무가 멈추지 않습니다." : original.anchorText());
+        when(engineClient.suggestCoachingPlan(eq("p1"), any())).thenReturn(Optional.of(
+                new EngineCoachingPlanSuggestion(List.of(pause, volume), changedAnchor ? "근거" : "새 근거", "대사")));
+
+        assertThat(service.get(5L, "M4").selected()).isEqualTo(original);
+        assertThat(service.get(5L, "M4").candidates()).containsExactly(original);
+        verify(engineClient).suggestCoachingPlan(eq("p1"), any());
+
+        service.update(5L, "M4", new CoachingPlanUpdateRequest("r1", null));
+        assertThat(service.get(5L, "M4").candidates()).extracting("kind")
+                .containsExactly(CoachingPlanKind.PAUSE, CoachingPlanKind.VOLUME);
+        assertThat(service.get(5L, "M4").selected()).isNull();
+        verify(engineClient, times(2)).suggestCoachingPlan(eq("p1"), any());
     }
 
     @Test

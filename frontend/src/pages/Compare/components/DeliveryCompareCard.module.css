@@ -23,10 +23,11 @@
   color: var(--color-text-sub);
 }
 
-/* 칩은 글자 너비를 지킴 — 칸이 좁아지면 칩 대신 막대가 줄어듦 (칩이 카드 밖으로 나가지 않게) */
+/* 칩은 글자 너비를 지킴 — 칸이 좁아지면 칩 대신 막대가 줄어듦 (칩이 카드 밖으로 나가지 않게)
+   왼쪽 제목 칸과 같은 너비를 잡아 막대가 줄 가운데에 오게 (12/4 QA 17) */
 .timeChips {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 0 var(--size-compare-time-title);
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1-5);
@@ -39,12 +40,13 @@
   gap: var(--space-2);
 }
 
-/* 막대: 왼쪽 37.5%가 제한 시간 안(초록), 나머지가 초과(빨강). 점 자리는 --from · --to (0~100) */
+/* 막대: 왼쪽 37.5%가 제한 시간 안(초록), 나머지가 초과(빨강). 점 자리는 --from · --to (0~100)
+   화면 너비에 따라 늘고 줆 — 남는 자리를 다 씀 (피그마 740px은 1440 화면 기준, 12/4 QA 17) */
 .rangeBar {
   --limit: 37.5%;
   position: relative;
-  flex: 0 1 var(--size-compare-time-bar);
-  min-width: 0;
+  flex: 1 1 var(--size-compare-time-bar);
+  min-width: var(--size-compare-time-bar-min);
   height: var(--size-compare-time-height);
   white-space: nowrap;
 }
@@ -283,6 +285,13 @@
   color: var(--color-text-muted);
 }
 
+/* 키워드가 없을 때 한 줄 (질의응답 카드의 빈 안내와 같은 모양) */
+.empty {
+  margin: 0;
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
 /* ── 시선 유지 ── */
 .gazeHint {
   font-size: var(--font-sm);
@@ -461,7 +470,12 @@
   }
 
   .timeTitles,
-  .rangeBar {
+  .rangeBar,
+  .timeChips {
     flex: none;
+  }
+
+  .rangeBar {
+    min-width: 0;
   }
 }

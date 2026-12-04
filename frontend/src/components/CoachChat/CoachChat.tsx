@@ -11,8 +11,11 @@
 // 버튼을 누르면 창이 버튼 자리(오른쪽 아래)에서 커지며 열리고 버튼은 사라짐. 닫으면 줄어들며 닫힌 뒤 버튼이 다시 나타남
 // 창은 [닫기] · Esc 말고도 창 밖을 누르거나 다른 화면으로 가면 닫힘. 대화(turns)는 남아서 다시 열면 이어짐
 // 모양은 피그마 'AI 코치 대화창 (열린 모습)'(aside.ai-coach)
+// 답을 기다리는 동안 점 세 개가 통통 튀고, 답이 오면 글이 한 글자씩 써짐 (12/4 QA 7번). 움직임을 줄인 환경에서는 바로 보임
+// 외부 AI 전송 안내는 대화 위(머리 바로 아래)에 둠 (12/4 QA 10번)
 // docked: 발표 스크립트 화면 오른쪽 칸에 늘 열려 있는 카드 (피그마 aside.card.coach). 버튼·닫기 없이 같은 대화 기능
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -38,6 +41,7 @@ import sparkIcon from '@/assets/coach-spark.svg';
 import { formatClock } from '@/utils/duration';
 import { openerQuestion, refSourceLabel, shouldCloseOnPointerDown } from './coachRules';
 import styles from './CoachChat.module.css';
+import { useTypewriter } from './useTypewriter';
 
 const CLOSE_FALLBACK_MS = 400; // 닫는 움직임이 끝났다는 신호(animationend)가 안 오면 이 시간 뒤에 닫음 (닫는 움직임보다 김)
 
@@ -61,6 +65,7 @@ interface Turn {
   answer: CoachAnswer | null;
   error: string | null;
   inserted: boolean; // 추천 문장을 스크립트에 넣었으면 true → [스크립트에 넣기] 칩을 다시 띄우지 않음
+  typing: boolean; // 방금 온 답이라 글을 한 글자씩 써 보이는 중. 다 쓰면 false (창을 다시 열어도 다시 쓰지 않게)
 }
 
 // closed: 버튼만 / open: 창 (여는 움직임) / closing: 창이 닫히는 움직임 중 (끝나면 closed → 버튼)
@@ -152,21 +157,27 @@ export function CoachChat({
     }
   }, [docked, phase, hasOpened, focusFabOnClose]);
 
-  // 새 질문·답이 붙으면 맨 아래로
-  useEffect(() => {
+  // 새 질문·답이 붙으면 맨 아래로. 답을 한 글자씩 쓰는 동안에도 따라 내려감 (onGrow)
+  const scrollToEnd = useCallback(() => {
     const log = logRef.current;
     if (log !== null) log.scrollTop = log.scrollHeight;
-  }, [turns]);
+  }, []);
+  useEffect(() => scrollToEnd(), [turns, scrollToEnd]);
 
   function send(text: string) {
     const question = text.trim();
     if (question === '' || ask.isPending || isLocked) return;
     const id = nextIdRef.current++;
-    setTurns((prev) => [...prev, { id, question, answer: null, error: null, inserted: false }]);
+    setTurns((prev) => [
+      ...prev,
+      { id, question, answer: null, error: null, inserted: false, typing: false },
+    ]);
     setDraft('');
     ask.mutate(question, {
       onSuccess: (answer) =>
-        setTurns((prev) => prev.map((turn) => (turn.id === id ? { ...turn, answer } : turn))),
+        setTurns((prev) =>
+          prev.map((turn) => (turn.id === id ? { ...turn, answer, typing: true } : turn)),
+        ),
       // 서버 문구를 그대로 (예: "AI 코치가 지금 답하지 못했어요. 잠시 뒤 다시 물어봐 주세요")
       onError: (error) =>
         setTurns((prev) =>
@@ -231,7 +242,10 @@ export function CoachChat({
   // 질문을 하나 하면(칩이든 직접 쓴 글이든) 예시 질문은 거둠 — 대화가 보일 자리를 남기려고 (팀 목록 'AI 코치: 질문 하나 하면 아래 추천 문구 숨기기')
   const hideExamples = isLocked || turns.length > 0;
   const suggestions = hideExamples ? [] : questions;
-  const showChips = !ask.isPending && (insertTarget !== null || suggestions.length > 0);
+  // 답을 써 보이는 동안에도 칩은 숨김 — 다 쓴 뒤에 [스크립트에 넣기]가 나타남
+  const isTyping = lastTurn?.typing ?? false;
+  const showChips =
+    !ask.isPending && !isTyping && (insertTarget !== null || suggestions.length > 0);
 
   const chips = showChips && (
     <ul className={styles.suggestions} aria-label="예시 질문">
@@ -274,7 +288,18 @@ export function CoachChat({
           <p className={styles.question}>{turn.question}</p>
           <CoachLine docked={docked}>
             {turn.answer !== null && (
-              <AnswerBubble answer={turn.answer} canSeek={canSeek} onSeek={onSeek} />
+              <AnswerBubble
+                answer={turn.answer}
+                typing={turn.typing}
+                canSeek={canSeek}
+                onSeek={onSeek}
+                onTyped={() =>
+                  setTurns((prev) =>
+                    prev.map((item) => (item.id === turn.id ? { ...item, typing: false } : item)),
+                  )
+                }
+                onGrow={scrollToEnd}
+              />
             )}
             {turn.error !== null && (
               <p className={`${styles.answer} ${styles.failed}`} role="alert">
@@ -282,7 +307,14 @@ export function CoachChat({
               </p>
             )}
             {turn.answer === null && turn.error === null && (
-              <p className={`${styles.answer} ${styles.waiting}`}>답을 쓰는 중…</p>
+              <p className={`${styles.answer} ${styles.waiting}`} role="status">
+                <span className={styles.dots} aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className={styles.srOnly}>답을 쓰는 중</span>
+              </p>
             )}
           </CoachLine>
         </div>
@@ -293,9 +325,13 @@ export function CoachChat({
   );
 
   // 500자는 서버·엔진 한도
+  const notice = (
+    <p id={dataNoticeId} className={styles.dataNotice}>
+      {coachDataNotice(attemptId !== null)}
+    </p>
+  );
   const form = (
     <form onSubmit={handleSubmit}>
-      <p id={dataNoticeId} className={styles.dataNotice}>{coachDataNotice(attemptId !== null)}</p>
       <div className={styles.inputBox}>
         <input
           ref={inputRef}
@@ -333,6 +369,7 @@ export function CoachChat({
               AI 코치
             </h2>
           </header>
+          {notice}
           {log}
           {chips}
           {form}
@@ -382,6 +419,7 @@ export function CoachChat({
             닫기
           </button>
         </header>
+        {notice}
         {log}
         {/* 피그마: 둥근 한 줄 칸 안에 "보내기" */}
         {form}
@@ -409,7 +447,46 @@ function CoachLine({ docked, children }: { docked: boolean; children: ReactNode 
 }
 
 // 답 하나: 답 글 + 근거 인용 + (있으면) 확인이 필요한 숫자·말
+// typing이면 답 글을 한 글자씩 써 보이고, 다 쓴 뒤에 추천 문장·근거가 나타남 (onTyped)
 function AnswerBubble({
+  answer,
+  typing,
+  canSeek,
+  onSeek,
+  onTyped,
+  onGrow,
+}: {
+  answer: CoachAnswer;
+  typing: boolean;
+  canSeek: boolean;
+  onSeek: (sec: number) => void;
+  onTyped: () => void;
+  onGrow: () => void;
+}) {
+  const shown = useTypewriter(answer.answer, typing, onTyped);
+  useEffect(() => onGrow(), [shown, onGrow]);
+  const isTyping = typing && shown < answer.answer.length;
+  return (
+    <div className={`${styles.answer} ${answer.answerable ? '' : styles.unanswerable}`}>
+      {isTyping ? (
+        <p className={styles.answerText}>
+          {/* 화면 읽기 프로그램에는 다 쓴 글을 한 번에 (한 글자씩 읽히지 않게) */}
+          <span aria-hidden="true">
+            {answer.answer.slice(0, shown)}
+            <span className={styles.caret} />
+          </span>
+          <span className={styles.srOnly}>{answer.answer}</span>
+        </p>
+      ) : (
+        <p className={styles.answerText}>{answer.answer}</p>
+      )}
+      {!isTyping && <AnswerExtras answer={answer} canSeek={canSeek} onSeek={onSeek} />}
+    </div>
+  );
+}
+
+// 답 글 아래: 추천 문장 · 근거 인용 · 확인이 필요한 숫자·말 — 답 글을 다 쓴 뒤 살짝 떠오르며 나타남
+function AnswerExtras({
   answer,
   canSeek,
   onSeek,
@@ -423,8 +500,7 @@ function AnswerBubble({
     ...answer.unverifiedQuotes.map((quote) => `“${quote}”`),
   ];
   return (
-    <div className={`${styles.answer} ${answer.answerable ? '' : styles.unanswerable}`}>
-      <p className={styles.answerText}>{answer.answer}</p>
+    <div className={styles.extras}>
       {/* 피그마: “넣을 문장” 약 8초 분량이에요. */}
       {answer.suggestion !== null && (
         <p className={styles.answerText}>

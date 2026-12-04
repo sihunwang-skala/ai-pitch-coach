@@ -1,0 +1,79 @@
+/* 리허설 외부 AI 분석 허용 — 흰 카드 한 장: 위에 제목 + 오른쪽 스위치, 아래 안내 (12/4 QA 11번)
+   실시간 발표(짙은 배경 위)에서도 잘 보이고, 영상 올리기에서도 다른 카드와 같은 모양으로 보이게 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 2px 8px var(--color-shadow);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  cursor: pointer;
+}
+
+.title {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.notice {
+  font-size: var(--font-sm);
+  line-height: 1.6;
+  color: var(--color-text-sub);
+}
+
+/* 스위치 — 체크 칸을 스위치 모양으로 (계정의 알림 설정 스위치와 같은 크기·색) */
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--size-switch-w);
+  height: var(--size-switch-h);
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  appearance: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: var(--space-switch-inset);
+  left: var(--space-switch-inset);
+  width: var(--size-switch-knob);
+  height: var(--size-switch-knob);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px var(--color-shadow);
+  transition: transform 0.15s;
+}
+
+.switch:checked {
+  background: var(--color-primary);
+}
+
+.switch:checked::after {
+  transform: translateX(
+    calc(var(--size-switch-w) - var(--size-switch-knob) - 2 * var(--space-switch-inset))
+  );
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
