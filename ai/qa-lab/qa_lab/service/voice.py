@@ -29,6 +29,7 @@ TTS_TRIES = 3                        # a voice request that fails before any sou
 TTS_RETRY_S = 0.4
 MAX_PACE = 1.5                       # sound arriving faster than this multiple of real time is dropped (a client cannot start many transcriptions by sending a long answer at once)
 PACE_BURST_S = 3.0                   # ... after this much head start
+STT_HEDGE_S = 1.0                    # a transcription not back after this long gets a second identical call; whichever answers first is used (the slow call is the tail of the wait after the button)
 STT_AT_ONCE = 8                      # transcriptions running at the same time, all practices together
 STT_PER_SESSION = 2
 MAX_PENDING_PIECES = 2
@@ -53,6 +54,27 @@ WARMUP = ("잘 들렸어요. 이제 연습 질문입니다. 좋아하는 음식 
           "좋아요. 한 번 더 해 볼게요. 오늘 하루 중 가장 기억에 남는 일을 한 문장으로 말씀해 주세요.")
 OPENING_FALLBACK = "이번 제안에서 가장 핵심이 되는 방식 하나와 그 근거를 말씀해 주시겠어요?"
 _GATE: list = []
+async def transcribe_hedged(stt, pcm: bytes, hint: str = "", hedge_s: float = STT_HEDGE_S) -> str:
+    """One transcription, with a second identical call started if the first is slow. The first good answer wins and the other is cancelled:
+    a single slow call (3+ s now and then) no longer decides how long the person waits."""
+    first = asyncio.ensure_future(stt.transcribe(pcm, hint))
+    pending = {first}
+    try:
+        done, _ = await asyncio.wait(pending, timeout=hedge_s)
+        if first in done: return first.result()
+        pending.add(asyncio.ensure_future(stt.transcribe(pcm, hint)))
+        error = None
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if task.exception() is None: return task.result()
+                error = task.exception()
+        raise error
+    finally:
+        for task in pending: task.cancel()
+        if not first.done(): first.cancel()
+
+
 def _stt_gate() -> asyncio.Semaphore:
     if not _GATE: _GATE.append(asyncio.Semaphore(STT_AT_ONCE))
     return _GATE[0]
@@ -436,7 +458,7 @@ class VoiceSession:
 
     async def _hear(self, pcm: bytes) -> str:
         async with self.stt_slots, self.account_stt_slots, _stt_gate():
-            got = await self.stt.transcribe(pcm, self.hint)
+            got = await transcribe_hedged(self.stt, pcm, self.hint)
         return "" if got and self.hint and (got in self.hint or "같은 용어가 나올 수" in got) else got      # the hint itself read back: not speech
 
     async def _words(self) -> str:
