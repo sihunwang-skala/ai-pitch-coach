@@ -12,7 +12,7 @@ import { parseId } from '@/utils/params';
 import { CoachingCards } from './components/CoachingCards';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { PracticeDialog } from './components/PracticeDialog';
-import { ReportDetail } from './components/ReportDetail';
+import { ReportDetail, StrategyChecks } from './components/ReportDetail';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
 import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
@@ -141,7 +141,9 @@ export function ReportSections({
         showPlayer={video !== null}
       />
       {/* 점수 영역은 첫 화면에 (예전 발표 리포트와 같은 자리, 12/3 인서 님) */}
-      <ScoreSummary score={report.score} />
+
+      <ScoreSummary score={report.score} items={report.items} />
+      <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} summary />
       <ReportDetail
         report={report}
         canSeek={canSeek}

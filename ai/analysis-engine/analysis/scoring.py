@@ -79,7 +79,9 @@ def part_score(value, p):
         tol_lo, tol_hi = p["tol"] if isinstance(p["tol"], list) else (p["tol"], p["tol"])
         off = (lo - value) / tol_lo if value < lo else (value - hi) / tol_hi if value > hi else 0
         s = 5 - 4 * off
-    return round(max(1.0, min(5.0, s)), 2)
+    score = round(max(1.0, min(5.0, s)), 2)
+    # 백엔드는 5.0을 기준 충족으로 표시하므로 문턱 바로 밖의 실제 차이를 보존한다.
+    return s if score == 5 and s < 5 else score
 
 
 def fmt(rubric, key, v):
@@ -90,8 +92,24 @@ def fmt(rubric, key, v):
     if meta.get("shoulder"):  # 몸 흔들림: "0.065배" 대신 "어깨너비의 약 6%" (팀 요청 4절 5번)
         return f"어깨너비의 약 {v * 100:.0f}%"
     if meta.get("pct"):
-        return f"{v * 100:.{meta['fmt']}f}%"
+        percent = v * 100
+        if 0 < percent < 0.1:
+            return "0.1% 미만"
+        if 99.9 < percent < 100:
+            return "99.9% 초과"
+        return f"{percent:.1f}".removesuffix(".0") + "%"
     return f"{v:.{meta['fmt']}f}{meta['unit']}"
+
+
+def part_value_text(rubric, key, value, part):
+    text = fmt(rubric, key, value)
+    if value is None or not rubric["metrics"][key].get("pct"):
+        return text
+    bounds = part["ideal"] if part["type"] == "range" else [part["x5"]]
+    for bound in bounds:
+        if value != bound and text == fmt(rubric, key, bound):
+            return f"{text} {'초과' if value > bound else '미만'}"
+    return text
 
 
 def target_text(rubric, key, p):
@@ -116,7 +134,7 @@ def score_items(metrics, rubric):
     출력: {항목 id: {label, desc, rule_score(규칙 점수), score(최종, 처음엔 규칙 점수와 같음), llm_adjust(0),
                     parts(지표별 값·점수·비중·기준·출처), evidence(근거 문장), missing(못 잰 지표), coverage(잰 비중 합),
                     in_total(종합에 넣는지), status}}
-    항목 점수 = 잰 지표들의 비중 가중 평균(못 잰 지표는 빼고 남은 비중으로 나눔), 소수 1자리(사사오입, round1).
+    항목 점수 = 잰 지표들의 비중 가중 평균(못 잰 지표는 빼고 남은 비중으로 나눔), 100점 표시에만 정수 반올림.
     기준값: 잰 비중이 그 항목 전체 비중의 절반 미만이면 항목 점수를 내지 않음(남은 지표만으로 만점이 나오는 것 방지) — 근거 기록 없음(설계값)
     coverage = 잰 비중 ÷ 전체 비중(0~1). 예전엔 비중 합 절댓값이라 상황(결정 요청)이 비중을 늘리면(전달력 1.2) 같은 측정인데
     0.5 기준을 넘나들어 총점에 들어가는 항목 수가 바뀌었다(구현기록 218)
@@ -128,7 +146,7 @@ def score_items(metrics, rubric):
             v = metrics.get(p["metric"])
             s = part_score(v, p)
             parts.append({"metric": p["metric"], "label": rubric["metrics"][p["metric"]]["label"],
-                          "value": v, "value_text": fmt(rubric, p["metric"], v), "score": s,
+                          "value": v, "value_text": part_value_text(rubric, p["metric"], v, p), "score": s,
                           "weight": p["weight"], "target": target_text(rubric, p["metric"], p),
                           "source": rubric["metrics"][p["metric"]]["source"]})
             if s is not None:
@@ -137,7 +155,7 @@ def score_items(metrics, rubric):
         # 비중의 절반 이상을 못 쟀으면 점수를 내지 않는다 (남은 지표만으로 만점이 나오는 것 방지). 비율로 본다(상황이 비중 합을 바꿔도 같게)
         full = sum(p["weight"] for p in item["parts"]) or 1.0
         share = wsum / full
-        rule = round1(ssum / wsum) if wsum > 0 and share >= 0.5 - 1e-9 else None
+        rule = round(ssum / wsum, 10) if wsum > 0 and share >= 0.5 - 1e-9 else None
         evidence = [f"{x['label']} {x['value_text']} ({x['target']}) → {x['score']:.1f}점"
                     for x in parts if x["score"] is not None]
         missing = [x["label"] for x in parts if x["score"] is None]
@@ -187,7 +205,7 @@ def total_items(items, rubric):
 def total(items, rubric):
     """총점 = 총점에 넣는 항목(total_items) 점수의 평균. 하나도 없으면 None."""
     xs = [items[k]["score"] for k in total_items(items, rubric)]
-    return round1(sum(xs) / len(xs)) if xs else None  # 사사오입(구현기록 218)
+    return round(sum(xs) / len(xs), 10) if xs else None
 
 
 def total_100(total):
@@ -195,9 +213,9 @@ def total_100(total):
 
     왜: 사용자 화면에서 점수 차이가 더 잘 보이게 100점으로 보여 줄 수 있게(고도화 1번). 엔진 안의 점수·기준표·회차 비교는
         1~5 그대로 두고 이 칸만 더한다. 화면에 1~5와 100 중 무엇을 크게 보일지는 프론트가 고른다.
-    방법: 리포트에 적힌 총점(소수 첫째 자리)으로 계산해 두 칸이 늘 서로 맞게 한다(예: 4.1 → 77.5 → 78, 5.0 → 100, 1.0 → 0).
+    방법: 리포트에 적힌 총점으로 계산해 두 칸이 늘 서로 맞게 한다(예: 4.1 → 77.5 → 78, 5.0 → 100, 1.0 → 0).
           1점 = 0점인 이유: 1~5 척도의 바닥을 0으로 둬야 "만점의 몇 %"로 읽힌다(점수 × 20이면 최저가 20점이 됨).
-    한계: 1~5 사이를 직선으로 늘린 것일 뿐 더 정밀해지는 건 아니다(총점 0.1 = 2.5점). 근거 있는 공식 환산표는 없음(PSCR·NCA도 없음)
+    한계: 1~5 사이를 직선으로 늘린 것일 뿐 측정의 정확도가 달라지지는 않는다. 근거 있는 공식 환산표는 없음(PSCR·NCA도 없음)
     """
     if total is None:
         return None
@@ -209,7 +227,7 @@ def add_score_100(items):
 
     왜: 팀 Figma(수정안 v4 리포트 탭 1·3)가 총점뿐 아니라 항목 카드·회차 비교 줄도 100점으로 그린다.
         환산 공식을 엔진 한 곳에 두어 총점·항목이 늘 같은 규칙으로 맞게(프론트가 따로 계산하지 않게).
-    언제: 최종 점수(AI ±1 조정 뒤)가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore). 구성(총점 밖)도 붙는다
+    언제: 최종 점수가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore). 구성(총점 밖)도 붙는다
     """
     for it in items.values():
         it["score_100"] = total_100(it.get("score"))

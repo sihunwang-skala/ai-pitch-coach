@@ -73,8 +73,12 @@ def face_summary(frames):
     fc = [f["fc"] for f in frames if f.get("face") and f.get("fc")]
     if not fc:
         return None
+    values = {}
+    for frame in fc:
+        for name, value in frame.items():
+            values.setdefault(name, []).append(value)
     return {"observed_ratio": round(sum(bool(f.get("face")) for f in frames) / len(frames), 2),
-            "mean": {k: round(sum(x[k] for x in fc) / len(fc), 3) for k in fc[0]}}
+            "mean": {name: round(sum(samples) / len(samples), 3) for name, samples in values.items()}}
 
 
 def project_messages(project):
@@ -746,7 +750,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         # 100점 칸과 "몇 개 항목으로 낸 총점" (형식 1.4, 결정기록 29). 엔진 점수는 1~5 그대로, 화면에 무엇을 보일지는 프론트가 고름
         "total_100": None if score_hold else scoring.total_100(scoring.total(items, rubric)),
         "total_basis": scoring.total_basis(items, rubric),
-        "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 코칭 ±1 뒤 최종 점수로 (구현기록 100)
+        "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 측정 규칙에 따른 점수 (구현기록 100)
         "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
         "findings": findings, "findings_raw": findings_raw,
         "summary": coach["summary"], "questions": coach["questions"],
@@ -927,7 +931,8 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None,
         except Exception as e:
             warnings.append(f"구성·메시지 확인 실패, 측정 불가로 둠: {e}")
             return None
-    res = [rule.get(c["id"]) or got.get(c["id"]) or cached[c["id"]] for c in checks]
+    res = [dict(rule.get(c["id"]) or got.get(c["id"]) or cached[c["id"]]) for c in checks]
+    llm.apply_prerequisites(checks, res)
     for c, r in zip(checks, res):
         if c.get("wait_after"):  # P1: 질문 끝 → 발표자의 다음 말까지 초(C5 wait_after_sec)
             r["wait_after_sec"] = wait_after(r.get("quote"), r.get("t"), words) if r.get("pass") else None
@@ -1019,7 +1024,7 @@ def attach_structure(items, structure):
 
 
 def rescore(report: dict, timeline: dict, log=print, project=None):
-    """대본·상황·다시 하기 구간 처리만 바꿔 다시 채점한다. 전사·코칭 LLM은 다시 하지 않고 LLM 조정값은 그대로 둔다.
+    """대본·상황·다시 하기 구간 처리만 바꿔 다시 채점한다. 저장된 측정값에 현재 기준표를 적용한다.
     구성 체크는 새로 생긴 LLM 체크만 묻는다 (없으면 몇 초, 있으면 20초 안팎).
 
     입력: report 이미 만든 리포트, timeline 바뀐 대본·상황·exclude_restarts, project 발표 건
@@ -1053,7 +1058,7 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     raw.pop("structure_rate", None)
     if structure:
         raw["structure_rate"] = structure["rate"]
-    # ── 3) '다시' 구간 처리 → 점수 다시 계산, 지난번 AI 조정(±1)과 코멘트는 옮겨 붙인다
+    # ── 3) '다시' 구간 처리 → 점수 다시 계산, 유효한 코멘트는 옮겨 붙인다
     rs = (report.get("restarts") or {}).get("list", restarts.detect(report["transcript"]))
     # '다시' 구간 빼기는 기본 끔(기준표 1.1, 구현기록 216): 켜 두면 "다시 하겠습니다"라고 말할 때마다 그 앞 실수가 점수에서 빠져 후해진다.
     # 사람 채점(12/1)에서 더듬기·되풀이 3곳을 사람은 감점했다. 앱은 이 값을 안 보내므로 엔진 기본값이 곧 동작. 엔진 화면 스위치로 켤 수 있다
@@ -1067,17 +1072,12 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     same_context = context == report.get("context", [])
     for k, it in items.items():
         old = report["items"].get(k, {})
-        for f in ("llm_adjust", "adjust_reason", "adjust_dropped", "comment", "tip", "comment_unverified", "tip_unverified",
+        if old.get("score") != it["score"] or (k == "structure" and not same_context):
+            continue  # 이전 점수·체크를 설명하는 문장을 새 측정 근거로 보여 주지 않는다.
+        for f in ("comment", "tip", "comment_unverified", "tip_unverified",
                   "comment_offtopic", "tip_offtopic"):
-            if f in old and not (k == "structure" and f in ("comment", "tip") and not same_context):
+            if f in old:
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
-        # AI ±1 조정은 그때의 규칙 점수를 보고 정한 것 — 규칙 점수가 바뀌었으면(상황·'다시' 처리 변경) 옮기지 않는다(구현기록 218).
-        # 예전엔 그대로 더해, 같은 측정인데 analyze와 rescore 점수가 달라질 수 있었다
-        if it.get("llm_adjust") and old.get("rule_score") != it["rule_score"]:
-            it["adjust_dropped"] = {"adjust": it["llm_adjust"], "reason": "규칙 점수가 바뀌어 지난 조정을 쓰지 않음"}
-            it["llm_adjust"], it["adjust_reason"] = 0, ""
-        if it["rule_score"] is not None:
-            it["score"] = max(1.0, min(5.0, scoring.round1(it["rule_score"] + it.get("llm_adjust", 0))))
     # 총점 보류된 회차는 다시 채점해도 보류 그대로(발표 말소리는 바뀌지 않음, 구현기록 204)
     total = None if report.get("score_hold") else scoring.total(items, rubric)
     report.update(items=items, script=script, total=total,
