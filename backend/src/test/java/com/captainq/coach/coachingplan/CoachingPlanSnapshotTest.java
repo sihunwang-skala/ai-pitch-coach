@@ -34,7 +34,7 @@ class CoachingPlanSnapshotTest {
     private final CoachingContextReader contextReader = mock(CoachingContextReader.class);
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private final CoachingPlanStore store =
-            new CoachingPlanStore(planRepository, mock(ProposalRepository.class), jsonMapper);
+            new CoachingPlanStore(planRepository, mock(ProposalRepository.class), jsonMapper, mock(CoachingContextReader.class));
     private final CoachingPlanSnapshot snapshot =
             new CoachingPlanSnapshot(planRepository, attemptPlanRepository, contextReader, store);
 

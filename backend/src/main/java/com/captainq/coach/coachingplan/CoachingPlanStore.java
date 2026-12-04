@@ -26,6 +26,7 @@ public class CoachingPlanStore {
     private final MessageCoachingPlanRepository planRepository;
     private final ProposalRepository proposalRepository;
     private final JsonMapper jsonMapper;
+    private final CoachingContextReader contextReader;
 
     @Transactional(readOnly = true)
     public Optional<CoachingPlanView> find(Long proposalId, String messageId) {
@@ -45,6 +46,7 @@ public class CoachingPlanStore {
     @Transactional
     public CoachingPlanView save(Long proposalId, String messageId, CoachingContext context, String sourceQuote,
                                  String scriptQuote, List<CoachingCandidate> candidates) {
+        requireCurrent(proposalId, messageId, context);
         String candidatesJson = jsonMapper.writeValueAsString(candidates);
         Optional<MessageCoachingPlan> existing = planRepository.findForUpdate(proposalId, messageId);
         if (existing.isPresent()) {
@@ -64,17 +66,26 @@ public class CoachingPlanStore {
      * 그 판본이 준 후보 종류만 고를 수 있음 (아니면 400). 같은 줄을 고쳐서 여러 번 저장해도 목표가 하나
      */
     @Transactional
-    public CoachingPlanView select(Long proposalId, String messageId, String currentRevision,
+    public CoachingPlanView select(Long proposalId, String messageId, CoachingContext context,
                                    CoachingPlanUpdateRequest request) {
+        requireCurrent(proposalId, messageId, context);
         MessageCoachingPlan plan = planRepository.findForUpdate(proposalId, messageId)
                 .filter(found -> found.getRevision().equals(request.revision())
-                        && found.getRevision().equals(currentRevision))
+                        && found.getRevision().equals(context.revision()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.COACHING_PLAN_STALE));
         if (request.kind() != null && candidates(plan).stream().noneMatch(each -> each.kind() == request.kind())) {
             throw new BusinessException(ErrorCode.INVALID_INPUT);
         }
         plan.select(request.kind());
         return view(plan);
+    }
+
+    private void requireCurrent(Long proposalId, String messageId, CoachingContext expected) {
+        proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        contextReader.read(proposalId, messageId, expected.messageText())
+                .filter(current -> current.revision().equals(expected.revision()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.COACHING_PLAN_STALE));
     }
 
     // 회차 스냅샷용 — 고른 종류의 후보 (없으면 비어 있음: 판본이 바뀌어 후보에서 빠진 경우)

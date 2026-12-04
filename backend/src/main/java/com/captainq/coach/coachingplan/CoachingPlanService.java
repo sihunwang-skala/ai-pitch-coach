@@ -76,7 +76,7 @@ public class CoachingPlanService {
     // 선택 저장 (kind null = 해제). 지금 판본을 다시 계산해 고를 때 본 판본과 비교 — 자료·대본이 바뀌었으면 409
     public CoachingPlanView update(Long proposalId, String messageId, CoachingPlanUpdateRequest request) {
         CoachingContext context = context(proposalId, messageId);
-        return store.select(proposalId, messageId, context.revision(), request);
+        return store.select(proposalId, messageId, context, request);
     }
 
     // 이 제안의 지금 메시지인지 확인하고 판본 재료를 읽음. 엔진에 없는 ID·지운 메시지는 404
