@@ -1,321 +1,333 @@
-// pages/Landing/LandingPage.tsx — 랜딩 페이지 (로그인 전 첫 주소 '/') · 시안 D '발표부터 꼬리질문까지 원큐에'
-// 서비스 이름 '원큐'(한 번에)를 화면 전체의 말로 씀: 따로 하던 발표 준비가 한 곳에서 한 흐름으로 이어진다는 것
-// 처음 화면(단계 알약 줄이 차례로 켜짐, 가운데 제목, 받침대 위 리포트 화면 — 스크롤하면 화면이 올라와 섬) → 점선 아래 한눈에 보기
-// → 사용 방법(왼쪽 글을 내리면 오른쪽 화면이 단계마다 바뀜, 다섯 단계) → 따로따로 vs 원큐(스크롤하면 원이 그려지며 단계가 켜짐)
-// → 기능(크기가 다른 카드) → 질문 · 꼬리질문 예시 → 시작하기 → 바닥글
-// 헤더 메뉴의 '사용 방법' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴 (PublicLayout)
-// 화면 예시 안의 제안·키워드·숫자·질문은 모두 가상 예시 (실제 자료 아님)
-import { Fragment, useEffect } from 'react';
+// pages/Landing/LandingPage.tsx — 랜딩 페이지 (로그인 전 첫 주소 '/') · 팀 시안 v4를 바탕으로 옮기고 고칠 점을 반영
+// 인트로(유리 Q 안으로 빨려 들어감) → 처음 화면(제목 + 실제 서비스 녹화) → 한 문장(스크롤하면 낱말이 차례로 진해짐)
+// → 이용 흐름(다섯 단계, 단계마다 녹화) → 기능(꼬리질문 예시 + 녹화 일부 확대) → 시작하기 → 바닥글
+// v4에서 바꾼 것: 제목 '발표 연습부터 꼬리질문까지, 한 번에, 원큐에.', 꼬리질문 장면 추가, 회차 비교는 리포트 단계에 묶음,
+// 상단 메뉴는 앱 공통 헤더(PublicLayout)만 씀, 글꼴은 제목 Wanted Sans · 본문 Pretendard, 처음부터 거의 안 보이는 흐린 글씨 없음
+// 인트로는 한 탭에서 한 번만 (다시 보기 버튼으로 또 볼 수 있음). 움직임 줄이기 설정이면 인트로 · 자동 재생 없음
+// 헤더 메뉴의 '사용 방법' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴
+// 화면 속 제안 · 점수 · 질문은 목 데이터의 가상 예시 (실제 자료 아님)
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import glassQ from '@/assets/glass-q.png';
 import { paths } from '@/paths';
-import { FeatureIcon } from './FeatureIcon';
-import { ReportPreview } from './ReportPreview';
-import { ScrollStory } from './ScrollStory';
+import { FlowSteps } from './FlowSteps';
+import { HeroTour } from './HeroTour';
+import { LandingIntro } from './LandingIntro';
+import { CLIPS, prefersReducedMotion, scrollRootOf } from './motion';
+import { ZoomClip } from './ZoomClip';
 import styles from './LandingPage.module.css';
 
-const QA_ROLES = ['사업·관리', '기술', '보안·법규', '가격·구매', '인력·지원', '외부 자문'];
+const INTRO_SEEN_KEY = 'captainq.landingIntroSeen';
 
-// 한 흐름으로 이어지는 단계 — 처음 화면 알약 줄 · 원 둘레
-const FLOW = ['스크립트', '리허설', '질의응답', '꼬리질문', '리포트'];
+type Phase = 'intro' | 'revealed' | 'done';
 
-// 원큐 전에는 따로따로 하던 준비 (줄 그어 보여 줌)
-const SCATTERED = [
-  '대본은 메모장에서',
-  '연습은 거울 앞에서',
-  '예상 질문은 머릿속으로',
-  '피드백은 동료를 기다리며',
-];
+function introAlreadySeen() {
+  try {
+    return sessionStorage.getItem(INTRO_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
-// 점선 아래 한눈에 보기
-const FACTS = [
-  { label: '꼬리질문', value: '같은 위원이 이어서' },
-  { label: 'AI 평가위원', value: '6명' },
-  { label: '발표 점수', value: '100점 만점' },
-  { label: '무료', value: '첫 분석 2회' },
-];
+function rememberIntroSeen() {
+  try {
+    sessionStorage.setItem(INTRO_SEEN_KEY, '1');
+  } catch {
+    // 저장이 막힌 브라우저면 다음에 또 보여 줌
+  }
+}
+
+// 스크롤하면 앞에서부터 차례로 진해지는 한 문장 (마지막 '한 번에'는 청록)
+const STATEMENT = '자료 따로, 대본 따로, 연습 따로, 피드백 따로. 원큐에서는 처음부터 끝까지'.split(
+  ' ',
+);
+const STATEMENT_KEY = '한 번에';
+const STATEMENT_END = '이어져요.';
+const STATEMENT_WORD_COUNT = STATEMENT.length + 2;
 
 export function LandingPage() {
   const { hash, key } = useLocation();
+  const pageRef = useRef<HTMLDivElement>(null);
+  const statementRef = useRef<HTMLParagraphElement>(null);
+  const [phase, setPhase] = useState<Phase>(() =>
+    introAlreadySeen() || prefersReducedMotion() ? 'done' : 'intro',
+  );
+  const [introRun, setIntroRun] = useState(0);
+  const [litWords, setLitWords] = useState(STATEMENT_WORD_COUNT);
 
-  // 주소에 #how · #features가 있으면 그 칸으로 내려감 (헤더 메뉴). 화면 전체가 아니라 본문 칸이 스크롤돼서 직접 옮김
-  // key도 같이 봐서, 같은 메뉴를 다시 눌러 hash가 그대로여도 누를 때마다 내려감
+  // 주소에 #how · #features가 있으면 그 칸으로 내려감 (헤더 메뉴). key도 같이 봐서 같은 메뉴를 다시 눌러도 내려감
   useEffect(() => {
     if (hash === '') return;
     document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [hash, key]);
 
+  // 인트로 동안은 본문 칸이 스크롤되지 않게
+  useEffect(() => {
+    const scroller = scrollRootOf(pageRef.current);
+    if (!scroller || phase === 'done') return;
+    scroller.scrollTo(0, 0);
+    scroller.style.overflow = 'hidden';
+    return () => {
+      scroller.style.overflow = '';
+    };
+  }, [phase]);
+
+  // 한 문장 — 문장이 화면 아래쪽에 들어오면 낱말이 차례로 진해지고, 화면 가운데쯤에서 다 진해짐
+  useEffect(() => {
+    const statement = statementRef.current;
+    const scroller = scrollRootOf(statement);
+    if (!statement || !scroller || prefersReducedMotion()) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const box = statement.getBoundingClientRect();
+      const viewport = window.innerHeight;
+      const progress = (viewport * 0.9 - box.top) / (box.height + viewport * 0.25);
+      setLitWords(Math.round(Math.max(0, Math.min(1, progress)) * STATEMENT_WORD_COUNT));
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    onScroll();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+
+  function replayIntro() {
+    setIntroRun((run) => run + 1);
+    setPhase('intro');
+  }
+
   function showHow() {
     document.getElementById('how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  const wordClass = (index: number, extra = '') =>
+    `${styles.word} ${index < litWords ? styles.wordOn : ''} ${extra}`;
+
   return (
-    <div className={styles.page}>
-      <section className={styles.sky}>
-        {/* 단계 알약 줄 — 하나씩 차례로 짙어지며 한 흐름임을 보여 줌 (장식) */}
-        <div className={styles.flowRow} aria-hidden="true">
-          <span className={styles.flow}>
-            {FLOW.map((stage, index) => (
-              <Fragment key={stage}>
-                {index > 0 && <span className={styles.flowArrow}>→</span>}
-                <span className={styles.flowItem} style={{ animationDelay: `${index * 2}s` }}>
-                  {stage}
-                </span>
-              </Fragment>
-            ))}
-          </span>
-        </div>
+    <>
+      {phase !== 'done' && (
+        <LandingIntro
+          key={introRun}
+          onReveal={() => setPhase('revealed')}
+          onDone={() => {
+            rememberIntroSeen();
+            setPhase('done');
+          }}
+        />
+      )}
+      <button type="button" className={styles.replay} onClick={replayIntro}>
+        ↺ 인트로 다시 보기
+      </button>
 
-        <div className={styles.heroMain}>
-          <h1 className={styles.heroTitle}>
-            <span className={styles.line}>발표 연습부터 꼬리질문까지,</span>
-            <span className={styles.accent}>원큐에 끝내요.</span>
-          </h1>
-          <p className={styles.heroText}>
-            스크립트를 다듬고, 리허설하고, AI 평가위원의 질문과 꼬리질문에 답하고, 리포트로 고칠
-            점을 보는 것까지. 따로 하던 제안 발표 준비가 원큐 안에서 이어져요.
-          </p>
-          <div className={styles.heroActions}>
-            <Link className={styles.primary} to={paths.start()}>
-              무료로 시작하기
-            </Link>
-            <button type="button" className={styles.ghost} onClick={showHow}>
-              어떻게 쓰는지 보기
-            </button>
-          </div>
-          <p className={styles.note}>첫 분석 2회는 무료예요</p>
-        </div>
-
-        <ReportPreview />
-      </section>
-
-      <section className={styles.facts} aria-label="원큐 한눈에 보기">
-        <p className={styles.factsLead}>
-          원큐를
-          <br />
-          한눈에 보면
-        </p>
-        <dl className={styles.factList}>
-          {FACTS.map((fact) => (
-            <div key={fact.label} className={styles.fact}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
+      <div
+        ref={pageRef}
+        className={`${styles.page} ${phase === 'intro' ? styles.beforeIntro : styles.revealed}`}
+      >
+        <header className={styles.hero}>
+          <div className={styles.wrap}>
+            <p className={`${styles.eyebrow} ${styles.fade}`}>제안 발표 준비 서비스</p>
+            <h1 className={styles.heroTitle}>
+              <span className={styles.line}>
+                <span>발표 연습부터 꼬리질문까지,</span>
+              </span>
+              <span className={styles.line}>
+                <span className={styles.accent}>한 번에, 원큐에.</span>
+              </span>
+            </h1>
+            <div className={`${styles.actions} ${styles.fade} ${styles.delay2}`}>
+              <Link className={styles.dark} to={paths.start()}>
+                시작하기 <span className={styles.arrow}>→</span>
+              </Link>
+              <button type="button" className={styles.outline} onClick={showHow}>
+                어떻게 쓰나요
+              </button>
             </div>
-          ))}
-        </dl>
-      </section>
+            <div className={`${styles.fade} ${styles.delay3}`}>
+              <HeroTour playing={phase === 'done'} />
+            </div>
+          </div>
+        </header>
 
-      <section id="how" className={styles.section}>
-        <div className={styles.sectionHead}>
-          <h2 className={styles.sectionTitle}>
-            <span className={styles.line}>자료부터 꼬리질문까지,</span>
-            <span className={styles.accent}>한 흐름으로 이어져요.</span>
-          </h2>
-        </div>
-        <ScrollStory />
-      </section>
+        <section className={styles.statement}>
+          <div className={styles.wrap}>
+            <p ref={statementRef} className={styles.statementText}>
+              {STATEMENT.map((word, index) => (
+                <Fragment key={`${word}-${index}`}>
+                  <span className={wordClass(index)}>{word}</span>{' '}
+                </Fragment>
+              ))}
+              <span className={wordClass(STATEMENT.length, styles.wordKey)}>{STATEMENT_KEY}</span>{' '}
+              <span className={wordClass(STATEMENT.length + 1)}>{STATEMENT_END}</span>
+            </p>
+          </div>
+        </section>
 
-      <section className={styles.orbitSection}>
-        <div className={styles.onecueSide}>
-          <ul className={styles.scattered} aria-label="원큐 전에는">
-            {SCATTERED.map((item) => (
-              <li key={item}>
-                <s>{item}</s>
-              </li>
-            ))}
-          </ul>
-          <h2 className={styles.onecue}>
-            <span className={styles.line}>따로 하던 준비를</span>
-            <span className={styles.accent}>원큐에.</span>
-          </h2>
-          <p className={styles.onecueText}>
-            원큐는 ‘한 번에’라는 뜻이에요. 올린 자료와 키워드는 스크립트와 리허설에서 확인하고,
-            리허설에서 빠뜨린 내용은 질의응답 질문과 꼬리질문으로 다시 나와요.
-          </p>
-        </div>
-        <div className={styles.orbit} aria-hidden="true">
-          <svg className={styles.arc} viewBox="0 0 400 400">
-            <circle className={styles.arcTrack} cx="200" cy="200" r="184" />
-            <circle className={styles.arcLine} cx="200" cy="200" r="184" pathLength={100} />
-          </svg>
-          <span className={styles.orbitCore}>
-            <img className={styles.orbitLogo} src={glassQ} alt="" />
-          </span>
-          {FLOW.map((stage, index) => (
-            <span
-              key={stage}
-              className={`${styles.orbitChip} ${styles[`orbitChip${index + 1}`]} ${
-                stage === '꼬리질문' ? styles.orbitChipKey : ''
-              }`}
-            >
-              {stage}
-            </span>
-          ))}
-        </div>
-      </section>
+        <section id="how" className={styles.section}>
+          <div className={styles.wrap}>
+            <div className={styles.head}>
+              <p className={styles.label}>이용 흐름</p>
+              <h2 className={styles.sectionTitle}>
+                <span className={styles.line}>올리고, 다듬고, 연습하고,</span>
+                <span className={styles.line}>확인하기까지</span>
+              </h2>
+              <p className={styles.headText}>
+                다섯 화면이 한 줄로 이어져 있어요. 앞 단계에서 만든 것이 다음 단계에 그대로 쓰여요.
+              </p>
+            </div>
+            <FlowSteps />
+          </div>
+        </section>
 
-      <section id="features" className={styles.section}>
-        <ul className={styles.bento}>
-          <li className={`${styles.card} ${styles.cardWide} ${styles.rise}`}>
-            <span className={styles.cardLabel}>
-              <span className={styles.cardIcon} aria-hidden="true">
-                <FeatureIcon kind="lines" />
-              </span>
-              핵심 키워드 확인
-            </span>
-            <h3 className={styles.cardTitle}>
-              스크립트에는 있는데 <span className={styles.accentInline}>발표에선 빠진 말</span>
-            </h3>
-            <p className={styles.script}>
-              저희는 <mark className={styles.said}>상담 이력</mark>을 한 화면에 모아, 상담원이 고객
-              질문에 바로 답하게 합니다. 개인정보는{' '}
-              <mark className={styles.missed}>보안 인증(ISMS-P)</mark> 기준으로 관리하고, 구축은{' '}
-              <mark className={styles.said}>6개월</mark> 안에 마칩니다.
-            </p>
-            <p className={styles.cardNote}>
-              <span className={styles.dot} aria-hidden="true" /> ‘보안 인증(ISMS-P)’은 스크립트에
-              있지만 발표에서는 말하지 않았어요 · 예시
-            </p>
-          </li>
+        <section id="features" className={styles.section}>
+          <div className={styles.wrap}>
+            <div className={styles.head}>
+              <p className={styles.label}>기능</p>
+              <h2 className={styles.sectionTitle}>
+                <span className={styles.line}>필요한 것만,</span>
+                <span className={styles.line}>필요한 때에</span>
+              </h2>
+            </div>
 
-          <li className={`${styles.card} ${styles.cardDark} ${styles.cardNarrow} ${styles.rise}`}>
-            <p className={styles.statement}>
-              <span className={styles.line}>덜 더듬고,</span>
-              <span className={styles.accent}>더 또렷하게.</span>
-            </p>
-            <p className={styles.cardTextOnDark}>
-              군말 · 말 빠르기 · 시선 · 키워드를 장표마다 짚어 줘요. 고칠 점을 누르면 그 시각의 내
-              발표로 바로 가요.
-            </p>
-            <span className={styles.brandPill}>
-              <span className={styles.brandMark} aria-hidden="true">
-                <img className={styles.brandMarkImage} src={glassQ} alt="" />
-              </span>
-              원큐
-            </span>
-          </li>
-
-          <li className={`${styles.card} ${styles.cardHalf} ${styles.rise}`}>
-            <span className={styles.cardLabel}>
-              <span className={styles.cardIcon} aria-hidden="true">
-                <FeatureIcon kind="doc" />
-              </span>
-              PPT로 시작하는 스크립트
-            </span>
-            <p className={styles.before}>
-              <s>음,</s> 저희 시스템은 <s>어,</s> 상담 이력을 <s>그러니까</s> 통합해서…
-            </p>
-            <p className={styles.after}>→ 저희 시스템은 상담 이력을 한 화면에 모읍니다.</p>
-            <p className={styles.cardNote}>
-              발표자 노트를 장표마다 초안으로 가져오고, AI 코치와 같이 다듬어요 · 예시
-            </p>
-          </li>
-
-          <li id="report" className={`${styles.card} ${styles.cardHalf} ${styles.rise}`}>
-            <span className={styles.cardLabel}>
-              <span className={styles.dot} aria-hidden="true" />
-              회차 비교
-            </span>
-            <div
-              className={styles.rounds}
-              role="img"
-              aria-label="회차별 발표 점수 예시: 1회차 66점, 2회차 74점, 3회차 80점"
-            >
-              {[
-                { label: '1회차', score: 66 },
-                { label: '2회차', score: 74 },
-                { label: '3회차', score: 80 },
-              ].map((round, index) => (
-                <div key={round.label} className={styles.round}>
-                  <span className={styles.roundScore}>{round.score}</span>
-                  <span
-                    className={`${styles.roundBar} ${styles[`roundBar${index + 1}`]}`}
-                    style={{ height: `${(round.score - 40) * 3}px` }}
-                  />
-                  <span className={styles.roundLabel}>{round.label}</span>
+            <div className={styles.bento}>
+              <article className={`${styles.tile} ${styles.wide} ${styles.followUp}`}>
+                <div className={styles.followUpIntro}>
+                  <h3 className={styles.tileTitle}>꼬리질문</h3>
+                  <p className={styles.tileText}>
+                    답이 부족하면 같은 평가위원이 이어서 물어요. 더 자세히 · 근거 · 검증 · 순서 중
+                    필요한 것을, 한 질문에 3번까지 파고들어요.
+                  </p>
                 </div>
-              ))}
+                <figure className={styles.thread}>
+                  <figcaption className={styles.threadWho}>
+                    보안·법규 위원 · 질의응답 예시
+                  </figcaption>
+                  <ol className={styles.bubbles}>
+                    <li className={styles.ask}>
+                      <span className={styles.askLabel}>질문</span>
+                      개인정보 보호 인증은 갖고 있나요?
+                    </li>
+                    <li className={styles.reply}>
+                      네, 보안 인증을 보유하고 있고 매년 심사를 받습니다.
+                    </li>
+                    <li className={`${styles.ask} ${styles.askFollow}`}>
+                      <span className={styles.askLabel}>꼬리질문 1 · 더 자세히</span>
+                      접속 기록은 얼마나 보관하나요?
+                    </li>
+                    <li className={styles.reply}>1년 보관합니다.</li>
+                  </ol>
+                  <p className={styles.verdict}>
+                    <span className={styles.verdictTag}>부분 맞음</span>
+                    위·변조 방지 방법이 빠졌어요. 리포트에서 제안서 근거와 더 나은 답을 같이 보여
+                    줘요.
+                  </p>
+                </figure>
+              </article>
+
+              <article className={`${styles.tile} ${styles.wide}`}>
+                <h3 className={styles.tileTitle}>회차 비교</h3>
+                <p className={styles.tileText}>
+                  버튼 하나로 첫 회차와 비교하다가 직전 회차와 비교로 바꿔요. 점수와 그래프가 그
+                  자리에서 바뀌어요.
+                </p>
+                <ZoomClip
+                  clip={CLIPS.compare}
+                  x={0.01}
+                  y={0.355}
+                  width={0.98}
+                  height={0.385}
+                  from={0.2}
+                  to={5.6}
+                  label="회차 비교 화면 확대: 점수와 그래프"
+                />
+              </article>
+
+              <article className={`${styles.tile} ${styles.half}`}>
+                <h3 className={styles.tileTitle}>실시간 지표</h3>
+                <p className={styles.tileText}>
+                  발표하는 동안 말 빠르기, 시선, 목소리 크기, 채움말을 계속 재요.
+                </p>
+                <ZoomClip
+                  clip={CLIPS.live}
+                  x={0.768}
+                  y={0.205}
+                  width={0.207}
+                  height={0.7}
+                  from={6.8}
+                  to={14.6}
+                  label="발표 리허설 화면 확대: 실시간 지표"
+                />
+              </article>
+
+              <article className={`${styles.tile} ${styles.half}`}>
+                <h3 className={styles.tileTitle}>AI 코치</h3>
+                <p className={styles.tileText}>
+                  궁금한 걸 누르면 지난 연습 기록을 근거로 바로 답해 줘요.
+                </p>
+                <ZoomClip
+                  clip={CLIPS.script}
+                  x={0.742}
+                  y={0.272}
+                  width={0.236}
+                  height={0.47}
+                  from={9}
+                  to={16.6}
+                  label="발표 스크립트 화면 확대: AI 코치"
+                />
+              </article>
+
+              <article className={`${styles.tile} ${styles.wide}`}>
+                <h3 className={styles.tileTitle}>핵심 키워드</h3>
+                <p className={styles.tileText}>
+                  키워드를 적고 Enter를 누르면 목록에 바로 들어가요. 스크립트와 회차 비교가 이
+                  키워드를 기준으로 확인해요.
+                </p>
+                <ZoomClip
+                  clip={CLIPS.documents}
+                  x={0.015}
+                  y={0.5}
+                  width={0.66}
+                  height={0.46}
+                  from={2.4}
+                  to={8.2}
+                  label="자료 올리기 화면 확대: 핵심 키워드 정리"
+                />
+              </article>
             </div>
-            <p className={styles.cardNote}>회차마다 점수와 항목이 어떻게 달라졌는지 봐요 · 예시</p>
-          </li>
-        </ul>
-      </section>
-
-      <section id="qa" className={styles.section}>
-        <div className={styles.qa}>
-          <div className={`${styles.card} ${styles.cardDark} ${styles.rise}`}>
-            <span className={styles.cardLabelOnDark}>
-              <span className={styles.cardIconOnDark} aria-hidden="true">
-                <FeatureIcon kind="mic" />
-              </span>
-              AI 평가위원 질의응답
-            </span>
-            <p className={styles.bigCount}>
-              6<span className={styles.bigCountUnit}>명</span>
-            </p>
-            <ul className={styles.roles} aria-label="AI 평가위원">
-              {QA_ROLES.map((role) => (
-                <li key={role}>{role}</li>
-              ))}
-            </ul>
-            <p className={styles.cardTextOnDark}>
-              발표 내용과 관련 있는 위원이 음성으로 묻고, 답이 부족하면 같은 위원이 꼬리질문으로
-              이어서 물어요.
-            </p>
           </div>
+        </section>
 
-          <figure className={`${styles.quoteCard} ${styles.rise}`}>
-            <span className={styles.quoteMark} aria-hidden="true">
-              ”
+        <section className={styles.final}>
+          <div className={styles.wrap}>
+            <img className={styles.finalQ} src={glassQ} alt="" />
+            <h2 className={styles.finalTitle}>
+              <span className={styles.line}>다음 발표는</span>
+              <span className={styles.line}>
+                원큐로 <span className={styles.finalAccent}>한 번에.</span>
+              </span>
+            </h2>
+            <p className={styles.finalText}>자료 올리기부터 시작해 보세요.</p>
+            <Link className={styles.light} to={paths.start()}>
+              시작하기 <span className={styles.arrow}>→</span>
+            </Link>
+          </div>
+        </section>
+
+        <footer className={styles.footer}>
+          <div className={`${styles.wrap} ${styles.footerRow}`}>
+            <span>© 2026 원큐</span>
+            <span className={styles.footerLinks}>
+              <span>이용약관</span>
+              <span>개인정보 처리방침</span>
+              <span>문의</span>
             </span>
-            <figcaption className={styles.quoteWho}>보안·법규 위원 · 질의응답 예시</figcaption>
-            <ol className={styles.thread}>
-              <li className={styles.ask}>
-                <span className={styles.askLabel}>질문</span>
-                개인정보 보호 인증은 갖고 있나요?
-              </li>
-              <li className={styles.reply}>네, 보안 인증을 보유하고 있고 매년 심사를 받습니다.</li>
-              <li className={`${styles.ask} ${styles.askFollow}`}>
-                <span className={styles.askLabelFollow}>꼬리질문 1 · 더 자세히</span>
-                접속 기록은 얼마나 보관하나요?
-              </li>
-              <li className={styles.reply}>1년 보관합니다.</li>
-            </ol>
-            <p className={styles.cardNote}>
-              <span className={styles.dot} aria-hidden="true" /> 부분 맞음 · 위·변조 방지 방법이
-              빠졌어요. 리포트에서 제안서 근거와 더 나은 답을 같이 보여 줘요.
-            </p>
-          </figure>
-        </div>
-      </section>
-
-      <section className={styles.ctaWrap}>
-        <div className={`${styles.cta} ${styles.rise}`}>
-          <h2 className={styles.ctaTitle}>
-            <span className={styles.line}>다음 제안 발표,</span>
-            <span className={styles.accent}>원큐에 준비하고 들어가세요.</span>
-          </h2>
-          <Link className={styles.sand} to={paths.start()}>
-            무료로 시작하기
-          </Link>
-          <span className={styles.ctaNote}>첫 분석 2회는 무료예요</span>
-        </div>
-      </section>
-
-      <footer className={styles.footer}>
-        <span className={styles.footerLogo}>
-          <span className={styles.footerMark} aria-hidden="true">
-            <img className={styles.footerMarkImage} src={glassQ} alt="" />
-          </span>
-          원큐
-        </span>
-        <span className={styles.footerLinks}>
-          <span>이용약관</span>
-          <span>개인정보 처리방침</span>
-          <span>문의</span>
-          <span>© 2026 원큐</span>
-        </span>
-      </footer>
-    </div>
+          </div>
+        </footer>
+      </div>
+    </>
   );
 }
