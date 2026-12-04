@@ -1,6 +1,7 @@
 """Q&A restart recovery with the on-disk database and a fake model."""
 import asyncio
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from copy import deepcopy
@@ -31,16 +32,18 @@ def test_restart_serves_completed_report_and_marks_interrupted_grade_failed(monk
 
     async def finish_one_practice():
         store = TalkStore(caller=fake_caller)
-        assert store.start(START)[0] == 200
+        assert (await store.start(START))[0] == 200
         talk = store.talks["archive"]
-        talk.finish_practice([{"question": "기준은 무엇인가요?", "answer": "저장할 답변입니다."}])
+        await talk.finish_practice([{"question": "기준은 무엇인가요?", "answer": "저장할 답변입니다."}])
         await talk.wait_grading()
-        assert store.report("archive")[1]["status"] == "ready"
-        status, review = store.next_round("archive", {"add": ["다음 연습에서 물을 질문?"]})
+        assert (await store.report("archive"))[1]["status"] == "ready"
+        status, review = await store.next_round("archive", {"add": ["다음 연습에서 물을 질문?"]})
         assert status == 200
         saved_review = deepcopy(review["review_state"])
-        assert talk.reserve_report() == 2
-        assert store.report("archive")[1]["status"] == "grading"
+        practice, stored = talk.reserve_report()
+        assert practice == 2
+        await stored
+        assert (await store.report("archive"))[1]["status"] == "grading"
         talk.close()
         return saved_review
 
@@ -67,22 +70,24 @@ def test_restored_talk_does_not_reuse_a_practice_and_deleted_grade_cannot_reappe
 
     async def run():
         store = TalkStore(caller=fake_caller)
-        assert store.start(START)[0] == 200
-        assert store.start(START | {"talk_id": "other"})[0] == 200
+        assert (await store.start(START))[0] == 200
+        assert (await store.start(START | {"talk_id": "other"}))[0] == 200
         last_talk = store.talks["archive"]
-        assert last_talk.reserve_report() == 1
+        practice, stored = last_talk.reserve_report()
+        assert practice == 1
+        await stored
         store.talks["other"].reserve_report()
         last_talk.used -= store.idle_s + 1
         store._expire()
-        assert store.report("archive")[1]["status"] == "failed"
-        assert store.start(START)[0] == 200
+        assert (await store.report("archive"))[1]["status"] == "failed"
+        assert (await store.start(START))[0] == 200
         restored = store.talks["archive"]
-        assert restored.reserve_report() == 2
-        assert store.delete("archive")[0] == 200
-        restored.set_report(2, {"status": "ready", "sets": []})
-        assert store.report("archive")[0] == 409
-        assert store.report("other")[1]["status"] == "grading"
-        store.delete("other")
+        assert restored.reserve_report()[0] == 2
+        assert (await store.delete("archive"))[0] == 200
+        await restored.set_report(2, {"status": "ready", "sets": []})
+        assert (await store.report("archive"))[0] == 409
+        assert (await store.report("other"))[1]["status"] == "grading"
+        await store.delete("other")
 
     asyncio.run(run())
 
@@ -114,17 +119,103 @@ def test_unavailable_archive_preserves_live_report_and_delete_can_retry(monkeypa
 
     async def run():
         store = TalkStore(caller=fake_caller)
-        assert store.start(START)[0] == 200
+        assert (await store.start(START))[0] == 200
         talk = store.talks["archive"]
-        talk.finish_practice([{"question": "질문?", "answer": "답변"}])
+        await talk.finish_practice([{"question": "질문?", "answer": "답변"}])
         await talk.wait_grading()
         # Simulate a missing mount without deleting any of the archived records.
         offline = path.rename(tmp_path / "offline")
-        assert store.report("archive")[1]["status"] == "ready"
-        assert store.delete("archive")[0] == 503
+        assert (await store.report("archive"))[1]["status"] == "ready"
+        assert (await store.delete("archive"))[0] == 503
         assert talk.deleted
         offline.rename(path)
-        assert store.delete("archive")[0] == 200
-        assert store.report("archive")[0] == 409
+        assert (await store.delete("archive"))[0] == 200
+        assert (await store.report("archive"))[0] == 409
+
+    asyncio.run(run())
+
+
+def test_slow_grade_write_does_not_block_loop_and_cannot_outlive_delete(monkeypatch, tmp_path):
+    monkeypatch.setenv("QA_REPORT_ARCHIVE_DB", str(tmp_path / "reports.sqlite3"))
+    monkeypatch.setenv("QA_PANEL", "0")
+
+    async def run():
+        store = TalkStore(caller=fake_caller)
+        assert (await store.start(START))[0] == 200
+        assert (await store.start(START | {"talk_id": "other", "account_id": "42"}))[0] == 200
+        talk = store.talks["archive"]
+        original_save = store.archive.save_report
+        loop = asyncio.get_running_loop()
+        writing = asyncio.Event()
+        release = threading.Event()
+        written = threading.Event()
+
+        def slow_save(talk_id, practice, date, report, owner, review):
+            if report["status"] != "ready":
+                return original_save(talk_id, practice, date, report, owner, review)
+            loop.call_soon_threadsafe(writing.set)
+            if release.wait(timeout=5):
+                original_save(talk_id, practice, date, report, owner, review)
+                written.set()
+
+        monkeypatch.setattr(store.archive, "save_report", slow_save)
+        await talk.finish_practice([{"question": "질문?", "answer": "답변"}])
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=2)
+            assert store.ticket("other")[0] == 200
+            delete = asyncio.create_task(store.delete("archive"))
+            await asyncio.sleep(0)
+            assert talk.deleted and not delete.done()
+        finally:
+            release.set()
+        assert (await asyncio.wait_for(delete, timeout=3))[0] == 200
+        assert written.is_set()
+        restarted = TalkStore(caller=fake_caller)
+        assert (await restarted.report("archive"))[0] == 409
+        assert store.ticket("other")[0] == 200
+        await store.delete("other")
+
+    asyncio.run(run())
+
+
+
+def test_review_edit_keeps_its_order_during_grade_write(monkeypatch, tmp_path):
+    monkeypatch.setenv("QA_REPORT_ARCHIVE_DB", str(tmp_path / "reports.sqlite3"))
+    monkeypatch.setenv("QA_PANEL", "0")
+
+    async def run():
+        store = TalkStore(caller=fake_caller)
+        assert (await store.start(START))[0] == 200
+        talk = store.talks["archive"]
+        original_save = store.archive.save_report
+        loop = asyncio.get_running_loop()
+        writing = asyncio.Event()
+        release = threading.Event()
+        archived_grade_questions = []
+        new_question = "다음 차례에 물을 질문?"
+
+        def slow_save(talk_id, practice, date, report, owner, review):
+            if report["status"] == "ready":
+                loop.call_soon_threadsafe(writing.set)
+                if not release.wait(timeout=5):
+                    return
+                archived_grade_questions.extend(item["q"] for item in review["review_state"]["items"].values())
+            original_save(talk_id, practice, date, report, owner, review)
+
+        monkeypatch.setattr(store.archive, "save_report", slow_save)
+        await talk.finish_practice([{"question": "연습 질문?", "answer": "답변"}])
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=2)
+            edit = asyncio.create_task(store.next_round("archive", {"add": [new_question]}))
+            await asyncio.sleep(0)
+            assert not edit.done()
+        finally:
+            release.set()
+        assert (await asyncio.wait_for(edit, timeout=3))[0] == 200
+        assert new_question not in archived_grade_questions
+        restarted = TalkStore(caller=fake_caller)
+        status, report = await restarted.report("archive")
+        assert status == 200
+        assert new_question in [item["q"] for item in report["review_state"]["items"].values()]
 
     asyncio.run(run())

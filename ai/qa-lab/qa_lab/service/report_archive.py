@@ -1,4 +1,5 @@
 """Short-lived handoff to PostgreSQL for Q&A reports the backend has not fetched yet."""
+import asyncio
 from contextlib import closing, contextmanager
 import json
 import logging
@@ -16,6 +17,22 @@ MAX_PAGES = 16_384  # 64 MiB of 4 KiB pages, plus SQLite's rollback journal on t
 class ReportArchive:
     def __init__(self, path: str):
         self.path = path
+        self._operation_lock = asyncio.Lock()
+
+    async def run(self, operation, *args):
+        """Run one SQLite operation at a time off the event loop."""
+        await self._operation_lock.acquire()
+        job = asyncio.create_task(asyncio.to_thread(operation, *args))
+
+        def finished(task):
+            # Cancelling the caller cannot stop a thread already writing to SQLite.
+            # Keep the lock until the worker exits so a later delete wins.
+            self._operation_lock.release()
+            if not task.cancelled():
+                task.exception()
+
+        job.add_done_callback(finished)
+        return await asyncio.shield(job)
 
     @contextmanager
     def _connect(self, *, write=False):
