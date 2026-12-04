@@ -8,6 +8,7 @@ import com.captainq.coach.auth.dto.UpdateNameRequest;
 import com.captainq.coach.auth.dto.WithdrawRequest;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +38,7 @@ public class AuthController {
     private final AccountService accountService;
     private final AuthTokenService tokenService;
     private final AuthProperties properties;
+    private final SessionControls sessionControls;
 
     // 가입하면 바로 로그인된 상태. 이메일 중복 409 EMAIL_ALREADY_EXISTS
     @PostMapping("/signup")
@@ -49,13 +51,17 @@ public class AuthController {
     // 틀리면 401 INVALID_CREDENTIALS (없는 이메일·틀린 비밀번호·간편 로그인 전용 계정 모두 같은 답)
     @PostMapping("/login")
     public AuthUserResponse login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
+        sessionControls.beforePasswordAttempt(request.email());
         User user = authService.login(request);
+        sessionControls.passwordAccepted(request.email());
         tokenService.writeCookie(response, user, AuthProvider.EMAIL);
         return AuthUserResponse.of(user, AuthProvider.EMAIL);
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(HttpServletResponse response) {
+    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        tokenService.readCookie(request).ifPresent(token ->
+                tokenService.parse(token).ifPresent(session -> sessionControls.revoke(token, session.expiresAt())));
         tokenService.clearCookie(response);
         return ResponseEntity.noContent().build();
     }

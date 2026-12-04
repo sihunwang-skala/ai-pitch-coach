@@ -28,27 +28,26 @@ public class JwtCookieAuthenticationFilter extends OncePerRequestFilter {
     private final AuthTokenService tokenService;
     private final UserRepository userRepository;
     private final AuthService authService;
+    private final SessionControls sessionControls;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        tokenService.readCookie(request)
-                .flatMap(tokenService::parse)
-                .ifPresent(session -> {
-                    if (!isCurrent(session)) {
-                        request.setAttribute(REVOKED_COOKIE, Boolean.TRUE);
-                        return;
-                    }
-                    // 시연 계정 운영 제한 (develop) — 막힌 계정은 로그인 안 한 것으로만 봄
-                    if (!authService.canUseSession(session.principal().userId())) {
-                        return;
-                    }
-                    var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                            session.principal(), null, AuthorityUtils.createAuthorityList("ROLE_USER"));
-                    SecurityContext context = SecurityContextHolder.createEmptyContext();
-                    context.setAuthentication(authentication);
-                    SecurityContextHolder.setContext(context);
-                });
+        tokenService.readCookie(request).ifPresent(token -> tokenService.parse(token).ifPresent(session -> {
+            if (!isCurrent(session) || sessionControls.isRevoked(token)) {
+                request.setAttribute(REVOKED_COOKIE, Boolean.TRUE);
+                return;
+            }
+            // 시연 계정 운영 제한 (develop) — 막힌 계정은 로그인 안 한 것으로만 봄
+            if (!authService.canUseSession(session.principal().userId())) {
+                return;
+            }
+            var authentication = UsernamePasswordAuthenticationToken.authenticated(
+                    session.principal(), null, AuthorityUtils.createAuthorityList("ROLE_USER"));
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(authentication);
+            SecurityContextHolder.setContext(context);
+        }));
         chain.doFilter(request, response);
     }
 
