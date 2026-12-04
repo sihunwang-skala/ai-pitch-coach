@@ -150,7 +150,7 @@
     padding: var(--space-3) var(--space-4);
   }
 
-  /* 밝은 헤더는 휴대폰에서 메뉴를 숨기고 한 줄로 (v4) */
+  /* 밝은 헤더는 휴대폰에서도 한 줄로 — 어떤 메뉴를 남길지는 PublicLayout이 정함 */
   .headerLight {
     padding: 0 var(--space-4);
   }
@@ -158,10 +158,6 @@
   .headerLight .row {
     flex-wrap: nowrap;
     gap: var(--space-3);
-  }
-
-  .headerLight .nav {
-    display: none;
   }
 }
 

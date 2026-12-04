@@ -60,6 +60,7 @@ export function FlowSteps() {
   const progressRef = useRef<HTMLElement>(null);
   const [current, setCurrent] = useState(0);
   const [visible, setVisible] = useState(false);
+  const shownStepRef = useRef(-1); // 지금 창에 처음부터 틀어 둔 단계
 
   // 화면 가운데에 가장 가까운 단계 고르기 + 세로선 채우기
   useEffect(() => {
@@ -112,7 +113,8 @@ export function FlowSteps() {
     return () => observer.disconnect();
   }, []);
 
-  // 켜진 단계 영상만 처음부터 재생, 나머지는 멈춤. 끝나면 다시 처음부터
+  // 켜진 단계 영상만 재생, 나머지는 멈춤. 단계가 바뀌면 처음부터
+  // 창이 화면 밖이거나 움직임 줄이기 설정이면 켜진 영상도 멈추고 진행선도 갱신하지 않음
   useEffect(() => {
     const active = videoRefs.current[current];
     videoRefs.current.forEach((video, index) => {
@@ -122,13 +124,23 @@ export function FlowSteps() {
     active.preload = 'auto';
     const next = videoRefs.current[current + 1];
     if (next) next.preload = 'auto';
-    active.currentTime = 0;
-    if (visible && !prefersReducedMotion()) playQuietly(active);
-
-    let frame = requestAnimationFrame(function tick() {
+    const showProgress = () => {
       if (progressRef.current && active.duration) {
         progressRef.current.style.width = `${(active.currentTime / active.duration) * 100}%`;
       }
+    };
+    if (shownStepRef.current !== current) {
+      shownStepRef.current = current;
+      active.currentTime = 0;
+      showProgress();
+    }
+    if (!visible || prefersReducedMotion()) {
+      active.pause();
+      return;
+    }
+    playQuietly(active);
+    let frame = requestAnimationFrame(function tick() {
+      showProgress();
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
@@ -221,7 +233,8 @@ export function FlowSteps() {
                 aria-label={`${step.label} 실제 화면`}
                 aria-hidden={index !== current}
                 onEnded={(event) => {
-                  if (index !== current) return;
+                  // 켜진 단계이고, 창이 보이고, 움직임 줄이기가 아닐 때만 처음부터 다시
+                  if (index !== current || !visible || prefersReducedMotion()) return;
                   event.currentTarget.currentTime = 0;
                   playQuietly(event.currentTarget);
                 }}

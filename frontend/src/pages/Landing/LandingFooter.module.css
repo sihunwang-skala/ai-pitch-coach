@@ -21,3 +21,12 @@
   flex-wrap: wrap;
   gap: var(--space-5);
 }
+
+.link:hover {
+  color: var(--color-on-primary);
+}
+
+.link:focus-visible {
+  outline: var(--focus-width) solid var(--color-landing-accent-light);
+  outline-offset: var(--focus-width);
+}

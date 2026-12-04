@@ -102,3 +102,14 @@
 .light .cta:hover {
   background: var(--color-landing-ink-hover);
 }
+
+/* 휴대폰 밝은 헤더 — 랜딩 칸 메뉴(이용 흐름 · 기능)만 숨기고 요금은 남김 */
+@media (max-width: 720px) {
+  .light .navSection {
+    display: none;
+  }
+
+  .nav.light {
+    gap: var(--space-3);
+  }
+}

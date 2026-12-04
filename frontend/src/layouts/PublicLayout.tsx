@@ -4,6 +4,7 @@
 // '무료로 시작'은 회원가입으로 (피그마 회원가입 프레임 제목이 '무료로 시작하기'). 랜딩의 같은 버튼도 같음
 // 회원가입을 닫아 둔 빌드(VITE_SIGNUP_ENABLED=false)에서는 로그인으로 (paths.start)
 // 랜딩('/') · 요금에서는 밝은 헤더(팀 시안 v4): 옅은 회색 바탕, 메뉴는 로고 옆, 로그인은 글자, 시작하기는 검정 알약
+// 휴대폰(720px 이하) 밝은 헤더에서는 랜딩 칸으로 내려가는 두 메뉴만 숨기고 '요금'은 남김
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { Layout } from '@/components';
 import { paths } from '@/paths';
@@ -20,10 +21,16 @@ export function PublicLayout() {
       light={light}
       nav={
         <nav className={`${styles.nav} ${lightClass}`} aria-label="소개">
-          <Link className={styles.navLink} to={{ pathname: paths.landing(), hash: '#how' }}>
+          <Link
+            className={`${styles.navLink} ${styles.navSection}`}
+            to={{ pathname: paths.landing(), hash: '#how' }}
+          >
             이용 흐름
           </Link>
-          <Link className={styles.navLink} to={{ pathname: paths.landing(), hash: '#features' }}>
+          <Link
+            className={`${styles.navLink} ${styles.navSection}`}
+            to={{ pathname: paths.landing(), hash: '#features' }}
+          >
             기능
           </Link>
           <NavLink
