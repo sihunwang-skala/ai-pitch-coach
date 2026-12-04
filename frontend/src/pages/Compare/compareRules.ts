@@ -92,6 +92,14 @@ export function sameTotalBasis(from: CompareRound, to: CompareRound): boolean {
   );
 }
 
+// 두 회차 모두 총점은 있는데 채점 기준·총점 항목이 달라 바로 견줄 수 없음
+// → 화살표 없이 두 점수를 나란히 두고 '채점 기준 다름' 칩을 붙임 (#420 지원 님: 100 → 88이 떨어진 것으로 읽히지 않게)
+export function scoreBasisChanged(pair: ComparePair): boolean {
+  return (
+    pair.from.total100 !== null && pair.to.total100 !== null && !sameTotalBasis(pair.from, pair.to)
+  );
+}
+
 export function scoreDelta(pair: ComparePair): DeltaChip | null {
   if (
     pair.from.total100 === null ||

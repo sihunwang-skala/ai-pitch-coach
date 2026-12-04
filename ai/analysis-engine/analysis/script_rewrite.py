@@ -13,6 +13,9 @@
 - 길이: SHORTER가 지금 글의 SHORTER_RETRY(85%)보다 길면 덜 줄어든 것
 - 뜻(W-E2, 작업문서 F6·C7): 숫자는 같아도 조건·부정·기준↔실적·범위가 바뀌거나 조건 문장이 빠지면 걸림(meaning_guard.changed_conditions)
   — 지금 글과 비교한다(자료에서 새로 가져온 문장은 지금 글에 없어 검사 대상이 아님)
+머리 줄(12/4 인서 님): 장 첫 줄이 "PDF 1쪽 · 제안 소개"·"[1장 · 회사 소개]" 같은 장 제목이면 모델에 보내지 않고 고친 글 앞에
+  그대로 다시 붙인다. 규칙 2(머리말 없이 대사만)대로 모델이 이 줄을 늘 빼는데, 뜻 검사가 "1쪽"을 지킬 숫자로 보고
+  "빠짐: PDF 1쪽 · 제안 소개"로 매번 거절해서 이 줄이 있는 장은 'AI로 고치기'가 한 번도 되지 않았다(split_heading)
 다시 고친 뒤에도 남은 것은 unverified_numbers·missing_marks·changed_conditions·shortened_ratio로 돌려주고, 쓸지는 백엔드가 정한다
 (백엔드는 숫자·표시가 남으면 버리고 오류로, 덜 줄었으면 글은 주고 안내)
 시드는 고정하지 않는다(#266 승민 1): 다시 누르면 다른 글이 나와야 해서(질문 만들기와 같음)
@@ -155,6 +158,27 @@ def _bad_numbers(new, known_text, slide_no=None):
 
 
 _MARK = re.compile(r"\[[^\[\]\n]{1,30}\]")  # [손바닥 펼침] 같은 동작 표시
+
+HEAD_CHARS = 40  # 머리 줄로 볼 첫 줄 길이 상한. "PDF 12쪽 · 사업 추진 배경과 필요성"이 20자 안팎. 설계값
+_SENT_END = re.compile(r"(?:[.?!。…]|[다요죠까])[\"'”’)]*$")  # 대사 문장 끝 — 이렇게 끝나면 머리 줄이 아님
+_SLIDE_REF = re.compile(r"(?:슬라이드|slide|page|페이지)\s*#?\s*\d{1,3}|\d{1,3}\s*(?:장|쪽|페이지)", re.I)
+
+
+def split_heading(text):
+    """장 글 → (머리 글, 대사). 첫 줄이 장 제목이면 그 줄과 뒤 빈 줄까지가 머리 글, 아니면 ("", 글 그대로).
+
+    장 제목으로 보는 첫 줄: HEAD_CHARS자 이하 · 대사 문장 끝(…다·…요·마침표)으로 끝나지 않음 · 뒤에 대사가 더 있음.
+    "[손바닥 펼침]" 같은 동작 표시만 있는 줄은 대사의 일부라 빼지 않는다(장 번호가 든 "[1장 · 제목]"은 머리 줄).
+    머리 글은 고치지 않고 고친 글 앞에 원래 모양(빈 줄 포함) 그대로 다시 붙인다
+    """
+    first, sep, rest = (text or "").partition("\n")
+    line = first.strip()
+    if not sep or not rest.strip() or not line:
+        return "", text
+    if len(line) > HEAD_CHARS or _SENT_END.search(line) or (_MARK.fullmatch(line) and not _SLIDE_REF.search(line)):
+        return "", text
+    start = len(text) - len(rest.lstrip())
+    return text[:start], text[start:]
 _PAUSE = re.compile(r"(?<!/)(//?)(?!/)")  # 끊어 읽기 "/"(짧게)·"//"(길게)
 
 
@@ -206,6 +230,9 @@ def rewrite(project, slide_no, text, mode, warn=None):
     실패: 입력이 한도를 넘으면 llm.InputTooLong, 모델이 빈 글을 주면 ValueError(서버가 503)
     """
     text = (text or "").strip()
+    # 장 제목 줄은 고치지 않고 떼어 둠 → 모델·숫자 아닌 검사(표시·길이·뜻)는 대사만, 돌려줄 때 앞에 다시 붙임
+    heading, body = split_heading(text)
+    full, text = text, body
     how = MODES[mode]
     if mode == "SHORTER":  # 작은 모델은 "60~70%"만으로는 거의 안 줄여서(12/2 qwen3:8b 확인) 글자 수를 박아 준다
         how += f" 지금 글은 {len(text)}자이니 {round(len(text) * SHORTER_RATIO)}자 안팎으로 쓴다."
@@ -216,7 +243,7 @@ def rewrite(project, slide_no, text, mode, warn=None):
         raise llm.InputTooLong("지금 글만으로 입력 한도를 넘음")
     mat, trimmed = materials(project, slide_no, text, room)
     user = head + (mat or "(발표 자료 없음)")
-    known = f"{text}\n{mat}"
+    known = f"{full}\n{mat}"
 
     def ask(prompt):
         # 시드 없음(#266 승민 1): 같은 글을 다시 눌러도 다른 답이 나오게
@@ -240,15 +267,17 @@ def rewrite(project, slide_no, text, mode, warn=None):
         if marks:
             notes.append(f"지금 글의 표시({', '.join(marks)})가 빠졌다. [ ] 동작 표시와 / · // 끊어 읽기 표시를 원래 자리 근처에 그대로 넣어라.")
         if meaning:  # 자동으로 한 번만 다시 고침(작업문서 W-E2) — 그래도 바뀌면 changed_conditions로 돌려줌
-            notes.append("숫자의 조건이나 뜻을 바꿨다(" + "; ".join(meaning[:5]) + "). 지금 글의 기준·목표·예상은 실적으로, "
-                         "이상·미만 같은 조건과 '하지 않는다' 같은 부정은 그대로 두고, 지금 글에 없던 평균·전체 같은 범위를 붙이지 마라.")
+            # 전에는 "기준·목표·예상은 실적으로, …그대로 두고"라 실적으로 바꾸라는 말로 읽혔다(12/4 확인)
+            notes.append("숫자의 조건이나 뜻을 바꿨거나 문장을 뺐다(" + "; ".join(meaning[:5]) + "). 지금 글의 기준·목표·예상을 "
+                         "실적으로 바꾸지 말고, 이상·미만 같은 조건과 '하지 않는다' 같은 부정은 그대로 두고, 지금 글에 없던 "
+                         "평균·전체 같은 범위를 붙이지 마라. '빠짐'으로 적힌 문장의 숫자와 조건은 고친 글에도 남겨라.")
         if long_:
             notes.append(f"거의 줄지 않았다({len(new)}자). {round(len(text) * SHORTER_RATIO)}자 안팎으로 더 줄여라.")
         new = ask(user + "\n\n[주의]\n지난번 답의 문제:\n- " + "\n- ".join(notes) + "\n고쳐서 다시 써라.")
         bad, marks, ratio, meaning = problems(new)
     if not new:
         raise ValueError("모델이 빈 글을 돌려줌")
-    return {"text": new, "unverified_numbers": bad, "missing_marks": marks, "changed_conditions": meaning, "shortened_ratio": ratio,
+    return {"text": heading + new, "unverified_numbers": bad, "missing_marks": marks, "changed_conditions": meaning, "shortened_ratio": ratio,
             "retried": retried, "materials_trimmed": trimmed, "model": llm.LLM_MODEL}
 
 

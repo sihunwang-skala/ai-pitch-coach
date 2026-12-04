@@ -280,6 +280,13 @@ function Upload({ proposalId }: { proposalId: number }) {
           attemptNo={attempts === undefined ? null : getNextAttemptNo(attempts)}
         />
 
+        {/* 실시간 발표 화면과 같은 자리 — 회차 줄 아래, 올리는 칸 밖 (12/4 인서 님) */}
+        <ExternalAiChoice
+          checked={externalAiConsent}
+          disabled={isBusy}
+          onChange={setExternalAiConsent}
+        />
+
         <form
           className={`${styles.dropzone} ${isDragging ? styles.dragging : ''}`}
           onDragOver={(event) => {
@@ -352,11 +359,6 @@ function Upload({ proposalId }: { proposalId: number }) {
               영상을 저장했어요. 아래 지난 리허설에서 외부 AI 분석을 시작할 수 있어요.
             </p>
           )}
-          <ExternalAiChoice
-            checked={externalAiConsent}
-            disabled={isBusy}
-            onChange={setExternalAiConsent}
-          />
           {savedAnalysis.error && (
             <p role="alert" className={shared.error}>
               {savedAnalysis.error.message}

@@ -28,6 +28,14 @@
   cursor: not-allowed;
 }
 
+.tab:not(.selected, :disabled):hover {
+  color: var(--color-text);
+}
+
+.dark .tab:not(.selected, :disabled):hover {
+  color: var(--color-on-primary);
+}
+
 .selected {
   border-bottom-color: var(--color-primary);
   font-weight: var(--font-weight-bold);

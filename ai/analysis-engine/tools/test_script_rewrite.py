@@ -282,5 +282,27 @@ with _tf.TemporaryDirectory() as d:
     check("W-E6 발표 자료 글을 직접 바꾸면 slide_tables 지움", "slide_tables" in server.load_project(pid), False)
 server.PROJECTS, server.ENGINE_TOKEN = orig
 
+# ⑥ 머리 줄(12/4 인서 님): 장 첫 줄의 "PDF 1쪽 · 제안 소개"는 장 제목 — 모델에 보내지 않고 고친 글 앞에 다시 붙임
+HEADED = "PDF 1쪽 · 제안 소개\n\n안녕하세요. 워런 스트리트 40-50번지 개발 제안을 소개하겠습니다."
+check("머리 줄 떼기", SR.split_heading(HEADED),
+      ("PDF 1쪽 · 제안 소개\n\n", "안녕하세요. 워런 스트리트 40-50번지 개발 제안을 소개하겠습니다."))
+check("내보내기 모양 [1장 · 제목]도 머리 줄", SR.split_heading("[1장 · 회사 소개]\n본문입니다.")[0], "[1장 · 회사 소개]\n")
+check("동작 표시만 있는 첫 줄은 대사", SR.split_heading("[손바닥 펼침]\n본문입니다.")[0], "")
+check("문장으로 끝나는 첫 줄은 대사", SR.split_heading("안녕하세요\n둘째 줄")[0], "")
+check("머리 줄뿐이면 떼지 않음", SR.split_heading("PDF 1쪽 · 제안 소개"), ("", "PDF 1쪽 · 제안 소개"))
+for mode in ("REWRITE", "SHORTER", "TONE"):
+    calls.clear()
+    llm.call_llm = fake([{"text": "안녕하세요. 워런 스트리트 개발 제안을 소개합니다."}])
+    out = SR.rewrite(PROJECT, 1, HEADED, mode)
+    check(f"⑥ {mode}: 머리 줄이 빠진 답도 뜻 바뀜 아님 · 다시 묻지 않음",
+          (out["changed_conditions"], out["retried"], len(calls)), ([], False, 1))
+    check(f"⑥ {mode}: 돌려주는 글 앞에 머리 줄을 그대로", out["text"].startswith("PDF 1쪽 · 제안 소개\n\n안녕하세요."), True)
+    check(f"⑥ {mode}: 모델에는 머리 줄을 보내지 않음", "PDF 1쪽" in calls[0][1].split("[지금 글]")[1].split("\n\n[")[0], False)
+# 다시 고치게 하는 안내문이 "실적으로 바꾸지 말고"로 읽히는지 (전에는 "기준·목표·예상은 실적으로,"에서 끊겨 바꾸라는 뜻으로 읽힘)
+calls.clear()
+llm.call_llm = fake([{"text": "정답률 95%를 달성했습니다."}, {"text": "정답률 기준은 95% 이상입니다."}])
+SR.rewrite(PROJECT, 1, "정답률 기준은 95% 이상입니다.", "TONE")
+check("⑥ 다시 고칠 때 '실적으로 바꾸지 말고'", "실적으로 바꾸지 말고" in calls[1][1], True)
+
 print("실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

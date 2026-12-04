@@ -4,6 +4,12 @@ import { useBlocker, useNavigate, useParams } from 'react-router';
 import { PageHero } from '@/components';
 import { ProposalSwitch } from '@/layouts/ProposalSwitch';
 import { watchAnalysis } from '@/lib/analysisWatch';
+import {
+  beepFor,
+  createCountdownBeeper,
+  startAfterSilence,
+  type CountdownBeeper,
+} from '@/lib/countdownBeep';
 import { createTimeline } from '@/lib/media';
 import { useDeviceCheck } from '@/pages/DeviceCheck/useDeviceCheck';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
@@ -137,6 +143,43 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
   const [isArmed, setIsArmed] = useState(false); // 발표 시작하기를 눌렀는지
   const isCounting = isCountingDown(isArmed, status, recorder.state);
   const countdown = useCountdown(COUNTDOWN_SEC, isCounting, recorder.start);
+
+  // 카운트다운 숫자에 맞춰 '띠' 소리. 소리 장치는 '발표 시작하기'를 누를 때 만듦 (12/4 인서 님)
+  const beeperRef = useRef<CountdownBeeper | null>(null);
+  // '바로 시작'을 누른 차례. 소리가 멈추길 기다리는 사이 취소하거나 화면을 떠나면 늘려서 그 시작을 무름
+  const startTurnRef = useRef(0);
+  // '바로 시작'을 눌러 소리를 끄는 중이면 다음 숫자의 소리를 내지 않음
+  const isQuietingRef = useRef(false);
+  function armCountdown() {
+    beeperRef.current ??= createCountdownBeeper();
+    isQuietingRef.current = false;
+    setIsArmed(true);
+  }
+  // 기다리지 않고 바로 시작: 울리던 소리가 다 멈춘 것을 확인한 뒤에 녹화를 켬 (#420 지원 님 — 녹화 첫머리에 소리가 남지 않게)
+  function startNow() {
+    const turn = ++startTurnRef.current;
+    isQuietingRef.current = true;
+    void startAfterSilence(beeperRef.current, recorder.start, () => turn !== startTurnRef.current);
+  }
+  function cancelCountdown() {
+    startTurnRef.current += 1;
+    isQuietingRef.current = false;
+    void beeperRef.current?.silence();
+    setIsArmed(false);
+  }
+  useEffect(() => {
+    if (!isCounting || isQuietingRef.current) return;
+    const tone = beepFor(countdown);
+    if (tone !== null) beeperRef.current?.play(tone);
+  }, [isCounting, countdown]);
+  useEffect(
+    () => () => {
+      startTurnRef.current += 1;
+      beeperRef.current?.close();
+      beeperRef.current = null;
+    },
+    [],
+  );
   const cannotUseDevice = status === 'denied' || status === 'unavailable';
 
   const controlInput = {
@@ -408,14 +451,10 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                 {controls === 'counting' ? (
                   <>
                     {/* 세는 중: 그만두거나, 기다리지 않고 바로 시작 */}
-                    <button
-                      type="button"
-                      className={shared.outline}
-                      onClick={() => setIsArmed(false)}
-                    >
+                    <button type="button" className={shared.outline} onClick={cancelCountdown}>
                       취소
                     </button>
-                    <button type="button" className={shared.primary} onClick={recorder.start}>
+                    <button type="button" className={shared.primary} onClick={startNow}>
                       바로 시작
                     </button>
                   </>
@@ -424,7 +463,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                     type="button"
                     className={shared.primary}
                     disabled={status !== 'ready'}
-                    onClick={() => setIsArmed(true)}
+                    onClick={armCountdown}
                   >
                     발표 시작하기
                   </button>

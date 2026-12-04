@@ -136,5 +136,12 @@ try:
 finally:
     llm.call_llm = real
 
+# 12/4 인서 님: "40-50번지"는 주소 — 횟수(50번)로 읽어 주소를 뺀 줄인 글이 "빠짐: 50번"으로 거절됐다
+from analysis import crosscheck  # noqa: E402
+check("번지는 숫자+단위로 읽지 않음", crosscheck.numbers_in("워런 스트리트 40-50번지와 123번지"), [])
+check("번지를 뺀 줄인 글은 뜻 바뀜 아님",
+      G.changed_conditions("워런 스트리트 40-50번지 개발 제안을 소개하겠습니다.", "개발 제안을 소개하겠습니다."), [])
+check("그냥 '번'은 여전히 횟수", crosscheck.numbers_in("세 번 반복합니다")[0][1], "회")
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

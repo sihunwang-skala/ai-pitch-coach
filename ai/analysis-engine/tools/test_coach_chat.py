@@ -433,5 +433,15 @@ check("⑪ 새 문장이면 다시 묻지 않음", coach_chat._retry_new_sentenc
 check("⑫ 저희는 6개월", coach_chat.unsupported_claims("저희는 6개월 안에 반복 문의를 바꾸겠습니다.", "6개월 안에, 반복 문의를 24시간 서비스로"), [])
 check("⑫ 다른 대상은 여전히 근거 없음", coach_chat.unsupported_claims("정확도 30%를 달성합니다.", "지연 시간 30초"), ["정확도 30%"])
 
+# ⑬ 키워드 넣기(12/4 인서 님): 300자를 넘는 추천은 문장 끝에서 자름 · 질문에 적힌 키워드로만 · 키워드 글자는 그대로
+long_sug = "첫 문장입니다. " * 40 + "끝"
+cut = coach_chat._cut_sentences(long_sug, coach_chat.MAX_SUGGESTION)
+check("⑬ 300자를 넘으면 문장 끝에서 자름", (len(cut) <= coach_chat.MAX_SUGGESTION, cut.endswith("입니다.")), (True, True))
+check("⑬ 짧으면 그대로", coach_chat._cut_sentences("짧은 문장입니다.", 300), "짧은 문장입니다.")
+check("⑬ 소수점에서는 자르지 않음", coach_chat._cut_sentences("비율은 3.5%입니다. 다음 문장입니다.", 12), "비율은 3.5%입니다.")
+check("⑬ 규칙 8: 질문에 적힌 키워드로만", "질문에 적힌 그 메시지·키워드로만" in coach_chat.SYSTEM_PROJECT, True)
+check("⑬ 규칙 7: 키워드 글자는 그대로, 문장이면 이어 받아", ("한 글자도 바꾸지 말고 sentence 안에 그대로" in coach_chat.SYSTEM,
+      "그대로 붙인 글은 쓰지 않는다" in coach_chat.SYSTEM), (True, False))
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

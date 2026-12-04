@@ -216,6 +216,10 @@ def _scan(text):
                 unit = "명"
         if unit == "인" and not m.group("dig"):
             continue  # '인'은 "20인"처럼 아라비아 숫자 뒤일 때만 단위 ("백인"·"삼인방"은 사람 수로 안 읽음, 구현기록 129)
+        if unit == "번" and text[m.end():m.end() + 1] == "지":
+            # "40-50번지"·"123번지"는 주소 — 횟수(회)로 읽지 않는다. 읽었더니 대본을 줄이며 주소를 빼면
+            # 뜻 검사가 "빠짐: 50번"으로 'AI로 고치기'를 거절했다 (12/4 인서 님)
+            continue
         if unit == "분" and _prev_word(text, m.start()).startswith(PERSON_WORDS):
             unit = "명"  # "상담사 2분의 검토 시간" — 사람 2명
         out.append((v, UNITS[unit], m.group(0), m.start(), m.end()))

@@ -1,6 +1,6 @@
 // layouts/ProposalLayout.tsx — 제안 하나를 연 뒤의 틀 (헤더 + 가운데 메뉴 + 각 화면). 로고를 누르면 내 제안으로 감
 import { Outlet, useLocation, useParams } from 'react-router';
-import { Layout, TopNav, type NavItem } from '@/components';
+import { Layout, RouteMotion, TopNav, type NavItem } from '@/components';
 import { Toast } from '@/components/Toast/Toast';
 import { useToast } from '@/hooks/useToast';
 import { NotFoundPage } from '@/pages/NotFound/NotFoundPage';
@@ -62,7 +62,9 @@ export function ProposalLayout() {
     >
       {/* 오른쪽 아래 AI 코치 — 화면을 옮겨도 같은 창 (리포트 화면은 보고 있는 회차를 알려 줌) */}
       <ProposalCoach key={proposalId} proposalId={proposalId}>
-        <Outlet />
+        <RouteMotion>
+          <Outlet />
+        </RouteMotion>
       </ProposalCoach>
     </Layout>
   );

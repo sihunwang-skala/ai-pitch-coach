@@ -21,6 +21,11 @@
   outline-offset: var(--focus-width);
 }
 
+/* 고르지 않은 메뉴에 마우스를 올리면 옅은 알약 */
+.item:not(.current):hover {
+  background: var(--color-on-primary-overlay);
+}
+
 /* 지금 보고 있는 메뉴 — 흰 알약 */
 .current {
   background: var(--color-surface);

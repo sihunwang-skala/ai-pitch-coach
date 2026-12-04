@@ -60,15 +60,12 @@ export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingC
           </ol>
         )}
       </div>
+      {/* 측정 보류 이유는 칩 하나에 한 줄로 이어 씀 (12/4 인서 님) */}
       {screen.holds.length > 0 && (
-        <ul className={styles.holds} aria-label="측정 보류">
-          {screen.holds.map((hold) => (
-            <li key={hold} className={styles.hold}>
-              <span className={`${shared.chip} ${shared.neutral}`}>측정 보류</span>
-              {hold}
-            </li>
-          ))}
-        </ul>
+        <p className={styles.hold}>
+          <span className={`${shared.chip} ${shared.neutral}`}>측정 보류</span>
+          <span>{screen.holds.join(' ')}</span>
+        </p>
       )}
     </section>
   );

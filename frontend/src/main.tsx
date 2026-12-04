@@ -5,6 +5,7 @@ import { verifySession } from '@/lib/session';
 import { SessionApp } from './SessionApp';
 import '@/styles/tokens.css';
 import '@/styles/reset.css';
+import '@/styles/motion.css';
 import '@/styles/print.css';
 
 // 저장해 둔 로그인의 서버 쿠키가 아직 살아 있는지 확인 (만료됐으면 로그인을 지움 → 로그인 화면으로)

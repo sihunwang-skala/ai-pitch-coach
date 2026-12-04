@@ -225,6 +225,10 @@
   display: none;
 }
 
+.deliveredList {
+  animation: motion-reveal var(--motion-base) var(--motion-ease);
+}
+
 /* 인쇄할 때 (리포트 PDF로 저장) — 접힌 "전달한 메시지"도 펼치고, 누르는 글은 빼고 시각만 */
 @media print {
   .deliveredList[hidden] {

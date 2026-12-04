@@ -8,6 +8,7 @@ export { Menu } from './Menu/Menu';
 export { MenuItem } from './Menu/MenuItem';
 export { ProfileChip } from './ProfileChip/ProfileChip';
 export { PageHero } from './PageHero/PageHero';
+export { RouteMotion } from './RouteMotion/RouteMotion';
 export { PaneBody } from './SplitPane/PaneBody';
 export { SplitPane } from './SplitPane/SplitPane';
 export { StepTabs, type Step } from './StepTabs/StepTabs';

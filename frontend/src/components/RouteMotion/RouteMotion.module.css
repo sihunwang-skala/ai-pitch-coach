@@ -1,0 +1,7 @@
+/* 본문을 감싸는 칸 — 감싸기 전처럼 본문이 레이아웃(main)의 남은 높이를 채우게 */
+.motion {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}

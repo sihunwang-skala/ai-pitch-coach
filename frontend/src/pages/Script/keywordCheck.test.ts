@@ -63,10 +63,49 @@ describe('keywordQuestion', () => {
     expect(question).toContain('그 장에서 그대로 읽을 문장');
   });
 
+  it('문장 키워드는 글자를 그대로 두고 앞뒤와 이어지는 말하는 문장을 달라고 함', () => {
+    const question = keywordQuestion('지역 주민과 함께 거리를 만든다');
+    expect(question).toContain(
+      "'지역 주민과 함께 거리를 만든다' 문장을 발표 스크립트에 넣고 싶어요",
+    );
+    expect(question).toContain('글자는 그대로');
+    expect(question).toContain('앞뒤 문장과 자연스럽게 이어지는');
+  });
+
   it('아주 긴 키워드는 잘라서 질문 한도(500자)를 넘지 않게', () => {
     const question = keywordQuestion('가'.repeat(600));
     expect(question.length).toBe(MAX_COACH_QUESTION);
     expect(question).toContain('키워드를 발표 스크립트에 넣고 싶어요');
+  });
+});
+
+describe('keywordSentence — 키워드 모양에 맞춘 틀 문장 (12/4 인서 님)', () => {
+  it('낱말·구는 "…도 함께 말씀드리겠습니다."', () => {
+    expect(keywordSentence(' 무중단 전환 ')).toBe('무중단 전환도 함께 말씀드리겠습니다.');
+    // '요'로 끝나는 낱말·띄어 쓰지 않은 '~다' 낱말은 문장으로 보지 않음
+    expect(keywordSentence('수요')).toBe('수요도 함께 말씀드리겠습니다.');
+    expect(keywordSentence('캐나다')).toBe('캐나다도 함께 말씀드리겠습니다.');
+  });
+
+  it("'~다'로 끝나는 문장은 '…다는 점도' — '…다도'가 되지 않게", () => {
+    expect(keywordSentence('지역 주민과 함께 거리를 만든다')).toBe(
+      '지역 주민과 함께 거리를 만든다는 점도 함께 말씀드리겠습니다.',
+    );
+  });
+
+  it('이미 말하는 문장이면 그 문장 그대로 한 문장', () => {
+    expect(keywordSentence('지역 주민과 함께 만듭니다')).toBe('지역 주민과 함께 만듭니다.');
+    expect(keywordSentence('함께 만들어요.')).toBe('함께 만들어요.');
+  });
+
+  it('끝 부호가 있는 다른 문장은 그 뒤에 이어 말함', () => {
+    expect(keywordSentence('거리를 만든다.')).toBe('거리를 만든다. 이 점도 함께 말씀드리겠습니다.');
+  });
+
+  it('어느 모양이든 키워드 글자는 그대로 남음 (들어 있는지는 글자 그대로 셈)', () => {
+    for (const text of ['무중단 전환', '거리를 만든다', '함께 만듭니다', '거리를 만든다.']) {
+      expect(keywordSentence(text).replace(/\s/g, '')).toContain(text.replace(/\s/g, ''));
+    }
   });
 });
 
