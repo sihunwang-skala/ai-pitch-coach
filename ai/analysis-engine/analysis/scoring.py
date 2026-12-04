@@ -240,7 +240,12 @@ def report_total(items, rubric, hold=None):
     basis = total_basis(items, rubric)
     if hold and hold.get("reason") == "incomplete_items":
         hold = None  # 다시 채점할 때 측정 가능 항목이 달라질 수 있다.
-    if not hold and rubric.get("total_requires_all") and basis["used"] < basis["of"]:
+    # 종합에 필요한 최소 항목 수(12/4 은주 결정): 다섯 항목 중 3개 이상 쟀으면 잰 항목끼리 평균, 2개 이하면 보류.
+    # 왜: 1.4는 하나라도 못 재면(얼굴이 안 잡힘·구성 판정 실패) 종합점수가 비어 운영에서 자주 안 나왔다.
+    #     2개 평균은 결정 43 전 문제(영상만 올리면 발화 속도·전달력 둘로 5.0이 쉽게 나옴)라 3개부터. 몇 개로 냈는지는 total_basis로 화면에 보임
+    min_items = rubric.get("total_min_items")
+    need = basis["of"] if min_items is None and rubric.get("total_requires_all") else (min_items or 0)
+    if not hold and basis["used"] < need:
         missing = [item["label"] for key, item in rubric["items"].items()
                    if item.get("in_total", True) and key not in measured]
         hold = {"reason": "incomplete_items", "message": f"{', '.join(missing)} 항목의 측정 근거가 부족해요"}

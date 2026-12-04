@@ -341,8 +341,11 @@ export function usesFiveItemTotal(rubricVersion: string | null): boolean {
   return rubricVersion?.split('+')[0] === '1.4';
 }
 
+// 다섯 항목 중 잰 항목끼리 같은 비중으로 평균 (엔진 total_min_items 3, #427). 5개면 각 20%, 4개면 각 25%, 3개면 각 1/3
 export function fiveItemBasisText(score: ReportScore): string {
-  const detail = score.total100 === null ? '종합점수 보류' : '각 항목 20%';
+  if (score.total100 === null) return `${score.basisUsed}/5개 측정 · 종합점수 보류`;
+  const used = score.basisUsed;
+  const detail = used >= 5 ? '각 항목 20%' : used === 4 ? '측정한 4개 항목 각 25%' : `측정한 ${used}개 항목 같은 비중`;
   return `${score.basisUsed}/5개 측정 · ${detail}`;
 }
 
