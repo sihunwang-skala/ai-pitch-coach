@@ -1,7 +1,7 @@
 """청중 참여형 확인 항목 P1·P2 시험 (W-E7, 12/3 작업문서 F1·F16·C5·W8).
 
 무엇
-  ① 기준표: engagement → 구성 체크에 P1·P2가 더해짐, 지표 비중은 그대로, rubric_version "1.2+engagement+msg", 모르는 상황은 무시
+  ① 기준표: engagement → 구성 체크에 P1·P2가 더해짐, 지표 비중은 그대로, rubric_version "1.3+engagement+msg", 모르는 상황은 무시
   ② P2는 LLM에 묻지 않고 늘 판단 보류(pass None) → 통과 비율 분모에서 빠짐(적중·누락 수·점수 분모 영향 0)
   ③ P1 질문 뒤 쉼(wait_after_sec): 실제 2초 / 바로 이어 말함 0초 / 마지막 문장(영상 끝) null / 겹침 null / P1 불통과 null
   ④ 꼭 전달할 메시지가 있을 때(merge_messages)도 P2는 분모에서 빠짐, 근거 문장은 '판단 보류'
@@ -36,10 +36,10 @@ ids = [c["id"] for c in eng["items"]["structure"]["checks"]]
 check("① P1·P2가 구성 체크에 더해짐", ids[-2:], ["P1", "P2"])
 check("① 지표 비중은 그대로", {k: [p.get("weight") for p in v.get("parts", [])] for k, v in eng["items"].items()},
       {k: [p.get("weight") for p in v.get("parts", [])] for k, v in base["items"].items()})
-check("① rubric_version", P.score_version(eng), "1.2+engagement+msg")
-check("① 모르는 상황은 무시", P.score_version(P.rubric_for(["lecture", "foo"], PROJ)), "1.2+msg")
+check("① rubric_version", P.score_version(eng), "1.3+engagement+msg")
+check("① 모르는 상황은 무시", P.score_version(P.rubric_for(["lecture", "foo"], PROJ)), "1.3+msg")
 check("① CONTEXTS에 engagement", "engagement" in scoring.CONTEXTS, True)
-check("① 설득형과 같이 고르면 둘 다", P.score_version(P.rubric_for(["request", "engagement"], PROJ)), "1.2+request+engagement+msg")
+check("① 설득형과 같이 고르면 둘 다", P.score_version(P.rubric_for(["request", "engagement"], PROJ)), "1.3+request+engagement+msg")
 
 # ② ③ 구성 판정 (가짜 LLM)
 SENTS = [{"start": 0.0, "end": 4.0, "text": "오늘은 민원 응답을 줄이는 방법을 같이 보겠습니다."},

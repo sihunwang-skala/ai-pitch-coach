@@ -185,12 +185,18 @@ function detect(bitmap, t, hint, research = false) {
   }
   if (fr?.faceLandmarks?.length) {
     const cats = fr.faceBlendshapes?.[0]?.categories || [];
-    const g = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
+    const coefficient = (name) => cats.find((c) => c.categoryName === name)?.score;
+    const leftSmile = coefficient("mouthSmileLeft");
+    const rightSmile = coefficient("mouthSmileRight");
+    const g = (name) => coefficient(name) ?? 0;
     const [yaw, pitch] = gazeAngles(fr.facialTransformationMatrixes?.[0], g);
     Object.assign(f, {
       face: true, ...(crop ? { faceSrc: "crop" } : {}), yaw: Math.round(yaw * 10) / 10, pitch: Math.round(pitch * 10) / 10,
-      smile: r3((g("mouthSmileLeft") + g("mouthSmileRight")) / 2),
-      fc: Object.fromEntries(FACE_COEFFICIENTS.map(([k]) => [k, r3(g(k))])),
+      ...(Number.isFinite(leftSmile) && Number.isFinite(rightSmile) ? { smile: r3((leftSmile + rightSmile) / 2) } : {}),
+      fc: Object.fromEntries(FACE_COEFFICIENTS.flatMap(([name]) => {
+        const value = coefficient(name);
+        return Number.isFinite(value) ? [[name, r3(value)]] : [];
+      })),
     });
     lm.face = fr.faceLandmarks[0].filter((_, i) => i % 6 === 0).map((p) => [p.x, p.y]);
     if (raw) {

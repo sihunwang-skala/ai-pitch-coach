@@ -8,6 +8,7 @@ import {
   contextLabel,
   messageRows,
   observationText,
+  strategyScene,
 } from './coachingRules';
 import type {
   CoachingOutcome,
@@ -499,6 +500,41 @@ describe('checkRows — 유형별 확인 항목', () => {
       '질문 뒤 2.4초 기다렸어요',
       '질문 뒤 쉼은 재지 못했어요',
     ]);
+  });
+
+  it('손짓 근거는 같은 인용, 메시지, 시각이 하나로 연결될 때만 보여 준다', () => {
+    const msg = { id: 'M1', text: '요청', quote: base.quote, startSec: 10, reason: null };
+    const span = emphasis('M1', 10, {
+      cues: { loud: null, pauseAfter: null, pitch: null, gesture: true },
+    });
+    const view = report({
+      scenes: scenes({ emphasis: [span] }),
+      evidence: {
+        ...MOCK_REPORT.evidence,
+        messages: { delivered: [msg], missed: [], total: 1 },
+      },
+    });
+    const row = checkRows(report({ items: [{ ...MOCK_REPORT.items[4], checks: [base] }] }))[0];
+    expect(strategyScene(view, row)).toEqual({ startSec: 10, gesture: true });
+    expect(
+      strategyScene({ ...view, scenes: scenes({ emphasis: [emphasis('M1', 5)] }) }, row),
+    ).toEqual({ startSec: 10, gesture: false });
+    expect(
+      strategyScene(
+        {
+          ...view,
+          evidence: {
+            ...view.evidence,
+            messages: {
+              delivered: [msg, { ...msg, startSec: 22 }],
+              missed: [],
+              total: 2,
+            },
+          },
+        },
+        row,
+      ),
+    ).toBeNull();
   });
 
   it('P2 pass=null은 청중 반응 판단 보류, 감점 없음', () => {

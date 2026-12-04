@@ -1,3 +1,4 @@
+import { speakingScoreLabel } from './reportRules';
 // pages/Report/exportRules.ts — 리포트 내보내기 창에서 "무엇을 넣고, 글자로는 어떻게 쓸지" (화면 없이 계산만)
 import type { CompareView, QaAnswerItem, QaReport, ReportAlert, ReportView } from '@/types/api';
 import { formatClock } from '@/utils/duration';
@@ -236,8 +237,8 @@ export function exportText(
     const lines = ['■ 발표 리포트', overallText(report), ''];
     lines.push(
       score.total100 === null
-        ? '이번 발표 점수: 측정 못 함'
-        : `이번 발표 점수: ${score.total100} / 100 (측정한 ${score.basisUsed}개 항목 평균)`,
+        ? `이번 ${speakingScoreLabel(items)}: 측정 못 함`
+        : `이번 ${speakingScoreLabel(items)}: ${score.total100} / 100 (측정한 ${score.basisUsed}개 항목 평균)`,
     );
     if (header.durationSec !== null) {
       const limit =

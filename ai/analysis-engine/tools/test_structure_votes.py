@@ -99,7 +99,7 @@ def main():
     try:
         res, _ = run({7: [promise, yes_r2], 8: [promise, yes_r2], 9: [promise, yes_r2]})
         assert res["R1"]["pass"] is False and res["R1"]["rejected"].startswith("인용에 요청 표현이 없음"), res["R1"]
-        assert res["R2"]["pass"] is False and res["R2"]["rejected"] == "R1 불통과라 판단하지 않음", res["R2"]
+        assert res["R2"]["pass"] is None and res["R2"]["rejected"] == "R1 불통과라 판단하지 않음", res["R2"]
         good = {"id": "R1", "pass": True, "quote": "예산 2억 원 승인을 요청드립니다", "reason": "요청"}
         res, _ = run({7: [good, yes_r2], 8: [good, yes_r2], 9: [good, yes_r2]})
         assert res["R1"]["pass"] and res["R2"]["pass"], res
@@ -112,10 +112,10 @@ def main():
     try:
         no_r2 = {"id": "R2", "pass": False, "quote": "", "reason": "x"}
         res, _ = run({7: [promise, yes_r2], 8: [promise, yes_r2], 9: [promise, no_r2], 10: [yes_r2], 11: [no_r2]})
-        assert res["R2"]["pass"] is False and res["R2"]["unstable"] is False, res["R2"]
+        assert res["R2"]["pass"] is None and res["R2"]["unstable"] is False, res["R2"]
         # R2가 1:2로 진 경우(불통과지만 갈림)도 R1 불통과면 같은 처리 (PR #99 리뷰)
         res, _ = run({7: [promise, yes_r2], 8: [promise, no_r2], 9: [promise, no_r2], 10: [no_r2], 11: [no_r2]})
-        assert res["R2"]["pass"] is False and res["R2"]["unstable"] is False, res["R2"]
+        assert res["R2"]["pass"] is None and res["R2"]["unstable"] is False, res["R2"]
         assert res["R2"]["rejected"] == "R1 불통과라 판단하지 않음", res["R2"]
     finally:
         CHECKS = saved

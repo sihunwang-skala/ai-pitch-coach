@@ -94,13 +94,14 @@ export function pickItemStatus(item: ReportItem): ItemStatus {
 
 // 항목 카드 맨 아래 문장: AI 코치 한마디 + 팁, 그리고 총점에서 뺀 이유 · 못 잰 지표
 export function itemNote(item: ReportItem): string | null {
-  const parts = [item.comment, item.tip];
+  const observableOnly = ['tone_manner', 'confidence', 'structure'].includes(item.key);
+  const parts = observableOnly ? [] : [item.comment, item.tip];
   if (item.score100 === null) {
     parts.push('측정하지 못해 총점에서 빼요.');
   } else {
     if (!item.inTotal) parts.push('총점에는 넣지 않는 참고용 항목이에요.');
-    if (item.unmeasured.length > 0) parts.push(`재지 못한 지표: ${item.unmeasured.join(', ')}`);
   }
+  if (item.unmeasured.length > 0) parts.push(`재지 못한 지표: ${item.unmeasured.join(', ')}`);
   const note = parts.filter((part) => part !== null && part !== '').join(' ');
   return note === '' ? null : note;
 }
@@ -344,3 +345,11 @@ export const COACH_SUGGESTIONS = [
   '말이 빨랐던 곳은 어디예요?',
   '빠뜨린 메시지를 어떻게 넣으면 좋을까요?',
 ];
+
+export function speakingScoreLabel(items: ReportItem[]): string {
+  // 과거 기준표에서는 시선·톤앤매너도 총점에 포함됐다.
+  return items.some((item) => item.inTotal) &&
+    items.every((item) => !item.inTotal || ['speech_rate', 'delivery'].includes(item.key))
+    ? '말하기 점수'
+    : '발표 점수';
+}

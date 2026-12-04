@@ -106,7 +106,13 @@ from analysis import scoring as SC, audio as AU  # noqa: E402
 # ⑤ 사사오입: 파이썬 round는 (1.0, 1.3) → 1.1, (1.0, 1.5) → 1.2로 내렸다
 check("⑤ round1 x.x5는 올림", [SC.round1(x) for x in ((1.0 + 1.3) / 2, (1.0 + 1.5) / 2, (4.1 + 4.2) / 2, 4.45)], [1.2, 1.3, 4.2, 4.5])
 its = {"speech_rate": {"score": 1.0}, "delivery": {"score": 1.3}}
-check("⑤ 총점도 사사오입", SC.total(its, base), 1.2)
+check("⑤ 항목 평균을 먼저 반올림하지 않음", SC.total(its, base), 1.15)
+check("⑤ 4.9와 5.0 평균", SC.total_100(SC.total({"speech_rate": {"score": 4.9}, "delivery": {"score": 5.0}}, base)), 99)
+
+near = SC.score_items({"pause_ratio": .03001}, base)["delivery"]
+part = next(p for p in near["parts"] if p["metric"] == "pause_ratio")
+check("⑤ 3% 바로 밖은 반올림 뒤에도 구분", (part["value_text"], part["score"] < 5), ("3% 초과", True))
+check("⑤ 아주 작은 양의 미소 비율", SC.fmt(base, "smile_ratio", .0002), "0.1% 미만")
 
 # ⑥ 상황이 비중 합을 바꿔도(전달력 1.2) 같은 측정이면 총점에 들어가는 항목 수가 같다 — 0.5 기준은 비율로
 m = {"filler_per_min": 3.0, "quiet_ratio": 0.1, "spm": 300, "fast_ratio": 0.0}
