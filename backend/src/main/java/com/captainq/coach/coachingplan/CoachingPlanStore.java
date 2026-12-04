@@ -57,10 +57,15 @@ public class CoachingPlanStore {
             } else if (plan.getCandidateVersion() < MessageCoachingPlan.CURRENT_CANDIDATE_VERSION) {
                 // 줄 잠금을 얻은 뒤 현재 선택을 보존한다. 사용자가 조회 중에 바꾼 선택도 포함한다.
                 Optional<CoachingCandidate> chosen = selectedCandidate(plan);
-                if (chosen.isEmpty() || (candidates.contains(chosen.get())
-                        && Objects.equals(plan.getSourceQuote(), sourceQuote))) {
+                if (chosen.isEmpty()) {
                     plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
-                    chosen.ifPresent(candidate -> plan.select(candidate.kind()));
+                } else if (Objects.equals(plan.getSourceQuote(), sourceQuote) && candidates.stream()
+                        .anyMatch(c -> c.kind() == chosen.get().kind() && c.anchorText().equals(chosen.get().anchorText()))) {
+                    // 안내 문구만 달라졌으면 원래 선택을 그대로 유지하면서 다른 종류의 새 후보를 제공한다.
+                    candidatesJson = jsonMapper.writeValueAsString(candidates.stream()
+                            .map(c -> c.kind() == chosen.get().kind() ? chosen.get() : c).toList());
+                    plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
+                    plan.select(chosen.get().kind());
                 }
             }
             return view(plan);

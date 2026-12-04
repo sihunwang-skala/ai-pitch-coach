@@ -2,7 +2,7 @@
 import math
 import re
 import unicodedata
-from . import crosscheck
+from . import coaching_plan, crosscheck
 
 
 ACTIONS = {
@@ -20,13 +20,42 @@ def canonical(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFC", text or "")).rstrip(".!?。").casefold()
 
 
+def _amounts(text):
+    """단위가 있는 수와 남은 수(부호·소수·분수 포함)를 모두 비교한다."""
+    amounts = set()
+    remainder = list(text)
+    for value, unit, _, start, end in crosscheck._scan(text):
+        # 분모만 단위와 함께 읽히는 경우에는 분수 전체를 그대로 비교한다.
+        if text[:start].rstrip().endswith("/"):
+            continue
+        sign = re.search(r"([-+−])\s*$", text[:start])
+        amounts.add((sign[1] if sign else "", value, unit))
+        begin = sign.start() if sign else start
+        remainder[begin:end] = " " * (end - begin)
+    amounts.update(coaching_plan._NUMS.findall("".join(remainder)))
+    return amounts
+
+
+def volume_candidate(message, script, source):
+    terms = coaching_plan.terms(message)
+    allowed = _amounts(message) & _amounts(source)
+    for match in coaching_plan.sentences(script):
+        line = match[0].strip()
+        spoken = coaching_plan.STAGE.sub("", line)
+        amounts = _amounts(spoken)
+        if amounts and amounts <= allowed and len(terms & coaching_plan.terms(spoken)) >= coaching_plan.MIN_SHARED_TERMS:
+            return dict(kind="VOLUME", instruction=ACTIONS["VOLUME"], anchor_text=line)
+    return None
+
+
 def suggest(message_text, script, source):
     """시연 뒤 확장용. 세 자료에 같은 대사가 확인되는 문장에서 종류마다 첫 후보만 남긴다."""
     message = canonical(message_text)
     evidence = canonical(source)
     if not message or not evidence:
         return []
-    candidates = {}
+    volume = volume_candidate(message_text, script, source)
+    candidates = {"VOLUME": volume} if volume else {}
     for match in CLAUSE.finditer(script or ""):
         line = match[0].strip()
         quote = canonical(line)
@@ -38,7 +67,7 @@ def suggest(message_text, script, source):
             continue
         kinds = []
         if numbers:
-            kinds.extend(("VOLUME", "SLOWER"))
+            kinds.append("SLOWER")
         if COMPARISON.search(line):
             kinds.append("PITCH")
             if CHART.search(source):
@@ -53,33 +82,39 @@ def observe(plan, message_id, row, actual_quote):
     if plan is None:
         return None
 
-    def missing(reason):
-        return dict(status="UNAVAILABLE", value=None, unit=None, reason=reason)
-
-    if not message_id or not row or row.get("message_id") != message_id:
-        return missing("고른 메시지와 연결되는 영상 구간을 찾을 수 없어요.")
     anchor = canonical(plan.get("anchor_text"))
     if not anchor or anchor != canonical(actual_quote):
-        return missing("고른 대사와 실제 발화 구간이 일치하는지 확인할 수 없어요.")
+        return _missing("고른 대사와 실제 발화 구간이 일치하는지 확인할 수 없어요.")
+    return observe_row(plan, message_id, row)
+
+
+def _missing(reason):
+    return dict(status="UNAVAILABLE", value=None, unit=None, reason=reason)
+
+
+def observe_row(plan, message_id, row):
+    """발화 위치가 확인된 행에서 선택한 행동의 실제 측정값을 읽는다."""
+    if not message_id or not row or row.get("message_id") != message_id:
+        return _missing("고른 메시지와 연결되는 영상 구간을 찾을 수 없어요.")
     kind = plan.get("kind")
     if kind == "GESTURE":
         value, unit = row.get("gesture"), None
         if not isinstance(value, bool):
-            return missing("해당 구간에서 손 움직임을 관측할 수 없어요.")
+            return _missing("해당 구간에서 손 움직임을 관측할 수 없어요.")
         matched = value
     elif kind in ("VOLUME", "PITCH", "SLOWER"):
         field, unit = {"VOLUME": ("loud_db_delta", "dB"), "PITCH": ("pitch_delta", "st"),
                        "SLOWER": ("rate_ratio", "ratio")}[kind]
         value = row.get(field)
         if type(value) not in (int, float) or not math.isfinite(value):
-            return missing("해당 구간과 비교할 음성 기준값이 부족해요.")
+            return _missing("해당 구간과 비교할 음성 기준값이 부족해요.")
         if kind == "SLOWER":
             matched = value < 1
         else:
             cue = "loud" if kind == "VOLUME" else "pitch"
             matched = (row.get("cues") or {}).get(cue)
             if not isinstance(matched, bool):
-                return missing("해당 구간의 음성 단서를 판정할 수 없어요.")
+                return _missing("해당 구간의 음성 단서를 판정할 수 없어요.")
     else:
-        return missing("이 함수가 관측할 수 있는 행동 종류가 아니에요.")
+        return _missing("이 함수가 관측할 수 있는 행동 종류가 아니에요.")
     return dict(status="OBSERVED" if matched else "NOT_OBSERVED", value=value, unit=unit, reason=None)

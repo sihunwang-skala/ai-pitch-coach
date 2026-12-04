@@ -79,7 +79,10 @@ describe('slideMessages — 이 장에 들어간 메시지', () => {
 describe('visibleCandidates', () => {
   it('쉼과 음량 후보만 보여 줌', () => {
     const pitch = { ...VOLUME, kind: 'PITCH' as const };
-    expect(visibleCandidates(plan({ candidates: [PAUSE, VOLUME, pitch] }))).toEqual([PAUSE, VOLUME]);
+    expect(visibleCandidates(plan({ candidates: [PAUSE, VOLUME, pitch] }))).toEqual([
+      PAUSE,
+      VOLUME,
+    ]);
   });
 
   it('이미 고른 것은 다른 종류여도 보여 줌 (고른 걸 숨기지 않음)', () => {

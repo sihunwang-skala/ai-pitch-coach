@@ -108,7 +108,7 @@ class CoachingPlanServiceTest {
         MessageCoachingPlan saved = saved(CONTEXT, CoachingPlanKind.PAUSE);
         ReflectionTestUtils.setField(saved, "candidateVersion", 1);
         AttemptCoachingPlan oldAttempt = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
-        Candidate pause = new Candidate("PAUSE", "한 박자 쉬기", "저희는 무중단 전환 절차를");
+        Candidate pause = new Candidate("PAUSE", "두 문장 사이에 쉬세요", "저희는 무중단 전환 절차를");
         Candidate volume = new Candidate("VOLUME", "조금 크게 말하기", "업무가 멈추지 않습니다.");
         when(engineClient.suggestCoachingPlan(eq("p1"), any())).thenReturn(Optional.of(
                 new EngineCoachingPlanSuggestion(List.of(pause, volume), "근거", "대사")));
@@ -116,6 +116,7 @@ class CoachingPlanServiceTest {
         CoachingPlanView updated = service.get(5L, "M4");
         assertThat(updated.candidates()).extracting("kind").containsExactly(CoachingPlanKind.PAUSE, CoachingPlanKind.VOLUME);
         assertThat(updated.selected().kind()).isEqualTo(CoachingPlanKind.PAUSE);
+        assertThat(updated.selected().instruction()).isEqualTo("한 박자 쉬기");
         service.update(5L, "M4", new CoachingPlanUpdateRequest("r1", CoachingPlanKind.VOLUME));
         AttemptCoachingPlan next = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
         assertThat(next.getAnchorText()).isEqualTo(volume.anchorText());

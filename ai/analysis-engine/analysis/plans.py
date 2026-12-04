@@ -89,8 +89,9 @@ def suggest(project, message_id, script_text, source_quote=None, message_text=No
     if not quote or not _grounded(quote, project):
         return empty  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
     candidates = coaching_plan.pause_candidates(text, script_text or "", quote)
-    candidates.extend(action for action in delivery_actions.suggest(text, script_text or "", quote)
-                      if action["kind"] == "VOLUME")
+    volume = delivery_actions.volume_candidate(text, script_text or "", quote)
+    if volume:
+        candidates.append(volume)
     return {"candidates": candidates, "source_quote": quote,
             "script_quote": candidates[0]["anchor_text"] if candidates else None}
 
@@ -205,13 +206,13 @@ def attach(report, timeline):
         seen.add(mid)
         mine = [r for r in rows if r.get("message_id") == mid]
         if plan["kind"] == "VOLUME":
-            target = delivery_actions.canonical(plan["anchor_text"])
-            mine = [r for r in mine if target and delivery_actions.canonical(_actual_quote(report, r)) == target]
+            interval = coaching_plan.volume_interval(plan["anchor_text"], report.get("words") or []) if mine else None
+            mine = [r for r in mine if interval and r["t0"] < interval[1] and interval[0] < r["t1"]]
             if len(mine) != 1:
                 obs = _unavailable("고른 문장의 발화 구간을 하나로 확인할 수 없어요.")
                 mine = []
             else:
-                obs = observe(plan, mid, mine[0], report)
+                obs = delivery_actions.observe_row(plan, mid, mine[0])
         else:
             obs = observe(plan, mid, mine[0] if mine else None, report)
         for r in mine:
