@@ -351,6 +351,13 @@ def _write_result(path, result):
             tmp.unlink(missing_ok=True)
 
 
+def _read_saved_timeline(path):
+    saved = json.loads(path.read_text())
+    if not isinstance(saved, dict):
+        raise ValueError("timeline.json 형식 오류")
+    return saved
+
+
 def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
@@ -358,6 +365,10 @@ def _run(sid, media, timeline, title, url=None):
     archived_name = None
     temporary_media = None
     try:
+        if isinstance(timeline, Path):
+            saved_path = timeline
+            timeline = {}
+            timeline = _read_saved_timeline(saved_path)
         archived_name = archive.archived(DATA / sid)
         if archived_name:
             url = archive.download_url(DATA / sid, archived_name)
@@ -591,7 +602,8 @@ threading.Thread(target=_worker, daemon=True).start()
 
 def _start(sid, media, timeline, title, created, url=None, recovery=False):
     # stage: 화면용 단계 코드(pipeline.STAGES). 작업 줄에 넣은 때는 QUEUED — 엔진은 한 번에 하나씩 분석한다 (구현기록 87)
-    # recovery=True: 재시작 복구. 대기 한도를 보지 않고 넣는다(위 ANALYSIS_QUEUE_LIMIT 주석)
+    # 직접 업로드 복구는 파일 경로만 전달한다. 워커가 차례가 됐을 때 타임라인을 읽는다.
+    # recovery=True: 복구 대상만 신규 접수 한도와 별개로 줄 세운다.
     with _queue_admit:
         if not recovery and work_q.qsize() >= ANALYSIS_QUEUE_LIMIT:
             raise HTTPException(503, "분석 대기가 가득 찼어요. 잠시 뒤 다시 시도해 주세요.")
@@ -614,11 +626,9 @@ def _resume_unfinished():
                 saved_title.encode("utf-8")
                 title = saved_title
             created = _session_created(d, meta)
-            saved = json.loads((d / "timeline.json").read_text())
-            if not isinstance(saved, dict):
-                raise ValueError("timeline.json 형식 오류")
-            timeline = saved
+            timeline_path = d / "timeline.json"
             if meta.get("source_url"):
+                timeline = _read_saved_timeline(timeline_path)
                 # The backend reissues a signed URL for this attempt on MediaUrlExpired.
                 raise MediaUrlExpired("엔진 재시작으로 새 영상 주소가 필요해요.")
             media = next(d.glob("media.*"), None)
@@ -627,7 +637,7 @@ def _resume_unfinished():
                 media = d / name
             elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
-            _start(d.name, media, timeline, title, created, recovery=True)
+            _start(d.name, media, timeline_path, title, created, recovery=True)
         except (MediaUrlExpired, ValueError, OverflowError, RecursionError, OSError) as exc:
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
