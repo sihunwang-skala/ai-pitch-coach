@@ -93,8 +93,17 @@ public class MessageCoachingPlan extends BaseTimeEntity {
         this.selectedKind = null;
     }
 
+    // 같은 판본에서 원래 선택을 보호해 후보 교체를 보류해도 현재 규칙은 이미 확인했다.
+    void markCandidatesChecked() {
+        candidateVersion = CURRENT_CANDIDATE_VERSION;
+    }
+
     // kind가 null이면 선택 해제
     public void select(CoachingPlanKind kind) {
+        if (kind == null && selectedKind != null) {
+            // 보호하던 선택을 푼 뒤 첫 조회에서는 지금 규칙의 후보를 다시 받을 수 있게 한다.
+            candidateVersion = 0;
+        }
         this.selectedKind = kind;
         touch();
     }

@@ -66,6 +66,8 @@ public class CoachingPlanStore {
                             .map(c -> c.kind() == chosen.get().kind() ? chosen.get() : c).toList());
                     plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
                     plan.select(chosen.get().kind());
+                } else {
+                    plan.markCandidatesChecked();
                 }
             }
             return view(plan);
