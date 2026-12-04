@@ -19,10 +19,10 @@ class AccountUsageLimiter {
     private final int script;
 
     AccountUsageLimiter(JdbcTemplate jdbc,
-                        @Value("${usage.account-daily-limit.analysis:6}") int analysis,
-                        @Value("${usage.account-daily-limit.key-message-auto:10}") int keyMessage,
-                        @Value("${usage.account-daily-limit.coach:30}") int coach,
-                        @Value("${usage.account-daily-limit.script-rewrite:30}") int script) {
+                        @Value("${usage.account-daily-limit.analysis}") int analysis,
+                        @Value("${usage.account-daily-limit.key-message-auto}") int keyMessage,
+                        @Value("${usage.account-daily-limit.coach}") int coach,
+                        @Value("${usage.account-daily-limit.script-rewrite}") int script) {
         this.jdbc = jdbc;
         this.analysis = analysis;
         this.keyMessage = keyMessage;
