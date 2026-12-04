@@ -65,7 +65,7 @@ class QaReportServiceTest {
         assertThat(response.report().sets().getFirst().items().getFirst().evidence()).hasSize(1);
         assertThat(response.report().comingBack().next().getFirst().fromPractice()).isEqualTo(3);
         verify(qaReportStore).saveReport(any(), any(), anyInt(), anyString());
-        verify(qaReportStore).saveReviewState(7L, "{\"practice\":2,\"items\":{}}");
+        verify(qaReportStore).saveReviewState(7L, "abc123", "{\"practice\":2,\"items\":{}}");
     }
 
     @Test
@@ -78,7 +78,7 @@ class QaReportServiceTest {
         assertThat(service.getPractice(7L, "abc123", 2).status()).isEqualTo(QaReportResponse.Status.GRADING);
         assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
         verify(qaReportStore, never()).findLatestReport(anyLong());
-        verify(qaReportStore).saveReviewState(7L, "{\"practice\":2,\"items\":{}}");
+        verify(qaReportStore).saveReviewState(7L, "abc123", "{\"practice\":2,\"items\":{}}");
     }
 
     @Test
@@ -119,7 +119,7 @@ class QaReportServiceTest {
         when(qaTalkClient.fetchReport("abc123", 2)).thenReturn(new QaReply(QaResult.OK, JSON.readTree(READY)));
 
         assertThat(service.getPractice(7L, "abc123", 2).report().practice()).isEqualTo(2);
-        verify(qaReportStore, never()).saveReviewState(anyLong(), anyString());
+        verify(qaReportStore, never()).saveReviewState(anyLong(), anyString(), anyString());
     }
 
     @Test
@@ -191,10 +191,24 @@ class QaReportServiceTest {
         when(qaTalkClient.nextRound("abc123", List.of("일정은요?"), List.of())).thenReturn(new QaReply(QaResult.OK,
                 JSON.readTree("{\"coming_back\": {\"next\": [{\"question\": \"일정은요?\"}]}, \"review_state\": {\"practice\": 2}}")));
 
+        when(qaReportStore.saveReviewState(7L, "abc123", "{\"practice\":2}")).thenReturn(true);
+
         var comingBack = service.nextRound(7L, new QaNextRoundRequest(List.of("일정은요?"), null));
 
         assertThat(comingBack.next()).extracting("question").containsExactly("일정은요?");
-        verify(qaReportStore).saveReviewState(7L, "{\"practice\":2}");
+        verify(qaReportStore).saveReviewState(7L, "abc123", "{\"practice\":2}");
+    }
+
+    @Test
+    void 다음_질문_요청의_응답_전에_발표가_바뀌면_충돌로_알림() {
+        when(qaTalkClient.nextRound("abc123", List.of("일정은요?"), List.of())).thenReturn(new QaReply(
+                QaResult.OK, JSON.readTree("{\"review_state\":{\"practice\":2}}")));
+        when(qaReportStore.saveReviewState(7L, "abc123", "{\"practice\":2}")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.nextRound(7L, new QaNextRoundRequest(List.of("일정은요?"), null)))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.QA_TALK_CHANGED);
     }
 
     @Test

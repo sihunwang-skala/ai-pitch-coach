@@ -16,6 +16,7 @@ public class QaReportStore {
     private final QaReportRepository qaReportRepository;
     private final QaReviewStateRepository qaReviewStateRepository;
     private final ProposalRepository proposalRepository;
+    private final LiveSessionService liveSessionService;
 
     // 같은 발표·연습이면 덮고, 처음이면 새로. 동시에 두 번 처음 저장하면 유니크 제약에 걸림 → 부르는 쪽이 넘김
     @Transactional
@@ -27,11 +28,17 @@ public class QaReportStore {
     }
 
     @Transactional
-    public void saveReviewState(Long proposalId, String stateJson) {
+    public boolean saveReviewState(Long proposalId, String talkId, String stateJson) {
+        if (proposalRepository.findByIdForUpdate(proposalId).isEmpty()
+                || liveSessionService.findCurrentTalk(proposalId)
+                        .filter(source -> talkId.equals(source.talkId())).isEmpty()) {
+            return false;
+        }
         qaReviewStateRepository.findByProposalId(proposalId)
                 .ifPresentOrElse(state -> state.replace(stateJson),
                         () -> qaReviewStateRepository.save(new QaReviewState(
                                 proposalRepository.getReferenceById(proposalId), stateJson)));
+        return true;
     }
 
     // 이 제안의 저장한 연습 리포트 수 — 연습 목록의 'N회차'
