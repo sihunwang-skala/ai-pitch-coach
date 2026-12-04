@@ -145,7 +145,9 @@ public class QaReportService {
         if (reply.result() != QaResult.OK) {
             throw new BusinessException(ErrorCode.QA_UNAVAILABLE);
         }
-        saveReviewState(proposalId, reply.body().path("review_state"));
+        if (!saveReviewState(proposalId, source.talkId(), reply.body().path("review_state"))) {
+            throw new BusinessException(ErrorCode.QA_TALK_CHANGED);
+        }
         return jsonMapper.treeToValue(reply.body().path("coming_back"), QaReportView.ComingBack.class);
     }
 
@@ -191,7 +193,7 @@ public class QaReportService {
         // 과거 발표의 리포트를 열어도 현재 발표의 다시 출제 목록을 덮지 않는다.
         if (!checkCurrentTalk || liveSessionService.findCurrentTalk(proposalId)
                 .map(source -> talkId.equals(source.talkId())).orElse(false)) {
-            saveReviewState(proposalId, body.path("review_state"));
+            saveReviewState(proposalId, talkId, body.path("review_state"));
         }
         return QaReportResponse.ready(jsonMapper.treeToValue(body, QaReportView.class));
     }
@@ -204,14 +206,15 @@ public class QaReportService {
         }
     }
 
-    private void saveReviewState(Long proposalId, JsonNode state) {
+    private boolean saveReviewState(Long proposalId, String talkId, JsonNode state) {
         if (state == null || !state.isObject()) { // 이 칸이 없으면 지난 기록을 지우지 않음
-            return;
+            return true;
         }
         try {
-            qaReportStore.saveReviewState(proposalId, jsonMapper.writeValueAsString(state));
+            return qaReportStore.saveReviewState(proposalId, talkId, jsonMapper.writeValueAsString(state));
         } catch (DataIntegrityViolationException e) {
             log.info("다시 출제 기록을 다른 요청이 먼저 저장함: proposalId={}", proposalId);
+            return true;
         }
     }
 
