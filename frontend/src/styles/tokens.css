@@ -105,7 +105,8 @@
   --radius-pill: 999px; /* 칩 */
 
   /* 글자 */
-  --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-family:
+    'Pretendard Variable', Pretendard, system-ui, -apple-system, sans-serif; /* 본문 · 버튼 — Pretendard */
   --font-family-display:
     'Wanted Sans Variable', 'Wanted Sans', var(--font-family); /* 랜딩 큰 제목 — Wanted Sans */
   --font-2xs: 10px; /* 단계 번호 */

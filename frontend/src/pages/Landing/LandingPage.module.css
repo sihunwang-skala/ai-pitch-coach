@@ -1,5 +1,5 @@
 /* 랜딩 페이지 · 시안 D '발표부터 꼬리질문까지 원큐에' — 흰 바탕, 첫 화면만 위에서 아래로 옅어지는 청록 하늘,
-   글꼴은 본문과 같은 Noto Sans KR 하나만: 제목은 굵게(800) + 자간을 좁혀 한 덩어리로, 둘째 줄만 청록.
+   글꼴은 두 가지만: 큰 제목은 Wanted Sans 800, 본문 · 버튼은 Pretendard. 제목은 자간을 좁혀 한 덩어리로, 둘째 줄만 청록.
    가는 글씨 · 명조를 섞지 않고, 숫자는 같은 폭(tabular). 짙은 초록 카드 두 장, 강조는 모래색 점 하나 */
 .page {
   position: relative;
@@ -36,7 +36,7 @@
   margin: 0;
   font-family: var(--font-family-display);
   font-weight: var(--font-weight-heavy);
-  letter-spacing: -0.025em; /* 이 글꼴은 기본 자간이 좁아서 Noto보다 덜 좁힘 */
+  letter-spacing: -0.025em; /* Wanted Sans는 기본 자간이 좁아서 조금만 좁힘 */
 }
 
 .dot {
