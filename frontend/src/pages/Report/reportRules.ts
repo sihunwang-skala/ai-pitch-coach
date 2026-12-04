@@ -88,7 +88,7 @@ export function itemNote(item: ReportItem): string | null {
   const observableOnly = ['tone_manner', 'confidence', 'structure'].includes(item.key);
   const parts = observableOnly ? [] : [item.comment, item.tip];
   if (item.score100 === null) {
-    parts.push('측정하지 못해 총점에서 빼요.');
+    parts.push('이 항목은 측정 근거가 부족해요.');
   } else {
     if (!item.inTotal) parts.push('총점에는 넣지 않는 참고용 항목이에요.');
   }
@@ -337,7 +337,17 @@ export const COACH_SUGGESTIONS = [
   '빠뜨린 메시지를 어떻게 넣으면 좋을까요?',
 ];
 
-export function speakingScoreLabel(items: ReportItem[]): string {
+export function usesFiveItemTotal(rubricVersion: string | null): boolean {
+  return /^1\.4(?:\.\d+)?(?:\+|$)/.test(rubricVersion ?? '');
+}
+
+export function fiveItemBasisText(score: ReportScore): string {
+  const detail = score.total100 === null ? '종합점수 보류' : '각 항목 20%';
+  return `${score.basisUsed}/5개 측정 · ${detail}`;
+}
+
+export function reportScoreLabel(items: ReportItem[], rubricVersion: string | null): string {
+  if (usesFiveItemTotal(rubricVersion)) return '발표 종합점수';
   // 과거 기준표에서는 시선·톤앤매너도 총점에 포함됐다.
   return items.some((item) => item.inTotal) &&
     items.every((item) => !item.inTotal || ['speech_rate', 'delivery'].includes(item.key))

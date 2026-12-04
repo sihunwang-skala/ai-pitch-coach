@@ -1,7 +1,8 @@
 """LLM 단계: 측정값·규칙 점수·전사문을 함께 보고 근거 문장, 코칭, 예상 질문을 쓴다.
 
 원칙
-- 점수의 주인은 규칙 코드다. LLM은 항목마다 -1/0/+1만 조정할 수 있고 이유를 써야 한다.
+- 점수의 주인은 규칙 코드다. LLM은 점수에 직접 가감하지 않는다(기준표 1.3, #409 — 1.2까지는 -1/0/+1 조정).
+  구성·메시지 항목은 LLM 판정(구성 체크·메시지 전달) 결과를 규칙으로 점수화한다.
 - LLM이 쓴 문장 속 숫자는 실제 측정값과 대조해, 맞지 않으면 '확인 안 됨'으로 표시한다.
 - LLM이 "말했다"고 답하면 반드시 인용을 내게 하고, 그 인용이 원문에 있는지 코드가 확인한다.
 - 입력이 모델 한도를 넘으면 잘리지 않게 나눠서 묻는다. 나눌 수 없으면 경고를 남긴다
@@ -578,7 +579,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
         schema = copy.deepcopy(SCHEMA)
         schema["properties"]["questions"]["items"]["properties"]["perspective"] = {"type": "string", "enum": extra["personas"]}
     # ── 3) AI에 한 번 묻기
-    out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn, seed=SEED)  # 같은 리포트면 같은 ±1·문장 (구현기록 98)
+    out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn, seed=SEED)  # 같은 리포트면 같은 문장 (구현기록 98)
 
     # ── 4) 코칭 문장 속 수치·지표 대조
     known = _known_numbers(items, findings)

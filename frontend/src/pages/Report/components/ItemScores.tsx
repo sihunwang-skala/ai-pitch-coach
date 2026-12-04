@@ -4,13 +4,14 @@
 import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import type { ReportEvidence, ReportItem, ReportScore } from '@/types/api';
-import { itemNote, pickItemStatus, type ItemTone } from '../reportRules';
+import { usesFiveItemTotal, itemNote, pickItemStatus, type ItemTone } from '../reportRules';
 import { EvidenceCards } from './EvidenceCards';
 import styles from './ItemScores.module.css';
 
 interface ItemScoresProps {
   items: ReportItem[]; // 서버가 정한 순서 (발화 속도 → 전달력 → 시선·안정감 → 톤앤매너 → 구성·메시지)
   score: ReportScore;
+  rubricVersion: string | null;
   evidence: ReportEvidence; // 펼친 아래 근거 카드 셋
   canSeek: boolean; // 영상이 있고 보여 주는 중이면 true → 근거 카드의 시각 버튼을 누를 수 있음
   onSeek: (sec: number) => void;
@@ -32,6 +33,7 @@ const CHIP_TONE: Record<ItemTone, string> = {
 export function ItemScores({
   items,
   score,
+  rubricVersion,
   evidence,
   canSeek,
   onSeek,
@@ -52,7 +54,7 @@ export function ItemScores({
         >
           <span className={styles.title}>
             {withEvidence ? '항목별 점수와 근거' : '항목별 점수'}
-            {isOpen && score.total100 !== null && ` · 말하기와 참고 지표`}
+            {isOpen && score.total100 !== null && !usesFiveItemTotal(rubricVersion) && ' · 말하기와 참고 지표'}
           </span>
           {/* 접혔을 때만: 항목 이름 + 100점 칩 */}
           {!isOpen && (
@@ -83,7 +85,9 @@ export function ItemScores({
           ))}
         </ul>
         <p className={styles.footnote}>
-          점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.
+          {usesFiveItemTotal(rubricVersion)
+            ? '다섯 항목을 모두 측정하면 각 20%를 반영해 발표 종합점수를 계산해요.'
+            : '점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.'}
         </p>
         {withEvidence && (
           <>

@@ -5,8 +5,7 @@
 입력: 숫자 몇 개, 저장된 리허설 리포트 하나(data/sessions, 읽기만 — 파일은 안 바꿈, 없으면 3·4 건너뜀). LLM 안 씀
 판정: 아래 assert 모두 통과
   1. 환산: 1.0→0, 5.0→100, 3.0→50, 4.1→78(77.5 반올림), 4.5→88(87.5), None→None
-  2. total_basis(기준표 1.0, 결정기록 43): 총점 항목은 발화 속도·전달력 2개 — 다 있으면 {used 2, of 2}, 시선·톤앤매너는
-     in_total false라 측정 불가여도 그대로 {2, 2}, 발화 속도 측정 불가면 {used 1, of 2}
+  2. 다섯 항목 평균과 결측, 다시 채점, 발화 부족 우선순위
   3. rescore 뒤 리포트에 total_100 = total_100(total), total_basis.used = len(total_items), 현재 schemaVersion
   4. GET /api/reports 목록 행과 GET /api/reports/{id}에 total_100이 있고 total과 맞음, 상세의 항목마다 score_100 = 환산(score)
   5. add_score_100: 점수 4.0 → 75, 측정 불가(None) → None
@@ -30,14 +29,25 @@ def main():
 
     # 2. total_basis
     rubric = pipeline.load_rubric()
-    full = {k: {"score": 4.0} for k in rubric["items"]}
-    # 기준표 1.0(결정기록 43, 구현기록 202): 시선·안정감·톤앤매너는 총점 밖 → 총점 항목은 2개
-    assert scoring.total_basis(full, rubric) == {"used": 2, "of": 2}, scoring.total_basis(full, rubric)
-    part = {**full, "confidence": {"score": None}, "tone_manner": {"score": None}}
-    assert scoring.total_basis(part, rubric) == {"used": 2, "of": 2}, scoring.total_basis(part, rubric)
-    part = {**full, "speech_rate": {"score": None}}
-    assert scoring.total_basis(part, rubric) == {"used": 1, "of": 2}, scoring.total_basis(part, rubric)
-    print("2 통과: total_basis", scoring.total_basis(part, rubric))
+    for context in (["request"], ["engagement"]):
+        rubric = pipeline.rubric_for(context, None)
+        points = {"speech_rate": 98, "delivery": 100, "confidence": 93, "tone_manner": 90, "structure": 58}
+        full = {key: {"score": 1 + value / 25} for key, value in points.items()}
+        complete = scoring.report_total(full, rubric)
+        assert complete["total_100"] == 88 and complete["score_hold"] is None
+        assert complete["total_basis"] == {"used": 5, "of": 5}
+        for key in points:
+            partial = {k: v for k, v in full.items() if k != key}
+            for missing in (partial, {**partial, key: {"score": None}}):
+                held = scoring.report_total(missing, rubric)
+                assert held["total"] is None and held["total_100"] is None
+                assert held["total_basis"] == {"used": 4, "of": 5}
+                assert rubric["items"][key]["label"] in held["score_hold"]["message"]
+                assert scoring.report_total(full, rubric, held["score_hold"]) == complete
+        short = {"reason": "short_speech", "message": "평가할 발표 발화가 부족해요"}
+        assert scoring.report_total({}, rubric, short)["score_hold"] == short
+        assert scoring.report_total(full, rubric, short)["total"] is None
+        assert scoring.report_total({k: {"score": 1} for k in points}, rubric)["total_100"] == 0
     its = scoring.add_score_100({"a": {"score": 4.0}, "b": {"score": None}})
     assert its["a"]["score_100"] == 75 and its["b"]["score_100"] is None, its
     print("5 통과: 항목 score_100")

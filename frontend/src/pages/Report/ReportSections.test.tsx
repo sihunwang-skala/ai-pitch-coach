@@ -9,8 +9,7 @@ import { withMockScenes } from '@/mocks/reportScenes';
 import { ReportSections } from './ReportPage';
 import type { ReportWithScenes } from './sceneTypes';
 
-function render(defaultOpen: boolean) {
-  const report = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
+function render(defaultOpen: boolean, report = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3)) {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
@@ -51,4 +50,27 @@ it('화면: 고칠 것(맨 왼쪽 이번 발표 점수) → 영상 다시 보기
   const hiddenPanel = html.indexOf('hidden=""', html.indexOf('자세히 보기'));
   expect(html.indexOf('이번 발표 점수')).toBeLessThan(hiddenPanel);
   expect(html).not.toContain('회차별 종합 점수');
+});
+
+it.each(['1.4', '1.4.1'])('기준표 %s 화면과 내보내기에 다섯 항목 비중과 결측을 표시한다', (version) => {
+  const report = withMockScenes<ReportWithScenes>(MOCK_REPORT, 3);
+  report.header = { ...report.header, rubricVersion: `${version}+request+msg` };
+  report.score = { ...report.score, basisUsed: 5, basisOf: 5, total100: 88 };
+  report.items = report.items.map((item) => ({ ...item, inTotal: true, score100: 88 }));
+  for (const print of [false, true]) {
+    const html = render(print, report);
+    expect(html).toContain('이번 발표 종합점수');
+    expect(html).toContain('5/5개 측정 · 각 항목 20%');
+    if (!print) {
+      expect(html.indexOf('이번 발표 종합점수')).toBeLessThan(html.indexOf('발표 영상 다시 보기'));
+    }
+    expect(html).not.toContain('회차별 종합 점수');
+  }
+  report.score = { ...report.score, basisUsed: 4, total100: null };
+  report.items = report.items.map((item) => item.key === 'structure' ? { ...item, score100: null } : item);
+  report.header = { ...report.header, scoreHoldMessage: '구성·메시지 항목의 측정 근거가 부족해요' };
+  const held = render(false, report);
+  expect(held).toContain('구성·메시지 항목의 측정 근거가 부족해요');
+  expect(held).toContain('4/5개 측정 · 종합점수 보류');
+  expect(held).not.toContain('총점에서 빼요');
 });
