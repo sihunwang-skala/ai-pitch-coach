@@ -1,73 +1,81 @@
-# SKALA 4기 최종 프로젝트 · G3-1
+# 원큐
 
-## AI 기반 발표 역량 분석 및 코칭
+광주 3반 캪틴큐(G3-1)의 AI 발표 리허설·코칭 서비스입니다. 발표 자료와 대본으로 핵심 메시지를 준비하고, 촬영하거나 업로드한 영상에서 전달을 분석합니다. 리포트에서 지적된 발언의 원음과 문서 근거를 확인한 뒤 한 문장 재연습과 음성 질의응답으로 보완할 수 있습니다.
 
-발표 영상을 분석하여 발표자의 강점과 개선할 부분을 알려주고, 반복 리허설을 통해 발표 역량을 높이도록 돕는 서비스입니다. 음성·표정·시선·제스처를 함께 분석하고, 실시간 피드백과 구간별 개선 리포트, 회차별 변화 이력을 제공합니다.
+## 주요 기능과 구현 위치
 
-스칼라 앱의 발표 분석·코칭 요구사항을 MVP로 구현합니다. 이후 RFP 분석과 제안 전략 수립, 발표 자료·대본 준비를 연결하여 제안 준비부터 발표 연습까지 지원하는 서비스로 확장합니다.
+| 요구사항 | 할 수 있는 일 | 코드 |
+| --- | --- | --- |
+| FR-01 리허설 분석 | 촬영·업로드한 영상을 분석하고 리포트의 근거 시각으로 이동합니다. | [`pipeline.py`](ai/analysis-engine/analysis/pipeline.py), [`ReportPage.tsx`](frontend/src/pages/Report/ReportPage.tsx) |
+| FR-02 핵심 메시지 | 제안별 핵심 메시지와 전달 행동을 고르고, 실제 발언에서 전달 근거를 확인합니다. | [`CoachingPlanController.java`](backend/src/main/java/com/captainq/coach/coachingplan/CoachingPlanController.java), [`messages.py`](ai/analysis-engine/analysis/messages.py) |
+| FR-03 음성 Q&A | 평가위원의 질문과 꼬리질문에 음성으로 답합니다. 발표 분석의 미흡 구간도 질문에 반영됩니다. | [`LiveQaRelay.java`](backend/src/main/java/com/captainq/coach/live/LiveQaRelay.java), [`voice.py`](ai/qa-lab/qa_lab/service/voice.py) |
+| FR-04 채점 기준 | 항목별 점수, 근거, 판단 보류 사유를 확인합니다. | [`rubric.json`](ai/analysis-engine/rubric.json), [`test_total_100.py`](ai/analysis-engine/tools/test_total_100.py) |
+| FR-05 회차 비교·재연습 | 같은 비교 조건에 있는 회차를 보고, 다시 말한 문장을 원래 발화와 비교합니다. | [`PracticeController.java`](backend/src/main/java/com/captainq/coach/practice/PracticeController.java), [`PracticeDialog.tsx`](frontend/src/pages/Report/components/PracticeDialog.tsx) |
+| FR-06 수치·용어 대조 | 발언의 수치·용어를 자료의 대상·단위·조건과 대조합니다. | [`test_number_context.py`](ai/analysis-engine/tools/test_number_context.py) |
+| FR-07 발표 유형 | 설득형과 청중 참여형에 필요한 자료와 피드백을 구분합니다. | [`documentRows.ts`](frontend/src/pages/Documents/documentRows.ts) |
+| NFR-01 인증·자료 접근 | 운영에서 Google 가입을 지원하고 제안·파일의 소유권을 확인합니다. | [`AuthService.java`](backend/src/main/java/com/captainq/coach/auth/AuthService.java), [`ProposalOwnershipIntegrationTest.java`](backend/src/test/java/com/captainq/coach/proposal/ProposalOwnershipIntegrationTest.java) |
 
-## 프로젝트 목표
+## 서비스 구성
 
-- 발표자의 말하기와 비언어적 표현을 함께 분석합니다.
-- 평가 점수에 수치와 장면 등 근거를 연결하여 개선 방향을 제시합니다.
-- 반복 리허설의 변화를 기록하고 전문가 평가와 비교하여 코칭 품질을 검증합니다.
-- 추가 구현을 통해 RFP 요구사항과 제안 전략이 발표 내용까지 이어지도록 지원합니다.
+- React·TypeScript 화면은 MediaPipe로 브라우저에서 모션 타임라인을 만듭니다.
+- Spring Boot API는 계정·제안·자료·회차와 분석 상태를 관리합니다. PostgreSQL의 스키마 변경은 Flyway로 관리하며, 운영 파일은 S3에 저장합니다.
+- FastAPI 분석 엔진은 FFmpeg와 Whisper로 영상·음성을 처리합니다. 영상 전사에서 GPU 워커를 사용할 수 없으면 CPU로 전환합니다.
+- 별도 Q&A 서비스는 WebSocket으로 음성 질문과 답변을 처리합니다. Spring에서 소유권을 확인하고 접속권을 받습니다.
+- GitHub Actions가 이미지를 GHCR에 발행합니다. 배포 저장소 `g3-1-manifests`의 워크플로에서 ECR 복사와 EKS 롤아웃을 확인합니다.
 
-## MVP 구현 범위
+## 로컬 실행
 
-스칼라 앱에 제시된 다음 기능을 우선 구현합니다.
+**프론트 화면만 확인**하려면 Node.js 26과 pnpm 11.18.0을 사용합니다.
 
-| 기능 | 구현 내용 |
+```bash
+cd frontend
+pnpm install --frozen-lockfile
+VITE_USE_MOCK=true pnpm dev
+```
+
+**백엔드 연동**은 앱 루트에서 시작합니다. PostgreSQL 18은 호스트 5433 포트에서 열리고 Spring Boot는 8080 포트를 사용합니다. 기동은 `http://localhost:8080/api/health`에서 확인합니다. 프론트를 모의 데이터 없이 실행하려면 `frontend/`에서 `pnpm dev`를 실행합니다.
+
+```bash
+docker compose up -d postgres
+cd backend
+./gradlew bootRun
+```
+
+백엔드는 JDK 21이 필요합니다. [`application.yaml`](backend/src/main/resources/application.yaml)에서 연동 주소와 로컬 기본값을 확인할 수 있습니다.
+
+| 영역 | 실행과 시험 |
 | --- | --- |
-| 멀티모달 발표 분석 | 리허설 영상을 업로드하거나 카메라로 연습하고, 발화 속도·목소리 크기와 높낮이·표정·시선·제스처를 시간축으로 확인합니다. |
-| 발표 역량 평가 및 실시간 피드백 | 리허설 중 발화 속도·시선 등의 피드백을 제공하고, 종료 후 발화 속도·전달력·자신감·톤앤매너를 점수와 근거로 정리합니다. |
-| 구간별 개선 리포트 및 리허설 이력 | 해당 영상 장면과 함께 잘한 점·개선할 점을 제시하고, 회차별 점수 추이와 개선된 항목·남은 과제를 보여줍니다. |
-| 예상 질의응답 및 전문가 평가 반영 | 발표 내용으로 예상 질문과 답변 방향을 생성하고, 전문가 평가와 AI 평가의 차이를 반영하여 후속 코칭과 질의응답을 개선합니다. |
-| 전문가 평가와 비교 검증 | 동일한 기준표로 전문가와 AI의 항목별 평가를 비교하고, 전문가 평가 반영 전후의 차이를 측정합니다. |
+| 프론트 | `frontend/`에서 `pnpm test`와 `pnpm build` |
+| 백엔드 | `backend/`에서 `./gradlew test`. PostgreSQL 통합 시험에는 Docker가 필요합니다. |
+| [분석 엔진](ai/analysis-engine/README.md) | `ai/analysis-engine/`에서 Python 3.12, FFmpeg, `requirements.txt`를 준비합니다. `ENGINE_LOCAL_NO_AUTH=1 python -m uvicorn server:app --host 127.0.0.1 --port 8000`으로 실행하고 `bash tools/run_tests.sh`로 검사합니다. |
+| [음성 Q&A](ai/qa-lab/README.md) | `ai/qa-lab/`에서 `deploy/requirements-test.txt`를 설치하고 `python -m pytest -q tests`를 실행합니다. 로컬 음성 연동은 `QA_PORT=8090 python -m qa_lab.service`로 시작합니다. Spring의 `QA_BASE_URL`을 `http://127.0.0.1:8090`으로 설정하고 양쪽에 같은 `QA_TOKEN`, 프론트에 `VITE_QA_VOICE=true`를 설정합니다. |
 
-초기에는 짧은 발표 영상 하나로 **업로드 → 분석 → 리포트** 흐름을 먼저 연결하고, 실시간 피드백·이력·질의응답·비교 검증까지 단계적으로 완성합니다. MVP에서는 화상회의 도구 연동과 여러 발표자가 번갈아 하는 발표 분석을 제외합니다.
+실제 Google 로그인과 외부 AI 호출에는 테스트용 자격 증명을 환경변수로 주입합니다. 운영 서비스는 Kubernetes Secret을 참조합니다.
 
-## 추가 구현 범위
+## 정기 작업과 시험 데이터
 
-MVP 이후 통합설계를 바탕으로 다음 기능을 연결합니다. 세부 범위는 개발 진행에 따라 확정합니다.
+외부 데이터를 일 단위로 적재하는 배치는 없습니다. 영상 분석은 사용자의 요청으로 시작하고, 백엔드가 [`AnalysisStatusPoller.java`](backend/src/main/java/com/captainq/coach/attempt/AnalysisStatusPoller.java)로 결과를 확인합니다. [`ProposalCleanup.java`](backend/src/main/java/com/captainq/coach/proposal/ProposalCleanup.java)는 삭제가 실패한 자료의 정리를 재시도합니다. 업로드 예약 만료, 사용량·세션 정리도 백엔드의 정기 작업입니다.
 
-| 기능 | 구현 내용 |
+시험용 JSON은 [`ai/analysis-engine/samples/`](ai/analysis-engine/samples/)에 있습니다. Q&A 실험의 측정 조건과 표본은 [응답 지연 기록](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md)과 [질문 생성·채점 실험](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md)에 정리돼 있습니다.
+
+## 버전 기준
+
+2026년 12월 4일 기준 앱 `develop`의 동작과 심사용 동결 코드의 차이를 아래에 표시했습니다. 심사용 배포 매니페스트 기준은 `d5599f3e`입니다.
+
+| 항목 | `develop` `67e037f6` | 제출 동결본 `97e55ed9` |
+| --- | --- | --- |
+| 영상 업로드 상한 | 3 GiB | 1 GiB |
+| 종합점수의 측정 항목 조건 | 다섯 항목 중 3개 이상 측정 시 측정된 항목으로 산출 | 다섯 항목이 모두 측정돼야 산출 |
+| 음성 Q&A 전사 | 첫 호출이 1초 내 끝나지 않으면 한 번 더 요청해 먼저 성공한 결과를 사용 | 한 번 요청해 결과를 사용 |
+
+제출 ZIP에서는 이 파일을 `app/README.md`에 두면 위 상대 경로가 맞습니다.
+
+## 팀원과 역할
+
+| 팀원 | 역할 |
 | --- | --- |
-| RFP 분석 | RFP·별첨·추가 질의응답에서 요구사항·평가 기준·일정·예산·제약을 추출하고, 원문 인용과 페이지를 확인하며 검토합니다. |
-| 제안 전략 수립 | 분석 결과와 제품 사양·수행 사례를 연결하여 고객가치·차별화·경쟁대응·메시지 전략을 작성합니다. |
-| 발표 자료 및 대본 준비 | 검토된 전략을 바탕으로 스토리라인·슬라이드 구성·발표 대본·시간 배분을 작성합니다. |
-| 전략과 연결된 질의응답 | MVP의 예상 질의응답을 확장하여 RFP 평가 기준·제안 전략·관련 근거를 답변에 연결합니다. |
-| 근거 및 변경 이력 연결 | 요구사항·전략·발표 내용의 근거와 버전을 연결하고, 앞 단계가 바뀌면 관련 결과를 재검토 대상으로 표시합니다. |
-
-## 서비스 이용 흐름
-
-**MVP**
-
-로그인 → 영상 업로드 또는 카메라 리허설 → 발표 분석 및 실시간 피드백 → 리포트·예상 질의응답 확인 → 반복 리허설 및 변화 비교
-
-**추가 구현 후**
-
-RFP 분석 → 제안 전략 수립 → 발표 자료·대본 준비 → 리허설 → AI 분석·코칭 → 발표 개선
-
-## 팀원 및 역할
-
-| 팀원 | 담당 역할 |
-| --- | --- |
-| 김지원 | PM / Infra |
-| 왕시훈 | AI / Data |
-| 임승민 | FE / BE |
-| 최은주 | AI / Data |
-| 최인서 | FE / BE |
-
-## 프로젝트 일정
-
-| 구분 | 일정 |
-| --- | --- |
-| 프로젝트 기간 | 2026년 10월 27일 ~ 2026년 12월 9일 |
-| 최종 발표 | 2026년 12월 9일 |
-
-주요 진행 단계는 **기획·설계 → MVP 개발 → 추가 기능 구현 → 통합 테스트 및 평가 → 최종 발표 준비**이며, 단계별 세부 일정은 팀에서 별도로 관리합니다.
-
-## 진행 상태
-
-설계 및 일부 프론트 프로토타입 단계입니다. 위 기능은 구현 목표이며, 실제 백엔드·AI 모델과 연결된 전체 서비스는 아직 완성되지 않았습니다.
+| 김지원 | PM·인프라 |
+| 임승민 | 백엔드·데이터 연동 |
+| 최인서 | 프론트엔드·백엔드 |
+| 최은주 | 발표 분석·채점 |
+| 왕시훈 | 음성 질의응답·평가 |
