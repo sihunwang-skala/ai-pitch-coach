@@ -65,7 +65,10 @@ def pause_candidates(message_text, script_quote, source_quote):
         if a < 0 or b >= len(matches):
             continue
         anchor = script_quote[matches[a].start():matches[b].end()].strip()
-        numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(STAGE.sub("", anchor))}  # 숫자도 말하는 부분으로만
+        # 숫자 검사는 메시지 낱말이 든 대사만(말하는 부분으로만). 이웃 대사의 다른 숫자("다음 두 달은")까지 원문에 있으라고 하면
+        # 메시지 문장을 장 가운데 넣었을 때 후보가 0개가 됐다 — 장 끝이면 앞 대사와 짝지어 우연히 통과(12/4 QA 재현)
+        spoken = " ".join(STAGE.sub("", matches[k][0]) for k in (a, b) if shared[k])
+        numbers = {(v, u) for v, u, _ in crosscheck.numbers_in(spoken)}
         if not numbers.issubset(source_numbers):
             continue
         if message_numbers and numbers and not numbers.intersection(message_numbers):

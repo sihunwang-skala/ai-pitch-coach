@@ -96,4 +96,10 @@ def said_rate(v):
 assert observe_pause(sign, said_rate("+5%"))["status"] == "UNAVAILABLE"
 assert observe_pause(sign, said_rate("5%"))["status"] == "UNAVAILABLE"
 assert observe_pause(sign, said_rate("-5%"))["status"] == "OBSERVED"
+# 12/4 QA: 메시지 문장을 장 가운데 넣으면 이웃 대사의 다른 숫자("다음 두 달은") 때문에 후보가 0개였다
+MID = "일정은 여섯 달입니다.\n첫 두 달은 질문 삼백 개를 정리합니다.\n시범 운영 정답률이 95%에 못 미치는 항목은 확대하지 않습니다.\n다음 두 달은 시범 운영을 합니다."
+SRC_MID = "시범 운영 기간 정답률이 95%에 못 미치는 항목은 확대하지 않는다"
+got = pause_candidates("시범 운영 정답률 95% 미달 항목 확대 제외", MID, SRC_MID)
+assert got and "95%" in got[0]["anchor_text"], got
+assert not pause_candidates("시범 운영 정답률 95% 미달 항목 확대 제외", MID.replace("95%", "90%"), SRC_MID)  # 숫자가 다르면 여전히 없음
 print("근거 있는 PAUSE 후보와 같은 문장 경계의 3상태 관측 통과")

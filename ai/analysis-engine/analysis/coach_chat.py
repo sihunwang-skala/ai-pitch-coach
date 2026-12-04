@@ -15,6 +15,7 @@
   (자료에 없는 장이면 suggestion 전체 null, after가 그 장 문장과 안 맞으면 after null = 장 끝). 예상 초는 백엔드가 센다(결정기록 42)
 """
 import difflib
+import logging
 import re
 
 from . import llm, messages as M, search
@@ -52,7 +53,10 @@ SCHEMA = {
 }
 
 _SUGGEST_RULE = """7. 발표자가 스크립트에 넣을 말을 묻거나, 답이 어느 장에 말을 더하라는 내용이면 suggestion을 채운다.
-   slide = [발표 자료]의 장 번호. sentence = 그 장에서 그대로 읽을 문장 1~2개(자료·리포트에 없는 숫자는 쓰지 않는다).
+   slide = [발표 자료]의 장 번호. sentence = 그 장에 새로 넣어 고치지 않고 바로 읽을 수 있는 문장 1~2개(자료·리포트에 없는 숫자는 쓰지 않는다).
+   sentence는 지금 스크립트 어느 장에도 없는 새 문장이어야 한다. 스크립트에 이미 있는 문장을 옮겨 적지 않는다.
+   묻는 키워드·메시지의 말을 sentence 안에 넣는다. 말투는 그 장 스크립트를 따라 발표자가 청중에게 말하는 구어체("…습니다", "…드리겠습니다")로,
+   앞 문장과 이어지게 쓴다. 보고서체("~함", "~임")나 목록 말투, 메시지 문장을 그대로 붙인 글은 쓰지 않는다.
    after = 그 장 [스크립트]에서 이 문장 바로 앞에 올 문장을 한 글자도 바꾸지 말고 복사한다. 장 끝에 넣으면 빈 글.
    넣을 문장이 없으면 slide 0, sentence와 after는 빈 글.
 """
@@ -273,7 +277,9 @@ _CLAIM = re.compile(
 )
 _SUBJECT_PARTICLE = re.compile(r"(?<=[가-힣]{2})(?:에서는|으로는|으로|에서|은|는|이|가|을|를|의|로)$")
 _UNIT_NORM = {"퍼센트": "%"}
-_SKIP_SUBJ = re.compile(r"^(약|총|평균|최대|최소|대략|모두|각각|그|이|저|매|하루|월|연|년|전체|단|및|또는|그리고|약간|에서|으로|부터|까지|에게|보다|에는|에도|제안서|전사문|리포트|스크립트|RFP)$")
+# 저희·우리·당사·저희 회사: 말하는 사람이라 수치의 대상이 아님 — "저희는 6개월 안에"가 자료의 "6개월 안에"와 대상이 달라 보여
+# 추천 문장이 보류됐다(12/4 QA 재현, 구어체로 쓰라고 하면 거의 늘 "저희는"으로 시작함)
+_SKIP_SUBJ = re.compile(r"^(약|총|평균|최대|최소|대략|모두|각각|그|이|저|매|하루|월|연|년|전체|단|및|또는|그리고|약간|에서|으로|부터|까지|에게|보다|에는|에도|제안서|전사문|리포트|스크립트|RFP|저희|우리|당사|저희가|우리가)$")
 
 
 def claims(text):
@@ -334,6 +340,36 @@ def _hold_suggestion(sug, known_text, extra_values=()):
     return sug, None
 
 
+def _repeats_script(raw, project):
+    """LLM이 낸 추천 문장이 스크립트에 이미 있는 문장인가 — _fix_suggestion이 None으로 버리는 경우 중 다시 물을 만한 것.
+
+    왜: 12/4 QA(스크립트 화면 '넣을 문장 추천'이 자주 "찾지 못했어요"). W9 한빛시 자료로 키워드 8개를 물었더니 8개 모두
+    모델이 그 장에 이미 있는 문장(키워드도 안 든 문장)을 옮겨 적어 중복 검사에서 버려졌다. 지시문을 고치고, 그래도 옮겨 적으면 한 번만 다시 묻는다.
+    """
+    if not isinstance(raw, dict):
+        return False
+    sentence = str(raw.get("sentence") or "").strip().strip("\"'“”‘’").strip()
+    if len(llm.norm(sentence)) < 4:
+        return False
+    return any(llm.norm(_compact(sentence)) in llm.norm(_compact(t))
+               for t in script_raw((project or {}).get("script_text", "")).values())
+
+
+def _retry_new_sentence(call, system, prompt, res, project):
+    """추천 문장이 스크립트에 이미 있는 문장이면 그 문장을 알려 주고 한 번만 다시 묻는다. 다시 물은 답을 돌려준다(아니면 그대로)."""
+    raw = res.get("suggestion")
+    if not _repeats_script(raw, project):
+        return res
+    note = (f"\n\n[주의] 방금 suggestion.sentence로 낸 \"{str(raw.get('sentence'))[:200]}\"는 스크립트에 이미 있다. "
+            "스크립트에 없는 새 문장으로, 묻는 키워드·메시지의 말을 넣어 suggestion을 다시 채워라. 답의 다른 칸도 다시 쓴다.")
+    try:
+        again = call(system, prompt + note)
+    except Exception:  # 다시 묻기가 실패하면 첫 답 그대로(추천은 _fix_suggestion이 버림)
+        logging.exception("추천 문장 다시 묻기 실패")
+        return res
+    return again if isinstance(again, dict) else res
+
+
 def _fix_suggestion(raw, project):
     """LLM의 suggestion → {slide, sentence, after} 또는 None. 화면에 넣기 전에 코드가 확인한다(지어낸 장 방지).
 
@@ -358,6 +394,15 @@ def _fix_suggestion(raw, project):
     # 4장에 또 넣으라고 했다(12/2 확인, 구현기록 198). 비교는 낭독 표시("/"·"[동작]")를 뺀 글로
     if any(llm.norm(_compact(sentence)) in llm.norm(_compact(t)) for t in scripts.values()):
         return None
+    # 추천 1~2문장 중 앞 문장이 스크립트 문장을 옮겨 적은 것이면 그 문장은 뺀다 — 넣으면 같은 말이 두 번 읽힌다
+    # (12/4 QA 재현: "셋째, 상담사의 일을 덜어 드립니다. 상담사분들은 …"에서 앞 문장이 3장에 이미 있음)
+    whole = [llm.norm(_compact(t)) for t in scripts.values()]
+    # 문장 끝 뒤 공백이 없어도 나눈다("…드립니다.상담사분들은 …", #413 지원 님 리뷰). 소수점("3.5")에서는 안 나눔
+    parts = [x.strip() for x in re.split(r"(?<=[.!?。])(?!\d)\s*", sentence) if x.strip()]
+    kept = [x for x in parts if not (len(llm.norm(_compact(x))) >= 4 and any(llm.norm(_compact(x)) in w for w in whole))]
+    if not kept:
+        return None
+    sentence = " ".join(kept)
     return {"slide": slide, "sentence": sentence, "after": _snap_after(raw.get("after"), raw_script) if raw_script else None}
 
 
@@ -507,6 +552,8 @@ def ask(report, question, warn=None, project=None, history=None):
     user = (f"[리포트 요약]\n{head}\n\n[질문]\n{question}\n\n[발표 자료]\n{mat or '(발표 건 자료 없음)'}\n\n[전사문]\n"
             + (text or "(전사문 없음)"))
     res = llm.call_llm(SYSTEM, user, SCHEMA, temperature=0.2, out_tokens=OUT_TOKENS, warn=warn, seed=llm.SEED)
+    res = _retry_new_sentence(lambda sy, pr: llm.call_llm(sy, pr, SCHEMA, temperature=0.2, out_tokens=OUT_TOKENS, warn=warn,
+                                                         seed=llm.SEED), SYSTEM, user, res, project)
 
     refs, dropped = [], 0
     for ref in (res.get("refs") or [])[:MAX_REFS]:
@@ -626,6 +673,9 @@ def ask_project(project, question, warn=None, history=None):
     mat, mat_trimmed, sources = materials(project, question, room)
     res = llm.call_llm(SYSTEM_PROJECT, fixed + (mat or "(발표 건 자료 없음)"), SCHEMA, temperature=0.2,
                        out_tokens=OUT_TOKENS, warn=warn, seed=llm.SEED)
+    res = _retry_new_sentence(lambda sy, pr: llm.call_llm(sy, pr, SCHEMA, temperature=0.2, out_tokens=OUT_TOKENS, warn=warn,
+                                                         seed=llm.SEED), SYSTEM_PROJECT,
+                              fixed + (mat or "(발표 건 자료 없음)"), res, project)
     refs, dropped = [], 0
     for ref in (res.get("refs") or [])[:MAX_REFS]:
         quote = (ref.get("quote") or "").strip()
