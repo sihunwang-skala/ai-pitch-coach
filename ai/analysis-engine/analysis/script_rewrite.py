@@ -37,6 +37,7 @@ SHORTER_RETRY = 0.85  # '더 짧게' 결과가 지금 글의 85%보다 길면 �
 # 출력 몫 = 지금 글 어림 토큰 × 배수 (#266 승민 2: 늘 ×1.5라 Ollama 8k에서 약 3,000자부터 늘 413이었음).
 # SHORTER는 목표(0.65)보다 조금 넉넉히, TONE은 길이가 거의 같고, REWRITE는 조금 늘 수 있어서. 설계값 — PR #266 본문 표 참고
 OUT_RATIO = {"REWRITE": 1.3, "SHORTER": 0.8, "TONE": 1.2}
+MAX_PROMPT_TOKENS = 6_000
 RETRY_NOTE = 300     # 다시 고칠 때 붙이는 [주의] 글 몫(토큰). 숫자·표시 목록 몇 개 + 안내 두세 줄. 설계값
 MIN_OUT = 600       # 출력 상한 최소(빈 글에서 새로 쓰는 경우 한 장 대사 300~600자). 설계값
 MAX_OUT = 6000       # 출력 상한 최대(5000자 글을 다시 쓰는 경우). 설계값
@@ -210,7 +211,7 @@ def rewrite(project, slide_no, text, mode, warn=None):
         how += f" 지금 글은 {len(text)}자이니 {round(len(text) * SHORTER_RATIO)}자 안팎으로 쓴다."
     head = f"[고치는 방법]\n{how}\n\n[장 번호]\n{slide_no}장\n\n[지금 글]\n{text or '(비어 있음)'}\n\n"
     out_tokens = out_tokens_for(text, mode)
-    room = llm.budget(out_tokens, SYSTEM) - llm.est_tokens(head) - RETRY_NOTE
+    room = min(MAX_PROMPT_TOKENS, llm.budget(out_tokens, SYSTEM)) - llm.est_tokens(head) - RETRY_NOTE
     if room <= 0:
         raise llm.InputTooLong("지금 글만으로 입력 한도를 넘음")
     mat, trimmed = materials(project, slide_no, text, room)
