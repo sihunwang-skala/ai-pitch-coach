@@ -109,7 +109,7 @@ def with_project_script(timeline, project):
     return timeline
 
 
-def score_version(rubric, live=False, exclude_restarts=False):
+def score_version(rubric, live=False, exclude_restarts=False, filler_iso=False):
     """점수를 나란히 둘 수 있는 조건을 담은 버전 문자 (기준표 1.1, 구현기록 216).
 
     왜: 백엔드는 rubric_version이 같은 회차끼리만 점수를 잇는다(ReportAssembler.scoreHistory·PreviousAttemptFinder).
@@ -125,14 +125,18 @@ def score_version(rubric, live=False, exclude_restarts=False):
         tags.append("live")
     if exclude_restarts:
         tags.append("exclude-restarts")
+    # 군말을 앞뒤 모두 멈춤 규칙으로 잰 회차(12/4, #424). 기준표 번호를 올리면 화면이 1.4 계열로 못 읽어 종합점수가 안 보여서
+    # (화면은 "+" 앞만 봄) 번호는 그대로 두고 비교 조건으로만 구분한다
+    if filler_iso:
+        tags.append("filler-iso")
     return "+".join([str(rubric["version"])] + tags)
 
 
-def score_conditions(rubric, live=False, exclude_restarts=False):
+def score_conditions(rubric, live=False, exclude_restarts=False, filler_iso=False):
     """score_version을 칸으로 나눈 것 — 화면이 "왜 비교가 안 되는지"를 말할 때 쓴다 (구현기록 216)."""
     return {"rubric": str(rubric["version"]), "context": list(rubric.get("applied_context") or []),
             "messages": bool((rubric.get("items", {}).get("structure") or {}).get("note_messages")), "live": bool(live),
-            "exclude_restarts": bool(exclude_restarts)}
+            "exclude_restarts": bool(exclude_restarts), "filler_rule": "isolated" if filler_iso else None}
 
 
 def time_info(project, duration, messages):
@@ -732,8 +736,9 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         # 맨 위 칸: 백엔드가 비동기로 받아 저장할 때 쓴다 (팀 요청 3절, 구현기록 35). 실패 리포트는 server._run이 따로 쓴다
         "schemaVersion": SCHEMA_VERSION, "status": "DONE", "error": None, "attemptId": timeline.get("attempt_id"),
         "title": title, "created": clock.now(),
-        "duration": round(dur, 1), "rubric_version": score_version(rubric, live_gaps is not None, exclude), "context": context,
-        "score_conditions": score_conditions(rubric, live_gaps is not None, exclude),
+        "duration": round(dur, 1), "rubric_version": score_version(rubric, live_gaps is not None, exclude, aev.get("filler_rule") == "isolated"),
+        "context": context,
+        "score_conditions": score_conditions(rubric, live_gaps is not None, exclude, aev.get("filler_rule") == "isolated"),
         "project_id": (project or {}).get("id"),
         "models": {"stt": "사람이 고친 SRT 자막" if srt else f"faster-whisper {A.STT_MODEL}"
                    + (" (녹화 중 15~30초 조각 + 빠진 구간 다시)" if live_gaps is not None else ""),
@@ -1031,6 +1036,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
     rubric = rubric_for(context, project)
     # 녹화 중 받아 적기를 썼나(버전 조건 live). 1.1 이전 리포트는 models.stt 문구로 알아본다
     live_used = bool((report.get("score_conditions") or {}).get("live") or "녹화 중" in str((report.get("models") or {}).get("stt", "")))
+    # 저장된 군말을 그대로 쓰므로, 그때 어떤 규칙으로 쟀는지를 그대로 이어받는다(#424 지원 님 리뷰)
+    filler_iso = (report.get("events") or {}).get("filler_rule") == "isolated"
     # analyze와 같은 입력으로(구현기록 218): 대본이 비면 발표 건 스크립트, 형식이 잘못된 프레임은 뺌.
     # 예전엔 timeline 대본만 봐서 발표 건 스크립트로 분석한 회차를 다시 채점하면 대본 태그 지표(톤앤매너)가 측정 불가가 됐다
     timeline = with_project_script(timeline, project)
@@ -1074,8 +1081,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
     report.update(items=items, script=script, context=context,
                   **scoring.report_total(items, rubric, report.get("score_hold")),
-                  rubric_version=score_version(rubric, live_used, exclude),
-                  score_conditions=score_conditions(rubric, live_used, exclude),
+                  rubric_version=score_version(rubric, live_used, exclude, filler_iso),
+                  score_conditions=score_conditions(rubric, live_used, exclude, filler_iso),
                   warnings=warnings, metrics_raw=raw,
                   metrics=metric_view(metrics, rubric), findings=findings, findings_raw=findings_raw,
                   restarts={"list": rs, "excluded": bool(exclude), "removed": removed})
