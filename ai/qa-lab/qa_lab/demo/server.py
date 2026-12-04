@@ -271,7 +271,11 @@ def _talk_reply(request: Request, op, arg):
     code, body = op(arg); return JSONResponse(body, status_code=code)
 
 @app.post("/api/talk/start")
-async def talk_start(body: dict, request: Request): return _talk_reply(request, TALKS.start, body)
+async def talk_start(body: dict, request: Request):
+    if not token_ok(request.headers):
+        return JSONResponse({"ok": False, "code": "unauthorized"}, status_code=401)
+    code, response = await TALKS.start(body)
+    return JSONResponse(response, status_code=code)
 
 @app.post("/api/talk/chunk")
 async def talk_chunk(body: dict, request: Request):
