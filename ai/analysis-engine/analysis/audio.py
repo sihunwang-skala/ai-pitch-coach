@@ -937,6 +937,9 @@ def analyze_audio(audio, words, rules, script=None, levels=None, prosody=None, s
         speech_span = (sw["start"], sw["end"]) if everywhere else None
         detected = filler_sounds(audio, voiced, said, everywhere=everywhere, speech_span=speech_span)
         events["fillers"] = sorted((f for f in said + detected if f["t"] >= t0 - 1e-6), key=lambda f: f["t"])
+        # 이 회차 군말을 앞뒤 모두 멈춤 규칙으로 쟀다는 표시 — 다시 채점(rescore)은 저장된 군말을 그대로 쓰므로, 이 표시가 있는 회차만
+        # 비교 조건에 +filler-iso를 붙인다(#424 지원 님 리뷰: 예전 군말에 새 버전만 붙는 것 막기)
+        events["filler_rule"] = "isolated"
         minutes = max(sw["end"] - sw["start"], 1.0) / 60
         m["filler_per_min"] = len(events["fillers"]) / minutes
         # 회차 비교용 군말 총횟수 (점수에는 분당 값을 쓰고, 이건 보여 주기만 — 팀 요청, 구현기록 48)
