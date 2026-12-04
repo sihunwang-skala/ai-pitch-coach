@@ -432,6 +432,16 @@ def _idem_done(key, sid, ok):
 
 def _queue(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None,
            research: UploadFile | None = None, sid: str | None = None, idem_key: str | None = None):
+    if not _analysis_intake.acquire(blocking=False):
+        raise HTTPException(503, "영상 접수가 바빠요. 잠시 뒤 다시 시도해 주세요.")
+    try:
+        return _stage_analysis(media_src, upload, timeline, title, url, research, sid, idem_key)
+    finally:
+        _analysis_intake.release()
+
+
+def _stage_analysis(media_src: Path | None, upload: UploadFile | None, timeline: dict, title: str, url: str | None = None,
+           research: UploadFile | None = None, sid: str | None = None, idem_key: str | None = None):
     sid = sid or _new_sid()
     d = DATA / sid
     d.mkdir()
@@ -515,7 +525,13 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
 
 # 분석 작업은 접수 순서대로 하나씩 한다. 작업마다 스레드를 띄우면 lock을 먼저 잡는 순서가 정해지지 않아,
 # 2회차가 1회차보다 먼저 분석되면 "지난 회차"를 찾지 못한다 (구현기록 15)
-work_q: "queue.Queue" = queue.Queue()
+ANALYSIS_QUEUE_LIMIT = 4
+_analysis_intake = threading.BoundedSemaphore(2)
+work_q: "queue.Queue" = queue.Queue(maxsize=ANALYSIS_QUEUE_LIMIT)
+
+
+class AnalysisInterrupted(RuntimeError):
+    """접수한 작업을 같은 회차에서 재분석해야 함."""
 
 
 def _worker():
@@ -536,11 +552,15 @@ threading.Thread(target=_worker, daemon=True).start()
 def _start(sid, media, timeline, title, created, url=None):
     # stage: 화면용 단계 코드(pipeline.STAGES). 작업 줄에 넣은 때는 QUEUED — 엔진은 한 번에 하나씩 분석한다 (구현기록 87)
     jobs[sid] = {"status": "running", "step": "대기 중", "stage": "QUEUED", "created": created}
-    work_q.put((sid, media, timeline, title, url))
+    try:
+        work_q.put_nowait((sid, media, timeline, title, url))
+    except queue.Full:
+        jobs.pop(sid, None)
+        raise HTTPException(503, "분석 대기가 가득 찼어요. 잠시 뒤 다시 시도해 주세요.") from None
 
 
 def _resume_unfinished():
-    """완료되지 않은 직접 업로드를 다시 접수한다. 회차 하나의 손상은 그 회차 안에서 처리한다."""
+    """직접 업로드는 복구하고, 새 주소가 필요한 회차는 재분석할 수 있는 실패로 기록한다."""
     for d in sorted(DATA.iterdir()):
         title, created, timeline = "제목 없음", clock.now(), {}
         try:
@@ -549,25 +569,28 @@ def _resume_unfinished():
             meta = _meta(d)
             if not isinstance(meta, dict):
                 raise ValueError("meta.json 형식 오류")
-            if meta.get("source_url"):
-                continue  # S3 다운로드 주소 재발급은 백엔드 담당
             saved_title = meta.get("title")
             if isinstance(saved_title, str) and saved_title:
                 saved_title.encode("utf-8")
                 title = saved_title
             created = _session_created(d, meta)
+            saved = json.loads((d / "timeline.json").read_text())
+            if not isinstance(saved, dict):
+                raise ValueError("timeline.json 형식 오류")
+            timeline = saved
+            if meta.get("source_url"):
+                raise AnalysisInterrupted("엔진이 다시 시작됐어요. 같은 회차에서 분석을 다시 시작해 주세요.")
             media = next(d.glob("media.*"), None)
             name = archive.archived(d)
             if name:
                 media = d / name
             elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
-            saved = json.loads((d / "timeline.json").read_text())
-            if not isinstance(saved, dict):
-                raise ValueError("timeline.json 형식 오류")
-            timeline = saved
-            _start(d.name, media, timeline, title, created)
-        except (ValueError, OverflowError, RecursionError, OSError) as exc:
+            try:
+                _start(d.name, media, timeline, title, created)
+            except HTTPException as exc:
+                raise AnalysisInterrupted("복구 중인 분석이 많아요. 같은 회차에서 분석을 다시 시작해 주세요.") from exc
+        except (AnalysisInterrupted, ValueError, OverflowError, RecursionError, OSError) as exc:
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
             try:

@@ -170,6 +170,34 @@ with TestClient(server.app) as client:
         subprocess.run(args, cwd=ROOT, env=env, check=True, timeout=30)
         self.assertEqual(stamps, [p.stat().st_mtime_ns for p in files])
 
+    def test_restart_presigned_source_has_a_retryable_result(self):
+        session = self.session(1, 10)
+        meta = json.loads((session / "meta.json").read_text())
+        meta["source_url"] = "https://media.example/rehearsal.webm"
+        (session / "meta.json").write_text(json.dumps(meta))
+        (session / "timeline.json").write_text('{"attempt_id": "23"}')
+
+        server._resume_unfinished()
+
+        self.assertEqual(server.job(session.name)["status"], "error")
+        result = json.loads((session / "error.json").read_text())
+        self.assertEqual(result["attemptId"], "23")
+        self.assertEqual(result["error"]["code"], "AnalysisInterrupted")
+
+    def test_queue_full_does_not_leave_a_job_or_input(self):
+        import queue
+        waiting = queue.Queue(maxsize=1)
+        waiting.put(object())
+        source = self.data / "input.wav"
+        source.write_bytes(b"test")
+        with patch.object(server, "work_q", waiting):
+            with self.assertRaises(server.HTTPException) as status:
+                server._queue(source, None, {}, "보통 영상", sid="20261204-100000-0001")
+
+        self.assertEqual(status.exception.status_code, 503)
+        self.assertEqual(server.jobs, {})
+        self.assertFalse((self.data / "20261204-100000-0001").exists())
+
     def test_startup_ready_while_recovery_holds_analysis_lock(self):
         expired = self.session(31, 1)
         (expired / "report.json").write_text("{}")
