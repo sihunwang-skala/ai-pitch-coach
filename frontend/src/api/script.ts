@@ -26,6 +26,11 @@ export function getScript(proposalId: number): Promise<ScriptView> {
   return api<ScriptView>(`/api/proposals/${proposalId}/script`);
 }
 
+export function syncScript(proposalId: number): Promise<ScriptView> {
+  if (USE_MOCK) return mockGetScript(proposalId);
+  return api<ScriptView>(`/api/proposals/${proposalId}/script/sync`, { method: 'POST' });
+}
+
 // 한 장의 글을 text로 바꾸고, 바뀐 화면 전체 값을 돌려받음
 export function updateScriptSlide(
   proposalId: number,

@@ -54,15 +54,17 @@ class Ledger:
         """key: kept in a local file (demo server). key=None: kept by whoever holds the object (the team service: state in, state out)."""
         self.key = key; self.path = DIR / f"{key}.json" if key else None; self.d = clean_state(state) if key is None else {"practice": 0, "items": {}}
         try:
-            if self.path and self.path.exists(): self.d = json.loads(self.path.read_text())
+            if self.path and self.path.exists(): self.d = clean_state(json.loads(self.path.read_text()))
         except Exception: pass
     @property
     def practice(self) -> int: return int(self.d.get("practice", 0))
     @property
     def items(self) -> dict: return self.d["items"]
-    def add(self, q: str, p: int, ref: str = "") -> dict:
+    def add(self, q: str, p: int, ref: str = "") -> dict | None:
         """The person asked for this question again: next practice, however it was answered before (a retired one comes back)."""
         k = qkey(q, ref)
+        if k not in self.items and len(self.items) >= MAX_ITEMS:
+            return None
         it = self.items.setdefault(k, {"key": k, "q": q, "ref": ref, "a": "", "streak": 0, "retired": False, "due": 0, "history": []})
         it.update(streak=0, retired=False, due=p + 1, added=True); self._idx = None
         return it
@@ -102,10 +104,13 @@ class Ledger:
         out = {}
         for r in results:
             k = qkey(r["q"], r.get("ref", ""))
-            it = self.items.setdefault(k, {"key": k, "q": r["q"], "ref": r.get("ref", ""), "a": r.get("a") or "", "streak": 0, "retired": False, "due": 0, "history": []})
-            if r.get("a"): it["a"] = r["a"]
+            if k not in self.items and len(self.items) >= MAX_ITEMS:
+                continue
+            it = self.items.setdefault(k, {"key": k, "q": r["q"][:500], "ref": r.get("ref", ""), "a": r.get("a") or "", "streak": 0, "retired": False, "due": 0, "history": []})
+            if r.get("a"): it["a"] = r["a"][:600]
             if r.get("ev"): it["ev"] = r["ev"]
             it["history"].append({"p": p, "ok": bool(r["ok"]), "verdict": r.get("verdict", "")}); it["added"] = False; self._idx = None
+            del it["history"][:-50]
             if r["ok"]:
                 it["streak"] += 1
                 if it["streak"] >= RETIRE_AFTER: it["retired"] = True; it["due"] = None

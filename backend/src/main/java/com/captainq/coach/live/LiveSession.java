@@ -62,6 +62,34 @@ public class LiveSession extends BaseTimeEntity {
 
     private Double lastChunkEnd; // 마지막 조각이 끝난 시각(초) = 녹화 길이 어림
 
+    private Double admittedChunkEnd;
+    private LocalDateTime chunkLeaseUntil;
+    @Column(nullable = false)
+    @ColumnDefault("0")
+    private long admittedBytes;
+    @Column(nullable = false)
+    @ColumnDefault("0")
+    private int admittedChunks;
+
+    boolean admitChunk(double offset, double end, int bytes, LocalDateTime now) {
+        Double previous = admittedChunkEnd == null ? lastChunkEnd : admittedChunkEnd;
+        // The recorder deliberately repeats up to 2.5 seconds at chunk boundaries.
+        if ((chunkLeaseUntil != null && chunkLeaseUntil.isAfter(now))
+                || (previous != null && (end <= previous || offset < previous - 2.51))
+                || end > 3634 || admittedChunks >= 1800 || admittedBytes + bytes > 4500L * 32000) {
+            return false;
+        }
+        admittedChunkEnd = end;
+        admittedBytes += bytes;
+        admittedChunks++;
+        chunkLeaseUntil = now.plusMinutes(2);
+        return true;
+    }
+
+    void finishChunk(double end) {
+        if (admittedChunkEnd != null && Double.compare(admittedChunkEnd, end) == 0) chunkLeaseUntil = null;
+    }
+
     private int chunkCount;  // 엔진이 받아 적은 조각 수
     private int failedCount; // 엔진 받아쓰기가 실패한 조각 수 (Q&A 쪽 "누락 여부" 확인용)
 

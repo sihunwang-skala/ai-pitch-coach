@@ -29,7 +29,7 @@ public class AuthService {
 
     @Transactional
     public User signup(SignupRequest request) {
-        if (!signupOpen()) {
+        if (demoAccounts.deployed() || !signupOpen()) {
             throw new BusinessException(ErrorCode.SIGNUP_DISABLED);
         }
         String email = normalizeEmail(request.email());
@@ -102,6 +102,10 @@ public class AuthService {
         }
         if (sameEmail.isPresent() && !(sameEmail.get().isEmailVerified() && profile.emailVerified())) {
             throw new SocialLoginException("같은 이메일 계정이 있지만 양쪽 다 확인된 이메일이 아니라 연결하지 않아요");
+        }
+        if (sameEmail.isEmpty() && demoAccounts.deployed()
+                && (profile.provider() != AuthProvider.GOOGLE || !profile.emailVerified())) {
+            throw new SocialLoginException("구글에서 확인한 이메일이 필요해요");
         }
         if (sameEmail.isEmpty() && !signupOpen()) {
             throw new SocialLoginException("새 가입이 꺼져 있어요");

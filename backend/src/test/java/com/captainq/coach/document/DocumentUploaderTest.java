@@ -41,7 +41,7 @@ class DocumentUploaderTest {
     private final DocumentPageCounter documentPageCounter = mock(DocumentPageCounter.class);
     private final SlidePreviewQueue slidePreviewQueue = mock(SlidePreviewQueue.class);
     private final DocumentUploader uploader = new DocumentUploader(documentService, documentStorage, documentPageCounter,
-            slidePreviewQueue, mock(DocumentCompletionLock.class));
+            slidePreviewQueue, mock(DocumentCompletionLock.class), mock(DocumentUploadReservations.class));
 
     @org.junit.jupiter.api.io.TempDir
     Path tempDir; // 저장소에서 받은 임시 파일을 여기에 만듦 (다 쓰면 지워졌는지 봄)
@@ -316,7 +316,7 @@ class DocumentUploaderTest {
                         new com.captainq.coach.global.storage.StorageProperties.S3(false, "b", "ap-northeast-2"),
                         dir.resolve("objects").toString(), java.time.Duration.ofMinutes(15), java.time.Duration.ofHours(1)));
         DocumentStorage storage = new DocumentStorage(objects, dir.resolve("legacy").toString());
-        DocumentUploader real = new DocumentUploader(documentService, storage, documentPageCounter, slidePreviewQueue, mock(DocumentCompletionLock.class));
+        DocumentUploader real = new DocumentUploader(documentService, storage, documentPageCounter, slidePreviewQueue, mock(DocumentCompletionLock.class), mock(DocumentUploadReservations.class));
         String key = storage.newUploadKey(7L, DocumentType.RFP, "공고문.pdf");
         objects.put(key, "확인한 원본".getBytes(), "application/pdf"); // 브라우저가 처음 올린 것
         when(documentService.findCurrent(any(), any(), any())).thenReturn(Optional.empty());

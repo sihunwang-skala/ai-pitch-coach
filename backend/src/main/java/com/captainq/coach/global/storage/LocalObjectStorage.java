@@ -17,6 +17,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -37,26 +43,29 @@ public class LocalObjectStorage implements ObjectStorage {
 
     private final StorageProperties properties;
     private final Path baseDir;
+    private final byte[] signingKey = new byte[32];
+    private final java.util.concurrent.Semaphore uploadSlots = new java.util.concurrent.Semaphore(2);
 
     public LocalObjectStorage(StorageProperties properties) {
         this.properties = properties;
+        new SecureRandom().nextBytes(signingKey);
         this.baseDir = Path.of(properties.localDir()).toAbsolutePath().normalize();
     }
 
     @Override
     public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes) {
-        return new PresignedUpload(localUrl(key), Map.of("Content-Type", contentType),
-                Instant.now().plus(properties.uploadUrlTtl()));
+        Instant expires = Instant.now().plus(properties.uploadUrlTtl());
+        return new PresignedUpload(localUrl("PUT", key, expires, sizeBytes), Map.of("Content-Type", contentType), expires);
     }
 
     @Override
     public String createDownloadUrl(String key) {
-        return localUrl(key);
+        return createDownloadUrl(key, properties.downloadUrlTtl());
     }
 
     @Override
-    public String createDownloadUrl(String key, Duration ttl) { // 로컬 가짜 저장소 주소는 만료가 없음
-        return localUrl(key);
+    public String createDownloadUrl(String key, Duration ttl) {
+        return localUrl("GET", key, Instant.now().plus(ttl), 0);
     }
 
     @Override
@@ -229,14 +238,25 @@ public class LocalObjectStorage implements ObjectStorage {
     }
 
     // LocalStorageController가 브라우저의 PUT 본문을 그대로 저장할 때 씀
-    void write(String key, InputStream body) {
-        Path file = resolve(key);
+    void write(String key, InputStream body, long size) throws IOException {
+        if (!uploadSlots.tryAcquire()) throw new BusinessException(ErrorCode.MULTIPART_UPLOAD_BUSY);
         try {
+            Path file = resolve(key);
             Files.createDirectories(file.getParent());
-            Files.copy(body, file, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            log.error("로컬 저장 실패: key={}", key, e);
-            throw new BusinessException(ErrorCode.STORAGE_UNAVAILABLE);
+            Path temp = Files.createTempFile(file.getParent(), ".upload-", ".tmp");
+            try {
+                try {
+                    ObjectStorage.copyLimited(body, temp, size);
+                } catch (java.io.EOFException exceeded) {
+                    throw new BusinessException(ErrorCode.UPLOAD_SIZE_MISMATCH);
+                }
+                if (Files.size(temp) != size) throw new BusinessException(ErrorCode.INVALID_INPUT);
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } finally {
+            uploadSlots.release();
         }
     }
 
@@ -249,7 +269,26 @@ public class LocalObjectStorage implements ObjectStorage {
         return file;
     }
 
-    private String localUrl(String key) {
-        return LOCAL_URL + URLEncoder.encode(key, StandardCharsets.UTF_8);
+    private String localUrl(String method, String key, Instant expires, long size) {
+        long until = expires.getEpochSecond();
+        return LOCAL_URL + URLEncoder.encode(key, StandardCharsets.UTF_8)
+                + "&expires=" + until + "&size=" + size + "&signature=" + signature(method, key, until, size);
+    }
+
+    boolean accepts(String method, String key, long expires, long size, String supplied) {
+        return size >= 0 && expires > Instant.now().getEpochSecond() && MessageDigest.isEqual(
+                signature(method, key, expires, size).getBytes(StandardCharsets.US_ASCII),
+                supplied.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private String signature(String method, String key, long expires, long size) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
+            String payload = method + "\n" + expires + "\n" + size + "\n" + key;
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

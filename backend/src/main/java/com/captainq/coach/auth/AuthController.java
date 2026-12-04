@@ -33,6 +33,7 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 public class AuthController {
 
+    private final LoginAttempts loginAttempts;
     private final AuthService authService;
     private final AccountService accountService;
     private final AuthTokenService tokenService;
@@ -49,6 +50,7 @@ public class AuthController {
     // 틀리면 401 INVALID_CREDENTIALS (없는 이메일·틀린 비밀번호·간편 로그인 전용 계정 모두 같은 답)
     @PostMapping("/login")
     public AuthUserResponse login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
+        loginAttempts.admit(AuthService.normalizeEmail(request.email()));
         User user = authService.login(request);
         tokenService.writeCookie(response, user, AuthProvider.EMAIL);
         return AuthUserResponse.of(user, AuthProvider.EMAIL);
