@@ -105,10 +105,11 @@
   --radius-pill: 999px; /* 칩 */
 
   /* 글자 */
-  --font-family:
-    'Pretendard Variable', Pretendard, system-ui, -apple-system, sans-serif; /* 본문 · 버튼 — Pretendard */
+  --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-family-landing:
+    'Pretendard Variable', Pretendard, system-ui, -apple-system, sans-serif; /* 랜딩 · 요금 본문 · 버튼 — Pretendard */
   --font-family-display:
-    'Wanted Sans Variable', 'Wanted Sans', var(--font-family); /* 랜딩 큰 제목 — Wanted Sans */
+    'Wanted Sans Variable', 'Wanted Sans', var(--font-family-landing); /* 랜딩 큰 제목 — Wanted Sans */
   --font-2xs: 10px; /* 단계 번호 */
   --font-xs: 11px; /* 프로필 역할·이메일 */
   --font-sm: 12px; /* 칩·안내 문구 */

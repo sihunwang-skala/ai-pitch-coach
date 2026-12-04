@@ -75,6 +75,11 @@
   background: var(--color-bg);
 }
 
+/* 랜딩 · 요금만 Pretendard (헤더 · 본문 · 인트로 · 고정 버튼 모두 이 안). 나머지 화면은 Noto Sans KR 그대로 */
+.layoutLight {
+  font-family: var(--font-family-landing);
+}
+
 /* 밝은 헤더 (랜딩, 팀 시안 v4) — 바탕과 같은 옅은 회색, 로고는 네모 없이 유리 Q만, 메뉴는 로고 바로 옆 */
 .headerLight {
   justify-content: center;
