@@ -6,7 +6,8 @@ import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.engine.dto.EngineReportHeader;
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
-import com.captainq.coach.global.storage.ObjectStorage;
+import com.captainq.coach.proposal.ProposalCleanupKind;
+import com.captainq.coach.proposal.ProposalCleanupTask;
 import com.captainq.coach.global.usage.DailyUsageLimiter;
 import com.captainq.coach.global.usage.UsageFeature;
 import com.captainq.coach.video.Video;
@@ -42,7 +43,6 @@ class AttemptServiceTest {
     private final ProposalRepository proposalRepository = mock(ProposalRepository.class);
     private final ReportAssembler reportAssembler = mock(ReportAssembler.class);
     private final VideoRepository videoRepository = mock(VideoRepository.class);
-    private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final com.captainq.coach.proposal.ProposalCleanup cleanup = mock(com.captainq.coach.proposal.ProposalCleanup.class);
     // 팀 전체 동시 분석 2건, 선점 유효 5분 (application.yaml과 같은 값)
     private final AnalysisProperties analysisProperties =
@@ -50,7 +50,7 @@ class AttemptServiceTest {
     private final DailyUsageLimiter dailyUsageLimiter = mock(DailyUsageLimiter.class);
     private final CoachingPlanSnapshot coachingPlanSnapshot = mock(CoachingPlanSnapshot.class);
     private final AttemptService service = new AttemptService(attemptRepository, proposalRepository, reportAssembler,
-            videoRepository, objectStorage, cleanup, analysisProperties, dailyUsageLimiter, coachingPlanSnapshot);
+            videoRepository, cleanup, analysisProperties, dailyUsageLimiter, coachingPlanSnapshot);
 
     private final Proposal proposal = mock(Proposal.class);
 
@@ -144,14 +144,22 @@ class AttemptServiceTest {
         Attempt uploading = Attempt.uploaded(proposal, 4);
         Video video = Video.requested(uploading, "video/mp4", 100);
         video.assignStorageKey("videos/3/12/original.mp4");
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(uploading));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(uploading));
         when(videoRepository.findAllByAttemptId(3L)).thenReturn(List.of(video));
+        var late = ProposalCleanupTask.of(7L, ProposalCleanupKind.OBJECT_FOLDER, "videos/3/");
+        when(cleanup.lateVideoFolderTasks(7L, List.of(video))).thenReturn(List.of(late));
 
         service.cancelAttempt(7L, 3L);
 
         verify(videoRepository).deleteAll(List.of(video));
         verify(attemptRepository).delete(uploading);
-        verify(objectStorage).delete("videos/3/12/original.mp4");
+        var tasks = ArgumentCaptor.<List<ProposalCleanupTask>>captor();
+        verify(cleanup).schedule(tasks.capture());
+        assertThat(tasks.getValue()).singleElement().satisfies(task -> {
+            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
+            assertThat(task.getTarget()).isEqualTo("videos/3/");
+        });
+        verify(cleanup).scheduleLater(List.of(late));
         verify(cleanup, never()).engineReport(any(), anyString()); // 업로드 중이던 회차는 엔진 리포트가 없음
     }
 
@@ -160,7 +168,7 @@ class AttemptServiceTest {
         Attempt failed = Attempt.uploaded(proposal, 4);
         failed.markAnalyzing("r1");
         failed.markFailed(AttemptFailReason.ANALYSIS_FAILED);
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(failed));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(failed));
         when(videoRepository.findAllByAttemptId(3L)).thenReturn(List.of());
 
         service.cancelAttempt(7L, 3L);
@@ -173,11 +181,11 @@ class AttemptServiceTest {
     void 분석_중인_회차는_취소할_수_없음() {
         Attempt analyzing = Attempt.uploaded(proposal, 4);
         analyzing.markAnalyzing("engine-1");
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(analyzing));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(analyzing));
 
         assertError(() -> service.cancelAttempt(7L, 3L), ErrorCode.ATTEMPT_INVALID_STATUS);
         verify(attemptRepository, never()).delete(any());
-        verify(objectStorage, never()).delete(anyString());
+        verify(cleanup, never()).schedule(any());
     }
 
     @Test

@@ -45,8 +45,13 @@ public class LocalObjectStorage implements ObjectStorage {
 
     @Override
     public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes) {
+        return createUploadUrl(key, contentType, sizeBytes, properties.uploadUrlTtl());
+    }
+
+    @Override
+    public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes, Duration ttl) {
         return new PresignedUpload(localUrl(key), Map.of("Content-Type", contentType),
-                Instant.now().plus(properties.uploadUrlTtl()));
+                Instant.now().plus(ttl));
     }
 
     @Override

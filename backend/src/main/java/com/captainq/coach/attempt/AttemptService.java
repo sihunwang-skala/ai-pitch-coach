@@ -1,6 +1,8 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.proposal.ProposalCleanup;
+import com.captainq.coach.proposal.ProposalCleanupKind;
+import com.captainq.coach.proposal.ProposalCleanupTask;
 import com.captainq.coach.attempt.dto.AttemptStatusResponse;
 import com.captainq.coach.attempt.dto.AttemptSummaryResponse;
 import com.captainq.coach.attempt.dto.ReportView;
@@ -13,8 +15,6 @@ import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalRepository;
 import com.captainq.coach.video.Video;
 import com.captainq.coach.video.VideoRepository;
-import com.captainq.coach.global.storage.ObjectStorage;
-import com.captainq.coach.global.transaction.AfterCommit;
 import com.captainq.coach.global.usage.DailyUsageLimiter;
 import com.captainq.coach.global.usage.UsageFeature;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,7 +37,6 @@ public class AttemptService {
     private final ProposalRepository proposalRepository;
     private final ReportAssembler reportAssembler;
     private final VideoRepository videoRepository;
-    private final ObjectStorage objectStorage;
     private final ProposalCleanup cleanup;
     private final AnalysisProperties analysisProperties;
     private final DailyUsageLimiter dailyUsageLimiter;
@@ -267,7 +265,10 @@ public class AttemptService {
     @Transactional
     public void cancelAttempt(Long proposalId, Long attemptId) {
         attemptRepository.lockAnalysisStart(ANALYSIS_START_LOCK);
-        Attempt attempt = getAttemptEntity(proposalId, attemptId);
+        Attempt attempt = getAttemptForUpdate(attemptId);
+        if (!attempt.getProposal().getId().equals(proposalId)) {
+            throw new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND);
+        }
         // 분석 중인 회차를 지우면 엔진 결과를 돌려줄 곳이 없어지고, 완료된 회차를 지우면 리포트·비교가 깨짐
         if (!attempt.isCancellable() || attempt.isAnalysisClaimed(analysisProperties.claimTimeout(), LocalDateTime.now())) {
             throw new BusinessException(ErrorCode.ATTEMPT_INVALID_STATUS);
@@ -277,20 +278,16 @@ public class AttemptService {
         videoRepository.deleteAll(videos); // 영상이 회차를 가리켜서(FK) 영상 줄을 먼저
         attemptRepository.delete(attempt);
 
-        // 저장된 파일(원본·timeline)은 DB 삭제가 커밋된 뒤에 지움 — 커밋이 실패하면 파일은 그대로 남게
-        List<String> keys = new ArrayList<>();
-        for (Video video : videos) {
-            keys.add(video.getStorageKey());
-            if (video.getTimelineKey() != null) {
-                keys.add(video.getTimelineKey());
-            }
-        }
+        // The folder covers staging, finalized copies and any prior timeline.
+        cleanup.schedule(List.of(ProposalCleanupTask.of(proposalId, ProposalCleanupKind.OBJECT_FOLDER,
+                "videos/" + attemptId + "/")));
+        cleanup.scheduleLater(cleanup.lateVideoFolderTasks(proposalId, videos));
+
         // 실패한 회차는 엔진에도 실패 리포트가 남아 있음 (업로드 중이던 회차는 엔진 리포트가 없음)
         String engineReportId = attempt.getEngineReportId();
         if (engineReportId != null) {
             cleanup.engineReport(proposalId, engineReportId);
         }
-        AfterCommit.run(() -> keys.forEach(objectStorage::delete));
     }
 
     // 다음 회차 번호 = 마지막 회차 번호 + 1, 회차가 없으면 1

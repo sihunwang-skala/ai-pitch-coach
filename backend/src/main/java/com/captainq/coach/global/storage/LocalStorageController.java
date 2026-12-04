@@ -35,6 +35,10 @@ public class LocalStorageController {
     // S3 PUT 흉내: 본문 = 파일 그대로
     @PutMapping
     public ResponseEntity<Void> upload(@RequestParam String key, HttpServletRequest request) throws IOException {
+        Path path = Path.of(key).normalize();
+        if (path.isAbsolute() || (path.startsWith("videos") && path.getFileName().toString().startsWith("confirmed."))) {
+            return ResponseEntity.status(403).build();
+        }
         localObjectStorage.write(key, request.getInputStream());
         return ResponseEntity.ok().build();
     }
