@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .document_limits import MAX_RESULT_BYTES, MAX_TEXT_CHARS, check_chars, check_pages
+from .document_sandbox import isolate
 
 
 def pdf_text(reader):
@@ -136,6 +137,7 @@ def main():
     if sys.platform.startswith("linux"):
         memory = 1536 * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+    isolate(Path(input_path).resolve().parent)
     data = process(kind, Path(input_path))
     with open(output_path, "wb") as stream:
         for part in json.JSONEncoder(ensure_ascii=False).iterencode(data):

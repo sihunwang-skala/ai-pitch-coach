@@ -30,7 +30,10 @@ class AuthTokenServiceTest {
     void 발급한_토큰을_다시_읽음() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
         String token = service.issue(42, AuthProvider.GOOGLE, 3);
-        assertThat(service.parse(token)).contains(new AuthTokenService.Session(new AuthPrincipal(42, AuthProvider.GOOGLE), 3));
+        assertThat(service.parse(token)).hasValueSatisfying(session -> {
+            assertThat(session.principal()).isEqualTo(new AuthPrincipal(42, AuthProvider.GOOGLE));
+            assertThat(session.version()).isEqualTo(3);
+        });
     }
 
     // 판(ver)을 넣기 전에 발급한 쿠키 = 판 0 (배포 때 로그인이 끊기지 않게)
@@ -38,7 +41,10 @@ class AuthTokenServiceTest {
     void ver가_없는_옛_토큰은_판_0() {
         AuthTokenService service = new AuthTokenService(props(SECRET, Duration.ofDays(7)), false);
         assertThat(service.parse(legacyToken(SECRET, 42)))
-                .contains(new AuthTokenService.Session(new AuthPrincipal(42, AuthProvider.EMAIL), 0));
+                .hasValueSatisfying(session -> {
+                    assertThat(session.principal()).isEqualTo(new AuthPrincipal(42, AuthProvider.EMAIL));
+                    assertThat(session.version()).isZero();
+                });
     }
 
     // 이 PR 전의 AuthTokenService.issue와 같은 모양 (ver 없음)

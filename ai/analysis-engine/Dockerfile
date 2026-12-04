@@ -11,7 +11,7 @@ RUN apt-get update \
        libgl1 libglib2.0-0 ffmpeg \
        libsndfile1 \
        libgomp1 \
-       ca-certificates \
+       ca-certificates libseccomp2 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements-ocr.txt ./

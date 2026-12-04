@@ -58,6 +58,7 @@ public enum ErrorCode {
     MULTIPART_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "보낸 파일이 너무 커요. 서버로 바로 보내는 파일은 50MB까지예요"),
     // 로그인 (12/2). 문구는 프론트가 그대로 보여 줌
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요"),
+    LOGIN_ATTEMPTS_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도가 많아요. 잠시 뒤 다시 시도해 주세요"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 맞지 않아요"),
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 가입한 이메일이에요"),
     FORBIDDEN_ORIGIN(HttpStatus.FORBIDDEN, "허용되지 않은 곳에서 온 요청이에요"), // CSRF 막기 (OriginCheckFilter)

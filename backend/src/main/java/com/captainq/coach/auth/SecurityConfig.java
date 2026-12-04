@@ -51,6 +51,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, AuthTokenService tokenService, AuthService authService,
+                                                   SessionControls sessionControls,
                                                    UserRepository userRepository,
                                                    AuthProperties properties, ClientRegistrationRepository registrations,
                                                    DemoAccountPolicy demoPolicy,
@@ -84,7 +85,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(unauthorized(tokenService))
                         .accessDeniedHandler((request, response, denied) -> writeUnauthorized(request, response, tokenService)))
                 .addFilterBefore(new OriginCheckFilter(allowedOrigins), UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository, authService), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new JwtCookieAuthenticationFilter(tokenService, userRepository, authService, sessionControls), UsernamePasswordAuthenticationFilter.class)
                 .oauth2Login(oauth -> oauth
                         .authorizationEndpoint(endpoint -> endpoint
                                 .authorizationRequestResolver(onlyConfigured(registrations))

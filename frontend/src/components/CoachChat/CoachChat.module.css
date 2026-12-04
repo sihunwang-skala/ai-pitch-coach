@@ -471,3 +471,9 @@
 .toastSlot {
   display: contents;
 }
+
+.dataNotice {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
