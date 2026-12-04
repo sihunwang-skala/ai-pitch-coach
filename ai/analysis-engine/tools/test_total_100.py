@@ -36,14 +36,23 @@ def main():
         complete = scoring.report_total(full, rubric)
         assert complete["total_100"] == 88 and complete["score_hold"] is None
         assert complete["total_basis"] == {"used": 5, "of": 5}
+        # 12/4: 3개 이상 쟀으면 잰 항목끼리 평균, 2개 이하면 보류(total_min_items 3)
         for key in points:
             partial = {k: v for k, v in full.items() if k != key}
             for missing in (partial, {**partial, key: {"score": None}}):
-                held = scoring.report_total(missing, rubric)
-                assert held["total"] is None and held["total_100"] is None
-                assert held["total_basis"] == {"used": 4, "of": 5}
-                assert rubric["items"][key]["label"] in held["score_hold"]["message"]
-                assert scoring.report_total(full, rubric, held["score_hold"]) == complete
+                four = scoring.report_total(missing, rubric)
+                want = round(sum(v["score"] for k, v in full.items() if k != key) / 4, 10)
+                assert four["total"] == want and four["score_hold"] is None, (key, four)
+                assert four["total_basis"] == {"used": 4, "of": 5}
+        three = {k: full[k] for k in ("speech_rate", "delivery", "structure")}
+        got = scoring.report_total(three, rubric)
+        assert got["total_basis"] == {"used": 3, "of": 5} and got["score_hold"] is None and got["total"] is not None
+        two = {k: full[k] for k in ("speech_rate", "delivery")}
+        held = scoring.report_total(two, rubric)
+        assert held["total"] is None and held["total_100"] is None and held["score_hold"]["reason"] == "incomplete_items"
+        for key in ("confidence", "tone_manner", "structure"):
+            assert rubric["items"][key]["label"] in held["score_hold"]["message"]
+        assert scoring.report_total(full, rubric, held["score_hold"]) == complete
         short = {"reason": "short_speech", "message": "평가할 발표 발화가 부족해요"}
         assert scoring.report_total({}, rubric, short)["score_hold"] == short
         assert scoring.report_total(full, rubric, short)["total"] is None

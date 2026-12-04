@@ -126,7 +126,7 @@ def candidate(report, rubric, a, b, pose_ok, mic_ok, previous):
     for key, weights in config["weights"].items():
         parts = [dict(curves[name], weight=w) for name, w in weights.items()]
         selected[key] = dict(rubric["items"][key], parts=parts, in_total=(key == "delivery"))
-    alt = dict(rubric, items=selected, total_requires_all=False)
+    alt = dict(rubric, items=selected, total_requires_all=False, total_min_items=None)
     items = scoring.score_items(observed, alt)
     # 비교 실험의 기존 후보 기준표는 5점 척도에서 소수 한 자리로 반올림한다.
     for item in items.values():
