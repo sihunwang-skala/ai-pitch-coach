@@ -38,7 +38,12 @@ export function CoachingCards({ report, canSeek, onSeek, onPractice }: CoachingC
         )}
       </header>
       <div className={styles.body}>
-        <ScoreSummary score={report.score} items={report.items} />
+        <ScoreSummary
+          score={report.score}
+          items={report.items}
+          rubricVersion={report.header.rubricVersion}
+          holdMessage={report.header.scoreHoldMessage}
+        />
         {screen.cards.length === 0 ? (
           <p className={styles.empty}>이번 회차에서 짚을 장면을 찾지 못했어요.</p>
         ) : (

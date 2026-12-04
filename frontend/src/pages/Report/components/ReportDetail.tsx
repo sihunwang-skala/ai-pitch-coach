@@ -58,6 +58,7 @@ export function ReportDetail({
       {/* 펼치면 항목별 점수 카드가 바로(따로 펼치지 않아도) 위에, 근거 카드 셋이 그 아래 (12/4 인서 님) */}
       <div id={panelId} className={styles.panel} hidden={!isOpen}>
         <ItemScores
+          rubricVersion={report.header.rubricVersion}
           items={report.items}
           score={report.score}
           evidence={report.evidence}

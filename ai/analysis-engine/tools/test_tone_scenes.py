@@ -18,8 +18,7 @@ def main():
     metrics = {k: v["value"] for k, v in saved["metrics"].items()}
     items = scoring.score_items(metrics, scoring.apply_context(rubric, []))
     assert [i["score"] for i in items.values()] == [4.706, 4.7975, 4.1685, 5., None]
-    # 기준표 1.3은 두 말하기 항목을 평균낸 뒤 100점으로 한 번 환산한다.
-    assert scoring.total(items, rubric) == 4.75175
+    assert scoring.total(items, rubric) is None  # 구성·메시지 미측정
     before = copy.deepcopy(saved)
     extra = scenes.build(saved, rubric)
     assert saved == before and "scores_v1_candidate" in extra

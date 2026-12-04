@@ -328,3 +328,14 @@ describe('종합 평가 — 글자만 복사 (W-B7)', () => {
     );
   });
 });
+
+it('1.4 종합점수를 보류하면 복사한 글에도 측정 개수와 사유가 남는다', () => {
+  const report = {
+    ...REPORT,
+    header: { ...REPORT.header, rubricVersion: '1.4+request', scoreHoldMessage: '구성·메시지 측정 근거 부족' },
+    score: { ...REPORT.score, total100: null, basisUsed: 4, basisOf: 5 },
+  };
+  const text = exportText(report, { ...NONE, report: true }, null, null, '연습');
+  expect(text).toContain('발표 종합점수: 보류 (4/5개 측정 · 종합점수 보류)');
+  expect(text).toContain('구성·메시지 측정 근거 부족');
+});
