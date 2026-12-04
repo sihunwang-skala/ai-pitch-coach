@@ -219,17 +219,34 @@ with TestClient(server.app) as client:
 
     def test_queue_full_does_not_leave_a_job_or_input(self):
         import queue
-        waiting = queue.Queue(maxsize=1)
+        waiting = queue.Queue()
         waiting.put(object())
         source = self.data / "input.wav"
         source.write_bytes(b"test")
-        with patch.object(server, "work_q", waiting):
+        with patch.object(server, "work_q", waiting), patch.object(server, "ANALYSIS_QUEUE_LIMIT", 1):
             with self.assertRaises(server.HTTPException) as status:
                 server._queue(source, None, {}, "보통 영상", sid="20261204-100000-0001")
 
         self.assertEqual(status.exception.status_code, 503)
         self.assertEqual(server.jobs, {})
         self.assertFalse((self.data / "20261204-100000-0001").exists())
+
+    def test_restart_recovers_every_direct_upload_beyond_queue_limit(self):
+        # #397 인서 님 리뷰: 미완료 직접 업로드가 대기 한도(4)+1을 넘으면 6번째부터 error.json으로 영영 실패하던 것
+        import queue
+        waiting = queue.Queue()
+        sessions = [self.session(1, i) for i in range(1, server.ANALYSIS_QUEUE_LIMIT + 4)]
+        with patch.object(server, "work_q", waiting):
+            server._resume_unfinished()
+            self.assertEqual(waiting.qsize(), len(sessions))
+            self.assertFalse(any((d / "error.json").exists() for d in sessions))
+            self.assertTrue(all(server.jobs[d.name]["stage"] == "QUEUED" for d in sessions))
+            # 복구한 작업이 대기 자리를 채운 동안 새 접수는 503(바깥 한도는 그대로)
+            source = self.data / "input.wav"
+            source.write_bytes(b"test")
+            with self.assertRaises(server.HTTPException) as status:
+                server._queue(source, None, {}, "보통 영상", sid="20261204-110000-0001")
+            self.assertEqual(status.exception.status_code, 503)
 
     def test_startup_ready_while_recovery_holds_analysis_lock(self):
         expired = self.session(31, 1)

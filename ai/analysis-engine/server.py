@@ -564,13 +564,14 @@ def _queue_files(d, sid, media_src, upload, timeline, title, url, research):
 
 # 분석 작업은 접수 순서대로 하나씩 한다. 작업마다 스레드를 띄우면 lock을 먼저 잡는 순서가 정해지지 않아,
 # 2회차가 1회차보다 먼저 분석되면 "지난 회차"를 찾지 못한다 (구현기록 15)
+# 새 접수만 대기 ANALYSIS_QUEUE_LIMIT개까지 받는다(#397). 작업 줄 자체는 크기 제한을 두지 않는다 —
+# 재시작 복구(_resume_unfinished)는 원본이 엔진 디스크에만 있는 직접 업로드라, 한도에 걸려 실패로 적으면
+# error.json 때문에 다음 재시작에도 다시 잡지 않아 영영 분석할 길이 없어진다(#397 인서 님 리뷰). 복구는 요청을 받기 전에
+# 한 번만 도는 내부 경로라 바깥 요청을 막는 한도가 필요 없다. 복구한 작업도 qsize에 들어가서, 그동안 새 접수는 503을 받는다
 ANALYSIS_QUEUE_LIMIT = 4
 _analysis_intake = threading.BoundedSemaphore(2)
-work_q: "queue.Queue" = queue.Queue(maxsize=ANALYSIS_QUEUE_LIMIT)
-
-
-class AnalysisInterrupted(RuntimeError):
-    """접수한 작업을 같은 회차에서 재분석해야 함."""
+_queue_admit = threading.Lock()  # qsize 확인과 넣기를 한 번에(동시 접수 2개가 둘 다 마지막 자리를 보고 넘치지 않게)
+work_q: "queue.Queue" = queue.Queue()
 
 
 def _worker():
@@ -588,14 +589,14 @@ def _worker():
 threading.Thread(target=_worker, daemon=True).start()
 
 
-def _start(sid, media, timeline, title, created, url=None):
+def _start(sid, media, timeline, title, created, url=None, recovery=False):
     # stage: 화면용 단계 코드(pipeline.STAGES). 작업 줄에 넣은 때는 QUEUED — 엔진은 한 번에 하나씩 분석한다 (구현기록 87)
-    jobs[sid] = {"status": "running", "step": "대기 중", "stage": "QUEUED", "created": created}
-    try:
-        work_q.put_nowait((sid, media, timeline, title, url))
-    except queue.Full:
-        jobs.pop(sid, None)
-        raise HTTPException(503, "분석 대기가 가득 찼어요. 잠시 뒤 다시 시도해 주세요.") from None
+    # recovery=True: 재시작 복구. 대기 한도를 보지 않고 넣는다(위 ANALYSIS_QUEUE_LIMIT 주석)
+    with _queue_admit:
+        if not recovery and work_q.qsize() >= ANALYSIS_QUEUE_LIMIT:
+            raise HTTPException(503, "분석 대기가 가득 찼어요. 잠시 뒤 다시 시도해 주세요.")
+        jobs[sid] = {"status": "running", "step": "대기 중", "stage": "QUEUED", "created": created}
+        work_q.put((sid, media, timeline, title, url))
 
 
 def _resume_unfinished():
@@ -626,11 +627,8 @@ def _resume_unfinished():
                 media = d / name
             elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
-            try:
-                _start(d.name, media, timeline, title, created)
-            except HTTPException as exc:
-                raise AnalysisInterrupted("복구 중인 분석이 많아요. 같은 회차에서 분석을 다시 시작해 주세요.") from exc
-        except (AnalysisInterrupted, MediaUrlExpired, ValueError, OverflowError, RecursionError, OSError) as exc:
+            _start(d.name, media, timeline, title, created, recovery=True)
+        except (MediaUrlExpired, ValueError, OverflowError, RecursionError, OSError) as exc:
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
             try:
