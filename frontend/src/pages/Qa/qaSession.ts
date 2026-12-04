@@ -162,3 +162,16 @@ export function getEnding(state: QaState): QaEnding {
 export function getRemainingSec(totalSec: number, elapsedSec: number): number {
   return Math.max(0, totalSec - elapsedSec);
 }
+
+// 남은 시간이 이보다 적으면 남은 시간과 시계를 빨간색으로 (12/4 QA 23번)
+export const TIME_WARNING_SEC = 60;
+
+export function isTimeShort(remainingSec: number): boolean {
+  return remainingSec < TIME_WARNING_SEC;
+}
+
+// 시간이 다 됐을 때 지금 끝낼지 — AI 평가위원이 말하는 중(asking)이면 그 말이 끝날 때까지 기다림 (12/4 QA 20·23번)
+// 음성 서버(운영)에는 아직 시간 제한·마무리 말이 없어서 화면이 끝냄. 서버가 마무리하게 되면 이 규칙을 다시 볼 것
+export function shouldEndOnTimeUp(state: QaState, isTimeUp: boolean): boolean {
+  return isTimeUp && isPracticeRunning(state) && state.phase !== 'asking';
+}

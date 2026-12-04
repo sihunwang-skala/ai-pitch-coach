@@ -1,5 +1,5 @@
 // pages/Report/ReportPage.tsx — 발표 리포트 (피그마 v3 '리포트 — 탭 1 발표 리포트')
-// 고칠 것(W-F2) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 점수 영역 → 접힌 상세(유형별 기준 · 메시지별 결과 · 근거 카드 · 항목별 점수) → 다음 연습 배너
+// 이번 발표 점수 + 고칠 것(W-F2) → 영상 다시 보기 + 문제 구간 + 장별 시간 · 말 빠르기 → 접힌 상세(유형별 기준 · 메시지별 결과 · 근거 카드 · 항목별 점수) → 다음 연습 배너
 // 카드·상세의 '이 문장 다시 말하기'는 같은 messageId로 PracticeDialog를 엶
 // 제목·탭·회차 고르기·내보내기는 바깥 틀(RehearsalLayout)의 머리에 있음. 내보내기(PDF·그림·글자)는 ExportDialog
 import { useRef, useState, type RefObject } from 'react';
@@ -12,9 +12,8 @@ import { parseId } from '@/utils/params';
 import { CoachingCards } from './components/CoachingCards';
 import { NextPracticeBanner } from './components/NextPracticeBanner';
 import { PracticeDialog } from './components/PracticeDialog';
-import { ReportDetail } from './components/ReportDetail';
+import { ReportDetail, StrategyChecks } from './components/ReportDetail';
 import { ReportLoading, ReportSkeleton } from './components/ReportLoading';
-import { ScoreSummary } from './components/ScoreSummary';
 import { VideoReview } from './components/VideoReview';
 import { messageRows } from './coachingRules';
 import { pickProblems, printTitle } from './reportRules';
@@ -61,11 +60,12 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
     attempts?.find((attempt) => attempt.attemptId === report.header.attemptId)?.videoSource ?? null;
 
   // 영상을 그 시각으로 옮기고 재생. 영상이 화면 밖이면 보이게 스크롤
+  // 이미 다 보이면 화면을 움직이지 않음 — 영상 바로 아래 장 칸을 눌렀는데 화면이 위로 튀어 윗부분이 잘려 보였음 (12/4 QA 12번)
   function seek(sec: number) {
     const video = videoRef.current;
     if (video === null) return;
     video.currentTime = sec;
-    video.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!isFullyVisible(video)) video.scrollIntoView({ behavior: 'smooth', block: 'center' });
     void video.play().catch(() => undefined); // 브라우저가 자동 재생을 막아도 위치는 옮겨져 있음
   }
 
@@ -96,6 +96,12 @@ function Report({ proposalId, report }: { proposalId: number; report: ReportView
       )}
     </>
   );
+}
+
+// 요소가 화면(창) 안에 다 보이는지
+function isFullyVisible(element: HTMLElement): boolean {
+  const rect = element.getBoundingClientRect();
+  return rect.top >= 0 && rect.bottom <= window.innerHeight;
 }
 
 // 영상 칸을 움직이는 값. 내보내기(ExportDocument)에서는 null → 영상 칸 없이 문제 구간만
@@ -140,8 +146,8 @@ export function ReportSections({
         onSeek={onSeek}
         showPlayer={video !== null}
       />
-      {/* 점수 영역은 첫 화면에 (예전 발표 리포트와 같은 자리, 12/3 인서 님) */}
-      <ScoreSummary score={report.score} />
+      {/* 유형별 핵심 결과는 첫 화면에 (#409 W-F2). 모양은 접힌 상세의 확인 항목 표와 같음 (12/4 QA 25번) */}
+      <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} summary />
       <ReportDetail
         report={report}
         canSeek={canSeek}

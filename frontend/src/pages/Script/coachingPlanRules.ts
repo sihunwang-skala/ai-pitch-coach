@@ -8,8 +8,7 @@ import type {
   ScriptKeyword,
 } from '@/types/api';
 
-// 12/4 시연은 쉼 한 가지부터 (작업 명세 W6). 다른 행동은 측정이 붙으면 여기에 더함
-export const ENABLED_KINDS: CoachingPlanKind[] = ['PAUSE'];
+export const ENABLED_KINDS: CoachingPlanKind[] = ['PAUSE', 'VOLUME'];
 
 export const KIND_LABEL: Record<CoachingPlanKind, string> = {
   PAUSE: '쉼',
@@ -48,7 +47,7 @@ export function visibleCandidates(plan: CoachingPlanView): CoachingCandidate[] {
   );
 }
 
-export type PlanState = 'loading' | 'error' | 'hidden' | 'empty' | 'open' | 'selected';
+export type PlanState = 'loading' | 'error' | 'hidden' | 'open' | 'selected';
 
 export function planState(
   plan: CoachingPlanView | undefined,
@@ -58,6 +57,7 @@ export function planState(
   if (plan === undefined) return isError ? 'error' : 'loading';
   if (plan.slideNo !== slideNo) return 'hidden';
   if (plan.selected !== null) return 'selected';
-  if (visibleCandidates(plan).length === 0) return 'empty';
+  // 추천할 행동이 없으면 그 메시지 칸을 숨김 — '추천할 행동이 없어요'만 덩그러니 뜨던 것 (12/4 QA 8번)
+  if (visibleCandidates(plan).length === 0) return 'hidden';
   return 'open';
 }

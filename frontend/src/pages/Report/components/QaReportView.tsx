@@ -1,5 +1,5 @@
 // pages/Report/components/QaReportView.tsx — 질의응답 리포트 (다 만든 리포트, 피그마 v5 '리포트 · 질의응답 리포트')
-// 위에서부터: 평가위원별로 보면 → 이번 질의응답 전체 → 질문과 꼬리질문(왼쪽 목록 · 오른쪽 대화) → 답하지 못한 질문 → 다음 연습에 다시 나오는 질문
+// 위에서부터: 평가위원별로 보면 → 이번 질의응답 전체 → 질문과 꼬리질문(왼쪽 목록 · 오른쪽 대화) → 다음 회차에서 다시 질문할 질문 → 다음 연습에 다시 나오는 질문 수 (한 줄)
 import { useState } from 'react';
 import { Toast } from '@/components';
 import { useToast } from '@/hooks/useToast';
@@ -46,7 +46,6 @@ export function QaReportView({
   // 넣은 뒤 서버가 준 '다음에 나오는 질문'. 캐시는 마지막 연습 리포트만 바뀌어서, 종료 직후 연 리포트(talkId·practice)에서도 바로 보이게 여기 둠
   const [comingBack, setComingBack] = useState<QaComingBack | null>(null);
   const report: QaReport = comingBack === null ? givenReport : { ...givenReport, comingBack };
-  const hasAddedNow = picks.added.length > 0; // 이 화면에서 넣었는지 — '다시 나오는 질문' 칸을 보여 줌
 
   function toggleQuestion(question: string) {
     setPicks((current) => togglePick(report, current, question));
@@ -60,7 +59,7 @@ export function QaReportView({
       {
         onSuccess: (next) => {
           setComingBack(next);
-          setPicks((current) => afterAdd(current, questions)); // 넣은 줄은 그 자리에 넣은 상태로 남음
+          setPicks((current) => afterAdd(current, questions)); // 넣은 줄은 위 칸에서 빠지고 아래 한 줄의 수로 감
           showToast(`${questions.length}개를 다음 연습에 넣었어요`);
         },
         onError: (error) => showToast(error.message),
@@ -111,7 +110,6 @@ export function QaReportView({
         <QaNextRound
           report={report}
           picks={picks}
-          hasAddedNow={hasAddedNow}
           isPending={readOnly || nextRound.isPending}
           onToggle={toggleQuestion}
           onAdd={addToNextRound}

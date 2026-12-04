@@ -59,6 +59,12 @@ public class MessageCoachingPlan extends BaseTimeEntity {
     @Column(nullable = false, columnDefinition = "text")
     private String candidatesJson; // [{kind, instruction, anchorText}] — 모양은 CoachingPlanService가 읽고 씀
 
+    // 대본·자료 revision과 별개다. 추천 규칙만 바뀌어도 불변 회차 스냅샷은 유지한다.
+    static final int CURRENT_CANDIDATE_VERSION = 2;
+
+    @Column(nullable = false)
+    private int candidateVersion;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 10)
     private CoachingPlanKind selectedKind; // 안 골랐으면 null
@@ -83,11 +89,21 @@ public class MessageCoachingPlan extends BaseTimeEntity {
         this.sourceQuote = sourceQuote;
         this.scriptQuote = scriptQuote;
         this.candidatesJson = candidatesJson;
+        this.candidateVersion = CURRENT_CANDIDATE_VERSION;
         this.selectedKind = null;
+    }
+
+    // 같은 판본에서 원래 선택을 보호해 후보 교체를 보류해도 현재 규칙은 이미 확인했다.
+    void markCandidatesChecked() {
+        candidateVersion = CURRENT_CANDIDATE_VERSION;
     }
 
     // kind가 null이면 선택 해제
     public void select(CoachingPlanKind kind) {
+        if (kind == null && selectedKind != null) {
+            // 보호하던 선택을 푼 뒤 첫 조회에서는 지금 규칙의 후보를 다시 받을 수 있게 한다.
+            candidateVersion = 0;
+        }
         this.selectedKind = kind;
         touch();
     }

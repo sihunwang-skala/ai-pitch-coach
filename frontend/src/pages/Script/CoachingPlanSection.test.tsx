@@ -53,14 +53,16 @@ function plan(partial: Partial<CoachingPlanView>): CoachingPlanView {
 }
 
 describe('CoachingPlanSection', () => {
-  it('안 고른 상태: 근거·내 대사·쉼 후보 하나와 건너뛰기, 눌리지 않은 버튼', () => {
+  it('안 고른 상태: 근거·후보별 대사와 건너뛰기, 눌리지 않은 버튼', () => {
     const html = render(plan({}));
     expect(html).toContain('“무중단 전환”');
     expect(html).not.toMatch(/>M\d/); // 메시지 ID는 보여 주지 않음
     expect(html).toContain('무중단 전환 절차를 적용한다 (제안서 4.2)');
     expect(html).toContain('내 대사');
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*적용 · 쉼/);
-    expect(html).not.toContain('크게 말하기'); // 쉼 한 가지부터
+    expect(html).toMatch(/적용 · 쉼[^<]*<\/span><span[^>]*>내 대사 · 저희는</);
+    expect(html).toMatch(/적용 · 목소리 크기[^<]*<\/span><span[^>]*>내 대사 · 멈추지</);
+    expect(html).toContain('크게 말하기');
     expect(html).toContain('건너뛰기');
     expect(html).not.toContain('선택 해제');
   });
@@ -72,8 +74,8 @@ describe('CoachingPlanSection', () => {
     expect(html).not.toContain('건너뛰기');
   });
 
-  it('근거가 없어 후보가 없으면 그렇다고만', () => {
-    expect(render(plan({ candidates: [] }))).toContain('이 메시지는 추천할 행동이 없어요.');
+  it('후보가 없으면 그 메시지 칸을 숨김 — 다 숨으면 사전 코칭 칸도 없음 (12/4 QA 8번)', () => {
+    expect(render(plan({ candidates: [] }))).toBe('');
   });
 
   it('받는 중이면 찾는 중 표시', () => {

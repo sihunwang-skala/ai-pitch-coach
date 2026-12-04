@@ -17,9 +17,9 @@ def main():
     saved = json.loads((ROOT / "samples/sample_first/report.json").read_text())
     metrics = {k: v["value"] for k, v in saved["metrics"].items()}
     items = scoring.score_items(metrics, scoring.apply_context(rubric, []))
-    assert [i["score"] for i in items.values()] == [4.7, 4.8, 4.2, 5., None]
-    # 기준표 1.0(결정기록 43): 총점은 발화 속도 4.7·전달력 4.8 평균 = 4.75 → 4.8 (0.9 때는 4항목 평균 4.7)
-    assert scoring.total(items, rubric) == 4.8
+    assert [i["score"] for i in items.values()] == [4.706, 4.7975, 4.1685, 5., None]
+    # 기준표 1.3은 두 말하기 항목을 평균낸 뒤 100점으로 한 번 환산한다.
+    assert scoring.total(items, rubric) == 4.75175
     before = copy.deepcopy(saved)
     extra = scenes.build(saved, rubric)
     assert saved == before and "scores_v1_candidate" in extra

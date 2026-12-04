@@ -19,7 +19,7 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 이 파일의 큰 덩어리
 1. 호출 도구: call_llm(공통 입구), 토큰 어림(est_tokens·budget), Bedrock 스키마 변환(_strict)
 2. 공통 도구: 인용 찾기(locate·in_text), 전사문 묶음 나누기(chunks), 숫자 대조(_known_numbers·_verified)
-3. 코칭(coach): 항목 설명·다음 할 일·종합 평가·예상 질문, 점수 ±1 조정
+3. 코칭(coach): 항목 설명·다음 할 일·종합 평가·예상 질문, 측정 근거 설명
 4. 판정형 질문(_ask_views + judge_structure·judge_messages): 3번 물어 다수결, 인용은 코드가 확인
 
 기준값 한눈에
@@ -30,7 +30,6 @@ LLM 공급자 (환경 변수 LLM_PROVIDER)
 - 호출 시간 제한 180초 (구현기록 9)
 """
 import json
-import math
 import os
 import re
 import threading
@@ -405,7 +404,7 @@ SCHEMA = {
     "properties": {
         "items": {"type": "array", "items": {"type": "object", "properties": {
             "id": {"type": "string", "enum": ["speech_rate", "delivery", "confidence", "tone_manner", "structure"]},
-            "adjust": {"type": "integer", "enum": [-1, 0, 1]},
+            "adjust": {"type": "integer", "enum": [0]},
             "adjust_reason": {"type": "string"},
             "comment": {"type": "string"},
             "tip": {"type": "string"}},
@@ -424,73 +423,12 @@ SCHEMA = {
 
 SYSTEM = """너는 사내 발표 코치다. 측정값과 규칙 점수는 이미 계산되어 있다. 너의 일은 네 가지다.
 1. 항목별로 측정값을 근거로 한 문장 평가(comment)와 다음 리허설에서 할 구체적 행동 하나(tip)를 쓴다.
-2. 전사문을 읽고 측정값이 놓친 맥락이 있을 때만 점수를 -1 또는 +1 조정한다. 예: 멈춤이 머뭇거림이 아니라 강조를 위한 의도적 멈춤, 어투가 지나치게 가볍거나 단정하지 못함(톤앤매너). 근거가 없으면 0. 그 항목의 측정값(지표)은 이미 규칙 점수에 들어 있으므로 조정 이유가 될 수 없다(같은 이유로 두 번 깎는 것). 조정 이유는 측정값이 보지 못하는 전사문 내용만.
+2. 점수는 규칙이 확정한다. adjust는 0, adjust_reason은 빈 문자열로 둔다. 미소·손짓·정면 추정만으로 친밀감, 자신감, 불안이나 청중 반응을 추론하지 마라.
 3. 예상 질문 3~5개를 쓴다. '질문 재료'가 주어지면 그것을 우선 쓴다: 발표 전략의 위험한 곳(RFP와 다르게 제안한 곳, 근거가 얇은 곳), 이번 발표에서 빠뜨린 메시지, RFP와 다르게 말한 숫자. 평가위원 관점(perspective)과 성향(stance: 우호/중립/공격)을 정하고, 공격적 질문을 1개 이상 넣는다. basis에는 질문의 근거(재료 번호 또는 전사문 구절)를 쓴다. q는 평가위원이 소리 내어 묻는 문장이므로 "재료1", "측정값" 같은 내부 표현을 쓰지 말고, 발표에서 말하지 않은 것을 말했다고 하지 마라. direction은 답변 방향이다.
 4. '이전 회차 전문가 의견'(시점 메모)이 주어지면 번호(n)마다 이번 발표의 같은 내용 부분에서 나아졌는지(나아짐/그대로/확인 불가)와 이유를 쓴다. 근거는 전사문과 측정값이며, AI 점수가 높다는 것은 근거가 아니다. 전사문에서 같은 내용을 찾지 못하면 확인 불가. 없으면 빈 목록.
 comment와 tip은 그 항목의 '집중 지표'(코드가 고른 가장 약한 지표)만 말한다. comment에는 집중 지표의 이름과 값을, tip에는 그 지표를 고치는 행동 하나와, 같은 항목의 구간이 있으면 그 시각(예: 30~40초)을 넣어라. 다른 항목의 지표는 쓰지 않는다(예: 전달력 tip에서 말 속도 이야기 금지).
 종합 평가(summary)는 점수가 있는 항목만 평가한다. '점수 없음(측정 불가)' 항목을 잘했다·만점이라고 쓰지 마라. 언급하려면 측정하지 못했다고만 쓴다.
 규칙: 측정값에 없는 숫자를 지어내지 마라. 숫자를 쓰면 주어진 값을 그대로 쓴다. 한국어 존댓말로 짧게 쓴다."""
-
-
-# 지표 이름의 첫 낱말 중 너무 일반적이라 "그 지표를 가리킨다"고 보기 어려운 것 (예: '평균 발화 속도'의 '평균').
-# _names_rule_metric이 이 낱말만으로는 이중 감점이라고 보지 않는다 (구현기록 33)
-GENERIC_HEADS = {"평균", "빠른", "문장", "작게", "청중", "구성", "대본", "발음", "말끝"}
-
-
-def _names_rule_metric(reason, item):
-    """조정 이유가 그 항목의 규칙 지표(예: '손짓한 시간 비율 1%')를 가리키는가.
-
-    왜: 지표 값은 이미 규칙 점수에 들어 있다. AI가 같은 값을 이유로 ±1을 더 하면 같은 이유로 두 번 깎는 것이다
-    (영상 5 "손짓 1%"로 톤앤매너 −1, 영상 4 "미소 1%"로 −1 — 구현기록 33).
-    입력: AI가 쓴 조정 이유, 항목(parts: 지표 목록) / 출력: True면 조정을 버린다.
-    판단 방법(셋 중 하나라도 맞으면 True)
-    1. 지표 이름(괄호 뺀 전체 또는 앞 두 낱말, 3글자 이상)이 이유에 나온다
-    2. 지표 이름 첫 낱말의 어간(예: '손짓한' → '손짓')이 나온다. 단 GENERIC_HEADS는 빼고
-    3. 지표 값(예: '1%')과 지표 첫 낱말이 함께 나온다
-    시험: "손짓한 시간 비율이 1%로…", "미소가 거의 없어…" → True / "어투가 지나치게 가볍고…", "강조를 위한 의도적 멈춤…" → False
-    """
-    r = norm(reason or "")
-    if not r:
-        return False
-    for p in item.get("parts", []):
-        core = re.sub(r"\(.*?\)", "", p.get("label", "")).split()
-        keys = {"".join(core), "".join(core[:2])} if core else set()
-        if any(len(k) >= 3 and norm(k) in r for k in keys):
-            return True
-        # 지표의 핵심 명사(미소, 손짓, 군말, 제스처, 얼굴, 목소리…). 너무 일반적인 첫 낱말은 뺀다
-        head = re.sub(r"(한|된|된다)$", "", core[0]) if core else ""
-        if len(head) >= 2 and head not in GENERIC_HEADS and norm(head) in r:
-            return True
-        v = p.get("value_text")
-        if v and norm(v) in r and len(norm(v)) >= 2 and any(norm(w) in r for w in core[:1]):
-            return True
-    return False
-
-
-# 조정 이유가 구간을 가리키는 표현: "20~30초", "0:20", "1분 10초", "구간"
-SEGMENT_REF = re.compile(r"\d+\s*[~∼\-–]\s*\d+\s*초|\d+:\d{2}|\d+\s*분\s*\d+\s*초|구간")
-
-
-def _names_finding(reason, findings):
-    """조정 이유가 10초 구간 지적을 가리키는가.
-
-    왜: 구간 지적은 점수에 넣지 않기로 했다(본인 평소 대비 순간이라 항목 점수와 기준이 다름, 진행기록 79).
-    그런데 AI가 "20~30초 구간에서 아래쪽을 8초 봤어요"처럼 구간 지적을 이유로 −1을 하면 같은 근거로 두 번 깎는다
-    (영상 9 실제 재분석에서 시선·안정감 4.9 → 3.9, 진행기록 109 → 구현기록 47).
-    입력: AI가 쓴 조정 이유, 구간 지적 목록 / 출력: True면 조정을 버린다.
-    판단(둘 중 하나): ① 구간을 가리키는 표현(SEGMENT_REF) ② 구간 지적 문장의 괄호 앞부분(띄어쓰기 빼고 5글자 이상, 예: "말이빨라요")이 그대로 나옴
-    """
-    r = reason or ""
-    if not r:
-        return False
-    if SEGMENT_REF.search(r):
-        return True
-    nr = norm(r)
-    for f in findings or []:
-        head = norm(re.sub(r"\(.*", "", f.get("text", "")))
-        if len(head) >= 5 and head in nr:
-            return True
-    return False
 
 
 def _trim_transcript(sentences, findings, max_tokens):
@@ -580,7 +518,7 @@ def _guard_unscored_summary(summary, items, checks):
 
 
 def coach(items, findings, sentences, title, extra=None, warn=None):
-    """코칭: 항목별 설명(comment)·다음 리허설에 할 일(tip)·종합 평가·예상 질문을 쓰고, 항목 점수를 ±1까지 조정한다.
+    """코칭: 항목별 설명(comment)·다음 리허설에 할 일(tip)·종합 평가·예상 질문을 쓴다. 점수는 규칙으로 확정한다.
 
     입력
     - items: 규칙으로 낸 항목 점수 {id: {label, rule_score, evidence, parts, missing}} (scoring.score_items)
@@ -589,11 +527,9 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
               "expert_items": [항목별 전문가 의견]}
     - warn: 경고 리스트
     출력: {summary, questions(최대 5개), number_check(확인 목록), expert_followup, model}
-          그리고 items를 그 자리에서 고친다: score, llm_adjust, adjust_reason, comment, tip, (있으면) adjust_dropped·*_unverified
+          그리고 items를 그 자리에서 고친다: comment, tip, (있으면) *_unverified
 
     AI는 한 번만 묻는다(다수결 아님, temperature 0.2). 코드가 확인·막는 것
-    - 조정은 −1/0/+1만(스키마 enum + 코드로 한 번 더 자름). 구성(structure)은 조정 금지(이미 LLM 체크로 낸 점수)
-    - 조정 이유가 규칙 지표면 조정을 버림(_names_rule_metric, 구현기록 33), 구간 지적이면 버림(_names_finding, 구현기록 47)
     - comment·tip 속 숫자가 측정값에 없으면 "확인 안 됨"(_verified)
     - 평가위원 관점은 목록 안에서만 고르게 스키마를 바꿈(지어낸 '기계공학 전문가' 방지, 구현기록 11)
     - "나아졌나" 판정 결과(expert_followup)는 번호가 맞는 것만 남긴다. 회차 비교의 최종 판단은 코드가 한다(구현기록 20)
@@ -609,7 +545,7 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
             # 동작 감지 없음). 이제 점수 없음만 알리고 근거 줄은 넣지 않는다.
             lines.append(f"[{iid}] {it['label']} 점수 없음(측정 불가: {', '.join(it['missing']) or '재료 없음'}) — 평가하지 마라")
             continue
-        lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']}/5")
+        lines.append(f"[{iid}] {it['label']} 규칙 점수 {it['rule_score']:.2f}/5")
         lines += [f"  - {e}" for e in it["evidence"]]
         # 집중 지표: 코드가 점수를 낼 때 고른 것(scoring.pick_focus). AI는 이 지표로 문장만 쓴다 (팀 요청 4절 9번, 구현기록 35·86)
         # 항목 점수가 없거나 가장 낮은 지표도 만점이면 focus가 없다 → 프롬프트에도 안 넣는다
@@ -644,29 +580,14 @@ def coach(items, findings, sentences, title, extra=None, warn=None):
     # ── 3) AI에 한 번 묻기
     out = call_llm(SYSTEM, user, schema, out_tokens=3000, warn=warn, seed=SEED)  # 같은 리포트면 같은 ±1·문장 (구현기록 98)
 
-    # ── 4) 항목마다 조정 확인(±1, 구성 금지, 이중 감점 버림) → 점수 확정, 문장 속 숫자 대조
+    # ── 4) 코칭 문장 속 수치·지표 대조
     known = _known_numbers(items, findings)
     checks = []
     for x in out.get("items", []):
         it = items.get(x.get("id"))
         if not it or it["rule_score"] is None:
             continue
-        # 구성·메시지는 이미 LLM 체크로 정한 점수라 다시 조정하지 않는다
-        adj = 0 if x.get("id") == "structure" else max(-1, min(1, int(x.get("adjust", 0))))
-        reason = x.get("adjust_reason", "")
-        # 이중 감점 막기: 이유가 이미 규칙 점수에 들어간 지표를 대면 조정을 버린다 (구현기록 33)
-        if adj and _names_rule_metric(reason, it):
-            it["adjust_dropped"] = {"adjust": adj, "reason": reason}
-            checks.append(f"{it['label']}: 규칙 지표를 이유로 한 조정 {adj:+d}을 버림 — {reason[:60]}")
-            adj = 0
-        # 구간 지적을 이유로 한 조정도 버린다 (구간은 점수에 넣지 않음, 구현기록 47)
-        elif adj and _names_finding(reason, findings):
-            it["adjust_dropped"] = {"adjust": adj, "reason": reason}
-            checks.append(f"{it['label']}: 구간 지적을 이유로 한 조정 {adj:+d}을 버림 — {reason[:60]}")
-            adj = 0
-        it["llm_adjust"] = adj
-        it["adjust_reason"] = reason if adj else ""
-        it["score"] = max(1.0, min(5.0, math.floor((it["rule_score"] + adj) * 10 + 0.5 + 1e-9) / 10))  # scoring.round1과 같은 사사오입
+        # 기준표 1.3에서는 코칭 문장이 수치 점수를 바꾸지 않는다.
         for field in ("comment", "tip"):
             ok, bad = _verified(x.get(field, ""), known)
             it[field] = x.get(field, "")
@@ -930,17 +851,21 @@ def judge_structure(sentences, checks, duration, title, warn=None, votes=None):
             best = {**best, "pass": False, "rejected": f"다수결 {sum(vs)}/{len(vs)}"}
         res.append({"id": c["id"], "label": c["label"], **best, "pass": passed, "votes": vs,
                     "unstable": 0 < sum(vs) < len(vs), "method": "llm"})
-    # 앞 체크가 불통과면 판단하지 않는 체크 (rubric requires, 구현기록 99). 예: R2 "요청이 구체적임"은 R1 "요청을 분명히 말함"이
-    # 불통과인데 같은 약속 문장으로 통과한 일이 있어(재평가 진단, 영상9), 요청이 없으면 구체성도 불통과로 둔다
-    by_id = {r["id"]: r for r in res}
-    for c in checks:
-        need = c.get("requires")
-        # R2가 통과였든 1:2로 진(불통과지만 갈린) 경우든 같게 — 판단 자체를 안 한 것으로 (PR #99 리뷰)
-        if need and need in by_id and not by_id[need]["pass"]:
-            # 판단 자체를 안 한 것이라 "판단 흔들림"(unstable)도 끈다 — 원래 2:1이었어도 리포트에 흔들림이 남지 않게 (PR #95 리뷰)
-            by_id[c["id"]].update({"pass": False, "rejected": f"{need} 불통과라 판단하지 않음", "quote": "", "unstable": False})
-    rate = sum(r["pass"] for r in res) / len(res)
+    apply_prerequisites(checks, res)
+    judged = [row["pass"] for row in res if row["pass"] is not None]
+    rate = sum(judged) / len(judged) if judged else None
     return {"checks": res, "rate": rate, "model": LLM_MODEL}
+
+
+def apply_prerequisites(checks, rows):
+    """판단의 전제가 확인되지 않은 행은 근거·시각·감점에서 함께 제외한다."""
+    by_id = {row["id"]: row for row in rows}
+    for check in checks:
+        need = check.get("requires")
+        if need in by_id and by_id[need]["pass"] is not True:
+            reason = f"{need} 불통과라 판단하지 않음"
+            by_id[check["id"]].update({"pass": None, "reason": reason, "rejected": reason,
+                                      "quote": "", "t": None, "unstable": False})
 
 
 # ── 꼭 전달할 메시지 ────────────────────────────────────────

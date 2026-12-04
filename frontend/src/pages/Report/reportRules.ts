@@ -39,33 +39,24 @@ export function problemsInSlide(problems: ReportAlert[], slide: ReportSlideSpan)
 
 // 점수 영역에 보여 줄 "얼마나 늘었나"
 export interface ScoreTrend {
-  // 꺾은선에 찍힌 회차 수 → "3개 회차 비교". 실제 연습 횟수와 다를 수 있어서(기준표가 바뀌었거나 영상만 올린 회차는 빠짐)
-  // "n회 연습"이 아니라 "n개 회차 비교"로 보여 줌 (인서 님 #102 리뷰 2번)
-  pointCount: number;
   previous: { attemptNo: number; diff: number } | null; // 바로 앞 점과의 차이 → "▲ 4점 2회차보다". 없으면 칩 안 보임
-  fromFirst: number | null; // 첫 점과의 차이 → "처음보다 +9점". 없으면 그 글은 안 보임
 }
 
 type ScoredPoint = ReportScorePoint & { total100: number };
 
-// 점수 영역의 "▲ 4점 2회차보다" · "3개 회차 비교 · 처음보다 +9점"
-// history는 서버가 이미 "나란히 둘 수 있는 회차"만 골라서 회차 순으로 줌 → 여기서는 차이만 계산
+// 이번 발표 점수 아래 "▲ 4점 2회차보다"
+// history는 서버가 이미 "나란히 둘 수 있는 회차"만 골라서 회차 순으로 줌 → 여기서는 바로 앞 점과의 차이만 계산
 export function pickScoreTrend(score: ReportScore): ScoreTrend {
-  const pointCount = score.history.length;
   const total = score.total100;
-  if (total === null) return { pointCount, previous: null, fromFirst: null }; // 이번 점수가 없으면 비교할 게 없음
+  if (total === null) return { previous: null }; // 이번 점수가 없으면 비교할 게 없음
 
   // 점수가 있는 점만 (총점이 없는 회차는 비교 대상이 아님). 마지막 점 = 이번 회차
   // `point is ScoredPoint`: "걸러 낸 뒤엔 total100이 number"라고 TS에 알려 줌 → 아래에서 null 검사를 또 안 해도 됨
   const scored = score.history.filter((point): point is ScoredPoint => point.total100 !== null);
   const before = scored.at(-2); // 이번 회차 바로 앞 점. 이번 회차뿐이면 undefined
-  const first = scored[0]; // 점이 하나뿐이면 이번 회차 자신
-
   return {
-    pointCount,
     previous:
       before === undefined ? null : { attemptNo: before.attemptNo, diff: total - before.total100 },
-    fromFirst: first === undefined || first === scored.at(-1) ? null : total - first.total100,
   };
 }
 
@@ -94,13 +85,14 @@ export function pickItemStatus(item: ReportItem): ItemStatus {
 
 // 항목 카드 맨 아래 문장: AI 코치 한마디 + 팁, 그리고 총점에서 뺀 이유 · 못 잰 지표
 export function itemNote(item: ReportItem): string | null {
-  const parts = [item.comment, item.tip];
+  const observableOnly = ['tone_manner', 'confidence', 'structure'].includes(item.key);
+  const parts = observableOnly ? [] : [item.comment, item.tip];
   if (item.score100 === null) {
     parts.push('측정하지 못해 총점에서 빼요.');
   } else {
     if (!item.inTotal) parts.push('총점에는 넣지 않는 참고용 항목이에요.');
-    if (item.unmeasured.length > 0) parts.push(`재지 못한 지표: ${item.unmeasured.join(', ')}`);
   }
+  if (item.unmeasured.length > 0) parts.push(`재지 못한 지표: ${item.unmeasured.join(', ')}`);
   const note = parts.filter((part) => part !== null && part !== '').join(' ');
   return note === '' ? null : note;
 }
@@ -344,3 +336,11 @@ export const COACH_SUGGESTIONS = [
   '말이 빨랐던 곳은 어디예요?',
   '빠뜨린 메시지를 어떻게 넣으면 좋을까요?',
 ];
+
+export function speakingScoreLabel(items: ReportItem[]): string {
+  // 과거 기준표에서는 시선·톤앤매너도 총점에 포함됐다.
+  return items.some((item) => item.inTotal) &&
+    items.every((item) => !item.inTotal || ['speech_rate', 'delivery'].includes(item.key))
+    ? '말하기 점수'
+    : '발표 점수';
+}

@@ -1,5 +1,5 @@
-// 리포트 본문 전체(ReportSections)의 차례 — 고칠 것 → 영상 다시 보기 → 점수 영역 → 접힌 상세 → 다음 연습
-// 점수 영역(이번 발표 점수 · 회차별 종합 점수)은 첫 화면, 영상 다시 보기 아래 (12/3 인서 님 결정, #327 지원 님 요청 시험)
+// 리포트 본문 전체(ReportSections)의 차례 — 이번 발표 점수 · 고칠 것 → 영상 다시 보기 → 접힌 상세 → 다음 연습
+// 이번 발표 점수는 '이번 회차에서 고칠 것' 카드 맨 왼쪽, 회차별 종합 점수는 없음 (12/4 QA 24번 인서 님)
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -36,12 +36,13 @@ function render(defaultOpen: boolean) {
   );
 }
 
-it('화면: 고칠 것 → 영상 다시 보기 → 점수 영역(첫 화면) → 접힌 상세', () => {
+it('화면: 고칠 것(맨 왼쪽 이번 발표 점수) → 영상 다시 보기 → 접힌 상세', () => {
   const html = render(false);
   const order = [
     '이번 회차에서 고칠 것',
-    '발표 영상 다시 보기',
     '이번 발표 점수',
+    '발표 영상 다시 보기',
+    '설득형 기준 · 핵심 결과',
     '자세히 보기',
   ].map((text) => html.indexOf(text));
   expect(order.every((index) => index >= 0)).toBe(true);
@@ -49,4 +50,5 @@ it('화면: 고칠 것 → 영상 다시 보기 → 점수 영역(첫 화면) �
   // 점수 영역은 접힌 상세 안(hidden)이 아니라 바깥
   const hiddenPanel = html.indexOf('hidden=""', html.indexOf('자세히 보기'));
   expect(html.indexOf('이번 발표 점수')).toBeLessThan(hiddenPanel);
+  expect(html).not.toContain('회차별 종합 점수');
 });

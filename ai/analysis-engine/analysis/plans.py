@@ -4,7 +4,7 @@
     리포트에서 그 메시지의 목표와 실제 관측을 나란히 보여 줘야 한다(C9). 고른 목표는 회차에 고정된다 — 백엔드가 회차를 만들 때
     스냅샷을 timeline.coaching_plans로 넘기고, 다시 분석해도 그때 값을 쓴다(지금 고친 선택·대본으로 과거 회차를 바꾸지 않음).
 무엇을:
-  ① suggest: 메시지·그 장 대본·원문 근거 → 행동 후보. 이번 시연 범위는 PAUSE(지원 님 W-J8 coaching_plan.pause_candidates).
+  ① suggest: 메시지·그 장 대본·원문 근거 → 행동 후보. 대사 사이 쉼(PAUSE)과 문장 음량(VOLUME)을 제공한다.
      원문 근거가 발표 건 문서(제안서·RFP·발표 자료)에 실제로 있어야 후보를 낸다 — 연결되지 않은 자료의 인용을 추측하지 않음
   ② attach: 분석이 끝난 리포트의 emphasis(메시지 구간, W-J1)에 selected_plan·plan_observation을 붙이고,
      report.coaching_outcomes[]에 고른 메시지마다 결과 한 줄(정렬 실패·메시지 누락이면 시각 null + 보류 사유).
@@ -89,6 +89,9 @@ def suggest(project, message_id, script_text, source_quote=None, message_text=No
     if not quote or not _grounded(quote, project):
         return empty  # 등록된 원문에서 다시 찾을 수 없는 근거 → 추천하지 않음(C9)
     candidates = coaching_plan.pause_candidates(text, script_text or "", quote)
+    volume = delivery_actions.volume_candidate(text, script_text or "", quote)
+    if volume:
+        candidates.append(volume)
     return {"candidates": candidates, "source_quote": quote,
             "script_quote": candidates[0]["anchor_text"] if candidates else None}
 
@@ -202,7 +205,16 @@ def attach(report, timeline):
             continue
         seen.add(mid)
         mine = [r for r in rows if r.get("message_id") == mid]
-        obs = observe(plan, mid, mine[0] if mine else None, report)
+        if plan["kind"] == "VOLUME":
+            interval = coaching_plan.volume_interval(plan["anchor_text"], report.get("words") or []) if mine else None
+            mine = [r for r in mine if interval and r["t0"] < interval[1] and interval[0] < r["t1"]]
+            if len(mine) != 1:
+                obs = _unavailable("고른 문장의 발화 구간을 하나로 확인할 수 없어요.")
+                mine = []
+            else:
+                obs = delivery_actions.observe_row(plan, mid, mine[0])
+        else:
+            obs = observe(plan, mid, mine[0] if mine else None, report)
         for r in mine:
             r["selected_plan"], r["plan_observation"] = plan, obs
         outcomes.append({"message_id": mid, "selected_plan": plan, "plan_observation": obs,

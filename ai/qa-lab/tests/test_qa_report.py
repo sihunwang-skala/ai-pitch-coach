@@ -105,7 +105,7 @@ class _LQ:
 def test_a_practice_updates_the_record_and_the_report():
     async def run():
         t = Talk("a", _LQ({"틀린 질문?": "틀림"}), "h", "p")
-        t.finish_practice([{"question": "틀린 질문?", "answer": "x", "next": "맞은 질문?", "followup": False},
+        await t.finish_practice([{"question": "틀린 질문?", "answer": "x", "next": "맞은 질문?", "followup": False},
                            {"question": "맞은 질문?", "answer": "y", "next": "꼬리?", "followup": True},
                            {"question": "꼬리?", "answer": "z", "next": ""}], ["시간 없어 못 물은 질문?"])
         await t.wait_grading(5)
@@ -113,12 +113,12 @@ def test_a_practice_updates_the_record_and_the_report():
         assert [x["question"] for x in back["next"]] == ["시간 없어 못 물은 질문?", "틀린 질문?"] or [x["question"] for x in back["next"]] == ["틀린 질문?", "시간 없어 못 물은 질문?"]
         assert [x["question"] for x in back["later"]] == ["맞은 질문?"]                 # the follow-up is not tracked by itself
         assert t.reports[1]["status"] == "ready" and t.reports[1]["unanswered"][-1]["reason"] == "시간이 없어 묻지 못함"
-        t.finish_practice([]); assert t.practices == 1                                # nobody spoke: not a practice
+        await t.finish_practice([]); assert t.practices == 1                                # nobody spoke: not a practice
         store = TalkStore(); store.talks["a"] = t
-        code, body = store.next_round("a", {"add": ["꼬리?"]})
+        code, body = await store.next_round("a", {"add": ["꼬리?"]})
         assert code == 200 and "꼬리?" in [x["question"] for x in body["coming_back"]["next"]]
-        assert store.next_round("a", {"add": [1]})[0] == 422 and store.report("a", 9)[0] == 404
-        assert store.report("a")[1]["practice"] == 1 and store.report("a")[1]["review_state"]["practice"] == 1
+        assert (await store.next_round("a", {"add": [1]}))[0] == 422 and (await store.report("a", 9))[0] == 404
+        assert (await store.report("a"))[1]["practice"] == 1 and (await store.report("a"))[1]["review_state"]["practice"] == 1
     asyncio.run(run())
 
 def test_every_wrong_one_is_asked_before_any_new_question():

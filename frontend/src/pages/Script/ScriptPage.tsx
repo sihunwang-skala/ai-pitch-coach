@@ -1,8 +1,8 @@
 // pages/Script/ScriptPage.tsx — 발표 스크립트 (피그마 v4 · 발표 스크립트)
 // 왼쪽: 장표 목록 / 가운데: 큰 장표 + 스크립트 입력 / 오른쪽: 키워드 반영 + AI 코치(늘 열려 있음) / 아래: 발표 리허설로 가는 버튼
 // AI 코치는 다른 화면의 오른쪽 아래 창과 같은 기능 (components/CoachChat) — 여기서는 카드로 늘 열려 있음
-// 피그마의 '빠진 키워드 넣을 위치 추천'은 AI 코치에게 넣을 장과 문장을 물음. 추천이 없으면 키워드 글자만 넣음 (keywordCheck.ts)
-import { useRef, useState } from 'react';
+// 키워드 반영 카드의 [빠진 키워드 한 번에 넣기]는 빠진 키워드마다 AI 코치에게 넣을 장과 문장을 물어 차례로 넣음. 추천이 없으면 틀 문장 (keywordCheck.ts)
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Menu, MenuItem, PageHero } from '@/components';
 import { queryKeys } from '@/api/queryKeys';
@@ -22,18 +22,20 @@ import {
   type DraftProgress,
 } from '@/queries/script';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
+import { askCoach } from '@/api/coach';
 import {
+  insertSuggestionInto,
   insertSuggestionKey,
-  useAskCoachMutation,
   useInsertSuggestionMutation,
 } from '@/queries/coach';
-import type { CoachSuggestion, ScriptKeyword, ScriptRewriteMode, ScriptView } from '@/types/api';
+import type { ScriptRewriteMode, ScriptView } from '@/types/api';
 import { parseId } from '@/utils/params';
 import { CoachingPlanSection } from './components/CoachingPlanSection';
 import { EditorCard, type InsertedText } from './components/EditorCard';
-import { KeywordCheckCard } from './components/KeywordCheckCard';
+import { KeywordCheckCard, type InsertAllProgress } from './components/KeywordCheckCard';
 import { getInsertBlockReason } from './insertGuard';
-import { keywordQuestion, toAdvice, type KeywordAdvice } from './keywordCheck';
+import { describeInsertAll } from './keywordCheck';
+import { missingKeywords, runInsertAll } from './insertAll';
 import { ScriptLoading } from './components/ScriptLoading';
 import { SlideList } from './components/SlideList';
 import { MAX_DRAFT_SLIDES, describeDraft } from './draftBlank';
@@ -74,7 +76,8 @@ export function ScriptPageSkeleton({ proposalId }: { proposalId: number }) {
 export function ScriptPage() {
   const proposalId = parseId(useParams().proposalId);
   if (proposalId === null) return <NotFoundPage />;
-  return <Script proposalId={proposalId} />;
+  // 제안이 바뀌면 새로 그림 — 앞 제안에서 가던 일(빠진 키워드 한 번에 넣기)이 뒤 제안 화면에 이어지지 않게 (#414 지원 님 1)
+  return <Script key={proposalId} proposalId={proposalId} />;
 }
 
 function Script({ proposalId }: { proposalId: number }) {
@@ -102,13 +105,22 @@ function Script({ proposalId }: { proposalId: number }) {
   const rewrite = useRewriteSlideMutation(proposalId);
   // 빠진 키워드 넣기 — AI 코치에게 넣을 장과 문장을 묻고(오른쪽 코치 카드와 같은 근거 회차), 넣는 길은 코치의 [스크립트에 넣기]와 같음
   // (최신 글을 받아 after 뒤 또는 장 끝에 넣고 저장). 하루 한도는 AI 코치 질문과 같이 셈
-  const askKeyword = useAskCoachMutation(proposalId, coachBasis?.attemptId ?? null);
-  const [keywordAdvice, setKeywordAdvice] = useState<KeywordAdvice | null>(null); // 마지막으로 물은 키워드의 추천
   const insertKeyword = useInsertSuggestionMutation(proposalId);
   // 방금 키워드 카드에서 넣은 문장 — 그 장 입력 칸이 커서를 넣은 문장 끝에 둠. polish면 '다듬어 주세요' 한 줄도 (EditorCard)
   // id: 같은 문장을 또 넣어도 다시 커서를 옮기게. 다른 장으로 가면 지움
   const [inserted, setInserted] = useState<InsertedText | null>(null);
-  const [isInsertingKeyword, setIsInsertingKeyword] = useState(false); // 넣기 전 저장을 기다리는 중
+  // 빠진 키워드 한 번에 넣기 진행 (넣기 전 저장을 기다리는 동안도 0/N). 가는 동안 다른 넣기를 막으려고 ref로도 들고 있음
+  const [insertAll, setInsertAll] = useState<InsertAllProgress | null>(null);
+  const insertingAll = useRef(false);
+  // 이 화면이 떠 있는지 — 떠나면(다른 화면 · 다른 제안) 한 번에 넣기는 온 답을 버리고 멈춤
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const [insertAllResult, setInsertAllResult] = useState<string | null>(null);
   // 넣기(코치 · 키워드)가 겹치지 않게 (#257 은주 님 2) — 가는 중인 넣기 수(화면을 다시 그릴 때)와,
   // 코치 넣기가 저장을 기다리는 동안(handleBeforeCoachInsert)을 ref로. 막을 때는 queryClient에서 바로 셈
   const queryClient = useQueryClient();
@@ -161,10 +173,11 @@ function Script({ proposalId }: { proposalId: number }) {
   // AI 코치가 추천 문장을 넣기 직전 — 쓰던 글이 먼저 저장돼 있어야 넣은 글과 서로 덮어쓰지 않음
   // [스크립트에 넣기]를 누르면 입력 칸에서 나가면서 저장이 시작됨 → 그 저장과 앞 장들의 가는 중인 저장이 모두 끝나기를 기다림
   // 다른 넣기(코치 · 키워드)가 가는 중이면 막음 — 둘 다 "최신 글 받기 → 저장"이라 늦게 끝난 쪽이 앞 문장을 덮음 (#257 은주 님 2)
-  // 키워드 넣기도 이 함수를 거침 (자기 자신은 isInsertingKeyword로 따로 막음)
+  // 빠진 키워드 한 번에 넣기도 시작할 때 이 함수를 거침 (가는 동안은 insertingAll로 다른 넣기를 막음)
   async function handleBeforeCoachInsert() {
     const isInserting =
       coachPreparing.current ||
+      insertingAll.current ||
       queryClient.isMutating({ mutationKey: insertSuggestionKey(proposalId) }) > 0;
     const blocked = getInsertBlockReason(isRewriting, isInserting);
     if (blocked !== null) throw new Error(blocked);
@@ -178,45 +191,63 @@ function Script({ proposalId }: { proposalId: number }) {
     }
   }
 
-  // '키워드 반영' 카드의 [넣을 문장 추천] — 한 번에 한 키워드만. 실패하면 그 문구와 함께 키워드 글자만 넣는 길을 남김
-  function handleAskKeyword(keyword: ScriptKeyword) {
-    if (askKeyword.isPending) return;
+  // '키워드 반영' 카드의 [빠진 키워드 한 번에 넣기] (12/4 QA 3번) — 빠진 키워드마다 차례로 코치에게 묻고 넣음
+  // 쓰던 글을 먼저 저장한 뒤 시작. 넣는 동안은 입력 칸을 읽기 전용으로 두어(EditorCard isInserting) 넣은 글을 덮지 않게
+  // 추천 문장이 없거나 키워드가 빠졌거나 묻기에 실패하면 틀 문장 (pickKeywordInsert). 넣기 길은 코치의 [스크립트에 넣기]와 같음
+  async function handleInsertAll() {
+    if (insertingAll.current || isRewriting) return;
+    const startId = proposalId; // 시작한 제안 — 묻기·저장은 끝까지 이 제안에만 (#414 지원 님 1)
+    const attemptId = coachBasis?.attemptId ?? null;
+    const scriptKey = queryKeys.script(startId);
+    const loaded = script;
+    if (loaded === undefined) return;
+    const latest = () => queryClient.getQueryData<ScriptView>(scriptKey) ?? loaded;
+    if (missingKeywords(latest()).length === 0) return;
     setKeywordError(null);
-    setKeywordAdvice({ keywordId: keyword.id, status: 'asking' });
-    askKeyword.mutate(keywordQuestion(keyword.text), {
-      onSuccess: (answer) => setKeywordAdvice(toAdvice(keyword.id, answer)),
-      onError: (cause) =>
-        setKeywordAdvice({ keywordId: keyword.id, status: 'none', message: cause.message }),
-    });
-  }
-
-  // '키워드 반영' 카드의 [넣기] · [N장에 넣기] — 추천 문장(없으면 키워드 글자)을 넣고 저장 (AI 코치의 [스크립트에 넣기]와 같은 길)
-  // 버튼을 누르면 입력 칸에서 나가면서 쓰던 글의 저장이 먼저 시작됨 → 가는 중인 저장이 모두 끝난 뒤 서버의 최신 글에 넣음
-  // polish: 틀 문장(키워드만 넣기)이라 넣은 뒤 다듬어 달라고 알림. 코치 추천 문장은 이미 문장이라 커서만 옮김
-  async function handleInsertKeyword(suggestion: CoachSuggestion, polish: boolean) {
-    if (isInsertingKeyword || insertKeyword.isPending) return;
-    setKeywordError(null);
+    setInsertAllResult(null);
     insertKeyword.reset();
-    setIsInsertingKeyword(true);
+    setInsertAll({ done: 0, total: missingKeywords(latest()).length }); // 버튼을 바로 끔 (저장을 기다리는 동안 두 번 눌리지 않게)
     try {
       await handleBeforeCoachInsert();
     } catch (cause) {
-      setKeywordError(cause instanceof Error ? cause.message : '키워드를 넣지 못했어요.');
+      if (alive.current) {
+        setInsertAll(null);
+        setKeywordError(cause instanceof Error ? cause.message : '키워드를 넣지 못했어요.');
+      }
       return;
-    } finally {
-      setIsInsertingKeyword(false);
     }
-    insertKeyword.mutate(suggestion, {
-      onSuccess: () => {
-        setKeywordAdvice(null);
-        handleSelect(suggestion.slideNo); // 넣은 장을 보여 줌
-        setInserted({ slideNo: suggestion.slideNo, text: suggestion.text, polish, id: Date.now() });
-      },
-    });
+    if (!alive.current) return;
+    insertingAll.current = true;
+    try {
+      // 쓰던 글의 저장이 끝난 뒤의 최신 스크립트로 빠진 키워드를 다시 셈 (runInsertAll 안에서)
+      const outcome = await runInsertAll({
+        latest,
+        ask: (question) => askCoach(startId, attemptId, question),
+        insert: async (suggestion) => {
+          await queryClient.cancelQueries({ queryKey: scriptKey });
+          const saved = await insertSuggestionInto(startId, suggestion);
+          queryClient.setQueryData(scriptKey, saved);
+          return saved;
+        },
+        isCancelled: () => !alive.current,
+        currentNo: current?.slideNo ?? 1,
+        onProgress: (done, total) => setInsertAll({ done, total }),
+      });
+      if (outcome.cancelled) return;
+      setInsertAllResult(describeInsertAll(outcome.result));
+      // 처음 넣은 장을 보여 주고 넣은 문장 끝에 커서를 둠 (틀 문장이면 '다듬어 주세요')
+      if (outcome.first !== null) {
+        handleSelect(outcome.first.slideNo);
+        setInserted({ ...outcome.first, id: Date.now() });
+      }
+    } finally {
+      insertingAll.current = false;
+      if (alive.current) setInsertAll(null);
+    }
   }
 
   // 넣는 중 (키워드 넣기 준비 · 코치나 키워드 넣기가 가는 중) — 'AI로 고치기'와 키워드 넣기 버튼을 끔 (#257 은주 님 1)
-  const isInsertBusy = isInsertingKeyword || runningInserts > 0;
+  const isInsertBusy = insertAll !== null || runningInserts > 0;
 
   // 서버는 저장된 글을 고침 → 쓰던 글이 저장 전이면 먼저 저장하고 고침. 고친 글은 저장하지 않고 돌려주기만 함
   // 실패하면 null (문구는 아래 errorMessage가 보여 줌). 잘렸거나 거의 안 줄었으면 안내(notice)를 같이 줌
@@ -372,14 +403,12 @@ function Script({ proposalId }: { proposalId: number }) {
           <div className={styles.side}>
             <KeywordCheckCard
               keywords={keywords}
-              slides={slides}
-              currentNo={current.slideNo}
-              advice={keywordAdvice}
               hasReport={coachBasis !== null}
+              progress={insertAll}
               isBusy={isInsertBusy || isRewriting}
-              errorMessage={keywordError ?? insertKeyword.error?.message ?? null}
-              onAsk={handleAskKeyword}
-              onInsert={(suggestion, polish) => void handleInsertKeyword(suggestion, polish)}
+              resultMessage={insertAllResult}
+              errorMessage={keywordError}
+              onInsertAll={() => void handleInsertAll()}
             />
             {/* AI 코치 카드 자리 — 가운데 카드 높이에 맞춰 남는 만큼. 회차 목록을 받은 뒤에 그림 (근거 회차가 바뀌면 대화가 새로 시작돼서) */}
             <div className={styles.coach}>

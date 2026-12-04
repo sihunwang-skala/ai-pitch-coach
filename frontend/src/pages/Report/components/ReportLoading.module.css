@@ -189,23 +189,6 @@
   gap: var(--space-1);
 }
 
-.scoreRow {
-  display: grid;
-  grid-template-columns: var(--size-score-card) minmax(0, 1fr);
-  gap: var(--space-6);
-}
-
-.scoreCard {
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2-5); /* 제목 · 도넛 · 칩 · 한 줄이 카드 높이 안에 들어가게 */
-  height: var(--size-score-card);
-}
-
-.chartCard {
-  height: var(--size-score-card);
-}
-
 .itemsCard {
   flex-direction: row;
   flex-wrap: wrap;
@@ -318,34 +301,6 @@
   width: 400px;
   max-width: 100%;
   height: 10px;
-}
-
-.boneScoreTitle {
-  width: 212px;
-  max-width: 100%;
-  height: 12px;
-}
-
-.boneScoreChip {
-  width: 112px;
-  height: 24px;
-  border-radius: var(--radius-item);
-}
-
-.boneScoreNote {
-  width: 95px;
-  height: 9px;
-}
-
-.boneDonut {
-  flex-shrink: 0; /* 눌려서 타원이 되지 않게 */
-  width: var(--size-score-donut);
-  height: var(--size-score-donut);
-}
-
-.boneChart {
-  flex: 1;
-  border-radius: var(--radius-item);
 }
 
 .boneItem {
@@ -679,7 +634,6 @@
 
 @media (max-width: 1100px) {
   .videoRow,
-  .scoreRow,
   .evaluatorRow,
   .talkRow {
     grid-template-columns: minmax(0, 1fr);

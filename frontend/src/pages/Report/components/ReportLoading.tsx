@@ -1,6 +1,6 @@
 // pages/Report/components/ReportLoading.tsx — 분석 중인 회차의 발표 리포트 자리 (피그마 v4 '리포트 · 발표 리포트 (불러오는 중)')
 // 맨 위 카드: '리포트 만드는 중' + 작은 단계 줄(✓ 받아쓰기 — ② 지표 확인하는 중 — ③ 리포트 만들기) + 그동안 할 일 버튼
-// 그 아래: 리포트 카드들이 들어갈 자리를 회색으로 일렁이게 보여 줌 (영상 다시 보기 · 점수 · 항목별 점수 · 다음 연습 배너)
+// 그 아래: 리포트 카드들이 들어갈 자리를 회색으로 일렁이게 보여 줌 (영상 다시 보기 · 항목별 점수 · 다음 연습 배너)
 // 리포트는 엔진에서 몇 분 걸려서, 기다리는 동안 질의응답 연습이나 스크립트 다듬기로 넘어갈 수 있게 함
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -192,23 +192,6 @@ export function ReportSkeleton() {
           <span className={`${skeleton.bone} ${styles.boneTick} ${styles.toEnd}`} />
         </div>
         <span className={`${skeleton.bone} ${styles.bonePlayLine}`} />
-      </div>
-
-      {/* 점수: 왼쪽 도넛 카드 + 오른쪽 회차별 점수 그래프 */}
-      <div className={styles.scoreRow}>
-        <div className={`${styles.card} ${styles.scoreCard}`}>
-          <span className={`${skeleton.bone} ${styles.boneScoreTitle}`} />
-          <span className={`${skeleton.bone} ${styles.boneDonut}`} />
-          <span className={`${skeleton.bone} ${styles.boneScoreChip}`} />
-          <span className={`${skeleton.bone} ${styles.boneScoreNote}`} />
-        </div>
-        <div className={`${styles.card} ${styles.chartCard}`}>
-          <div className={styles.cardHead}>
-            <span className={`${skeleton.bone} ${styles.boneSmallTitle}`} />
-            <span className={`${skeleton.bone} ${styles.boneLegend}`} />
-          </div>
-          <span className={`${skeleton.bone} ${styles.boneChart}`} />
-        </div>
       </div>
 
       {/* 항목별 점수: 접힌 한 줄 (제목 · 항목 칩 다섯 · 오른쪽 안내) */}
