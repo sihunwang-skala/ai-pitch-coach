@@ -27,15 +27,16 @@
   color: var(--color-primary);
 }
 
-/* 큰 제목 공통 — 굵게, 자간 좁게 */
+/* 큰 제목 공통 — 제목 글꼴(Wanted Sans), 굵게, 자간 좁게 */
 .heroTitle,
 .sectionTitle,
 .onecue,
 .statement,
 .ctaTitle {
   margin: 0;
+  font-family: var(--font-family-display);
   font-weight: var(--font-weight-heavy);
-  letter-spacing: -0.045em;
+  letter-spacing: -0.025em; /* 이 글꼴은 기본 자간이 좁아서 Noto보다 덜 좁힘 */
 }
 
 .dot {
@@ -680,6 +681,7 @@
 
 .bigCount {
   margin: 0;
+  font-family: var(--font-family-display);
   font-size: var(--font-landing-big);
   font-weight: var(--font-weight-heavy);
   font-variant-numeric: tabular-nums;

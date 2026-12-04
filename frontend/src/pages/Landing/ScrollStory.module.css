@@ -66,6 +66,7 @@
 
 .title {
   margin: 0;
+  font-family: var(--font-family-display);
   font-size: var(--font-landing-step);
   font-weight: var(--font-weight-heavy);
   line-height: 1.3;
