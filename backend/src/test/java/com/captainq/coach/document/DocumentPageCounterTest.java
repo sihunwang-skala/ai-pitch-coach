@@ -6,15 +6,20 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
+import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -60,6 +65,50 @@ class DocumentPageCounterTest {
         counter.count("발표.pptx", path);
 
         assertThat(Files.readAllBytes(path)).isEqualTo(pptx);
+    }
+
+    @Test
+    void 한글_컨테이너는_검증하고_페이지_수는_비워둠() throws IOException {
+        assertThat(counter.count("제안서.hwp", file(hwp(0, true)))).isNull();
+        assertThat(counter.count("제안서.hwpx", file(hwpx("application/hwp+zip", true)))).isNull();
+
+        assertBroken("잠김.hwp", hwp(2, true));
+        assertBroken("본문없음.hwp", hwp(0, false));
+        assertBroken("틀린형식.hwpx", hwpx("application/zip", true));
+        assertBroken("본문없음.hwpx", hwpx("application/hwp+zip", false));
+        assertBroken("이름만.hwpx", "plain text".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private byte[] hwp(int flags, boolean hasBody) throws IOException {
+        try (POIFSFileSystem filesystem = new POIFSFileSystem();
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] header = new byte[256];
+            byte[] signature = "HWP Document File".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(signature, 0, header, 0, signature.length);
+            header[36] = (byte) flags;
+            filesystem.getRoot().createDocument("FileHeader", new ByteArrayInputStream(header));
+            if (hasBody) {
+                filesystem.getRoot().createDirectory("BodyText")
+                        .createDocument("Section0", new ByteArrayInputStream(new byte[]{1, 2, 3}));
+            }
+            filesystem.writeFilesystem(output);
+            return output.toByteArray();
+        }
+    }
+
+    private byte[] hwpx(String mime, boolean hasBody) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry("mimetype"));
+            zip.write(mime.getBytes(StandardCharsets.US_ASCII));
+            zip.closeEntry();
+            if (hasBody) {
+                zip.putNextEntry(new ZipEntry("Contents/section0.xml"));
+                zip.write("<section/>".getBytes(StandardCharsets.US_ASCII));
+                zip.closeEntry();
+            }
+        }
+        return output.toByteArray();
     }
 
     private void assertBroken(String fileName, byte[] content) throws IOException {

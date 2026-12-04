@@ -8,6 +8,8 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.openxml4j.opc.PackageAccess;
+import org.apache.poi.poifs.filesystem.DirectoryNode;
+import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
@@ -15,7 +17,13 @@ import org.openxmlformats.schemas.officeDocument.x2006.extendedProperties.CTProp
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * 올린 문서의 쪽·장 수를 셈 (자료 올리기의 "올림 · 18장"). 11/11에 정한 대로 엔진을 부르지 않고 백엔드가 직접 셈.
@@ -28,6 +36,11 @@ import java.nio.file.Path;
 @Component
 public class DocumentPageCounter {
 
+    private static final byte[] HWP_SIGNATURE = "HWP Document File".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] HWPX_MIME = "application/hwp+zip".getBytes(StandardCharsets.US_ASCII);
+    private static final Pattern HWP_SECTION = Pattern.compile("Section[0-9]+");
+    private static final Pattern HWPX_SECTION = Pattern.compile("Contents/section[0-9]+\\.xml");
+
     /**
      * 쪽·장 수. 셀 수 없으면 null (docx는 Word가 저장할 때 적어 둔 쪽 수만 알 수 있어서 없을 수 있음).
      * pptx는 숨긴 슬라이드를 빼고 셈 — 엔진도 숨긴 슬라이드를 빼고 장 번호를 매김
@@ -37,7 +50,7 @@ public class DocumentPageCounter {
     }
 
     Integer parse(String fileName, Path content) {
-        String lowerName = fileName.toLowerCase();
+        String lowerName = fileName.toLowerCase(Locale.ROOT);
         try {
             if (lowerName.endsWith(".pdf")) {
                 return countPdfPages(content);
@@ -48,10 +61,57 @@ public class DocumentPageCounter {
             if (lowerName.endsWith(".docx")) {
                 return readDocxPages(content);
             }
+            if (lowerName.endsWith(".hwp")) {
+                validateHwp(content);
+            } else if (lowerName.endsWith(".hwpx")) {
+                validateHwpx(content);
+            }
         } catch (IOException | InvalidFormatException | RuntimeException e) { // POI는 망가진 zip·XML을 RuntimeException으로도 던짐
             throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
         }
         return null; // .hwp·.hwpx — 쪽 수를 셀 수 없어서 null ("올림"만 보임). 글은 엔진이 뽑음
+    }
+
+    private void validateHwp(Path content) throws IOException {
+        try (POIFSFileSystem filesystem = new POIFSFileSystem(content.toFile(), true)) {
+            DirectoryNode root = filesystem.getRoot();
+            try (var header = root.createDocumentInputStream("FileHeader")) {
+                byte[] prefix = header.readNBytes(40);
+                // 암호(0x02), 배포용(0x04)은 엔진에서도 읽을 수 없다.
+                if (prefix.length != 40 || !Arrays.equals(prefix, 0, HWP_SIGNATURE.length,
+                        HWP_SIGNATURE, 0, HWP_SIGNATURE.length) || (prefix[36] & 0x06) != 0) {
+                    throw new IOException("Invalid or unsupported HWP header");
+                }
+            }
+            if (!(root.getEntry("BodyText") instanceof DirectoryNode body)
+                    || body.getEntryNames().stream().noneMatch(name -> HWP_SECTION.matcher(name).matches() && isDocument(body, name))) {
+                throw new IOException("Missing HWP body");
+            }
+        }
+    }
+
+    private boolean isDocument(DirectoryNode directory, String name) {
+        try {
+            return directory.getEntry(name).isDocumentEntry();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private void validateHwpx(Path content) throws IOException {
+        try (ZipFile archive = new ZipFile(content.toFile())) {
+            ZipEntry mime = archive.getEntry("mimetype");
+            if (mime == null || mime.getSize() != HWPX_MIME.length
+                    || archive.stream().noneMatch(entry -> !entry.isDirectory() && entry.getSize() > 0
+                            && HWPX_SECTION.matcher(entry.getName()).matches())) {
+                throw new IOException("Missing HWPX media type or document body");
+            }
+            try (var mimeStream = archive.getInputStream(mime)) {
+                if (!Arrays.equals(mimeStream.readNBytes(HWPX_MIME.length + 1), HWPX_MIME)) {
+                    throw new IOException("Invalid HWPX media type");
+                }
+            }
+        }
     }
 
     private Integer countPdfPages(Path content) throws IOException {

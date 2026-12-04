@@ -209,7 +209,7 @@ public final class DocumentWorker {
     private static String extension(String name) {
         if (name == null) return "";
         String lower = name.toLowerCase(Locale.ROOT);
-        for (String ext : List.of(".pdf", ".pptx", ".docx", ".txt", ".md")) {
+        for (String ext : List.of(".pdf", ".pptx", ".docx", ".hwp", ".hwpx", ".txt", ".md")) {
             if (lower.endsWith(ext)) return ext;
         }
         return "";
@@ -222,7 +222,7 @@ public final class DocumentWorker {
             String suffix = args[2];
             Path input = Path.of(args[3]);
             if (Files.size(input) > ("script".equals(job) ? MAX_SCRIPT_BYTES : 300L * MIB)) return 1;
-            if (suffix.equals(".docx") || suffix.equals(".pptx")) inspectPackage(input);
+            if (suffix.equals(".docx") || suffix.equals(".pptx") || suffix.equals(".hwpx")) inspectPackage(input);
             Object value = switch (job) {
                 case "count" -> {
                     Integer count = new DocumentPageCounter().parse(suffix, input);
