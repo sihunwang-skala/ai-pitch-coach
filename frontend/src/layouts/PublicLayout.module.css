@@ -19,6 +19,13 @@
   outline-offset: var(--focus-width);
 }
 
+/* 오른쪽 묶음 */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
 /* 로그인 — 반투명 버튼 (피그마 v3-C) */
 .link {
   padding: var(--space-2) var(--space-4);
@@ -42,4 +49,67 @@
 .cta:focus-visible {
   outline: var(--focus-width) solid var(--color-on-primary);
   outline-offset: var(--focus-width);
+}
+
+/* 랜딩 밝은 헤더 (팀 시안 v4) — 회색 메뉴 글자, 로그인은 글자만, 시작하기는 검정 알약 */
+.light {
+  gap: 18px;
+}
+
+.nav.light {
+  gap: 28px;
+}
+
+.light .navLink {
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-landing-ink-2);
+}
+
+.light .navLink:hover {
+  color: var(--color-text);
+}
+
+.light .navLink:focus-visible,
+.light .link:focus-visible,
+.light .cta:focus-visible {
+  outline-color: var(--color-primary);
+}
+
+.light .link {
+  padding: 0;
+  background: none;
+  font-size: var(--font-lead);
+  font-weight: var(--font-weight-regular);
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.light .cta {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--color-text);
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  color: var(--color-on-primary);
+  transition: background-color 200ms;
+}
+
+.light .cta:hover {
+  background: var(--color-landing-ink-hover);
+}
+
+/* 휴대폰 밝은 헤더 — 랜딩 칸 메뉴(이용 흐름 · 기능)만 숨기고 요금은 남김 */
+@media (max-width: 720px) {
+  .light .navSection {
+    display: none;
+  }
+
+  .nav.light {
+    gap: var(--space-3);
+  }
 }

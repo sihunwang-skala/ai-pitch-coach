@@ -1,0 +1,122 @@
+/* 처음 화면 녹화 영상 — 흰 브라우저 창 + 아래 지금 화면 알약 줄 (팀 시안 v4) */
+.tour {
+  width: 100%;
+}
+
+.stage {
+  margin-top: var(--space-landing-hero-stage);
+  perspective: 1800px;
+}
+
+.frame {
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-landing-line);
+  border-radius: var(--radius-landing-frame);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-landing-frame);
+  transform-origin: 50% 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 var(--space-3-5);
+  border-bottom: var(--border-width) solid var(--color-landing-line);
+  background: var(--color-landing-bar);
+}
+
+.bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-landing-dot);
+}
+
+.video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--color-surface);
+}
+
+/* 지금 영상이 어느 화면인지 — 지난 화면은 회색, 지금 화면은 흰 알약 */
+.route {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) 0;
+  margin: var(--space-4-5) 0 0;
+  padding: 0 0 var(--space-8);
+  list-style: none;
+}
+
+.stop {
+  display: flex;
+  align-items: center;
+}
+
+/* 단계 사이 화살표 — 알약 밖, 옅은 회색 */
+.arrow {
+  margin: 0 var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--color-landing-dot);
+}
+
+.pill {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-base);
+  color: var(--color-text-muted);
+  transition:
+    color 300ms,
+    background-color 300ms,
+    box-shadow 300ms;
+}
+
+.pillDone {
+  color: var(--color-text-sub);
+}
+
+.pillOn {
+  background: var(--color-surface);
+  box-shadow: 0 0 0 var(--border-width) var(--color-landing-line);
+  color: var(--color-text);
+}
+
+/* 스크롤 연출 — 처음엔 12도 뒤로 누워 있다가 화면 반쯤 내리면 똑바로 */
+@supports (animation-timeline: scroll()) {
+  .frame {
+    animation: stand-up linear both;
+    animation-timeline: scroll(nearest);
+    animation-range: 0 55vh;
+  }
+}
+
+@keyframes stand-up {
+  from {
+    transform: rotateX(12deg) scale(0.95);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame {
+    animation: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .pill {
+    padding: 5px 8px;
+    font-size: var(--font-sm);
+  }
+
+  .arrow {
+    margin: 0;
+  }
+}

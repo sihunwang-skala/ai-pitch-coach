@@ -106,6 +106,10 @@
 
   /* 글자 */
   --font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-family-landing:
+    'Pretendard Variable', Pretendard, system-ui, -apple-system, sans-serif; /* 랜딩 · 요금 본문 · 버튼 — Pretendard */
+  --font-family-display:
+    'Wanted Sans Variable', 'Wanted Sans', var(--font-family-landing); /* 랜딩 큰 제목 — Wanted Sans */
   --font-2xs: 10px; /* 단계 번호 */
   --font-xs: 11px; /* 프로필 역할·이메일 */
   --font-sm: 12px; /* 칩·안내 문구 */
@@ -189,21 +193,46 @@
   --export-print-zoom: 0.63; /* PDF: 1100px 문서를 A4 본문 너비(186mm ≈ 703px)에 맞게 줄임. 0.63 = 693px로 여유 (0.64는 704px라 1px 넘침) */
 
   /* 랜딩 페이지 (피그마 v3-C, 1440 기준) */
-  --size-landing-hero: 860px; /* 처음 화면 배경 높이 */
-  --color-landing-hero: #3d7c86; /* 처음 화면 배경 그라데이션 가운데 */
-  --size-landing-q: 748px; /* 배경 유리 Q (흐리게) */
-  --space-landing-x: 120px; /* 본문 좌우 여백 */
-  --space-landing-section: 96px; /* 칸 위아래 여백 */
-  --space-landing-gap: 44px; /* 칸 제목과 카드 사이 */
-  --font-landing-hero: 54px; /* 처음 화면 큰 제목 */
-  --font-landing-lead: 19px; /* 처음 화면 설명 */
-  --font-landing-title: 36px; /* 칸 제목 */
-  --font-landing-card: 22px; /* 단계·기능 카드 제목 */
-  --size-landing-demo: 1040px; /* 흐름 데모 너비 */
-  --size-landing-stage: 300px; /* 흐름 데모 장면 높이 */
-  --radius-landing-preview: 28px; /* 흐름 데모 · 시작하기 띠 모서리 */
-  --size-pricing-card: 380px; /* 요금 카드 너비 */
-  --size-pricing-bg: 700px; /* 요금 화면 배경 높이 */
+  /* 랜딩 (팀 시안 v4 바탕) */
+  --color-landing-bg: #f6f6f4; /* 랜딩 바탕 (옅은 회색) */
+  --color-landing-line: #e3e3df; /* 랜딩 칸 경계 · 창 테두리 */
+  --color-landing-dot: #c8cbcd; /* 창 맨 위 동그라미 · 꺼진 점 · 테두리 버튼 */
+  --color-landing-bar: #fbfbfa; /* 브라우저 창 맨 윗줄 */
+  --color-landing-ink-2: #3b3f42; /* 랜딩 헤더 메뉴 글자 */
+  --color-landing-ink-hover: #2a2e31; /* 검정 버튼에 마우스 올렸을 때 */
+  --color-landing-accent-light: #7cc2c4; /* 검정 바탕 위 청록 강조 */
+  --color-landing-final-sub: #9aa0a4; /* 검정 바탕 위 설명 */
+  --color-landing-footer: #6c7276; /* 바닥글 글자 */
+  --color-landing-footer-line: #23272a; /* 바닥글 위 선 */
+  --color-intro-bg-center: #103840; /* 인트로 바탕 가운데 */
+  --color-intro-bg-mid: #071d22; /* 인트로 바탕 중간 */
+  --color-intro-bg-edge: #030c0e; /* 인트로 바탕 가장자리 */
+  --color-intro-mint: #a6e3e0; /* 인트로 꼬리질문 알약 · '원큐에' 글자 시작 */
+  --color-intro-gold: #e9c58f; /* 인트로 '원큐에' 글자 끝 */
+  --color-intro-text: #f4fbfb; /* 인트로 글자 */
+  --ease-landing: cubic-bezier(0.16, 1, 0.3, 1); /* 랜딩 움직임 (빨리 출발해 부드럽게 멈춤) */
+  --font-weight-semibold: 600; /* 랜딩 버튼 · 작은 제목 */
+  --font-weight-heavy: 800; /* 랜딩 큰 제목 */
+  --font-landing-intro: clamp(22px, 3.2vw, 40px); /* 인트로 글자 */
+  --font-landing-intro-piece: clamp(14px, 1.5vw, 18px); /* 인트로 흩어진 준비 알약 */
+  --size-landing-intro-q: clamp(160px, 30vmin, 280px); /* 인트로 유리 Q 너비 */
+  --font-landing-hero: clamp(40px, 6vw, 84px); /* 처음 화면 큰 제목 */
+  --font-landing-statement: clamp(28px, 4.2vw, 56px); /* 한 문장 */
+  --font-landing-section: clamp(32px, 4.2vw, 52px); /* 칸 제목 */
+  --font-landing-final: clamp(36px, 5.6vw, 72px); /* 마지막 칸 제목 */
+  --font-landing-step: 30px; /* 이용 흐름 단계 제목 */
+  --font-landing-tile: 22px; /* 기능 카드 제목 */
+  --font-landing-body: 17px; /* 랜딩 설명 글 */
+  --size-landing-wrap: 1160px; /* 랜딩 본문 너비 */
+  --size-landing-nav: 64px; /* 랜딩 밝은 헤더 높이 */
+  --font-landing-logo: 18px; /* 랜딩 헤더 '원큐' */
+  --space-landing-hero-stage: 68px; /* 처음 화면 버튼과 영상 사이 */
+  --radius-landing-frame: 14px; /* 브라우저 창 모서리 */
+  --radius-landing-tile: 20px; /* 기능 카드 모서리 */
+  --shadow-landing-frame:
+    0 1px 0 rgba(0, 0, 0, 0.02), 0 40px 80px -40px rgba(17, 19, 20, 0.28); /* 브라우저 창 그림자 */
+  --size-pricing-plans: 820px; /* 요금 카드 둘 너비 */
+  --font-pricing-price: 36px; /* 요금 카드 가격 */
 
   /* 계정 설정 · 알림 설정 */
   --size-switch-w: 44px; /* 켜고 끄는 스위치 너비 */

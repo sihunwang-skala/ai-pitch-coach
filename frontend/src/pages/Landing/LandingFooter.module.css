@@ -1,0 +1,32 @@
+/* 검정 바닥글 — 랜딩 · 요금 */
+.footer {
+  border-top: var(--border-width) solid var(--color-landing-footer-line);
+  background: var(--color-text);
+  font-size: var(--font-base);
+  color: var(--color-landing-footer);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: min(var(--size-landing-wrap), 100% - 48px);
+  margin: 0 auto;
+  padding: var(--space-6) 0;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+}
+
+.link:hover {
+  color: var(--color-on-primary);
+}
+
+.link:focus-visible {
+  outline: var(--focus-width) solid var(--color-landing-accent-light);
+  outline-offset: var(--focus-width);
+}

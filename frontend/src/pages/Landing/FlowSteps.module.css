@@ -1,0 +1,283 @@
+/* 랜딩 '이용 흐름' — 왼쪽 단계 글(세로선), 오른쪽 멈춘 창에 그 단계 녹화 (팀 시안 v4) */
+.grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 64px;
+}
+
+.steps {
+  position: relative;
+}
+
+/* 왼쪽 세로선 — 읽은 만큼 진하게 차오름 */
+.rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--color-landing-line);
+}
+
+.rail b {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 0;
+  background: var(--color-text);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 지금 읽는 단계만 진하게 — 나머지도 읽을 수 있는 회색으로 둠 */
+.step {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 78vh;
+  padding-left: var(--space-7);
+}
+
+.number {
+  font-size: var(--font-base);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+  transition: color 400ms;
+}
+
+.title {
+  margin: var(--space-3) 0 0;
+  font-family: var(--font-family-display);
+  font-size: var(--font-landing-step);
+  font-weight: var(--font-weight-heavy);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--color-text-sub);
+  transition: color 400ms;
+}
+
+.text {
+  margin: var(--space-3-5) 0 0;
+  font-size: var(--font-landing-body);
+  line-height: 1.7;
+  color: var(--color-text-sub);
+  transition: color 400ms;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: var(--space-4-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chips li {
+  padding: 5px 11px;
+  border: var(--border-width) solid var(--color-landing-line);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+  transition:
+    color 400ms,
+    border-color 400ms;
+}
+
+/* 꼬리질문 칩만 청록으로 */
+.chips .chipKey {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-primary);
+}
+
+.active .number {
+  color: var(--color-primary);
+}
+
+.active .title {
+  color: var(--color-text);
+}
+
+.active .text {
+  color: var(--color-text-sub);
+}
+
+.active .chips li:not(.chipKey) {
+  border-color: var(--color-landing-dot);
+  color: var(--color-text);
+}
+
+.inlineFrame {
+  display: none;
+}
+
+/* 오른쪽 멈춘 창 */
+.viewer {
+  position: sticky;
+  top: 16vh;
+  align-self: start;
+}
+
+.frame {
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-landing-line);
+  border-radius: var(--radius-landing-frame);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-landing-frame);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 var(--space-3-5);
+  border-bottom: var(--border-width) solid var(--color-landing-line);
+  background: var(--color-landing-bar);
+}
+
+.bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-landing-dot);
+}
+
+.screens {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  background: var(--color-surface);
+}
+
+/* 단계가 바뀌면 새 화면은 아래에서 올라오고, 앞 화면은 사라짐 */
+.screen {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: translateY(22px) scale(0.985);
+  transition:
+    opacity 550ms ease,
+    transform 900ms var(--ease-landing);
+}
+
+.screenOn {
+  z-index: 1;
+  opacity: 1;
+  transform: none;
+}
+
+/* 창 아래 가는 선 — 영상이 얼마나 지났는지 */
+.progress {
+  height: 2px;
+  background: var(--color-landing-line);
+}
+
+.progress b {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--color-text);
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-4);
+  font-size: var(--font-base);
+  color: var(--color-text-sub);
+}
+
+.caption strong {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-landing-dot);
+  transition:
+    width 300ms,
+    background-color 300ms;
+}
+
+.dots .dotOn {
+  width: 18px;
+  border-radius: 3px;
+  background: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen,
+  .number,
+  .title,
+  .text,
+  .chips li,
+  .dots i {
+    transition: none;
+  }
+}
+
+/* 좁은 화면 — 멈춘 창 대신 단계마다 영상 */
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .viewer,
+  .rail {
+    display: none;
+  }
+
+  .step {
+    min-height: 0;
+    padding: 0 0 72px;
+  }
+
+  .number {
+    color: var(--color-primary);
+  }
+
+  .title {
+    color: var(--color-text);
+  }
+
+  .inlineFrame {
+    display: block;
+    overflow: hidden;
+    margin-top: var(--space-5);
+    border: var(--border-width) solid var(--color-landing-line);
+    border-radius: var(--radius-landing-frame);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-landing-frame);
+  }
+
+  .inlineVideo {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+  }
+}
