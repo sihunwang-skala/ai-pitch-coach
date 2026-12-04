@@ -11,13 +11,13 @@ class DemoAccountSeederTest {
 
     @Test
     void deployedStartupNeverSeedsUsers() {
-        new DemoAccountSeeder(users, encoder, new DemoAccountPolicy(true)).run(null);
+        new DemoAccountSeeder(users, encoder, new DemoAccountPolicy(true, false)).run(null);
         verifyNoInteractions(users, encoder);
     }
 
     @Test
     void localDemoKeepsSeparateDevelopmentPasswords() {
-        new DemoAccountSeeder(users, encoder, new DemoAccountPolicy(false)).run(null);
+        new DemoAccountSeeder(users, encoder, new DemoAccountPolicy(false, false)).run(null);
         verify(encoder).encode("captainq1!");
         verify(encoder).encode("captainq5!");
         verify(users, times(5)).saveAndFlush(any());

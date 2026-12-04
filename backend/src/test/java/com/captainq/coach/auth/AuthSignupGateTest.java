@@ -37,7 +37,7 @@ class AuthSignupGateTest {
         when(users.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(encoder.encode(anyString())).thenReturn("hash");
-        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(false));
+        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(false, false));
     }
 
     @ParameterizedTest(name = "required={0}, signupEnabled={1} → 열림 {2}")
