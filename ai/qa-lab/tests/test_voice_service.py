@@ -683,10 +683,10 @@ def test_audio_credit_expires_after_idle_and_transcription_is_fair(monkeypatch):
         await first.audio(SILENT * 4)
         assert not first.buf
         jobs = [asyncio.create_task(first._hear(LOUD)) for _ in range(4)]
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)                                     # each transcription now runs as its own task (hedged call)
         assert stt.calls == protocol.STT_PER_SESSION
         jobs.append(asyncio.create_task(second._hear(LOUD)))
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
         assert stt.calls == protocol.STT_PER_SESSION + 1
         release.set()
         await asyncio.gather(*jobs)
