@@ -49,9 +49,29 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt pillow
 
-      # ffmpeg: test_video_length가 시험 영상을 만들고 길이를 잼(엔진 이미지에는 이미 있음). 러너에 있으면 설치 건너뜀
+      # 영상 시험은 ffmpeg와 ffprobe를 쓴다. 러너에 둘 다 있으면 설치를 건너뛴다.
       - name: Install ffmpeg
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+        timeout-minutes: 5
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            exit 0
+          fi
+
+          # 러너의 패키지 목록을 사용하고, 설치가 실패하거나 지연되면 한 번만 재시도한다.
+          for attempt in 1 2; do
+            echo "Installing FFmpeg (attempt ${attempt}/2)"
+            if sudo -n timeout --kill-after=5s 2m apt-get install -y --no-install-recommends ffmpeg &&
+               command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+              exit 0
+            fi
+            if [[ "$attempt" == 1 ]]; then
+              echo "::warning::FFmpeg installation failed or timed out. Retrying in 5 seconds."
+              sleep 5
+            fi
+          done
+
+          echo "::error::FFmpeg and ffprobe are required to run the engine tests."
+          exit 1
 
       - name: Run engine tests
         env:
