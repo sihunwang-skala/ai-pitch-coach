@@ -79,6 +79,13 @@ class DocumentPageCounterTest {
         assertBroken("이름만.hwpx", "plain text".getBytes(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void 한글_확장자와_실제_컨테이너가_바뀌어도_읽을_수_있으면_허용() throws IOException {
+        assertThat(counter.count("제안서.hwp", file(hwpx("application/hwp+zip", true)))).isNull();
+        assertThat(counter.count("제안서.hwpx", file(hwp(0, true)))).isNull();
+        assertBroken("깨진_한글.hwp", hwpx("application/zip", true));
+    }
+
     private byte[] hwp(int flags, boolean hasBody) throws IOException {
         try (POIFSFileSystem filesystem = new POIFSFileSystem();
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {

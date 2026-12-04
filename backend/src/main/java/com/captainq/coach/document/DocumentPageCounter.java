@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
@@ -61,15 +62,27 @@ public class DocumentPageCounter {
             if (lowerName.endsWith(".docx")) {
                 return readDocxPages(content);
             }
-            if (lowerName.endsWith(".hwp")) {
-                validateHwp(content);
-            } else if (lowerName.endsWith(".hwpx")) {
-                validateHwpx(content);
+            if (lowerName.endsWith(".hwp") || lowerName.endsWith(".hwpx")) {
+                validateHangulDocument(content);
             }
         } catch (IOException | InvalidFormatException | RuntimeException e) { // POI는 망가진 zip·XML을 RuntimeException으로도 던짐
             throw new BusinessException(ErrorCode.DOCUMENT_BROKEN);
         }
         return null; // .hwp·.hwpx — 쪽 수를 셀 수 없어서 null ("올림"만 보임). 글은 엔진이 뽑음
+    }
+
+    private void validateHangulDocument(Path content) throws IOException {
+        byte[] signature;
+        try (var file = Files.newInputStream(content)) {
+            signature = file.readNBytes(4);
+        }
+        if (signature.length >= 2 && signature[0] == 'P' && signature[1] == 'K') {
+            validateHwpx(content);
+        } else if (Arrays.equals(signature, new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0})) {
+            validateHwp(content);
+        } else {
+            throw new IOException("Unrecognized HWP or HWPX container");
+        }
     }
 
     private void validateHwp(Path content) throws IOException {
@@ -99,6 +112,7 @@ public class DocumentPageCounter {
     }
 
     private void validateHwpx(Path content) throws IOException {
+        DocumentWorker.inspectPackage(content);
         try (ZipFile archive = new ZipFile(content.toFile())) {
             ZipEntry mime = archive.getEntry("mimetype");
             if (mime == null || mime.getSize() != HWPX_MIME.length

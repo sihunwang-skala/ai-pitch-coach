@@ -222,7 +222,7 @@ public final class DocumentWorker {
             String suffix = args[2];
             Path input = Path.of(args[3]);
             if (Files.size(input) > ("script".equals(job) ? MAX_SCRIPT_BYTES : 300L * MIB)) return 1;
-            if (suffix.equals(".docx") || suffix.equals(".pptx") || suffix.equals(".hwpx")) inspectPackage(input);
+            if (suffix.equals(".docx") || suffix.equals(".pptx")) inspectPackage(input);
             Object value = switch (job) {
                 case "count" -> {
                     Integer count = new DocumentPageCounter().parse(suffix, input);
@@ -264,7 +264,7 @@ public final class DocumentWorker {
         }
     }
 
-    private static void inspectPackage(Path file) throws IOException {
+    static void inspectPackage(Path file) throws IOException {
         try (var zip = new ZipFile(file.toFile())) {
             if (zip.size() > 4096) throw new IOException("entry count");
             long expanded = 0;
