@@ -302,9 +302,11 @@ with TestClient(server.app) as client:
         import queue
         waiting = queue.Queue()
         sessions = [self.session(1, i) for i in range(1, server.ANALYSIS_QUEUE_LIMIT + 4)]
-        with patch.object(server, "work_q", waiting):
+        with patch.object(server, "work_q", waiting), patch.object(server, "_read_saved_timeline") as load:
             server._resume_unfinished()
+            load.assert_not_called()
             self.assertEqual(waiting.qsize(), len(sessions))
+            self.assertEqual([args[2] for args in waiting.queue], [d / "timeline.json" for d in sessions])
             self.assertFalse(any((d / "error.json").exists() for d in sessions))
             self.assertTrue(all(server.jobs[d.name]["stage"] == "QUEUED" for d in sessions))
             # 복구한 작업이 대기 자리를 채운 동안 새 접수는 503(바깥 한도는 그대로)
