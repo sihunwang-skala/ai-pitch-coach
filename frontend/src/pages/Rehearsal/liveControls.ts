@@ -21,6 +21,16 @@ export interface LiveControlInput {
 export type LiveControls =
   'start' | 'counting' | 'recording' | 'review' | 'retry' | 'restart' | 'failed' | 'done';
 
+// '발표 시작하기'를 누른 뒤 5초를 셀지 — 장치가 준비돼 있고(끊기면 'unavailable') 아직 녹화 전일 때만
+// 세는 중에 장치가 끊기면 세기를 멈춤 → 다 세도 녹화를 시작하지 않음 (#414 지원 님 리뷰)
+export function isCountingDown(
+  isArmed: boolean,
+  deviceStatus: 'checking' | 'ready' | 'denied' | 'unavailable',
+  recorderState: RecorderState,
+): boolean {
+  return isArmed && deviceStatus === 'ready' && recorderState === 'idle';
+}
+
 export function getLiveControls(input: LiveControlInput): LiveControls {
   switch (input.recorderState) {
     case 'idle':

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getLiveControls,
+  isCountingDown,
   isTakeAtRisk,
   shouldConfirmRetake,
   shouldWarnBeforeUnload,
@@ -141,5 +142,19 @@ describe('shouldWarnBeforeUnload', () => {
     expect(shouldWarnBeforeUnload(input({ recorderState: 'stopped', finishFailed: true }))).toBe(
       false,
     );
+  });
+});
+
+describe('isCountingDown', () => {
+  it('장치가 준비돼 있으면 카운트다운을 센다', () => {
+    expect(isCountingDown(true, 'ready', 'idle')).toBe(true);
+  });
+
+  it('카운트다운 중 장치가 끊기면 세기를 멈춘다 (녹화를 시작하지 않음)', () => {
+    expect(isCountingDown(true, 'unavailable', 'idle')).toBe(false);
+  });
+
+  it('시작 버튼을 누르지 않았으면 세지 않는다', () => {
+    expect(isCountingDown(false, 'ready', 'idle')).toBe(false);
   });
 });

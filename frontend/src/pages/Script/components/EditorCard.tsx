@@ -228,7 +228,7 @@ export function EditorCard({
           ref={textareaRef}
           className={styles.textarea}
           value={draft}
-          readOnly={isRewriting}
+          readOnly={isRewriting || isInserting}
           onChange={handleChange}
           onBlur={handleBlur}
           aria-label={`${slide.slideNo}장에서 말할 내용`}

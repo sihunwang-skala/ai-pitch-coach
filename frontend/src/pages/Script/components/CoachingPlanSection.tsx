@@ -114,9 +114,7 @@ function PlanBody({
         )}
       </dl>
 
-      {candidates.length === 0 ? (
-        <p className={styles.sub}>이 메시지는 추천할 행동이 없어요.</p>
-      ) : skipped ? (
+      {candidates.length === 0 ? null : skipped ? (
         <p className={styles.sub}>
           건너뛰었어요.{' '}
           <button type="button" className={styles.link} onClick={() => setSkipped(false)}>

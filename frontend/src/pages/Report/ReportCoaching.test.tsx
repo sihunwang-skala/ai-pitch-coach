@@ -116,7 +116,13 @@ describe('상세', () => {
     );
     expect(html).toContain('설득형 기준 · 핵심 결과');
     expect(html).toContain('요청을 분명히 말함');
-    expect(html).toContain('안 됨');
+    // 결과 · 확인 항목 · 근거 세 칸 표, 머리 오른쪽에 상태별 개수, 내부 ID(R1·R2)는 안 보임
+    expect(html).toContain('<table');
+    expect(html).toContain('미충족');
+    expect(html).toContain('충족 1');
+    expect(html).toContain('미충족 1');
+    expect(html).toContain('근거 숫자를 요청 앞뒤에서 찾지 못했어요');
+    expect(html).not.toMatch(/>R[12]</);
   });
 
   it('청중 참여형 P1 뒤 0초·양수·못 잼, P2 판단 보류', () => {

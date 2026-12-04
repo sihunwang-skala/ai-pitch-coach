@@ -482,14 +482,27 @@ export function contextLabel(context: string[] | undefined): string {
 
 // ── 상세: 유형별 확인 항목 (structure 항목의 checks) ──
 
+export type CheckStatus = '충족' | '미충족' | '판단 보류';
+
 export interface CheckRow {
   id: string;
   label: string;
-  status: '확인됨' | '안 됨' | '판단 보류';
+  status: CheckStatus;
   tone: 'good' | 'bad' | 'neutral';
   quote: string | null; // 근거로 잡은 말. 없으면 null
+  reason: string | null; // 충족으로 보지 않은 이유 (엔진 rejected). 없으면 null
   wait: string | null; // P1: 질문 뒤 쉼. 그 칸이 없는 항목은 null
   note: string | null; // P2 보류 등 덧붙일 설명
+}
+
+const CHECK_TONE: Record<CheckStatus, CheckRow['tone']> = {
+  충족: 'good',
+  미충족: 'bad',
+  '판단 보류': 'neutral',
+};
+
+function checkStatus(pass: boolean | null): CheckStatus {
+  return pass === true ? '충족' : pass === false ? '미충족' : '판단 보류';
 }
 
 function waitText(sec: number | null): string {
@@ -503,9 +516,11 @@ export function checkRows(report: ReportWithScenes): CheckRow[] {
   return checks.map((check) => ({
     id: check.id,
     label: check.label,
-    status: check.pass === true ? '확인됨' : check.pass === false ? '안 됨' : '판단 보류',
-    tone: check.pass === true ? 'good' : check.pass === false ? 'bad' : 'neutral',
+    status: checkStatus(check.pass),
+    tone: CHECK_TONE[checkStatus(check.pass)],
+    // 근거로 잡은 말은 충족일 때만 (#409 — 미충족·보류의 인용은 판정 근거가 아님)
     quote: check.pass === true && check.quote.trim() !== '' ? check.quote : null,
+    reason: check.pass === true || check.rejected.trim() === '' ? null : check.rejected,
     // 칸이 아예 없으면(undefined) 그 항목은 쉼을 재는 항목이 아님
     wait:
       check.pass === true && check.waitAfterSec !== undefined ? waitText(check.waitAfterSec) : null,
@@ -518,6 +533,19 @@ export function checkRows(report: ReportWithScenes): CheckRow[] {
   }));
 }
 
+// 확인 항목 머리 오른쪽의 개수 (0개인 상태는 뺌) 예) 충족 1 · 미충족 1
+export function checkSummary(
+  rows: CheckRow[],
+): { status: CheckStatus; tone: CheckRow['tone']; count: number }[] {
+  return (Object.keys(CHECK_TONE) as CheckStatus[])
+    .map((status) => ({
+      status,
+      tone: CHECK_TONE[status],
+      count: rows.filter((row) => row.status === status).length,
+    }))
+    .filter((part) => part.count > 0);
+}
+
 export function strategyRows(report: ReportWithScenes) {
   const ids = new Set<string>();
   if (report.context?.includes('request')) for (const id of ['R1', 'R2']) ids.add(id);
@@ -527,7 +555,7 @@ export function strategyRows(report: ReportWithScenes) {
 
 export function strategyScene(report: ReportWithScenes, row: CheckRow) {
   // 이 API에는 구성 체크 시각이 없다. 같은 실제 발언이 한 번만 확인된 경우에만 연결한다.
-  if (row.status !== '확인됨' || !row.quote) return null;
+  if (row.status !== '충족' || !row.quote) return null;
   const matches =
     report.evidence.messages?.delivered.filter(
       (message) => message.quote?.trim() === row.quote?.trim(),

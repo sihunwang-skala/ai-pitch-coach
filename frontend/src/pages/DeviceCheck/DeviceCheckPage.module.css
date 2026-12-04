@@ -138,6 +138,30 @@
   color: var(--color-text-sub);
 }
 
+/* 마이크 고르기 (마이크가 여러 개일 때) — 이름 + 고르기 칸 한 줄 */
+.micSelect {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding-top: var(--space-3-5);
+}
+
+.select {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-base);
+  color: var(--color-text);
+}
+
+.select:focus-visible {
+  outline: var(--focus-width) solid var(--color-primary);
+  outline-offset: var(--focus-width);
+}
+
 .micLevel {
   display: flex;
   align-items: center;

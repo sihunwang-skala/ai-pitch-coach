@@ -4,6 +4,7 @@ import { MOCK_REPORT } from '@/mocks/attempts';
 import type { ReportAlert } from '@/types/api';
 import {
   checkRows,
+  checkSummary,
   coachingCards,
   contextLabel,
   messageRows,
@@ -586,23 +587,45 @@ describe('checkRows — 유형별 확인 항목', () => {
     expect(rows[0].note).toBe('혼자 찍은 연습이라 청중 반응은 확인할 수 없어요. 점수에서 빼요.');
   });
 
-  it('통과·안 됨·보류, 옛 리포트(checks 없음)는 빈 목록', () => {
+  it('충족·미충족, 충족이 아니면 엔진이 인정하지 않은 이유, 옛 리포트(checks 없음)는 빈 목록', () => {
     const rows = checkRows(
       report({
         items: [
           {
             ...MOCK_REPORT.items[4],
             checks: [
-              { ...base, id: 'R1', pass: true },
-              { ...base, id: 'R2', pass: false, quote: '' },
+              { ...base, id: 'R1', pass: true, rejected: '쓰지 않는 글' },
+              { ...base, id: 'R2', pass: false, quote: '', rejected: '근거 숫자가 없어요' },
             ],
           },
         ],
       }),
     );
-    expect(rows.map((row) => row.status)).toEqual(['확인됨', '안 됨']);
-    expect(rows[1].quote).toBeNull();
+    expect(rows.map((row) => row.status)).toEqual(['충족', '미충족']);
+    expect(rows[0].reason).toBeNull(); // 충족이면 이유를 안 보임
+    expect(rows[1]).toMatchObject({ quote: null, reason: '근거 숫자가 없어요' });
     expect(checkRows(report({}))).toEqual([]);
+  });
+
+  it('머리의 상태별 개수 — 충족 · 미충족 · 판단 보류 순서, 0개는 뺌', () => {
+    const rows = checkRows(
+      report({
+        items: [
+          {
+            ...MOCK_REPORT.items[4],
+            checks: [
+              { ...base, pass: null },
+              { ...base, pass: true },
+              { ...base, pass: true },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(checkSummary(rows)).toEqual([
+      { status: '충족', tone: 'good', count: 2 },
+      { status: '판단 보류', tone: 'neutral', count: 1 },
+    ]);
   });
 });
 

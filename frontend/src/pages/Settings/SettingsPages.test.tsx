@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { CurrentUser } from '@/hooks/useCurrentUser';
 import { AccountSettings } from './AccountSettingsPage';
-import { NotificationSettingsView } from './NotificationSettingsPage';
+import { NotificationSettingsView } from './components/NotificationSettingsDialog';
 import type { BrowserPermission, NotificationSettings } from './notificationRules';
 
 const EMAIL_USER: CurrentUser = {

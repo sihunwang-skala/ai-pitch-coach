@@ -46,3 +46,31 @@ export const REHEARSAL_MEDIA_CONSTRAINTS: MediaStreamConstraints = {
   // 브라우저 기본값은 자동 음량 조절·잡음 제거가 켜져 있어서, 그대로 녹화하면 목소리 크기(dB) 지표가 틀려짐
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
 };
+
+// 장치 확인에서 고른 마이크(에어팟 등)로 켬. 고르지 않았으면 브라우저 기본 마이크 (12/4 QA 18번)
+export function rehearsalMediaConstraints(micDeviceId?: string): MediaStreamConstraints {
+  if (micDeviceId === undefined || micDeviceId === '') return REHEARSAL_MEDIA_CONSTRAINTS;
+  const audio = REHEARSAL_MEDIA_CONSTRAINTS.audio as MediaTrackConstraints;
+  return { ...REHEARSAL_MEDIA_CONSTRAINTS, audio: { ...audio, deviceId: { exact: micDeviceId } } };
+}
+
+// 리허설에서 고른 마이크를 기억해 두는 곳 (장치 확인 → 실시간 발표 화면, 다음 회차에도 같은 마이크)
+// 질의응답 마이크(qa.micDeviceId)와 따로 둠. 저장소를 못 쓰면 기억하지 않음
+const REHEARSAL_MIC_KEY = 'rehearsal.micDeviceId';
+
+export function loadRehearsalMic(): string {
+  try {
+    return window.localStorage.getItem(REHEARSAL_MIC_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveRehearsalMic(deviceId: string): void {
+  try {
+    if (deviceId === '') window.localStorage.removeItem(REHEARSAL_MIC_KEY);
+    else window.localStorage.setItem(REHEARSAL_MIC_KEY, deviceId);
+  } catch {
+    // 기억하지 못해도 이 화면에서는 고른 마이크를 씀
+  }
+}

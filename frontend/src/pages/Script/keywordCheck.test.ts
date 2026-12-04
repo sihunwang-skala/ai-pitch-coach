@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { MAX_COACH_QUESTION } from '@/api/coach';
 import type { CoachAnswer, CoachSuggestion, ScriptKeyword, ScriptSlide } from '@/types/api';
 import {
-  NO_SUGGESTION_TEXT,
   caretAfter,
+  describeInsertAll,
   findPlaceSlideNo,
   isIncluded,
   keywordSentence,
   keywordQuestion,
+  pickKeywordInsert,
   suggestionHasKeyword,
-  toAdvice,
 } from './keywordCheck';
 
 // 장표 글·제목만 다른 장 하나
@@ -70,21 +70,47 @@ describe('keywordQuestion', () => {
   });
 });
 
-describe('toAdvice', () => {
-  it('추천 문장이 오면 found', () => {
-    expect(toAdvice(3, answer(SUGGESTION))).toEqual({
-      keywordId: 3,
-      status: 'found',
+describe('pickKeywordInsert', () => {
+  const slides = [slide(1, '표지', null), slide(4, null, '무중단 전환 계획')];
+
+  it('추천 문장에 키워드가 있으면 그 문장 그대로', () => {
+    expect(pickKeywordInsert(keyword('무중단 전환'), answer(SUGGESTION), slides, 1)).toEqual({
       suggestion: SUGGESTION,
+      polish: false,
     });
   });
 
-  it('추천 문장이 없으면 none + 키워드만 넣을 수 있다는 안내', () => {
-    expect(toAdvice(3, answer(null))).toEqual({
-      keywordId: 3,
-      status: 'none',
-      message: NO_SUGGESTION_TEXT,
+  it('추천이 없으면 키워드가 적힌 장 끝에 틀 문장', () => {
+    expect(pickKeywordInsert(keyword('무중단 전환'), answer(null), slides, 1)).toEqual({
+      suggestion: {
+        slideNo: 4,
+        text: '무중단 전환도 함께 말씀드리겠습니다.',
+        after: null,
+        seconds: 0,
+      },
+      polish: true,
     });
+  });
+
+  it('추천 문장에 키워드가 없거나 묻기에 실패하면 틀 문장', () => {
+    expect(pickKeywordInsert(keyword('보안 인증'), answer(SUGGESTION), slides, 1).polish).toBe(
+      true,
+    );
+    expect(pickKeywordInsert(keyword('보안 인증'), null, slides, 1).suggestion.slideNo).toBe(1);
+  });
+});
+
+describe('describeInsertAll', () => {
+  it('넣은 수와 다듬을 틀 문장 수', () => {
+    expect(describeInsertAll({ suggested: 2, template: 1, failed: 0, error: null })).toBe(
+      '빠진 키워드 3개를 넣었어요. 1개는 기본 문장이라 다듬어 주세요.',
+    );
+  });
+
+  it('넣지 못한 것은 서버 문구와 함께', () => {
+    expect(
+      describeInsertAll({ suggested: 0, template: 0, failed: 2, error: '저장하지 못했어요' }),
+    ).toBe('2개는 넣지 못했어요: 저장하지 못했어요');
   });
 });
 

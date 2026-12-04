@@ -12,7 +12,7 @@ import {
   isComingNext,
   itemHeading,
   nextRows,
-  pickedCount,
+  addedCount,
   afterAdd,
   findPracticeItem,
   isSamePractice,
@@ -22,7 +22,6 @@ import {
   questionsToAdd,
   setDuration,
   setStatusTone,
-  showsComingBack,
   togglePick,
   totalQuestions,
   verdictCountTone,
@@ -159,76 +158,51 @@ describe('다음 연습 질문 (+ 버튼)', () => {
     ]);
   });
 
-  it('넣고 나면 +로 고른 줄도 답하지 못한 질문도 그 자리에 넣었다고 표시', () => {
+  it('넣고 나면 넣은 질문은 칸에서 빠지고 넣은 수로 옮겨 감 (12/4 QA 15번 — 같이 보이던 문제)', () => {
     let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
     picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
+    expect(addedCount(picking, picks)).toBe(0);
     const after = afterAdd(picks, ['보안 인증은요?', '교육은 몇 번 하나요?']);
     expect(after.picked).toEqual([]);
-    expect(nextRows(picking, after).map((row) => [row.question, row.state, row.sub])).toEqual([
-      ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
-      ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
-      ['보안 인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
+    const rows = nextRows(picking, after);
+    expect(rows.map((row) => [row.question, row.state])).toEqual([
+      ['장애가 나면 몇 분 안에 복구하나요?', 'none'],
     ]);
+    expect(questionsToAdd(rows)).toEqual([]);
+    expect(addedCount(picking, after)).toBe(2);
     expect(pickState(picking, after, '보안 인증은요?')).toBe('added');
   });
 
-  it('답하지 못한 질문이 없어도 +로 고른 질문을 넣은 뒤 그 줄이 남는다 (칸이 사라져 바뀐 것처럼 보였음)', () => {
-    const noMissed: QaReport = { ...picking, unanswered: [] };
-    const picks = togglePick(noMissed, NO_PICKS, '보안 인증은요?');
-    const after = afterAdd(picks, ['보안 인증은요?']);
-    const rows = nextRows(noMissed, after);
-    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
-      ['보안 인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
-    ]);
-    expect(questionsToAdd(rows)).toEqual([]);
-    expect(pickedCount(rows)).toBe(1);
-  });
-
-  it("리포트를 닫았다 열어도(고르기 초기화) 서버에 '내가 추가한 질문'으로 남은 고른 질문 줄은 넣은 상태로 보인다", () => {
+  it("리포트를 닫았다 열어도 서버에 '내가 추가한 질문'으로 남은 질문은 칸에 안 나오고 수로만 셈", () => {
     const reopened: QaReport = {
       ...picking,
       comingBack: {
         ...comingBack,
         next: [
-          ...comingBack.next, // 서버가 스스로 다시 내는 질문 — 줄로 늘리지 않음
+          ...comingBack.next, // 서버가 스스로 다시 내는 질문 — 세지 않음
           { ...comingBack.next[0], question: '보안  인증은요?', reason: '내가 추가한 질문' },
           { ...comingBack.next[0], question: '교육은 몇 번 하나요?', reason: '내가 추가한 질문' },
         ],
       },
     };
     const rows = nextRows(reopened, NO_PICKS);
-    expect(rows.map((row) => [row.question, row.state, row.sub])).toEqual([
-      ['장애가 나면 몇 분 안에 복구하나요?', 'none', '질문'],
-      ['교육은 몇 번 하나요?', 'added', '꼬리질문 · 다음 회차에 넣었어요'],
-      ['보안  인증은요?', 'added', '고른 질문 · 다음 회차에 넣었어요'],
-    ]);
-    expect(questionsToAdd(rows)).toEqual([]);
-    expect(pickedCount(rows)).toBe(2);
-    // 이 화면에서 방금 넣은 것과 서버 목록이 겹쳐도(띄어쓰기 차이 포함) 한 줄만
-    const after = afterAdd(NO_PICKS, ['보안 인증은요?']);
-    expect(nextRows(reopened, after).filter((row) => row.sub.startsWith('고른 질문'))).toHaveLength(
-      1,
-    );
+    expect(rows.map((row) => row.question)).toEqual(['장애가 나면 몇 분 안에 복구하나요?']);
+    expect(addedCount(reopened, NO_PICKS)).toBe(2);
+    // 이 화면에서 방금 넣은 것과 서버 목록이 겹쳐도(띄어쓰기 차이 포함) 한 번만 셈
+    expect(addedCount(reopened, afterAdd(NO_PICKS, ['보안 인증은요?']))).toBe(2);
   });
 
-  it("칸 제목의 수는 +로 고르거나 넣은 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
-    expect(pickedCount(nextRows(picking, NO_PICKS))).toBe(0);
+  it('서버가 스스로 다시 내는 질문만 있으면 넣은 수는 0 (한 줄이 안 보임)', () => {
+    expect(addedCount(picking, NO_PICKS)).toBe(0);
+  });
+
+  it("칸 제목의 수는 골라 둔 질문만 셈 — 처음엔 0 ('다음 회차에서 다시 질문할 질문 n개')", () => {
+    expect(questionsToAdd(nextRows(picking, NO_PICKS))).toHaveLength(0);
     let picks = togglePick(picking, NO_PICKS, '보안 인증은요?');
     picks = togglePick(picking, picks, '교육은 몇 번 하나요?');
-    expect(pickedCount(nextRows(picking, picks))).toBe(2);
+    expect(questionsToAdd(nextRows(picking, picks))).toHaveLength(2);
     const after = afterAdd(picks, ['교육은 몇 번 하나요?']);
-    expect(pickedCount(nextRows(picking, after))).toBe(1); // 넣은 줄도 셈 (afterAdd가 넣지 않은 고르기는 비움)
-  });
-
-  it("'다시 나오는 질문' 칸은 내가 넣은 질문이 있을 때만 보인다", () => {
-    expect(showsComingBack(comingBack, false)).toBe(false); // 서버가 고른 질문뿐
-    expect(showsComingBack(comingBack, true)).toBe(true); // 방금 넣음
-    const mine: QaComingBack = {
-      ...comingBack,
-      next: [{ ...comingBack.next[0], reason: '내가 추가한 질문' }],
-    };
-    expect(showsComingBack(mine, false)).toBe(true); // 전에 넣어 둠 (새로 고친 뒤)
-    expect(showsComingBack({ next: [], later: [], done: [] }, true)).toBe(false);
+    expect(questionsToAdd(nextRows(picking, after))).toHaveLength(0); // 넣은 줄은 빠짐
   });
 
   it('받은 다음 질문 목록을 캐시의 리포트에 넣고, 리포트가 없으면 그대로', () => {
