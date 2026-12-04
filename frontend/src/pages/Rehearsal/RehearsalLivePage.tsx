@@ -145,6 +145,15 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
     beeperRef.current ??= createCountdownBeeper();
     setIsArmed(true);
   }
+  // 기다리지 않고 바로 시작: 울리던 소리를 먼저 끄고 녹화를 켬 (#420 지원 님 — 녹화 첫머리에 소리가 남지 않게)
+  function startNow() {
+    beeperRef.current?.silence();
+    recorder.start();
+  }
+  function cancelCountdown() {
+    beeperRef.current?.silence();
+    setIsArmed(false);
+  }
   useEffect(() => {
     if (!isCounting) return;
     const tone = beepFor(countdown);
@@ -428,14 +437,10 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
                 {controls === 'counting' ? (
                   <>
                     {/* 세는 중: 그만두거나, 기다리지 않고 바로 시작 */}
-                    <button
-                      type="button"
-                      className={shared.outline}
-                      onClick={() => setIsArmed(false)}
-                    >
+                    <button type="button" className={shared.outline} onClick={cancelCountdown}>
                       취소
                     </button>
-                    <button type="button" className={shared.primary} onClick={recorder.start}>
+                    <button type="button" className={shared.primary} onClick={startNow}>
                       바로 시작
                     </button>
                   </>

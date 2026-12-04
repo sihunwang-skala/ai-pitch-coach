@@ -224,10 +224,34 @@
 
 /* ── 꺾은선 ── */
 /* 가로 자리: 양 끝 40px을 빼고 --x(0~1)만큼. 점·글자·선·옅은 칸이 모두 같은 식을 씀 */
+/* 꺾은선 + (점선이 있으면) 그 뜻 한 줄 */
+.chartArea {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 /* 꺾은선 바깥 칸 — 회차가 많으면(.chartScrollOn) 이 칸 안에서 가로로 밀어 봄 */
 .chartScroll {
-  flex: 1;
   min-width: 0;
+}
+
+/* 점선 뜻: 꺾은선의 점선과 같은 모양 */
+.legend {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: var(--space-1-5);
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.legendDash {
+  width: var(--space-5);
+  border-top: var(--border-width-strong) dashed var(--color-primary);
+  opacity: 0.6;
 }
 
 .chartScrollOn {
@@ -375,7 +399,7 @@
     flex-basis: auto;
   }
 
-  .chartScroll {
+  .chartArea {
     flex: none;
   }
 }

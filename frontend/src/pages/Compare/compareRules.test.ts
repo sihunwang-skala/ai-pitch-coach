@@ -19,6 +19,7 @@ import {
   pickPair,
   qaCompare,
   quickFrom,
+  scoreBasisChanged,
   scoreDelta,
   scoreSegments,
   scoreTicks,
@@ -104,6 +105,10 @@ describe('발표 점수', () => {
     expect(itemScoreRows(pair)[0]).toMatchObject({ from: 66, to: 74, delta: null });
     expect(bestRound([first, updated])).toBeNull();
     expect(scoreDelta({ from: { ...first, rubricVersion: null }, to: updated })).toBeNull();
+    // 차이 칩 대신 '채점 기준 다름'을 붙일 자리 (#420 지원 님)
+    expect(scoreBasisChanged(pair)).toBe(true);
+    expect(scoreBasisChanged(firstVsLast)).toBe(false);
+    expect(scoreBasisChanged({ from: { ...first, total100: null }, to: updated })).toBe(false);
     // 선은 끊지 않고, 기준이 바뀌는 곳만 점선 토막
     expect(scoreSegments([first, second, updated, { ...updated, total100: 80 }])).toEqual([
       {
