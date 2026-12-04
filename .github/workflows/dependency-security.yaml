@@ -10,7 +10,7 @@ on:
       - '**/Dockerfile*'
       - '.github/workflows/dependency-security.yaml'
   push:
-    branches: [develop, main]
+    branches: ['**']
     paths:
       - 'frontend/pnpm-lock.yaml'
       - 'ai/**/requirements*.txt'
