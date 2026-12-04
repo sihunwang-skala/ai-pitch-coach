@@ -417,6 +417,9 @@ check("⑪ 새 문장은 다시 묻지 않음", coach_chat._repeats_script({"sen
 check("⑪ 추천 안의 옮겨 적은 앞 문장만 뺌",
       coach_chat._fix_suggestion({"slide": 3, "sentence": "셋째, 상담사의 일을 덜어 드립니다. 상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", "after": ""}, DUP),
       {"slide": 3, "sentence": "상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", "after": None})
+check("⑪ 공백 없이 붙은 두 문장도 옮긴 문장만 뺌",
+      coach_chat._fix_suggestion({"slide": 3, "sentence": "셋째, 상담사의 일을 덜어 드립니다.상담사분들은 3.5배 더 복잡한 민원을 맡습니다.", "after": ""}, DUP),
+      {"slide": 3, "sentence": "상담사분들은 3.5배 더 복잡한 민원을 맡습니다.", "after": None})
 calls = []
 def _again(system, prompt):
     calls.append(prompt)

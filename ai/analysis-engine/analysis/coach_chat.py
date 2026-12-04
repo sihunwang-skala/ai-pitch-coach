@@ -397,7 +397,8 @@ def _fix_suggestion(raw, project):
     # 추천 1~2문장 중 앞 문장이 스크립트 문장을 옮겨 적은 것이면 그 문장은 뺀다 — 넣으면 같은 말이 두 번 읽힌다
     # (12/4 QA 재현: "셋째, 상담사의 일을 덜어 드립니다. 상담사분들은 …"에서 앞 문장이 3장에 이미 있음)
     whole = [llm.norm(_compact(t)) for t in scripts.values()]
-    parts = [x for x in re.split(r"(?<=[.!?。])\s+", sentence) if x.strip()]
+    # 문장 끝 뒤 공백이 없어도 나눈다("…드립니다.상담사분들은 …", #413 지원 님 리뷰). 소수점("3.5")에서는 안 나눔
+    parts = [x.strip() for x in re.split(r"(?<=[.!?。])(?!\d)\s*", sentence) if x.strip()]
     kept = [x for x in parts if not (len(llm.norm(_compact(x))) >= 4 and any(llm.norm(_compact(x)) in w for w in whole))]
     if not kept:
         return None
