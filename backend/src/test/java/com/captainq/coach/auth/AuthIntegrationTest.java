@@ -177,6 +177,42 @@ class AuthIntegrationTest {
     }
 
     @Test
+    void repeatedPasswordFailuresAreLimitedPerNormalizedAccount() throws Exception {
+        String email = uniqueEmail();
+        for (int i = 0; i < 8; i++) {
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginBody(i % 2 == 0 ? email : email.toUpperCase(java.util.Locale.ROOT), "bad12345")))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody(email, "bad12345")))
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("LOGIN_ATTEMPTS_LIMIT"));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("user1@captainq.dev", "captainq1!")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void logoutRevokesOnlyPresentedCookie() throws Exception {
+        String login = loginBody("user1@captainq.dev", "captainq1!");
+        Cookie first = authCookie(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isOk()).andReturn());
+        Cookie second = authCookie(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(first.getValue()).isNotEqualTo(second.getValue());
+
+        mvc.perform(post("/api/auth/logout").cookie(first)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/auth/me").cookie(first)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").cookie(second)).andExpect(status().isOk());
+    }
+
+    private static String loginBody(String email, String password) {
+        return """
+                {"email":"%s","password":"%s"}
+                """.formatted(email, password);
+    }
+
+    @Test
     void 구글_로그인_시작은_구글로_보내고_중간_쿠키를_심음() throws Exception {
         MvcResult result = mvc.perform(get("/api/auth/oauth2/authorization/google"))
                 .andExpect(status().isFound())

@@ -28,6 +28,7 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 로그인 쿠키 = 서명한 JWT (HS256). 서버가 여러 대여도 같은 AUTH_JWT_SECRET이면 어느 서버든 읽음 (세션 저장소 필요 없음, 12/2 인서 님)
@@ -82,6 +83,7 @@ public class AuthTokenService {
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
                 .subject(Long.toString(userId))
+                .id(UUID.randomUUID().toString())
                 .claim(PROVIDER_CLAIM, provider.name())
                 .claim(VERSION_CLAIM, version)
                 .issuedAt(now)
@@ -92,7 +94,7 @@ public class AuthTokenService {
     }
 
     // 쿠키에서 읽은 사용자와 판. 판이 users.token_version과 같은지는 필터가 확인
-    public record Session(AuthPrincipal principal, int version) {
+    public record Session(AuthPrincipal principal, int version, Instant expiresAt) {
     }
 
     // 서명·만료·발급자가 맞으면 사용자와 판, 아니면 비어 있음 (쿠키가 망가졌거나 만료면 로그인 안 한 것으로 봄)
@@ -100,7 +102,7 @@ public class AuthTokenService {
     public Optional<Session> parse(String token) {
         try {
             Jwt jwt = decoder.decode(token);
-            if (!ISSUER.equals(jwt.getClaimAsString("iss"))) {
+            if (!ISSUER.equals(jwt.getClaimAsString("iss")) || jwt.getExpiresAt() == null) {
                 return Optional.empty();
             }
             long userId = Long.parseLong(jwt.getSubject());
@@ -110,7 +112,7 @@ public class AuthTokenService {
                 return Optional.empty();
             }
             int ver = version == null ? 0 : Math.toIntExact(((Number) version).longValue());
-            return Optional.of(new Session(new AuthPrincipal(userId, provider), ver));
+            return Optional.of(new Session(new AuthPrincipal(userId, provider), ver, jwt.getExpiresAt()));
         } catch (JwtException | IllegalArgumentException | NullPointerException | ArithmeticException e) {
             return Optional.empty();
         }
