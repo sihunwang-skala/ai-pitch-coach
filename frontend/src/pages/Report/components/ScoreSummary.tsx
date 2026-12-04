@@ -3,7 +3,7 @@
 // 회차별 종합 점수 꺾은선은 뺌 — 회차끼리는 회차 비교 화면에서 봄 (12/4 QA 24번 인서 님)
 // 제목은 총점 항목이 말하기 항목뿐이면 '말하기 점수' (#409 W-F2)
 import type { ReportItem, ReportScore } from '@/types/api';
-import { pickScoreTrend, speakingScoreLabel } from '../reportRules';
+import { fiveItemBasisText, pickScoreTrend, reportScoreLabel, usesFiveItemTotal } from '../reportRules';
 import styles from './ScoreSummary.module.css';
 
 const DONUT_SIZE = 112;
@@ -11,10 +11,17 @@ const DONUT_STROKE = 12;
 const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE) / 2;
 const DONUT_LENGTH = 2 * Math.PI * DONUT_RADIUS; // 원 둘레 = 다 찬 고리 길이
 
-export function ScoreSummary({ score, items }: { score: ReportScore; items: ReportItem[] }) {
+interface ScoreSummaryProps {
+  score: ReportScore;
+  items: ReportItem[];
+  rubricVersion: string | null;
+  holdMessage?: string | null;
+}
+
+export function ScoreSummary({ score, items, rubricVersion, holdMessage }: ScoreSummaryProps) {
   const total = score.total100;
   const { previous } = pickScoreTrend(score);
-  const title = `이번 ${speakingScoreLabel(items)}`;
+  const title = `이번 ${reportScoreLabel(items, rubricVersion)}`;
   const labels = items
     .filter((item) => item.inTotal && item.score100 !== null && item.label)
     .map((item) => item.label)
@@ -57,10 +64,13 @@ export function ScoreSummary({ score, items }: { score: ReportScore; items: Repo
       </div>
       {previous !== null && <DeltaChip {...previous} />}
       <p className={styles.basis}>
-        {total === null
-          ? '이번 회차는 점수 산출을 보류했어요'
-          : `총점에 반영한 항목 ${score.basisUsed}개`}
+        {usesFiveItemTotal(rubricVersion)
+          ? fiveItemBasisText(score)
+          : total === null
+            ? '이번 회차는 점수 산출을 보류했어요'
+            : `총점에 반영한 항목 ${score.basisUsed}개`}
         {total !== null && labels && ` · ${labels}`}
+        {total === null && holdMessage && ` · ${holdMessage}`}
       </p>
     </section>
   );
