@@ -6,6 +6,8 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.PresignedUpload;
+import com.captainq.coach.global.storage.StorageProperties;
+import com.captainq.coach.proposal.ProposalCleanup;
 import com.captainq.coach.proposal.Proposal;
 import com.captainq.coach.proposal.ProposalAccess;
 import com.captainq.coach.video.dto.VideoCompleteResponse;
@@ -14,6 +16,7 @@ import com.captainq.coach.video.dto.VideoUploadResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -22,7 +25,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,7 +38,11 @@ class VideoServiceTest {
     private final AttemptRepository attemptRepository = mock(AttemptRepository.class);
     private final ObjectStorage objectStorage = mock(ObjectStorage.class);
     private final ProposalAccess proposalAccess = allowAll();
-    private final VideoService service = new VideoService(videoRepository, attemptRepository, objectStorage, proposalAccess);
+    private final Duration ttl = Duration.ofMinutes(15);
+    private final ProposalCleanup cleanup = mock(ProposalCleanup.class);
+    private final VideoUploadQuota quota = mock(VideoUploadQuota.class);
+    private final VideoService service = new VideoService(videoRepository, attemptRepository, objectStorage,
+            new StorageProperties(null, null, ttl, Duration.ofHours(1)), cleanup, quota, proposalAccess);
 
     // 주인 확인은 ProposalOwnershipIntegrationTest에서. 여기서는 모두 내 제안으로 봄
     private static ProposalAccess allowAll() {
@@ -49,13 +58,13 @@ class VideoServiceTest {
     @Test
     void 업로드_주소를_받으면_서버가_만든_키와_한국_시간_만료를_줌() {
         ReflectionTestUtils.setField(attempt, "id", 3L);
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
         when(videoRepository.save(any(Video.class))).thenAnswer(call -> {
             Video saved = call.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 12L);
             return saved;
         });
-        when(objectStorage.createUploadUrl("videos/3/12/original.webm", "video/webm", 500L))
+        when(objectStorage.createUploadUrl("videos/3/12/upload.webm", "video/webm", 500L, ttl))
                 .thenReturn(new PresignedUpload("https://s3/put", Map.of("Content-Type", "video/webm"),
                         Instant.parse("2026-11-18T05:15:00Z")));
 
@@ -69,13 +78,13 @@ class VideoServiceTest {
     @Test
     void 브라우저_녹화의_코덱_글자는_떼고_형식만_씀() {
         ReflectionTestUtils.setField(attempt, "id", 3L);
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
         when(videoRepository.save(any(Video.class))).thenAnswer(call -> {
             Video saved = call.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 12L);
             return saved;
         });
-        when(objectStorage.createUploadUrl("videos/3/12/original.webm", "video/webm", 500L))
+        when(objectStorage.createUploadUrl("videos/3/12/upload.webm", "video/webm", 500L, ttl))
                 .thenReturn(new PresignedUpload("https://s3/put", Map.of("Content-Type", "video/webm"),
                         Instant.parse("2026-11-18T05:15:00Z")));
 
@@ -88,7 +97,7 @@ class VideoServiceTest {
 
     @Test
     void 영상이_아닌_형식과_1GB_넘는_영상은_주소를_주지_않음() {
-        when(attemptRepository.findById(3L)).thenReturn(Optional.of(attempt));
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
 
         assertError(() -> service.requestUpload(new VideoUploadRequest(3L, "a.avi", "video/x-msvideo", 10L)),
                 ErrorCode.VIDEO_INVALID_FORMAT);
@@ -104,12 +113,19 @@ class VideoServiceTest {
     void 저장소에_말한_크기대로_있으면_올리기_끝() {
         Video video = pendingVideo(500L);
         when(objectStorage.findSize("videos/3/12/original.mp4")).thenReturn(Optional.of(500L));
+        when(objectStorage.findSize("videos/3/12/confirmed.mp4")).thenReturn(Optional.empty(), Optional.of(500L));
+        when(objectStorage.copy("videos/3/12/original.mp4", "videos/3/12/confirmed.mp4")).thenReturn(true);
 
         VideoCompleteResponse response = service.completeUpload(12L);
 
         assertThat(response.status()).isEqualTo(VideoStatus.UPLOADED);
         assertThat(response.sizeBytes()).isEqualTo(500L);
         assertThat(video.isUploaded()).isTrue();
+        assertThat(video.getStorageKey()).isEqualTo("videos/3/12/confirmed.mp4");
+        service.getDownloadUrl(12L);
+        verify(objectStorage).createDownloadUrl("videos/3/12/confirmed.mp4");
+        service.completeUpload(12L);
+        verify(objectStorage).copy("videos/3/12/original.mp4", "videos/3/12/confirmed.mp4");
     }
 
     @Test
@@ -149,11 +165,49 @@ class VideoServiceTest {
         assertError(() -> service.getDownloadUrl(12L), ErrorCode.VIDEO_NOT_UPLOADED);
     }
 
+    @Test
+    void activeReservationIsReusedWithoutExtendingItsExpiry() {
+        ReflectionTestUtils.setField(attempt, "id", 3L);
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
+        Video video = pendingVideo(500L);
+        video.assignStorageKey("videos/3/12/upload.mp4");
+        ReflectionTestUtils.setField(video, "createdAt", LocalDateTime.now().minusMinutes(5));
+        when(videoRepository.findTopByAttemptIdAndCreatedAtAfterOrderByIdDesc(eq(3L), any()))
+                .thenReturn(Optional.of(video));
+        when(objectStorage.createUploadUrl(eq(video.getStorageKey()), eq("video/mp4"), eq(500L), any()))
+                .thenAnswer(call -> {
+                    Duration duration = call.getArgument(3);
+                    assertThat(duration).isPositive().isLessThanOrEqualTo(Duration.ofMinutes(10));
+                    return new PresignedUpload("https://s3/put", Map.of(), Instant.now().plus(duration));
+                });
+
+        var response = service.requestUpload(new VideoUploadRequest(3L, "a.mp4", "video/mp4", 500L));
+        assertThat(response.videoId()).isEqualTo(12L);
+        assertError(() -> service.requestUpload(new VideoUploadRequest(3L, "b.mp4", "video/mp4", 501L)),
+                ErrorCode.VIDEO_UPLOAD_LIMIT);
+        verify(videoRepository, never()).save(any());
+    }
+
+    @Test
+    void accountQuotaStopsAdditionalReservationsBeforeSigning() {
+        ReflectionTestUtils.setField(attempt, "id", 3L);
+        when(attempt.getProposal().getOwnerId()).thenReturn(29L);
+        when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
+        doThrow(new BusinessException(ErrorCode.VIDEO_UPLOAD_LIMIT)).when(quota)
+                .reserve(eq(29L), eq(500L), any(), any());
+
+        assertError(() -> service.requestUpload(new VideoUploadRequest(3L, "a.mp4", "video/mp4", 500L)),
+                ErrorCode.VIDEO_UPLOAD_LIMIT);
+        verify(quota).reserve(eq(29L), eq(500L), any(), any());
+        verify(videoRepository, never()).save(any());
+    }
+
     private Video pendingVideo(long declaredSizeBytes) {
         Video video = Video.requested(attempt, "video/mp4", declaredSizeBytes);
         ReflectionTestUtils.setField(video, "id", 12L);
         video.assignStorageKey("videos/3/12/original.mp4");
         when(videoRepository.findById(12L)).thenReturn(Optional.of(video));
+        when(videoRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(video));
         return video;
     }
 

@@ -23,6 +23,8 @@ public interface ObjectStorage {
     // 브라우저가 이 키로 직접 올릴 수 있는 주소 발급 (presigned PUT)
     PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes);
 
+    PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes, Duration ttl);
+
     // 이 키의 파일을 받을 수 있는 임시 주소 발급 (presigned GET) — 다시 보기, 엔진 분석에 씀
     String createDownloadUrl(String key);
 

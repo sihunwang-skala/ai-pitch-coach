@@ -7,6 +7,8 @@ import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
 import com.captainq.coach.global.storage.ObjectStorage;
 import com.captainq.coach.global.storage.PresignedUpload;
+import com.captainq.coach.global.storage.StorageProperties;
+import com.captainq.coach.proposal.ProposalCleanup;
 import com.captainq.coach.proposal.ProposalAccess;
 import com.captainq.coach.video.dto.VideoCompleteResponse;
 import com.captainq.coach.video.dto.VideoUploadRequest;
@@ -15,7 +17,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.Optional;
@@ -41,12 +45,15 @@ public class VideoService {
     private final VideoRepository videoRepository;
     private final AttemptRepository attemptRepository;
     private final ObjectStorage objectStorage;
+    private final StorageProperties storageProperties;
+    private final ProposalCleanup cleanup;
+    private final VideoUploadQuota quota;
     private final ProposalAccess proposalAccess; // 영상 주소는 제안 주소 밖이라 여기서 내 제안의 영상인지 확인
 
     // 업로드 주소 발급. 영상 줄을 PENDING으로 만들고, 그 id로 객체 키를 정해 주소를 서명한다
     @Transactional
     public VideoUploadResponse requestUpload(VideoUploadRequest request) {
-        Attempt attempt = attemptRepository.findById(request.attemptId())
+        Attempt attempt = attemptRepository.findByIdForUpdate(request.attemptId())
                 .filter(found -> proposalAccess.canAccess(found.getProposal().getId())) // 남의 제안 회차는 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.ATTEMPT_NOT_FOUND));
         if (attempt.getStatus() != AttemptStatus.UPLOADING) { // 분석 중·끝난 회차에는 더 올리지 않음
@@ -61,34 +68,79 @@ public class VideoService {
             throw new BusinessException(ErrorCode.VIDEO_TOO_LARGE);
         }
 
-        Video video = videoRepository.save(Video.requested(attempt, contentType, request.sizeBytes()));
-        // 키는 서버가 만든 값만으로 (사용자가 보낸 파일 이름은 쓰지 않음 — 경로가 끼어드는 것 방지)
-        video.assignStorageKey("videos/" + attempt.getId() + "/" + video.getId() + "/original" + extension);
+        Long owner = attempt.getProposal().getOwnerId();
+        LocalDateTime now = LocalDateTime.now();
+        Duration ttl = storageProperties.uploadUrlTtl();
+        LocalDateTime cutoff = now.minus(ttl);
+        var recent = videoRepository.findTopByAttemptIdAndCreatedAtAfterOrderByIdDesc(attempt.getId(), cutoff);
+        if (recent.isPresent()) {
+            Video reserved = recent.get();
+            if (reserved.isUploaded() || reserved.getDeclaredSizeBytes() != request.sizeBytes()
+                    || !reserved.getContentType().equals(contentType)) {
+                throw new BusinessException(ErrorCode.VIDEO_UPLOAD_LIMIT);
+            }
+            Duration remaining = Duration.between(now, reserved.getCreatedAt().plus(ttl)).truncatedTo(ChronoUnit.SECONDS);
+            if (remaining.isZero() || remaining.isNegative()) {
+                throw new BusinessException(ErrorCode.VIDEO_UPLOAD_LIMIT);
+            }
+            return uploadResponse(reserved, remaining);
+        }
+        if (owner != null) {
+            quota.reserve(owner, request.sizeBytes(), now, cutoff);
+        }
 
-        PresignedUpload upload = objectStorage.createUploadUrl(video.getStorageKey(), contentType, request.sizeBytes());
+        Video video = videoRepository.save(Video.requested(attempt, contentType, request.sizeBytes()));
+        video.assignStorageKey("videos/" + attempt.getId() + "/" + video.getId() + "/upload" + extension);
+        VideoUploadResponse response = uploadResponse(video, ttl);
+        cleanup.scheduleVideoUploadCleanup(attempt.getProposal().getId(), video.getStorageKey(), LocalDateTime.now().plus(ttl));
+        return response;
+    }
+
+    private VideoUploadResponse uploadResponse(Video video, Duration ttl) {
+        PresignedUpload upload = objectStorage.createUploadUrl(video.getStorageKey(), video.getContentType(),
+                video.getDeclaredSizeBytes(), ttl);
         return new VideoUploadResponse(video.getId(), upload.url(), upload.headers(),
                 LocalDateTime.ofInstant(upload.expiresAt(), SEOUL));
     }
 
-    // 업로드 완료 확인 — 브라우저가 "다 올렸어요"라고 해도 믿지 않고 저장소에 직접 물어본다
+    // Lock the DB row across verification and promotion, including retries after an uncertain commit.
     @Transactional
     public VideoCompleteResponse completeUpload(Long videoId) {
-        Video video = getVideoEntity(videoId);
-        if (video.isUploaded()) { // 완료를 두 번 불러도 같은 결과 (멱등)
+        Video video = requireAccessible(videoRepository.findByIdForUpdate(videoId));
+        if (video.isUploaded()) {
             return VideoCompleteResponse.from(video);
         }
 
-        // 저장소에 없으면 아직 안 올라간 것
-        long size = objectStorage.findSize(video.getStorageKey())
-                .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_UPLOAD_INCOMPLETE));
-        // S3는 서명한 크기와 다르면 거절하지만 로컬 가짜 저장소는 막지 않고, 한도는 우리 규칙이라 서버가 마지막으로 확인
-        // 실패해도 회차는 UPLOADING 그대로 → 프론트가 다시 PUT 하거나 새 주소를 받아 재시도
-        if (size != video.getDeclaredSizeBytes() || size > MAX_SIZE_BYTES) {
+        String uploadKey = video.getStorageKey();
+        String finalKey = uploadKey.substring(0, uploadKey.lastIndexOf('/') + 1)
+                + "confirmed" + EXTENSIONS.get(video.getContentType());
+        var finalized = objectStorage.findSize(finalKey);
+        if (finalized.isEmpty()) {
+            requireUploadSize(video, objectStorage.findSize(uploadKey));
+            if (!objectStorage.copy(uploadKey, finalKey)) {
+                throw new BusinessException(ErrorCode.VIDEO_UPLOAD_INCOMPLETE);
+            }
+            finalized = objectStorage.findSize(finalKey);
+        }
+        if (finalized.isPresent() && finalized.get() != video.getDeclaredSizeBytes()) {
+            objectStorage.deleteOrThrow(finalKey);
+        }
+        requireUploadSize(video, finalized);
+        // Legacy pending rows already have an outstanding PUT to the old original key.
+        if (uploadKey.substring(uploadKey.lastIndexOf('/') + 1).startsWith("original.")) {
+            cleanup.scheduleVideoUploadCleanup(video.getAttempt().getProposal().getId(), uploadKey,
+                    LocalDateTime.now().plus(storageProperties.uploadUrlTtl()));
+        }
+        video.assignStorageKey(finalKey);
+        video.markUploaded(finalized.orElseThrow());
+        return VideoCompleteResponse.from(video);
+    }
+
+    private void requireUploadSize(Video video, Optional<Long> actualSize) {
+        if (actualSize.isEmpty() || actualSize.get() != video.getDeclaredSizeBytes()
+                || actualSize.get() > MAX_SIZE_BYTES) {
             throw new BusinessException(ErrorCode.VIDEO_UPLOAD_INCOMPLETE);
         }
-
-        video.markUploaded(size);
-        return VideoCompleteResponse.from(video);
     }
 
     // 다시 보기 주소 (presigned GET). 컨트롤러가 이 주소로 302를 보냄
@@ -108,7 +160,11 @@ public class VideoService {
     }
 
     private Video getVideoEntity(Long videoId) {
-        return videoRepository.findById(videoId)
+        return requireAccessible(videoRepository.findById(videoId));
+    }
+
+    private Video requireAccessible(Optional<Video> candidate) {
+        return candidate
                 .filter(found -> proposalAccess.canAccess(found.getAttempt().getProposal().getId())) // 남의 제안 영상은 없는 것처럼
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIDEO_NOT_FOUND));
     }
