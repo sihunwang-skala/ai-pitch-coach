@@ -2,6 +2,7 @@ package com.captainq.coach.video;
 
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.global.storage.StorageProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -19,6 +20,7 @@ class VideoUploadQuota {
     private static final long MAX_BYTES = 3 * VideoService.MAX_SIZE_BYTES;
 
     private final JdbcTemplate jdbc;
+    private final StorageProperties storageProperties;
 
     private record Usage(long count, long bytes) {}
 
@@ -41,6 +43,6 @@ class VideoUploadQuota {
     @Scheduled(fixedDelay = 43_200_000, initialDelay = 120_000)
     void removeOldReservations() {
         jdbc.update("delete from video_upload_reservation where reserved_at < ?",
-                LocalDateTime.now().minusDays(1));
+                LocalDateTime.now().minus(storageProperties.uploadUrlTtl()).minusDays(1));
     }
 }
