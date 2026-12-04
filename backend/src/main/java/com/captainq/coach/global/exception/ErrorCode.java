@@ -116,6 +116,7 @@ public enum ErrorCode {
     QA_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "그 질의응답 연습의 리포트를 찾을 수 없어요"),
     QA_TALK_CHANGED(HttpStatus.CONFLICT, "발표가 바뀌었어요. 새 질의응답 리포트를 열고 다시 시도해 주세요"),
     QA_TALK_GONE(HttpStatus.CONFLICT, "질의응답 서버가 다시 켜져 이 연습을 잊었어요. 질의응답 연습을 한 번 더 시작하면 다음 연습 질문을 고를 수 있어요"),
+    LIVE_AUDIO_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "음성 조각은 최대 34초까지 보낼 수 있어요"),
     LIVE_AUDIO_INVALID(HttpStatus.BAD_REQUEST, "음성 조각 모양이 맞지 않아요 (16kHz 모노 PCM16, 0.2~34초)"),
     VIDEO_NOT_FOUND(HttpStatus.NOT_FOUND, "영상을 찾을 수 없어요"),
     VIDEO_INVALID_FORMAT(HttpStatus.BAD_REQUEST, "올릴 수 없는 영상 형식이에요 (mp4, webm, mov)"),

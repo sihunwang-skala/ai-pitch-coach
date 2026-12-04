@@ -40,7 +40,7 @@ public class LiveQaRelay {
 
     private static final int BYTES_PER_SECOND = 16_000 * 2;     // 16kHz 모노 PCM16 (엔진과 같은 모양)
     private static final int MIN_BYTES = 6_400;                 // 0.2초 (엔진 하한)
-    private static final int MAX_BYTES = 34 * BYTES_PER_SECOND; // 34초 = 조각 30초 + 겹침 2.5초 + 여유 (엔진 상한)
+    static final int MAX_BYTES = 34 * BYTES_PER_SECOND; // 34초 = 조각 30초 + 겹침 2.5초 + 여유 (엔진 상한)
     // 한 번 부를 때 같은 내용으로 다시 보내는 횟수 (QaTalkClient 안에서). 조각은 다음 조각 때 같이 가서 적게
     private static final int START_ATTEMPTS = 4;
     private static final int CHUNK_ATTEMPTS = 2;
