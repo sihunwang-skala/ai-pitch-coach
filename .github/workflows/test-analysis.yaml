@@ -24,6 +24,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # 배포처가 2년간 보관하는 월말 빌드. 교체할 때 URL과 SHA-256을 함께 바꾼다.
+      FFMPEG_ARCHIVE_URL: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-linux64-gpl-8.1.tar.xz
+      FFMPEG_ARCHIVE_SHA256: 3bd3f0fbc19de29dc1ab395ca8539cd4f202d6a95be6a7ff7a8e2ddb966f92da
     defaults:
       run:
         working-directory: ai/analysis-engine
@@ -49,9 +53,39 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt pillow
 
-      # ffmpeg: test_video_length가 시험 영상을 만들고 길이를 잼(엔진 이미지에는 이미 있음). 러너에 있으면 설치 건너뜀
+      # 영상 시험은 ffmpeg와 ffprobe를 모두 사용한다.
+      - name: Check FFmpeg on runner
+        id: ffmpeg
+        run: |
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache FFmpeg archive
+        if: steps.ffmpeg.outputs.available != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+        with:
+          path: ${{ runner.temp }}/analysis-ffmpeg/ffmpeg.tar.xz
+          key: analysis-ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_ARCHIVE_SHA256 }}
+
       - name: Install ffmpeg
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+        if: steps.ffmpeg.outputs.available != 'true'
+        timeout-minutes: 5
+        run: |
+          work_dir="$RUNNER_TEMP/analysis-ffmpeg"
+          archive="$work_dir/ffmpeg.tar.xz"
+          mkdir -p "$work_dir/bin"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --show-error --silent --location --connect-timeout 10 --max-time 90 \
+              --retry 2 --retry-max-time 150 --output "$archive" "$FFMPEG_ARCHIVE_URL"
+          fi
+          printf '%s  %s\n' "$FFMPEG_ARCHIVE_SHA256" "$archive" | sha256sum --check
+          tar -xJf "$archive" -C "$work_dir/bin" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
+          "$work_dir/bin/ffmpeg" -version > /dev/null
+          "$work_dir/bin/ffprobe" -version > /dev/null
+          echo "$work_dir/bin" >> "$GITHUB_PATH"
 
       - name: Run engine tests
         env:
