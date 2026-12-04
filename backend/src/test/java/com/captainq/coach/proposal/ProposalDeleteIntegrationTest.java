@@ -200,33 +200,35 @@ class ProposalDeleteIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         long attemptId = ((Number) JsonPath.read(attempt.getResponse().getContentAsString(), "$.attemptId")).longValue();
-        mvc.perform(post("/api/videos/uploads").cookie(user2).contentType(MediaType.APPLICATION_JSON)
+        MvcResult reservation = mvc.perform(post("/api/videos/uploads").cookie(user2).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"attemptId\":" + attemptId + ",\"fileName\":\"a.webm\",\"contentType\":\"video/webm\",\"sizeBytes\":1000}"))
-                .andExpect(status().isCreated()); // 주소만 받고 아직 올리는 중 (PENDING)
+                .andExpect(status().isCreated()).andReturn();
+        long videoId = ((Number) JsonPath.read(reservation.getResponse().getContentAsString(), "$.videoId")).longValue();
 
         mvc.perform(delete("/api/proposals/" + id).cookie(user2)).andExpect(status().isNoContent());
 
         String folder = "videos/" + attemptId + "/";
+        String staging = folder + videoId + "/upload.webm";
         List<ProposalCleanupTask> left = otherPending(id);
-        assertThat(left).singleElement().satisfies(task -> { // 처음 정리는 다 끝났고 늦은 작업만 남음
-            assertThat(task.getKind()).isEqualTo(ProposalCleanupKind.OBJECT_FOLDER);
-            assertThat(task.getTarget()).isEqualTo(folder);
+        assertThat(left).extracting(ProposalCleanupTask::getKind, ProposalCleanupTask::getTarget)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(ProposalCleanupKind.OBJECT_FOLDER, folder),
+                        org.assertj.core.groups.Tuple.tuple(ProposalCleanupKind.OBJECT_KEY, staging));
+        assertThat(left).allSatisfy(task -> {
             assertThat(task.getAttempts()).isZero();
             assertThat(task.getNextAttemptAt()).isAfter(LocalDateTime.now().plusHours(2));
         });
 
-        // 첫 정리 뒤에 보내던 영상이 도착함
-        objectStorage.put(folder + "1/original.webm", new byte[]{5}, "video/webm");
-
-        proposalCleanup.retryDue(); // 아직 시각 전이라 안 함
-        assertThat(objectStorage.findSize(folder + "1/original.webm")).isPresent();
-        assertThat(otherPending(id)).hasSize(1);
-
-        jdbcTemplate.update("update proposal_cleanup_task set next_attempt_at = ? where id = ?", // 시각이 지남
-                LocalDateTime.now().minusMinutes(1), left.getFirst().getId());
+        objectStorage.put(staging, new byte[]{5}, "video/webm");
         proposalCleanup.retryDue();
+        assertThat(objectStorage.findSize(staging)).isPresent();
+        assertThat(otherPending(id)).hasSize(2);
 
-        assertThat(objectStorage.findSize(folder + "1/original.webm")).isEmpty();
+        for (ProposalCleanupTask task : left) {
+            jdbcTemplate.update("update proposal_cleanup_task set next_attempt_at = ? where id = ?",
+                    LocalDateTime.now().minusMinutes(1), task.getId());
+        }
+        proposalCleanup.retryDue();
+        assertThat(objectStorage.findSize(staging)).isEmpty();
         assertThat(otherPending(id)).isEmpty(); // 한 번 지우면 끝
     }
 

@@ -1,11 +1,23 @@
 package com.captainq.coach.video;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDateTime;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface VideoRepository extends JpaRepository<Video, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Video v where v.id = :id")
+    Optional<Video> findByIdForUpdate(@Param("id") Long id);
+
+    Optional<Video> findTopByAttemptIdAndCreatedAtAfterOrderByIdDesc(Long attemptId, LocalDateTime cutoff);
 
     interface SavedRecording {
         Long getAttemptId();

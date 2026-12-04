@@ -4,8 +4,11 @@ uvicorn's default parser then loses the request body (reproduced with java.net.h
 from __future__ import annotations
 import os
 import uvicorn
+from .app import MAX_WS_MESSAGE
 
 def main():
-    uvicorn.run("qa_lab.service.app:app", host=os.environ.get("QA_HOST", "127.0.0.1"), port=int(os.environ.get("QA_PORT", "8080")), http="h11", workers=1, log_level="info", access_log=False)
+    uvicorn.run("qa_lab.service.app:app", host=os.environ.get("QA_HOST", "127.0.0.1"), port=int(os.environ.get("QA_PORT", "8080")), http="h11", ws="websockets",
+                ws_max_size=MAX_WS_MESSAGE, ws_max_queue=4,
+                workers=1, log_level="info", access_log=False)
 
 if __name__ == "__main__": main()

@@ -79,6 +79,11 @@ public class ProposalCleanup {
         AfterCommit.run(() -> ids.forEach(this::runSafely));
     }
 
+    public void scheduleVideoUploadCleanup(Long proposalId, String key, LocalDateTime expiresAt) {
+        scheduleLater(List.of(ProposalCleanupTask.notBefore(proposalId, ProposalCleanupKind.OBJECT_KEY,
+                key, expiresAt.plus(LATE_UPLOAD_MARGIN))));
+    }
+
     /**
      * 제안을 지울 때 업로드 주소가 아직 살아 있을 수 있는 영상의 회차 폴더(videos/{회차}/)를 "늦게 한 번 더 지우기" 작업으로 (#256 지원 님 승인 코멘트).
      * 이미 보내는 중이던 영상은 첫 폴더 정리가 끝난 뒤에 도착할 수 있음. 첫 정리 작업과 따로 남김.

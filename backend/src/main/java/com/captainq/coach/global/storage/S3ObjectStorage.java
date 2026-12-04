@@ -81,12 +81,17 @@ public class S3ObjectStorage implements ObjectStorage {
 
     @Override
     public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes) {
+        return createUploadUrl(key, contentType, sizeBytes, properties.uploadUrlTtl());
+    }
+
+    @Override
+    public PresignedUpload createUploadUrl(String key, String contentType, long sizeBytes, Duration ttl) {
         // 크기와 형식을 서명에 넣어서, 말한 것과 다른 파일은 S3가 거절하게 함
         PutObjectRequest putRequest = PutObjectRequest.builder()
                 .bucket(bucket).key(key).contentType(contentType).contentLength(sizeBytes).build();
         try {
             PresignedPutObjectRequest presigned = presigner.presignPutObject(PutObjectPresignRequest.builder()
-                    .signatureDuration(properties.uploadUrlTtl())
+                    .signatureDuration(ttl)
                     .putObjectRequest(putRequest)
                     .build());
             return new PresignedUpload(presigned.url().toString(), headersForBrowser(presigned.signedHeaders()),

@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -20,6 +21,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -38,6 +40,7 @@ class RetiredDemoAccountIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
     }
 
+    @MockitoSpyBean DemoAccountPolicy demoAccounts;
     @Autowired MockMvc mvc;
     @Autowired UserRepository users;
     @Autowired PasswordEncoder encoder;
@@ -89,5 +92,28 @@ class RetiredDemoAccountIntegrationTest {
                 encoder.encode("individual-test-password")));
         Cookie personalCookie = new Cookie("captainq_auth", tokens.issue(personal.getId(), AuthProvider.EMAIL, personal.getTokenVersion()));
         mvc.perform(get("/api/auth/me").cookie(personalCookie)).andExpect(status().isOk());
+    }
+
+    @Test
+    void cutoverBlocksSharedPasswordsAndIssuedCookiesWhilePersonalAccountsKeepAccess() throws Exception {
+        doReturn(true).when(demoAccounts).retireSharedAccounts();
+        String reserved = DemoAccountPolicy.EMAILS.getFirst();
+        User shared = users.findByEmail(reserved).orElseGet(() ->
+                users.saveAndFlush(User.withPassword(reserved, "시연 계정", encoder.encode("shared-test-password"))));
+        Cookie sharedCookie = new Cookie("captainq_auth", tokens.issue(shared.getId(), AuthProvider.EMAIL,
+                shared.getTokenVersion()));
+        User personal = users.saveAndFlush(User.withPassword("cutover-owner@example.com", "개인 계정",
+                encoder.encode("personal-test-password")));
+        Cookie personalCookie = new Cookie("captainq_auth", tokens.issue(personal.getId(), AuthProvider.EMAIL,
+                personal.getTokenVersion()));
+        try {
+            mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + reserved + "\",\"password\":\"shared-test-password\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/proposals").cookie(sharedCookie)).andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/proposals").cookie(personalCookie)).andExpect(status().isOk());
+        } finally {
+            users.deleteById(shared.getId());
+        }
     }
 }

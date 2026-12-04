@@ -25,12 +25,18 @@ export function SignupPage() {
   if (!SIGNUP_ENABLED) return <Navigate to={paths.login()} replace />;
   if (user !== null) return <Navigate to={paths.proposals()} replace />;
 
-  if (import.meta.env.PROD) {
+  if (import.meta.env.VITE_SIGNUP_ENABLED === 'google') {
     return (
       <div className={styles.page}>
         <section className={styles.card}>
           <h1 className={styles.title}>회원가입</h1>
           <SocialButtons action="가입하기" />
+          <p className={styles.foot}>
+            이미 계정이 있나요?{' '}
+            <Link className={styles.footLink} to={paths.login()}>
+              로그인
+            </Link>
+          </p>
         </section>
       </div>
     );

@@ -37,6 +37,11 @@ public class LocalStorageController {
     public ResponseEntity<Void> upload(@RequestParam String key, @RequestParam long expires,
                                        @RequestParam long size, @RequestParam String signature, HttpServletRequest request) throws IOException {
         if (!localObjectStorage.accepts("PUT", key, expires, size, signature)) return ResponseEntity.status(403).build();
+        Path path = Path.of(key).normalize();
+        Path name = path.getFileName();
+        if (path.isAbsolute() || (path.startsWith("videos") && name != null && name.toString().startsWith("confirmed."))) {
+            return ResponseEntity.status(403).build();
+        }
         if (request.getContentLengthLong() >= 0 && request.getContentLengthLong() != size) return ResponseEntity.badRequest().build();
         localObjectStorage.write(key, request.getInputStream(), size);
         return ResponseEntity.ok().build();

@@ -251,7 +251,9 @@ export async function submitRehearsal(
     if (
       input.source === 'RECORDING' &&
       ((!uploaded &&
-        (isTransient(error) || (error instanceof ApiError && error.code === 'S3_UPLOAD_FAILED'))) ||
+        (isTransient(error) ||
+          (error instanceof ApiError &&
+            (error.code === 'S3_UPLOAD_FAILED' || error.code === 'VIDEO_UPLOAD_LIMIT')))) ||
         isIncompleteUpload(error))
     )
       return failRecordingUpload(proposalId, attempt.attemptId, error);

@@ -4,7 +4,7 @@
 // 장 수를 알아야 나눌 수 있어서 발표 자료를 올린 뒤에만 누를 수 있음
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getScript } from '@/api/script';
+import { syncScript } from '@/api/script';
 import { queryKeys } from '@/api/queryKeys';
 import shared from '@/pages/Rehearsal/shared.module.css';
 import { useDeleteScriptImportMutation, useImportScriptMutation } from '@/queries/script';
@@ -48,7 +48,7 @@ export function ScriptImportRow({
   // 올린 대본 기록은 스크립트 응답에 같이 옴 (필수 자료 판단 · 스크립트 화면과 같은 캐시)
   const script = useQuery({
     queryKey: queryKeys.script(proposalId),
-    queryFn: () => getScript(proposalId),
+    queryFn: () => syncScript(proposalId),
   });
   const imported = script.data?.importedFile ?? null;
   const [isChecking, setIsChecking] = useState(false); // 덮어쓸 글이 있는지 스크립트를 받는 중
@@ -70,7 +70,7 @@ export function ScriptImportRow({
     try {
       const latest = await queryClient.fetchQuery({
         queryKey: queryKeys.script(proposalId),
-        queryFn: () => getScript(proposalId),
+        queryFn: () => syncScript(proposalId),
       });
       const filled = filledSlideCount(latest.slides);
       if (

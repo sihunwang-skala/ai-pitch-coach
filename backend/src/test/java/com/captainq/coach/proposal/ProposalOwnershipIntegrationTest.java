@@ -149,6 +149,37 @@ class ProposalOwnershipIntegrationTest {
     }
 
     @Test
+    void canceledVideoReservationsStillCountAndDoNotBlockAnotherAccount() throws Exception {
+        Cookie owner = login(1);
+        long proposal = createProposal(owner, "업로드 한도");
+        for (int i = 0; i < 4; i++) {
+            long attempt = createAttempt(owner, proposal);
+            mvc.perform(post("/api/videos/uploads").cookie(owner).contentType(MediaType.APPLICATION_JSON)
+                            .content(videoUpload(attempt)))
+                    .andExpect(status().isCreated());
+            mvc.perform(delete("/api/proposals/" + proposal + "/attempts/" + attempt).cookie(owner))
+                    .andExpect(status().isNoContent());
+        }
+        long blocked = createAttempt(owner, proposal);
+        mvc.perform(post("/api/videos/uploads").cookie(owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(videoUpload(blocked)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("VIDEO_UPLOAD_LIMIT"));
+
+        Cookie other = login(2);
+        long otherAttempt = createAttempt(other, createProposal(other, "정상 업로드"));
+        mvc.perform(post("/api/videos/uploads").cookie(other).contentType(MediaType.APPLICATION_JSON)
+                        .content(videoUpload(otherAttempt)))
+                .andExpect(status().isCreated());
+    }
+
+    private static String videoUpload(long attemptId) {
+        return """
+                {"attemptId":%d,"fileName":"a.webm","contentType":"video/webm","sizeBytes":1000}
+                """.formatted(attemptId);
+    }
+
+    @Test
     void questionReplacementRequiresTheDisplayedSnapshot() throws Exception {
         Cookie owner = login(4);
         String path = "/api/proposals/" + createProposal(owner, "질문 판본 검증") + "/qa-questions";

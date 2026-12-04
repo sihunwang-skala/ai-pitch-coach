@@ -69,7 +69,7 @@ public class AuthService {
 
     public boolean canUseSession(long userId) {
         return !demoAccounts.deployed()
-                || userRepository.canAccessProduction(userId, DemoAccountPolicy.EMAILS);
+                || userRepository.canAccessProduction(userId, DemoAccountPolicy.EMAILS, demoAccounts.retireSharedAccounts());
     }
 
     /**

@@ -25,9 +25,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query(value = """
             SELECT EXISTS (
                 SELECT 1 FROM users u
-                WHERE u.id = :id AND (lower(u.email) IN (:reserved)
-                  OR NOT EXISTS (SELECT 1 FROM retired_demo_account r WHERE r.user_id = u.id))
+                WHERE u.id = :id AND (
+                    (lower(u.email) IN (:reserved) AND NOT :retireSharedAccounts)
+                    OR (lower(u.email) NOT IN (:reserved)
+                       AND NOT EXISTS (SELECT 1 FROM retired_demo_account r WHERE r.user_id = u.id))
+                )
             )
             """, nativeQuery = true)
-    boolean canAccessProduction(@Param("id") long id, @Param("reserved") Collection<String> reservedEmails);
+    boolean canAccessProduction(@Param("id") long id, @Param("reserved") Collection<String> reservedEmails,
+                                @Param("retireSharedAccounts") boolean retireSharedAccounts);
 }

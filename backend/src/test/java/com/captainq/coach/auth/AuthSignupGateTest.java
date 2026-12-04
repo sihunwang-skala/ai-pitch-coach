@@ -37,7 +37,7 @@ class AuthSignupGateTest {
         when(users.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(encoder.encode(anyString())).thenReturn("hash");
-        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(production));
+        return new AuthService(users, socials, encoder, props, new DemoAccountPolicy(production, false));
     }
 
     @org.junit.jupiter.api.Test
