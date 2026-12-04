@@ -1,4 +1,5 @@
 """C9 쉼 코칭. 호출자는 해당 회차·메시지의 원문과 정렬된 단어만 전달한다."""
+from bisect import bisect_right
 import math
 import re
 
@@ -99,10 +100,10 @@ def _word_parts(words):
     return [(part, w) for w in words or [] if (part := normalized(w.get("word") or ""))]
 
 
-def line_spans(line, parts):
+def line_spans(line, parts, number_pattern=_NUMS):
     """대사 하나와 비슷한 받아쓰기 구간 후보 [(유사도, 첫 단어, 끝 단어)] — 단어 경계에서만 자르고, 숫자는 정확히 같아야 함."""
     from difflib import SequenceMatcher
-    want_nums = _NUMS.findall(line)
+    want_nums = number_pattern.findall(line)
     out = []
     for i in range(len(parts)):
         text = ""
@@ -110,7 +111,7 @@ def line_spans(line, parts):
             text += parts[j][0]
             if len(text) > MAX_SPAN * len(line):
                 break
-            if len(text) < len(line) / MAX_SPAN or _NUMS.findall(text) != want_nums:
+            if len(text) < len(line) / MAX_SPAN or number_pattern.findall(text) != want_nums:
                 continue
             ratio = SequenceMatcher(None, text, line, autojunk=False).ratio()
             if ratio >= MATCH_MIN:
@@ -127,6 +128,59 @@ def _unique(candidates, span):
     if any(span(c)[0] > hi or span(c)[1] < lo for c in candidates):
         return None
     return best
+
+
+_VOLUME_NUMBERS = re.compile(r"[-+−]?\d[\d,./]*(?:" + crosscheck.UNIT_RE + r")?")
+
+
+def _quantity_text(text):
+    # 수와 단위를 같이 정규화한다(여섯 달 → 6개월, 구십오 퍼센트 → 95%).
+    for value, unit, _, a, b in reversed(crosscheck._scan(text)):
+        number = str(int(value)) if value.is_integer() else str(value)
+        text = text[:a] + number + unit + text[b:]
+    return normalized(text)
+
+
+def _quantity_parts(words):
+    """단위가 다음 단어에 붙어 있으면 수·단위의 원래 시작·끝을 한 덩어리로 보존한다."""
+    tokens = [(w["word"].strip(), w) for w in words if (w.get("word") or "").strip()]
+    starts = []
+    offset = 0
+    for text, _ in tokens:
+        starts.append(offset)
+        offset += len(text) + 1
+    joined = " ".join(text for text, _ in tokens)
+    # 수 표현의 안쪽에는 경계를 만들지 않는다. 예: ‘구십오 | 퍼센트’, ‘- | 5%’.
+    inside = set()
+    for _, _, _, a, b in crosscheck._scan(joined):
+        sign = re.search(r"[-+−]\s*$", joined[:a])
+        first = bisect_right(starts, sign.start() if sign else a) - 1
+        last = bisect_right(starts, b - 1) - 1
+        inside.update(range(first + 1, last + 1))
+    parts = []
+    begin = 0
+    for i, (_, word) in enumerate(tokens):
+        if i + 1 in inside:
+            continue
+        text = _quantity_text(joined[starts[begin]:starts[i] + len(tokens[i][0])])
+        if text:
+            parts.append((text, (tokens[begin][1].get("start"), word.get("end"))))
+        begin = i + 1
+    return parts
+
+
+def volume_interval(anchor, words):
+    """단어 시각·수치·단위와 0.85 유사도로 고른 유일한 대사 구간."""
+    parts = _quantity_parts(words)
+    line = _quantity_text(STAGE.sub("", anchor))
+    if not line:
+        return None
+    best = _unique(line_spans(line, parts, _VOLUME_NUMBERS), lambda c: (c[1], c[2]))
+    if best:
+        start, end = parts[best[1]][1][0], parts[best[2]][1][1]
+        if all(type(t) in (int, float) and math.isfinite(t) for t in (start, end)) and start < end:
+            return start, end
+    return None
 
 
 def locate_line(line, parts):

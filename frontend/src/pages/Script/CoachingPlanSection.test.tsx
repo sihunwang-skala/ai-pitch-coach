@@ -53,14 +53,16 @@ function plan(partial: Partial<CoachingPlanView>): CoachingPlanView {
 }
 
 describe('CoachingPlanSection', () => {
-  it('안 고른 상태: 근거·내 대사·쉼 후보 하나와 건너뛰기, 눌리지 않은 버튼', () => {
+  it('안 고른 상태: 근거·후보별 대사와 건너뛰기, 눌리지 않은 버튼', () => {
     const html = render(plan({}));
     expect(html).toContain('“무중단 전환”');
     expect(html).not.toMatch(/>M\d/); // 메시지 ID는 보여 주지 않음
     expect(html).toContain('무중단 전환 절차를 적용한다 (제안서 4.2)');
     expect(html).toContain('내 대사');
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*적용 · 쉼/);
-    expect(html).not.toContain('크게 말하기'); // 쉼 한 가지부터
+    expect(html).toMatch(/적용 · 쉼[^<]*<\/span><span[^>]*>내 대사 · 저희는</);
+    expect(html).toMatch(/적용 · 목소리 크기[^<]*<\/span><span[^>]*>내 대사 · 멈추지</);
+    expect(html).toContain('크게 말하기');
     expect(html).toContain('건너뛰기');
     expect(html).not.toContain('선택 해제');
   });

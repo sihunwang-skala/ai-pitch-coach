@@ -214,9 +214,8 @@ const SUMMARY_LOOK: Record<string, Look> = {
 };
 
 function valueOf(observation: Observation): string {
-  return typeof observation.value === 'number'
-    ? ` ${Math.round(observation.value * 10) / 10}${observation.unit ?? ''}`
-    : '';
+  const value = formatValue(observation.value, observation.unit);
+  return value === null ? '' : ` ${value}`;
 }
 
 // 고른 목표와 이번 결과 — 이번 회차만 말함 (지난 회차를 보지 않으니 '이번에도'라고 하지 않음, #327 승민 님 2)
@@ -384,6 +383,12 @@ function captureHolds(scenes: ReportScenes | null): string[] {
     .map((item) => item.message);
 }
 
+function matchesGoal(scene: SceneCard, result: PlanResult) {
+  if (scene.messageId !== result.messageId) return false;
+  if (result.plan.kind !== 'VOLUME') return true;
+  return result.t0 !== null && result.t1 !== null && scene.t0 < result.t1 && result.t0 < scene.t1;
+}
+
 export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   const scenes = scenesOf(report);
   const holds = captureHolds(scenes);
@@ -397,8 +402,9 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   const usedScenes = new Set<string>();
 
   function push(card: CoachingCard, sceneId: string | null) {
-    if (card.messageId !== null) usedMessages.add(card.messageId);
-    else usedSpans.add(`${card.t0}-${card.t1}`);
+    if (card.messageId !== null) {
+      if (card.source !== 'plan' || card.plan?.kind !== 'VOLUME') usedMessages.add(card.messageId);
+    } else usedSpans.add(`${card.t0}-${card.t1}`);
     if (sceneId !== null) usedScenes.add(sceneId);
     cards.push(card);
   }
@@ -408,7 +414,7 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   //   — 잘한 칸·잴 수 없었던 칸이 고칠 장면을 밀어내지 않게 (#327 은주 님, 승민 님 4)
   const observedOnly: PlanResult[] = [];
   for (const result of results) {
-    const scene = scenes.cards.find((card) => card.messageId === result.messageId);
+    const scene = scenes.cards.find((card) => matchesGoal(card, result));
     const status = result.observation?.status;
     // 몸·시선 근거 장면은 목표에 붙어 있어도 여기서 넣지 않고 ②의 뒤쪽 차례로 — 거기서 목표를 붙임 (F11, #327 지원 님)
     if (scene !== undefined && BODY_SCENES.has(scene.id)) continue;
@@ -423,9 +429,16 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
   ];
   for (const scene of ordered) {
     if (usedScenes.has(sceneKey(scene))) continue;
-    if (scene.messageId !== null && usedMessages.has(scene.messageId)) continue;
+    const candidate = scene.messageId === null ? undefined : planByMessage.get(scene.messageId);
+    const plan = candidate && matchesGoal(scene, candidate) ? candidate : null;
+    if (scene.messageId !== null && usedMessages.has(scene.messageId)) {
+      if (
+        plan?.plan.kind !== 'VOLUME' ||
+        cards.some((c) => c.messageId === scene.messageId && c.plan)
+      )
+        continue;
+    }
     if (scene.messageId === null && usedSpans.has(`${scene.t0}-${scene.t1}`)) continue;
-    const plan = scene.messageId === null ? null : (planByMessage.get(scene.messageId) ?? null);
     push(sceneCard(scene, report, plan), sceneKey(scene));
   }
   for (const result of observedOnly) push(planCard(result, report), null);
@@ -437,9 +450,16 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
 
 // ── 고른 목표의 관측 문장 ──
 
+const relativeDb = new Intl.NumberFormat('ko-KR', {
+  maximumFractionDigits: 2,
+  roundingMode: 'trunc',
+  signDisplay: 'exceptZero',
+});
+
 function formatValue(value: number | boolean | null, unit: string | null): string | null {
   if (typeof value !== 'number') return null;
   const rounded = Math.round(value * 10) / 10;
+  if (unit === 'dB') return `주변 대비 ${relativeDb.format(value)} dB`;
   return `${rounded}${unit ?? ''}`;
 }
 
@@ -578,10 +598,13 @@ export function messageRows(report: ReportWithScenes): MessageRow[] {
   return [...ids]
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map((messageId) => {
-      const emphasis = scenes?.emphasis.find((row) => row.messageId === messageId);
       const result = results.find((item) => item.messageId === messageId) ?? null;
+      const volume = result?.plan.kind === 'VOLUME';
+      const emphasis = volume
+        ? result.emphasis
+        : scenes?.emphasis.find((row) => row.messageId === messageId);
       const check = messageCheckOf(report, messageId);
-      const t0 = emphasis?.t0 ?? result?.t0 ?? check?.startSec ?? null;
+      const t0 = volume ? result.t0 : (emphasis?.t0 ?? result?.t0 ?? check?.startSec ?? null);
       const missed = messages?.missed.some((message) => message.id === messageId) ?? false;
       let hold: string | null = null;
       if (t0 === null) {
