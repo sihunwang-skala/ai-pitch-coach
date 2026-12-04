@@ -439,6 +439,18 @@ describe('실시간 녹화본 재업로드', () => {
     expect(startAnalysis).toHaveBeenCalledTimes(1);
   });
 
+  it('영상 업로드 한도에 걸리면 아직 올리지 않은 녹화본을 재시도할 수 있다', async () => {
+    vi.mocked(requestVideoUpload).mockRejectedValueOnce(coded(429, 'VIDEO_UPLOAD_LIMIT'));
+
+    expect(await settle(submitRehearsal(PROPOSAL_ID, recording))).toBeInstanceOf(RecordingUploadError);
+    expect(putVideoToS3).not.toHaveBeenCalled();
+    expect(cancelAttempt).toHaveBeenCalledTimes(1);
+
+    await submitRehearsal(PROPOSAL_ID, recording);
+    expect(putVideoToS3).toHaveBeenCalledTimes(1);
+    expect(startAnalysis).toHaveBeenCalledTimes(1);
+  });
+
   it('S3 연결이 끊기면 동일한 원본·타임라인으로 다시 올린 뒤 분석을 시작한다', async () => {
     vi.mocked(putVideoToS3).mockRejectedValueOnce(coded(0, 'S3_UPLOAD_FAILED'));
     const error = await settle(submitRehearsal(PROPOSAL_ID, recording));
