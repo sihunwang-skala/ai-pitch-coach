@@ -1929,8 +1929,18 @@ def make_strategy(pid: str):
 
 def _run_document_worker(kind, path):
     output = path.parent / "result.json"
+    worker_env = {
+        "PATH": os.defpath,
+        "HOME": str(path.parent),
+        "TMPDIR": str(path.parent),
+        "LANG": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "DOCUMENT_WORKER_REQUIRE_FILESYSTEM_SANDBOX": os.environ.get("DOCUMENT_WORKER_REQUIRE_FILESYSTEM_SANDBOX", "0"),
+    }
     proc = subprocess.Popen([sys.executable, "-m", "analysis.document_worker", kind, str(path), str(output)],
-                            cwd=ROOT, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            cwd=ROOT, env=worker_env, start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         status = proc.wait(timeout=DOCUMENT_WORKER_SECONDS)
     except subprocess.TimeoutExpired:
