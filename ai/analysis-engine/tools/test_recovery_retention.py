@@ -61,6 +61,39 @@ class RecoveryRetentionTest(unittest.TestCase):
                 server._write_result(path, {"title": "새 결과"})
                 self.assertEqual(json.loads(path.read_text()), {"title": "새 결과"})
 
+    def test_report_size_limit_preserves_last_complete_result(self):
+        d = self.session(1, 1)
+        report = d / "report.json"
+        previous = {"title": "이전 결과"}
+        server._write_result(report, previous)
+        with patch.object(server, "MAX_REPORT_BYTES", 50):
+            with self.assertRaises(server.ReportSizeExceeded):
+                server._write_result(report, {"title": "큰" * 20})
+            self.assertEqual(json.loads(server._read_report_text(report)), previous)
+        self.assertEqual(list(d.glob(".*.tmp")), [])
+
+    def test_oversized_historical_report_does_not_hide_normal_reports(self):
+        large = self.session(1, 1)
+        normal = self.session(1, 2)
+        good = {"id": normal.name, "title": "정상 결과", "created": "2026-11-09T14:07:12+09:00",
+                "duration": 60.0, "total": 4.0, "items": {}, "project_id": "ours"}
+        (normal / "report.json").write_text(json.dumps(good))
+        large_report = {"id": large.name, **{k: v for k, v in good.items() if k != "id"},
+                        "transcript": ["가" * 1000]}
+        large_path = large / "report.json"
+        large_path.write_text(json.dumps(large_report))
+        original = large_path.read_bytes()
+
+        with patch.object(server, "MAX_REPORT_BYTES", 1024), patch.object(server, "ENGINE_TOKEN", None):
+            client = TestClient(server.app)
+            rows = {row["id"]: row for row in client.get("/api/reports").json()}
+            self.assertEqual(rows[large.name]["error"]["code"], "ReportSizeExceeded")
+            self.assertEqual(rows[normal.name]["status"], "DONE")
+            detail = client.get(f"/api/reports/{large.name}").json()
+            self.assertNotIn("transcript", detail)
+            self.assertEqual(client.get(f"/api/reports/{normal.name}").json()["id"], normal.name)
+        self.assertEqual(large_path.read_bytes(), original)
+
     def test_damaged_reports_do_not_break_list_or_mask_a_saved_failure(self):
         valid = self.session(1, 1)
         old_report = {"id": valid.name, "title": "이전 버전 리포트", "created": "2026-11-09T14:07:12+09:00",

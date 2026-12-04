@@ -45,6 +45,7 @@ import tools.jackson.databind.JsonNode;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +58,9 @@ import java.util.function.Supplier;
 @Component
 @RequiredArgsConstructor
 public class EngineClient {
+
+    // 분석 엔진의 MAX_REPORT_BYTES와 함께 유지한다.
+    static final int MAX_REPORT_BYTES = 32 * 1024 * 1024;
 
     // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
     private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
@@ -535,12 +539,22 @@ public class EngineClient {
 
     private String readReport(RestClient.RequestHeadersSpec<?> requestSpec) {
         try {
-            return requestSpec
-                    .retrieve()
-                    .onStatus(status -> status.isSameCodeAs(HttpStatus.NOT_FOUND), (request, response) -> {
-                        throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
-                    })
-                    .body(String.class);
+            return requestSpec.exchange((request, response) -> {
+                if (response.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)) {
+                    throw new BusinessException(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+                }
+                if (!response.getStatusCode().is2xxSuccessful()) {
+                    throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+                }
+                if (response.getHeaders().getContentLength() > MAX_REPORT_BYTES) {
+                    throw new BusinessException(ErrorCode.ENGINE_REPORT_TOO_LARGE);
+                }
+                byte[] body = response.getBody().readNBytes(MAX_REPORT_BYTES + 1);
+                if (body.length > MAX_REPORT_BYTES) {
+                    throw new BusinessException(ErrorCode.ENGINE_REPORT_TOO_LARGE);
+                }
+                return body.length == 0 ? null : new String(body, StandardCharsets.UTF_8);
+            });
         } catch (RestClientException e) {
             log.warn("엔진 리포트 원본 호출 실패", e); // 리포트 내용은 찍지 않음 (7절)
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);

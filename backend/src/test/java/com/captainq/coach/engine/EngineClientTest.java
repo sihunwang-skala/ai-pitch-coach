@@ -16,11 +16,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,6 +63,61 @@ class EngineClientTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    @Test
+    void readsUtf8ReportAndPreservesNotFound() {
+        server.expect(requestTo("http://engine/api/projects/p1/reports/r1"))
+                .andRespond(withSuccess("{\"title\":\"리포트\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://engine/api/reports/missing"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThat(engineClient.fetchProjectReport("p1", "r1")).isEqualTo("{\"title\":\"리포트\"}");
+        assertThatThrownBy(() -> engineClient.fetchReport("missing"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_NOT_FOUND);
+        server.verify();
+    }
+
+    @Test
+    void rejectsReportOverTheLimitBeforeReadingWhenLengthIsKnown() {
+        server.expect(requestTo("http://engine/api/reports/large")).andRespond(request -> {
+            InputStream body = new InputStream() {
+                @Override
+                public int read() {
+                    throw new AssertionError("Oversized response body should not be read");
+                }
+            };
+            MockClientHttpResponse response = new MockClientHttpResponse(body, HttpStatus.OK);
+            response.getHeaders().setContentLength(EngineClient.MAX_REPORT_BYTES + 1L);
+            return response;
+        });
+
+        assertThatThrownBy(() -> engineClient.fetchReport("large"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_TOO_LARGE);
+        server.verify();
+    }
+
+    @Test
+    void rejectsLargeStreamWithoutReadingPastTheLimit() {
+        server.expect(requestTo("http://engine/api/reports/large")).andRespond(request ->
+                new MockClientHttpResponse(new InputStream() {
+                    private int readBytes;
+
+                    @Override
+                    public int read() {
+                        if (++readBytes > EngineClient.MAX_REPORT_BYTES + 1) {
+                            throw new AssertionError("Read past the report limit");
+                        }
+                        return 0;
+                    }
+                }, HttpStatus.OK));
+
+        assertThatThrownBy(() -> engineClient.fetchReport("large"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.ENGINE_REPORT_TOO_LARGE);
+        server.verify();
     }
 
     @Test
