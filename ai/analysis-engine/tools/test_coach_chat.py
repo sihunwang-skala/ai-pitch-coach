@@ -410,5 +410,25 @@ check("⑩ 같은 대상에 조사와 꾸밈말이 있는 경우는 근거 있�
 check("⑩ 인접한 다른 대상의 수치가 든 추천은 보류", coach_chat._hold_suggestion(sug, RATES),
       (None, {"reason": "근거를 확인하지 못한 수치", "numbers": ["정확도 30%"]}))
 
+# ⑪ 12/4 QA: 넣을 문장 추천이 자주 "찾지 못했어요" — 모델이 스크립트에 이미 있는 문장을 옮겨 적어 중복 검사에서 버려졌다
+DUP = {"slides_text": "[슬라이드 3] 기대 효과\n상담사", "script_text": "[슬라이드 3]\n둘째, 대기가 줄어듭니다.\n셋째, 상담사의 일을 덜어 드립니다."}
+check("⑪ 옮겨 적은 문장은 다시 물을 대상", coach_chat._repeats_script({"sentence": "셋째, 상담사의 일을 덜어 드립니다."}, DUP), True)
+check("⑪ 새 문장은 다시 묻지 않음", coach_chat._repeats_script({"sentence": "상담사분들은 복잡한 민원에 시간을 더 씁니다."}, DUP), False)
+check("⑪ 추천 안의 옮겨 적은 앞 문장만 뺌",
+      coach_chat._fix_suggestion({"slide": 3, "sentence": "셋째, 상담사의 일을 덜어 드립니다. 상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", "after": ""}, DUP),
+      {"slide": 3, "sentence": "상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", "after": None})
+calls = []
+def _again(system, prompt):
+    calls.append(prompt)
+    return {"suggestion": {"slide": 3, "sentence": "상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", "after": ""}}
+first = {"suggestion": {"slide": 3, "sentence": "셋째, 상담사의 일을 덜어 드립니다.", "after": ""}}
+again = coach_chat._retry_new_sentence(_again, "S", "P", first, DUP)
+check("⑪ 옮겨 적었으면 한 번만 다시 묻고 그 답을 씀", (len(calls), again["suggestion"]["sentence"], "이미 있다" in calls[0]),
+      (1, "상담사분들은 복잡한 민원에 시간을 더 쓰실 수 있습니다.", True))
+check("⑪ 새 문장이면 다시 묻지 않음", coach_chat._retry_new_sentence(_again, "S", "P", again, DUP) is again, True)
+# ⑫ 말하는 사람(저희·우리)은 수치의 대상이 아님 — "저희는 6개월 안에"가 자료의 "6개월 안에"로 근거 있음
+check("⑫ 저희는 6개월", coach_chat.unsupported_claims("저희는 6개월 안에 반복 문의를 바꾸겠습니다.", "6개월 안에, 반복 문의를 24시간 서비스로"), [])
+check("⑫ 다른 대상은 여전히 근거 없음", coach_chat.unsupported_claims("정확도 30%를 달성합니다.", "지연 시간 30초"), ["정확도 30%"])
+
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)
