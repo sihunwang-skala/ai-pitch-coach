@@ -210,15 +210,15 @@ def test_unused_tickets_per_talk_are_limited_and_a_deleted_talks_tickets_stop_wo
 def test_a_deleted_talk_schedules_no_grading_when_its_connection_closes_late(client):
     post(client, "/api/talk/start", start("dl")); talk = client.app.state.talks.talks["dl"]
     assert client.delete("/api/talk/dl", headers=H).status_code == 200
-    talk.finish_practice([{"question": "근거는 무엇입니까?", "answer": "측정했습니다."}])      # what the closing socket does
+    asyncio.run(talk.finish_practice([{"question": "근거는 무엇입니까?", "answer": "측정했습니다."}]))      # what the closing socket does
     assert talk.practices == 0 and talk.grading is None and not talk.tasks
     assert talk.run(asyncio.sleep(0)) is None                          # nothing new starts on a deleted talk
 
 def test_talk_deletion_cancels_question_helpers_and_preserves_another_talk():
     async def check():
         store = TalkStore(caller=fake_caller)
-        store.start(start("first"))
-        store.start(start("second"))
+        await store.start(start("first"))
+        await store.start(start("second"))
         first = store.talks["first"]
         second = store.talks["second"]
         release = asyncio.Event()
@@ -230,11 +230,11 @@ def test_talk_deletion_cancels_question_helpers_and_preserves_another_talk():
         other = next(iter(second.lq.dedupe_tasks))
         materials = first.lq._background(release.wait())
         await asyncio.sleep(0)
-        store.delete("first")
+        await store.delete("first")
         await asyncio.sleep(0)
         assert helper.cancelled() and materials.cancelled()
         assert not other.done()
-        store.delete("second")
+        await store.delete("second")
         await asyncio.sleep(0)
     asyncio.run(check())
 
@@ -247,7 +247,7 @@ def test_full_talk_backlog_preserves_sequence_and_leaves_room_for_other_talks(mo
         store = TalkStore(caller=fake_caller)
         release = asyncio.Event()
         for tid in ("first", "second"):
-            store.start(start(tid))
+            await store.start(start(tid))
             store.talks[tid].lq.feed = lambda _text: release.wait()
         assert store.chunk({"talk_id": "first", "seq": 0, "text": "시작"})[0] == 200
         assert store.chunk({"talk_id": "first", "seq": 1, "text": "다음"})[0] == 429
@@ -257,7 +257,7 @@ def test_full_talk_backlog_preserves_sequence_and_leaves_room_for_other_talks(mo
         await asyncio.gather(*list(store.pending_ingest))
         assert store.chunk({"talk_id": "first", "seq": 1, "text": "다음"})[0] == 200
         for tid in ("first", "second"):
-            store.delete(tid)
+            await store.delete(tid)
         await asyncio.sleep(0)
     asyncio.run(check())
 
@@ -267,10 +267,10 @@ def test_account_budget_is_shared_by_live_script_and_restored_report_talks(monke
     monkeypatch.setattr(talks, "MAX_PENDING_PER_ACCOUNT", 1)
     async def check():
         store = TalkStore(caller=fake_caller)
-        assert store.start(start("live-uuid", account_id="41"))[0] == 200
-        assert store.start(start("attempt-12", account_id="41"))[0] == 200
-        assert store.start(start("attempt-13", account_id="41"))[0] == 429
-        assert store.start(start("attempt-33", account_id="42"))[0] == 200
+        assert (await store.start(start("live-uuid", account_id="41")))[0] == 200
+        assert (await store.start(start("attempt-12", account_id="41")))[0] == 200
+        assert (await store.start(start("attempt-13", account_id="41")))[0] == 429
+        assert (await store.start(start("attempt-33", account_id="42")))[0] == 200
         a, b, c = store.talks.values()
         assert a.account is b.account and a.account is not c.account
         wait = asyncio.Event()
@@ -278,9 +278,9 @@ def test_account_budget_is_shared_by_live_script_and_restored_report_talks(monke
         assert store.chunk({"talk_id": a.id, "seq": 0, "text": "발표"})[0] == 200
         assert store.chunk({"talk_id": b.id, "seq": 0, "text": "발표"})[0] == 429
         assert store.chunk({"talk_id": c.id, "seq": 0, "text": "발표"})[0] == 200
-        assert store.start(start("live-uuid", account_id="41"))[0] == 200
-        assert store.start(start("live-uuid", account_id="42"))[0] == 409
+        assert (await store.start(start("live-uuid", account_id="41")))[0] == 200
+        assert (await store.start(start("live-uuid", account_id="42")))[0] == 409
         for tid in list(store.talks):
-            store.delete(tid)
+            await store.delete(tid)
         await asyncio.sleep(0)
     asyncio.run(check())

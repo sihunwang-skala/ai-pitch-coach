@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio, hashlib, json, os, re, secrets, time, weakref
 import sqlite3
 from contextlib import closing
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from ..core.prepared_answers import find_answer
 from ..core import qa_report as REPORT
@@ -92,39 +93,46 @@ class Talk:
         t = asyncio.create_task(guarded()); self.tasks.add(t); t.add_done_callback(self.tasks.discard); t.add_done_callback(lambda done: coro.close() if done.cancelled() else None); return t
 
     # ---------- the report of one practice, and what comes back next time ----------
-    def reserve_report(self) -> int:
+    def reserve_report(self) -> tuple[int, asyncio.Task | None]:
         """Publish the practice to report readers before waiting for its final speech-to-text."""
         self.practices += 1; p = self.practices
         self.ledger.d["practice"] = max(self.ledger.practice, p)
         self.practiced_at[p] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.set_report(p, {"status": "grading"})
+        marker = self.reports[p] = {"status": "grading"}
+        stored = self.run(self._persist_report(p, marker)) if self.archive is not None else None
         for old in sorted(self.reports)[:-KEEP_REPORTS]:
             del self.reports[old]
             del self.practiced_at[old]
-        return p
+        return p, stored
 
     def review_snapshot(self):
         return {"coming_back": self.coming_back(), "review_state": self.ledger.d}
 
-    def set_report(self, practice: int, report: dict):
+    async def _persist_report(self, practice: int, report: dict):
+        if self.deleted or self.reports.get(practice) is not report:
+            return
+        review = deepcopy(self.review_snapshot()) if report["status"] == "ready" else None
+        try:
+            await self.archive.run(self.archive.save_report, self.id, practice, self.practiced_at[practice],
+                                   report, self.owner, review)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            archive_log.warning("Q&A report archive write failed (%s)", type(error).__name__)
+
+    async def set_report(self, practice: int, report: dict):
         if self.deleted or practice not in self.practiced_at:
             return
         self.reports[practice] = report
         if self.archive is not None:
-            review = self.review_snapshot() if report["status"] == "ready" else None
-            try:
-                self.archive.save_report(self.id, practice, self.practiced_at[practice], report, self.owner, review)
-            except (OSError, sqlite3.Error, ValueError) as error:
-                archive_log.warning("Q&A report archive write failed (%s)", type(error).__name__)
+            await self._persist_report(practice, report)
 
-    def finish_practice(self, turns: list, typed: list = (), practice: int | None = None):
+    async def finish_practice(self, turns: list, typed: list = (), practice: int | None = None):
         if self.deleted: return
         self.answers += turns
         if not any(t.get("question") for t in turns):
             if practice is not None:
-                self.set_report(practice, {"status": "failed"})
+                await self.set_report(practice, {"status": "failed"})
             return
-        p = practice if practice is not None else self.reserve_report()
+        p = practice if practice is not None else self.reserve_report()[0]
         mine = [q for q in typed if q not in {t.get("question") for t in turns}]
         before = self.grading
         self.grading = self.run(self._make_report(p, [{**t} for t in turns], mine, before))
@@ -152,11 +160,11 @@ class Talk:
             for q in mine_not_asked:                                              # added by the person but there was no time: next practice
                 if q not in asked and not any(x["q"] == q for x in self.ledger.items.values()): self.ledger.add(q, p)
                 if q not in asked: built["unanswered"].append({"question": q, "kind": "question", "reason": "시간이 없어 묻지 못함"})
-            self.set_report(p, {"status": "ready", **built})
+            await self.set_report(p, {"status": "ready", **built})
         except asyncio.CancelledError: raise
         except Exception as ex:
             self.lq.errors.append(f"리포트: {type(ex).__name__}")
-            self.set_report(p, {"status": "failed"})
+            await self.set_report(p, {"status": "failed"})
 
     async def wait_grading(self, seconds: float = GRADE_WAIT_S):
         if self.grading is not None and not self.grading.done(): await asyncio.wait([self.grading], timeout=seconds)
@@ -201,6 +209,7 @@ class TalkStore:
         self.voice_usage = DailyVoiceUsage(int(os.environ.get("QA_DAILY_AUDIO_SECONDS", "7200")))
         report_db = os.environ.get("QA_REPORT_ARCHIVE_DB")
         self.archive = ReportArchive(report_db) if report_db else None
+        self._lifecycle = asyncio.Lock()
         self.accounts = weakref.WeakValueDictionary()
         self.model_slots = asyncio.Semaphore(16)
         self.caller = caller            # tests pass their own; the default calls OpenAI
@@ -225,7 +234,11 @@ class TalkStore:
         if t is None: return None, _no(409, "unknown_talk", "시작되지 않은 발표예요. /api/talk/start를 먼저 보내 주세요")
         t.used = time.monotonic(); return t, None
 
-    def start(self, body: dict) -> tuple[int, dict]:
+    async def start(self, body: dict) -> tuple[int, dict]:
+        async with self._lifecycle:
+            return await self._start(body)
+
+    async def _start(self, body: dict) -> tuple[int, dict]:
         tid = str(body.get("talk_id") or "")
         if not TALK_ID.fullmatch(tid): return _no(422, "bad_talk_id", "talk_id는 영문·숫자·-·_ 64자 이내예요")
         rfp, proposal = body.get("rfp_text") or "", body.get("proposal_text") or ""
@@ -253,10 +266,10 @@ class TalkStore:
         archived_dates, archived_review = {}, {}
         if self.archive is not None:
             try:
-                archived_owner, archived_review = self.archive.load_review(tid)
+                archived_owner, archived_review = await self.archive.run(self.archive.load_review, tid)
                 if archived_owner is not None and archived_owner != owner:
                     return _no(409, "talk_exists", "다른 계정의 발표예요")
-                archived_dates = self.archive.practice_dates(tid)
+                archived_dates = await self.archive.run(self.archive.practice_dates, tid)
             except (OSError, sqlite3.Error, ValueError) as error:
                 return self._archive_unavailable(error)
         passage = (f"[RFP: rfp]\n{rfp}\n\n" if rfp.strip() else "") + (f"[제안서: proposal]\n{proposal}" if proposal.strip() else "")
@@ -406,25 +419,33 @@ class TalkStore:
         mine = [{"question": q, "asked": q in asked, **info} for q, info in t.mine.items()]          # also the ones there was no time to ask
         return 200, {"ok": True, "talk_id": talk_id, "turns": turns, "my_questions": mine}
 
-    def report(self, talk_id: str, practice: int = 0) -> tuple[int, dict]:
+    async def report(self, talk_id: str, practice: int = 0) -> tuple[int, dict]:
+        async with self._lifecycle:
+            return await self._report(talk_id, practice)
+
+    async def _report(self, talk_id: str, practice: int) -> tuple[int, dict]:
         t, err = self._find({"talk_id": talk_id})
         if t is None and (self.archive is None or err[0] != 409):
             return err
         dates = dict(t.practiced_at) if t is not None else {}
         try:
             if self.archive is not None:
-                dates = self.archive.practice_dates(talk_id) | dates
+                archived_dates = await self.archive.run(self.archive.practice_dates, talk_id)
+                dates = archived_dates | (t.practiced_at if t is not None else {})
             practices = sorted(dates)[-KEEP_REPORTS:]
             p = practice or (practices[-1] if practices else 0)
             r = t.reports.get(p) if t is not None else None
             if r is None and self.archive is not None and p in practices:
-                r = self.archive.load_report(talk_id, p)
+                r = await self.archive.run(self.archive.load_report, talk_id, p)
+                # A live report may have finished while storage was being read.
+                if t is not None:
+                    r = t.reports.get(p, r)
             more = {}
             if r is not None and r["status"] == "ready":
                 if t is not None:
                     more = t.review_snapshot()
                 elif self.archive is not None:
-                    _, more = self.archive.load_review(talk_id)
+                    _, more = await self.archive.run(self.archive.load_review, talk_id)
         except (OSError, sqlite3.Error, ValueError) as error:
             # A temporary disk failure must not block a report still in memory.
             unavailable = self._archive_unavailable(error)
@@ -447,7 +468,7 @@ class TalkStore:
         archive_log.warning("Q&A report archive unavailable (%s)", type(error).__name__)
         return _no(503, "report_archive_unavailable", "질의응답 리포트 저장소에 연결할 수 없어요")
 
-    def next_round(self, talk_id: str, body: dict) -> tuple[int, dict]:
+    async def next_round(self, talk_id: str, body: dict) -> tuple[int, dict]:
         """{"add": [question...], "remove": [question...]} : the + button of the report, and taking it back."""
         t, err = self._find({"talk_id": talk_id})
         if err: return err
@@ -463,23 +484,24 @@ class TalkStore:
         for q in add:
             q = " ".join(q.split()); item = t.ledger.add(q, t.practices)
             if asked_by.get(q): item["ev"] = asked_by[q]
-        snapshot = t.review_snapshot()
+        snapshot = deepcopy(t.review_snapshot())
         if self.archive is not None:
             try:
-                self.archive.update_review(talk_id, t.owner, snapshot)
+                await self.archive.run(self.archive.update_review, talk_id, t.owner, snapshot)
             except (OSError, sqlite3.Error, ValueError) as error:
                 return self._archive_unavailable(error)
         return 200, {"ok": True, "talk_id": talk_id, **snapshot}
 
-    def delete(self, talk_id: str) -> tuple[int, dict]:
-        removed_live = self._close_talk(talk_id)
-        try:
-            removed_archived = self.archive.delete(talk_id) if self.archive is not None else False
-        except (OSError, sqlite3.Error) as error:
-            return self._archive_unavailable(error)
-        if not removed_live and not removed_archived:
-            return _no(409, "unknown_talk", "없는 발표예요")
-        return 200, {"ok": True, "talk_id": talk_id}
+    async def delete(self, talk_id: str) -> tuple[int, dict]:
+        async with self._lifecycle:
+            removed_live = self._close_talk(talk_id)
+            try:
+                removed_archived = await self.archive.run(self.archive.delete, talk_id) if self.archive is not None else False
+            except (OSError, sqlite3.Error) as error:
+                return self._archive_unavailable(error)
+            if not removed_live and not removed_archived:
+                return _no(409, "unknown_talk", "없는 발표예요")
+            return 200, {"ok": True, "talk_id": talk_id}
 
     def _close_talk(self, talk_id: str) -> bool:
         t = self.talks.pop(talk_id, None)

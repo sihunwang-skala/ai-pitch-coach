@@ -131,6 +131,7 @@ class VoiceSession:
         self.account_stt_slots = account.stt_slots if account else asyncio.Semaphore(STT_PER_SESSION)
         self.unheard = 0; self.tasks: set = set(); self.open_answer = False; self.reactions = Reactions(); self.reacted = False; self._reset_audio()
         self.practice: int | None = None
+        self.report_reservation: asyncio.Task | None = None
         self.finalizer: asyncio.Task | None = None
         self.answer_question = ""
         self.introduced: set[str] = set()                          # evaluators who have said who they are in this practice
@@ -543,7 +544,7 @@ class VoiceSession:
         carry = self.carry if open_real else ""
         self.state = "ending"; self.open_answer = False
         if self.turns or pieces or carry:
-            self.practice = self.talk.reserve_report()
+            self.practice, self.report_reservation = self.talk.reserve_report()
         self.finalizer = self.talk.run(self._save_practice(pieces, carry, unfinished))
         return self.finalizer
 
@@ -555,10 +556,10 @@ class VoiceSession:
                 text = heal_spacing(" ".join(x for x in [carry, *heard] if x).strip(), self.vocab)
                 self.turns.append({"question": self.answer_question, "answer": text, "unfinished": unfinished,
                                    "stt_failed": bool(late) or len(heard) < len(pieces), "next": "", **self._meta()})
-            self.talk.finish_practice(self.report(), self.typed, self.practice)
+            await self.talk.finish_practice(self.report(), self.typed, self.practice)
         except Exception:
             if self.practice is not None:
-                self.talk.set_report(self.practice, {"status": "failed"})
+                await self.talk.set_report(self.practice, {"status": "failed"})
             raise
         finally:
             if self.talk.voice is self:

@@ -35,7 +35,7 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
     pending_handshakes = asyncio.BoundedSemaphore(pending_handshake_limit)
     async def expire_reports():
         while True:
-            await asyncio.to_thread(talks.archive.expire)
+            await talks.archive.run(talks.archive.expire)
             await asyncio.sleep(300)
 
     @asynccontextmanager
@@ -73,7 +73,12 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
             body, no = await read(request)
             return no or reply(op(body))
         app.add_api_route(path, handler, methods=["POST"], name=path)
-    post("/api/talk/start", talks.start); post("/api/talk/chunk", talks.chunk); post("/api/talk/end", talks.end); post("/api/qa_materials", talks.materials); post("/api/talk/delivery", talks.delivery)
+    @app.post("/api/talk/start")
+    async def start(request: Request):
+        body, no = await read(request)
+        return no or reply(await talks.start(body))
+
+    post("/api/talk/chunk", talks.chunk); post("/api/talk/end", talks.end); post("/api/qa_materials", talks.materials); post("/api/talk/delivery", talks.delivery)
 
     @app.get("/api/live_questions")
     async def questions(request: Request, talk_id: str = ""):
@@ -81,7 +86,9 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
 
     @app.delete("/api/talk/{talk_id}")
     async def forget(talk_id: str, request: Request):
-        return reply(talks.delete(talk_id)) if token_ok(request.headers) else refused()
+        if not token_ok(request.headers):
+            return refused()
+        return reply(await asyncio.shield(talks.delete(talk_id)))
 
     @app.post("/api/talk/{talk_id}/ticket")
     async def ticket(talk_id: str, request: Request):
@@ -93,12 +100,12 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
 
     @app.get("/api/talk/{talk_id}/report")
     async def practice_report(talk_id: str, request: Request, practice: int = 0):
-        return reply(talks.report(talk_id, practice)) if token_ok(request.headers) else refused()
+        return reply(await talks.report(talk_id, practice)) if token_ok(request.headers) else refused()
 
     @app.post("/api/talk/{talk_id}/next_round")
     async def next_round(talk_id: str, request: Request):
         body, no = await read(request)
-        return no or reply(talks.next_round(talk_id, body))
+        return no or reply(await talks.next_round(talk_id, body))
 
     @app.websocket("/qa/ws/voice")              # the proposed outside path (wss://<host>/qa/ws/voice): works without rewriting at the ingress
     @app.websocket("/ws/voice")
@@ -167,6 +174,8 @@ def create_app(store: TalkStore | None = None, speech=None, engine_llm=None, *, 
                         if session.state == "closed" and session.finalizer is None: break
                         session.begin_ending()
                         if d.get("report_ack") is True:
+                            if session.report_reservation is not None:
+                                await asyncio.shield(session.report_reservation)
                             await send_event({"type": "SESSION_ENDING", "talk_id": talk.id, "practice": session.practice})
                         break
                     if session.state in ("ending", "closed"): break
