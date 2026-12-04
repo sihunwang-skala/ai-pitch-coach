@@ -1,7 +1,7 @@
 // 발표 리포트 규칙: 다음 연습 배너에서 장을 부르는 말 · 장 막대로 고른 장의 문제 구간
 import { describe, expect, it } from 'vitest';
 import type { ReportAlert, ReportSlideSpan } from '@/types/api';
-import { focusName, groupFocusSlides, problemsInSlide } from './reportRules';
+import { fiveItemBasisText, focusName, groupFocusSlides, problemsInSlide } from './reportRules';
 
 function span(order: number, page: number | null, startSec: number | null, improveCount = 1) {
   return {
@@ -78,4 +78,14 @@ describe('problemsInSlide (12/4 인서 님 — 장 막대를 누르면 그 장 �
     expect(problemsInSlide(problems, span(4, 5, null))).toEqual([]);
     expect(problemsInSlide(problems, span(5, 6, 200))).toEqual([]);
   });
+});
+
+// #427: 다섯 항목 중 측정한 항목끼리 같은 비중 평균 (3개 미만이면 보류)
+describe('fiveItemBasisText', () => {
+  const score = (basisUsed: number, total100: number | null) =>
+    ({ total100, basisUsed, basisOf: 5, history: [] }) as unknown as Parameters<typeof fiveItemBasisText>[0];
+  it('다섯 항목이면 각 20%', () => expect(fiveItemBasisText(score(5, 88))).toBe('5/5개 측정 · 각 항목 20%'));
+  it('네 항목이면 각 25%', () => expect(fiveItemBasisText(score(4, 80))).toBe('4/5개 측정 · 측정한 4개 항목 각 25%'));
+  it('세 항목이면 같은 비중', () => expect(fiveItemBasisText(score(3, 80))).toBe('3/5개 측정 · 측정한 3개 항목 같은 비중'));
+  it('보류면 보류', () => expect(fiveItemBasisText(score(2, null))).toBe('2/5개 측정 · 종합점수 보류'));
 });

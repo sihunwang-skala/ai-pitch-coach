@@ -107,7 +107,7 @@ export function ItemScores({
         </ul>
         <p className={styles.footnote}>
           {usesFiveItemTotal(rubricVersion)
-            ? '다섯 항목을 모두 측정하면 각 20%를 반영해 발표 종합점수를 계산해요.'
+            ? '다섯 항목 중 측정한 항목을 같은 비중으로 평균해 발표 종합점수를 계산해요(5개면 각 20%). 3개 미만이면 종합점수를 보류해요.'
             : '점수는 100점 기준이에요. 측정하지 못한 항목은 0점으로 치지 않고 총점에서 빼요.'}
         </p>
         {withEvidence && (
