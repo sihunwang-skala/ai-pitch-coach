@@ -2,6 +2,7 @@
 import array, asyncio, json, threading, time
 import httpx, pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from qa_lab.core.llm import ScriptedLLM
 from qa_lab.core.interjection import Decision
 from qa_lab.service.app import create_app
@@ -68,6 +69,34 @@ class Screen:
         self.send("FINISH_ANSWER")
 
 def ticket(c): return c.post("/api/talk/a1/ticket", headers=H).json()["ticket"]
+
+def test_pending_handshake_has_a_limit_and_releases_its_slot(monkeypatch, tmp_path):
+    monkeypatch.setenv("QA_VOICE_USAGE_DB", str(tmp_path / "usage.db"))
+    monkeypatch.setenv("QA_TOKEN", TOKEN)
+    monkeypatch.delenv("QA_ALLOWED_ORIGINS", raising=False)
+    app = create_app(TalkStore(caller=fake_caller), speech=lambda: (FakeSTT(), FakeTTS()),
+                     engine_llm=lambda talk: ScriptedLLM(text="질문입니다."), pending_handshake_limit=1)
+    with TestClient(app) as client:
+        assert client.post("/api/talk/start", json=start(), headers=H).status_code == 200
+        with client.websocket_connect("/qa/ws/voice") as pending:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                with client.websocket_connect("/qa/ws/voice"):
+                    pytest.fail("a second socket waited for authentication")
+            assert closed.value.code == 1013
+            pending.send_json({"cmd": "AUTH", "ticket": ticket(client)})
+            assert client.get("/health").status_code == 200
+
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    with client.websocket_connect("/qa/ws/voice") as replacement:
+                        replacement.send_text(" " * 2049)
+                        assert replacement.receive_json()["type"] == "ERROR"
+                    break
+                except WebSocketDisconnect as error:
+                    assert error.code == 1013 and time.monotonic() < deadline
+                    time.sleep(0.01)
+
 
 def test_active_socket_expires_at_absolute_deadline(voice, monkeypatch):
     c, _, _ = voice
