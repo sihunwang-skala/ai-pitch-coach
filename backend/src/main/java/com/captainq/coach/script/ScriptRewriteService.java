@@ -69,11 +69,14 @@ public class ScriptRewriteService {
             throw new BusinessException(ErrorCode.SCRIPT_REWRITE_MISSING_MARKS);
         }
         // 엔진이 한 번 다시 고쳐도 숫자의 조건·뜻이 바뀜 (W3 C7, 예 "기준 → 달성") → 뜻이 다른 글을 화면에 넣지 않게 버림.
-        // 칸이 없는 옛 응답(null)은 통과. 한도는 숫자와 같이 안 돌려줌
+        // 칸이 없는 옛 응답(null)은 통과. 한도는 돌려줌: 뜻 검사가 같은 뜻의 바꿔 말하기("미치지 못하면 → 미만")도
+        // 거절할 수 있어서, 사용자가 고칠 수 없는 거절로 하루 한도를 쓰지 않게 (W9 F6·F7). 숫자·표시 거절은 그대로 안 돌려줌
         if (result.changedConditions() != null && !result.changedConditions().isEmpty()) {
             log.warn("AI로 고치기: 뜻이 바뀌어 고친 글을 버림 proposalId={} slideNo={} count={}",
                     proposalId, slideNo, result.changedConditions().size()); // 조각은 찍지 않음 (발표 내용)
-            throw new BusinessException(ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING);
+            BusinessException rejected = new BusinessException(ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING);
+            dailyUsageLimiter.refundIfNotRunning(UsageFeature.SCRIPT_REWRITE, usageDay, rejected);
+            throw rejected;
         }
         String rewritten = result.text().strip();
         boolean truncated = rewritten.length() > ScriptSlide.MAX_TEXT_LENGTH; // 저장(PUT) 상한을 넘으면 화면이 저장하지 못함 → 잘라서 줌
