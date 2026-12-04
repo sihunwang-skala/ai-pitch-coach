@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -121,7 +122,9 @@ class ScriptRewriteServiceTest {
 
         assertError(() -> service.rewrite(7L, 3, ScriptRewriteMode.REWRITE), ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING);
         verify(scriptService, never()).previewRewritten(anyLong(), anyInt(), anyString());
-        verify(dailyUsageLimiter, never()).refundIfNotRunning(any(), any(), any()); // LLM은 이미 불렀으니 숫자와 같이 안 돌려줌
+        // 뜻 검사가 같은 뜻의 바꿔 말하기도 거절할 수 있어서(W9 F6) 사용자가 하루 한도를 헛되이 쓰지 않게 돌려줌 (W9 F7)
+        verify(dailyUsageLimiter).refundIfNotRunning(eq(UsageFeature.SCRIPT_REWRITE), eq(DAY),
+                argThat(e -> e instanceof BusinessException b && b.getErrorCode() == ErrorCode.SCRIPT_REWRITE_CHANGED_MEANING));
     }
 
     @Test

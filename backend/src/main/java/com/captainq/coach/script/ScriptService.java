@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -139,8 +140,9 @@ public class ScriptService {
         // 제안을 잠그고 읽음 — 화면을 동시에 두 번 열어 둘 다 "없네, 만들자"가 되면 스크립트가 두 벌 생김 → 한쪽씩 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
-        if (isUpToDate(proposalId, source)) {
-            return; // 먼저 온 요청이 이미 맞춰 둠
+        requireCurrentSource(proposalId, source);
+        if (isUpToDate(proposalId, source) || (source != null && contents.isEmpty())) {
+            return; // 읽기 실패나 동시 준비 요청이 기존 스크립트를 지우지 않게 함
         }
         scriptSlideRepository.deleteAllByProposalId(proposalId);
         scriptSlideRepository.flush(); // 지우기를 먼저 DB에 보냄 (새 줄 넣기와 순서가 섞이지 않게)
@@ -180,17 +182,22 @@ public class ScriptService {
 
     /**
      * 발표 대본 올리기 (ScriptImporter): 장 번호 → 글을 그 장에 넣음 (있던 글은 덮음, 대본에 없는 장은 그대로).
-     * 그 사이 자료를 다시 올려 장이 사라졌으면 그 장은 건너뜀. 넣은 장 수를 돌려줌.
+     * 그 사이 발표 자료가 바뀌었으면 409를 돌려주고 현재 장의 대본을 보존함.
      * 한 장 이상 넣었을 때만 대본 파일 이름과 올린 때를 제안에 남김 (다시 올리면 덮어씀) — 자료 올리기·제안 홈·내 제안 카드가 봄.
      * 0장이면(예: 3장짜리 자료에 [9장]만 있는 대본) 이전 기록을 그대로 둠 (#370 지원 님)
      */
     @Transactional
-    public int importTexts(Long proposalId, String fileName, Map<Integer, String> texts) {
+    public int importTexts(Long proposalId, DocumentRef source, String fileName, Map<Integer, String> texts) {
         // 제안을 잠금 — 스크립트를 다시 만드는 일(replaceSlides)·대본 지우기(clearImport)와 차례로
         Proposal proposal = proposalRepository.findByIdForUpdate(proposalId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
+        requireCurrentSource(proposalId, source);
+        List<ScriptSlide> slides = scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId);
+        if (source == null || slides.isEmpty() || slides.stream().anyMatch(slide -> !slide.isFrom(source))) {
+            throw new BusinessException(ErrorCode.SCRIPT_SLIDES_NOT_READY);
+        }
         int filled = 0;
-        for (ScriptSlide slide : scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId)) {
+        for (ScriptSlide slide : slides) {
             String text = texts.get(slide.getSlideNo());
             if (text != null) {
                 slide.edit(text);
@@ -215,9 +222,18 @@ public class ScriptService {
         scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(proposalId).forEach(slide -> slide.edit(""));
     }
 
+    private void requireCurrentSource(Long proposalId, DocumentRef source) {
+        DocumentRef current = documentService.findLatestRef(proposalId, DocumentType.SLIDES).orElse(null);
+        if (!Objects.equals(source, current)) {
+            throw new BusinessException(ErrorCode.SCRIPT_SOURCE_CHANGED);
+        }
+    }
+
     // 한 장의 글을 바꾸고, 바뀐 화면 전체를 돌려줌. 없는 장이면 404. 5000자 초과는 요청 DTO 검사에서 이미 400
     @Transactional
     public ScriptView updateSlide(Long proposalId, int slideNo, ScriptSlideUpdateRequest request) {
+        proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROPOSAL_NOT_FOUND));
         ScriptSlide slide = scriptSlideRepository.findByProposalIdAndSlideNo(proposalId, slideNo)
                 .orElseThrow(() -> new BusinessException(ErrorCode.SCRIPT_SLIDE_NOT_FOUND));
         slide.edit(request.text()); // DB에서 꺼낸 객체라 값을 바꾸면 트랜잭션이 끝날 때 자동 저장됨

@@ -147,6 +147,72 @@ class RecoveryRetentionTest(unittest.TestCase):
         self.assertEqual((bad_json / "report.json").read_text(), "{")
         self.assertEqual((bad_error / "error.json").read_bytes(), b"\xff")
 
+    def test_report_list_cursor_stays_stable_when_new_report_arrives(self):
+        def record(index, project):
+            d = self.session(1, index)
+            result = {"id": d.name, "title": "리포트", "created": "2026-11-09T14:07:12+09:00",
+                      "duration": 60.0, "total": 4.0, "items": {}, "project_id": project}
+            (d / "report.json").write_text(json.dumps(result))
+            return d.name
+
+        oldest = record(1, "ours")
+        newer = record(2, "ours")
+        newest = record(3, "ours")
+        record(5, "other")
+        client = TestClient(server.app)
+        endpoint = "/api/projects/ours/reports"
+        with patch.object(server, "ENGINE_TOKEN", None):
+            first = client.get(endpoint, params={"limit": 2})
+            self.assertEqual([row["id"] for row in first.json()], [newest, newer])
+            cursor = first.headers[server.REPORT_LIST_CURSOR_HEADER]
+            record(6, "ours")
+            second = client.get(endpoint, params={"limit": 2, "cursor": cursor})
+            self.assertEqual([row["id"] for row in second.json()], [oldest])
+            self.assertNotIn(server.REPORT_LIST_CURSOR_HEADER, second.headers)
+            self.assertEqual(client.get("/api/projects/other/reports", params={"cursor": cursor}).status_code, 400)
+            self.assertEqual(client.get(endpoint, params={"limit": 101}).status_code, 422)
+
+    def test_report_list_limits_files_read_before_continuing(self):
+        reports = []
+        for index in range(1, 4):
+            d = self.session(1, index)
+            result = {"id": d.name, "title": "리포트", "created": "2026-11-09T14:07:12+09:00",
+                      "duration": 60.0, "total": 4.0, "items": {}, "padding": "a" * 200}
+            path = d / "report.json"
+            path.write_text(json.dumps(result))
+            reports.append(path)
+        cap = reports[0].stat().st_size + 1
+        client = TestClient(server.app)
+        with patch.object(server, "REPORT_LIST_READ_BYTES", cap), patch.object(server, "ENGINE_TOKEN", None):
+            cursor = None
+            actual = []
+            for _ in reports:
+                query = {"cursor": cursor} if cursor else {}
+                response = client.get("/api/reports", params=query)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(response.json()), 1)
+                actual.append(response.json()[0]["id"])
+                cursor = response.headers.get(server.REPORT_LIST_CURSOR_HEADER)
+            self.assertIsNone(cursor)
+            self.assertEqual(actual, sorted((p.parent.name for p in reports), reverse=True))
+
+    def test_report_list_returns_cursor_when_scanned_page_is_empty(self):
+        legacy = self.session(1, 1)
+        (legacy / "report.json").write_text(json.dumps(
+            {"id": legacy.name, "title": "과거 리포트", "created": "2026-11-09T14:07:12+09:00",
+             "duration": 60.0, "total": 4.0, "items": {}, "project_id": "ours"}))
+        foreign = self.session(1, 2)
+        (foreign / "meta.json").write_text(json.dumps({"project_id": "other"}))
+        client = TestClient(server.app)
+        endpoint = "/api/projects/ours/reports"
+        with patch.object(server, "REPORT_LIST_SCAN_LIMIT", 1), patch.object(server, "ENGINE_TOKEN", None):
+            first = client.get(endpoint)
+            self.assertEqual(first.json(), [])
+            cursor = first.headers[server.REPORT_LIST_CURSOR_HEADER]
+            second = client.get(endpoint, params={"cursor": cursor})
+            self.assertEqual([row["id"] for row in second.json()], [legacy.name])
+            self.assertNotIn(server.REPORT_LIST_CURSOR_HEADER, second.headers)
+
     def test_project_reports_exclude_foreign_and_unbound_results(self):
         client = TestClient(server.app)
         sessions = []
@@ -236,9 +302,11 @@ with TestClient(server.app) as client:
         import queue
         waiting = queue.Queue()
         sessions = [self.session(1, i) for i in range(1, server.ANALYSIS_QUEUE_LIMIT + 4)]
-        with patch.object(server, "work_q", waiting):
+        with patch.object(server, "work_q", waiting), patch.object(server, "_read_saved_timeline") as load:
             server._resume_unfinished()
+            load.assert_not_called()
             self.assertEqual(waiting.qsize(), len(sessions))
+            self.assertEqual([args[2] for args in waiting.queue], [d / "timeline.json" for d in sessions])
             self.assertFalse(any((d / "error.json").exists() for d in sessions))
             self.assertTrue(all(server.jobs[d.name]["stage"] == "QUEUED" for d in sessions))
             # 복구한 작업이 대기 자리를 채운 동안 새 접수는 503(바깥 한도는 그대로)

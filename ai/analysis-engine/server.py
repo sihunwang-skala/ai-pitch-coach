@@ -6,6 +6,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+import heapq
 import hmac
 import json
 import logging
@@ -13,6 +14,7 @@ import math
 import os
 import queue
 import re
+import secrets
 import shutil
 import signal
 import sys
@@ -25,11 +27,13 @@ import traceback
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from itertools import islice
+from typing import Annotated
 from urllib.parse import unquote, urlsplit
 
 import httpx
 import numpy as np
-from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.formparsers import MultiPartException
 
@@ -321,12 +325,14 @@ class _ReportWriter:
         self.stream.flush()
 
 
-def _read_report_text(path):
+def _read_report_text(path, budget=None):
     with path.open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
         if size > MAX_REPORT_BYTES:
             raise ReportSizeExceeded()
-        raw = stream.read(min(size + 1, MAX_REPORT_BYTES + 1))
+        if budget is not None:
+            budget.reserve(size + 1)
+        raw = stream.read(size + 1)
         if len(raw) > MAX_REPORT_BYTES:
             raise ReportSizeExceeded()
         if len(raw) != size:
@@ -351,6 +357,13 @@ def _write_result(path, result):
             tmp.unlink(missing_ok=True)
 
 
+def _read_saved_timeline(path):
+    saved = json.loads(path.read_text())
+    if not isinstance(saved, dict):
+        raise ValueError("timeline.json 형식 오류")
+    return saved
+
+
 def _run(sid, media, timeline, title, url=None):
     job = jobs[sid]
     srt = DATA / sid / "srt_words.json"  # 사람이 고친 자막이 있으면 전사 대신 쓴다
@@ -358,6 +371,10 @@ def _run(sid, media, timeline, title, url=None):
     archived_name = None
     temporary_media = None
     try:
+        if isinstance(timeline, Path):
+            saved_path = timeline
+            timeline = {}
+            timeline = _read_saved_timeline(saved_path)
         archived_name = archive.archived(DATA / sid)
         if archived_name:
             url = archive.download_url(DATA / sid, archived_name)
@@ -591,7 +608,8 @@ threading.Thread(target=_worker, daemon=True).start()
 
 def _start(sid, media, timeline, title, created, url=None, recovery=False):
     # stage: 화면용 단계 코드(pipeline.STAGES). 작업 줄에 넣은 때는 QUEUED — 엔진은 한 번에 하나씩 분석한다 (구현기록 87)
-    # recovery=True: 재시작 복구. 대기 한도를 보지 않고 넣는다(위 ANALYSIS_QUEUE_LIMIT 주석)
+    # 직접 업로드 복구는 파일 경로만 전달한다. 워커가 차례가 됐을 때 타임라인을 읽는다.
+    # recovery=True: 복구 대상만 신규 접수 한도와 별개로 줄 세운다.
     with _queue_admit:
         if not recovery and work_q.qsize() >= ANALYSIS_QUEUE_LIMIT:
             raise HTTPException(503, "분석 대기가 가득 찼어요. 잠시 뒤 다시 시도해 주세요.")
@@ -614,11 +632,9 @@ def _resume_unfinished():
                 saved_title.encode("utf-8")
                 title = saved_title
             created = _session_created(d, meta)
-            saved = json.loads((d / "timeline.json").read_text())
-            if not isinstance(saved, dict):
-                raise ValueError("timeline.json 형식 오류")
-            timeline = saved
+            timeline_path = d / "timeline.json"
             if meta.get("source_url"):
+                timeline = _read_saved_timeline(timeline_path)
                 # The backend reissues a signed URL for this attempt on MediaUrlExpired.
                 raise MediaUrlExpired("엔진 재시작으로 새 영상 주소가 필요해요.")
             media = next(d.glob("media.*"), None)
@@ -627,7 +643,7 @@ def _resume_unfinished():
                 media = d / name
             elif not media or not media.is_file() or media.stat().st_size == 0:
                 raise ValueError("복구할 영상 없음")
-            _start(d.name, media, timeline, title, created, recovery=True)
+            _start(d.name, media, timeline_path, title, created, recovery=True)
         except (MediaUrlExpired, ValueError, OverflowError, RecursionError, OSError) as exc:
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
@@ -1006,7 +1022,11 @@ def _report_number(value):
 
 def _list_meta(d):
     try:
-        meta = _meta(d)
+        with (d / "meta.json").open("rb") as file:
+            data = file.read(64 * 1024 + 1)
+        if len(data) > 64 * 1024:
+            return {}
+        meta = json.loads(data)
         if isinstance(meta, dict):
             json.dumps(meta, ensure_ascii=False, allow_nan=False).encode("utf-8")
             return meta
@@ -1038,12 +1058,12 @@ class ReportCorrupted(ValueError):
     """저장된 회차 결과를 읽을 수 없음."""
 
 
-def _saved_result(d):
+def _saved_result(d, budget=None, meta=None):
     """결과와 목록 행을 검증한다. 정상 실패 기록이 있으면 손상된 성공 리포트보다 우선한다."""
     damage = None
     for filename in ("report.json", "error.json"):
         try:
-            raw = _read_report_text(d / filename)
+            raw = _read_report_text(d / filename, budget)
             r = json.loads(raw, parse_float=_report_number, parse_constant=_report_number)
             # JSON 문자열의 고립된 서로게이트는 읽히지만 응답을 UTF-8로 내보낼 수 없다.
             if re.search(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}", raw):
@@ -1074,7 +1094,7 @@ def _saved_result(d):
                 damage = ReportCorrupted("저장된 리포트를 읽을 수 없어요.")
             logging.warning("저장된 리허설 결과를 읽을 수 없음: %s/%s (%s)", d.name, filename, type(exc).__name__)
     if damage is not None:
-        meta = _list_meta(d)
+        meta = _list_meta(d) if meta is None else meta
         title = meta.get("title")
         try:
             created = _session_created(d, meta)
@@ -1106,37 +1126,104 @@ def job(sid: str):
     raise HTTPException(404)
 
 
-@app.get("/api/reports", tags=["리포트"], summary="리포트 목록(요약)", responses={200: {"model": list[D.ReportRow]}},
-         description="세션마다 한 줄. 모든 행에 status: DONE(성공) / RUNNING(분석 중, id·step·stage만) / FAILED(실패, error). 성공 행에는 attemptId도")
-def reports():
-    return _report_rows()
+REPORT_LIST_LIMIT = 50
+REPORT_LIST_MAX_LIMIT = 100
+REPORT_LIST_SCAN_LIMIT = 256
+REPORT_LIST_READ_BYTES = 2 * (MAX_REPORT_BYTES + 1)
+REPORT_LIST_CURSOR_HEADER = "X-Next-Report-Cursor"
+_report_cursor_secret = secrets.token_bytes(32)
 
 
-@app.get("/api/projects/{pid}/reports", tags=["리포트"], summary="발표 건의 리포트 목록")
-def project_reports(pid: str):
-    return _report_rows(pid)
+class ReportPageBudgetReached(RuntimeError):
+    """Finish the current page before reading more report files."""
 
 
-def _report_rows(pid=None):
-    out = []
-    for d in sorted(DATA.iterdir()):
-        if not d.is_dir():
-            continue
-        if pid is not None and _list_meta(d).get("project_id") not in (None, pid):
-            continue
-        saved = _saved_result(d)
+class ReportPageBudget:
+    def __init__(self):
+        self.remaining = REPORT_LIST_READ_BYTES
+
+    def reserve(self, length):
+        if length > self.remaining:
+            raise ReportPageBudgetReached()
+        self.remaining -= length
+
+
+def _report_cursor(pid, name):
+    key = ENGINE_TOKEN.encode() if ENGINE_TOKEN else _report_cursor_secret
+    scope = f"report-list\0{pid or ''}\0{name}".encode("utf-8")
+    return hmac.digest(key, scope, "sha256").hex()
+
+
+def _report_list_row(d, pid, budget):
+    meta = _list_meta(d)
+    if pid is not None and meta.get("project_id") not in (None, pid):
+        return None
+    saved = _saved_result(d, budget, meta)
+    if saved is None:
         active = jobs.get(d.name)
-        if saved is not None:
-            _, row = saved
-            if pid is not None and row.get("project_id") != pid:
-                continue
-            if row["status"] == "DONE":
-                row["split"] = _list_meta(d).get("split")
-            out.append(row)
-        elif pid is None and active and active["status"] == "running":
-            out.append({"id": d.name, "status": "RUNNING", "running": True, "step": active["step"],
-                        "stage": active.get("stage")})
-    return out
+        if pid is None and active and active["status"] == "running":
+            return {"id": d.name, "status": "RUNNING", "running": True,
+                    "step": active["step"][:500], "stage": active.get("stage")}
+        return None
+    _, row = saved
+    if pid is not None and row.get("project_id") != pid:
+        return None
+    row["title"] = row["title"][:300]
+    if row.get("project_id") is not None:
+        row["project_id"] = row["project_id"][:128]
+    if row["status"] == "DONE":
+        split = meta.get("split")
+        row["split"] = split[:80] if isinstance(split, str) else None
+        row["items"] = {key[:64]: value for key, value in islice(row["items"].items(), 32)}
+        if row.get("attemptId") is not None:
+            row["attemptId"] = row["attemptId"][:100]
+    else:
+        row["error"] = {"code": row["error"]["code"][:100], "message": row["error"]["message"][:500]}
+    return row
+
+
+def _report_rows(response, limit, cursor=None, pid=None):
+    before = None
+    if cursor is not None:
+        before = next((d.name for d in DATA.iterdir() if d.is_dir()
+                       and hmac.compare_digest(_report_cursor(pid, d.name), cursor)), None)
+        if before is None:
+            raise HTTPException(400, "목록 위치가 만료됐어요. 첫 페이지부터 다시 조회해 주세요.")
+    directories = (d for d in DATA.iterdir() if (before is None or d.name < before) and d.is_dir())
+    candidates = heapq.nlargest(REPORT_LIST_SCAN_LIMIT + 1, directories, key=lambda d: d.name)
+    rows = []
+    budget = ReportPageBudget()
+    processed = 0
+    for d in candidates[:REPORT_LIST_SCAN_LIMIT]:
+        try:
+            row = _report_list_row(d, pid, budget)
+        except ReportPageBudgetReached:
+            break
+        processed += 1
+        if row is not None:
+            rows.append(row)
+            if len(rows) == limit:
+                break
+    if 0 < processed < len(candidates):
+        response.headers[REPORT_LIST_CURSOR_HEADER] = _report_cursor(pid, candidates[processed - 1].name)
+    return rows
+
+
+ReportListLimit = Annotated[int, Query(ge=1, le=REPORT_LIST_MAX_LIMIT)]
+ReportListCursor = Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")]
+
+
+@app.get("/api/reports", tags=["리포트"], summary="최근 리포트 목록(요약)",
+         description="최신 회차부터 반환. X-Next-Report-Cursor가 있으면 응답이 비어도 다음 cursor로 조회할 수 있음.")
+def reports(response: Response, limit: ReportListLimit = REPORT_LIST_LIMIT, cursor: ReportListCursor = None):
+    return _report_rows(response, limit, cursor)
+
+
+@app.get("/api/projects/{pid}/reports", tags=["리포트"], summary="발표 건의 최근 리포트 목록",
+         description="최신 회차부터 반환. X-Next-Report-Cursor를 같은 발표 건의 다음 cursor로 사용.")
+def project_reports(pid: str, response: Response, limit: ReportListLimit = REPORT_LIST_LIMIT,
+                    cursor: ReportListCursor = None):
+    return _report_rows(response, limit, cursor, pid)
 
 
 @app.get("/api/reports/{sid}", tags=["리포트"], summary="리포트 전체(report.json)",

@@ -26,7 +26,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -40,13 +39,16 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,21 +63,48 @@ public class EngineClient {
 
     // 분석 엔진의 MAX_REPORT_BYTES와 함께 유지한다.
     static final int MAX_REPORT_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_REPORT_LIST_BYTES = 2 * 1024 * 1024;
+    private static final JsonMapper REPORT_LIST_JSON = JsonMapper.builder().build();
+    public static final String NEXT_REPORT_CURSOR_HEADER = "X-Next-Report-Cursor";
 
     // RestClientConfig의 빈 이름과 맞춤 (RestClient 빈이 둘이라 Spring이 생성자 인자 이름으로 고름)
     private final RestClient engineRestClient;      // 보통 호출 (응답 30초)
     private final RestClient engineSlowRestClient;  // 오래 걸리는 호출 (응답 2분): 메시지 자동 추출, AI 코치, 문서 글 뽑기
 
-    // 엔진 리포트 목록 (요약). 엔진이 빈 본문을 주면 빈 리스트 (null을 돌려주지 않음, 2-1)
-    public List<EngineReportRow> fetchReports(String projectId) {
+    public record ReportPage(List<EngineReportRow> rows, String nextCursor) {}
+
+    // 엔진 리포트 목록 한 페이지. 업그레이드 전 엔진이 페이지를 무시해도 응답 크기와 반환 행 수를 제한한다.
+    public ReportPage fetchReports(String projectId, int limit, String cursor) {
         try {
-            List<EngineReportRow> rows = engineRestClient.get()
-                    .uri("/api/projects/{pid}/reports", projectId)
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<List<EngineReportRow>>() {});
-            return rows == null ? List.of() : rows;
-        } catch (RestClientException e) {
-            log.warn("엔진 리포트 목록 호출 실패", e);
+            return engineRestClient.get()
+                    .uri(builder -> builder.path("/api/projects/{pid}/reports")
+                            .queryParam("limit", limit)
+                            .queryParamIfPresent("cursor", Optional.ofNullable(cursor))
+                            .build(projectId))
+                    .exchange((request, response) -> {
+                        if (response.getStatusCode().isSameCodeAs(HttpStatus.BAD_REQUEST)) {
+                            throw new BusinessException(ErrorCode.REPORT_CURSOR_INVALID);
+                        }
+                        if (!response.getStatusCode().is2xxSuccessful()
+                                || response.getHeaders().getContentLength() > MAX_REPORT_LIST_BYTES) {
+                            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+                        }
+                        byte[] body = response.getBody().readNBytes(MAX_REPORT_LIST_BYTES + 1);
+                        if (body.length > MAX_REPORT_LIST_BYTES) {
+                            throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
+                        }
+                        List<EngineReportRow> rows = body.length == 0 ? List.of()
+                                : REPORT_LIST_JSON.readValue(body, new TypeReference<List<EngineReportRow>>() {});
+                        if (rows == null) rows = List.of();
+                        if (rows.size() > limit) {
+                            rows = rows.stream().sorted(Comparator.comparing(EngineReportRow::createdAt,
+                                            Comparator.nullsLast(Comparator.reverseOrder())))
+                                    .limit(limit).toList();
+                        }
+                        return new ReportPage(rows, response.getHeaders().getFirst(NEXT_REPORT_CURSOR_HEADER));
+                    });
+        } catch (RestClientException | tools.jackson.core.JacksonException e) {
+            log.warn("엔진 리포트 목록 호출 실패: {}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.ENGINE_UNAVAILABLE);
         }
     }

@@ -127,6 +127,8 @@ class ScriptServiceTest {
         when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L)).thenReturn(List.of());
 
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+
         service.replaceSlides(7L, SOURCE, List.of(
                 new SlideContent(1, "표지", "2026 제안", "안녕하십니까."),
                 new SlideContent(2, "목차", null, null)));
@@ -149,6 +151,8 @@ class ScriptServiceTest {
                 .thenReturn(List.of(slide(1, "옛 표지", "예전에 쓴 글")));
         DocumentRef reuploaded = new DocumentRef(SOURCE.documentId(), SOURCE.version() + 1);
 
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(reuploaded));
+
         service.replaceSlides(7L, reuploaded, List.of(new SlideContent(1, "새 표지", null, null)));
 
         InOrder order = inOrder(scriptSlideRepository);
@@ -163,10 +167,44 @@ class ScriptServiceTest {
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
                 .thenReturn(List.of(slide(1, "표지", "쓴 글")));
 
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(SOURCE));
+
         service.replaceSlides(7L, SOURCE, List.of(new SlideContent(1, "표지", null, null)));
 
         verify(scriptSlideRepository, never()).deleteAllByProposalId(7L);
         verify(scriptSlideRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void 자료가_교체된_뒤_늦은_대본은_현재_대본을_수정하지_않음() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES))
+                .thenReturn(Optional.of(new DocumentRef(SOURCE.documentId(), SOURCE.version() + 1)));
+
+        assertThatThrownBy(() -> service.importTexts(7L, SOURCE, "대본.txt", java.util.Map.of(1, "옛 대본")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SCRIPT_SOURCE_CHANGED);
+        verify(scriptSlideRepository, never()).findAllByProposalIdOrderBySlideNoAsc(7L);
+    }
+
+    @Test
+    void 같은_판본이라도_장_준비가_안_됐으면_대본_가져오기를_멈춤() {
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+        DocumentRef current = new DocumentRef(SOURCE.documentId(), SOURCE.version() + 1);
+        when(documentService.findLatestRef(7L, DocumentType.SLIDES)).thenReturn(Optional.of(current));
+        ScriptSlide previous = slide(1, "표지", "기존 대본");
+        when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
+                .thenReturn(List.of(), List.of(previous));
+
+        for (int check = 0; check < 2; check++) {
+            assertThatThrownBy(() -> service.importTexts(7L, current, "대본.txt", java.util.Map.of(1, "새 대본")))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.SCRIPT_SLIDES_NOT_READY);
+        }
+        assertThat(previous.getText()).isEqualTo("기존 대본");
+        verify(scriptSlideRepository, never()).deleteAllByProposalId(7L);
     }
 
     @Test
@@ -203,6 +241,8 @@ class ScriptServiceTest {
         when(scriptSlideRepository.findAllByProposalIdOrderBySlideNoAsc(7L))
                 .thenReturn(List.of(slide(1, "표지", "안녕하십니까."), second));
 
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
+
         ScriptView view = service.updateSlide(7L, 2, new ScriptSlideUpdateRequest("새로 쓴 글"));
 
         assertThat(second.getText()).isEqualTo("새로 쓴 글");
@@ -213,6 +253,8 @@ class ScriptServiceTest {
     @Test
     void 없는_장을_고치려고_하면_SCRIPT_SLIDE_NOT_FOUND() {
         when(scriptSlideRepository.findByProposalIdAndSlideNo(7L, 99)).thenReturn(Optional.empty());
+
+        when(proposalRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(proposal));
 
         assertThatThrownBy(() -> service.updateSlide(7L, 99, new ScriptSlideUpdateRequest("글")))
                 .isInstanceOf(BusinessException.class)

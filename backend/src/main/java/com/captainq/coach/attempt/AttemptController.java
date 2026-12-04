@@ -1,6 +1,7 @@
 package com.captainq.coach.attempt;
 
 import com.captainq.coach.live.ExternalAiConsent;
+import com.captainq.coach.engine.EngineClient;
 import com.captainq.coach.document.MultipartUploadFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -89,10 +90,18 @@ public class AttemptController {
         return ResponseEntity.noContent().build();
     }
 
-    @Operation(summary = "엔진 결과 불러오기 - 가져올 수 있는 리포트 목록")
+    @Operation(summary = "엔진 결과 불러오기 - 가져올 수 있는 최근 리포트 목록",
+            description = "기본 50건, 최대 100건. X-Next-Report-Cursor가 있으면 빈 목록이어도 다음 cursor로 조회할 수 있습니다.")
     @GetMapping("/import-candidates")
-    public List<ImportCandidateResponse> getImportCandidates(@PathVariable Long proposalId) {
-        return attemptImportService.getImportCandidates(proposalId);
+    public ResponseEntity<List<ImportCandidateResponse>> getImportCandidates(
+            @PathVariable Long proposalId, @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) String cursor) {
+        AttemptImportService.CandidatePage page = attemptImportService.getImportCandidates(proposalId, limit, cursor);
+        var response = ResponseEntity.ok();
+        if (page.nextCursor() != null) {
+            response.header(EngineClient.NEXT_REPORT_CURSOR_HEADER, page.nextCursor());
+        }
+        return response.body(page.candidates());
     }
 
     @Operation(summary = "엔진 리포트 가져오기 (새 회차로 저장)")
