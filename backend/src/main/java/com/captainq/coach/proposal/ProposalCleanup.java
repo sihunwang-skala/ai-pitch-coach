@@ -43,7 +43,7 @@ public class ProposalCleanup {
     private static final int BATCH_SIZE = 100; // 주기 작업 한 번에 집는 줄 수
     // 업로드 주소가 끝난 뒤 이만큼 더 기다렸다가 늦게 온 영상을 지움. S3는 서명 만료를 요청을 시작할 때만 보므로,
     // 만료 직전에 시작한 PUT은 만료 뒤에 끝날 수 있음 → 전송 시간 여유. 보통의 업로드를 빨리 치우는 값일 뿐 끝을 보장하지 않음
-    // (1GiB를 1Mbps로 올리면 약 2.4시간). 이보다 늦게 끝난 전송·완료 뒤 같은 주소로 다시 올린 것은 하루 한 번 도는 OrphanVideoSweeper가 회수 (#290 리뷰)
+    // (영상 한도 3GiB를 2시간 안에 올리려면 약 3.6Mbps가 필요하고, 1Mbps면 약 7시간). 이보다 늦게 끝난 전송·완료 뒤 같은 주소로 다시 올린 것은 하루 한 번 도는 OrphanVideoSweeper가 회수 (#290 리뷰)
     static final Duration LATE_UPLOAD_MARGIN = Duration.ofHours(2);
 
     private final ProposalCleanupTaskRepository repository;

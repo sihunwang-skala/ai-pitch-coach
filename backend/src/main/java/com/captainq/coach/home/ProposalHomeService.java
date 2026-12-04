@@ -31,7 +31,8 @@ import java.util.Optional;
 public class ProposalHomeService {
 
     // 이 시간 안에 만든 UPLOADING 회차만 "올리는 중"으로 봄. 업로드 주소 유효 15분(storage.upload-url-ttl) + 올리는 시간 여유
-    static final Duration UPLOAD_IN_PROGRESS = Duration.ofMinutes(30);
+    // 영상 한도 3GiB를 10Mbps로 올리면 약 43분이라, 30분이면 올리는 도중 표시가 사라짐 → 60분 (#294에서 미뤄 둔 것)
+    static final Duration UPLOAD_IN_PROGRESS = Duration.ofMinutes(60);
 
     private final ProposalRepository proposalRepository;
     private final AttemptRepository attemptRepository;

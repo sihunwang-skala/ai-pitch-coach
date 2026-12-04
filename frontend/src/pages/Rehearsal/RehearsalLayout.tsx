@@ -20,9 +20,11 @@ import { QaPracticeSelect } from '@/pages/Report/components/QaPracticeSelect';
 import { paths } from '@/paths';
 import { parseQaReportTarget } from '@/lib/qaReportTarget';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useProposalHomeQuery } from '@/queries/proposals';
 import {
   useQaReportHistoryQuery,
   useQaReportQuery,
+  useQaReportSync,
   useSavedQaReportQuery,
 } from '@/queries/qaReport';
 import type { QaExport } from '@/pages/Report/exportRules';
@@ -32,6 +34,7 @@ import styles from './RehearsalLayout.module.css';
 
 const MIN_COMPARE_ATTEMPTS = 2; // 회차 비교는 분석이 끝난 회차가 2개부터
 const COMPARE_HINT = '회차 비교는 발표를 2번 분석한 뒤부터 볼 수 있어요';
+const QA_REPORT_HINT = '질의응답 리포트는 질의응답을 연습한 뒤부터 볼 수 있어요';
 // 회차 비교 탭을 직접 눌러서 왔다는 표시 (주소에는 안 보이고 브라우저 방문 기록에 실림)
 const FROM_TAB = { fromTab: true };
 
@@ -55,6 +58,19 @@ export function RehearsalLayout() {
   const isCompare = !isReport && !isQaReport;
   const urlAttemptId = parseId(params.attemptId);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  // 질의응답 리포트 탭을 끌지: 질의응답을 한 번도 안 했으면 발표 리포트 탭처럼 끔 (12/4 인서 님)
+  // 1) 제안 홈의 qaPracticed(저장된 질의응답 리포트가 있는지, DB만 봄)가 true면 켬
+  // 2) false여도 첫 연습을 마치고 리포트를 안 열었으면 아직 저장 전일 수 있음 → Q&A 리포트를 한 번 받아 봄
+  //    (받으면 서버가 저장하고 홈 값도 다시 받음, 홈 화면과 같은 방법). 연습이 없다(NONE)고 확인될 때만 끔 (#421 지원 님)
+  //    리포트 틀에 들어올 때마다 새로 받음(staleTime 0) — 연습을 막 끝내고 왔을 수 있어서
+  const { data: home } = useProposalHomeQuery(proposalId ?? 0, {
+    enabled: proposalId !== null,
+  });
+  const { noPractice: noQaPractice } = useQaReportSync(
+    proposalId ?? 0,
+    proposalId !== null && home?.qaPracticed === false && !isQaReport,
+    { staleTime: 0 },
+  );
   // 회차 목록으로 탭을 정함 — 어느 탭에 있든 같은 목록을 봐서, 회차 비교에서도 발표 리포트로 돌아갈 수 있음
   const { data: attempts, isError: isAttemptsError } = useAttemptsQuery(proposalId ?? 0, {
     enabled: proposalId !== null,
@@ -154,7 +170,13 @@ export function RehearsalLayout() {
 
   const items: TabItem[] = [
     { value: 'report', label: '발표 리포트', disabled: reportAttemptId === null },
-    { value: 'qa-report', label: '질의응답 리포트' },
+    // 질의응답 연습이 없다고 확인됐을 때만 끔. 확인 전·확인 실패면 켜 둠, 지금 질의응답 리포트를 보고 있으면 끄지 않음
+    {
+      value: 'qa-report',
+      label: '질의응답 리포트',
+      disabled: noQaPractice,
+      title: noQaPractice ? QA_REPORT_HINT : undefined,
+    },
     // 지금 회차 비교를 보고 있으면 끄지 않음 (선택된 탭이 꺼져 보이지 않게)
     {
       value: 'compare',
@@ -204,10 +226,6 @@ export function RehearsalLayout() {
             onChange={handleTabChange}
           />
         </div>
-        {/* 회차 비교 화면에서만: 아직 못 보는 이유 (다른 탭에서는 회차 비교 탭의 title로 보여 줌) */}
-        {isCompare && attempts !== undefined && !canOpenCompare && (
-          <p className={styles.hint}>{COMPARE_HINT}</p>
-        )}
         <div className={styles.actions}>
           {/* 발표 리포트 탭에서만: 회차 고르기 */}
           {isReport && urlAttemptId !== null && (

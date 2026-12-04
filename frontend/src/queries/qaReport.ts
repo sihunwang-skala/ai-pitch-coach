@@ -65,16 +65,27 @@ export function useSavedQaReportQuery(proposalId: number, reportId: number | nul
 // 제안 홈: 질의응답을 끝내고 리포트 탭을 안 열었으면 서버에 리포트가 아직 저장되지 않아 ④가 '연습했어요'로 안 바뀜.
 // 홈에서 리포트를 한 번 받아 두면 서버가 받으면서 저장함 → 다 만들어졌으면(READY) 홈 숫자를 다시 받음.
 // 채점 중이면 useQaReportQuery가 알아서 다시 받음. 받을 게 없으면(NONE) 그대로 둠
-export function useQaReportSync(proposalId: number, needed: boolean) {
+// 리포트 틀(RehearsalLayout)도 같은 방법으로 '질의응답 리포트' 탭을 열지 정함 (#421 지원 님 — 첫 연습 뒤 리포트를 안 열어도 탭이 열리게)
+// 돌려주는 값: noPractice = Q&A 서버에 연습이 없다고 방금 확인함(마지막 받기가 성공해서 NONE). 받는 중·모름·실패면 false
+// (전에 받아 둔 NONE이 있어도 다시 받기가 실패하면 data는 NONE으로 남음 → isError도 봐야 함, #421 지원 님)
+export function useQaReportSync(
+  proposalId: number,
+  needed: boolean,
+  { staleTime = QA_SYNC_STALE_MS }: { staleTime?: number } = {},
+) {
   const queryClient = useQueryClient();
   // 질의응답을 아직 안 한 제안은 홈을 열 때마다·창을 다시 볼 때마다 Q&A 서버를 부르게 됨 → 1분은 받은 결과(NONE)를 그대로 씀 (#247 인서 님)
   // 리포트 탭은 staleTime 0이라 탭을 열면 늘 새로 받음
-  const { data } = useQaReportQuery(proposalId, { enabled: needed, staleTime: QA_SYNC_STALE_MS });
+  const { data, isFetching, isError } = useQaReportQuery(proposalId, {
+    enabled: needed,
+    staleTime,
+  });
   const isReady = data?.status === 'READY';
   useEffect(() => {
     if (!needed || !isReady) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) });
   }, [needed, isReady, proposalId, queryClient]);
+  return { noPractice: needed && data?.status === 'NONE' && !isFetching && !isError };
 }
 
 // 받은 '다음에 나오는 질문'을 캐시의 리포트에 넣음 (리포트 전체를 다시 받지 않아도 화면이 바뀜)

@@ -96,7 +96,7 @@ class VideoServiceTest {
     }
 
     @Test
-    void 영상이_아닌_형식과_1GB_넘는_영상은_주소를_주지_않음() {
+    void 영상이_아닌_형식과_3GB_넘는_영상은_주소를_주지_않음() {
         when(attemptRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(attempt));
 
         assertError(() -> service.requestUpload(new VideoUploadRequest(3L, "a.avi", "video/x-msvideo", 10L)),

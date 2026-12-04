@@ -29,4 +29,6 @@ it('저장 후 돌아오면 성공을 알리고, 파일 저장이 완료된 미�
   expect(html).toContain('저장 완료');
   expect(html).toContain('분석 완료');
   expect(html.match(/>외부 AI 분석 시작</g)).toHaveLength(1);
+  // 영상 한도는 서버(VideoService.MAX_SIZE_BYTES)와 같은 3GB
+  expect(html).toContain('최대 3GB');
 });
