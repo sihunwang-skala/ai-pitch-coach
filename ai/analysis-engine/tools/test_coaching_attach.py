@@ -218,6 +218,40 @@ rep = plans.attach(report(0.6), {"coaching_plans": [{"message_id": "M1", "kind":
 check("⑤ 모르는 종류·모양 틀림 무시, 같은 메시지는 처음 것", [o["selected_plan"]["kind"] for o in rep["coaching_outcomes"]], ["VOLUME"])
 check("⑤ VOLUME은 W-J1 cues.loud로 OBSERVED", rep["emphasis"][0]["plan_observation"]["status"], "OBSERVED")
 
+# 정상 API가 허용한 후보를 그대로 회차에 넣는다. 숫자 문장 하나만 있으면 쉼 자리는 없다.
+volume_line = "정답률 기준은 95% 이상입니다."
+project = {"messages": [{"id": "M1", "text": volume_line}], "proposal_text": volume_line}
+for script, kinds in [(volume_line, ["VOLUME"]), (SCRIPT, ["PAUSE", "VOLUME"])]:
+    options = plans.suggest(project, "M1", script)["candidates"]
+    check("문장 수에 맞는 후보만", [x["kind"] for x in options], kinds)
+volume = {"message_id": "M1", **options[-1]}
+check("음량 후보는 문장 전체", volume["anchor_text"], volume_line)
+for value, cue, expected in [(3.5, True, "OBSERVED"), (0.0, False, "NOT_OBSERVED"),
+                             (None, None, "UNAVAILABLE")]:
+    recording = report(.6)
+    recording["emphasis"][0].update(loud_db_delta=value, cues={"loud": cue})
+    actual = plans.attach(recording, {"coaching_plans": [volume]})["coaching_outcomes"][0]["plan_observation"]
+    check("음량 관측과 측정값", (actual["status"], actual["value"]), (expected, value))
+    check("측정 가능하면 dB, 보류면 사유", actual["unit"] if value is not None else bool(actual["reason"]),
+          "dB" if value is not None else True)
+    check("음량 선택은 기존 평가 보존", (recording["total"], recording["findings"]), (3.2, [{"code": "FAST"}]))
+
+recording = report(.6)
+recording["emphasis"].insert(0, dict(recording["emphasis"][0], t0=2., t1=4.))
+recording["transcript"].insert(0, {"start": 2., "end": 4., "text": "앞 문장입니다."})
+out = plans.attach(recording, {"coaching_plans": [volume]})
+check("같은 메시지의 다른 문장에 붙이지 않음",
+      (out["emphasis"][0]["selected_plan"], out["coaching_outcomes"][0]["t0"]), (None, 10.))
+for first, second in [(volume_line, volume_line), ("다른 문장", "정답률 기준은 90%입니다.")]:
+    recording = copy.deepcopy(recording)
+    for row, text in zip(recording["transcript"], (first, second)):
+        row["text"] = text
+    for row in recording["emphasis"]:
+        row.update(selected_plan=None, plan_observation=None)
+    result = plans.attach(recording, {"coaching_plans": [volume]})["coaching_outcomes"][0]
+    check("대상 문장을 특정하지 못하면 위치까지 보류", (result["plan_observation"]["status"], result["t0"]),
+          ("UNAVAILABLE", None))
+
 # ⑥ 점수·findings 그대로
 before = report(0.6)
 after = plans.attach(copy.deepcopy(before), {"coaching_plans": snap})

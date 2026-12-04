@@ -76,13 +76,15 @@ describe('slideMessages — 이 장에 들어간 메시지', () => {
   });
 });
 
-describe('visibleCandidates — 12/4 시연은 쉼(PAUSE) 한 가지부터', () => {
-  it('쉼만 보여 줌', () => {
-    expect(visibleCandidates(plan({}))).toEqual([PAUSE]);
+describe('visibleCandidates', () => {
+  it('쉼과 음량 후보만 보여 줌', () => {
+    const pitch = { ...VOLUME, kind: 'PITCH' as const };
+    expect(visibleCandidates(plan({ candidates: [PAUSE, VOLUME, pitch] }))).toEqual([PAUSE, VOLUME]);
   });
 
   it('이미 고른 것은 다른 종류여도 보여 줌 (고른 걸 숨기지 않음)', () => {
-    expect(visibleCandidates(plan({ selected: VOLUME }))).toEqual([PAUSE, VOLUME]);
+    const pitch = { ...VOLUME, kind: 'PITCH' as const };
+    expect(visibleCandidates(plan({ candidates: [pitch], selected: pitch }))).toEqual([pitch]);
   });
 });
 
@@ -98,7 +100,7 @@ describe('planState — 메시지 한 줄의 상태', () => {
   });
 
   it('근거·후보가 없으면 empty, 고른 게 있으면 selected, 아니면 open', () => {
-    expect(planState(plan({ candidates: [VOLUME] }), 7, false)).toBe('empty');
+    expect(planState(plan({ candidates: [VOLUME] }), 7, false)).toBe('open');
     expect(planState(plan({ candidates: [] }), 7, false)).toBe('empty');
     expect(planState(plan({ selected: PAUSE }), 7, false)).toBe('selected');
     expect(planState(plan({}), 7, false)).toBe('open');

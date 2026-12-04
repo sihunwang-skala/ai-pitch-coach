@@ -12,6 +12,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -33,8 +34,9 @@ public class CoachingPlanStore {
     }
 
     @Transactional(readOnly = true)
-    public Optional<CoachingPlanView> findCurrent(Long proposalId, String messageId, String revision) {
-        return find(proposalId, messageId).filter(view -> view.revision().equals(revision));
+    public Optional<MessageCoachingPlan> findCurrent(Long proposalId, String messageId, String revision) {
+        return planRepository.findByProposalIdAndMessageId(proposalId, messageId)
+                .filter(plan -> plan.getRevision().equals(revision));
     }
 
     /**
@@ -52,6 +54,14 @@ public class CoachingPlanStore {
             // 같은 판본에 후보가 있으면 그사이 다른 요청이 먼저 저장한 것 → 그대로
             if (!plan.getRevision().equals(context.revision()) || candidates(plan).isEmpty()) {
                 plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
+            } else if (plan.getCandidateVersion() < MessageCoachingPlan.CURRENT_CANDIDATE_VERSION) {
+                // 줄 잠금을 얻은 뒤 현재 선택을 보존한다. 사용자가 조회 중에 바꾼 선택도 포함한다.
+                Optional<CoachingCandidate> chosen = selectedCandidate(plan);
+                if (chosen.isEmpty() || (candidates.contains(chosen.get())
+                        && Objects.equals(plan.getSourceQuote(), sourceQuote))) {
+                    plan.refresh(context, sourceQuote, scriptQuote, candidatesJson);
+                    chosen.ifPresent(candidate -> plan.select(candidate.kind()));
+                }
             }
             return view(plan);
         }
@@ -82,7 +92,7 @@ public class CoachingPlanStore {
         return candidates(plan).stream().filter(each -> each.kind() == plan.getSelectedKind()).findFirst();
     }
 
-    private CoachingPlanView view(MessageCoachingPlan plan) {
+    CoachingPlanView view(MessageCoachingPlan plan) {
         List<CoachingCandidate> candidates = candidates(plan);
         CoachingCandidate selected = plan.getSelectedKind() == null ? null : candidates.stream()
                 .filter(each -> each.kind() == plan.getSelectedKind()).findFirst().orElse(null);

@@ -14,6 +14,7 @@ import com.captainq.coach.proposal.ProposalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -100,6 +101,28 @@ class CoachingPlanServiceTest {
         assertThat(view.selected()).extracting("kind").isEqualTo(CoachingPlanKind.PAUSE);
         verify(engineClient, never()).suggestCoachingPlan(anyString(), any());
         assertThat(saved.getSelectedKind()).isEqualTo(CoachingPlanKind.PAUSE);
+    }
+
+    @Test
+    void 이전_규칙의_후보를_한번_갱신하고_선택과_기존_회차를_보존한다() {
+        MessageCoachingPlan saved = saved(CONTEXT, CoachingPlanKind.PAUSE);
+        ReflectionTestUtils.setField(saved, "candidateVersion", 1);
+        AttemptCoachingPlan oldAttempt = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
+        Candidate pause = new Candidate("PAUSE", "한 박자 쉬기", "저희는 무중단 전환 절차를");
+        Candidate volume = new Candidate("VOLUME", "조금 크게 말하기", "업무가 멈추지 않습니다.");
+        when(engineClient.suggestCoachingPlan(eq("p1"), any())).thenReturn(Optional.of(
+                new EngineCoachingPlanSuggestion(List.of(pause, volume), "근거", "대사")));
+
+        CoachingPlanView updated = service.get(5L, "M4");
+        assertThat(updated.candidates()).extracting("kind").containsExactly(CoachingPlanKind.PAUSE, CoachingPlanKind.VOLUME);
+        assertThat(updated.selected().kind()).isEqualTo(CoachingPlanKind.PAUSE);
+        service.update(5L, "M4", new CoachingPlanUpdateRequest("r1", CoachingPlanKind.VOLUME));
+        AttemptCoachingPlan next = AttemptCoachingPlan.frozen(null, saved, store.selectedCandidate(saved).orElseThrow());
+        assertThat(next.getAnchorText()).isEqualTo(volume.anchorText());
+        assertThat(service.get(5L, "M4").selected().kind()).isEqualTo(CoachingPlanKind.VOLUME);
+        verify(engineClient).suggestCoachingPlan(eq("p1"), any());
+        assertThat(oldAttempt.getKind()).isEqualTo(CoachingPlanKind.PAUSE);
+        assertThat(oldAttempt.getAnchorText()).isEqualTo(pause.anchorText());
     }
 
     @Test

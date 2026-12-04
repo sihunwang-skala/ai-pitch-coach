@@ -37,15 +37,20 @@ public class CoachingPlanService {
 
     /**
      * 지금 판본의 후보와 고른 것. 같은 판본을 저장해 뒀으면 그대로(엔진을 다시 안 부름), 판본이 바뀌었으면 후보를 새로 받고 고른 것을 지움.
-     * 단 저장된 후보가 비었으면 같은 판본이어도 엔진에 다시 물음 — 엔진을 고쳐 배포해도 예전 빈 후보가 남지 않게 (제안 #29).
+     * 저장된 후보가 비었거나 추천 규칙이 바뀌면 같은 자료 판본이어도 엔진에 다시 물음 — 엔진을 고쳐 배포해도 예전 빈 후보가 남지 않게 (제안 #29).
      * 다시 물을 때 엔진이 안 되면 저장해 둔 것을 돌려줌. 엔진 후보는 규칙 계산이라 다시 물어도 부담이 작음.
      * 장을 못 찾은 메시지는 근거가 없어 후보 [] (엔진을 안 부름). 엔진에 후보 주소가 아직 없으면(W-E8 전) 후보 []를 저장하지 않고 돌려줌
      */
     public CoachingPlanView get(Long proposalId, String messageId) {
         CoachingContext context = context(proposalId, messageId);
-        Optional<CoachingPlanView> current = store.findCurrent(proposalId, messageId, context.revision());
-        if (current.isPresent() && (!current.get().candidates().isEmpty() || context.slideNo() == null)) {
-            return current.get();
+        Optional<MessageCoachingPlan> stored = store.findCurrent(proposalId, messageId, context.revision());
+        Optional<CoachingPlanView> current = stored.map(store::view);
+        if (stored.isPresent()) {
+            CoachingPlanView cached = current.orElseThrow();
+            boolean upToDate = stored.get().getCandidateVersion() == MessageCoachingPlan.CURRENT_CANDIDATE_VERSION;
+            if (context.slideNo() == null || (upToDate && !cached.candidates().isEmpty())) {
+                return cached;
+            }
         }
         if (context.slideNo() == null) {
             return save(proposalId, messageId, context, null, null, List.of());

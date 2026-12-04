@@ -214,9 +214,8 @@ const SUMMARY_LOOK: Record<string, Look> = {
 };
 
 function valueOf(observation: Observation): string {
-  return typeof observation.value === 'number'
-    ? ` ${Math.round(observation.value * 10) / 10}${observation.unit ?? ''}`
-    : '';
+  const value = formatValue(observation.value, observation.unit);
+  return value === null ? '' : ` ${value}`;
 }
 
 // 고른 목표와 이번 결과 — 이번 회차만 말함 (지난 회차를 보지 않으니 '이번에도'라고 하지 않음, #327 승민 님 2)
@@ -440,6 +439,7 @@ export function coachingCards(report: ReportWithScenes): CoachingFirstScreen {
 function formatValue(value: number | boolean | null, unit: string | null): string | null {
   if (typeof value !== 'number') return null;
   const rounded = Math.round(value * 10) / 10;
+  if (unit === 'dB') return `주변 대비 ${rounded > 0 ? '+' : ''}${rounded} dB`;
   return `${rounded}${unit ?? ''}`;
 }
 

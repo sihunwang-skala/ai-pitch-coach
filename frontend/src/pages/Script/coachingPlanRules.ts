@@ -8,8 +8,7 @@ import type {
   ScriptKeyword,
 } from '@/types/api';
 
-// 12/4 시연은 쉼 한 가지부터 (작업 명세 W6). 다른 행동은 측정이 붙으면 여기에 더함
-export const ENABLED_KINDS: CoachingPlanKind[] = ['PAUSE'];
+export const ENABLED_KINDS: CoachingPlanKind[] = ['PAUSE', 'VOLUME'];
 
 export const KIND_LABEL: Record<CoachingPlanKind, string> = {
   PAUSE: '쉼',

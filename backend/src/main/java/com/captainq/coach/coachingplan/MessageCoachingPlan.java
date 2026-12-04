@@ -59,6 +59,12 @@ public class MessageCoachingPlan extends BaseTimeEntity {
     @Column(nullable = false, columnDefinition = "text")
     private String candidatesJson; // [{kind, instruction, anchorText}] — 모양은 CoachingPlanService가 읽고 씀
 
+    // 대본·자료 revision과 별개다. 추천 규칙만 바뀌어도 불변 회차 스냅샷은 유지한다.
+    static final int CURRENT_CANDIDATE_VERSION = 2;
+
+    @Column(nullable = false)
+    private int candidateVersion;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 10)
     private CoachingPlanKind selectedKind; // 안 골랐으면 null
@@ -83,6 +89,7 @@ public class MessageCoachingPlan extends BaseTimeEntity {
         this.sourceQuote = sourceQuote;
         this.scriptQuote = scriptQuote;
         this.candidatesJson = candidatesJson;
+        this.candidateVersion = CURRENT_CANDIDATE_VERSION;
         this.selectedKind = null;
     }
 

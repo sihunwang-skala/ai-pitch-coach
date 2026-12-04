@@ -438,6 +438,8 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
 
 describe('observationText — 고른 목표의 관측', () => {
   it('관측됨·안 보임·판단 보류를 각각', () => {
+    expect(observationText({ status: 'OBSERVED', value: 3.54, unit: 'dB', reason: null })).toContain('주변 대비 +3.5 dB');
+    expect(observationText({ status: 'NOT_OBSERVED', value: -1.25, unit: 'dB', reason: null })).toContain('주변 대비 -1.2 dB');
     expect(observationText(OBSERVED)).toBe('목표대로 했어요 · 0.7초');
     expect(observationText({ status: 'NOT_OBSERVED', value: 0.21, unit: '초', reason: null })).toBe(
       '이번에는 보이지 않았어요 · 0.2초',
