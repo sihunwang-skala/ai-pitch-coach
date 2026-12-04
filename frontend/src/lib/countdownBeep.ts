@@ -21,7 +21,8 @@ export function beepFor(left: number): BeepTone | null {
 
 export interface CountdownBeeper {
   play: (tone: BeepTone) => void;
-  // 울리는 중인 소리를 바로 끔. 다 멈추고 스피커까지 나간 뒤에 풀리는 약속을 돌려줌 (울리는 소리가 없으면 바로)
+  // 울리는 중인 소리를 바로 끔. 지금까지 낸 소리가 모두 멈추고 스피커까지 다 나간 뒤에 풀리는 약속을 돌려줌
+  // (방금 끝난 소리가 아직 스피커로 나가는 중이거나, 기다리는 도중 다시 불러도 같은 시각까지 기다림)
   silence: () => Promise<void>;
   close: () => void;
 }
@@ -33,11 +34,12 @@ export const SILENCE_TIMEOUT_MS = 300;
 interface Voice {
   oscillator: OscillatorNode;
   gain: GainNode;
+  stopAt: number; // 소리가 멈추는 소리 장치 시각(초). 끄면 앞당겨짐
   ended: Promise<void>; // 소리가 실제로 멈추면 풀림
 }
 
 function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.ceil(ms))));
 }
 
 // 버튼을 누른 순간 부름. 소리를 못 내는 브라우저면 null (소리 없이 숫자만)
@@ -46,6 +48,10 @@ export function createCountdownBeeper(): CountdownBeeper | null {
   const context = new AudioContext();
   // 울리는 중인 소리 (멈추면 빠짐)
   const playing = new Set<Voice>();
+  // 이미 멈춘 소리 중 가장 늦게 멈춘 시각(소리 장치 시각, 초) — 목록(playing)에서 빠져도 스피커로는 아직 나가는 중일 수 있어서 따로 둠 (#420 지원 님)
+  let lastStoppedAt = Number.NEGATIVE_INFINITY;
+  // 소리 장치가 소리를 스피커로 내보내기까지 걸리는 시간(초)
+  const outputSec = () => (context.outputLatency || 0) + (context.baseLatency || 0);
   return {
     play(tone) {
       if (context.state === 'suspended') void context.resume();
@@ -63,34 +69,43 @@ export function createCountdownBeeper(): CountdownBeeper | null {
       const voice: Voice = {
         oscillator,
         gain,
+        stopAt: start + tone.duration,
         ended: new Promise((resolve) => {
           oscillator.onended = () => {
             playing.delete(voice);
+            lastStoppedAt = Math.max(lastStoppedAt, voice.stopAt);
             resolve();
           };
         }),
       };
       playing.add(voice);
       oscillator.start(start);
-      oscillator.stop(start + tone.duration);
+      oscillator.stop(voice.stopAt);
     },
-    silence() {
+    async silence() {
       const voices = [...playing];
-      if (voices.length === 0) return Promise.resolve();
       const now = context.currentTime;
       for (const voice of voices) {
+        // 이미 끄는 중이거나 곧 저절로 멈출 소리는 그대로 둠
+        if (voice.stopAt <= now + FADE_OUT_SEC) continue;
         // 잡아 둔 켜고 끔을 지우고, 지금 크기에서 아주 짧게 줄여 멈춤
+        voice.stopAt = now + FADE_OUT_SEC;
         voice.gain.gain.cancelScheduledValues(now);
         voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
-        voice.gain.gain.linearRampToValueAtTime(0, now + FADE_OUT_SEC);
-        voice.oscillator.stop(now + FADE_OUT_SEC);
+        voice.gain.gain.linearRampToValueAtTime(0, voice.stopAt);
+        voice.oscillator.stop(voice.stopAt);
       }
-      // 모두 멈췄다는 알림을 받은 뒤, 이미 스피커 쪽으로 넘어간 소리가 다 나갈 만큼 더 기다림
-      const outputSec = (context.outputLatency || 0) + (context.baseLatency || 0);
-      const stopped = Promise.all(voices.map((voice) => voice.ended)).then(() =>
-        wait(outputSec * 1000),
-      );
-      return Promise.race([stopped, wait(SILENCE_TIMEOUT_MS)]);
+      // 1) 울리던 소리가 모두 멈췄다는 알림을 기다림 (알림이 오지 않으면 SILENCE_TIMEOUT_MS 뒤 넘어감)
+      if (voices.length > 0) {
+        await Promise.race([
+          Promise.all(voices.map((voice) => voice.ended)),
+          wait(SILENCE_TIMEOUT_MS),
+        ]);
+      }
+      // 2) 가장 늦게 멈춘 소리가 스피커까지 다 나가는 시각까지 기다림 — 방금 끝난 소리, 다시 부른 경우도 같은 시각
+      const lastStop = Math.max(lastStoppedAt, ...voices.map((voice) => voice.stopAt));
+      const quietAt = lastStop + outputSec();
+      if (quietAt > context.currentTime) await wait((quietAt - context.currentTime) * 1000);
     },
     close() {
       playing.clear();
