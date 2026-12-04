@@ -682,7 +682,7 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
         if cross is not None and not project.get("proposal_text"):
             cross["ours"] = "발표 자료·스크립트"
 
-    # ── ⑨ AI 코칭: 항목 설명·다음 리허설·종합 평가. 점수는 ±1까지만, 규칙 지표를 이유로 한 조정은 버림(구현기록 33)
+    # ── ⑨ AI 코칭: 항목 설명·다음 리허설·종합 평가. 점수는 바꾸지 않음(기준표 1.3, #409 — 1.2까지는 ±1 조정, 구현기록 33)
     experts = expert_notes(prev)
     coach = {"summary": "", "questions": [], "number_check": [], "expert_followup": [], "model": None}
     if use_llm:
