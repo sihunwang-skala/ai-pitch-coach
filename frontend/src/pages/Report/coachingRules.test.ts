@@ -98,6 +98,31 @@ const IMPROVE: ReportAlert = {
 };
 
 describe('coachingCards — 첫 화면 최대 3장', () => {
+  it('다른 문장의 장면에는 음량을 붙이지 않고 선택 행 시각으로 이동한다', () => {
+    const plan: Plan = { kind: 'VOLUME', instruction: '조금 크게', anchorText: '두 번째 문장' };
+    const data = report({
+      scenes: scenes({
+        cards: [card('quiet_message', 'M1', 2)],
+        emphasis: [
+          emphasis('M1', 2),
+          emphasis('M1', 10, {
+            selectedPlan: plan,
+            observed: '선택 문장의 음량',
+            planObservation: { ...OBSERVED, value: 3.5, unit: 'dB' },
+          }),
+        ],
+      }),
+    });
+    expect(coachingCards(data).cards.map((c) => [c.t0, c.plan?.kind])).toEqual([
+      [2, undefined],
+      [10, 'VOLUME'],
+    ]);
+    expect(messageRows(data).find((m) => m.messageId === 'M1')).toMatchObject({
+      t0: 10,
+      observed: '선택 문장의 음량',
+    });
+  });
+
   it('엔진 장면이 있으면 그 장면을 무엇·언제·다음 행동으로, 3장까지만', () => {
     const result = coachingCards(
       report({
@@ -439,6 +464,15 @@ describe('coachingCards — 첫 화면 최대 3장', () => {
 
 describe('observationText — 고른 목표의 관측', () => {
   it('관측됨·안 보임·판단 보류를 각각', () => {
+    expect(
+      observationText({ status: 'OBSERVED', value: 3.54, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 +3.54 dB');
+    expect(
+      observationText({ status: 'NOT_OBSERVED', value: -1.25, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 -1.25 dB');
+    expect(
+      observationText({ status: 'NOT_OBSERVED', value: 2.9996, unit: 'dB', reason: null }),
+    ).toContain('주변 대비 +2.99 dB');
     expect(observationText(OBSERVED)).toBe('목표대로 했어요 · 0.7초');
     expect(observationText({ status: 'NOT_OBSERVED', value: 0.21, unit: '초', reason: null })).toBe(
       '이번에는 보이지 않았어요 · 0.2초',
