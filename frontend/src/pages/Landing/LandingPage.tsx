@@ -3,7 +3,7 @@
 // → 이용 흐름(다섯 단계, 단계마다 녹화) → 기능(꼬리질문 예시 + 녹화 일부 확대) → 시작하기 → 바닥글
 // v4에서 바꾼 것: 제목 '발표 연습부터 질의응답까지, 한 번에, 원큐에.', 꼬리질문 장면 추가, 회차 비교는 리포트 단계에 묶음,
 // 상단 메뉴는 앱 공통 헤더(PublicLayout)만 씀, 글꼴은 제목 Wanted Sans · 본문 Pretendard, 처음부터 거의 안 보이는 흐린 글씨 없음
-// 인트로는 페이지를 열 때마다 (다시 보기 버튼으로 또 볼 수 있음). 움직임 줄이기 설정이거나 주소에 #칸이 있으면 인트로 없음
+// 인트로는 페이지를 열 때마다 한 번. 움직임 줄이기 설정이거나 주소에 #칸이 있으면 인트로 없음
 // 헤더 메뉴의 '이용 흐름' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴
 // 화면 속 제안 · 점수 · 질문은 목 데이터의 가상 예시 (실제 자료 아님)
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -39,7 +39,6 @@ export function LandingPage() {
   const [phase, setPhase] = useState<Phase>(() =>
     introPlayedThisLoad || hash !== '' || prefersReducedMotion() ? 'done' : 'intro',
   );
-  const [introRun, setIntroRun] = useState(0);
   // 영상 멈추기 버튼 — 처음 화면 · 이용 흐름 · 기능 칸의 자동 재생 영상을 한꺼번에 멈추고 다시 틂
   const [videosPaused, setVideosPaused] = useState(false);
   const [litWords, setLitWords] = useState(STATEMENT_WORD_COUNT);
@@ -85,11 +84,6 @@ export function LandingPage() {
     };
   }, []);
 
-  function replayIntro() {
-    setIntroRun((run) => run + 1);
-    setPhase('intro');
-  }
-
   function showHow() {
     document.getElementById('how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -101,7 +95,6 @@ export function LandingPage() {
     <>
       {phase !== 'done' && (
         <LandingIntro
-          key={introRun}
           onReveal={() => setPhase('revealed')}
           onDone={() => {
             introPlayedThisLoad = true;
@@ -109,12 +102,9 @@ export function LandingPage() {
           }}
         />
       )}
-      <div className={styles.controls}>
-        <button type="button" className={styles.control} onClick={replayIntro}>
-          ↺ 인트로 다시 보기
-        </button>
-        {/* 움직임 줄이기 설정이면 영상이 처음부터 멈춰 있어서 버튼이 필요 없음 */}
-        {!prefersReducedMotion() && (
+      {/* 움직임 줄이기 설정이면 영상이 처음부터 멈춰 있어서 버튼이 필요 없음 */}
+      {!prefersReducedMotion() && (
+        <div className={styles.controls}>
           <button
             type="button"
             className={styles.control}
@@ -122,8 +112,8 @@ export function LandingPage() {
           >
             {videosPaused ? '▶ 영상 재생' : '❚❚ 영상 멈추기'}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <div
         ref={pageRef}

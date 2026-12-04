@@ -33,8 +33,7 @@
   color: var(--color-primary);
 }
 
-/* 인트로 다시 보기 — 왼쪽 아래 */
-/* 왼쪽 아래 고정 버튼 — 인트로 다시 보기 · 영상 멈추기 */
+/* 왼쪽 아래 고정 버튼 — 영상 멈추기 */
 .controls {
   position: fixed;
   bottom: var(--space-4-5);
