@@ -42,6 +42,7 @@ it('화면: 고칠 것 → 영상 다시 보기 → 점수 영역(첫 화면) �
     '이번 회차에서 고칠 것',
     '발표 영상 다시 보기',
     '이번 발표 점수',
+    '설득형 기준 · 핵심 결과',
     '자세히 보기',
   ].map((text) => html.indexOf(text));
   expect(order.every((index) => index >= 0)).toBe(true);

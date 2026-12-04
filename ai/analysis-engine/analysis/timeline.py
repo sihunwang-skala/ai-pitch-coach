@@ -24,7 +24,7 @@ def _frame_measurements_ok(row):
     for field in ("yaw", "pitch", "smile", "people", "faces", "lwVis", "rwVis", "gQ", "hy", "tw"):
         if row.get(field) is not None and not number(row[field]):
             return False
-    if row.get("face") and any(not number(row.get(field)) for field in ("yaw", "pitch", "smile")):
+    if row.get("face") and any(not number(row.get(field)) for field in ("yaw", "pitch")):
         return False
     for field in ("nose", "ls", "rs", "lw", "rw"):
         if row.get(field) is not None and not _point(row[field], 2):

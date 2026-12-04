@@ -6,7 +6,14 @@
 // ④ 항목별 점수(배점). 점수 영역(이번 발표 점수 · 회차별 종합 점수)은 첫 화면에 둠 (12/3 인서 님)
 import { useId, useState } from 'react';
 import shared from '@/pages/Rehearsal/shared.module.css';
-import { checkRows, contextLabel, messageRows, observationText } from '../coachingRules';
+import {
+  checkRows,
+  contextLabel,
+  messageRows,
+  observationText,
+  strategyRows,
+  strategyScene,
+} from '../coachingRules';
 import type { ReportWithScenes } from '../sceneTypes';
 import { EvidenceCards, SeekButton } from './EvidenceCards';
 import { ItemScores } from './ItemScores';
@@ -46,7 +53,7 @@ export function ReportDetail({
       </h2>
       {/* 접혀 있어도 자리는 두고 hidden으로 숨김 → aria-controls가 늘 이 칸을 가리킴 */}
       <div id={panelId} className={styles.panel} hidden={!isOpen}>
-        <StrategyChecks report={report} />
+        <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} />
         <MessageList report={report} canSeek={canSeek} onSeek={onSeek} onPractice={onPractice} />
         <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
         <EvidenceCards evidence={report.evidence} canSeek={canSeek} onSeek={onSeek} />
@@ -64,27 +71,60 @@ export function ReportDetail({
 }
 
 // ① 유형별 확인 항목 — 지금 제안의 유형이 아니라 그 회차를 분석할 때 쓴 기준(report.context)
-function StrategyChecks({ report }: { report: ReportWithScenes }) {
-  const rows = checkRows(report);
+export function StrategyChecks({
+  report,
+  canSeek,
+  onSeek,
+  summary = false,
+}: Pick<ReportDetailProps, 'report' | 'canSeek' | 'onSeek'> & { summary?: boolean }) {
+  const strategy = strategyRows(report);
+  const ids = new Set(strategy.map((row) => row.id));
+  const rows = summary ? strategy : checkRows(report).filter((row) => !ids.has(row.id));
+  if (summary && !report.context?.some((context) => ['request', 'engagement'].includes(context)))
+    return null;
+  if (!summary && rows.length === 0 && strategy.length > 0) return null;
   return (
     <section className={styles.card}>
-      <h3 className={styles.cardTitle}>{contextLabel(report.context)} 확인 항목</h3>
+      <h3 className={styles.cardTitle}>
+        {summary ? `${contextLabel(report.context)} · 핵심 결과` : '공통 기준 확인 항목'}
+      </h3>
       {rows.length === 0 ? (
         <p className={styles.sub}>이 회차에는 유형별 확인 항목이 없어요.</p>
       ) : (
         <ul className={styles.list}>
           {/* 같은 항목(P1 질문 여러 번)이 여러 줄일 수 있어서 순서를 붙임 */}
-          {rows.map((row, index) => (
-            <li key={`${index}-${row.id}`} className={styles.item}>
-              <p className={styles.itemHead}>
-                <span className={`${shared.chip} ${shared[row.tone]}`}>{row.status}</span>
-                <span className={styles.itemLabel}>{row.label}</span>
-              </p>
-              {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
-              {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
-              {row.note !== null && <p className={styles.sub}>{row.note}</p>}
-            </li>
-          ))}
+          {rows.map((row, index) => {
+            const scene = summary ? strategyScene(report, row) : null;
+            return (
+              <li key={`${index}-${row.id}`} className={styles.item}>
+                <p className={styles.itemHead}>
+                  <span className={`${shared.chip} ${shared[row.tone]}`}>{row.status}</span>
+                  <span className={styles.itemLabel}>{row.label}</span>
+                </p>
+                {row.quote !== null && <p className={styles.quote}>“{row.quote}”</p>}
+                {row.wait !== null && <p className={styles.sub}>{row.wait}</p>}
+                {row.note !== null && <p className={styles.sub}>{row.note}</p>}
+                {scene && (
+                  <>
+                    <SeekButton
+                      sec={scene.startSec}
+                      label="발언 듣기"
+                      canSeek={canSeek}
+                      onSeek={onSeek}
+                    />
+                    {scene.gesture && (
+                      <p className={styles.sub}>
+                        이 발언 구간에서 손 움직임을 감지했어요.{' '}
+                        {row.id === 'P1'
+                          ? '질문을 건넨 순간과 동작이 맞는지 영상에서 확인해 보세요.'
+                          : '요청을 설명한 순간과 동작이 맞는지 영상에서 확인해 보세요.'}
+                      </p>
+                    )}
+                  </>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
