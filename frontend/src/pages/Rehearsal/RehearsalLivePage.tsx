@@ -76,7 +76,7 @@ export function RehearsalLivePage() {
 function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const navigate = useNavigate();
-  const { status, stream } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
+  const { status, stream, release } = useDeviceCheck(); // 장치 확인과 같은 설정으로 카메라·마이크를 켬
   const recorder = useRecorder(stream);
   const [externalAiConsent, setExternalAiConsent] = useState(false);
   const liveCaption = useLiveCaption(proposalId, stream, recorder.state, externalAiConsent); // 녹화 중 음성을 받아쓰기 서버로
@@ -205,7 +205,9 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
     try {
       const videoSec = recorder.elapsedSec;
       const video = await recorder.stop();
-      const live = await liveCaption.finish();
+      const finishingCaption = liveCaption.finish();
+      release();
+      const live = await finishingCaption;
       if (!mounted.current) return;
       const contentType = video.type.split(';')[0].trim().toLowerCase();
       if (
@@ -228,6 +230,7 @@ function Live({ proposalId, onNewTake }: { proposalId: number; onNewTake: () => 
         },
       });
     } catch (error) {
+      release();
       keepTake(null);
       if (mounted.current) {
         setFinishError(error instanceof Error ? error : new Error('녹화를 마무리하지 못했어요.'));

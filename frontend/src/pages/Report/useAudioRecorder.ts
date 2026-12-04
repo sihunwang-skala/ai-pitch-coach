@@ -93,24 +93,32 @@ export function useAudioRecorder(): AudioRecorder {
       return;
     }
     streamRef.current = stream;
-    const mime = pickRecorderMime((type) => MediaRecorder.isTypeSupported(type));
-    const recorder =
-      mime === null ? new MediaRecorder(stream) : new MediaRecorder(stream, { mimeType: mime });
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-    recorder.onstop = () => {
-      setAudio(new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' }));
-      setState('recorded');
+    try {
+      const mime = pickRecorderMime((type) => MediaRecorder.isTypeSupported(type));
+      const recorder =
+        mime === null ? new MediaRecorder(stream) : new MediaRecorder(stream, { mimeType: mime });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        setAudio(new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' }));
+        setState('recorded');
+        recorderRef.current = null;
+        releaseStream();
+      };
+      recorder.start(1000);
+      recorderRef.current = recorder;
+      setState('recording');
+      // 탭을 바꿔 1초 타이머가 늦어져도 60초에 멈추게 (위의 초 세기는 화면 표시용, #337 승민 님 7)
+      limitTimerRef.current = setTimeout(stop, MAX_RECORD_SEC * 1000);
+    } catch {
+      clearLimitTimer();
       recorderRef.current = null;
       releaseStream();
-    };
-    recorder.start(1000);
-    recorderRef.current = recorder;
-    setState('recording');
-    // 탭을 바꿔 1초 타이머가 늦어져도 60초에 멈추게 (위의 초 세기는 화면 표시용, #337 승민 님 7)
-    limitTimerRef.current = setTimeout(stop, MAX_RECORD_SEC * 1000);
+      setError('브라우저에서 음성 녹음을 시작하지 못했어요.');
+      setState('idle');
+    }
   }
 
   // 녹음을 버림 — 녹음 중이면 끝난 녹음을 남기지 않고 마이크만 끔
