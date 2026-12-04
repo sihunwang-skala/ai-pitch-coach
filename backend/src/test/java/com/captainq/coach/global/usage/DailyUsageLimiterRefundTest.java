@@ -18,7 +18,8 @@ import static org.mockito.Mockito.when;
 class DailyUsageLimiterRefundTest {
 
     private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-    private final DailyUsageLimiter limiter = new DailyUsageLimiter(jdbcTemplate, new DailyLimitProperties(20, 30, 100, 100));
+    private final DailyUsageLimiter limiter = new DailyUsageLimiter(jdbcTemplate, new DailyLimitProperties(20, 30, 100, 100),
+            mock(com.captainq.coach.proposal.ProposalAccess.class), mock(AccountUsageLimiter.class));
 
     @Test
     void 돌려주기가_DB_오류여도_던지지_않음() {

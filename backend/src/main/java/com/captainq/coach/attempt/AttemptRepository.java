@@ -60,6 +60,11 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
     @Query("select count(a) from Attempt a where a.status = :uploading and a.analysisClaimedAt > :since")
     long countFreshClaims(@Param("uploading") AttemptStatus uploading, @Param("since") LocalDateTime since);
 
+    @Query("select count(a) from Attempt a where a.proposal.ownerId = :owner "
+            + "and a.status = :status and a.analysisClaimedAt > :since")
+    long countFreshClaimsByOwner(@Param("owner") Long owner, @Param("status") AttemptStatus status,
+                                 @Param("since") LocalDateTime since);
+
     // 줄을 잠그고 읽음 (select ... for update) — 화면 확인과 서버 주기 확인이 동시에 저장하려 해도 한쪽씩 차례로
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Attempt a where a.id = :id")

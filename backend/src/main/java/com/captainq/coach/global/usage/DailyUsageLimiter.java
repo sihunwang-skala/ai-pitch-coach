@@ -2,10 +2,12 @@ package com.captainq.coach.global.usage;
 
 import com.captainq.coach.global.exception.BusinessException;
 import com.captainq.coach.global.exception.ErrorCode;
+import com.captainq.coach.proposal.ProposalAccess;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -27,10 +29,21 @@ public class DailyUsageLimiter {
 
     private final JdbcTemplate jdbcTemplate;
     private final DailyLimitProperties limits;
+    private final ProposalAccess access;
+    private final AccountUsageLimiter accountUsage;
 
     // 하나 씀. 한도면 거절 수만 올리고 429 (기능별 오류). 돌려준 날짜는 refund할 때 넘김 (자정을 넘겨 실패해도 같은 날에서 돌려주게)
+    @Transactional(noRollbackFor = BusinessException.class)
     public LocalDate use(UsageFeature feature) {
-        return use(feature, today());
+        LocalDate day = today();
+        var account = access.currentUserId();
+        account.ifPresent(id -> accountUsage.reserve(feature, id, day));
+        try {
+            return use(feature, day);
+        } catch (BusinessException blocked) {
+            account.ifPresent(id -> accountUsage.refund(feature, id, day));
+            throw blocked;
+        }
     }
 
     LocalDate use(UsageFeature feature, LocalDate day) {
@@ -61,6 +74,7 @@ public class DailyUsageLimiter {
         }
         try {
             refund(feature, day);
+            access.currentUserId().ifPresent(id -> accountUsage.refund(feature, id, day));
         } catch (RuntimeException e) {
             log.warn("하루 사용량을 돌려주지 못함: feature={}", feature, e);
         }
@@ -85,6 +99,16 @@ public class DailyUsageLimiter {
                 INSERT INTO daily_usage (usage_date, feature, used, rejected) VALUES (?, ?, 1, 0)
                 ON CONFLICT (usage_date, feature) DO UPDATE SET used = daily_usage.used + 1
                 """, today(), feature.name());
+    }
+
+    public void checkAnalysisForAccount(long ownerId, long claimedNow) {
+        accountUsage.checkAnalysis(ownerId, today(), claimedNow);
+    }
+
+    public void recordAnalysisForAccount(Long ownerId) {
+        if (ownerId != null) {
+            accountUsage.recordAnalysis(ownerId, today());
+        }
     }
 
     int usedOn(UsageFeature feature, LocalDate day) {
