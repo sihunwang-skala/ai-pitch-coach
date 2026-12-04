@@ -61,6 +61,10 @@ export function FlowSteps() {
   const [current, setCurrent] = useState(0);
   const [visible, setVisible] = useState(false);
   const shownStepRef = useRef(-1); // 지금 창에 처음부터 틀어 둔 단계
+  // 오른쪽 창이 보이는 넓은 화면인지 (900px 이하에서는 창이 숨어서 처음 두 영상도 미리 안 받음)
+  const [wideViewer] = useState(
+    () => !(window.matchMedia?.('(max-width: 900px)').matches ?? false),
+  );
 
   // 화면 가운데에 가장 가까운 단계 고르기 + 세로선 채우기
   useEffect(() => {
@@ -121,9 +125,6 @@ export function FlowSteps() {
       if (video && index !== current) video.pause();
     });
     if (!active) return;
-    active.preload = 'auto';
-    const next = videoRefs.current[current + 1];
-    if (next) next.preload = 'auto';
     const showProgress = () => {
       if (progressRef.current && active.duration) {
         progressRef.current.style.width = `${(active.currentTime / active.duration) * 100}%`;
@@ -138,6 +139,10 @@ export function FlowSteps() {
       active.pause();
       return;
     }
+    // 창이 보일 때만 이 단계와 다음 단계 영상을 미리 받음 (좁은 화면에서는 창이 숨어 있어 안 받음)
+    active.preload = 'auto';
+    const next = videoRefs.current[current + 1];
+    if (next) next.preload = 'auto';
     playQuietly(active);
     let frame = requestAnimationFrame(function tick() {
       showProgress();
@@ -229,7 +234,7 @@ export function FlowSteps() {
                 poster={step.clip.poster}
                 muted
                 playsInline
-                preload={index < 2 ? 'auto' : 'metadata'}
+                preload={wideViewer && index < 2 ? 'auto' : 'none'}
                 aria-label={`${step.label} 실제 화면`}
                 aria-hidden={index !== current}
                 onEnded={(event) => {
