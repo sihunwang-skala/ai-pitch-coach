@@ -24,8 +24,9 @@ from . import crosscheck, llm
 # ── 낱말 목록 [설계값: W8 E12 사례 14개 + 한빛시 자료의 조건 문장] ─────────────────────────────
 _BOUND_AFTER = [  # 숫자 바로 뒤(몇 글자 안)에 오는 경계 → 기호
     (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이상|부터)"), "이상"),
-    # "안쪽(으로)"도 이내와 같은 말(#403 F6: "삼 분 안쪽으로" → "삼 분 이내로"가 경계 변경으로 거절됨)
-    (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이하|이내|까지|안쪽|안으로|안에)"), "이하"),
+    # "안쪽으로·안쪽이면"도 이내와 같은 말(#403 F6: "삼 분 안쪽으로" → "삼 분 이내로"가 경계 변경으로 거절됨).
+    # "2층 안쪽", "3번 안쪽 자리"처럼 장소를 뜻하는 안쪽은 경계가 아니라서 뒤에 으로·이면이 올 때만 본다(#405 승민 님 리뷰)
+    (re.compile(r"^\s*(?:을|를|이|가|은|는|의)?\s*(이하|이내|까지|안쪽(?:으로|이면|이라면)|안으로|안에)"), "이하"),
     (re.compile(r"^\s*(?:에|을|를|이|가)?\s*(미만|못\s*미치|미치지\s*못|미달|안\s*되)"), "미만"),
     # "넘게·넘는"은 그 값을 포함하지 않음(초과) — "95% 이상" ↔ "95% 넘게"는 정확히 95%일 때 뜻이 다름(#328 지원 님 리뷰 2)
     (re.compile(r"^\s*(?:을|를|이|가|은|는)?\s*(초과|넘(?:는|으면|을|어|게)?)"), "초과"),
@@ -125,9 +126,28 @@ def _scope(sent):
     # 숫자 바로 뒤 경계가 미만(미만·미달·못 미치·미치지 못)이면 "미달"과 같은 뜻으로 센다(#403 F6).
     # 전에는 "90%에 미치지 못하면"만 범위 미달이 되고 "90% 미만이면"은 아니어서, 같은 뜻으로 고친 글이
     # "빠짐: 범위: 미달"로 거절됐다(W9 제안 30, AI로 고치기 3번 연속). 원문(fact)·새 글(compare의 hit) 모두 이 함수를 쓴다
-    if any(_bound(sent, b) == "미만" for _, _, _, _, b in crosscheck._scan(sent)):
+    if _minus_bound(sent):
         found.add("미달")
     return found
+
+
+def _minus_bound(sent):
+    """숫자 바로 뒤 경계가 미만인 곳이 있으면 참 — 범위 "미달"이 글에 쓴 말이 아니라 경계에서 왔는지 가릴 때 쓴다."""
+    return any(_bound(sent, b) == "미만" for _, _, _, _, b in crosscheck._scan(sent))
+
+
+def _written_minus(sent):
+    """숫자 경계 밖에서 따로 쓴 "미달"(미달·못 미치·미치지 못) — "기준에 못 미치는 항목", "미달 항목".
+    "90%에 미치지 못하면"처럼 숫자 바로 뒤 경계는 숫자 비교가 지키므로 가린 뒤 찾는다."""
+    for _, _, _, _, b in reversed(crosscheck._scan(sent)):
+        tail = sent[b:b + 12]
+        for pat, sym in _BOUND_AFTER:
+            m = pat.search(tail)
+            if m:
+                if sym == "미만":
+                    sent = sent[:b] + " " * m.end() + sent[b + m.end():]
+                break
+    return "미달" in sent.replace(" ", "") or bool(re.search(r"못\s*미치|미치지\s*못", sent))
 
 
 def fact(sent):
@@ -210,6 +230,7 @@ def compare(source, said):
         metrics = {n["metric"] for n in f["nums"] if n["metric"]}
         paired = len(f["nums"]) >= 2 and len(metrics) >= 2
         seen = {}  # 같은 값·단위가 한 문장에 여러 번이면 나온 순서대로 짝(첫 번째에만 몰지 않게)
+        before_nums = len(missing) + len(changed)
         for n in f["nums"]:
             same = [m for m in hit_nums if m["u"] == n["u"] and abs(m["v"] - n["v"]) < 1e-9]
             k = seen.get((n["v"], n["u"]), 0)
@@ -241,6 +262,13 @@ def compare(source, said):
                 what = "기준·예상 → 실적" if hit_mode == "actual" else "실적 → 기준·예상"
                 changed.append(f"{what}: \"{f['sent']}\" → \"{hit}\"")
         hit_scope = _scope(hit)
+        if len(missing) + len(changed) > before_nums:
+            # 숫자·경계가 이미 변경·누락으로 잡힌 문장: 경계(미만)에서 온 "미달"까지 범위로 또 적으면 같은 말이 두 줄이 된다
+            # ("90% 이상 → 90% 미만" + "새로 주장: 미달", #405 승민 님 리뷰). 글에 직접 쓴 미달은 그대로 비교한다
+            if "미달" in hit_scope and "미달" not in f["scope"] and not _written_minus(hit):
+                hit_scope = hit_scope - {"미달"}  # 새 글의 미달이 바뀐 경계에서만 왔음 → "새로 주장: 미달" 중복
+            if "미달" in f["scope"] and "미달" not in hit_scope and not _written_minus(f["sent"]):
+                hit_scope = hit_scope | {"미달"}  # 원문의 미달이 빠진 경계에서만 왔음 → "빠짐: 범위: 미달" 중복
         for w in sorted(hit_scope - f["scope"]):
             changed.append(f"새로 주장: {w}")
         for w in sorted(f["scope"] - hit_scope):
