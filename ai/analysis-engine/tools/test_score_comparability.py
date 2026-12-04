@@ -105,9 +105,10 @@ from analysis import scoring as SC, audio as AU  # noqa: E402
 
 # ⑤ 사사오입: 파이썬 round는 (1.0, 1.3) → 1.1, (1.0, 1.5) → 1.2로 내렸다
 check("⑤ round1 x.x5는 올림", [SC.round1(x) for x in ((1.0 + 1.3) / 2, (1.0 + 1.5) / 2, (4.1 + 4.2) / 2, 4.45)], [1.2, 1.3, 4.2, 4.5])
+two_item_rubric = dict(base, items={k: base["items"][k] for k in ("speech_rate", "delivery")})
 its = {"speech_rate": {"score": 1.0}, "delivery": {"score": 1.3}}
-check("⑤ 항목 평균을 먼저 반올림하지 않음", SC.total(its, base), 1.15)
-check("⑤ 4.9와 5.0 평균", SC.total_100(SC.total({"speech_rate": {"score": 4.9}, "delivery": {"score": 5.0}}, base)), 99)
+check("⑤ 항목 평균을 먼저 반올림하지 않음", SC.total(its, two_item_rubric), 1.15)
+check("⑤ 4.9와 5.0 평균", SC.total_100(SC.total({"speech_rate": {"score": 4.9}, "delivery": {"score": 5.0}}, two_item_rubric)), 99)
 
 near = SC.score_items({"pause_ratio": .03001}, base)["delivery"]
 part = next(p for p in near["parts"] if p["metric"] == "pause_ratio")

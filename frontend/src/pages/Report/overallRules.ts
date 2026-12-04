@@ -2,6 +2,7 @@
 // 리포트 첫 화면(coachingRules)이 엔진 장면이 없는 회차(옛 리포트 포함)에 이 규칙을 세 장 안에서 씀 (작업 명세 F3)
 // 전략별 평가(strategyVerdict)는 화면에서 뺌(W-F2) — 유형별 기준은 상세의 확인 항목으로. 함수는 글자만 복사(#315)용으로 남김
 import type { PresentationStrategy, ReportAlert, ReportView } from '@/types/api';
+import { usesFiveItemTotal } from './reportRules';
 import { formatDuration } from '@/utils/duration';
 
 export type VerdictTone = 'bad' | 'warn' | 'good' | 'neutral';
@@ -120,6 +121,9 @@ function headlineOf(report: ReportView, hasBad: boolean): string {
     return holdMessage !== null
       ? `${holdMessage}. 총점은 보류했어요.`
       : '점수를 낼 만큼 재지 못했어요. 아래 걸린 것부터 보세요.';
+  }
+  if (usesFiveItemTotal(report.header.rubricVersion)) {
+    return `다섯 항목의 평균은 ${total100}점이에요. 항목별 근거와 다시 연습할 장면을 확인하세요.`;
   }
   if (total100 >= 85 && !hasBad) return '이대로 들어가도 됩니다. 남은 건 자잘한 버릇뿐이에요.';
   if (total100 >= 70) return '들을 만은 해요. 그런데 심사위원을 확신시킬 수준은 아니에요.';

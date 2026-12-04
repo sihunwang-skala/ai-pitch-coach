@@ -192,20 +192,14 @@ def pick_focus(item):
 
 
 def total_items(items, rubric):
-    """총점에 실제로 들어간 항목 id 목록 (리포트 `total_items`, 형식 1.3, 11/19 팀 요청).
-
-    조건: 점수가 있고(측정 불가 아님) 기준표에서 in_total이 false가 아닌 항목. 순서는 기준표 순서.
-    왜: 감지 결과(frames) 없이 올린 회차는 시선·안정감·톤앤매너가 측정 불가라 총점이 발화 속도·전달력 2개 평균이 된다.
-        회차 비교에서 이 목록이 같은 회차끼리만 총점을 잇게 하려고 (진행기록 361·362)
-    """
-    return [k for k, it in items.items()
-            if it["score"] is not None and rubric["items"].get(k, {}).get("in_total", True)]
+    """기준표 순서로 종합점수 대상 중 측정된 항목을 반환한다."""
+    return [key for key, definition in rubric["items"].items()
+            if definition.get("in_total", True) and items.get(key, {}).get("score") is not None]
 
 
 def total(items, rubric):
-    """총점 = 총점에 넣는 항목(total_items) 점수의 평균. 하나도 없으면 None."""
-    xs = [items[k]["score"] for k in total_items(items, rubric)]
-    return round(sum(xs) / len(xs), 10) if xs else None
+    """항목 원점수 평균. 전체 측정이 필요한 기준표에서는 결측 시 보류한다."""
+    return report_total(items, rubric)["total"]
 
 
 def total_100(total):
@@ -227,7 +221,7 @@ def add_score_100(items):
 
     왜: 팀 Figma(수정안 v4 리포트 탭 1·3)가 총점뿐 아니라 항목 카드·회차 비교 줄도 100점으로 그린다.
         환산 공식을 엔진 한 곳에 두어 총점·항목이 늘 같은 규칙으로 맞게(프론트가 따로 계산하지 않게).
-    언제: 최종 점수가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore). 구성(총점 밖)도 붙는다
+    언제: 최종 점수가 정해진 다음, 리포트를 묶을 때(pipeline.analyze·rescore).
     """
     for it in items.values():
         it["score_100"] = total_100(it.get("score"))
@@ -235,13 +229,26 @@ def add_score_100(items):
 
 
 def total_basis(items, rubric):
-    """총점을 몇 개 항목으로 냈나: {"used": 들어간 항목 수, "of": 총점에 넣을 수 있는 항목 수} (구현기록 100).
-
-    왜: 영상 감지(frames) 없이 올리면 시선·안정감·톤앤매너가 측정 불가라 총점이 2개 항목 평균이 되고 5.0이 쉽게 나온다.
-        화면에 "4개 중 2개 항목으로 낸 점수"를 함께 보여 착시를 막으려고(고도화 1번). used 목록 자체는 total_items
-    """
+    """측정된 대상 항목 수와 기준표의 전체 대상 항목 수."""
     of = sum(1 for it in rubric["items"].values() if it.get("in_total", True))
     return {"used": len(total_items(items, rubric)), "of": of}
+
+
+def report_total(items, rubric, hold=None):
+    """새 분석과 다시 채점에서 같은 기준으로 산식과 보류 사유를 기록한다."""
+    measured = total_items(items, rubric)
+    basis = total_basis(items, rubric)
+    if hold and hold.get("reason") == "incomplete_items":
+        hold = None  # 다시 채점할 때 측정 가능 항목이 달라질 수 있다.
+    if not hold and rubric.get("total_requires_all") and basis["used"] < basis["of"]:
+        missing = [item["label"] for key, item in rubric["items"].items()
+                   if item.get("in_total", True) and key not in measured]
+        hold = {"reason": "incomplete_items", "message": f"{', '.join(missing)} 항목의 측정 근거가 부족해요"}
+    value = None
+    if measured and not hold:
+        value = round(sum(items[key]["score"] for key in measured) / len(measured), 10)
+    return {"total": value, "total_100": total_100(value), "total_items": measured,
+            "total_basis": basis, "score_hold": hold}
 
 
 def _overlap(a0, a1, b0, b1):

@@ -86,8 +86,8 @@ try:
                 check("③ 회차 13: 점검 5문장 뺌", len(rep["pre_talk"]["sentences"]), 5)
                 check("③ 회차 13: 경고에 측정 보류", any("측정 보류" in w for w in rep["warnings"]), True)
             else:
-                check("③ 충분한 발표: 총점 있음", rep["total"] is not None and rep["total_100"] is not None, True)
-                check("③ 충분한 발표: 보류 없음", rep["score_hold"], None)
+                check("③ 음성만 제공: 종합점수 보류", (rep["total"], rep["total_100"]), (None, None))
+                check("③ 충분한 발표: 결측만 보류", rep["score_hold"]["reason"], "incomplete_items")
                 check("③ 충분한 발표: 앞 점검 1문장만 뺌", len(rep["pre_talk"]["sentences"]), 1)
                 check("③ 충분한 발표: 전사에 점검 말 없음", any("마이크" in s["text"] for s in rep["transcript"]), False)
 finally:
@@ -229,7 +229,10 @@ try:
         check("⑭ 분당 횟수 집계 구간도 준비 구간을 제외", loud["events"]["speech_window"]["start"], 20.0)
         for name in ("spm", "hesitation_per_min", "quiet_ratio", "trailing_drop_db"):
             check(f"⑭ 준비 음량과 무관한 {name}", loud["metrics"][name]["value"], quiet["metrics"][name]["value"])
-        check("⑭ 준비 음량과 무관한 실제 총점", (loud["total_100"], isinstance(quiet["total_100"], int)), (quiet["total_100"], True))
+        for key in ("speech_rate", "delivery"):
+            value = quiet["items"][key]["score_100"]
+            check(f"⑭ 준비 음량과 무관한 {key} 점수", (loud["items"][key]["score_100"], isinstance(value, int)), (value, True))
+        check("⑭ 영상 없는 두 회차 모두 종합점수 보류", (loud["total_100"], quiet["total_100"]), (None, None))
         check("⑭ 점검 대화 필터를 적용한 점수는 1.0과 다른 버전", loud["rubric_version"] != "1.0", True)
 finally:
     P.A.transcribe = real_transcribe
