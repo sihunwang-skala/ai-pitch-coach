@@ -709,8 +709,11 @@ def filler_sounds(audio, voiced, fillers, win=10.0, everywhere=False, speech_spa
         if not (cfg["min_sec"] * 100 <= b - a <= cfg["max_sec"] * 100):
             continue
         pre, post = voiced[max(0, a - cfg["near_frames"]):a], voiced[b:b + cfg["near_frames"]]
-        if (~pre).sum() < cfg["pause_frames"] and (~post).sum() < cfg["pause_frames"]:
-            continue  # 앞뒤 어디에도 짧은 멈춤이 없으면 말 속의 긴 모음일 가능성이 큼
+        # 앞과 뒤 **모두** 짧은 멈춤이 있어야 군말로 센다(12/4, 기준표 1.4.2). 예전엔 한쪽만 있어도 셌는데, 기준표 1.2부터
+        # 발표 전체에서 소리 검출을 하자 단어 안의 늘어진 모음·말끝 여운이 군말로 잡혀 12/1 녹화 6편이 13~45개(분당 3~7회)였다.
+        # 양쪽 멈춤으로 바꾸면 2~6개로 줄고, 사람이 표시한 군말 두 곳(녹화03 157초, 녹화05 167초)은 그대로 잡힌다(진행기록 12/4)
+        if (~pre).sum() < cfg["pause_frames"] or (~post).sum() < cfg["pause_frames"]:
+            continue  # 앞이나 뒤에 짧은 멈춤이 없으면 말에 붙은 소리(늘어진 모음·말끝 여운)일 가능성이 큼
         t0, t1 = (a + first_frame) / 100, (b + first_frame) / 100
         # 받아 적은 군말과 같은 소리면 뺀다: 소리 구간 [t0, t1]이 군말 구간 ±0.3초와 조금이라도 겹치면 같은 것.
         # 예전엔 시작 시각 t0만 봐서, 받아 적기의 단어 시각이 늦게 찍힌 "음"(22.28초)보다 0.43초 일찍 시작한 같은 소리(21.85초)를
