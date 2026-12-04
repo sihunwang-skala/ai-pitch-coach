@@ -17,7 +17,6 @@ import {
 import { ApiError, FALLBACK_MESSAGE } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { completeVideoUpload, putVideoToS3, requestVideoUpload } from '@/api/videos';
-import { queryClient } from '@/lib/queryClient';
 import type { AttemptStatusResponse, VideoSource } from '@/types/api';
 
 export interface SubmitRehearsalInput {
@@ -339,14 +338,14 @@ export function isAttemptGone(error: unknown): boolean {
 export function attemptStatusOptions(proposalId: number, attemptId: number) {
   return queryOptions({
     queryKey: queryKeys.attemptStatus(proposalId, attemptId),
-    queryFn: async () => {
+    queryFn: async ({ client, signal }) => {
       const status = await getAttemptStatus(proposalId, attemptId);
       // 분석이 끝났거나 실패했으면 회차 목록·회차 비교도 다시 받음 → 리포트의 회차 고르기에서 바로 고를 수 있게 (#82 리뷰)
       // 끝난 상태는 다시 묻지 않으므로(아래 staleTime·refetchInterval) 보통 회차마다 한 번. 캐시가 지워진 뒤 다시 물으면 한 번 더
-      if (status.status === 'DONE' || status.status === 'FAILED') {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) }); // 홈 숫자·할 일
+      if (!signal.aborted && (status.status === 'DONE' || status.status === 'FAILED')) {
+        void client.invalidateQueries({ queryKey: queryKeys.attempts(proposalId) });
+        void client.invalidateQueries({ queryKey: queryKeys.compare(proposalId) });
+        void client.invalidateQueries({ queryKey: queryKeys.proposalHome(proposalId) }); // 홈 숫자·할 일
       }
       return status;
     },

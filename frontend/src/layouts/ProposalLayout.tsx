@@ -61,7 +61,7 @@ export function ProposalLayout() {
       actions={<HeaderProfile />}
     >
       {/* 오른쪽 아래 AI 코치 — 화면을 옮겨도 같은 창 (리포트 화면은 보고 있는 회차를 알려 줌) */}
-      <ProposalCoach proposalId={proposalId}>
+      <ProposalCoach key={proposalId} proposalId={proposalId}>
         <Outlet />
       </ProposalCoach>
     </Layout>

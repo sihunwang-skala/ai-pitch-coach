@@ -355,6 +355,24 @@ describe('다른 탭에서 로그인 상태가 바뀔 때', () => {
     expect(queryClient.getQueryData(['proposal', 1])).toBeUndefined();
   });
 
+  it('이전 계정의 늦은 저장 응답은 새 계정의 캐시와 분석 알림을 건드리지 않는다', async () => {
+    const { queryClient: previous } = await load();
+    const queryModule = await import('./queryClient');
+    const watch = await import('./analysisWatch');
+    storeUser(USER_A);
+    watch.watchAnalysis(1, 5, 'RECORDING');
+    const late = deferred<string>();
+    const callback = late.promise.then((title) => previous.setQueryData(['proposal', 1], title));
+
+    otherTabWrites(JSON.stringify({ kind: 'server', user: USER_B }));
+    late.resolve('A의 제안');
+    await callback;
+
+    expect(queryModule.queryClient).not.toBe(previous);
+    expect(queryModule.queryClient.getQueryData(['proposal', 1])).toBeUndefined();
+    expect(watch.getWatchedAnalyses()).toEqual([]);
+  });
+
   it('로그아웃(값이 사라짐)도 캐시를 비운다', async () => {
     const { queryClient } = await load();
     storeUser(USER_A);
