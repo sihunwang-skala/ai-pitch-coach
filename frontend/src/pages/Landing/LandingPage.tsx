@@ -1,7 +1,7 @@
 // pages/Landing/LandingPage.tsx — 랜딩 페이지 (로그인 전 첫 주소 '/') · 팀 시안 v4를 바탕으로 옮기고 고칠 점을 반영
 // 인트로(유리 Q 안으로 빨려 들어감) → 처음 화면(제목 + 실제 서비스 녹화) → 한 문장(스크롤하면 낱말이 차례로 진해짐)
 // → 이용 흐름(다섯 단계, 단계마다 녹화) → 기능(꼬리질문 예시 + 녹화 일부 확대) → 시작하기 → 바닥글
-// v4에서 바꾼 것: 제목 '발표 연습부터 꼬리질문까지, 한 번에, 원큐에.', 꼬리질문 장면 추가, 회차 비교는 리포트 단계에 묶음,
+// v4에서 바꾼 것: 제목 '발표 연습부터 질의응답까지, 한 번에, 원큐에.', 꼬리질문 장면 추가, 회차 비교는 리포트 단계에 묶음,
 // 상단 메뉴는 앱 공통 헤더(PublicLayout)만 씀, 글꼴은 제목 Wanted Sans · 본문 Pretendard, 처음부터 거의 안 보이는 흐린 글씨 없음
 // 인트로는 페이지를 열 때마다 (다시 보기 버튼으로 또 볼 수 있음). 움직임 줄이기 설정이거나 주소에 #칸이 있으면 인트로 없음
 // 헤더 메뉴의 '이용 흐름' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴
@@ -120,7 +120,7 @@ export function LandingPage() {
             <p className={`${styles.eyebrow} ${styles.fade}`}>제안 발표 준비 서비스</p>
             <h1 className={styles.heroTitle}>
               <span className={styles.line}>
-                <span>발표 연습부터 꼬리질문까지,</span>
+                <span>발표 연습부터 질의응답까지,</span>
               </span>
               <span className={styles.line}>
                 <span className={styles.accent}>한 번에, 원큐에.</span>
