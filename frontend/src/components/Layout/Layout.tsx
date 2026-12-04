@@ -20,7 +20,7 @@ export function Layout({ children, homeTo, nav, actions, tabs, light = false }: 
     : styles.header;
 
   return (
-    <div className={light ? `${styles.layout} ${styles.layoutLight}` : styles.layout}>
+    <div className={styles.layout}>
       <header className={headerClass}>
         <div className={styles.row}>
           <Link className={styles.logo} to={homeTo}>
