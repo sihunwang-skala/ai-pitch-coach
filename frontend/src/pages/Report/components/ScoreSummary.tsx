@@ -3,19 +3,22 @@
 // 오른쪽: 회차별 종합 점수 꺾은선 (서버가 이번 회차와 나란히 둘 수 있는 회차만 골라 줌)
 import { useId } from 'react';
 import type { ReportItem, ReportScore, ReportScorePoint } from '@/types/api';
-import { pickScoreTrend, speakingScoreLabel, type ScoreTrend } from '../reportRules';
+import { fiveItemBasisText, pickScoreTrend, reportScoreLabel, usesFiveItemTotal, type ScoreTrend } from '../reportRules';
 import styles from './ScoreSummary.module.css';
 
 interface ScoreSummaryProps {
   score: ReportScore;
   items: ReportItem[];
+  rubricVersion: string | null;
+  holdMessage?: string | null;
 }
 
-export function ScoreSummary({ score, items }: ScoreSummaryProps) {
+export function ScoreSummary(props: ScoreSummaryProps) {
+  const { score } = props;
   const trend = pickScoreTrend(score);
   return (
     <div className={styles.summary}>
-      <TotalScoreCard score={score} items={items} trend={trend} />
+      <TotalScoreCard {...props} trend={trend} />
       <ScoreTrendCard history={score.history} trend={trend} />
     </div>
   );
@@ -28,7 +31,7 @@ const DONUT_STROKE = 14;
 const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE) / 2;
 const DONUT_LENGTH = 2 * Math.PI * DONUT_RADIUS; // 원 둘레 = 다 찬 고리 길이
 
-function TotalScoreCard({ score, items, trend }: ScoreSummaryProps & { trend: ScoreTrend }) {
+function TotalScoreCard({ score, items, rubricVersion, holdMessage, trend }: ScoreSummaryProps & { trend: ScoreTrend }) {
   const total = score.total100;
   const labels = items
     .filter((item) => item.inTotal && item.score100 !== null && item.label)
@@ -39,7 +42,7 @@ function TotalScoreCard({ score, items, trend }: ScoreSummaryProps & { trend: Sc
 
   return (
     <section className={`${styles.card} ${styles.totalCard}`}>
-      <h2 className={styles.cardTitle}>이번 {speakingScoreLabel(items)}</h2>
+      <h2 className={styles.cardTitle}>이번 {reportScoreLabel(items, rubricVersion)}</h2>
       <div className={styles.donut}>
         <svg
           width={DONUT_SIZE}
@@ -72,10 +75,13 @@ function TotalScoreCard({ score, items, trend }: ScoreSummaryProps & { trend: Sc
       </div>
       {trend.previous !== null && <DeltaChip {...trend.previous} />}
       <p className={styles.basis}>
-        {total === null
-          ? '이번 회차는 점수 산출을 보류했어요'
-          : `총점에 반영한 항목 ${score.basisUsed}개`}
+        {usesFiveItemTotal(rubricVersion)
+          ? fiveItemBasisText(score)
+          : total === null
+            ? '이번 회차는 점수 산출을 보류했어요'
+            : `총점에 반영한 항목 ${score.basisUsed}개`}
         {total !== null && labels && ` · ${labels}`}
+        {total === null && holdMessage && ` · ${holdMessage}`}
       </p>
     </section>
   );

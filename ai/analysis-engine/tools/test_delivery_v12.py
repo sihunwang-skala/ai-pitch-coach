@@ -114,7 +114,7 @@ parts = {p["metric"]: p for p in RUB["items"]["delivery"]["parts"]}
 check("③ 전달력 비중 합 1", round(sum(p["weight"] for p in parts.values()), 6), 1.0)
 check("③ 문장 중간 쉼 0.03 → 5점, 0.08 → 1점", (S.part_score(0.03, parts["pause_ratio"]), S.part_score(0.08, parts["pause_ratio"])), (5.0, 1.0))
 check("③ 군말 3.0 → 5점, 7.0 → 1점", (S.part_score(3.0, parts["filler_per_min"]), S.part_score(7.0, parts["filler_per_min"])), (5.0, 1.0))
-check("③ 기준표 1.3", RUB["version"], "1.3")
+check("③ 기준표 1.4", RUB["version"], "1.4")
 
 print("\n실패:", fails if fails else "없음")
 sys.exit(1 if fails else 0)

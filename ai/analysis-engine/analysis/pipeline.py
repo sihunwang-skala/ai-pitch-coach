@@ -742,14 +742,8 @@ def analyze(media: Path, timeline: dict, title: str, live_alerts=None, use_llm=T
                    "vision": timeline.get("vision", "MediaPipe Face/Pose Landmarker"),
                    "llm": coach["model"] or (llm.LLM_MODEL if (messages or structure) else None),
                    "llm_provider": llm.PROVIDER, "llm_votes": llm.VOTES},
-        # 총점 보류(score_hold)면 total·total_100은 null — 항목 점수는 남기되 종합은 내지 않는다(구현기록 204)
-        "total": None if score_hold else scoring.total(items, rubric),
-        "score_hold": score_hold,
+        **scoring.report_total(items, rubric, score_hold),
         "pre_talk": {"end": round(pre_start, 1) if pre_sents else None, "sentences": pre_sents},
-        "total_items": scoring.total_items(items, rubric),  # 회차 비교에서 같은 항목으로 낸 총점끼리만 잇는 데 (형식 1.3)
-        # 100점 칸과 "몇 개 항목으로 낸 총점" (형식 1.4, 결정기록 29). 엔진 점수는 1~5 그대로, 화면에 무엇을 보일지는 프론트가 고름
-        "total_100": None if score_hold else scoring.total_100(scoring.total(items, rubric)),
-        "total_basis": scoring.total_basis(items, rubric),
         "items": scoring.add_score_100(items),  # 항목별 100점 칸(형식 1.4). 측정 규칙에 따른 점수 (구현기록 100)
         "metrics": metric_view(metrics, rubric), "metrics_raw": metrics_raw,
         "findings": findings, "findings_raw": findings_raw,
@@ -907,7 +901,7 @@ def judge_structure(sents, rubric, dur, title, warnings, log=print, cached=None,
     방법: method가 "rule"인 체크(차례·전환 표지 S3·S4)는 코드가 문장 앞머리 단어로, 나머지(S1·S2·S5 등)는 LLM이
           예/아니오 + 인용으로 답하고 코드가 인용 위치를 확인한다 (결정기록 4)
     기준값: 문장이 3개 미만이면 판단하지 않는다. 근거 기록 없음
-    구성 점수는 아직 시험 중이라 종합에서 뺀다 (결정기록 4)
+    구성 점수의 종합 반영 여부는 해당 회차 기준표를 따른다.
     """
     item = rubric["items"].get("structure")
     if not item:
@@ -1078,11 +1072,8 @@ def rescore(report: dict, timeline: dict, log=print, project=None):
                   "comment_offtopic", "tip_offtopic"):
             if f in old:
                 it[f] = old[f]  # 구성 코멘트는 상황이 바뀌면 판정과 어긋나므로 버린다
-    # 총점 보류된 회차는 다시 채점해도 보류 그대로(발표 말소리는 바뀌지 않음, 구현기록 204)
-    total = None if report.get("score_hold") else scoring.total(items, rubric)
-    report.update(items=items, script=script, total=total,
-                  total_items=scoring.total_items(items, rubric), context=context,
-                  total_100=scoring.total_100(total), total_basis=scoring.total_basis(items, rubric),  # 형식 1.4 (구현기록 100)
+    report.update(items=items, script=script, context=context,
+                  **scoring.report_total(items, rubric, report.get("score_hold")),
                   rubric_version=score_version(rubric, live_used, exclude),
                   score_conditions=score_conditions(rubric, live_used, exclude),
                   warnings=warnings, metrics_raw=raw,

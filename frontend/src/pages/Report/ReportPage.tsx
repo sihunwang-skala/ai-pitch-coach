@@ -142,7 +142,12 @@ export function ReportSections({
       />
       {/* 점수 영역은 첫 화면에 (예전 발표 리포트와 같은 자리, 12/3 인서 님) */}
 
-      <ScoreSummary score={report.score} items={report.items} />
+      <ScoreSummary
+        score={report.score}
+        items={report.items}
+        rubricVersion={header.rubricVersion}
+        holdMessage={header.scoreHoldMessage}
+      />
       <StrategyChecks report={report} canSeek={canSeek} onSeek={onSeek} summary />
       <ReportDetail
         report={report}

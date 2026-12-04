@@ -58,6 +58,7 @@ export function ReportDetail({
         <h3 className={styles.subheading}>근거 · 빠뜨린 메시지 · 숫자 대조 · 내 말버릇</h3>
         <EvidenceCards evidence={report.evidence} canSeek={canSeek} onSeek={onSeek} />
         <ItemScores
+          rubricVersion={report.header.rubricVersion}
           items={report.items}
           score={report.score}
           evidence={report.evidence}

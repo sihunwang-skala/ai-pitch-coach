@@ -1,4 +1,4 @@
-import { speakingScoreLabel } from './reportRules';
+import { fiveItemBasisText, reportScoreLabel, usesFiveItemTotal } from './reportRules';
 // pages/Report/exportRules.ts — 리포트 내보내기 창에서 "무엇을 넣고, 글자로는 어떻게 쓸지" (화면 없이 계산만)
 import type { CompareView, QaAnswerItem, QaReport, ReportAlert, ReportView } from '@/types/api';
 import { formatClock } from '@/utils/duration';
@@ -235,11 +235,18 @@ export function exportText(
   if (withAttempt && contents.report) {
     const { score, items, header } = report;
     const lines = ['■ 발표 리포트', overallText(report), ''];
-    lines.push(
-      score.total100 === null
-        ? `이번 ${speakingScoreLabel(items)}: 측정 못 함`
-        : `이번 ${speakingScoreLabel(items)}: ${score.total100} / 100 (측정한 ${score.basisUsed}개 항목 평균)`,
-    );
+    const scoreLabel = reportScoreLabel(items, header.rubricVersion);
+    if (usesFiveItemTotal(header.rubricVersion)) {
+      const result = score.total100 === null ? '보류' : `${score.total100} / 100`;
+      lines.push(`이번 ${scoreLabel}: ${result} (${fiveItemBasisText(score)})`);
+      if (score.total100 === null && header.scoreHoldMessage) lines.push(header.scoreHoldMessage);
+    } else {
+      lines.push(
+        score.total100 === null
+          ? `이번 ${scoreLabel}: 측정 못 함`
+          : `이번 ${scoreLabel}: ${score.total100} / 100 (측정한 ${score.basisUsed}개 항목 평균)`,
+      );
+    }
     if (header.durationSec !== null) {
       const limit =
         header.presentationMinutes === null ? '' : ` (제한 ${header.presentationMinutes}분)`;
