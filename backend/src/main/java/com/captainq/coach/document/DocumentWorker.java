@@ -209,7 +209,7 @@ public final class DocumentWorker {
     private static String extension(String name) {
         if (name == null) return "";
         String lower = name.toLowerCase(Locale.ROOT);
-        for (String ext : List.of(".pdf", ".pptx", ".docx", ".txt", ".md")) {
+        for (String ext : List.of(".pdf", ".pptx", ".docx", ".hwp", ".hwpx", ".txt", ".md")) {
             if (lower.endsWith(ext)) return ext;
         }
         return "";
@@ -264,7 +264,7 @@ public final class DocumentWorker {
         }
     }
 
-    private static void inspectPackage(Path file) throws IOException {
+    static void inspectPackage(Path file) throws IOException {
         try (var zip = new ZipFile(file.toFile())) {
             if (zip.size() > 4096) throw new IOException("entry count");
             long expanded = 0;
