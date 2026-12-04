@@ -78,9 +78,17 @@
 }
 
 .primary:disabled,
-.outline:disabled {
+.outline:disabled,
+.primary[aria-disabled='true'],
+.outline[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* 눌렀을 때 이유만 알려 주는 꺼진 버튼(aria-disabled)은 눌림 움직임 없이 */
+.primary[aria-disabled='true']:active,
+.outline[aria-disabled='true']:active {
+  scale: none;
 }
 
 .primary:focus-visible,

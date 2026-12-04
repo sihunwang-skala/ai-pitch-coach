@@ -20,6 +20,7 @@ import { QaPracticeSelect } from '@/pages/Report/components/QaPracticeSelect';
 import { paths } from '@/paths';
 import { parseQaReportTarget } from '@/lib/qaReportTarget';
 import { useAttemptsQuery } from '@/queries/attempts';
+import { useProposalHomeQuery } from '@/queries/proposals';
 import {
   useQaReportHistoryQuery,
   useQaReportQuery,
@@ -32,6 +33,7 @@ import styles from './RehearsalLayout.module.css';
 
 const MIN_COMPARE_ATTEMPTS = 2; // 회차 비교는 분석이 끝난 회차가 2개부터
 const COMPARE_HINT = '회차 비교는 발표를 2번 분석한 뒤부터 볼 수 있어요';
+const QA_REPORT_HINT = '질의응답 리포트는 질의응답을 연습한 뒤부터 볼 수 있어요';
 // 회차 비교 탭을 직접 눌러서 왔다는 표시 (주소에는 안 보이고 브라우저 방문 기록에 실림)
 const FROM_TAB = { fromTab: true };
 
@@ -55,6 +57,11 @@ export function RehearsalLayout() {
   const isCompare = !isReport && !isQaReport;
   const urlAttemptId = parseId(params.attemptId);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  // 질의응답을 한 번이라도 했는지 (저장된 질의응답 리포트가 있는지) — 제안 홈과 같은 값. Q&A 서버를 부르지 않고 DB만 봄
+  // 안 했으면 질의응답 리포트 탭을 발표 리포트 탭처럼 끔 (12/4 인서 님)
+  const { data: home } = useProposalHomeQuery(proposalId ?? 0, {
+    enabled: proposalId !== null,
+  });
   // 회차 목록으로 탭을 정함 — 어느 탭에 있든 같은 목록을 봐서, 회차 비교에서도 발표 리포트로 돌아갈 수 있음
   const { data: attempts, isError: isAttemptsError } = useAttemptsQuery(proposalId ?? 0, {
     enabled: proposalId !== null,
@@ -154,7 +161,13 @@ export function RehearsalLayout() {
 
   const items: TabItem[] = [
     { value: 'report', label: '발표 리포트', disabled: reportAttemptId === null },
-    { value: 'qa-report', label: '질의응답 리포트' },
+    // 질의응답을 아직 안 했으면 끔. 홈을 받기 전에는 켜 둠, 지금 질의응답 리포트를 보고 있으면 끄지 않음
+    {
+      value: 'qa-report',
+      label: '질의응답 리포트',
+      disabled: home?.qaPracticed === false && !isQaReport,
+      title: home?.qaPracticed === false && !isQaReport ? QA_REPORT_HINT : undefined,
+    },
     // 지금 회차 비교를 보고 있으면 끄지 않음 (선택된 탭이 꺼져 보이지 않게)
     {
       value: 'compare',
@@ -204,10 +217,6 @@ export function RehearsalLayout() {
             onChange={handleTabChange}
           />
         </div>
-        {/* 회차 비교 화면에서만: 아직 못 보는 이유 (다른 탭에서는 회차 비교 탭의 title로 보여 줌) */}
-        {isCompare && attempts !== undefined && !canOpenCompare && (
-          <p className={styles.hint}>{COMPARE_HINT}</p>
-        )}
         <div className={styles.actions}>
           {/* 발표 리포트 탭에서만: 회차 고르기 */}
           {isReport && urlAttemptId !== null && (

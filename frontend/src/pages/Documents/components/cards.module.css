@@ -37,10 +37,35 @@
   color: var(--color-text-sub);
 }
 
-/* 다음 단계 카드의 주의 문장 (제안서가 없을 때) */
+/* 다음 단계 카드의 주의 문장 (빠진 자료가 있을 때) */
 .notice {
   font-size: var(--font-base);
   color: var(--color-warning);
+}
+
+/* 꺼진 버튼을 눌렀을 때만 잠깐 떴다가 사라짐. 시간은 NextStepCard NOTICE_MS(2.5초)보다 조금 길게 —
+   끝나기 전에 글이 빠져서, 다 흐려진 뒤 다시 보이는 깜빡임이 없음.
+   backwards라 '동작 줄이기'(움직임 0.01ms)에서는 흐려지지 않고 2.5초 동안 그대로 보였다가 빠짐 */
+.flash {
+  animation: notice-flash 2700ms ease backwards;
+}
+
+@keyframes notice-flash {
+  0% {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+
+  8%,
+  75% {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  92%,
+  100% {
+    opacity: 0;
+  }
 }
 
 .eyebrow {

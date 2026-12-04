@@ -38,10 +38,12 @@ export function useProposalQuery(proposalId: number) {
 }
 
 // 제안 홈. 회차 분석이 끝나면 다시 받음 (queries/attempts.ts의 상태 확인이 무효화)
-export function useProposalHomeQuery(proposalId: number) {
+// enabled: 주소의 제안 번호가 잘못됐을 때 받지 않게 (리포트 틀이 씀)
+export function useProposalHomeQuery(proposalId: number, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: queryKeys.proposalHome(proposalId),
     queryFn: () => getProposalHome(proposalId),
+    enabled: options.enabled ?? true,
   });
 }
 

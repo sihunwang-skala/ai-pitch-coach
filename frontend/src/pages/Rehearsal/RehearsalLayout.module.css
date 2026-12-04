@@ -20,13 +20,6 @@
   flex-shrink: 0;
 }
 
-/* 회차 비교를 아직 못 여는 이유 (탭 줄 오른쪽) */
-.hint {
-  flex-shrink: 0;
-  font-size: var(--font-base);
-  color: var(--color-on-primary-sub);
-}
-
 /* 내보내기 — 짙은 배경 위 반투명 버튼 */
 .glassButton,
 .practiceButton {
