@@ -42,22 +42,38 @@ public class AttemptImportService {
     private final ProposalRepository proposalRepository;
     private final JsonMapper jsonMapper;
 
-    // "엔진 결과 불러오기" 목록 — 분석이 끝났고 아직 어느 회차로도 가져오지 않은 리포트, 최근 것부터
-    public List<ImportCandidateResponse> getImportCandidates(Long proposalId) {
-        Proposal proposal = getProposalEntity(proposalId);
-        if (!StringUtils.hasText(proposal.getEngineProjectId())) {
-            return List.of();
-        }
-        Set<String> importedIds = new HashSet<>(attemptRepository.findImportedReportIds(proposal.getEngineProjectId()));
+    public record CandidatePage(List<ImportCandidateResponse> candidates, String nextCursor) {}
 
-        return engineClient.fetchReports(proposal.getEngineProjectId()).stream()
+    // 엔진의 한 페이지 안에서 가져올 수 있는 결과를 최근 것부터 반환한다.
+    public CandidatePage getImportCandidates(Long proposalId, int limit, String cursor) {
+        if (limit < 1 || limit > 100) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT);
+        }
+        if (cursor != null && !cursor.matches("[0-9a-f]{64}")) {
+            throw new BusinessException(ErrorCode.REPORT_CURSOR_INVALID);
+        }
+        String projectId = getProposalEntity(proposalId).getEngineProjectId();
+        if (!StringUtils.hasText(projectId)) {
+            return new CandidatePage(List.of(), null);
+        }
+        EngineClient.ReportPage page = engineClient.fetchReports(projectId, limit, cursor);
+        List<EngineReportRow> rows = page.rows().stream()
                 .filter(row -> "DONE".equals(row.status()))
+                .filter(row -> projectId.equals(row.engineProjectId()))
+                .filter(row -> StringUtils.hasText(row.engineReportId()))
+                .toList();
+        if (rows.isEmpty()) {
+            return new CandidatePage(List.of(), page.nextCursor());
+        }
+        List<String> ids = rows.stream().map(EngineReportRow::engineReportId).distinct().toList();
+        Set<String> importedIds = new HashSet<>(attemptRepository.findImportedReportIds(projectId, ids));
+        List<ImportCandidateResponse> candidates = rows.stream()
                 .filter(row -> !importedIds.contains(row.engineReportId()))
-                .filter(row -> proposal.getEngineProjectId().equals(row.engineProjectId()))
                 .sorted(Comparator.comparing(EngineReportRow::createdAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(ImportCandidateResponse::from)
                 .toList();
+        return new CandidatePage(candidates, page.nextCursor());
     }
 
     // 엔진 리포트 하나를 새 회차로 가져오기: 받기 → 검사 → 저장(트랜잭션)

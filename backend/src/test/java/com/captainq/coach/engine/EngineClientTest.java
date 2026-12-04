@@ -66,6 +66,24 @@ class EngineClientTest {
     }
 
     @Test
+    void pagedReportListPreservesDatesAndPropagatesCursor() {
+        String cursor = "a".repeat(64);
+        String next = "b".repeat(64);
+        server.expect(requestTo("http://engine/api/projects/p1/reports?limit=2&cursor=" + cursor))
+                .andRespond(withSuccess("""
+                        [{"id":"r1","status":"DONE","title":"발표","created":"2026-12-04T11:00:00+09:00"}]
+                        """, MediaType.APPLICATION_JSON).header(EngineClient.NEXT_REPORT_CURSOR_HEADER, next));
+
+        EngineClient.ReportPage result = engineClient.fetchReports("p1", 2, cursor);
+
+        assertThat(result.rows()).hasSize(1);
+        assertThat(result.rows().getFirst().createdAtInSeoul())
+                .isEqualTo(java.time.LocalDateTime.of(2026, 12, 4, 11, 0));
+        assertThat(result.nextCursor()).isEqualTo(next);
+        server.verify();
+    }
+
+    @Test
     void readsUtf8ReportAndPreservesNotFound() {
         server.expect(requestTo("http://engine/api/projects/p1/reports/r1"))
                 .andRespond(withSuccess("{\"title\":\"리포트\"}", MediaType.APPLICATION_JSON));
