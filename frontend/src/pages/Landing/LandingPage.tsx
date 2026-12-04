@@ -3,8 +3,8 @@
 // → 이용 흐름(다섯 단계, 단계마다 녹화) → 기능(꼬리질문 예시 + 녹화 일부 확대) → 시작하기 → 바닥글
 // v4에서 바꾼 것: 제목 '발표 연습부터 꼬리질문까지, 한 번에, 원큐에.', 꼬리질문 장면 추가, 회차 비교는 리포트 단계에 묶음,
 // 상단 메뉴는 앱 공통 헤더(PublicLayout)만 씀, 글꼴은 제목 Wanted Sans · 본문 Pretendard, 처음부터 거의 안 보이는 흐린 글씨 없음
-// 인트로는 한 탭에서 한 번만 (다시 보기 버튼으로 또 볼 수 있음). 움직임 줄이기 설정이면 인트로 · 자동 재생 없음
-// 헤더 메뉴의 '사용 방법' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴
+// 인트로는 페이지를 열 때마다 (다시 보기 버튼으로 또 볼 수 있음). 움직임 줄이기 설정이면 인트로 · 자동 재생 없음
+// 헤더 메뉴의 '이용 흐름' · '기능'은 주소 끝(#how · #features)으로 이 화면의 그 칸까지 내려옴
 // 화면 속 제안 · 점수 · 질문은 목 데이터의 가상 예시 (실제 자료 아님)
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -17,25 +17,10 @@ import { CLIPS, prefersReducedMotion, scrollRootOf } from './motion';
 import { ZoomClip } from './ZoomClip';
 import styles from './LandingPage.module.css';
 
-const INTRO_SEEN_KEY = 'captainq.landingIntroSeen';
-
 type Phase = 'intro' | 'revealed' | 'done';
 
-function introAlreadySeen() {
-  try {
-    return sessionStorage.getItem(INTRO_SEEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function rememberIntroSeen() {
-  try {
-    sessionStorage.setItem(INTRO_SEEN_KEY, '1');
-  } catch {
-    // 저장이 막힌 브라우저면 다음에 또 보여 줌
-  }
-}
+// 인트로는 페이지를 새로 열 때마다 한 번 — 앱 안에서 다른 화면에 갔다가 랜딩으로 돌아올 때는 다시 안 나옴
+let introPlayedThisLoad = false;
 
 // 스크롤하면 앞에서부터 차례로 진해지는 한 문장 (마지막 '한 번에'는 청록)
 const STATEMENT = '자료 따로, 대본 따로, 연습 따로, 피드백 따로. 원큐에서는 처음부터 끝까지'.split(
@@ -50,7 +35,7 @@ export function LandingPage() {
   const pageRef = useRef<HTMLDivElement>(null);
   const statementRef = useRef<HTMLParagraphElement>(null);
   const [phase, setPhase] = useState<Phase>(() =>
-    introAlreadySeen() || prefersReducedMotion() ? 'done' : 'intro',
+    introPlayedThisLoad || prefersReducedMotion() ? 'done' : 'intro',
   );
   const [introRun, setIntroRun] = useState(0);
   const [litWords, setLitWords] = useState(STATEMENT_WORD_COUNT);
@@ -115,7 +100,7 @@ export function LandingPage() {
           key={introRun}
           onReveal={() => setPhase('revealed')}
           onDone={() => {
-            rememberIntroSeen();
+            introPlayedThisLoad = true;
             setPhase('done');
           }}
         />
