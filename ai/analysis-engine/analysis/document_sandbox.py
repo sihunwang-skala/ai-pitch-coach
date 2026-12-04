@@ -18,11 +18,14 @@ EXECUTE = 1 << 0
 WRITE_FILE = 1 << 1
 READ_FILE = 1 << 2
 READ_DIRECTORY = 1 << 3
+REMOVE_DIRECTORY = 1 << 4
 REMOVE_FILE = 1 << 5
+MAKE_DIRECTORY = 1 << 7
 MAKE_FILE = 1 << 8
 TRUNCATE = 1 << 14
 LIBRARY_ACCESS = EXECUTE | READ_FILE | READ_DIRECTORY
-WORKSPACE_ACCESS = READ_FILE | READ_DIRECTORY | WRITE_FILE | MAKE_FILE | REMOVE_FILE | TRUNCATE
+WORKSPACE_ACCESS = (READ_FILE | READ_DIRECTORY | WRITE_FILE | MAKE_FILE | REMOVE_FILE
+                    | MAKE_DIRECTORY | REMOVE_DIRECTORY | TRUNCATE)
 
 
 class PathBeneath(ctypes.Structure):
@@ -48,8 +51,10 @@ def restrict_files(workspace):
         raise OSError(ctypes.get_errno(), "could not create the document worker filesystem policy")
 
     try:
-        directories = {Path(sys.base_prefix), Path(sys.prefix), Path(__file__).resolve().parent,
-                       Path("/usr/lib"), Path("/usr/share"), Path("/lib"), Path("/lib64")}
+        package = Path(__file__).resolve().parent
+        directories = {Path(sys.base_prefix), Path(sys.prefix), package, package.parent / ".venv-ocr",
+                       Path("/usr/lib"), Path("/usr/share"), Path("/lib"), Path("/lib64"),
+                       Path("/etc/fonts"), Path("/var/cache/fontconfig")}
         for path in sorted(directories):
             if path.is_dir():
                 allow_path(libc, ruleset, path, LIBRARY_ACCESS)
