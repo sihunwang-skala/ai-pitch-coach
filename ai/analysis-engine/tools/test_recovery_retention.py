@@ -182,7 +182,7 @@ with TestClient(server.app) as client:
         self.assertEqual(server.job(session.name)["status"], "error")
         result = json.loads((session / "error.json").read_text())
         self.assertEqual(result["attemptId"], "23")
-        self.assertEqual(result["error"]["code"], "AnalysisInterrupted")
+        self.assertEqual(result["error"]["code"], "MediaUrlExpired")
 
     def test_queue_full_does_not_leave_a_job_or_input(self):
         import queue

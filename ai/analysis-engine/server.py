@@ -579,7 +579,8 @@ def _resume_unfinished():
                 raise ValueError("timeline.json 형식 오류")
             timeline = saved
             if meta.get("source_url"):
-                raise AnalysisInterrupted("엔진이 다시 시작됐어요. 같은 회차에서 분석을 다시 시작해 주세요.")
+                # The backend reissues a signed URL for this attempt on MediaUrlExpired.
+                raise MediaUrlExpired("엔진 재시작으로 새 영상 주소가 필요해요.")
             media = next(d.glob("media.*"), None)
             name = archive.archived(d)
             if name:
@@ -590,7 +591,7 @@ def _resume_unfinished():
                 _start(d.name, media, timeline, title, created)
             except HTTPException as exc:
                 raise AnalysisInterrupted("복구 중인 분석이 많아요. 같은 회차에서 분석을 다시 시작해 주세요.") from exc
-        except (AnalysisInterrupted, ValueError, OverflowError, RecursionError, OSError) as exc:
+        except (AnalysisInterrupted, MediaUrlExpired, ValueError, OverflowError, RecursionError, OSError) as exc:
             logging.warning("리허설 회차 복구 실패: %s (%s)", d.name, type(exc).__name__)
             failure = _failed(d.name, title, created, timeline, exc)
             try:
