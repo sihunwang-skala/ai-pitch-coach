@@ -33,8 +33,9 @@
 .onecue,
 .statement,
 .ctaTitle {
-  font-size: var(--font-landing-section);
-  line-height: 1.25;
+  margin: 0;
+  font-weight: var(--font-weight-heavy);
+  letter-spacing: -0.045em;
 }
 
 .dot {
@@ -813,10 +814,8 @@
 }
 
 .ctaTitle {
-  margin: 0;
   font-size: var(--font-landing-section);
   line-height: 1.25;
-  letter-spacing: -0.03em;
 }
 
 .ctaNote {
