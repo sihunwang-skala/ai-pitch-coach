@@ -15,26 +15,80 @@ A team project carried out with collaborators from **SK AX** and **SKT**.
 
 ## Demo
 
-[![Watch the demo](docs/demo/thumbnail.png)](docs/demo/demo.mp4)
+[![Watch the video](docs/demo/thumbnail.png)](docs/demo/demo.mp4)
 
-**[Watch the demo video (2:50)](docs/demo/demo.mp4)** · **[Full presentation (PDF, Korean)](docs/slides/presentation.pdf)**
+## Presentation (Korean)
 
-## Highlights from the presentation
+<img src="docs/slides/slide-01.png" alt="Slide 1" width="100%">
 
-**Two differentiators: type-specific coaching and Q&A grounded in what you actually said**
-![Differentiators](docs/slides/slide-05.png)
+<img src="docs/slides/slide-02.png" alt="Slide 2" width="100%">
 
-**Four-step practice flow**
-![Practice flow](docs/slides/slide-08.png)
+<img src="docs/slides/slide-03.png" alt="Slide 3" width="100%">
 
-**Service architecture**
-![Architecture](docs/slides/slide-10.png)
+<img src="docs/slides/slide-04.png" alt="Slide 4" width="100%">
 
-**Analysis and Q&A pipeline**
-![Pipeline](docs/slides/slide-11.png)
+<img src="docs/slides/slide-05.png" alt="Slide 5" width="100%">
 
-**Real-time Q&A: speed and scoring validation**
-![Real-time Q&A](docs/slides/slide-14.png)
+<img src="docs/slides/slide-06.png" alt="Slide 6" width="100%">
+
+<img src="docs/slides/slide-07.png" alt="Slide 7" width="100%">
+
+<img src="docs/slides/slide-08.png" alt="Slide 8" width="100%">
+
+<img src="docs/slides/slide-09.png" alt="Slide 9" width="100%">
+
+<img src="docs/slides/slide-10.png" alt="Slide 10" width="100%">
+
+<img src="docs/slides/slide-11.png" alt="Slide 11" width="100%">
+
+<img src="docs/slides/slide-12.png" alt="Slide 12" width="100%">
+
+<img src="docs/slides/slide-13.png" alt="Slide 13" width="100%">
+
+<img src="docs/slides/slide-14.png" alt="Slide 14" width="100%">
+
+<img src="docs/slides/slide-15.png" alt="Slide 15" width="100%">
+
+<img src="docs/slides/slide-16.png" alt="Slide 16" width="100%">
+
+<img src="docs/slides/slide-17.png" alt="Slide 17" width="100%">
+
+<details>
+<summary><b>Appendix (15 slides)</b></summary>
+
+<img src="docs/slides/slide-18.png" alt="Slide 18" width="100%">
+
+<img src="docs/slides/slide-19.png" alt="Slide 19" width="100%">
+
+<img src="docs/slides/slide-20.png" alt="Slide 20" width="100%">
+
+<img src="docs/slides/slide-21.png" alt="Slide 21" width="100%">
+
+<img src="docs/slides/slide-22.png" alt="Slide 22" width="100%">
+
+<img src="docs/slides/slide-23.png" alt="Slide 23" width="100%">
+
+<img src="docs/slides/slide-24.png" alt="Slide 24" width="100%">
+
+<img src="docs/slides/slide-25.png" alt="Slide 25" width="100%">
+
+<img src="docs/slides/slide-26.png" alt="Slide 26" width="100%">
+
+<img src="docs/slides/slide-27.png" alt="Slide 27" width="100%">
+
+<img src="docs/slides/slide-28.png" alt="Slide 28" width="100%">
+
+<img src="docs/slides/slide-29.png" alt="Slide 29" width="100%">
+
+<img src="docs/slides/slide-30.png" alt="Slide 30" width="100%">
+
+<img src="docs/slides/slide-31.png" alt="Slide 31" width="100%">
+
+<img src="docs/slides/slide-32.png" alt="Slide 32" width="100%">
+
+</details>
+
+[Download the PDF](docs/slides/presentation.pdf)
 
 ## Team and my role
 
