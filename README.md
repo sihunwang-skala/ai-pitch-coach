@@ -15,7 +15,26 @@ A team project carried out with collaborators from **SK AX** and **SKT**.
 
 ## Demo
 
-_Demo video and presentation slides will be added here._
+[![Watch the demo](docs/demo/thumbnail.png)](docs/demo/demo.mp4)
+
+**[Watch the demo video (2:50)](docs/demo/demo.mp4)** · **[Full presentation (PDF, Korean)](docs/slides/presentation.pdf)**
+
+## Highlights from the presentation
+
+**Two differentiators: type-specific coaching and Q&A grounded in what you actually said**
+![Differentiators](docs/slides/slide-05.png)
+
+**Four-step practice flow**
+![Practice flow](docs/slides/slide-08.png)
+
+**Service architecture**
+![Architecture](docs/slides/slide-10.png)
+
+**Analysis and Q&A pipeline**
+![Pipeline](docs/slides/slide-11.png)
+
+**Real-time Q&A: speed and scoring validation**
+![Real-time Q&A](docs/slides/slide-14.png)
 
 ## Team and my role
 
