@@ -1,4 +1,49 @@
-# 원큐
+# AI Pitch Coach
+
+**Practice your presentation, get AI feedback, and answer AI-generated questions by voice.**
+
+원큐 | AI 발표역량 평가 및 Q&A
+
+A team project carried out with collaborators from **SK AX** and **SKT**.
+
+## What it does
+
+1. **Prepare** - upload slides and a script, and pick the key messages.
+2. **Rehearse** - record or upload a video; get scores with evidence you can jump to.
+3. **Retry** - replay a weak sentence, say it again and compare.
+4. **Q&A** - answer an AI evaluator's questions and follow-ups by voice.
+
+## Demo
+
+_Demo video and presentation slides will be added here._
+
+## Team and my role
+
+Five-person team. My part is in bold.
+
+| Area |
+|---|
+| PM, infrastructure |
+| Backend, data integration |
+| Frontend, backend |
+| Presentation analysis and scoring |
+| **Voice Q&A and evaluation (me, [@sihunwang-skala](https://github.com/sihunwang-skala))** |
+
+Full commit history of all members is kept in this repository. See [pull request history](docs/PR_HISTORY.md).
+
+## Project documents
+
+| Document | File |
+|---|---|
+| WBS | [0-wbs.xlsx](docs/deliverables/0-wbs.xlsx) |
+| Project definition and requirements | [1-requirements.docx](docs/deliverables/1-requirements.docx) |
+| Architecture | [2-architecture.docx](docs/deliverables/2-architecture.docx) |
+| Design (UI, API, DB, traceability) | [3-design-ui-api-db.docx](docs/deliverables/3-design-ui-api-db.docx) |
+| Test and defect report | [4-test-report.docx](docs/deliverables/4-test-report.docx) |
+
+---
+
+# 상세 (Korean)
 
 광주 3반 캪틴큐(G3-1)의 AI 발표 리허설·코칭 서비스입니다. 발표 자료와 대본으로 핵심 메시지를 준비하고, 촬영하거나 업로드한 영상에서 전달을 분석합니다. 리포트에서 지적된 발언의 원음과 문서 근거를 확인한 뒤 한 문장 재연습과 음성 질의응답으로 보완할 수 있습니다.
 
@@ -69,13 +114,3 @@ cd backend
 | 음성 Q&A 전사 | 첫 호출이 1초 내 끝나지 않으면 한 번 더 요청해 먼저 성공한 결과를 사용 | 한 번 요청해 결과를 사용 |
 
 제출 ZIP에서는 이 파일을 `app/README.md`에 두면 위 상대 경로가 맞습니다.
-
-## 팀원과 역할
-
-| 팀원 | 역할 |
-| --- | --- |
-| 김지원 | PM·인프라 |
-| 임승민 | 백엔드·데이터 연동 |
-| 최인서 | 프론트엔드·백엔드 |
-| 최은주 | 발표 분석·채점 |
-| 왕시훈 | 음성 질의응답·평가 |
