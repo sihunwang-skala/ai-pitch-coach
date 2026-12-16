@@ -13,6 +13,10 @@ A team project carried out with collaborators from **SK AX** and **SKT**.
 3. **Retry** - replay a weak sentence, say it again and compare.
 4. **Q&A** - answer an AI evaluator's questions and follow-ups by voice.
 
+
+
+https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
+
 ## Demo
 
 [![Watch the video](docs/demo/thumbnail.png)](docs/demo/demo.mp4)
