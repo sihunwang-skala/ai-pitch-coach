@@ -19,6 +19,11 @@ https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
 
 ## Presentation
 
+<img src="docs/slides/presentation.gif" alt="Presentation slides, auto-playing" width="100%">
+
+<details>
+<summary><b>View all 17 main slides</b></summary>
+
 <img src="docs/slides/slide-01.png" alt="Slide 1" width="100%">
 
 <img src="docs/slides/slide-02.png" alt="Slide 2" width="100%">
@@ -52,6 +57,8 @@ https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
 <img src="docs/slides/slide-16.png" alt="Slide 16" width="100%">
 
 <img src="docs/slides/slide-17.png" alt="Slide 17" width="100%">
+
+</details>
 
 <details>
 <summary><b>Appendix (15 slides)</b></summary>
