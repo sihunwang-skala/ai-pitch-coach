@@ -4,7 +4,7 @@
 
 **Practice your presentation, get AI feedback, and answer AI-generated questions by voice.**
 
-A team project carried out with collaborators from **SK AX** and **SKT**. The service UI, demo video and slides are in Korean.
+A team project carried out with industry practitioners from **SK AX** and **SKT**. The service UI, demo video and slides are in Korean.
 
 ## Demo
 
