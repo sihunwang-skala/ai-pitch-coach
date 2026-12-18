@@ -6,6 +6,8 @@
 
 **SK AX**, **SKT** 현업자와 함께 진행한 팀 프로젝트입니다.
 
+**→ [내 담당: 음성 질의응답 에이전트·평가](#내가-한-일)** · [에이전트 구조 정리](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md) · [코드](ai/qa-lab)
+
 ## 시연 영상
 
 https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
@@ -103,6 +105,20 @@ https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
 | **음성 질의응답·평가 (본인, [@sihunwang-skala](https://github.com/sihunwang-skala))** |
 
 팀원 전체의 커밋 기록이 이 저장소에 남아 있습니다. [PR 기록](docs/PR_HISTORY.md)도 함께 정리했습니다.
+
+### 내가 한 일
+
+[`ai/qa-lab`](ai/qa-lab)의 음성 질의응답·답변 평가 서비스를 만들었습니다.
+
+| 항목 | 내용 | 자세히 |
+|---|---|---|
+| 에이전트 구조 | 전문 평가위원 6명이 병렬로 질문을 만들고, 진행자가 담당을 정하며, 흐름은 코드가 제어 | [논문 형식 정리](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md) |
+| 꼬리질문 | 발표자가 말하는 동안 답변의 빈틈으로 미리 생성 | [방법](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md#4-방법) |
+| 실시간 음성 | 끼어들기·침묵 처리. 답변 끝 → 첫 소리 중앙값 1.00초, p95 1.80초 (36회, 합성 음성) | [음성 에이전트 보고서](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md) |
+| 채점·리포트 | 답변별 피드백, 틀린 질문 다시 출제, 받아쓰기 오류 보정 | [실험 보고서](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md) |
+| 설계 과정 | 2026-11-18 ~ 12-03: 비교한 안, 선택 기준, 포기한 것 | [개발 과정](ai/qa-lab/docs/QA_DEVELOPMENT_HISTORY.md) |
+
+[`ai/qa-lab`의 내 커밋](https://github.com/sihunwang-skala/ai-pitch-coach/commits/develop/ai/qa-lab?author=sihunwang-skala)과 [병합된 내 PR 45개](docs/PR_HISTORY.md#by-me-45)에서 확인할 수 있습니다. 이 모듈에는 이후 팀원이 저장·사용 한도·보안·보정 관련 보강을 더했습니다.
 
 ## 프로젝트 문서
 

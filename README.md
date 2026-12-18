@@ -6,6 +6,8 @@
 
 A team project carried out with industry practitioners from **SK AX** and **SKT**. The service UI, demo video and slides are in Korean.
 
+**→ [My part: voice Q&A agents and evaluation](#my-contribution)** · [Agent structure write-up](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md) · [Code](ai/qa-lab)
+
 ## Demo
 
 https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
@@ -110,6 +112,20 @@ Five-person team. My part is in bold.
 | **Voice Q&A and evaluation (me, [@sihunwang-skala](https://github.com/sihunwang-skala))** |
 
 The commit history of all members is kept in this repository. See [pull request history](docs/PR_HISTORY.md).
+
+### My contribution
+
+I built the voice Q&A and answer evaluation service in [`ai/qa-lab`](ai/qa-lab).
+
+| What | Details | Read more |
+|---|---|---|
+| Agent structure | Six evaluator agents run in parallel, a supervisor assigns question owners, code controls the flow | [Paper-style write-up](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md) |
+| Follow-up questions | Drafted from the gap in the answer while the speaker is still talking | [Method](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md#4-방법) |
+| Real-time voice | Interruptions, silence handling; answer end to first sound: median 1.00 s, p95 1.80 s (36 turns, synthetic voice) | [Voice agent report](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md) |
+| Grading and report | Per-answer feedback, replaying missed questions, correcting transcription errors | [Experiment report](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md) |
+| Design history | 2026-11-18 to 12-03: options compared, choices and trade-offs | [Development history](ai/qa-lab/docs/QA_DEVELOPMENT_HISTORY.md) |
+
+See [my commits to `ai/qa-lab`](https://github.com/sihunwang-skala/ai-pitch-coach/commits/develop/ai/qa-lab?author=sihunwang-skala) and [my 45 merged pull requests](docs/PR_HISTORY.md#by-me-45). The documents are in Korean. A teammate later added hardening to this module (persistence, usage limits, security and correction fixes).
 
 ## Architecture
 
