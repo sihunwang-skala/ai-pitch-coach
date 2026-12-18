@@ -3,6 +3,8 @@
 독립 실험 모듈입니다. `ai/analysis-engine`·backend·frontend는 고치지 않습니다. 브랜치: `experiment/qa-lab`.
 마지막 갱신: 2026-12-01 14시대. **`qa-service`는 팀 서버에 배포됐고**, 백엔드 Pod의 주소·토큰 적용과 `/health` 호출은 배포 담당이 확인했습니다. 엔진 `#150`·`#154`는 머지·배포 작업 성공. **백엔드 중계(`#157`)·화면 음성 연결은 아직이라 이어서 시험하지 않았습니다.**
 
+**꼬리질문 에이전트 구조 (논문 형식):** [docs/FOLLOWUP_AGENT_PAPER.md](docs/FOLLOWUP_AGENT_PAPER.md)
+
 ## 개발 과정과 설계 근거 (2026-11-18 → 12-02)
 자세한 내용은 [docs/QA_DEVELOPMENT_HISTORY.md](docs/QA_DEVELOPMENT_HISTORY.md)에 있습니다. 83개 커밋의 변천을 **문제 → 선택 기준 → 결과 → 포기한 것** 순서로 적었습니다.
 
