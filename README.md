@@ -105,10 +105,10 @@ Five-person team. My part is in bold.
 
 | Area |
 |---|
-| PM, infrastructure |
-| Backend, data integration |
-| Frontend, backend |
-| Presentation analysis and scoring |
+| PM, infrastructure ([@xixvivji](https://github.com/xixvivji)) |
+| Backend, data integration ([@zmdals](https://github.com/zmdals)) |
+| Frontend, backend ([@boboinhaco](https://github.com/boboinhaco)) |
+| Presentation analysis and scoring ([@5solemi5](https://github.com/5solemi5)) |
 | **Voice Q&A and evaluation (me, [@sihunwang-skala](https://github.com/sihunwang-skala))** |
 
 The commit history of all members is kept in this repository. See [pull request history](docs/PR_HISTORY.md).

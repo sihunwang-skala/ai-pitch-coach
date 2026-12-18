@@ -98,10 +98,10 @@ https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
 
 | 담당 영역 |
 |---|
-| PM·인프라 |
-| 백엔드·데이터 연동 |
-| 프론트엔드·백엔드 |
-| 발표 분석·채점 |
+| PM·인프라 ([@xixvivji](https://github.com/xixvivji)) |
+| 백엔드·데이터 연동 ([@zmdals](https://github.com/zmdals)) |
+| 프론트엔드·백엔드 ([@boboinhaco](https://github.com/boboinhaco)) |
+| 발표 분석·채점 ([@5solemi5](https://github.com/5solemi5)) |
 | **음성 질의응답·평가 (본인, [@sihunwang-skala](https://github.com/sihunwang-skala))** |
 
 팀원 전체의 커밋 기록이 이 저장소에 남아 있습니다. [PR 기록](docs/PR_HISTORY.md)도 함께 정리했습니다.
