@@ -80,29 +80,39 @@ https://github.com/user-attachments/assets/ebd98ae2-e7e9-4448-8c84-c452b31102e3
 
 [`ai/qa-lab`](ai/qa-lab)에서 음성 질의응답과 답변 평가 서비스를 설계하고 구현했습니다.
 
-| 영역 | 구현 내용 | 관련 문서 |
-|---|---|---|
-| 에이전트 구조 | 6명의 전문 평가위원 Agent가 병렬로 질문을 생성하고, Supervisor가 질문별 담당 평가위원을 배정합니다. 전체 실행 흐름은 코드로 제어합니다. | [논문 형식 기술 문서](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md) |
-| 꼬리질문 생성 | 발표자가 답변하는 동안, 답변에서 드러난 누락이나 불명확한 부분을 바탕으로 꼬리질문을 미리 생성합니다. | [생성 방법](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md#4-방법) |
-| 실시간 음성 처리 | 발화 중 끼어들기와 침묵을 처리합니다. 답변 종료부터 첫 음성 출력까지의 지연은 36개 턴(합성 음성) 기준 중앙값 1.00초, p95 1.80초입니다. | [음성 에이전트 보고서](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md) |
-| 채점·리포트 | 답변별 피드백을 제공하고, 미흡했던 질문을 다시 연습할 수 있도록 하며, 음성 인식 결과의 오류를 보정합니다. | [실험 보고서](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md) |
-| 설계 이력 | 2026-11-18부터 2026-12-03까지 검토한 대안과 선택 기준, 설계상 트레이드오프를 정리했습니다. | [개발 과정](ai/qa-lab/docs/QA_DEVELOPMENT_HISTORY.md) |
+- **에이전트 구조:** 전문 평가위원 역할을 맡은 6개 Agent가 병렬로 질문을 생성하고, Supervisor가 질문별 담당 Agent를 배정합니다. 전체 실행 흐름은 코드로 제어합니다.
+  - 자세히 보기: [논문 형식 기술 문서](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md)
+- **꼬리질문 생성:** 발표자가 답변하는 동안, 답변에서 드러난 누락이나 불명확한 부분을 바탕으로 꼬리질문을 미리 생성합니다.
+  - 자세히 보기: [생성 방법](ai/qa-lab/docs/FOLLOWUP_AGENT_PAPER.md#4-방법)
+- **실시간 음성 처리:** 발화 중 끼어들기와 침묵을 처리합니다. 답변 종료부터 첫 음성 출력까지의 지연은 36개 턴(합성 음성) 기준 중앙값 1.00초, p95 1.80초로 측정됐습니다.
+  - 자세히 보기: [음성 에이전트 보고서](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md)
+- **채점·리포트:** 답변별 피드백을 제공하고, 미흡했던 질문을 다시 연습할 수 있도록 하며, 음성 인식 결과의 오류를 보정합니다.
+  - 자세히 보기: [실험 보고서](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md)
+- **설계 이력:** 2026-11-18부터 2026-12-03까지 검토한 대안과 선택 기준, 설계상 트레이드오프를 정리했습니다.
+  - 자세히 보기: [개발 과정](ai/qa-lab/docs/QA_DEVELOPMENT_HISTORY.md)
 
-[`ai/qa-lab`에 남긴 내 커밋](https://github.com/sihunwang-skala/ai-pitch-coach/commits/develop/ai/qa-lab?author=sihunwang-skala)과 [병합된 내 PR 45개](docs/PR_HISTORY.md#by-me-45)에서 작업 이력을 확인할 수 있습니다. 이후 팀원이 해당 모듈에 데이터 영속성, 사용량 제한, 보안, 오류 보정 기능을 추가로 보강했습니다.
+[`ai/qa-lab`에 남긴 내 커밋](https://github.com/sihunwang-skala/ai-pitch-coach/commits/develop/ai/qa-lab?author=sihunwang-skala)과 [병합된 내 PR 45개](docs/PR_HISTORY.md#by-me-45)에서 작업 이력을 확인할 수 있습니다.
+
+이후 팀원이 해당 모듈에 데이터 영속성, 사용량 제한, 보안, 오류 보정 기능을 추가로 보강했습니다.
 
 ## 주요 기능과 구현 위치
 
-| 요구사항 | 기능 설명 | 주요 구현 파일 |
-|---|---|---|
-| FR-01 리허설 분석 | 촬영하거나 업로드한 발표 영상을 분석하고, 리포트에서 근거 시각을 선택해 해당 발언으로 이동합니다. | [`pipeline.py`](ai/analysis-engine/analysis/pipeline.py), [`ReportPage.tsx`](frontend/src/pages/Report/ReportPage.tsx) |
-| FR-02 핵심 메시지 | 제안별 핵심 메시지와 전달 행동을 설정하고, 실제 발언에서 이를 뒷받침하는 근거를 확인합니다. | [`CoachingPlanController.java`](backend/src/main/java/com/captainq/coach/coachingplan/CoachingPlanController.java), [`messages.py`](ai/analysis-engine/analysis/messages.py) |
-| FR-03 음성 Q&A | 평가위원의 질문과 꼬리질문에 음성으로 답합니다. 발표 분석에서 미흡했던 구간도 질문 생성에 반영됩니다. | [`LiveQaRelay.java`](backend/src/main/java/com/captainq/coach/live/LiveQaRelay.java), [`voice.py`](ai/qa-lab/qa_lab/service/voice.py) |
-| FR-04 채점 기준 | 항목별 점수와 판단 근거, 판단을 보류한 사유를 확인합니다. | [`rubric.json`](ai/analysis-engine/rubric.json), [`test_total_100.py`](ai/analysis-engine/tools/test_total_100.py) |
-| FR-05 회차 비교·재연습 | 동일한 비교 조건에서 회차별 결과를 비교하고, 다시 연습한 문장을 기존 발화와 비교합니다. | [`PracticeController.java`](backend/src/main/java/com/captainq/coach/practice/PracticeController.java), [`PracticeDialog.tsx`](frontend/src/pages/Report/components/PracticeDialog.tsx) |
-| FR-06 수치·용어 대조 | 발언에 포함된 수치와 용어를 자료의 대상·단위·조건과 대조합니다. | [`test_number_context.py`](ai/analysis-engine/tools/test_number_context.py) |
-| FR-07 발표 유형 | 설득형과 청중 참여형 발표에 필요한 자료와 피드백을 구분합니다. | [`documentRows.ts`](frontend/src/pages/Documents/documentRows.ts) |
-| NFR-01 인증·자료 접근 | 운영 환경에서 Google 로그인을 지원하고, 제안과 파일에 대한 사용자 소유권을 확인합니다. | [`AuthService.java`](backend/src/main/java/com/captainq/coach/auth/AuthService.java), [`ProposalOwnershipIntegrationTest.java`](backend/src/test/java/com/captainq/coach/proposal/ProposalOwnershipIntegrationTest.java) |
-
+- **FR-01 리허설 분석:** 촬영하거나 업로드한 발표 영상을 분석하고, 리포트에서 근거 시각을 선택해 해당 발언으로 이동합니다.
+  - 구현: [`pipeline.py`](ai/analysis-engine/analysis/pipeline.py), [`ReportPage.tsx`](frontend/src/pages/Report/ReportPage.tsx)
+- **FR-02 핵심 메시지:** 제안별 핵심 메시지와 전달 행동을 설정하고, 실제 발언에서 이를 뒷받침하는 근거를 확인합니다.
+  - 구현: [`CoachingPlanController.java`](backend/src/main/java/com/captainq/coach/coachingplan/CoachingPlanController.java), [`messages.py`](ai/analysis-engine/analysis/messages.py)
+- **FR-03 음성 Q&A:** 평가위원의 질문과 꼬리질문에 음성으로 답합니다. 발표 분석에서 미흡했던 구간도 질문 생성에 반영됩니다.
+  - 구현: [`LiveQaRelay.java`](backend/src/main/java/com/captainq/coach/live/LiveQaRelay.java), [`voice.py`](ai/qa-lab/qa_lab/service/voice.py)
+- **FR-04 채점 기준:** 항목별 점수와 판단 근거, 판단을 보류한 사유를 확인합니다.
+  - 구현: [`rubric.json`](ai/analysis-engine/rubric.json), [`test_total_100.py`](ai/analysis-engine/tools/test_total_100.py)
+- **FR-05 회차 비교·재연습:** 동일한 비교 조건에서 회차별 결과를 비교하고, 다시 연습한 문장을 기존 발화와 비교합니다.
+  - 구현: [`PracticeController.java`](backend/src/main/java/com/captainq/coach/practice/PracticeController.java), [`PracticeDialog.tsx`](frontend/src/pages/Report/components/PracticeDialog.tsx)
+- **FR-06 수치·용어 대조:** 발언에 포함된 수치와 용어를 자료의 대상·단위·조건과 대조합니다.
+  - 구현: [`test_number_context.py`](ai/analysis-engine/tools/test_number_context.py)
+- **FR-07 발표 유형:** 설득형과 청중 참여형 발표에 필요한 자료와 피드백을 구분합니다.
+  - 구현: [`documentRows.ts`](frontend/src/pages/Documents/documentRows.ts)
+- **NFR-01 인증·자료 접근:** 운영 환경에서 Google 로그인을 지원하고, 제안과 파일에 대한 사용자 소유권을 확인합니다.
+  - 구현: [`AuthService.java`](backend/src/main/java/com/captainq/coach/auth/AuthService.java), [`ProposalOwnershipIntegrationTest.java`](backend/src/test/java/com/captainq/coach/proposal/ProposalOwnershipIntegrationTest.java)
 ## 서비스 아키텍처
 
 - **Frontend:** React와 TypeScript로 화면을 구성합니다. MediaPipe를 이용해 브라우저에서 모션 타임라인을 생성합니다.
@@ -198,7 +208,9 @@ python -m pytest -q tests
 
 ## 정기 작업과 테스트 데이터
 
-외부 데이터를 매일 적재하는 배치는 없습니다. 영상 분석은 사용자의 요청으로 시작하며, 백엔드는 [`AnalysisStatusPoller.java`](backend/src/main/java/com/captainq/coach/attempt/AnalysisStatusPoller.java)를 통해 분석 결과를 확인합니다. [`ProposalCleanup.java`](backend/src/main/java/com/captainq/coach/proposal/ProposalCleanup.java)는 삭제에 실패한 자료의 정리를 재시도합니다. 업로드 예약 만료와 사용량·세션 정리도 백엔드의 정기 작업으로 처리합니다.
+외부 데이터를 매일 적재하는 배치는 없습니다. 영상 분석은 사용자의 요청으로 시작하며, 백엔드는 [`AnalysisStatusPoller.java`](backend/src/main/java/com/captainq/coach/attempt/AnalysisStatusPoller.java)를 통해 분석 결과를 확인합니다.
+
+[`ProposalCleanup.java`](backend/src/main/java/com/captainq/coach/proposal/ProposalCleanup.java)는 삭제에 실패한 자료의 정리를 재시도합니다. 업로드 예약 만료와 사용량·세션 정리도 백엔드의 정기 작업으로 처리합니다.
 
 테스트용 JSON은 [`ai/analysis-engine/samples/`](ai/analysis-engine/samples/)에 있습니다. Q&A 실험의 측정 조건과 표본은 [응답 지연 기록](ai/qa-lab/docs/QA_VOICE_AGENT_REPORT.md)과 [질문 생성·채점 실험](ai/qa-lab/docs/QA_EXPERIMENT_REPORT.md)에 정리했습니다.
 
